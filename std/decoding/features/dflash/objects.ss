@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .def .o object?)
+(import (only-in :clan/poo/object .def .o .@ object?)
         (prefix-in "../../objects.ss" dec.)
         (prefix-in "./tree-builder.ss" dft.)
         (prefix-in "./governance.ss" dfg.))
@@ -60,7 +60,11 @@
   (extend-spine-with-aux! := dft.extend-spine-with-aux!)
   (plan-frspec-tail-pin! := dfg.plan-frspec-tail-pin!)
   (stepped-tau-for-width := dfg.stepped-tau-for-width)
-  (fused-ground-diffusion-admissible? := dfg.fused-ground-diffusion-admissible?))
+  (fused-ground-diffusion-admissible? := dfg.fused-ground-diffusion-admissible?)
+  (multi-drafter-wave-arbitrate := dec.multi-drafter-wave-arbitrate)
+  (multi-drafter-wave-arbitrate/explain := dec.multi-drafter-wave-arbitrate/explain)
+  (rule-pack := (.@ dec.DflashDecodingProto. rule-pack))
+  (tunable-schema := (.@ dec.DflashDecodingProto. tunable-schema)))
 
 (def (EnableStdDecodingDflash (inherited :~ object?))
   (.o (:: self inherited)

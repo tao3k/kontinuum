@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .def .o object?)
+(import (only-in :clan/poo/object .def .o .@ object?)
         (prefix-in "../../objects.ss" dec.))
 
 (export std-decoding-bpat-governor-feature EnableStdDecodingBpatGovernor)
@@ -36,7 +36,11 @@
   (spine-tip-extension-admissible? := dec.spine-tip-extension-admissible?)
   (fresh-turn-calibration-reset-required? := dec.fresh-turn-calibration-reset-required?)
   (kv-regime-tau-damp-milli := dec.kv-regime-tau-damp-milli)
-  (bpat-renewal-reward-admits? := dec.bpat-renewal-reward-admits?))
+  (bpat-renewal-reward-admits? := dec.bpat-renewal-reward-admits?)
+  (multi-drafter-wave-arbitrate := dec.multi-drafter-wave-arbitrate)
+  (multi-drafter-wave-arbitrate/explain := dec.multi-drafter-wave-arbitrate/explain)
+  (rule-pack := (.@ dec.BpatGovernorDecodingProto. rule-pack))
+  (tunable-schema := (.@ dec.BpatGovernorDecodingProto. tunable-schema)))
 
 (def (EnableStdDecodingBpatGovernor (inherited :~ object?))
   (.o (:: self inherited)

@@ -39,7 +39,7 @@
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
 (def +dflash-stash-base+ 448) (def +dflash-stash-cap+ 64) (def +dflash-tap-buf-rows+ 512)
 (def +dflash-ground-chunk-rows+ 64) (def +dflash-max-frspec-k+ 131072) (def +dflash-q4gpu-tile-bytes+ 1152)
-(def +dflash-splitk-scratch-bytes+ 1048576)
+(def +dflash-splitk-scratch-bytes+ 2097152)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum (fxquotient (fx+ a (fx- b 1)) b))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -132,7 +132,8 @@
    (last-prop-br : :fixnum)
    (frspec-tail-set : :t)
    (oov-pending-rev : :list)
-   (oov-waves-since-repack : :fixnum))
+   (oov-waves-since-repack : :fixnum)
+   (ground-tape-cache : :t))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -245,7 +246,7 @@
                 p-tap p-cat p-ccat p-emb p-seed p-norm p-qkn p-lin p-glu p-pk4 p-ql8 p-ql16 p-qg8 p-qg16
                 p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 p-sk8 p-sk16 p-skr p-qknd p-bf16m8
-                (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
+                (make-u8vector (fx* 256 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643 +dflash-cal-b2-q16-init+ 0.5
                 (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
@@ -271,7 +272,7 @@
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
-                0 1.2 0 (make-hash-table-eqv) '() 8))))))))
+                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table)))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

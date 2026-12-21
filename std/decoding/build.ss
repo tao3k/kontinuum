@@ -9,6 +9,9 @@
   defbuild-script:
   (.o spec:
       '("types"
+        "rules"
+        "funcs"
+        "syntax"
         "objects"
         "features/bpat-governor/types"
         "features/bpat-governor/objects"

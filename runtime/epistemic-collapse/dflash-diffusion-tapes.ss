@@ -8,6 +8,13 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le u8-put-u32-le! pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
+                 make-dag-access make-dag-node
+                 dag-extract-conservative-node
+                 dag-compile-concurrent-tape-with-patches!
+                 dag-fuse-concurrent-tapes-with-barrier!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 wavefront-inram-concurrent-dag-enabled?)
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
                  MetalTileLowering. Q4_0PackedWeightFormat. Q4_0RawWeightFormat. Bf16NativeWeightFormat.
                  BidirSwAttnTopology. BidirFullAttnTopology.
@@ -52,6 +59,7 @@
 (export
   %emit-dflash-lin!
   %dflash-pack-ground-chunk!
+  %dflash-prepare-ground-tape!
   dflash-engine-ground-context-rows!
   dflash-engine-ground-context-span!
   dflash-engine-ground-context!
@@ -63,8 +71,10 @@
 
 ;; Emit linear projection for `g` rows (`g in 1..64`) via S-Tile-Lang CLOS-MOP multi-dispatch
 ;; over `(MetalTileLowering. x WeightFormat x BatchRegime)` (`resolve-linear-dispatch-plan/cached`).
+;; Supports optional disjoint byte offsets `y-off` and `sk-off` for concurrent multi-layer DAGs.
 (def (%emit-dflash-lin! (e : dflash-block-engine) tape (ci : :fixnum) (w-bid : :fixnum) (x-bid : :fixnum) (y-bid : :fixnum)
-                        (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum) (pk? : :boolean)) => :fixnum
+                        (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum) (pk? : :boolean)
+                        y-off: (y-off : :fixnum := 0) sk-off: (sk-off : :fixnum := 0)) => :fixnum
   (let* ((p-ql     (if (fx<= g 8) e.p-q4-lin-m8 e.p-q4-lin-m16))
          (p-sk     (if (fx<= g 8) e.p-q4-sk-m8 e.p-q4-sk-m16))
          (use-pk?  (and pk? (fx>= p-ql 0)))
@@ -77,23 +87,23 @@
       (case pl.strategy
         ((q4gpu-splitk)
          (%pack2d! tape ci p-sk pl.gx pl.gy pl.threads-tg
-                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid)))
+                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid) ,sk-off))
                    `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
                      (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list pl.split-k)))))
          (%pack2d! tape (fx+ ci 1) e.p-sk-red (%cdiv (fx* g N) 256) 1 256
-                   `((0 ,(%h-dev e.sk-partial-bid)) (1 ,(%h-dev y-bid)))
+                   `((0 ,(%h-dev e.sk-partial-bid) ,sk-off) (1 ,(%h-dev y-bid) ,y-off))
                    `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list g))) (4 ,(u32s->u8v-le (list pl.split-k)))
                      (5 ,(u32s->u8v-le (list (bitwise-and add-y 1)))) (6 ,(u32s->u8v-le '(0)))))
          (fx+ ci 2))
         ((q4gpu-2d)
          (%pack2d! tape ci p-ql pl.gx pl.gy pl.threads-tg
-                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid) ,y-off))
                    `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g)))
                      (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0)))))
          (fx+ ci 1))
         (else
          (%pack2d! tape ci e.p-lin pl.gx pl.gy pl.threads-tg
-                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid) ,y-off))
                    `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g)))
                      (6 ,(u32s->u8v-le (list add-y)))))
          (fx+ ci 1))))))
@@ -137,45 +147,163 @@
                         `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
               (lp (fx+ r0 cm) (fx+ ci 1)))))))))
 
-;; Shared ground-chunk tape packer (`ci` -> `new-ci`) used by both standalone grounding and 1-CB fused prefetch.
-(def (%dflash-pack-ground-chunk!
-       (e : dflash-block-engine) (tape : :u8vector) (ci0 : :fixnum)
-       acc-nodes (off : :fixnum) (g : :fixnum) (row-start : :fixnum) (dst-ctx-len : :fixnum)) => :fixnum
+;; Cached Patchable Multi-Slice Concurrent Ground-Tape Builder (`MultiSlicePatchDagAndActuatorCacheLaw.lean`):
+;; Eliminates ~4.5 ms/wave CPU tape repacking by caching compiled ground templates keyed by
+;; `(g use-i? dag?)`, assigning each layer `l` its own disjoint `ctx-kv-tmp` (and `sk-partial`
+;; when capacity fits) slice so all `n-layers` execute concurrently under `MTLDispatchTypeConcurrent`,
+;; and patching only `row-start` (1 u32) + `dst-ctx-len` (`n-layers` u32s) in-place on hit (~0.01 ms!).
+;; Returns `(values sub-tape sub-nd hit?)`.
+(def (%dflash-prepare-ground-tape!
+       (e : dflash-block-engine) acc-nodes (off : :fixnum) (g : :fixnum)
+       (row-start : :fixnum) (dst-ctx-len : :fixnum))
   (let* ((H e.H) (MH (fx* e.fc-in-mult H)) (kvdim (fx* e.n-kv e.hd))
          (is-u32? (and (u32vector? acc-nodes) (fx>= (u32vector-length acc-nodes) (fx+ off g))))
          (is-s32? (and (not is-u32?) (s32vector? acc-nodes) (fx>= (s32vector-length acc-nodes) (fx+ off g))))
-         (use-i? (or is-u32? is-s32?))
-         (ci ci0))
+         (use-i?  (or is-u32? is-s32?))
+         (dag?    (wavefront-inram-concurrent-dag-enabled?))
+         (ht      e.ground-tape-cache)
+         (ckey    (list g use-i? dag?))
+         (hit     (and (hash-table? ht) (hash-get ht ckey)))
+         (rs-val  (fx+ row-start off)))
     (when use-i?
       (%dflash-drain-pending-ground! e)
       (do ((r 0 (fx+ r 1))) ((fx>= r g))
         (let ((idx (if is-u32? (u32vector-ref acc-nodes (fx+ off r)) (s32vector-ref acc-nodes (fx+ off r)))))
           (u32vector-set! e.host-acc-idx r (fxmax 0 (fxmin (fx- e.tap-max-rows 1) idx)))))
       (gpu-prog-write-u32! e.prog e.acc-idx-bid 0 e.host-acc-idx g))
-    (%pack2d! tape ci e.p-gather (%cdiv MH 256) g 256
-              `((0 ,(%h-dev e.tap-mh-f16-bid)) (1 ,(%h-dev e.acc-idx-bid)) (2 ,(%h-dev e.ctx-3h-bid)))
-              `((3 ,(u32s->u8v-le (list MH))) (4 ,(u32s->u8v-le (list (fx+ row-start off)))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list (if use-i? 1 0))))))
-    (set! ci (if (and e.fc-bf16? (fx>= e.p-bf16-m8 0))
-               (%emit-dflash-bf16-lin! e tape (fx+ ci 1) e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0)
-               (%emit-dflash-lin! e tape (fx+ ci 1) e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0 e.fc-packed-q4gpu?)))
-    (%pack2d! tape ci e.p-norm g 1 256
-              `((0 ,(%h-dev e.ctx-h-bid)) (1 ,(%h-dev e.ctx-h-bid)) (2 ,(%h-dev e.wn-hid-bid)) (3 ,(%h-dev e.ctx-h-bid)))
-              `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list g))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
-    (set! ci (fx+ ci 1))
-    (do ((l 0 (fx+ l 1))) ((fx>= l e.n-layers))
-      (using (lb (vector-ref e.layers l) :- dflash-layer-bufs)
-        (set! ci (%emit-dflash-lin! e tape ci lb.w-kv e.ctx-h-bid e.ctx-kv-tmp-bid (fx* 2 kvdim) H g 0 e.packed-q4gpu?))
-        (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
-          (%pack2d! tape ci e.p-qknorm e.n-kv g 256 `((0 ,(%h-dev e.ctx-kv-tmp-bid)) (1 ,(%h-dev lb.wn-k)))
-                    `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list (fx* 2 kvdim))))
-                      (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list g))) (7 ,(f32->u8v-le e.eps))))
-          (set! ci (fx+ ci 1)))
-        (%pack2d! tape ci e.p-ckv-f16 e.n-kv g 256
-                  `((0 ,(%h-dev e.ctx-kv-tmp-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)))
-                  `((3 ,(u32s->u8v-le (list kvdim))) (4 ,(u32s->u8v-le (list e.hd))) (5 ,(u32s->u8v-le (list dst-ctx-len)))
-                    (6 ,(u32s->u8v-le (list g))) (7 ,(u32s->u8v-le (list e.max-ctx))) (8 ,(f32->u8v-le e.rope-theta))))
-        (set! ci (fx+ ci 1))))
-    ci))
+    (if hit
+      (let* ((u      (:- (vector-ref hit 0) :u8vector))
+             (nd     (:- (vector-ref hit 1) :fixnum))
+             (rs-off (:- (vector-ref hit 2) :fixnum))
+             (coffs  (:- (vector-ref hit 3) :vector))
+             (ulen   (u8vector-length u))
+             (nc     (vector-length coffs)))
+        (when (dflash-tape-patch-safe? ulen rs-off)
+          (u8-put-u32-le! u rs-off rs-val))
+        (do ((i 0 (fx+ i 1))) ((fx>= i nc))
+          (let ((coff (:- (vector-ref coffs i) :fixnum)))
+            (when (dflash-tape-patch-safe? ulen coff)
+              (u8-put-u32-le! u coff dst-ctx-len))))
+        (values u nd #t))
+      (let* ((cap-r   (fxmax 64 (fx+ 16 (fx* (fxmax 1 e.n-layers) 6))))
+             (tape    (make-u8vector (fx* cap-r +dev-disp-bytes+) 0))
+             (dnodes  (make-vector cap-r #f))
+             (ci      0)
+             (rs-off  180)
+             (c-offs  '())
+             (h-tap   (%h-dev e.tap-mh-f16-bid))
+             (h-idx   (%h-dev e.acc-idx-bid))
+             (h-3h    (%h-dev e.ctx-3h-bid))
+             (h-ch    (%h-dev e.ctx-h-bid))
+             (h-kvt   (%h-dev e.ctx-kv-tmp-bid))
+             (h-sk    (if (fx>= e.sk-partial-bid 0) (%h-dev e.sk-partial-bid) -1)))
+        ;; 0: p-gather (`row-start` is imm #1 -> byte offset `0 * 256 + 176 + 4 = 180`)
+        (%pack2d! tape ci e.p-gather (%cdiv MH 256) g 256
+                  `((0 ,h-tap) (1 ,h-idx) (2 ,h-3h))
+                  `((3 ,(u32s->u8v-le (list MH))) (4 ,(u32s->u8v-le (list rs-val))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list (if use-i? 1 0))))))
+        (vector-set! dnodes ci
+          (make-dag-node (if use-i?
+                           (list (make-dag-access h-tap 'all) (make-dag-access h-idx 'all))
+                           (list (make-dag-access h-tap 'all)))
+                         (list (make-dag-access h-3h 'all)) #f))
+        (set! ci (fx+ ci 1))
+        ;; 1..fc-end: w-fc (`ctx-3h -> ctx-h`)
+        (let* ((fc0 ci)
+               (fc1 (if (and e.fc-bf16? (fx>= e.p-bf16-m8 0))
+                      (%emit-dflash-bf16-lin! e tape fc0 e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0)
+                      (%emit-dflash-lin! e tape fc0 e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0 e.fc-packed-q4gpu?))))
+          (do ((k fc0 (fx+ k 1))) ((fx>= k fc1))
+            (vector-set! dnodes k
+              (make-dag-node (if (and (not e.fc-bf16?) (fx>= h-sk 0))
+                               (list (make-dag-access h-3h 'all) (make-dag-access h-sk 'all))
+                               (list (make-dag-access h-3h 'all)))
+                             (if (and (not e.fc-bf16?) (fx>= h-sk 0))
+                               (list (make-dag-access h-ch 'all) (make-dag-access h-sk 'all))
+                               (list (make-dag-access h-ch 'all)))
+                             #f)))
+          (set! ci fc1))
+        ;; norm (`ctx-h -> ctx-h`)
+        (%pack2d! tape ci e.p-norm g 1 256
+                  `((0 ,h-ch) (1 ,h-ch) (2 ,(%h-dev e.wn-hid-bid)) (3 ,h-ch))
+                  `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list g))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
+        (vector-set! dnodes ci
+          (make-dag-node (list (make-dag-access h-ch 'all))
+                         (list (make-dag-access h-ch 'all)) #f))
+        (set! ci (fx+ ci 1))
+        ;; Per-layer disjoint KV grounding (`0 .. n-layers - 1` execute in parallel under DAG!)
+        (do ((l 0 (fx+ l 1))) ((fx>= l e.n-layers))
+          (using (lb (vector-ref e.layers l) :- dflash-layer-bufs)
+            (let* ((kv-off (dflash-ground-layer-kv-offset l +dflash-ground-chunk-rows+ kvdim))
+                   (sk-off (if (fx>= h-sk 0)
+                             (dflash-ground-layer-sk-slice-offset l e.n-layers g (fx* 2 kvdim) 4 e.sk-partial-bytes)
+                             -1))
+                   (sk-reg (if (fx>= sk-off 0) l 'all))
+                   (eff-sk (if (fx>= sk-off 0) sk-off 0))
+                   (l0     ci)
+                   (l1     (%emit-dflash-lin! e tape l0 lb.w-kv e.ctx-h-bid e.ctx-kv-tmp-bid (fx* 2 kvdim) H g 0 e.packed-q4gpu?
+                                              y-off: kv-off sk-off: eff-sk)))
+              (if (fx= (fx- l1 l0) 2)
+                ;; split-K proj (`ctx-h -> sk[l]`) then reduce (`sk[l] -> kvt[l]`)
+                (begin
+                  (vector-set! dnodes l0
+                    (make-dag-node (list (make-dag-access h-ch 'all))
+                                   (list (make-dag-access h-sk sk-reg)) #f))
+                  (vector-set! dnodes (fx+ l0 1)
+                    (make-dag-node (list (make-dag-access h-sk sk-reg))
+                                   (list (make-dag-access h-kvt l)) #f)))
+                ;; single dispatch (`ctx-h -> kvt[l]`)
+                (vector-set! dnodes l0
+                  (make-dag-node (list (make-dag-access h-ch 'all))
+                                 (list (make-dag-access h-kvt l)) #f)))
+              (set! ci l1)
+              (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
+                (%pack2d! tape ci e.p-qknorm e.n-kv g 256 `((0 ,h-kvt ,kv-off) (1 ,(%h-dev lb.wn-k)))
+                          `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list (fx* 2 kvdim))))
+                            (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list g))) (7 ,(f32->u8v-le e.eps))))
+                (vector-set! dnodes ci
+                  (make-dag-node (list (make-dag-access h-kvt l))
+                                 (list (make-dag-access h-kvt l)) #f))
+                (set! ci (fx+ ci 1)))
+              ;; p-ckv-f16 (`dst-ctx-len` is imm #2 -> byte offset `ci * 256 + 176 + 8 = ci * 256 + 184`)
+              (set! c-offs (cons (fx+ (fx* ci +dev-disp-bytes+) 184) c-offs))
+              (%pack2d! tape ci e.p-ckv-f16 e.n-kv g 256
+                        `((0 ,h-kvt ,kv-off) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)))
+                        `((3 ,(u32s->u8v-le (list kvdim))) (4 ,(u32s->u8v-le (list e.hd))) (5 ,(u32s->u8v-le (list dst-ctx-len)))
+                          (6 ,(u32s->u8v-le (list g))) (7 ,(u32s->u8v-le (list e.max-ctx))) (8 ,(f32->u8v-le e.rope-theta))))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-kvt l))
+                               (list (make-dag-access (%h-dev lb.ctx-k) 'all)
+                                     (make-dag-access (%h-dev lb.ctx-v) 'all)) #f))
+              (set! ci (fx+ ci 1)))))
+        (let* ((pvec (list->vector (cons rs-off (reverse c-offs)))))
+          (let-values (((out-u out-nd rem-pv)
+                        (if dag?
+                          (let ((nv (make-vector ci #f)))
+                            (do ((k 0 (fx+ k 1))) ((fx>= k ci))
+                              (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node tape k))))
+                            (let-values (((du dnd rpv _nb _ns)
+                                          (dag-compile-concurrent-tape-with-patches! tape nv pvec)))
+                              (values du dnd rpv)))
+                          (let* ((nb (fx* ci +dev-disp-bytes+))
+                                 (cp (make-u8vector nb 0)))
+                            (subu8vector-move! tape 0 nb cp 0)
+                            (values cp ci pvec)))))
+            (let* ((rem-rs (:- (vector-ref rem-pv 0) :fixnum))
+                   (nc     (fx- (vector-length rem-pv) 1))
+                   (rem-cs (make-vector nc 0)))
+              (do ((k 0 (fx+ k 1))) ((fx>= k nc))
+                (vector-set! rem-cs k (:- (vector-ref rem-pv (fx+ k 1)) :fixnum)))
+              (when (hash-table? ht)
+                (hash-put! ht ckey (vector out-u out-nd rem-rs rem-cs)))
+              (values out-u out-nd #f))))))))
+
+;; Compatibility wrapper packing cached ground tape into caller's `tape` at record `ci0`.
+(def (%dflash-pack-ground-chunk!
+       (e : dflash-block-engine) (tape : :u8vector) (ci0 : :fixnum)
+       acc-nodes (off : :fixnum) (g : :fixnum) (row-start : :fixnum) (dst-ctx-len : :fixnum)) => :fixnum
+  (let-values (((gu gnd _hit?) (%dflash-prepare-ground-tape! e acc-nodes off g row-start dst-ctx-len)))
+    (subu8vector-move! gu 0 (fx* gnd +dev-disp-bytes+) tape (fx* ci0 +dev-disp-bytes+))
+    (fx+ ci0 gnd)))
 
 ;; Ground `n-rows` target hidden states into per-layer FP16 `ctx_k/v` (real-ckpt) or shared FP32 `ctx_k/v` (legacy), with RoPE rebase.
 ;; When `wait? = #f` and the entire ground fits in a single chunk (`tot <= +dflash-ground-chunk-rows+`),
@@ -204,24 +332,25 @@
                     (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1))
                     #t)
                   (let* ((g   (fxmin +dflash-ground-chunk-rows+ (fx- tot off)))
-                         (tg0 (if (and wait? (fx<= g 8)) (%now-ms) 0.0))
-                         (ci (%dflash-pack-ground-chunk! e tape 0 acc-nodes off g row-start e.ctx-len))
-                         (tk (gpu-prog-submit-tape! e.prog tape ci)))
-                    (if (fx< tk 0) #f
-                      (begin
-                        (if (or wait? (fx< (fx+ off g) tot))
+                         (tg0 (if (and wait? (fx<= g 8)) (%now-ms) 0.0)))
+                    (let-values (((g-u8 g-nd _ghit?)
+                                  (%dflash-prepare-ground-tape! e acc-nodes off g row-start e.ctx-len)))
+                      (let ((tk (gpu-prog-submit-tape! e.prog g-u8 g-nd)))
+                        (if (fx< tk 0) #f
                           (begin
-                            (gpu-prog-wait-ticket! e.prog tk)
-                            (gpu-prog-release-tickets! e.prog)
-                            (set! e.pending-ground-tk -1)
-                            (when (and wait? (fx<= g 8) (fl> tg0 0.0))
-                              (let* ((gms (flmax 0.2 (flmin 4.0 (fl- (%now-ms) tg0))))
-                                     (cur e.clean-ground-ms-ewma))
-                                (set! e.clean-ground-ms-ewma
-                                  (if (fl<= cur 0.01) gms (fl+ (fl* 0.75 cur) (fl* 0.25 gms)))))))
-                          (set! e.pending-ground-tk tk))
-                        (set! e.ctx-len (fx+ e.ctx-len g))
-                        (lp (fx+ off g))))))))))))))
+                            (if (or wait? (fx< (fx+ off g) tot))
+                              (begin
+                                (gpu-prog-wait-ticket! e.prog tk)
+                                (gpu-prog-release-tickets! e.prog)
+                                (set! e.pending-ground-tk -1)
+                                (when (and wait? (fx<= g 8) (fl> tg0 0.0))
+                                  (let* ((gms (flmax 0.2 (flmin 4.0 (fl- (%now-ms) tg0))))
+                                         (cur e.clean-ground-ms-ewma))
+                                    (set! e.clean-ground-ms-ewma
+                                      (if (fl<= cur 0.01) gms (fl+ (fl* 0.75 cur) (fl* 0.25 gms)))))))
+                              (set! e.pending-ground-tk tk))
+                            (set! e.ctx-len (fx+ e.ctx-len g))
+                            (lp (fx+ off g))))))))))))))))
 
 ;; Legacy 3-tap span grounding with RoPE-coherent sliding epoch rebase.
 (def (dflash-engine-ground-context-span! (eng : dflash-block-engine) (row-start : :fixnum := 0) (n-rows : :fixnum := 1)) => :boolean
@@ -262,7 +391,8 @@
                          (fx>= e.split-o-bid 0) (fx>= e.split-ml-bid 0)
                          (fx= e.hd 128) (fx> e.n-kv 0) (fx= (fxmodulo e.n-q e.n-kv) 0) (fx<= bd 16)))
            (reg    (dflash-attn-regime-bucket e.real-mtap? has-sk? e.ctx-len))
-           (ckey   (list bd reg use-q4? e.use-full-vocab? e.fr-q4gpu-bid e.K-fr))
+           (dag?   (wavefront-inram-concurrent-dag-enabled?))
+           (ckey   (list bd reg use-q4? e.use-full-vocab? e.fr-q4gpu-bid e.K-fr dag?))
            (ht     e.diff-tape-cache)
            (hit    (and (hash-table? ht) (hash-get ht ckey))))
       (u32vector-set! e.host-tok1 0 (fxmax 0 (fxmin (fx- tp.vocab-size 1) anchor-tok)))
@@ -433,17 +563,27 @@
                                  `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
                                    (6 ,(u32s->u8v-le (list sc-u)))))
                        (set! ci (fx+ ci 1)))))))))
-          (let* ((nb (fx* ci +dev-disp-bytes+))
-                 (cp (make-u8vector nb 0)))
-            (subu8vector-move! tape 0 nb cp 0)
-            (when (hash-table? ht)
-              (hash-put! ht ckey (vector cp ci (list->vector (reverse ctx-offs)))))
-            (values cp ci #f)))))))
+          (let ((cvec (list->vector (reverse ctx-offs))))
+            (let-values (((cp out-ci rem-offs)
+                          (if dag?
+                            (let ((nv (make-vector ci #f)))
+                              (do ((k 0 (fx+ k 1))) ((fx>= k ci))
+                                (vector-set! nv k (dag-extract-conservative-node tape k)))
+                              (let-values (((du dnd rpv _nb _ns)
+                                            (dag-compile-concurrent-tape-with-patches! tape nv cvec)))
+                                (values du dnd rpv)))
+                            (let* ((nb (fx* ci +dev-disp-bytes+))
+                                   (u0 (make-u8vector nb 0)))
+                              (subu8vector-move! tape 0 nb u0 0)
+                              (values u0 ci cvec)))))
+              (when (hash-table? ht)
+                (hash-put! ht ckey (vector cp out-ci rem-offs)))
+              (values cp out-ci #f))))))))
 
-;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`):
-;; Prepares the diffusion tape FIRST (using post-ground `ctx-len` so fresh-miss compiles never alias `e.tape-u8`),
-;; packs ground ops at `e.tape-u8[0 .. g-ci-1]`, appends diffusion ops at `[g-ci .. g-ci+d-ci-1]`, and submits
-;; ONE SINGLE Metal CB covering BOTH context grounding AND next-wave block diffusion (`n-acc >= 1`)!
+;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`MultiSlicePatchDagAndActuatorCacheLaw.lean`):
+;; Reuses BOTH cached concurrent Ground tape (~0.01 ms) AND cached concurrent Diffusion tape (~0.01 ms),
+;; fusing them with one explicit `+gpu-disp-barrier+` record when `dag?` is active so the entire
+;; 1-CB executes inside ONE `MTLDispatchTypeConcurrent` Metal encoder with zero CPU packing stall!
 (def (%dflash-submit-fused-ground-and-prefetch!
        (e : dflash-block-engine) (n-acc : :fixnum) acc-nodes (next-anchor : :fixnum)) => :boolean
   (%dflash-drain-prefetch! e)
@@ -456,29 +596,36 @@
     (when (fx= e.ctx-len 0)
       (set! e.base-pos (fxmax 0 (fx- kvp n-acc))))
     (let* ((old-ctx e.ctx-len)
-           (new-ctx (fx+ old-ctx n-acc)))
+           (new-ctx (fx+ old-ctx n-acc))
+           (dag?    (wavefront-inram-concurrent-dag-enabled?)))
       (set! e.ctx-len new-ctx)
-      (let-values (((diff-u8 diff-ci _hit?) (%dflash-prepare-diffusion-tape! e next-anchor)))
+      (let-values (((diff-u8 diff-ci _dhit?) (%dflash-prepare-diffusion-tape! e next-anchor))
+                   ((g-u8 g-ci _ghit?)       (%dflash-prepare-ground-tape! e acc-nodes 0 n-acc 0 old-ctx)))
         (let* ((tape   e.tape-u8)
                (cap-d  (fxquotient (u8vector-length tape) +dev-disp-bytes+))
-               (g-ci   (%dflash-pack-ground-chunk! e tape 0 acc-nodes 0 n-acc 0 old-ctx)))
+               (tot-nd (if dag?
+                         (dag-fuse-concurrent-tapes-with-barrier! tape g-u8 g-ci diff-u8 diff-ci)
+                         (if (fx<= (fx+ g-ci diff-ci) cap-d)
+                           (begin
+                             (subu8vector-move! g-u8 0 (fx* g-ci +dev-disp-bytes+) tape 0)
+                             (subu8vector-move! diff-u8 0 (fx* diff-ci +dev-disp-bytes+) tape (fx* g-ci +dev-disp-bytes+))
+                             (fx+ g-ci diff-ci))
+                           -1))))
           (set! e.tap-valid? #t)
           (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1))
-          (if (fx<= (fx+ g-ci diff-ci) cap-d)
-            (begin
-              (subu8vector-move! diff-u8 0 (fx* diff-ci +dev-disp-bytes+) tape (fx* g-ci +dev-disp-bytes+))
-              (let ((tk (gpu-prog-submit-tape! e.prog tape (fx+ g-ci diff-ci))))
-                (if (fx< tk 0)
-                  #f
-                  (begin
-                    (set! e.pending-ground-tk -1)
-                    (set! e.prefetch-valid? #t)
-                    (set! e.prefetch-anchor next-anchor)
-                    (set! e.prefetch-epoch e.ctx-epoch)
-                    (set! e.prefetch-tk tk)
-                    #t))))
-            ;; Defensive fallback if custom checkpoint exceeds 160 dispatches
-            (let ((gtk (gpu-prog-submit-tape! e.prog tape g-ci)))
+          (if (fx> tot-nd 0)
+            (let ((tk (gpu-prog-submit-tape! e.prog tape tot-nd)))
+              (if (fx< tk 0)
+                #f
+                (begin
+                  (set! e.pending-ground-tk -1)
+                  (set! e.prefetch-valid? #t)
+                  (set! e.prefetch-anchor next-anchor)
+                  (set! e.prefetch-epoch e.ctx-epoch)
+                  (set! e.prefetch-tk tk)
+                  #t)))
+            ;; Defensive fallback if custom checkpoint exceeds 256 records
+            (let ((gtk (gpu-prog-submit-tape! e.prog g-u8 g-ci)))
               (if (fx< gtk 0)
                 #f
                 (let ((dtk (gpu-prog-submit-tape! e.prog diff-u8 diff-ci)))

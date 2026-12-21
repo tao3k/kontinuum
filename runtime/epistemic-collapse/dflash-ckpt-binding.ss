@@ -57,6 +57,7 @@
 (def (dflash-engine-load-safetensors! (eng : dflash-block-engine) path-or-u8 shortlist-u32: (shortlist-u32 #f)) => :boolean
   (using (e eng :- dflash-block-engine)
     (when (hash-table? e.diff-tape-cache) (hash-clear! e.diff-tape-cache))
+    (when (hash-table? e.ground-tape-cache) (hash-clear! e.ground-tape-cache))
     (let* ((src (dflash-open-st-source path-or-u8)) (cfg (dflash-read-sibling-config path-or-u8)))
       (if (not src) #f
         (let* ((idx (dflash-st-source-index src)) (H e.H)
@@ -191,7 +192,7 @@
                             (set! e.tap-mh-f16-bid (gpu-prog-alloc-raw-buf! e.prog (* +dflash-tap-buf-rows+ fc-c 2) 0))
                             (set! e.ctx-3h-bid (gpu-prog-alloc-raw-buf! e.prog (* gr fc-c 4) 0))
                             (set! e.ctx-h-bid (gpu-prog-alloc-raw-buf! e.prog (* gr H 4) 0))
-                            (set! e.ctx-kv-tmp-bid (gpu-prog-alloc-raw-buf! e.prog (* gr 2 kvdim 4) 0)))
+                            (set! e.ctx-kv-tmp-bid (gpu-prog-alloc-raw-buf! e.prog (* (fxmax 1 n-lay) (dflash-ground-layer-kv-slice-bytes gr kvdim)) 0)))
                           (begin
                             (set! e.w-ctx-kv-bid (dflash-src-upload-q4gpu! e.prog src (list (or e-ck ek0) (or e-cv ev0)) #f e.p-bf16-q4 -1 -1 -1 e.tape-u8))
                             (set! e.wn-ctx-k-bid (if e-ck -1 k0-norm))
@@ -286,6 +287,7 @@
   (using (e eng :- dflash-block-engine)
     (%dflash-drain-prefetch! e)
     (when (hash-table? e.diff-tape-cache) (hash-clear! e.diff-tape-cache))
+    (when (hash-table? e.ground-tape-cache) (hash-clear! e.ground-tape-cache))
     (let ((n-sl (if (and (fx>= e.frspec-ids-bid 0) (u32vector? ids-u32)) (fxmin e.K-fr (u32vector-length ids-u32)) 0)))
       (if (fx<= n-sl 0) #f
         (begin

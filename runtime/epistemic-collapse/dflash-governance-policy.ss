@@ -102,7 +102,10 @@
   dflash-turn-horizon-preserved-block-size
   dflash-warm-prime-block-sizes
   dflash-splitk-linear-splits
-  dflash-dual-qknorm-admissible?)
+  dflash-dual-qknorm-admissible?
+  dflash-ground-layer-kv-slice-bytes
+  dflash-ground-layer-kv-offset
+  dflash-ground-layer-sk-slice-offset)
 
 ;; Runtime live residency probes (require `pre-wired-expert-slab-driver`).
 (def (%dflash-inram-strided? prog) => :boolean
@@ -202,3 +205,6 @@
 (def dflash-warm-prime-block-sizes                dfg.warm-prime-block-sizes)
 (def dflash-splitk-linear-splits                  dfg.splitk-linear-splits)
 (def dflash-dual-qknorm-admissible?               dfg.dual-qknorm-admissible?)
+(def dflash-ground-layer-kv-slice-bytes           dfg.ground-layer-kv-slice-bytes)
+(def dflash-ground-layer-kv-offset                dfg.ground-layer-kv-offset)
+(def dflash-ground-layer-sk-slice-offset          dfg.ground-layer-sk-slice-offset)

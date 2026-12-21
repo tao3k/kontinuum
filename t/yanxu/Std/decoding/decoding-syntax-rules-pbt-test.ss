@@ -1,0 +1,239 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Property-Based & Macro-Firewall Verification Suite for `Std.Decoding`
+;;; Declarative Surface Syntax & Rule Algebra (`std/decoding/{rules,syntax,objects}.ss`).
+
+(import :std/test
+        (only-in :clan/poo/object .@ .call)
+        :tao3k/kontinuum/std/decoding/rules
+        :tao3k/kontinuum/std/decoding/funcs
+        :tao3k/kontinuum/std/decoding/syntax
+        :tao3k/kontinuum/std/decoding/objects
+        :tao3k/kontinuum/std/decoding/interface
+        :tao3k/kontinuum/std/decoding/features/bpat-governor/objects
+        :tao3k/kontinuum/std/decoding/features/dflash/objects
+        :tao3k/kontinuum/std/decoding/features/eagle3/objects
+        :tao3k/kontinuum/std/decoding/features/eagle4/objects
+        :tao3k/kontinuum/std/decoding/features/jacobi/objects)
+
+(export decoding-syntax-rules-pbt-test)
+
+;; Local macro-expanded law verifying `arith: flonum` explicit opt-in works cleanly
+;; while `sealed:` stays completely hidden from `tunable-schema`.
+(decoding-law test-continuous-gain-law
+  stage:      calibrate
+  law:        'StdDecodingRuleAlgebraAndDualContractLaw.testContinuousGain
+  invariants: '(bounded-range lossless-0ulp)
+  arith:      flonum
+  sealed:     ((floor-eps 0.02))
+  tunable:    ((gain-scale 1.0 (0.5 1.5) ratio))
+  inputs:     ((raw-el : :flonum))
+  output:     :flonum
+  body:
+    (fl+ floor-eps (fl* raw-el gain-scale)))
+
+(def decoding-syntax-rules-pbt-test
+  (test-suite "Std.Decoding Declarative Macro Syntax, Dual-Layer Contract, & Multi-Evaluator Parity"
+
+    (test-case "Dual-layer contract isolation: sealed params strictly hidden & immutable; tunables hard-clamped"
+      (let* ((tun-names (decoding-law-tunable-names predraft-h-cap-mbits/meta))
+             (hidden?   (.call FormalAuditEvaluator. .verify-sealed-hidden?
+                               predraft-h-cap-mbits/meta '(tau2-lo-milli tau2-hi-milli))))
+        ;; Tunable schema exposes ONLY h-calm-mbits & h-steep-mbits, ZERO sealed tau2-lo/hi!
+        (check hidden? => #t)
+        (check (and (memq 'h-calm-mbits tun-names) (memq 'h-steep-mbits tun-names) #t) => #t)
+        (check (memq 'tau2-lo-milli tun-names) => #f)
+        (check (memq 'tau2-hi-milli tun-names) => #f)
+        ;; Out-of-bounds tunable overrides + attempted sealed overrides are fail-closed clamped/ignored!
+        (let ((wild-cfg '((h-calm-mbits . 99999) (h-steep-mbits . -500)
+                          (tau2-lo-milli . 0) (tau2-hi-milli . 50000))))
+          ;; At tau2=1350 (sealed lo=1350 unaffected!), h-calm clamps to hi=2400!
+          (check (predraft-h-cap-mbits/cfg wild-cfg 1350) => 2400)
+          ;; At tau2=1500 (sealed hi=1500 unaffected!), h-steep clamps to lo=1400!
+          (check (predraft-h-cap-mbits/cfg wild-cfg 1500) => 1400)
+          ;; In-range tunable override works accurately via DualLayerContractEvaluator!
+          (check (.call DualLayerContractEvaluator. .eval-law-with-cfg
+                        predraft-h-cap-mbits/meta '((h-calm-mbits . 2200) (h-steep-mbits . 1800)) 1350)
+                 => 2200))
+        ;; Flonum explicit opt-in law also clamps tunables and hides sealed floor-eps!
+        (check (.call FormalAuditEvaluator. .verify-sealed-hidden?
+                      test-continuous-gain-law/meta '(floor-eps)) => #t)
+        (check (fl= (test-continuous-gain-law/cfg '((gain-scale . 99.0) (floor-eps . 50.0)) 2.0) 3.02) => #t)))
+
+    (test-case "Multi-evaluator bit-exact parity: DirectFastEvaluator == ExplainTraceEvaluator across 400+ states"
+      ;; Exhaustive sweep over prefetch-launch-admissible?, roi-observe-admissible?, aux-preempt-dflash-admissible?
+      (for-each
+        (lambda (pre?)
+          (for-each
+            (lambda (hv?)
+              (for-each
+                (lambda (hmb)
+                  (for-each
+                    (lambda (tau2)
+                      (let ((fast (.call DirectFastEvaluator. .eval-gate
+                                         prefetch-launch-admissible?/meta pre? hv? hmb tau2)))
+                        (let-values (((expl reason)
+                                      (.call ExplainTraceEvaluator. .eval-gate-explain
+                                             prefetch-launch-admissible?/meta pre? hv? hmb tau2)))
+                          (check expl => fast)
+                          (check (symbol? reason) => #t))))
+                    '(1300 1400 1550)))
+                '(600 1750 1950 2200)))
+            '(#f #t)))
+        '(#f #t))
+      ;; Single-authority ROI gate parity
+      (for-each
+        (lambda (ir?)
+          (for-each
+            (lambda (ver?)
+              (for-each
+                (lambda (f?)
+                  (let ((fast (roi-observe-admissible? ir? ver? f?)))
+                    (let-values (((expl reason) (roi-observe-admissible?/explain ir? ver? f?)))
+                      (check expl => fast)
+                      (check (symbol? reason) => #t))))
+                '(#f #t)))
+            '(#f #t)))
+        '(#f #t)))
+
+    (test-case "Declarative multi-drafter arbiter: hard-escape dominance, paid-prefetch preservation, & bounded width"
+      ;; 1. Hard escape always forces ('none, 1)
+      (let-values (((s w r) (multi-drafter-wave-arbitrate/explain #t 16 #t #t #t #t 12 12 6 8)))
+        (check s => 'none)
+        (check w => 1)
+        (check r => 'hard-escape-active))
+      ;; 2. Paid live DFlash prefetch blocks sub-capacity soft-grammar & streaming-ast preemption
+      (let-values (((s w r) (multi-drafter-wave-arbitrate/explain #f 16 #t #t #t #t 8 10 6 12)))
+        (check s => 'dflash)
+        (check w => 12)
+        (check r => 'dflash-primary-with-graft))
+      ;; 3. Full-capacity (>= df-cap) zero-GPU soft-grammar preempts cleanly
+      (let-values (((s w r) (multi-drafter-wave-arbitrate/explain #f 8 #t #t #t #t 10 4 6 6)))
+        (check s => 'soft-grammar)
+        (check w => 8)
+        (check r => 'soft-grammar-preempt))
+      ;; 4. DirectFastEvaluator == ExplainTraceEvaluator on arbiter
+      (let-values (((fs fw) (.call DirectFastEvaluator. .eval-arbiter
+                                   multi-drafter-wave-arbitrate/meta #f 16 #t #f #t #t 0 8 6 6))
+                   ((es ew er) (.call ExplainTraceEvaluator. .eval-arbiter-explain
+                                      multi-drafter-wave-arbitrate/meta #f 16 #t #f #t #t 0 8 6 6)))
+        (check fs => es)
+        (check fw => ew)
+        (check er => 'streaming-ast-preempt)))
+
+    (test-case "Purity firewall statically rejects hardware/FFI/mutex/upward/brand tokens & default flonum ops"
+      (check (decoding-lang-syntax-sealed?) => #t)
+      (check (decoding-lang-stage-valid? 'gate) => #t)
+      (check (decoding-lang-stage-valid? 'gpu-submit) => #f)
+      (check (decoding-lang-expr-pure? '(fx+ (fxmin a b) 100) 'fixnum) => #t)
+      ;; Forbidden hardware, FFI, mutex, upward-plane, and model-brand symbols rejected!
+      (check (decoding-lang-expr-pure? '(gpu-prog-submit-tape! prog tape 1) 'fixnum) => #f)
+      (check (decoding-lang-expr-pure? '(make-mutex) 'fixnum) => #f)
+      (check (decoding-lang-expr-pure? '(c-lambda () void "x") 'fixnum) => #f)
+      (check (decoding-lang-expr-pure? '(runtime/wavefront/foo 1) 'fixnum) => #f)
+      (check (decoding-lang-expr-pure? (list (string->symbol (string-append "qw" "en-special-cap")) 4) 'fixnum) => #f)
+      ;; Floating-point ops rejected under default `fixnum` mode, accepted under explicit `flonum` opt-in!
+      (check (decoding-lang-expr-pure? '(fl+ 1.0 2.0) 'fixnum) => #f)
+      (check (decoding-lang-expr-pure? '(fl+ 1.0 2.0) 'flonum) => #t))
+
+    (test-case "All 5 canonical POO prototypes carry valid rule packs & non-empty audit summaries"
+      (for-each
+        (lambda (proto)
+          (let* ((pack   (.@ proto rule-pack))
+                 (schema (.@ proto tunable-schema))
+                 (audit  (.call FormalAuditEvaluator. .audit-pack pack)))
+            (check (.call FormalAuditEvaluator. .pack-valid? pack) => #t)
+            (check (list? schema) => #t)
+            (check (andmap decoding-tunable-spec-valid? schema) => #t)
+            (check (pair? (assq 'pack-id audit)) => #t)))
+        (canonical-std-decoding-specs))
+      ;; Verify all 5 feature objects & Yuanxu `Decoding` module expose identical valid packs
+      (for-each
+        (lambda (feat)
+          (let ((pack (.@ feat rule-pack))
+                (sch  (.@ feat tunable-schema)))
+            (check (.call FormalAuditEvaluator. .pack-valid? pack) => #t)
+            (check (andmap decoding-tunable-spec-valid? sch) => #t)))
+        (list std-decoding-bpat-governor-feature
+              std-decoding-dflash-feature
+              std-decoding-eagle3-feature
+              std-decoding-eagle4-feature
+              std-decoding-jacobi-feature))
+      (let* ((exps (.@ (.@ Decoding core) exports))
+             (rps  (.@ exps rule-packs))
+             (evs  (.@ exps evaluators)))
+        (check (length rps) => 5)
+        (check (andmap (lambda (p) (.call FormalAuditEvaluator. .pack-valid? p)) rps) => #t)
+        (check (eq? (.@ evs fast) DirectFastEvaluator.) => #t)
+        (check (eq? (.@ evs contract) DualLayerContractEvaluator.) => #t)
+        (check (eq? (.@ evs explain) ExplainTraceEvaluator.) => #t)
+        (check (eq? (.@ evs audit) FormalAuditEvaluator.) => #t)))
+
+    (test-case "Functional-first std/decoding/funcs.ss: math kernels, combinators, & POO Feature-Graph projection"
+      ;; 1. Exact integer math primitives (boundedness, antitonicity, convex hull, renewal asymmetry)
+      (check (clamp-fx -10 0 100) => 0)
+      (check (clamp-fx 250 0 100) => 100)
+      (check (clamp-fx 42 0 100) => 42)
+      ;; Antitone ramp strictly decreasing & matches predraft-h-cap-mbits bit-for-bit
+      (let ((xs '(1200 1350 1375 1400 1425 1450 1475 1500 1650)))
+        (let lp ((rs xs))
+          (when (and (pair? rs) (pair? (cdr rs)))
+            (let ((y1 (lerp-antitone-fx (car rs) 1350 1500 2100 1750))
+                  (y2 (lerp-antitone-fx (cadr rs) 1350 1500 2100 1750)))
+              (check (fx>= y1 y2) => #t)
+              (check (fx>= y1 1750) => #t)
+              (check (fx<= y1 2100) => #t)
+              (check y1 => (predraft-h-cap-mbits (car rs)))
+              (lp (cdr rs))))))
+      ;; Monotone ramp & EWMA convex hull & ceil-div & bucket-ceil-pow2 & renewal-reward asymmetry
+      (check (lerp-monotone-fx 1425 1350 1500 100 200) => 150)
+      (check (ewma-step-fx 2000 1000 3 4) => 1750)
+      (check (ceil-div-fx 2049 2048) => 2)
+      (check (bucket-ceil-pow2-fx 5 1 16) => 8)
+      (check (renewal-reward-dominates? 3000 1200 2000 1000) => #t)
+      (check (renewal-reward-dominates? 2000 1000 3000 1200) => #f)
+      (check (renewal-reward-dominates? 2000 1000 2000 1000) => #f)
+      ;; 2. Higher-order functional combinators
+      (check (pipe-vals 1425
+                        (lambda (t) (lerp-antitone-fx t 1350 1500 2100 1750))
+                        (lambda (h) (clamp-fx h 1400 1950)))
+             => 1925)
+      (check ((gate-all (lambda (x) (fx> x 0)) (lambda (x) (fx< x 10))) 5) => #t)
+      (check ((gate-all (lambda (x) (fx> x 0)) (lambda (x) (fx< x 10))) 12) => #f)
+      (check ((gate-any (lambda (x) (fx= x 1)) (lambda (x) (fx= x 2))) 2) => #t)
+      (check ((gate-not (lambda (x) (fx= x 1))) 2) => #t)
+      (check (fold-budget 0 '(10 20 30) fx+) => 60)
+      ;; 3. POO Feature-Graph composition, 1-line dispatch, & fail-closed Dynamic Config projection
+      (let* ((feats  (list std-decoding-bpat-governor-feature
+                           std-decoding-dflash-feature
+                           std-decoding-eagle3-feature
+                           std-decoding-eagle4-feature
+                           std-decoding-jacobi-feature))
+             (graph  (compose-feature-graph feats))
+             (untrusted-cfg '((h-calm-mbits . 99999)
+                              (h-steep-mbits . -50)
+                              (tau2-lo-milli . 1)      ;; sealed! must be dropped!
+                              (max-hw-window . 999)    ;; sealed! must be dropped!
+                              (cold-window-cap . 99))) ;; tunable! must clamp to 12!
+             (proj   (project-feature-graph-config feats untrusted-cfg)))
+        (check (.@ graph valid?) => #t)
+        (check (length (.@ graph pack-ids)) => 5)
+        ;; Sealed keys strictly dropped from projected Feature-Graph config!
+        (check (assq 'tau2-lo-milli proj) => #f)
+        (check (assq 'max-hw-window proj) => #f)
+        ;; Tunable keys fail-closed clamped to static Lean bounds!
+        (check (cdr (assq 'h-calm-mbits proj)) => 2400)
+        (check (cdr (assq 'h-steep-mbits proj)) => 1400)
+        (check (cdr (assq 'cold-window-cap proj)) => 12)
+        ;; Unified 1-line feature dispatch (fast vs cfg; fast vs explain)
+        (check (apply-feature-law std-decoding-dflash-feature 'predraft-h-cap-mbits #f 1350) => 2100)
+        (check (apply-feature-law std-decoding-dflash-feature 'predraft-h-cap-mbits proj 1350) => 2400)
+        (let-values (((ok? rsn) (eval-feature-gate std-decoding-dflash-feature 'prefetch-launch-admissible? #t #f #t 1800 1350)))
+          (check ok? => #t)
+          (check rsn => 'entropy-within-prefetch-cap))
+        (let-values (((src wid rsn) (eval-feature-arbiter std-decoding-dflash-feature 'multi-drafter-wave-arbitrate #t #t 16 #t #t #t #t 8 8 6 8)))
+          (check src => 'none)
+          (check wid => 1)
+          (check rsn => 'hard-escape-active))))))

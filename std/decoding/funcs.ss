@@ -1,0 +1,291 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Pure Functional-First Algorithm Primitives & POO Feature-Graph Combinators
+;;; for `Std.Decoding` (`std/decoding/funcs.ss`).
+;;;
+;;; Grounded 1-to-1 in:
+;;;   - Lean 4: `dev/proofs/lean/ShannonEntropyBpat/StdDecodingFunctionalPrimitivesAndFeatureGraphLaw.lean`
+;;;   - Quint:  `dev/proofs/quint/std_decoding_functional_primitives_and_feature_graph_spec.qnt` (5/5 mutants)
+;;;
+;;; Strictly Tier-1 pure Gerbil Scheme: ZERO algorithm instances (`dflash`/`eagle`/etc.),
+;;; ZERO upward imports (`runtime/`, `kernel/`, `models/`, `server/`), ZERO C/FFI, ZERO mutexes.
+
+(import (only-in :clan/poo/object .o .@ .call object?)
+        "rules.ss")
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(export
+  ;; 1. Exact Fixnum/Flonum Mathematical Primitives (Lean 4 bit-isomorphic)
+  clamp-fx
+  clamp-fl
+  lerp-antitone-fx
+  lerp-monotone-fx
+  ewma-step-fx
+  ceil-div-fx
+  ratio-bps-fx
+  renewal-reward-dominates?
+  bucket-ceil-pow2-fx
+  band-select-3
+  ;; 2. Functional-First Higher-Order Combinators
+  pipe-vals
+  compose-fns
+  gate-all
+  gate-any
+  gate-not
+  fold-budget
+  ;; 3. POO Feature-Graph Inspection, Composition & Fail-Closed Config Projection
+  feature-pack
+  feature-tunable-schema
+  feature-law
+  feature-gate
+  feature-arbiter
+  apply-feature-law
+  eval-feature-gate
+  eval-feature-arbiter
+  compose-feature-graph
+  project-feature-graph-config)
+
+;; ============================================================================
+;; 1. Exact Fixnum/Flonum Mathematical Primitives (Lean 4 `Int`/`Nat` Isomorphic)
+;; ============================================================================
+
+;; Exact `[lo, hi]` integer clamp (`clampInt` in Lean 4).
+(def (clamp-fx (x : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (cond
+    ((fx< x lo) lo)
+    ((fx> x hi) hi)
+    (else x)))
+
+;; Exact `[lo, hi]` flonum clamp.
+(def (clamp-fl (x : :flonum) (lo : :flonum) (hi : :flonum)) => :flonum
+  (cond
+    ((fl< x lo) lo)
+    ((fl> x hi) hi)
+    (else x)))
+
+;; Exact antitone piecewise-linear integer ramp (`lerpAntitoneInt` in Lean 4):
+;; returns `max(y-hi, y-lo)` at `x <= x-lo`, `min(y-hi, y-lo)` at `x >= x-hi`,
+;; decreasing monotonically via exact integer floor interpolation in between.
+(def (lerp-antitone-fx (x : :fixnum) (x-lo : :fixnum) (x-hi : :fixnum)
+                       (y-hi : :fixnum) (y-lo : :fixnum)) => :fixnum
+  (let ((hi-y (fxmax y-hi y-lo))
+        (lo-y (fxmin y-hi y-lo)))
+    (cond
+      ((fx<= x x-lo) hi-y)
+      ((fx>= x x-hi) lo-y)
+      ((fx<= x-hi x-lo) hi-y)
+      (else
+       (fx- hi-y
+            (fxquotient (fx* (fx- x x-lo) (fx- hi-y lo-y))
+                        (fx- x-hi x-lo)))))))
+
+;; Exact monotone-increasing piecewise-linear integer ramp (`lerpMonotoneInt` in Lean 4).
+(def (lerp-monotone-fx (x : :fixnum) (x-lo : :fixnum) (x-hi : :fixnum)
+                       (y-lo : :fixnum) (y-hi : :fixnum)) => :fixnum
+  (let ((lo-y (fxmin y-lo y-hi))
+        (hi-y (fxmax y-lo y-hi)))
+    (cond
+      ((fx<= x x-lo) lo-y)
+      ((fx>= x x-hi) hi-y)
+      ((fx<= x-hi x-lo) lo-y)
+      (else
+       (fx+ lo-y
+            (fxquotient (fx* (fx- x x-lo) (fx- hi-y lo-y))
+                        (fx- x-hi x-lo)))))))
+
+;; Exact rational-weight integer EWMA (`ewmaStepNat` in Lean 4):
+;; `(w-prev * prev + (den - w-prev) * obs) / den`, strictly convex-hull preserving.
+(def (ewma-step-fx (prev : :fixnum) (obs : :fixnum)
+                   (w-prev : :fixnum) (den : :fixnum)) => :fixnum
+  (if (or (fx<= den 0) (fx< w-prev 0) (fx> w-prev den))
+    prev
+    (fxquotient (fx+ (fx* w-prev prev) (fx* (fx- den w-prev) obs)) den)))
+
+;; Exact positive ceiling division `(num + den - 1) / den` (fail-closed `0` when `num <= 0` or `den <= 0`).
+(def (ceil-div-fx (num : :fixnum) (den : :fixnum)) => :fixnum
+  (if (or (fx<= num 0) (fx<= den 0))
+    0
+    (fxquotient (fx+ num (fx- den 1)) den)))
+
+;; Exact basis-points integer ratio `(num * 10000) / den` (fail-closed `0` when `den <= 0`).
+(def (ratio-bps-fx (num : :fixnum) (den : :fixnum)) => :fixnum
+  (if (fx<= den 0)
+    0
+    (quotient (* num 10000) den)))
+
+;; Exact cross-multiplied zero-division renewal-reward dominance test
+;; (`renewalRewardDominates` in Lean 4): strictly irreflexive, asymmetric, scale-invariant.
+(def (renewal-reward-dominates? (el-a : :fixnum) (cost-a : :fixnum)
+                                (el-b : :fixnum) (cost-b : :fixnum)) => :boolean
+  (and (fx> cost-a 0)
+       (fx> cost-b 0)
+       (> (* el-a cost-b) (* el-b cost-a))))
+
+;; Exact power-of-2 hardware tile bucketing clamped to `[lo, hi]`.
+(def (bucket-ceil-pow2-fx (n : :fixnum) (lo : :fixnum := 1) (hi : :fixnum := 16)) => :fixnum
+  (let ((c (clamp-fx n lo hi)))
+    (let lp ((b 1))
+      (if (or (fx>= b c) (fx>= b hi))
+        (clamp-fx b lo hi)
+        (lp (fx* b 2))))))
+
+;; 3-regime threshold selector: `<= lo-thr` -> `v-lo`, `<= hi-thr` -> `v-mid`, else `v-hi`.
+(def (band-select-3 (x : :fixnum) (lo-thr : :fixnum) (hi-thr : :fixnum)
+                    v-lo v-mid v-hi)
+  (cond
+    ((fx<= x lo-thr) v-lo)
+    ((fx<= x hi-thr) v-mid)
+    (else v-hi)))
+
+;; ============================================================================
+;; 2. Functional-First Higher-Order Combinators
+;; ============================================================================
+
+;; Left-to-right pure value pipeline: `(pipe-vals x f1 f2 ...)` == `(f2 (f1 x))`.
+(def (pipe-vals x . fns)
+  (let lp ((acc x) (fs fns))
+    (if (null? fs) acc (lp ((car fs) acc) (cdr fs)))))
+
+;; Right-to-left pure function composition: `((compose-fns f g) x)` == `(f (g x))`.
+(def (compose-fns . fns)
+  (let ((rfs (reverse fns)))
+    (lambda (x)
+      (let lp ((acc x) (fs rfs))
+        (if (null? fs) acc (lp ((car fs) acc) (cdr fs)))))))
+
+;; Short-circuit conjunctive gate predicate combinator.
+(def (gate-all . preds)
+  (lambda args
+    (let lp ((ps preds))
+      (or (null? ps)
+          (and (apply (car ps) args) (lp (cdr ps)))))))
+
+;; Short-circuit disjunctive gate predicate combinator.
+(def (gate-any . preds)
+  (lambda args
+    (let lp ((ps preds))
+      (and (pair? ps)
+           (or (apply (car ps) args) (lp (cdr ps)))))))
+
+;; Gate negation combinator.
+(def (gate-not pred)
+  (lambda args (not (apply pred args))))
+
+;; Pure left fold over a list of items (budget/slice/node accumulation).
+(def (fold-budget init (items : :list) step-fn)
+  (let lp ((acc init) (xs items))
+    (if (null? xs) acc (lp (step-fn acc (car xs)) (cdr xs)))))
+
+;; ============================================================================
+;; 3. POO Feature-Graph Inspection, Composition & Fail-Closed Config Projection
+;; ============================================================================
+
+;; Extracts `decoding-rule-pack-meta` uniformly from a rule pack, POO `Proto.`, or POO feature.
+(def (feature-pack feat-or-proto)
+  (cond
+    ((decoding-rule-pack-meta? feat-or-proto) feat-or-proto)
+    ((object? feat-or-proto) (.@ feat-or-proto rule-pack))
+    (else (error "feature-pack: expected decoding-rule-pack-meta or POO decoding feature/proto" feat-or-proto))))
+
+;; Extracts ONLY `tunable` parameter descriptors from any feature/proto/pack (0 sealed entries).
+(def (feature-tunable-schema feat-or-proto) => :list
+  (decoding-rule-pack-tunable-schema (feature-pack feat-or-proto)))
+
+;; Looks up a `decoding-law-meta` by name in a feature/proto/pack (`#f` if absent).
+(def (feature-law feat-or-proto (law-name : :symbol))
+  (let lp ((ls (decoding-rule-pack-meta-laws (feature-pack feat-or-proto))))
+    (cond
+      ((null? ls) #f)
+      ((eq? (decoding-law-meta-law-name (car ls)) law-name) (car ls))
+      (else (lp (cdr ls))))))
+
+;; Looks up a `decoding-gate-meta` by name in a feature/proto/pack (`#f` if absent).
+(def (feature-gate feat-or-proto (gate-name : :symbol))
+  (let lp ((gs (decoding-rule-pack-meta-gates (feature-pack feat-or-proto))))
+    (cond
+      ((null? gs) #f)
+      ((eq? (decoding-gate-meta-gate-name (car gs)) gate-name) (car gs))
+      (else (lp (cdr gs))))))
+
+;; Looks up a `decoding-arbiter-meta` by name in a feature/proto/pack (`#f` if absent).
+(def (feature-arbiter feat-or-proto (arbiter-name : :symbol))
+  (let lp ((as (decoding-rule-pack-meta-arbiters (feature-pack feat-or-proto))))
+    (cond
+      ((null? as) #f)
+      ((eq? (decoding-arbiter-meta-arbiter-name (car as)) arbiter-name) (car as))
+      (else (lp (cdr as))))))
+
+;; Unified 1-line functional law dispatch on a POO feature/proto:
+;;   - `cfg = #f` => `DirectFastEvaluator.` zero-overhead compiled path
+;;   - `cfg` given => `DualLayerContractEvaluator.` fail-closed `[lo, hi]` clamped path
+(def (apply-feature-law feat-or-proto (law-name : :symbol) cfg . args)
+  (let ((meta (feature-law feat-or-proto law-name)))
+    (unless meta
+      (error "apply-feature-law: unknown law in feature pack" law-name))
+    (if cfg
+      (apply (.@ DualLayerContractEvaluator. .eval-law-with-cfg) meta cfg args)
+      (apply (.@ DirectFastEvaluator. .eval-law) meta args))))
+
+;; Unified 1-line gate dispatch switching cleanly between `DirectFastEvaluator.` and `ExplainTraceEvaluator.`.
+(def (eval-feature-gate feat-or-proto (gate-name : :symbol) (explain? : :boolean) . args)
+  (let ((meta (feature-gate feat-or-proto gate-name)))
+    (unless meta
+      (error "eval-feature-gate: unknown gate in feature pack" gate-name))
+    (if explain?
+      (apply (.@ ExplainTraceEvaluator. .eval-gate-explain) meta args)
+      (apply (.@ DirectFastEvaluator. .eval-gate) meta args))))
+
+;; Unified 1-line arbiter dispatch switching cleanly between `DirectFastEvaluator.` and `ExplainTraceEvaluator.`.
+(def (eval-feature-arbiter feat-or-proto (arbiter-name : :symbol) (explain? : :boolean) . args)
+  (let ((meta (feature-arbiter feat-or-proto arbiter-name)))
+    (unless meta
+      (error "eval-feature-arbiter: unknown arbiter in feature pack" arbiter-name))
+    (if explain?
+      (apply (.@ ExplainTraceEvaluator. .eval-arbiter-explain) meta args)
+      (apply (.@ DirectFastEvaluator. .eval-arbiter) meta args))))
+
+;; Deduplicates tunable specs by parameter name preserving first declaration order.
+(def (%dedup-tunable-specs (specs : :list)) => :list
+  (let lp ((xs specs) (seen '()) (acc '()))
+    (if (null? xs)
+      (reverse acc)
+      (let* ((sp (:- (car xs) decoding-tunable-spec))
+             (nm (decoding-tunable-spec-name sp)))
+        (if (memq nm seen)
+          (lp (cdr xs) seen acc)
+          (lp (cdr xs) (cons nm seen) (cons sp acc)))))))
+
+;; Composes an ordered list of POO decoding features/protos into a validated POO Feature-Graph
+;; descriptor ready for downstream Dynamic Config projection & formal audit.
+(def (compose-feature-graph (features : :list))
+  (let* ((all-packs     (map feature-pack features))
+         (all-pids      (map decoding-rule-pack-meta-pack-id all-packs))
+         (merged-schema (%dedup-tunable-specs
+                          (fold-budget '() all-packs
+                            (lambda (acc pk)
+                              (append acc (decoding-rule-pack-tunable-schema pk))))))
+         (all-audits    (map (lambda (pk) (.call FormalAuditEvaluator. .audit-pack pk)) all-packs))
+         (all-valid?    (andmap (lambda (pk) (.call FormalAuditEvaluator. .pack-valid? pk)) all-packs)))
+    (.o pack-ids:       all-pids
+        packs:          all-packs
+        tunable-schema: merged-schema
+        audit-ledgers:  all-audits
+        valid?:         all-valid?)))
+
+;; Projects an untrusted external `cfg` (alist or hash-table) through the composed Feature Graph's
+;; `tunable-schema` (`projectGraphConfig` in Lean 4):
+;;   - Every declared `tunable` key is resolved and fail-closed clamped into `[lo, hi]`.
+;;   - Any unknown or `sealed` key in `cfg` is strictly dropped (ZERO sealed leakage).
+(def (project-feature-graph-config (features : :list) cfg) => :list
+  (let* ((graph  (compose-feature-graph features))
+         (schema (.@ graph tunable-schema)))
+    (map (lambda (sp)
+           (using (ts sp :- decoding-tunable-spec)
+             (let ((val (if (flonum? ts.default-val)
+                          (resolve-tunable-fl cfg ts.name ts.default-val ts.lo ts.hi)
+                          (resolve-tunable-fx cfg ts.name ts.default-val ts.lo ts.hi))))
+               (cons ts.name val))))
+         schema)))

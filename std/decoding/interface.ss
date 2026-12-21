@@ -7,6 +7,8 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/protocols/decoding-contract
         "types.ss"
+        "rules.ss"
+        (prefix-in "funcs.ss" fn.)
         (prefix-in "objects.ss" impl.))
 
 (export Decoding)
@@ -71,6 +73,43 @@
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width
+          multi-drafter-arbitrate: impl.multi-drafter-wave-arbitrate
+          multi-drafter-explain:   impl.multi-drafter-wave-arbitrate/explain
+          rule-packs:              (list impl.BpatGovernorRulePack.
+                                         impl.DflashRulePack.
+                                         impl.Eagle3RulePack.
+                                         impl.Eagle4RulePack.
+                                         impl.JacobiRulePack.)
+          evaluators:              (.o fast:     DirectFastEvaluator.
+                                       contract: DualLayerContractEvaluator.
+                                       explain:  ExplainTraceEvaluator.
+                                       audit:    FormalAuditEvaluator.)
+          funcs:                   (.o clamp-fx:                     fn.clamp-fx
+                                       clamp-fl:                     fn.clamp-fl
+                                       lerp-antitone-fx:             fn.lerp-antitone-fx
+                                       lerp-monotone-fx:             fn.lerp-monotone-fx
+                                       ewma-step-fx:                 fn.ewma-step-fx
+                                       ceil-div-fx:                  fn.ceil-div-fx
+                                       ratio-bps-fx:                 fn.ratio-bps-fx
+                                       renewal-reward-dominates?:    fn.renewal-reward-dominates?
+                                       bucket-ceil-pow2-fx:          fn.bucket-ceil-pow2-fx
+                                       band-select-3:                fn.band-select-3
+                                       pipe-vals:                    fn.pipe-vals
+                                       compose-fns:                  fn.compose-fns
+                                       gate-all:                     fn.gate-all
+                                       gate-any:                     fn.gate-any
+                                       gate-not:                     fn.gate-not
+                                       fold-budget:                  fn.fold-budget
+                                       feature-pack:                 fn.feature-pack
+                                       feature-tunable-schema:       fn.feature-tunable-schema
+                                       feature-law:                  fn.feature-law
+                                       feature-gate:                 fn.feature-gate
+                                       feature-arbiter:              fn.feature-arbiter
+                                       apply-feature-law:            fn.apply-feature-law
+                                       eval-feature-gate:            fn.eval-feature-gate
+                                       eval-feature-arbiter:         fn.eval-feature-arbiter
+                                       compose-feature-graph:        fn.compose-feature-graph
+                                       project-feature-graph-config: fn.project-feature-graph-config)
           canonical-specs:         impl.canonical-std-decoding-specs))
   features: '(bpat-governor
               dflash

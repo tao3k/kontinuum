@@ -227,6 +227,13 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
         } else {
             id<MTLComputeCommandEncoder> enc = nil;
             int enc_conc = 0;
+            /* Lean/Quint-verified blind encoder state-shadow cache (`policy_bits == 0`):
+             * Strictly reset on encoder creation/switch, and `cur_buf_mask` bit `slot` is
+             * strictly cleared on every `setBytes` to prevent Metal buffer/bytes slot aliasing. */
+            uint32_t cur_pso = UINT32_MAX;
+            id<MTLBuffer> cur_buf[KONT_GPU_DISP_MAX_BUFS];
+            NSUInteger cur_off[KONT_GPU_DISP_MAX_BUFS];
+            uint32_t cur_buf_mask = 0u;
             for (uint32_t i = 0u; i < n_dispatches; ++i) {
                 const kont_gpu_dispatch_t *c = &ds[i];
                 if (c->kind == KONT_GPU_DISP_BARRIER) {
@@ -236,7 +243,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                     continue;
                 }
                 if (c->kind == KONT_GPU_DISP_BLIT_COPY) {
-                    if (enc) { [enc endEncoding]; enc = nil; enc_conc = 0; }
+                    if (enc) { [enc endEncoding]; enc = nil; enc_conc = 0; cur_pso = UINT32_MAX; cur_buf_mask = 0u; }
                     NSUInteger so = 0u, doff = 0u;
                     id<MTLBuffer> sb = dev_resolve_handle_locked(d, c->buf_ids[0], &so);
                     id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[1], &doff);
@@ -254,7 +261,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                     continue;
                 }
                 if (c->kind == KONT_GPU_DISP_BLIT_ZERO) {
-                    if (enc) { [enc endEncoding]; enc = nil; enc_conc = 0; }
+                    if (enc) { [enc endEncoding]; enc = nil; enc_conc = 0; cur_pso = UINT32_MAX; cur_buf_mask = 0u; }
                     NSUInteger doff = 0u;
                     id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[0], &doff);
                     if (!db) { err = -9; break; }
@@ -273,12 +280,14 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                         continue;
                     }
                     int want_conc = (c->flags & KONT_GPU_FLAG_CONCURRENT) ? 1 : 0;
-                    if (enc && enc_conc != want_conc) { [enc endEncoding]; enc = nil; }
+                    if (enc && enc_conc != want_conc) { [enc endEncoding]; enc = nil; cur_pso = UINT32_MAX; cur_buf_mask = 0u; }
                     if (!enc) {
                         enc = want_conc
                             ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent]
                             : [cb computeCommandEncoder];
                         enc_conc = want_conc;
+                        cur_pso = UINT32_MAX;
+                        cur_buf_mask = 0u;
                     }
                     __unsafe_unretained id<MTLResource> batch[256];
                     NSUInteger nb_use = 0u;
@@ -301,27 +310,48 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                     break;
                 }
                 int want_conc = (c->flags & KONT_GPU_FLAG_CONCURRENT) ? 1 : 0;
-                if (enc && enc_conc != want_conc) { [enc endEncoding]; enc = nil; }
+                if (enc && enc_conc != want_conc) { [enc endEncoding]; enc = nil; cur_pso = UINT32_MAX; cur_buf_mask = 0u; }
                 if (!enc) {
                     enc = want_conc
                         ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent]
                         : [cb computeCommandEncoder];
                     enc_conc = want_conc;
+                    cur_pso = UINT32_MAX;
+                    cur_buf_mask = 0u;
                 }
-                [enc setComputePipelineState:d->dyn_psos[c->pso_id]];
+                if (c->pso_id != cur_pso) {
+                    [enc setComputePipelineState:d->dyn_psos[c->pso_id]];
+                    cur_pso = c->pso_id;
+                }
                 uint32_t nb = (c->n_bufs <= KONT_GPU_DISP_MAX_BUFS) ? c->n_bufs : KONT_GPU_DISP_MAX_BUFS;
                 for (uint32_t j = 0u; j < nb; ++j) {
                     NSUInteger bo = 0u;
                     id<MTLBuffer> buf = dev_resolve_handle_locked(d, c->buf_ids[j], &bo);
                     if (!buf) { err = -9; break; }
-                    [enc setBuffer:buf offset:bo + (NSUInteger)c->buf_off[j] atIndex:(NSUInteger)c->buf_slot[j]];
+                    NSUInteger full_off = bo + (NSUInteger)c->buf_off[j];
+                    uint32_t slot_idx = (uint32_t)c->buf_slot[j];
+                    if (slot_idx < KONT_GPU_DISP_MAX_BUFS) {
+                        uint32_t bit = (1u << slot_idx);
+                        if (!(cur_buf_mask & bit) || cur_buf[slot_idx] != buf || cur_off[slot_idx] != full_off) {
+                            [enc setBuffer:buf offset:full_off atIndex:(NSUInteger)slot_idx];
+                            cur_buf[slot_idx] = buf;
+                            cur_off[slot_idx] = full_off;
+                            cur_buf_mask |= bit;
+                        }
+                    } else {
+                        [enc setBuffer:buf offset:full_off atIndex:(NSUInteger)slot_idx];
+                    }
                 }
                 if (err != 0) break;
                 uint32_t ni = (c->n_imms <= KONT_GPU_DISP_MAX_IMMS) ? c->n_imms : KONT_GPU_DISP_MAX_IMMS;
                 for (uint32_t j = 0u; j < ni; ++j) {
                     uint32_t io = c->imm_off[j], il = c->imm_len[j];
                     if (io + il <= KONT_GPU_DISP_IMM_BYTES && il > 0u) {
-                        [enc setBytes:c->imm_data + io length:(NSUInteger)il atIndex:(NSUInteger)c->imm_slot[j]];
+                        uint32_t slot_idx = (uint32_t)c->imm_slot[j];
+                        [enc setBytes:c->imm_data + io length:(NSUInteger)il atIndex:(NSUInteger)slot_idx];
+                        if (slot_idx < KONT_GPU_DISP_MAX_BUFS) {
+                            cur_buf_mask &= ~(1u << slot_idx);
+                        }
                     }
                 }
                 MTLSize blk = MTLSizeMake(c->block[0], c->block[1], c->block[2]);

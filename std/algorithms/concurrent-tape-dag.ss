@@ -40,18 +40,23 @@
   dag-compute-levels
   dag-remap-patch-byte-offset
   dag-remap-patch-u32vector
+  dag-remap-patch-vector
   dag-compile-concurrent-tape!
+  dag-compile-concurrent-tape-with-patches!
+  dag-fuse-concurrent-tapes-with-barrier!
   dag-compile-segmented-concurrent-tape!
   dual-norm-merge-fusion-admissible?
   ConcurrentTapeDagCompiler.)
 
 ;; ============================================================================
-;; 1. Lean-Bound 3-Value Disjoint-Region Buffer Hazard Algebra (`all|cold|hot`)
+;; 1. Lean-Bound Generalized Multi-Slice Disjoint-Region Hazard Algebra
+;;    (`MultiSlicePatchDagAndActuatorCacheLaw.lean` — subsumes `all|cold|hot`
+;;     AND arbitrary per-layer disjoint slice indices `0..L-1`)
 ;; ============================================================================
 
 (defstruct dag-access
   ((buf-id : :fixnum)
-   (region : :symbol))   ;; 'all | 'cold | 'hot
+   (region : :t))        ;; 'all | 'cold | 'hot | fixnum slice id (0, 1, ...)
   transparent: #t
   final: #t
   id: tao3k/kontinuum/std#dag-access)
@@ -64,7 +69,7 @@
   final: #t
   id: tao3k/kontinuum/std#dag-node)
 
-(def (dag-region-overlap? (r1 : :symbol) (r2 : :symbol)) => :boolean
+(def (dag-region-overlap? (r1 : :t) (r2 : :t)) => :boolean
   (or (eq? r1 'all) (eq? r2 'all) (eq? r1 r2)))
 
 ;; Mutable device buffer iff high 4-bit tag == 0 (not weight `0x10000000`)
@@ -167,6 +172,12 @@
     (do ((k 0 (fx+ k 1))) ((fx>= k m) res)
       (u32vector-set! res k (dag-remap-patch-byte-offset out-idx (u32vector-ref offs k))))))
 
+(def (dag-remap-patch-vector (out-idx : :s32vector) (offs : :vector)) => :vector
+  (let* ((m   (vector-length offs))
+         (res (make-vector m 0)))
+    (do ((k 0 (fx+ k 1))) ((fx>= k m) res)
+      (vector-set! res k (dag-remap-patch-byte-offset out-idx (:- (vector-ref offs k) :fixnum))))))
+
 (def (%record-is-compute? (tape : :u8vector) (rec-idx : :fixnum)) => :boolean
   (let ((k (u8-ref-u32-le tape (fxarithmetic-shift-left rec-idx 8))))
     (or (fx= k 0) (fx= k 1) (fx= k 2))))
@@ -243,6 +254,44 @@
                    (saved   (fxmax 0 (fx- serial-bars n-bars))))
               (subu8vector-move! out-tape 0 (fx* cur +gpu-dispatch-record-bytes+) trimmed 0)
               (values trimmed cur new-p0 new-p1 n-bars saved))))))))
+
+;; Compile one contiguous tape slice `[0..n-1]` while remapping an arbitrary vector of
+;; dynamic u32 byte patch offsets (`MultiSlicePatchDagAndActuatorCacheLaw.lean` Section 3).
+;; Returns `(values out-tape out-nd remapped-patch-vec barriers-emitted barriers-saved)`.
+(def (dag-compile-concurrent-tape-with-patches!
+       (src-tape : :u8vector) (nodes : :vector) (patch-offs : :vector))
+  (let* ((m  (vector-length patch-offs))
+         (p0 (make-u32vector m 0))
+         (p1 (make-u32vector 0 0)))
+    (do ((k 0 (fx+ k 1))) ((fx>= k m))
+      (u32vector-set! p0 k (:- (vector-ref patch-offs k) :fixnum)))
+    (let-values (((out cur new-p0 _new-p1 nbars nsav)
+                  (dag-compile-concurrent-tape! src-tape nodes p0 p1)))
+      (let ((rv (make-vector m 0)))
+        (do ((k 0 (fx+ k 1))) ((fx>= k m))
+          (vector-set! rv k (u32vector-ref new-p0 k)))
+        (values out cur rv nbars nsav)))))
+
+;; Fuse two compiled concurrent tapes (`a-tape[0..a-nd)`, `b-tape[0..b-nd)`) into destination
+;; buffer `dst-tape` with one explicit `+gpu-disp-barrier+` record between them
+;; (`MultiSlicePatchDagAndActuatorCacheLaw.lean` Section 4), preserving zero encoder switches.
+;; Returns total record count `a-nd + 1 + b-nd`, or `-1` if `dst-tape` is too small.
+(def (dag-fuse-concurrent-tapes-with-barrier!
+       (dst-tape : :u8vector)
+       (a-tape : :u8vector) (a-nd : :fixnum)
+       (b-tape : :u8vector) (b-nd : :fixnum)) => :fixnum
+  (let* ((tot   (fx+ a-nd 1 b-nd))
+         (cap-d (fxquotient (u8vector-length dst-tape) +gpu-dispatch-record-bytes+)))
+    (if (or (fx< a-nd 0) (fx< b-nd 0) (fx> tot cap-d))
+      -1
+      (begin
+        (when (fx> a-nd 0)
+          (subu8vector-move! a-tape 0 (fx* a-nd +gpu-dispatch-record-bytes+) dst-tape 0))
+        (pack-gpu-barrier-256b! dst-tape a-nd)
+        (when (fx> b-nd 0)
+          (subu8vector-move! b-tape 0 (fx* b-nd +gpu-dispatch-record-bytes+)
+                             dst-tape (fx* (fx+ a-nd 1) +gpu-dispatch-record-bytes+)))
+        tot))))
 
 ;; ============================================================================
 ;; 4. Segmented Multi-Core Parallel Block DAG Compiler (SMP-Ready Pure Combinator)

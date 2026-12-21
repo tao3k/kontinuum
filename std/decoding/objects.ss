@@ -9,7 +9,10 @@
 
 (import (only-in :clan/poo/object .def .o .@ object?)
         :tao3k/kontinuum/std/protocols/decoding-contract
-        "types.ss")
+        "types.ss"
+        "rules.ss"
+        "funcs.ss"
+        "syntax.ss")
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -28,11 +31,23 @@
   adaptive-quantum-ratio-bps
   quantum-fill-width
   predraft-h-cap-mbits
+  predraft-h-cap-mbits/cfg
+  predraft-h-cap-mbits/meta
   prefetch-h-cap-mbits
+  prefetch-h-cap-mbits/cfg
+  prefetch-h-cap-mbits/meta
   prefetch-launch-admissible?
+  prefetch-launch-admissible?/explain
+  prefetch-launch-admissible?/meta
   roi-observe-admissible?
+  roi-observe-admissible?/explain
+  roi-observe-admissible?/meta
   adaptive-union-cap-pct
+  adaptive-union-cap-pct/cfg
+  adaptive-union-cap-pct/meta
   mi-preserving-union-cap-pct
+  mi-preserving-union-cap-pct/cfg
+  mi-preserving-union-cap-pct/meta
   horizon-saturated?
   next-horizon-sat-streak
   cert-relax-dwell-threshold
@@ -51,17 +66,29 @@
   async-stash-cap-flush-admissible?
   inram-eblk-backoff-next
   aux-preempt-dflash-admissible?
+  aux-preempt-dflash-admissible?/explain
+  aux-preempt-dflash-admissible?/meta
   tree-spine-capacity
   spine-preserving-max-forks
+  spine-preserving-max-forks/cfg
+  spine-preserving-max-forks/meta
   inram-eblk-wakeup-h-cap
+  inram-eblk-wakeup-h-cap/cfg
+  inram-eblk-wakeup-h-cap/meta
   inram-eblk-probation-wakeup?
+  inram-eblk-probation-wakeup?/explain
+  inram-eblk-probation-wakeup?/meta
   inram-eblk-probation-wakeup-state
   bf16-ground-max-chunk
   target-lmhead-shortlist-coverage-admissible?
+  target-lmhead-shortlist-coverage-admissible?/explain
+  target-lmhead-shortlist-coverage-admissible?/meta
   frspec-adaptive-k-v2
   oov-tail-repack-admissible?
   frspec-dynamic-head-size
   spine-tip-extension-admissible?
+  spine-tip-extension-admissible?/explain
+  spine-tip-extension-admissible?/meta
   spine-tip-extended-nodes
   spine-tip-parent-index
   fresh-turn-calibration-reset-required?
@@ -69,8 +96,20 @@
   kv-regime-tau-damp-milli
   exact-bitplane-pruner-uma-admissible?
   eagle-adaptive-tree-width
+  eagle-adaptive-tree-width/cfg
+  eagle-adaptive-tree-width/meta
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
+  jacobi-adaptive-window-width/cfg
+  jacobi-adaptive-window-width/meta
+  multi-drafter-wave-arbitrate
+  multi-drafter-wave-arbitrate/explain
+  multi-drafter-wave-arbitrate/meta
+  BpatGovernorRulePack.
+  DflashRulePack.
+  Eagle3RulePack.
+  Eagle4RulePack.
+  JacobiRulePack.
   BpatGovernorDecodingProto.
   DflashDecodingProto.
   Eagle3DecodingProto.
@@ -94,17 +133,17 @@
        (real-acc : :fixnum)
        (p1-milli : :fixnum)
        (prop-width : :fixnum)) => :fixnum
-  (let ((pq (fxmax +cal-q16-min+ (fxmin +cal-b2-max+ prev-q16))))
+  (let ((pq (clamp-fx prev-q16 +cal-q16-min+ +cal-b2-max+)))
     (if (fx< prop-width 2)
       pq
       (let* ((acc1-m (if (fx>= real-acc 2) 1000 0))
-             (p1-c   (fxmax 0 (fxmin 1000 p1-milli)))
+             (p1-c   (clamp-fx p1-milli 0 1000))
              (num    (* (+ acc1-m 250) 65536))
              (den    (fx+ p1-c 250))
              (obs    (quotient (+ num (fxquotient den 2)) den))
-             (oc     (fxmax +cal-obs-floor+ (fxmin +cal-b2-max+ obs)))
-             (nxt    (fxquotient (fx+ (fx* 3 pq) oc) 4)))
-        (fxmax +cal-q16-min+ (fxmin +cal-b2-max+ nxt))))))
+             (oc     (clamp-fx obs +cal-obs-floor+ +cal-b2-max+))
+             (nxt    (ewma-step-fx pq oc 3 4)))
+        (clamp-fx nxt +cal-q16-min+ +cal-b2-max+)))))
 
 ;; Pure Lean-bound Hardware Tile Tau Bucket (`hwTauBucket` in Lean 4).
 (def (hw-tau-bucket (b : :fixnum)) => :fixnum
@@ -151,88 +190,125 @@
                    (adaptive-quantum-ratio-bps best-k q-ceil))))
     (if (and (fx> q-ceil best-k)
              (<= (* tau-ceil-milli 10000) (* tau-best-milli r-bps))
-             (> (* el-ceil-milli (+ tau-best-milli c-obs-milli))
-                (* el-best-milli (+ tau-ceil-milli c-obs-milli))))
+             (renewal-reward-dominates?
+               el-ceil-milli (fx+ tau-ceil-milli c-obs-milli)
+               el-best-milli (fx+ tau-best-milli c-obs-milli)))
       q-ceil
       best-k)))
 
 ;; Pure Lean-bound Antitone Pre-Draft & Prefetch Entropy Ceilings (`shannonPredraftHCapMbits`,
 ;; `stdDecodingPrefetchHCapMbits`, `stdDecodingPrefetchLaunchAdmissible` in Lean 4):
-;; Guarantees zero aux-preempted prefetch discards and zero commit-vs-predraft mismatch.
-(def (predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
-  (cond
-    ((fx<= tau2-milli 1350) 2100)
-    ((fx>= tau2-milli 1500) 1750)
-    (else (fx- 2100 (fxquotient (fx* (fx- tau2-milli 1350) 350) 150)))))
+;; Authored via declarative `decoding-law` & `decoding-gate-chain` (zero sealed leakage, clamped tunables).
+(decoding-law predraft-h-cap-mbits
+  stage:      gate
+  law:        'UnbiasedB2CalBucketQuantumAndPrefetchCoherenceLaw.shannonPredraftHCapMbits
+  invariants: '(antitone-in-tau2 bounded-range lossless-0ulp)
+  sealed:     ((tau2-lo-milli 1350)
+               (tau2-hi-milli 1500))
+  tunable:    ((h-calm-mbits  2100 (1600 2400) mbits)
+               (h-steep-mbits 1750 (1400 2000) mbits))
+  inputs:     ((tau2-milli : :fixnum))
+  output:     :fixnum
+  body:
+    (lerp-antitone-fx tau2-milli tau2-lo-milli tau2-hi-milli h-calm-mbits h-steep-mbits))
 
-(def (prefetch-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
-  (fxmin +prefetch-static-h-cap-mbits+
-         (predraft-h-cap-mbits tau2-milli)))
+(decoding-law prefetch-h-cap-mbits
+  stage:      gate
+  law:        'UnbiasedB2CalBucketQuantumAndPrefetchCoherenceLaw.stdDecodingPrefetchHCapMbits
+  invariants: '(antitone-in-tau2 bounded-by-static-cap lossless-0ulp)
+  sealed:     ((static-cap-mbits +prefetch-static-h-cap-mbits+))
+  tunable:    ()
+  inputs:     ((tau2-milli : :fixnum))
+  output:     :fixnum
+  body:
+    (fxmin static-cap-mbits (predraft-h-cap-mbits tau2-milli)))
 
-(def (prefetch-launch-admissible?
-       (preempted-by-aux? : :boolean)
-       (live-h-valid? : :boolean)
-       (live-h-mbits : :fixnum)
-       (tau2-milli : :fixnum)) => :boolean
-  (and (not preempted-by-aux?)
-       (or (not live-h-valid?)
-           (fx<= live-h-mbits (prefetch-h-cap-mbits tau2-milli)))))
+(decoding-gate-chain prefetch-launch-admissible?
+  authority:  'prefetch-coherence
+  invariants: '(zero-aux-discard commit-predraft-aligned lossless-0ulp)
+  inputs:     ((preempted-by-aux? : :boolean)
+               (live-h-valid? : :boolean)
+               (live-h-mbits : :fixnum)
+               (tau2-milli : :fixnum))
+  rules:
+    ((preempted-by-aux? => (reject aux-preempted))
+     ((not live-h-valid?) => (allow entropy-uninitialized))
+     ((fx<= live-h-mbits (prefetch-h-cap-mbits tau2-milli)) => (allow entropy-within-prefetch-cap))
+     (else => (reject high-entropy-suppress-prefetch))))
 
 ;; Pure Lean-bound Single-Authority In-RAM `eblk` ROI Isolation
 ;; (`stdDecodingRoiObserveAdmissible` in `SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
-;; - Verified speculative waves (`verified? = #t`) ALWAYS report full draft+verify+flush
-;;   latency to outer `SpeculativeRoiGate` when not force-unthrottled.
-;; - Over-RAM unverified `eblk` waves (`inram-strided? = #f`) remain observed for strict
-;;   cold-DMA protection.
-;; - In-RAM unverified `eblk` waves (`inram-strided? = #t, verified? = #f`) are governed
-;;   solely by the bounded inner `eblk` pause state machine, eliminating double-authority
-;;   cooldown lockouts and 4-wave canary-probe poisoning.
-(def (roi-observe-admissible?
-       (inram-strided? : :boolean)
-       (verified? : :boolean)
-       (force-unthrottled? : :boolean)) => :boolean
-  (and (not force-unthrottled?)
-       (or verified? (not inram-strided?))))
+(decoding-gate-chain roi-observe-admissible?
+  authority:  'single-inner-eblk
+  invariants: '(single-authority zero-double-charge lossless-0ulp)
+  inputs:     ((inram-strided? : :boolean)
+               (verified? : :boolean)
+               (force-unthrottled? : :boolean))
+  rules:
+    ((force-unthrottled? => (reject force-unthrottled))
+     (verified? => (allow verified-wave-full-accounting))
+     ((not inram-strided?) => (allow overram-cold-dma-protection))
+     (else => (reject inram-unverified-eblk-inner-authority))))
 
 ;; Pure Lean-bound Shannon Entropy-Adaptive Wave-Union Cap (`adaptiveUnionCapPct` in Lean 4):
-;; `ZeroUlpExact` (`cert-rank >= 2`) and `base-pct <= 0` strictly return `0` (unbounded exact).
-(def (adaptive-union-cap-pct
-       (cert-rank : :fixnum)
-       (live-h-valid? : :boolean)
-       (live-h-mbits : :fixnum)
-       (base-pct : :fixnum)) => :fixnum
-  (if (or (fx>= cert-rank 2) (fx<= base-pct 0))
-    0
-    (let ((eff-base (fxmax 125 (fxmin 300 base-pct))))
-      (cond
-        ((or (fx= cert-rank 1) (not live-h-valid?)) eff-base)
-        ((fx<= live-h-mbits 1500) (fxmin eff-base 125))
-        ((fx<= live-h-mbits 2500) (fxmin eff-base 150))
-        (else eff-base)))))
+(decoding-law adaptive-union-cap-pct
+  stage:      budget
+  law:        'ZeroBarrierDenseWaveAndKmslSealLaw.adaptiveUnionCapPct
+  invariants: '(zero-ulp-unbounded monotone-in-H monotone-in-cert lossless-0ulp)
+  sealed:     ((min-pct 125)
+               (max-pct 300)
+               (zero-ulp-rank 2))
+  tunable:    ((calm-h-mbits 1500 (1000 2000) mbits)
+               (mid-h-mbits  2500 (2000 3200) mbits)
+               (calm-cap-pct 125  (125  200)  pct)
+               (mid-cap-pct  150  (125  225)  pct))
+  inputs:     ((cert-rank : :fixnum)
+               (live-h-valid? : :boolean)
+               (live-h-mbits : :fixnum)
+               (base-pct : :fixnum))
+  output:     :fixnum
+  body:
+    (if (or (fx>= cert-rank zero-ulp-rank) (fx<= base-pct 0))
+      0
+      (let ((eff-base (clamp-fx base-pct min-pct max-pct)))
+        (if (or (fx= cert-rank 1) (not live-h-valid?))
+          eff-base
+          (band-select-3 live-h-mbits calm-h-mbits mid-h-mbits
+                         (fxmin eff-base calm-cap-pct)
+                         (fxmin eff-base mid-cap-pct)
+                         eff-base)))))
 
 ;; Pure Lean-bound Entropy-Stratified Asymmetric Root-Exact Mutual-Information-Preserving
 ;; Wave-Union Cap (`stdDecodingMiPreservingUnionCapPct` in Lean 4):
-;; Applies the exact entropy-stratified `b-floor` (`200% / 225% / 250%`) uniformly across
-;; both `BoundedKl (0)` and `ArgmaxInvariant (1)` (Row 0 is 100% 0-ULP exact on both!),
-;; eliminating the `200% -> 250%` (+4 experts/layer) margin-snap cliff while preserving
-;; `ZeroUlpExact (2) -> 0` (unbounded exact), zero `125%` starvation, and full monotonicity
-;; in `B`, `H`, and `cert-rank`.
-(def (mi-preserving-union-cap-pct
-       (B : :fixnum)
-       (cert-rank : :fixnum)
-       (live-h-valid? : :boolean)
-       (live-h-mbits : :fixnum)
-       (base-pct : :fixnum)) => :fixnum
-  (if (or (fx>= cert-rank 2) (fx<= base-pct 0) (fx<= B 1) (fx> B 16))
-    0
-    (let* ((adapt   (adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
-           (b-floor (cond
-                      ((fx= B 2) 125)
-                      ((fx<= B 4) 175)
-                      ((and live-h-valid? (fx<= live-h-mbits 1500)) 200)
-                      ((and live-h-valid? (fx<= live-h-mbits 2500)) 225)
-                      (else 250))))
-      (fxmin 300 (fxmax adapt b-floor)))))
+(decoding-law mi-preserving-union-cap-pct
+  stage:      budget
+  law:        'SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.stdDecodingMiPreservingUnionCapPct
+  invariants: '(zero-ulp-unbounded row0-exact monotone-in-B monotone-in-H)
+  sealed:     ((max-pct 300)
+               (zero-ulp-rank 2)
+               (max-batch 16))
+  tunable:    ((b2-floor-pct      125 (100 175) pct)
+               (b4-floor-pct      175 (150 225) pct)
+               (b8-calm-floor-pct 200 (175 250) pct)
+               (b8-mid-floor-pct  225 (175 275) pct)
+               (b8-high-floor-pct 250 (200 300) pct))
+  inputs:     ((B : :fixnum)
+               (cert-rank : :fixnum)
+               (live-h-valid? : :boolean)
+               (live-h-mbits : :fixnum)
+               (base-pct : :fixnum))
+  output:     :fixnum
+  body:
+    (if (or (fx>= cert-rank zero-ulp-rank) (fx<= base-pct 0) (fx<= B 1) (fx> B max-batch))
+      0
+      (let* ((adapt   (adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
+             (b-floor (cond
+                        ((fx= B 2) b2-floor-pct)
+                        ((fx<= B 4) b4-floor-pct)
+                        ((and live-h-valid? (fx<= live-h-mbits 1500)) b8-calm-floor-pct)
+                        ((and live-h-valid? (fx<= live-h-mbits 2500)) b8-mid-floor-pct)
+                        (else b8-high-floor-pct))))
+        (fxmin max-pct (fxmax adapt b-floor)))))
 
 ;; Pure Lean-bound Full-Horizon Saturation Guard (`stdDecodingHorizonSaturated` /
 ;; `stdDecodingNextHorizonSatStreak` in Lean 4):
@@ -331,8 +407,8 @@
     ((or (not sample-valid?) (fx< h-mbits 0)) 16000)
     ((not prev-valid?) h-mbits)
     ((fx> h-mbits 3500) (fxmax prev-mbits h-mbits))
-    ((fx<= h-mbits 1000) (fxquotient (fx+ prev-mbits h-mbits) 2))
-    (else (fxquotient (fx+ (fx* 3 prev-mbits) h-mbits) 4))))
+    ((fx<= h-mbits 1000) (ewma-step-fx prev-mbits h-mbits 1 2))
+    (else (ewma-step-fx prev-mbits h-mbits 3 4))))
 
 ;; Pure Lean-bound Jitter-Robust `B=1` `t1` Observation Filter & EWMA (microseconds)
 ;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 14-19):
@@ -438,26 +514,22 @@
 
 ;; Pure Lean-bound Prefetch-Preserving Multi-Aux Graft Arbitration
 ;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 1):
-;; when `DFlash` is active, not in cooldown, and already has a valid live
-;; prefetched GPU diffusion (`df-pf-hit? = #t`), any sub-capacity auxiliary
-;; branch (`aux-n < df-cap`) defers to `DFlash` so the paid diffusion is
-;; harvested at zero launch cost and grafted with `aux` as a disjoint sibling.
-(def (aux-preempt-dflash-admissible?
-       (aux-n : :fixnum)
-       (df-cap : :fixnum)
-       (df-on? : :boolean)
-       (df-pf-hit? : :boolean)
-       (df-not-in-cd? : :boolean)
-       (aux-cand? : :boolean)) => :boolean
-  (cond
-    ((not aux-cand?) #f)
-    ((and df-on? df-pf-hit? df-not-in-cd? (fx< aux-n df-cap)) #f)
-    (else #t)))
+(decoding-gate-chain aux-preempt-dflash-admissible?
+  authority:  'prefetch-preserving-arbiter
+  invariants: '(preserve-paid-prefetch lossless-0ulp)
+  inputs:     ((aux-n : :fixnum)
+               (df-cap : :fixnum)
+               (df-on? : :boolean)
+               (df-pf-hit? : :boolean)
+               (df-not-in-cd? : :boolean)
+               (aux-cand? : :boolean))
+  rules:
+    (((not aux-cand?) => (reject no-aux-candidate))
+     ((and df-on? df-pf-hit? df-not-in-cd? (fx< aux-n df-cap)) => (reject preserve-paid-dflash-prefetch))
+     (else => (allow aux-preempt-admitted))))
 
 ;; Pure Lean-bound Topological Tree Spine-Capacity Right-Censoring Law
 ;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 2):
-;; exact maximum root-to-leaf path capacity `prop-n - br-cnt` (clamped `>= 2`
-;; for `prop-n >= 2`), eliminating false uncensored-miss deflation on forked trees.
 (def (tree-spine-capacity
        (prop-n : :fixnum)
        (br-cnt : :fixnum)) => :fixnum
@@ -469,34 +541,53 @@
 
 ;; Pure Lean-bound Spine-Preserving Conditional-Entropy Fork Budget
 ;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 2):
-;; reserves 100% pure linear spine depth (`0` forks) under high-confidence
-;; lock-in (`p01-milli >= 850`), allowing `<= 1` fork in `[650, 849]` and `<= 2`
-;; forks below `650`.
-(def (spine-preserving-max-forks
-       (p01-milli : :fixnum)
-       (allow-branch? : :boolean)) => :fixnum
-  (cond
-    ((not allow-branch?) 0)
-    ((fx>= p01-milli 850) 0)
-    ((fx>= p01-milli 650) 1)
-    (else 2)))
+(decoding-law spine-preserving-max-forks
+  stage:      topology
+  law:        'PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.spinePreservingMaxForks
+  invariants: '(antitone-in-p01 bounded-forks lossless-0ulp)
+  sealed:     ((max-forks-cap 2))
+  tunable:    ((lock-in-p01-milli 850 (750 950) milli)
+               (mid-p01-milli     650 (500 800) milli))
+  inputs:     ((p01-milli : :fixnum)
+               (allow-branch? : :boolean))
+  output:     :fixnum
+  body:
+    (let ((hi-p (fxmax lock-in-p01-milli mid-p01-milli))
+          (lo-p (fxmin lock-in-p01-milli mid-p01-milli)))
+      (cond
+        ((not allow-branch?) 0)
+        ((fx>= p01-milli hi-p) 0)
+        ((fx>= p01-milli lo-p) 1)
+        (else max-forks-cap))))
 
 ;; Pure Lean-bound Probation-Preserving Adaptive In-RAM Eblk Backoff Wakeup
 ;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 3):
-;; tightens calm wakeup ceiling from `900 -> 650` mbits once deep backoff (`>= 6`)
-;; is active, and clears `pause-rem` while preserving `consec >= 1` and `backoff-cur`
-;; so a failed canary escalates in 1 wave instead of burning 2 waves and resetting.
-(def (inram-eblk-wakeup-h-cap (backoff-cur : :fixnum)) => :fixnum
-  (if (fx>= backoff-cur 6) 650 900))
+(decoding-law inram-eblk-wakeup-h-cap
+  stage:      gate
+  law:        'PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.inramEblkWakeupHCap
+  invariants: '(antitone-in-backoff bounded-range lossless-0ulp)
+  sealed:     ((deep-backoff-thr 6))
+  tunable:    ((deep-wake-h-mbits    650 (400 900)  mbits)
+               (shallow-wake-h-mbits 900 (600 1200) mbits))
+  inputs:     ((backoff-cur : :fixnum))
+  output:     :fixnum
+  body:
+    (if (fx>= backoff-cur deep-backoff-thr)
+      (fxmin deep-wake-h-mbits shallow-wake-h-mbits)
+      (fxmax deep-wake-h-mbits shallow-wake-h-mbits)))
 
-(def (inram-eblk-probation-wakeup?
-       (pause-rem : :fixnum)
-       (backoff-cur : :fixnum)
-       (live-h-valid? : :boolean)
-       (live-h-mbits : :fixnum)) => :boolean
-  (and (fx> pause-rem 0)
-       live-h-valid?
-       (fx<= live-h-mbits (inram-eblk-wakeup-h-cap backoff-cur))))
+(decoding-gate-chain inram-eblk-probation-wakeup?
+  authority:  'single-inner-eblk
+  invariants: '(single-authority probation-preserving lossless-0ulp)
+  inputs:     ((pause-rem : :fixnum)
+               (backoff-cur : :fixnum)
+               (live-h-valid? : :boolean)
+               (live-h-mbits : :fixnum))
+  rules:
+    (((fx<= pause-rem 0) => (reject no-active-pause))
+     ((not live-h-valid?) => (reject entropy-uninitialized))
+     ((fx<= live-h-mbits (inram-eblk-wakeup-h-cap backoff-cur)) => (allow calm-probation-wakeup))
+     (else => (reject entropy-still-elevated))))
 
 (def (inram-eblk-probation-wakeup-state
        (consec-blocks : :fixnum)
@@ -505,33 +596,29 @@
 
 ;; Pure Lean-bound Vectorized BF16 V4 Ground Max-Chunk-4 Striping Law
 ;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 4):
-;; selects `4` (`NR=2` vectorized `m1/m2/m4` tiles) when `v4` is admissible,
-;; falling back cleanly to `8` for legacy `mg_qmm_spec_bf16_m8`.
 (def (bf16-ground-max-chunk (v4-ready? : :boolean) (K : :fixnum)) => :fixnum
   (if (and v4-ready? (fx> K 0) (fx= (fxmodulo K 4) 0)) 4 8))
 
 ;; Coverage-exact target LM-head shortlist admission
 ;; (`CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean` Section 1):
-;; uncertified lossy shortlists (`certified-zero-ulp? = #f`) are NEVER admitted
-;; on the target model LM-head, eliminating vocabulary truncation across English,
-;; code, and multilingual generations while preserving 0-ULP target exactness.
-(def (target-lmhead-shortlist-coverage-admissible?
-       (cert-rank : :fixnum)
-       (hard-esc? : :boolean)
-       (temp-pos? : :boolean)
-       (sl-buf-valid? : :boolean)
-       (certified-zero-ulp? : :boolean)
-       (sl-len : :fixnum)
-       (vocab-size : :fixnum)) => :boolean
-  (and (or certified-zero-ulp?
-           (>= (* sl-len 3) vocab-size))
-       (fx< cert-rank 2)
-       (not hard-esc?)
-       (not temp-pos?)
-       sl-buf-valid?
-       (fx> vocab-size 65536)
-       (fx>= sl-len 16384)
-       (fx< sl-len vocab-size)))
+(decoding-gate-chain target-lmhead-shortlist-coverage-admissible?
+  authority:  'coverage-exact-0ulp
+  invariants: '(zero-lossy-target-truncation lossless-0ulp)
+  inputs:     ((cert-rank : :fixnum)
+               (hard-esc? : :boolean)
+               (temp-pos? : :boolean)
+               (sl-buf-valid? : :boolean)
+               (certified-zero-ulp? : :boolean)
+               (sl-len : :fixnum)
+               (vocab-size : :fixnum))
+  rules:
+    (((not (or certified-zero-ulp? (>= (* sl-len 3) vocab-size))) => (reject uncertified-lossy-coverage))
+     ((fx>= cert-rank 2) => (reject zero-ulp-exact-cert-active))
+     (hard-esc? => (reject hard-escape-active))
+     (temp-pos? => (reject stochastic-sampling-active))
+     ((not sl-buf-valid?) => (reject invalid-shortlist-buffer))
+     ((or (fx<= vocab-size 65536) (fx< sl-len 16384) (fx>= sl-len vocab-size)) => (reject vocab-or-shortlist-bounds))
+     (else => (allow coverage-exact-shortlist-admitted))))
 
 ;; Extended 64-aligned RAM-budget-derived drafter FR-Spec capacity (`<= 131072`,
 ;; `0-ULP` safe on drafter because target verifies full vocabulary).
@@ -580,26 +667,25 @@
     k-fr))
 
 ;; Streaming-AST / Suffix spine-tip tail-extension admission (`Section 3`):
-;; extends a strong DFlash spine (`dn >= 4`, `dn < df-cap`, `1 <= tip-idx < dn`)
-;; beyond `bd = 8` up to `df-cap <= 16` at zero extra GPU draft cost when
-;; verification cost ratio stays bounded (`tau-ext * 1000 <= tau-base * 1250`).
-(def (spine-tip-extension-admissible?
-       (dn : :fixnum)
-       (df-cap : :fixnum)
-       (tip-idx : :fixnum)
-       (ext-len : :fixnum)
-       (match-len : :fixnum)
-       (tau-base-milli : :fixnum)
-       (tau-ext-milli : :fixnum)
-       (in-code? : :boolean)) => :boolean
-  (and (fx>= dn 4)
-       (fx< dn df-cap)
-       (fx>= tip-idx 1)
-       (fx< tip-idx dn)
-       (fx>= ext-len 2)
-       (or in-code? (fx>= match-len 4))
-       (fx>= tau-base-milli 1000)
-       (<= (* tau-ext-milli 1000) (* tau-base-milli 1250))))
+(decoding-gate-chain spine-tip-extension-admissible?
+  authority:  'spine-tip-topology
+  invariants: '(zero-gpu-draft-cost bounded-tau-ratio lossless-0ulp)
+  inputs:     ((dn : :fixnum)
+               (df-cap : :fixnum)
+               (tip-idx : :fixnum)
+               (ext-len : :fixnum)
+               (match-len : :fixnum)
+               (tau-base-milli : :fixnum)
+               (tau-ext-milli : :fixnum)
+               (in-code? : :boolean))
+  rules:
+    (((or (fx< dn 4) (fx>= dn df-cap) (fx< tip-idx 1) (fx>= tip-idx dn) (fx< ext-len 2))
+      => (reject spine-geometry-ineligible))
+     ((and (not in-code?) (fx< match-len 4))
+      => (reject prose-match-too-short))
+     ((or (fx< tau-base-milli 1000) (> (* tau-ext-milli 1000) (* tau-base-milli 1250)))
+      => (reject verify-tau-ratio-exceeded))
+     (else => (allow spine-tip-extension-admitted))))
 
 (def (spine-tip-extended-nodes (dn : :fixnum) (ext-len : :fixnum) (df-cap : :fixnum)) => :fixnum
   (if (fx>= dn df-cap)
@@ -646,38 +732,116 @@
 
 ;; Pure EAGLE-3 / EAGLE-4 0-regret Shannon renewal-reward tree width governor
 ;; (`eagleAdaptiveTreeWidth` in Lean 4, Theorems 12-13):
-;; collapses strictly to `B = 1` whenever `E[N(2)] <= tau(2)`, and bounds width
-;; within `[1, min(max-draft-width, hw-cap)]`.
-(def (eagle-adaptive-tree-width
-       (exp-tokens-b2-milli : :fixnum)
-       (tau2-milli : :fixnum)
-       (desired-width : :fixnum)
-       (max-draft-width : :fixnum)
-       (hw-cap : :fixnum)) => :fixnum
-  (let ((cap (fxmin max-draft-width hw-cap)))
-    (cond
-      ((fx<= cap 1) 1)
-      ((fx<= exp-tokens-b2-milli tau2-milli) 1)
-      (else (fxmax 2 (fxmin cap desired-width))))))
+(decoding-law eagle-adaptive-tree-width
+  stage:      topology
+  law:        'InramHeadroomQ4ArenaAndStdDecodingPurityLaw.eagleAdaptiveTreeWidth
+  invariants: '(zero-regret-b1-collapse bounded-width lossless-0ulp)
+  sealed:     ((min-spec-width 2)
+               (min-width 1))
+  tunable:    ((extra-margin-milli 0 (0 250) milli))
+  inputs:     ((exp-tokens-b2-milli : :fixnum)
+               (tau2-milli : :fixnum)
+               (desired-width : :fixnum)
+               (max-draft-width : :fixnum)
+               (hw-cap : :fixnum))
+  output:     :fixnum
+  body:
+    (let ((cap (fxmin max-draft-width hw-cap)))
+      (cond
+        ((fx<= cap min-width) min-width)
+        ((fx<= exp-tokens-b2-milli (fx+ tau2-milli extra-margin-milli)) min-width)
+        (else (clamp-fx desired-width min-spec-width cap)))))
 
-;; Pure Shannon/BPAT renewal-reward admission: admits speculative wave iff
-;; expected committed tokens per wave strictly exceeds relative wave cost `tau(B)`.
+;; Pure Shannon/BPAT renewal-reward admission:
 (def (bpat-renewal-reward-admits?
        (exp-tokens-milli : :fixnum)
        (tau-milli : :fixnum)
        (margin-milli : :fixnum := 0)) => :boolean
   (fx> exp-tokens-milli (fx+ tau-milli (fxmax 0 margin-milli))))
 
-;; Pure Jacobi fixed-point lookahead window sizing (0-regret bounded in `[1, cap]`).
-(def (jacobi-adaptive-window-width
-       (ngram-hit-len : :fixnum)
-       (accept-streak : :fixnum)
-       (hw-cap : :fixnum)) => :fixnum
-  (let ((cap (fxmax 1 (fxmin 16 hw-cap))))
-    (cond
-      ((fx<= ngram-hit-len 0) 1)
-      ((fx>= accept-streak 2) (fxmin cap (fx+ 1 ngram-hit-len)))
-      (else (fxmin (fxmin 8 cap) (fx+ 1 ngram-hit-len))))))
+;; Pure Jacobi fixed-point lookahead window sizing (0-regret bounded in `[1, cap]`):
+(decoding-law jacobi-adaptive-window-width
+  stage:      topology
+  law:        'InramHeadroomQ4ArenaAndStdDecodingPurityLaw.jacobiAdaptiveWindowWidth
+  invariants: '(zero-regret-b1-collapse bounded-width lossless-0ulp)
+  sealed:     ((max-hw-window 16))
+  tunable:    ((cold-window-cap 8 (4 12) tokens)
+               (hot-streak-min  2 (1 4)  waves))
+  inputs:     ((ngram-hit-len : :fixnum)
+               (accept-streak : :fixnum)
+               (hw-cap : :fixnum))
+  output:     :fixnum
+  body:
+    (let ((cap (clamp-fx hw-cap 1 max-hw-window)))
+      (cond
+        ((fx<= ngram-hit-len 0) 1)
+        ((fx>= accept-streak hot-streak-min) (fxmin cap (fx+ 1 ngram-hit-len)))
+        (else (fxmin (fxmin cold-window-cap cap) (fx+ 1 ngram-hit-len))))))
+
+;; Pure Declarative Multi-Drafter Wave Arbiter
+;; (`StdDecodingRuleAlgebraAndDualContractLaw.lean` Section 4):
+(decoding-arbitrate multi-drafter-wave-arbitrate
+  invariants: '(hard-escape-dominance preserve-paid-prefetch bounded-width lossless-0ulp)
+  inputs:     ((hard-esc? : :boolean)
+               (df-cap : :fixnum)
+               (df-on? : :boolean)
+               (df-pf-hit? : :boolean)
+               (df-not-cd? : :boolean)
+               (df-admitted? : :boolean)
+               (gram-len : :fixnum)
+               (ast-len : :fixnum)
+               (smin : :fixnum)
+               (graft-n : :fixnum))
+  rules:
+    ((hard-esc?
+      => (select 'none 1 hard-escape-active))
+     ((and (fx>= gram-len 6)
+           (aux-preempt-dflash-admissible? gram-len df-cap df-on? df-pf-hit? df-not-cd? #t))
+      => (select 'soft-grammar (fxmin gram-len (fxmax 1 df-cap)) soft-grammar-preempt))
+     ((and (fx>= ast-len (fxmax 6 smin))
+           (aux-preempt-dflash-admissible? ast-len df-cap df-on? df-pf-hit? df-not-cd? #t))
+      => (select 'streaming-ast (fxmin ast-len (fxmax 1 df-cap)) streaming-ast-preempt))
+     ((and df-on? df-admitted?)
+      => (select 'dflash (fxmin (fxmax 1 df-cap) (fxmax 1 graft-n)) dflash-primary-with-graft))
+     ((fx> gram-len 1)
+      => (select 'soft-grammar (fxmin gram-len (fxmax 1 df-cap)) soft-grammar-fallback))
+     ((fx> ast-len 1)
+      => (select 'streaming-ast (fxmin ast-len (fxmax 1 df-cap)) streaming-ast-fallback))
+     (else
+      => (select 'none 1 fallback-direct-b1))))
+
+;; Canonical Feature Rule Packs (0 sealed leakage; unified schema & audit ledger).
+(decoding-rule-pack BpatGovernorRulePack.
+  pack-id:  'bpat-governor
+  laws:     (adaptive-union-cap-pct/meta mi-preserving-union-cap-pct/meta inram-eblk-wakeup-h-cap/meta)
+  gates:    (roi-observe-admissible?/meta inram-eblk-probation-wakeup?/meta
+             aux-preempt-dflash-admissible?/meta target-lmhead-shortlist-coverage-admissible?/meta)
+  arbiters: (multi-drafter-wave-arbitrate/meta))
+
+(decoding-rule-pack DflashRulePack.
+  pack-id:  'dflash
+  laws:     (predraft-h-cap-mbits/meta prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta)
+  gates:    (prefetch-launch-admissible?/meta roi-observe-admissible?/meta
+             inram-eblk-probation-wakeup?/meta spine-tip-extension-admissible?/meta)
+  arbiters: (multi-drafter-wave-arbitrate/meta))
+
+(decoding-rule-pack Eagle3RulePack.
+  pack-id:  'eagle3
+  laws:     (eagle-adaptive-tree-width/meta)
+  gates:    (roi-observe-admissible?/meta)
+  arbiters: ())
+
+(decoding-rule-pack Eagle4RulePack.
+  pack-id:  'eagle4
+  laws:     (eagle-adaptive-tree-width/meta spine-preserving-max-forks/meta)
+  gates:    (roi-observe-admissible?/meta spine-tip-extension-admissible?/meta)
+  arbiters: (multi-drafter-wave-arbitrate/meta))
+
+(decoding-rule-pack JacobiRulePack.
+  pack-id:  'jacobi
+  laws:     (jacobi-adaptive-window-width/meta)
+  gates:    (roi-observe-admissible?/meta)
+  arbiters: ())
 
 ;; Canonical POO Prototypes for Standard Exact Decoding Algorithms (all validated fail-closed).
 (.def (BpatGovernorDecodingProto. self [DecodingAlgorithmBase.])
@@ -707,7 +871,9 @@
   spine-ext-ok?:     spine-tip-extension-admissible?
   fresh-cal-reset?:  fresh-turn-calibration-reset-required?
   kv-tau-damp:       kv-regime-tau-damp-milli
-  pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?)
+  pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?
+  rule-pack:         BpatGovernorRulePack.
+  tunable-schema:    (decoding-rule-pack-tunable-schema BpatGovernorRulePack.))
 
 (def %horizon-saturated-fn horizon-saturated?)
 
@@ -747,7 +913,9 @@
   spine-ext-nodes:   spine-tip-extended-nodes
   fresh-cal-reset?:  fresh-turn-calibration-reset-required?
   kv-tau-damp:       kv-regime-tau-damp-milli
-  pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?)
+  pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?
+  rule-pack:         DflashRulePack.
+  tunable-schema:    (decoding-rule-pack-tunable-schema DflashRulePack.))
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3
@@ -758,7 +926,9 @@
   zero-ffi?:         #t
   max-draft-width:   16
   tap-layer-count:   3
-  select-width:      eagle-adaptive-tree-width)
+  select-width:      eagle-adaptive-tree-width
+  rule-pack:         Eagle3RulePack.
+  tunable-schema:    (decoding-rule-pack-tunable-schema Eagle3RulePack.))
 
 ;; EAGLE-4 extends EAGLE-3 via open-recursive POO inheritance (wider adaptive multi-branch tree).
 (.def (Eagle4DecodingProto. self [Eagle3DecodingProto.])
@@ -770,7 +940,9 @@
   zero-ffi?:         #t
   max-draft-width:   32
   adaptive-depth?:   #t
-  select-width:      eagle-adaptive-tree-width)
+  select-width:      eagle-adaptive-tree-width
+  rule-pack:         Eagle4RulePack.
+  tunable-schema:    (decoding-rule-pack-tunable-schema Eagle4RulePack.))
 
 (.def (JacobiDecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'jacobi
@@ -780,7 +952,9 @@
   lossless-exact?:   #t
   zero-ffi?:         #t
   max-draft-width:   16
-  select-width:      jacobi-adaptive-window-width)
+  select-width:      jacobi-adaptive-window-width
+  rule-pack:         JacobiRulePack.
+  tunable-schema:    (decoding-rule-pack-tunable-schema JacobiRulePack.))
 
 (def (canonical-std-decoding-specs)
   (list DflashDecodingProto.

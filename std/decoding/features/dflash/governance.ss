@@ -9,7 +9,8 @@
 ;;; Strictly Tier-1 pure Gerbil Scheme: ZERO `runtime/`, ZERO `kernel/`,
 ;;; ZERO `models/`, ZERO `server/`, ZERO C/FFI, ZERO GPU handles.
 
-(import (prefix-in "../../objects.ss" dec.))
+(import (prefix-in "../../objects.ss" dec.)
+        (prefix-in "../../funcs.ss" fn.))
 
 (export
   ground-rebase-needed?
@@ -96,7 +97,10 @@
   turn-horizon-preserved-block-size
   warm-prime-block-sizes
   splitk-linear-splits
-  dual-qknorm-admissible?)
+  dual-qknorm-admissible?
+  ground-layer-kv-slice-bytes
+  ground-layer-kv-offset
+  ground-layer-sk-slice-offset)
 
 (def (ground-rebase-needed? (ctx-len : :fixnum) (g : :fixnum)
                             (block-size : :fixnum) (max-ctx : :fixnum)) => :boolean
@@ -132,7 +136,7 @@
   (flmax 1.0 (fl/ (flmax 0.0 (fl- t-ver1-us t-ver0-us)) 1000.0)))
 
 (def (topk-splitk-count (k-fr : :fixnum)) => :fixnum
-  (fxmax 1 (fxmin 32 (fxquotient (fx+ (fxmax 1 k-fr) 2047) 2048))))
+  (fn.clamp-fx (fn.ceil-div-fx (fxmax 1 k-fr) 2048) 1 32))
 
 (def (tree-node-cold-byte-admissible?
        (inram-strided? : :boolean)
@@ -741,3 +745,26 @@
        (n-q : :fixnum) (n-kv : :fixnum) (hd : :fixnum)) => :boolean
   (and (fx>= p-dual 0) (fx>= wn-q 0) (fx>= wn-k 0)
        (fx> n-q 0) (fx> n-kv 0) (fx> hd 0) (fx<= hd 256)))
+
+;; Pure Lean-bound Per-Layer Disjoint Ground Scratch Slice Layout
+;; (`MultiSlicePatchDagAndActuatorCacheLaw.lean` Section 2):
+;; Gives each DFlash ground layer `l in [0..n-layers-1]` a pairwise-disjoint byte slice
+;; inside `ctx-kv-tmp-bid` (and `sk-partial-bid` when capacity fits) so all `n-layers`
+;; execute concurrently under `MTLDispatchTypeConcurrent` with zero WAW/WAR stalls.
+(def (ground-layer-kv-slice-bytes (max-chunk : :fixnum) (kvdim : :fixnum)) => :fixnum
+  (fx* (fxmax 1 max-chunk) (fx* (fx* 2 (fxmax 1 kvdim)) 4)))
+
+(def (ground-layer-kv-offset (layer-idx : :fixnum) (max-chunk : :fixnum) (kvdim : :fixnum)) => :fixnum
+  (fx* (fxmax 0 layer-idx) (ground-layer-kv-slice-bytes max-chunk kvdim)))
+
+;; Returns 256B-aligned per-layer byte offset inside `sk-partial-bid` when all `n-layers`
+;; disjoint slices fit within `sk-partial-bytes`, or `-1` to serialize safely on shared scratch.
+(def (ground-layer-sk-slice-offset
+       (layer-idx : :fixnum) (n-layers : :fixnum)
+       (g : :fixnum) (n-out : :fixnum) (splits : :fixnum) (sk-partial-bytes : :fixnum)) => :fixnum
+  (let* ((nl     (fxmax 1 n-layers))
+         (slice  (fx* (fxmax 1 g) (fx* (fxmax 1 n-out) (fx* (fxmax 1 splits) 4))))
+         (stride (fx* (fxquotient (fx+ slice 255) 256) 256)))
+    (if (and (fx>= layer-idx 0) (fx< layer-idx nl) (<= (* nl stride) sk-partial-bytes))
+      (fx* layer-idx stride)
+      -1)))
