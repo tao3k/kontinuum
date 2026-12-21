@@ -369,8 +369,14 @@
                             (let ((z0 0) (c0 0) (p0 0) (e0 0) (r0 #f)
                                   (raw-fl (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
                                   (ck     (pre-wired-expert-slab-driver-cert-kind drv))
-                                  (e2s    (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)))
-                              (do ((b 0 (fx+ b 1))) ((fx>= b B) (values z0 c0 p0 e0 r0 c0))
+                                  (e2s    (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
+                                  (orig-ids (and (not pf?) (fx> B 1) (let ((v (make-u32vector tot-p 0)))
+                                                                       (do ((i 0 (fx+ i 1))) ((fx>= i tot-p) v)
+                                                                         (u32vector-set! v i (u32vector-ref ids-u32 i))))))
+                                  (orig-ws  (and (not pf?) (fx> B 1) (let ((v (make-f32vector tot-p 0.0)))
+                                                                       (do ((i 0 (fx+ i 1))) ((fx>= i tot-p) v)
+                                                                         (f32vector-set! v i (f32vector-ref ws-f32 i)))))))
+                              (do ((b 0 (fx+ b 1))) ((fx>= b B))
                                 (let* ((base (fx* b K))
                                        (eids (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (u32vector-ref ids-u32 (fx+ base k)) a)))))
                                        (wlst (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (f32vector-ref ws-f32 (fx+ base k)) a))))))
@@ -383,7 +389,16 @@
                                                     ck (split-ind-row-floor-q16 B b fl-eff raw-fl) cap E K eids wlst e2s))))
                                     (set! z0 (fx+ z0 z1)) (set! c0 (fx+ c0 c1)) (if (fx> c1 0) (set! p0 (fx+ p0 1)) (set! e0 (fx+ e0 1)))
                                     (when r1 (set! r0 #t)
-                                      (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '())))))))))))))))))
+                                      (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '()))))))))
+                              ;; Zero-Byte Over-RAM Decode Wave-Union Free-Ride Mass Recovery
+                              ;; (`AboveShannonFrechetHorizonMtpCoherenceAndFreerideLaw.lean` Theorems 10-12):
+                              ;; recovers every originally routed expert already in `Tier1 U C_l` at `0` extra cold DMA!
+                              (if (and orig-ids orig-ws (fx> c0 0))
+                                (let-values (((rcd rrp rre rren?)
+                                              (ect-moe-decode-wave-freeride-recover!
+                                                B K E orig-ids orig-ws ids-u32 ws-f32 e2s)))
+                                  (values z0 rcd rrp rre rren? rcd))
+                                (values z0 c0 p0 e0 r0 c0)))))))))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?
         (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)

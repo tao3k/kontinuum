@@ -881,7 +881,7 @@
                 (pb-session-flush! s)
                 (%pb-upload-r1-shortlist! s prog n-cl-direct)
                 (let ((p-r1 (jacobi-device-driver-planner d)))
-                  (when (and (jacobi-lookahead-planner-sub-ms-slot-opt p-r1) (not (jacobi-device-mtp-in-cooldown? d)))
+                  (when (jacobi-lookahead-planner-sub-ms-slot-opt p-r1)
                     (jacobi-planner-sync-b1-pre! p-r1 cur-tok)))
                 (let* ((seed s.step-seed)
                        (rc   (dynamic-wind
@@ -1108,7 +1108,7 @@
                           (moe-certified-sparse-driver-supported? s.moe-sparse-opt))
                      (when (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
                        (pb-session-flush! s))
-                     (when (and slot (not (jacobi-device-mtp-in-cooldown? d)))
+                     (when slot
                        (jacobi-planner-sync-b1-pre! planner cur-tok))
                      (let* ((seed s.step-seed)
                             (rc   (moe-sparse-exec-step! s.moe-sparse-opt cur-tok 0.0 seed s.meta4)))
@@ -1135,7 +1135,7 @@
                     ;; `FR-Spec` Shortlist LM-Head (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean`).
                     (pure-b1?
                      (pb-session-flush! s)
-                     (when (and slot (not (jacobi-device-mtp-in-cooldown? d)))
+                     (when slot
                        (jacobi-planner-sync-b1-pre! planner cur-tok))
                      ;; `SQ-4`: Drain any in-flight DFlash FIFO CB before `t-b1-0` so `t1-ms-ewma`
                      ;; measures pure isolated `B=1` GPU latency without stale prefetch pollution.
@@ -1185,7 +1185,8 @@
                                        ((and has-m? (not hot?) (eq? draft-src 'other)) (fxmin 4 wave-cap))
                                        (else wave-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
-                            (_b1p    (when (and (fx= eff-vn 1) slot (not (jacobi-device-mtp-in-cooldown? d)))
+                            (pos0-v  (if prog (gpu-prog-pos prog) 0))
+                            (_b1p    (when (and slot (not (eq? draft-src 'mtp)))
                                        (jacobi-planner-sync-b1-pre! planner cur-tok)))
                             (pdrv-r  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
                             (b1cb0   (if (pre-wired-expert-slab-driver? pdrv-r)
@@ -1244,6 +1245,9 @@
                                   ;; `B >= 2` Split-Ind 1-CB or Mode-B cold PSO/sb-cache compiles (`Law OMR-1`);
                                   ;; recurring multi-chunk fallbacks (`b1cb-hit? = #f ∧ bsb-comp? = #f`) stay charged!
                                   (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? (or b1cb-hit? bsb-comp?))))
+                              (when (and slot (not (eq? draft-src 'mtp)) (fx>= n-acc 2)
+                                         (not (jacobi-device-driver-last-wave-ncmp? d)))
+                                (jacobi-planner-sync-non-mtp-post! planner out-accepted n-acc pos0-v))
                               (when (and (eq? draft-src 'mtp) (fx>= eff-vn 2) (not s.mtp-b2-compiled?))
                                 (set! s.mtp-b2-compiled? #t))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))

@@ -54,6 +54,7 @@
   dflash-quantum-fill-width
   dflash-select-entropy-gated-span
   +dflash-frechet-cal-q16-max+
+  dflash-effective-cal-q16-cap
   dflash-frechet-coupled-step
   (struct-out dflash-tree-scratch)
   create-dflash-tree-scratch
@@ -270,6 +271,13 @@
 (def +dflash-cal-q16-max+     108134)  ;; 1.65x (legacy uncensored ceiling)
 (def +dflash-rc-cal-q16-max+  147456)  ;; 2.25x (right-censored bd=16 conditional ceiling)
 (def +dflash-frechet-cal-q16-max+ 88474) ;; 1.35x (Fréchet-coupled non-double-boosting ceiling)
+
+;; Pure Lean-bound unified calibration Q16 ceiling (`dflashEffectiveCalQ16Cap` in
+;; `AboveShannonFrechetHorizonMtpCoherenceAndFreerideLaw.lean`):
+;; shared identically by BOTH the main width loop AND `SQ-2b` quantum-fill, preventing
+;; quantum-fill from double-boosting Fréchet-coupled survival (`<= 1.35x`).
+(def (dflash-effective-cal-q16-cap (emp-p : :flonum)) => :fixnum
+  (if (fl> emp-p 0.0) +dflash-frechet-cal-q16-max+ +dflash-rc-cal-q16-max+))
 
 ;; Exact Fréchet-Coupled Non-Autoregressive Block-Diffusion Survival
 ;; (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Theorems 1-7):
@@ -600,9 +608,10 @@
                                 (let ((q-ceil (dflash-quantum-ceiling best-k added)))
                                   (if (and (fx>= best-k 3) (fx> q-ceil best-k) (fx<= q-ceil added))
                                     (let* ((p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
-                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k diff-cal-q16))
+                                           (cal-hi (dflash-effective-cal-q16-cap emp-p))
+                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k diff-cal-q16 cal-hi))
                                            (el-cr  (f64vector-ref node-el (fx- q-ceil 1)))
-                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil diff-cal-q16))
+                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil diff-cal-q16 cal-hi))
                                            (tau-b  (flmax 1.0 (:- (tau-fn best-k) :flonum)))
                                            (tau-c  (flmax 1.0 (:- (tau-fn q-ceil) :flonum)))
                                            (fk     (dflash-quantum-fill-width
@@ -622,7 +631,7 @@
                                     (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
                                            (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
                                            (el-lin (dflash-linear-cal-el el-raw cal-scale))
-                                           (cal-hi (if (fl> emp-p 0.0) +dflash-frechet-cal-q16-max+ +dflash-rc-cal-q16-max+))
+                                           (cal-hi (dflash-effective-cal-q16-cap emp-p))
                                            (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16 cal-hi))
                                            (br-k   (s32vector-ref node-br (fx- k 1)))
                                            (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))

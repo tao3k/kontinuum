@@ -34,6 +34,7 @@
 
 (export
   ect-moe-b1-prune-row
+  ect-moe-decode-wave-freeride-recover!
   ect-moe-fpv-compact-eligible?
   ect-moe-fpv-prefix-compact!
   ect-moe-prefill-union-compact-ok?
@@ -106,19 +107,27 @@
                       (let* ((fl-f   (fl/ (exact->inexact (fxmax 39322 (fxmin 65535 fl-eff))) 65536.0))
                              (need-w (fl* tot fl-f))
                              (km     (fxmax 1 (fxmin vn k-min)))
-                             (ord    (if t1-p (cons t1-p (append res cold)) (append res cold))))
-                        (let pick ((ys ord) (kn 0) (ksum 0.0) (ke '()) (kw '()))
-                          (if (or (null? ys) (and (fx>= kn km) (fl>= ksum need-w)))
-                            (let ((dropped (fx- vn kn)))
-                              (if (fx<= dropped 0)
-                                (values (reverse ke) (reverse kw) zw 0 #f)
-                                (let ((sc (if (fl> ksum 0.0) (fl/ tot ksum) 1.0)))
-                                  (values (reverse ke)
-                                          (map (lambda (w) (fl* (:- w :flonum) sc)) (reverse kw))
-                                          zw dropped #t))))
-                            (let ((p (car ys)))
-                              (pick (cdr ys) (fx+ kn 1) (fl+ ksum (:- (cdr p) :flonum))
-                                    (cons (car p) ke) (cons (cdr p) kw))))))
+                             ;; Zero-Byte Tier-1 Free-Ride Preservation (`freeride_recovery_zero_extra_cold_dma`):
+                             ;; ALWAYS keep Top-1 AND EVERY already-resident Tier-1 expert (`0` cold DMA bytes!)
+                             ;; before deciding whether any cold expert is needed to meet `need-w` & `km`.
+                             (free-ps (if t1-p (cons t1-p res) res)))
+                        (let seed ((fs free-ps) (kn 0) (ksum 0.0) (ke '()) (kw '()))
+                          (if (pair? fs)
+                            (let ((p (car fs)))
+                              (seed (cdr fs) (fx+ kn 1) (fl+ ksum (:- (cdr p) :flonum))
+                                    (cons (car p) ke) (cons (cdr p) kw)))
+                            (let pick ((ys cold) (kn kn) (ksum ksum) (ke ke) (kw kw))
+                              (if (or (null? ys) (and (fx>= kn km) (fl>= ksum need-w)))
+                                (let ((dropped (fx- vn kn)))
+                                  (if (fx<= dropped 0)
+                                    (values (reverse ke) (reverse kw) zw 0 #f)
+                                    (let ((sc (if (fl> ksum 0.0) (fl/ tot ksum) 1.0)))
+                                      (values (reverse ke)
+                                              (map (lambda (w) (fl* (:- w :flonum) sc)) (reverse kw))
+                                              zw dropped #t))))
+                                (let ((p (car ys)))
+                                  (pick (cdr ys) (fx+ kn 1) (fl+ ksum (:- (cdr p) :flonum))
+                                        (cons (car p) ke) (cons (cdr p) kw))))))))
                       (let ((p (car xs)))
                         (if (eq? p t1-p)
                           (split (cdr xs) res cold)
@@ -133,6 +142,69 @@
                         (lp (cdr es) (cdr ws) (cons p valid) zw (fl+ tot w) (fx+ vn 1) p w)
                         (lp (cdr es) (cdr ws) (cons p valid) zw (fl+ tot w) (fx+ vn 1) t1-p t1-w)))
                     (lp (cdr es) (cdr ws) valid (fx+ zw 1) tot vn t1-p t1-w)))))))))))
+
+;; 1b. Zero-Byte Over-RAM Decode Wave-Union Free-Ride Mass Recovery
+;; (`AboveShannonFrechetHorizonMtpCoherenceAndFreerideLaw.lean` Theorems 10-12):
+;; After per-row decode pruning selects the minimal cold set `C_l = Union_b (Kept(b) \ Tier1)`,
+;; recovers EVERY originally routed expert of row `b` that is ALREADY in `Tier1 U C_l`!
+;; Guarantees:
+;;   - `0` extra cold-expert DMA reads (`C_l` is strictly invariant!),
+;;   - `recoveredMass(b) >= prunedMass(b)` for every row `b`,
+;;   - `0-ULP` exact unrenormalized restoration whenever `Routed(b) ⊆ Tier1 U C_l`.
+;; Returns `(values total-dropped rows-pruned rows-exact any-renorm?)`.
+(def (ect-moe-decode-wave-freeride-recover!
+       (B : :fixnum) (K : :fixnum) (E : :fixnum)
+       (orig-ids : :u32vector) (orig-ws : :f32vector)
+       (ids-u32 : :u32vector) (ws-f32 : :f32vector)
+       (e2s-s32 : :s32vector))
+  (let* ((e2s-len (s32vector-length e2s-s32))
+         (admit   (make-u8vector (fxmax 1 E) 0))
+         (tot-p   (fx* B K)))
+    ;; 1. Collect exact admitted cold wave union `C_l` already paid by the batch (`0` new cold experts!).
+    (do ((i 0 (fx+ i 1))) ((fx>= i tot-p))
+      (let ((e (u32vector-ref ids-u32 i))
+            (w (f32vector-ref ws-f32 i)))
+        (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
+                   (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0)))
+          (u8vector-set! admit e 1))))
+    ;; 2. Recover every originally routed expert in `Tier1 U C_l` for every row `b`.
+    (let ((cd 0) (rp 0) (re 0) (ren? #f))
+      (do ((b 0 (fx+ b 1))) ((fx>= b B) (values cd rp re ren?))
+        (let ((base (fx* b K)) (vn 0) (kn 0) (tot 0.0) (ksum 0.0))
+          (do ((k 0 (fx+ k 1))) ((fx>= k K))
+            (let ((e (u32vector-ref orig-ids (fx+ base k)))
+                  (w (f32vector-ref orig-ws (fx+ base k))))
+              (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                (set! vn (fx+ vn 1))
+                (set! tot (fl+ tot w))
+                (when (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                          (not (fx= (u8vector-ref admit e) 0)))
+                  (set! kn (fx+ kn 1))
+                  (set! ksum (fl+ ksum w))))))
+          (let ((drop (fxmax 0 (fx- vn kn))))
+            (set! cd (fx+ cd drop))
+            (if (fx= drop 0)
+              (begin
+                (set! re (fx+ re 1))
+                (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                  (u32vector-set! ids-u32 (fx+ base k) (u32vector-ref orig-ids (fx+ base k)))
+                  (f32vector-set! ws-f32 (fx+ base k) (f32vector-ref orig-ws (fx+ base k)))))
+              (let ((sc (if (fl> ksum 0.0) (fl/ tot ksum) 1.0))
+                    (wi 0))
+                (set! rp (fx+ rp 1))
+                (set! ren? #t)
+                (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                  (let ((e (u32vector-ref orig-ids (fx+ base k)))
+                        (w (f32vector-ref orig-ws (fx+ base k))))
+                    (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
+                               (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                                   (not (fx= (u8vector-ref admit e) 0))))
+                      (u32vector-set! ids-u32 (fx+ base wi) e)
+                      (f32vector-set! ws-f32 (fx+ base wi) (fl* w sc))
+                      (set! wi (fx+ wi 1)))))
+                (do ((k wi (fx+ k 1))) ((fx>= k K))
+                  (u32vector-set! ids-u32 (fx+ base k) E)
+                  (f32vector-set! ws-f32 (fx+ base k) 0.0))))))))))
 
 ;; 2. Scale-Invariant Resident-Aware Top-1-Protected FPV Query-Prefix Compaction.
 ;; Strictly leaves `sp-row`, `sp-row - 1`, and any verify suffix `b > sp-row` 100% exact,

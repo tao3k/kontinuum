@@ -78,6 +78,7 @@
   jacobi-device-reset-mtp-roi-gate!
   jacobi-device-begin-turn-mtp-roi-gate!
   jacobi-device-set-b1-presync-fn!
+  jacobi-device-set-non-mtp-postsync-fn!
   jacobi-ro-gdn-linear-ple-admissible?
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
@@ -484,6 +485,9 @@
 
 (def (jacobi-device-set-b1-presync-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
   (jacobi-planner-set-b1-presync-fn! (jacobi-device-driver-planner drv) fn-opt))
+
+(def (jacobi-device-set-non-mtp-postsync-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
+  (jacobi-planner-set-non-mtp-postsync-fn! (jacobi-device-driver-planner drv) fn-opt))
 
 ;; Pure Lean-bound Linear-Chain PLE Read-Only GDN Admission (`ro_gdn_linear_ple_split_ind_sound`):
 ;; Admits zero-mutation read-only GDN (`save-rec = 2`, `gdn-ro = 1`) on `2 <= B <= 8` linear
