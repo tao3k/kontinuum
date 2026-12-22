@@ -38,6 +38,8 @@
   monotone-tau-quad
   adaptive-max-forks
   adaptive-fork-prob-floor
+  moe-aware-max-forks
+  moe-aware-fork-prob-floor
   quantum-ceiling
   exact-tile-quantum-ceiling
   adaptive-quantum-ratio-bps
@@ -352,6 +354,12 @@
     ((fx>= p0-1-milli 700) 0.12)
     (else 0.10)))
 
+(def (moe-aware-max-forks (p0-1-milli : :fixnum) (allow-branch? : :boolean) (is-moe? : :boolean := #f)) => :fixnum
+  (dec.moe-aware-max-forks p0-1-milli allow-branch? is-moe?))
+
+(def (moe-aware-fork-prob-floor (p0-1-milli : :fixnum) (allow-branch? : :boolean) (is-moe? : :boolean := #f)) => :flonum
+  (fl/ (exact->inexact (dec.moe-aware-fork-prob-floor-milli p0-1-milli allow-branch? is-moe?)) 1000.0))
+
 (def (quantum-ceiling (k : :fixnum) (added : :fixnum)) => :fixnum
   (dec.quantum-ceiling k added))
 
@@ -472,7 +480,8 @@
                           (sunk-cost-post-diff? : :boolean := #t)
                           (scratch-opt #f)
                           (emp-p : :flonum := 0.0)
-                          (diff-cal-b2-q16 : :fixnum := -1))
+                          (diff-cal-b2-q16 : :fixnum := -1)
+                          (is-moe? : :boolean := #f))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
@@ -515,8 +524,8 @@
                          (fl* prev p0))))
             (f64vector-set! pi-sp r nxt)))
         (let* ((p0-1-m    (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))) 1000.0))))
-               (max-forks (adaptive-max-forks p0-1-m allow-branch?))
-               (p1-floor  (adaptive-fork-prob-floor p0-1-m allow-branch?))
+               (max-forks (moe-aware-max-forks p0-1-m allow-branch? is-moe?))
+               (p1-floor  (moe-aware-fork-prob-floor p0-1-m allow-branch? is-moe?))
                (added 1) (cum-el 1.0) (br-acc 0))
           (let build ((step 1))
             (when (fx< added lim)

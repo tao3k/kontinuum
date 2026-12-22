@@ -64,6 +64,7 @@
   dflash-inram-unprefetched-predraft-admissible?
   dflash-fused-prefetch-entropy-admissible?
   dflash-shannon-predraft-h-cap-mbits
+  dflash-effective-predraft-tau-milli
   dflash-prefetch-h-cap-mbits
   dflash-prefetch-launch-admissible?
   dflash-roi-observe-admissible?
@@ -168,6 +169,7 @@
 (def dflash-inram-unprefetched-predraft-admissible? dfg.inram-unprefetched-predraft-admissible?)
 (def dflash-fused-prefetch-entropy-admissible?    dfg.fused-prefetch-entropy-admissible?)
 (def dflash-shannon-predraft-h-cap-mbits          dfg.shannon-predraft-h-cap-mbits)
+(def dflash-effective-predraft-tau-milli          dfg.effective-predraft-tau-milli)
 (def dflash-prefetch-h-cap-mbits                  dfg.prefetch-h-cap-mbits)
 (def dflash-prefetch-launch-admissible?           dfg.prefetch-launch-admissible?)
 (def dflash-roi-observe-admissible?               dfg.roi-observe-admissible?)

@@ -42,6 +42,7 @@
   silence-warm-post-hook-reclosure-needed?
   silence-warm-oopp-psos-prewarmed?
   silence-warm-effective-inram-prime-batch
+  silence-warm-grouped-gemm-prime-batch
   silence-warm-coherent-prime-token-id
   silence-warm-bg-advise-layer-admissible?
   silence-warm-execute-phases!
@@ -183,6 +184,22 @@
     (if (or oopp-psos-prewarmed? (fx>= pressure-lvl 1))
       (fxmin pb cap)
       pb)))
+
+;; Pure Lean-bound Pressure-Gated In-RAM Grouped-GEMM Warm-Prime Batch
+;; (`AmortizedTauAndMoeForkGateLaw.lean` Section 3):
+;; under nominal In-RAM residency (`pressure-lvl = 0`, `gg-cap >= 20`), primes
+;; `pb = 20` coherent localized tokens (`cycle-len = 4`) so `B >= 17` enters
+;; `grouped-gemm-1cb` during startup instead of compiling cold on live Turn 1 TTFT;
+;; under any memory pressure (`>= 1`) or Over-RAM, fails closed strictly to `<= 8`.
+(def (silence-warm-grouped-gemm-prime-batch
+       (plan-pb : :fixnum)
+       (pressure-lvl : :fixnum)
+       (oopp-psos-prewarmed? : :boolean)
+       (inram-strided? : :boolean)
+       (gg-cap : :fixnum)) => :fixnum
+  (if (and inram-strided? (fx= pressure-lvl 0) (fx>= gg-cap 20))
+    20
+    (silence-warm-effective-inram-prime-batch plan-pb pressure-lvl oopp-psos-prewarmed? 8)))
 
 ;; Pure Lean-bound Coherent Localized In-RAM Prime Token Cycle (`CE-SW-2` in
 ;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):

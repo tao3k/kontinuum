@@ -29,6 +29,7 @@
       (post-hook-reclosure-needed? := silence-warm-post-hook-reclosure-needed?)
       (oopp-psos-prewarmed? := silence-warm-oopp-psos-prewarmed?)
       (effective-inram-prime-batch := silence-warm-effective-inram-prime-batch)
+      (grouped-gemm-prime-batch := silence-warm-grouped-gemm-prime-batch)
       (coherent-prime-token-id := silence-warm-coherent-prime-token-id)
       (bg-advise-layer-admissible? := silence-warm-bg-advise-layer-admissible?)
       (execute-phases! := silence-warm-execute-phases!)

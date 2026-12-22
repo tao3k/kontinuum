@@ -59,6 +59,7 @@
   inram-unprefetched-predraft-admissible?
   fused-prefetch-entropy-admissible?
   shannon-predraft-h-cap-mbits
+  effective-predraft-tau-milli
   prefetch-h-cap-mbits
   prefetch-launch-admissible?
   roi-observe-admissible?
@@ -568,6 +569,11 @@
 
 (def (shannon-predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
   (dec.predraft-h-cap-mbits tau2-milli))
+
+(def (effective-predraft-tau-milli (tau2-milli : :fixnum)
+                                   (tau8-milli : :fixnum)
+                                   (block-size : :fixnum)) => :fixnum
+  (dec.effective-predraft-tau-milli tau2-milli tau8-milli block-size))
 
 (def (prefetch-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
   (dec.prefetch-h-cap-mbits tau2-milli))

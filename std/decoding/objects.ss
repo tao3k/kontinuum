@@ -27,6 +27,15 @@
   predraft-h-cap-mbits
   predraft-h-cap-mbits/cfg
   predraft-h-cap-mbits/meta
+  effective-predraft-tau-milli
+  effective-predraft-tau-milli/cfg
+  effective-predraft-tau-milli/meta
+  moe-aware-fork-prob-floor-milli
+  moe-aware-fork-prob-floor-milli/cfg
+  moe-aware-fork-prob-floor-milli/meta
+  moe-aware-max-forks
+  moe-aware-max-forks/cfg
+  moe-aware-max-forks/meta
   prefetch-h-cap-mbits
   prefetch-h-cap-mbits/cfg
   prefetch-h-cap-mbits/meta
@@ -563,7 +572,9 @@
 
 (decoding-rule-pack DflashRulePack.
   pack-id:  'dflash
-  laws:     (predraft-h-cap-mbits/meta prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta
+  laws:     (predraft-h-cap-mbits/meta effective-predraft-tau-milli/meta
+             moe-aware-fork-prob-floor-milli/meta moe-aware-max-forks/meta
+             prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta
              tile-cliff-verify-cap/meta aux-verify-width-cliff-cap/meta)
   gates:    (prefetch-launch-admissible?/meta roi-observe-admissible?/meta
              inram-eblk-probation-wakeup?/meta spine-tip-extension-admissible?/meta

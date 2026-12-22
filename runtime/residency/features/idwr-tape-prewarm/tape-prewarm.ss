@@ -412,6 +412,8 @@
                       (lambda (pb)
                         (when (fx<= pb gg-cap)
                           (compile-inram-spec! pb #f #f 0)
+                          (when (and (not fast-warm?) (fx<= pb 64))
+                            (compile-inram-spec! pb #f #f 256))
                           (when (and (fx>= pb 16) (fx<= pb 1024))
                             (compile-inram-spec! pb #f #t 0)
                             (unless fast-warm?

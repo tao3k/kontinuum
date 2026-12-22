@@ -44,6 +44,8 @@
   dflash-monotone-tau-quad
   dflash-adaptive-max-forks
   dflash-adaptive-fork-prob-floor
+  dflash-moe-aware-max-forks
+  dflash-moe-aware-fork-prob-floor
   dflash-quantum-ceiling
   dflash-exact-tile-quantum-ceiling
   dflash-adaptive-quantum-ratio-bps
@@ -115,6 +117,8 @@
 (def dflash-monotone-tau-quad                       dft.monotone-tau-quad)
 (def dflash-adaptive-max-forks                      dft.adaptive-max-forks)
 (def dflash-adaptive-fork-prob-floor                dft.adaptive-fork-prob-floor)
+(def dflash-moe-aware-max-forks                     dft.moe-aware-max-forks)
+(def dflash-moe-aware-fork-prob-floor               dft.moe-aware-fork-prob-floor)
 (def dflash-quantum-ceiling                         dft.quantum-ceiling)
 (def dflash-exact-tile-quantum-ceiling              dft.exact-tile-quantum-ceiling)
 (def dflash-adaptive-quantum-ratio-bps              dft.adaptive-quantum-ratio-bps)

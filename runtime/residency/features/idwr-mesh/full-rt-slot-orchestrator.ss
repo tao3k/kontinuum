@@ -522,11 +522,13 @@
                                                  (if (%should-yield?)
                                                    (set! ph-yield? #t)
                                                    (let* ((tenc-w (make-metal-tape-encoder prog))
-                                                          ;; `CE-SW-2`: coherent localized `pb <= 8` prime compiles
-                                                          ;; Grouped-GEMM PSOs without scattering across 128 cold SSD experts!
-                                                          (pb     (%feat silence-warm effective-inram-prime-batch
+                                                          ;; Coherent localized prime (`cycle-len = 4`) enters `grouped-gemm-1cb`
+                                                          ;; (`pb = 20`) under nominal In-RAM residency so Turn-1 prefill never
+                                                          ;; compiles grouped-GEMM PSOs cold, failing closed to `<= 8` under pressure.
+                                                          (pb     (%feat silence-warm grouped-gemm-prime-batch
                                                                          (idwr-plan-effective-warm-prime-batch pplan)
-                                                                         prs oopp-pw? 8))
+                                                                         prs oopp-pw? #t
+                                                                         (pre-wired-expert-slab-driver-gg-batch-cap pdrv)))
                                                           (ptoks  (make-s32vector pb 1)))
                                                      (do ((i 0 (fx+ i 1))) ((fx>= i pb))
                                                        (s32vector-set! ptoks i (%feat silence-warm coherent-prime-token-id i vs 4)))

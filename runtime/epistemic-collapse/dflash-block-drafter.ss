@@ -95,6 +95,7 @@
         dflash-inram-unprefetched-predraft-admissible?
         dflash-fused-prefetch-entropy-admissible?
         dflash-shannon-predraft-h-cap-mbits
+        dflash-effective-predraft-tau-milli
         dflash-prefetch-h-cap-mbits
         dflash-prefetch-launch-admissible?
         dflash-roi-observe-admissible?
@@ -127,6 +128,8 @@
         dflash-dual-qknorm-admissible?
         dflash-adaptive-max-forks
         dflash-adaptive-fork-prob-floor
+        dflash-moe-aware-max-forks
+        dflash-moe-aware-fork-prob-floor
         dflash-quantum-ceiling
         dflash-exact-tile-quantum-ceiling
         dflash-adaptive-quantum-ratio-bps
@@ -450,7 +453,9 @@
                           e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
                           anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f))
                (tau2-m  (inexact->exact (round (fl* (%dflash-tau-for-width e 2) 1000.0))))
-               (h-cap   (dflash-shannon-predraft-h-cap-mbits tau2-m))
+               (tau8-m  (inexact->exact (round (fl* (%dflash-tau-for-width e 8) 1000.0))))
+               (tau-eff (dflash-effective-predraft-tau-milli tau2-m tau8-m e.block-size))
+               (h-cap   (dflash-shannon-predraft-h-cap-mbits tau-eff))
                (overram-pre-ok?
                  (or ir?
                      (shannon-dflash-adaptive-pre-draft-admissible? #f lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
@@ -492,7 +497,8 @@
                     (let-values (((vn br el)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16)))
+                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16
+                                    (and (pre-wired-expert-slab-driver-for-prog e.prog) #t))))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
                         ;; Single-Authority Governance (`SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
@@ -564,7 +570,9 @@
              (lh-ok?    (entropy-tree-governor-live-h-valid? e.governor))
              (lh-mb     (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0))
              (tau2-m    (inexact->exact (round (fl* (%dflash-tau-for-width e 2) 1000.0))))
-             (pf-h-ok?  (dflash-prefetch-launch-admissible? preempted-by-aux? lh-ok? lh-mb tau2-m)))
+             (tau8-m    (inexact->exact (round (fl* (%dflash-tau-for-width e 8) 1000.0))))
+             (tau-eff   (dflash-effective-predraft-tau-milli tau2-m tau8-m e.block-size))
+             (pf-h-ok?  (dflash-prefetch-launch-admissible? preempted-by-aux? lh-ok? lh-mb tau-eff)))
         (set! e.last-wave-eblk? #f)
       (cond
         ((and (fl> e.clean-diff-ms-ewma 0.01)

@@ -717,3 +717,81 @@
 ;; DAG multi-op parallelism so all GPU cores remain saturated.
 (def (superstage-fusion-batch-admissible? (B : :fixnum)) => :boolean
   (and (fx>= B 1) (fx<= B 4)))
+
+;; Quantum-amortized effective tau for pre-draft and prefetch entropy caps
+;; (`AmortizedTauAndMoeForkGateLaw.lean` Section 1):
+;; when `block-size >= 8` and `tau8-milli > 0`, amortizes the narrow `B = 2`
+;; tile-quantum cliff via `min(tau2-milli, (tau8-milli * 55) / 100)`, while
+;; preserving `tau2-milli` for narrow blocks (`< 8`) and failing closed to the
+;; steep clamp whenever `tau8-milli >= 2728`.
+(decoding-law effective-predraft-tau-milli
+  stage:      gate
+  law:        'AmortizedTauAndMoeForkGateLaw.effectivePredraftTauMilli
+  invariants: '(monotone-in-tau2-tau8 narrow-preserves-tau2 steep-wide-fails-closed lossless-0ulp)
+  sealed:     ((min-wide-block 8))
+  tunable:    ((wide-amort-num 55 (45 75) pct))
+  inputs:     ((tau2-milli : :fixnum)
+               (tau8-milli : :fixnum)
+               (block-size : :fixnum))
+  output:     :fixnum
+  body:
+    (if (and (fx>= block-size min-wide-block) (fx> tau8-milli 0))
+      (fxmin tau2-milli (fxquotient (fx* tau8-milli wide-amort-num) 100))
+      tau2-milli))
+
+;; Sparse-MoE expert-union-aware speculative tree fork probability floor (milli)
+;; (`AmortizedTauAndMoeForkGateLaw.lean` Section 2):
+;; preserves exact dense thresholds when `is-moe? = #f` and requires strong top-2
+;; competition (`>= 260..320` milli) on sparse MoE waves to avoid paying expert-union
+;; routing latency on low-probability prose forks.
+(decoding-law moe-aware-fork-prob-floor-milli
+  stage:      topology
+  law:        'AmortizedTauAndMoeForkGateLaw.moeAwareForkFloorMilli
+  invariants: '(branch-off-reject dense-identity moe-strictly-more-selective monotone-in-p0 lossless-0ulp)
+  sealed:     ((reject-floor 1010)
+               (hi-p0 920)
+               (mid-p0 700))
+  tunable:    ((moe-hi-floor  320 (240 450) milli)
+               (moe-mid-floor 280 (200 400) milli)
+               (moe-lo-floor  260 (180 380) milli))
+  inputs:     ((p0-1-milli : :fixnum)
+               (allow-branch? : :boolean)
+               (is-moe? : :boolean))
+  output:     :fixnum
+  body:
+    (cond
+      ((not allow-branch?) reject-floor)
+      ((not is-moe?)
+       (cond ((fx>= p0-1-milli hi-p0)  160)
+             ((fx>= p0-1-milli mid-p0) 120)
+             (else                     100)))
+      ((fx>= p0-1-milli hi-p0)  moe-hi-floor)
+      ((fx>= p0-1-milli mid-p0) moe-mid-floor)
+      (else                     moe-lo-floor)))
+
+;; Sparse-MoE expert-union-aware speculative tree fork count cap
+;; (`AmortizedTauAndMoeForkGateLaw.lean` Section 2):
+;; preserves exact dense fork caps when `is-moe? = #f` and bounds sparse MoE
+;; waves to `<= 1` fork (`0` when `p0 >= 0.92`), keeping `>= 7` spine slots at `B = 8`.
+(decoding-law moe-aware-max-forks
+  stage:      topology
+  law:        'AmortizedTauAndMoeForkGateLaw.moeAwareMaxForks
+  invariants: '(branch-off-zero dense-identity antitone-in-p0 b8-spine-ge-7 lossless-0ulp)
+  sealed:     ((hi-p0 920)
+               (mid-p0 700))
+  tunable:    ((moe-mid-forks 1 (0 2) forks)
+               (moe-lo-forks  1 (0 2) forks))
+  inputs:     ((p0-1-milli : :fixnum)
+               (allow-branch? : :boolean)
+               (is-moe? : :boolean))
+  output:     :fixnum
+  body:
+    (cond
+      ((not allow-branch?) 0)
+      ((not is-moe?)
+       (cond ((fx>= p0-1-milli hi-p0)  1)
+             ((fx>= p0-1-milli mid-p0) 2)
+             (else                     3)))
+      ((fx>= p0-1-milli hi-p0)  0)
+      ((fx>= p0-1-milli mid-p0) moe-mid-forks)
+      (else                     moe-lo-forks)))
