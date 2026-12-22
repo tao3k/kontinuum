@@ -70,6 +70,7 @@
   staging-arena-bucket3-release-write!
   staging-arena-bucket3-next-write-slot
   staging-arena-bucket3-commit-slot!
+  staging-arena-bucket3-sync-recovered!
   ;; Feature exports
   StagingArenaExports
   EnableStagingArena)
@@ -435,6 +436,22 @@
     (let ((gen (fx+ (atomic-fxbox-fetch-add! g.b3-commit-gen-af 1 (memory-order acquire-release)) 1)))
       (atomic-fxbox-set! g.b3-active-slot-af (fxand slot-bit 1) (memory-order release))
       gen)))
+
+;; Synchronize Bucket-3 Ping-Pong active slot & monotonic commit generation after cross-process
+;; `SIGKILL` recovery so standby takeover writes to `1 - active-slot` with strictly higher gen.
+(def (staging-arena-bucket3-sync-recovered!
+       (geom : staging-arena-geometry) (active-slot : :fixnum) (commit-gen : :fixnum)) => :fixnum
+  (using (g geom :- staging-arena-geometry)
+    (atomic-fxbox-set! g.b3-active-slot-af (fxand active-slot 1) (memory-order release))
+    (let lp ()
+      (let ((cur (atomic-fxbox-ref g.b3-commit-gen-af (memory-order acquire))))
+        (if (fx>= cur commit-gen)
+          cur
+          (if (fx= (atomic-fxbox-compare-and-swap!
+                     g.b3-commit-gen-af cur commit-gen (memory-order acquire-release))
+                   cur)
+            commit-gen
+            (lp)))))))
 
 (def StagingArenaExports
   (.o (feature := 'staging-arena)

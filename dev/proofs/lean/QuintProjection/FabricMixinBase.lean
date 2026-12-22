@@ -227,7 +227,10 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
           { name := "unwindReentryFaults", ty := .int, init := .int 0 },
           { name := "treeRaceWins", ty := .int, init := .int 0 },
           { name := "cancelledTickets", ty := .int, init := .int 0 },
-          { name := "vsyncQuantumHarvested", ty := .int, init := .int 0 } ],
+          { name := "vsyncQuantumHarvested", ty := .int, init := .int 0 },
+          { name := "b3ActiveSlot", ty := .int, init := .int 0 },
+          { name := "b3LeaderGen", ty := .int, init := .int 1 },
+          { name := "b3RegressionFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "resumeOneshotTicketCas",
             updates :=
@@ -278,7 +281,11 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
               [ ("treeRaceWins", QntExpr.add (v "treeRaceWins") (.int 1)),
                 ("cancelledTickets", QntExpr.add (v "cancelledTickets") (QntExpr.sub (v "fanout") (.int 1))),
                 ("vsyncQuantumHarvested", .int 1),
-                ("pinnedCarriers", .int 0) ] } ],
+                ("pinnedCarriers", .int 0) ] },
+          { name := "stepDualProcessSigkillTakeover",
+            updates :=
+              [ ("b3ActiveSlot", QntExpr.sub (.int 1) (v "b3ActiveSlot")),
+                ("b3LeaderGen", QntExpr.add (v "b3LeaderGen") (.int 1)) ] } ],
       QntSpec.addInvariants
         [ { name := "invOneshotSrfiZeroGc",
             expr := .conj
@@ -286,6 +293,8 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "movableDmaPtrs") (.int 0),
                 QntExpr.eq (v "pinnedCarriers") (.int 0),
                 QntExpr.eq (v "unwindReentryFaults") (.int 0),
+                QntExpr.eq (v "b3RegressionFaults") (.int 0),
+                QntExpr.ge (v "b3LeaderGen") (.int 1),
                 QntExpr.ge (v "parkedFibers") (.int 0),
                 QntExpr.eq (v "leasedArenaSlots") (v "parkedFibers"),
                 QntExpr.eq (v "checkedOutSlabs") (v "parkedFibers"),

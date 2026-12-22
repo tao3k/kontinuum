@@ -56,6 +56,7 @@
   ascend-die-quarantined?
   ascend-report-die-fault!
   tri-backend-dispatch-pd-kv!
+  tri-backend-dispatch-pd-kv-async!
   tri-backend-controller-snapshot)
 
 (def +tb5-qp-promote-hysteresis+  2)
@@ -342,6 +343,60 @@
 
 ;; --- Unified Tri-Backend Adaptive P/D Handoff Dispatch ---
 
+(def (%tri-backend-resolve-route!
+       (ctrl : tri-backend-controller)
+       (peer-did : :string)
+       (raw-len : :fixnum)
+       (iface-name : :string)
+       (batch-wrs : :fixnum)
+       (die-id : :fixnum)
+       (plane-sym : :symbol)
+       (aligned-offset : :fixnum)
+       (strided-2d? : :boolean))
+  (using (c ctrl :- tri-backend-controller)
+    (let* ((kind c.backend-kind)
+           (b-cls (staging-select-bucket-class raw-len))
+           (f-bytes (if (fx>= b-cls 0) (staging-bucket-frame-bytes b-cls) 0)))
+      (case kind
+        ((apple-tb5)
+         (let ((if-st (tb5-admit-interface! ctrl iface-name)))
+           (if (eq? if-st 'downgrade-ip-bypass)
+             (values #t 'downgrade-ip-bypass c.qp-limit 1)
+             (let-values (((rt sl) (tb5-resolve-peer-qp! ctrl peer-did)))
+               (values #t rt sl 1)))))
+        ((linux-rocev2)
+         (let* ((cap (roce-effective-batch-cap ctrl))
+                (lvl (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
+           (if (fx>= lvl 2)
+             (values #t 'ip-escape-deflect c.qp-limit 1)
+             (let* ((eff-wrs (fxmin cap (fxmax 1 batch-wrs)))
+                    (pst (roce-post-doorbell-batch! ctrl eff-wrs)))
+               (if (eq? pst 'posted)
+                 (values #t 'roce-batched 0 cap)
+                 (values #f pst -1 0))))))
+        ((ascend-hixl)
+         (let ((adm (ascend-admit-dma-descriptor!
+                      ctrl die-id plane-sym aligned-offset f-bytes strided-2d?)))
+           (if (eq? adm 'admitted)
+             (values #t 'hixl-plane-f 0 1)
+             (values #f adm -1 0))))
+        (else
+         (values #t 'local-shm 0 1))))))
+
+(def (%tri-backend-finalize-result
+       (res : pd-staging-handoff-result)
+       (hw-route : :symbol)
+       (pslot : :fixnum)
+       (bcap : :fixnum)) => tri-backend-dispatch-result
+  (let* ((st (pd-staging-handoff-result-status res))
+         (out-st (if (and (eq? st 'ok)
+                          (or (eq? hw-route 'ip-deflect)
+                              (eq? hw-route 'downgrade-ip-bypass)
+                              (eq? hw-route 'ip-escape-deflect)))
+                   'ok-ip-escape
+                   st)))
+    (make-tri-backend-dispatch-result out-st hw-route pslot bcap res)))
+
 (def (tri-backend-dispatch-pd-kv!
        (ctrl : tri-backend-controller)
        (coord : pd-staging-handoff-coordinator)
@@ -361,51 +416,52 @@
        aligned-offset: (aligned-offset : :fixnum := 0)
        strided-2d?: (strided-2d? : :boolean := #f)
        piggyback-gossip?: (piggyback-gossip? : :boolean := #f)) => tri-backend-dispatch-result
-  (using (c ctrl :- tri-backend-controller)
-    (let* ((kind c.backend-kind)
-           (raw-len (u8vector-length slab-u8))
-           (b-cls (staging-select-bucket-class raw-len))
-           (f-bytes (if (fx>= b-cls 0) (staging-bucket-frame-bytes b-cls) 0)))
-      (let-values (((proceed? hw-route pslot bcap)
-                    (case kind
-                      ((apple-tb5)
-                       (let ((if-st (tb5-admit-interface! ctrl iface-name)))
-                         (if (eq? if-st 'downgrade-ip-bypass)
-                           (values #t 'downgrade-ip-bypass c.qp-limit 1)
-                           (let-values (((rt sl) (tb5-resolve-peer-qp! ctrl peer-did)))
-                             (values #t rt sl 1)))))
-                      ((linux-rocev2)
-                       (let* ((cap (roce-effective-batch-cap ctrl))
-                              (lvl (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
-                         (if (fx>= lvl 2)
-                           (values #t 'ip-escape-deflect c.qp-limit 1)
-                           (let* ((eff-wrs (fxmin cap (fxmax 1 batch-wrs)))
-                                  (pst (roce-post-doorbell-batch! ctrl eff-wrs)))
-                             (if (eq? pst 'posted)
-                               (values #t 'roce-batched 0 cap)
-                               (values #f pst -1 0))))))
-                      ((ascend-hixl)
-                       (let ((adm (ascend-admit-dma-descriptor!
-                                    ctrl die-id plane-sym aligned-offset f-bytes strided-2d?)))
-                         (if (eq? adm 'admitted)
-                           (values #t 'hixl-plane-f 0 1)
-                           (values #f adm -1 0))))
-                      (else
-                       (values #t 'local-shm 0 1)))))
-        (if (not proceed?)
-          (make-tri-backend-dispatch-result 'fail-closed-hardware hw-route pslot bcap #f)
-          (let* ((res (pd-staging-dispatch-kv-handoff!
-                        coord peer-did actor-name block-idx slab-u8
-                        raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-                        1000000 10.0 4.0 piggyback-gossip?))
-                 (st (pd-staging-handoff-result-status res))
-                 (out-st (if (and (eq? st 'ok)
-                                  (or (eq? hw-route 'ip-deflect)
-                                      (eq? hw-route 'downgrade-ip-bypass)
-                                      (eq? hw-route 'ip-escape-deflect)))
-                           'ok-ip-escape
-                           st)))
-            (make-tri-backend-dispatch-result out-st hw-route pslot bcap res)))))))
+  (let-values (((proceed? hw-route pslot bcap)
+                (%tri-backend-resolve-route!
+                  ctrl peer-did (u8vector-length slab-u8) iface-name
+                  batch-wrs die-id plane-sym aligned-offset strided-2d?)))
+    (if (not proceed?)
+      (make-tri-backend-dispatch-result 'fail-closed-hardware hw-route pslot bcap #f)
+      (%tri-backend-finalize-result
+        (pd-staging-dispatch-kv-handoff!
+          coord peer-did actor-name block-idx slab-u8
+          raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+          1000000 10.0 4.0 piggyback-gossip?)
+        hw-route pslot bcap))))
+
+;; Zero-pinned-carrier SRFI-226 async tri-backend P/D KV dispatch.
+(def (tri-backend-dispatch-pd-kv-async!
+       (ctrl : tri-backend-controller)
+       (coord : pd-staging-handoff-coordinator)
+       (peer-did : :string)
+       (actor-name : :string)
+       (block-idx : :fixnum)
+       (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       iface-name: (iface-name : :string := "rdma_en0")
+       batch-wrs: (batch-wrs : :fixnum := 1)
+       die-id: (die-id : :fixnum := 0)
+       plane-sym: (plane-sym : :symbol := 'hixl-plane-f)
+       aligned-offset: (aligned-offset : :fixnum := 0)
+       strided-2d?: (strided-2d? : :boolean := #f)
+       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
+       on-ticket-armed: (on-ticket-armed : :t := #f)) => tri-backend-dispatch-result
+  (let-values (((proceed? hw-route pslot bcap)
+                (%tri-backend-resolve-route!
+                  ctrl peer-did (u8vector-length slab-u8) iface-name
+                  batch-wrs die-id plane-sym aligned-offset strided-2d?)))
+    (if (not proceed?)
+      (make-tri-backend-dispatch-result 'fail-closed-hardware hw-route pslot bcap #f)
+      (%tri-backend-finalize-result
+        (pd-staging-dispatch-kv-handoff-async!
+          coord peer-did actor-name block-idx slab-u8
+          raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+          1000000 10.0 4.0 piggyback-gossip? on-ticket-armed)
+        hw-route pslot bcap))))
 
 (def (tri-backend-controller-snapshot (ctrl : tri-backend-controller)) => :list
   (using (c ctrl :- tri-backend-controller)

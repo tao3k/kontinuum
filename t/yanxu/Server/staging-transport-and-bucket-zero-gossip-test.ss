@@ -319,6 +319,10 @@
               (check (staging-sigma-recovery-commit-gen rec) => 1)
               (check (staging-sigma-recovery-epoch-seq rec) => (staging-encode-epoch-seq 5 1))
               (check (equal? (staging-sigma-recovery-payload-u8 rec) expected) => #t)
+              ;; Standby Process B publishing after takeover must advance commit-gen monotonically (`1 -> 2`).
+              (check (staging-transport-publish-sigma-cut!
+                       ep-b 0 1 (staging-encode-epoch-seq 5 2) 15 expected (u8vector-length expected) 0 0)
+                     => 2)
               (close-staging-transport-endpoint! ep-b)))
           (finally
             (close-port p)

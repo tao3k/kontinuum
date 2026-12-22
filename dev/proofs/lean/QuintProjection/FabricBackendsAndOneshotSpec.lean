@@ -109,6 +109,20 @@ def mutantDynamicWindReentryCrash : QntSpec :=
       { name := "bugTryFinallyAroundSrfi226Resume",
         updates := [("unwindReentryFaults", .int 1)] })
 
+def mutantTakeoverWithoutGenSyncRegresses : QntSpec :=
+  mkOracleMutant positiveSpec "neg_takeover_without_gen_sync_regresses"
+    (QntSpec.injectAction
+      { name := "bugTakeoverResetGenToOne",
+        updates :=
+          [ ("b3LeaderGen", .int 0),
+            ("b3RegressionFaults", .int 1) ] })
+
+def mutantTakeoverWithoutSlotSyncDestroysLatest : QntSpec :=
+  mkOracleMutant positiveSpec "neg_takeover_without_slot_sync_destroys_latest"
+    (QntSpec.injectAction
+      { name := "bugTakeoverOverwriteActiveSlot",
+        updates := [("b3RegressionFaults", .int 1)] })
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -149,6 +163,16 @@ theorem mutantDynamicWindReentryCrash_preserves_oracle :
     mutantDynamicWindReentryCrash.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
 
+theorem mutantTakeoverWithoutGenSyncRegresses_preserves_oracle :
+    mutantTakeoverWithoutGenSyncRegresses.vars = positiveSpec.vars ∧
+    mutantTakeoverWithoutGenSyncRegresses.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
+theorem mutantTakeoverWithoutSlotSyncDestroysLatest_preserves_oracle :
+    mutantTakeoverWithoutSlotSyncDestroysLatest.vars = positiveSpec.vars ∧
+    mutantTakeoverWithoutSlotSyncDestroysLatest.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -157,7 +181,8 @@ def artifact : QntArtifact where
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
-    "// macOS TB5 librdma, Linux RoCEv2/IB libibverbs, and Huawei Ascend DaVinci P2P + 8 delta mutants."
+    "// Dual-Process SIGKILL Multi-Gen Ping-Pong Takeover, macOS TB5, Linux RoCEv2/IB,\n" ++
+    "// and Huawei Ascend DaVinci P2P + 10 kernel-checked delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -167,7 +192,9 @@ def artifact : QntArtifact where
       mutantCancelLeaksArenaSlot,
       mutantBlockingCarrierPinsCore,
       mutantCancelLeaksScratchSlab,
-      mutantDynamicWindReentryCrash ]
+      mutantDynamicWindReentryCrash,
+      mutantTakeoverWithoutGenSyncRegresses,
+      mutantTakeoverWithoutSlotSyncDestroysLatest ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

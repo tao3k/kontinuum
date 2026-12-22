@@ -11,51 +11,32 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .o object? force-object)
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-                 +interconnect-max-uc-qps+
-                 +interconnect-max-harvest-budget+
-                 +interconnect-prov-still-loopback+
-                 +interconnect-prov-ip-escape+
-                 +interconnect-status-ok+
-                 +interconnect-status-ring-full+
-                 +interconnect-status-uc-dropped+
-                 +interconnect-status-qp-cap-evict+
+                 +interconnect-max-uc-qps+ +interconnect-max-harvest-budget+
+                 +interconnect-prov-still-loopback+ +interconnect-prov-ip-escape+
+                 +interconnect-status-ok+ +interconnect-status-ring-full+
+                 +interconnect-status-uc-dropped+ +interconnect-status-qp-cap-evict+
                  +interconnect-status-integrity+
-                 blind-interconnect-endpoint
-                 blind-interconnect-endpoint?
+                 blind-interconnect-endpoint blind-interconnect-endpoint?
                  blind-interconnect-endpoint-still-buf
-                 interconnect-open-endpoint!
-                 interconnect-ep-post-doorbell!
-                 interconnect-ep-harvest!
-                 interconnect-ep-write-slice!
-                 interconnect-ep-read-slice!
-                 interconnect-ep-close!)
+                 interconnect-open-endpoint! interconnect-ep-post-doorbell!
+                 interconnect-ep-harvest! interconnect-ep-write-slice!
+                 interconnect-ep-read-slice! interconnect-ep-close!)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
-                 +staging-envelope-bytes+
-                 +staging-kind-sigma-cut+
-                 +staging-law3-risk-cap-mnats+
-                 +staging-b3-slot0-off+
-                 +staging-b3-slot1-off+
-                 staging-select-bucket-class
-                 staging-bucket-frame-bytes
-                 staging-bucket3-pingpong-offset
-                 staging-compute-payload-fnv64
-                 staging-pack-capsule-header!
-                 staging-unpack-capsule-header
-                 staging-verify-capsule-frame
-                 staging-capsule-hdr
-                 staging-capsule-hdr-epoch-seq
-                 staging-capsule-hdr-payload-bytes
-                 staging-capsule-hdr-commit-gen
-                 staging-capsule-hdr-risk-lcb-mnats
-                 staging-arena-geometry
-                 create-staging-arena-geometry
-                 staging-arena-acquire-tx-offset!
-                 staging-arena-release-tx-offset!
+                 +staging-envelope-bytes+ +staging-kind-sigma-cut+
+                 +staging-law3-risk-cap-mnats+ +staging-b3-slot0-off+ +staging-b3-slot1-off+
+                 staging-select-bucket-class staging-bucket-frame-bytes
+                 staging-bucket3-pingpong-offset staging-compute-payload-fnv64
+                 staging-pack-capsule-header! staging-unpack-capsule-header
+                 staging-verify-capsule-frame staging-capsule-hdr
+                 staging-capsule-hdr-epoch-seq staging-capsule-hdr-payload-bytes
+                 staging-capsule-hdr-commit-gen staging-capsule-hdr-risk-lcb-mnats
+                 staging-arena-geometry create-staging-arena-geometry
+                 staging-arena-acquire-tx-offset! staging-arena-release-tx-offset!
                  staging-arena-inflight-count
-                 staging-arena-bucket3-try-acquire-write!
-                 staging-arena-bucket3-release-write!
-                 staging-arena-bucket3-commit-slot!)
+                 staging-arena-bucket3-try-acquire-write! staging-arena-bucket3-release-write!
+                 staging-arena-bucket3-commit-slot! staging-arena-bucket3-sync-recovered!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
                  oneshot-io-ticket-bank
                  oneshot-ticket-slot
@@ -388,7 +369,8 @@
                          (lambda () (staging-arena-bucket3-try-acquire-write! e.fast-geometry)))))
         (if (fx< slot-bit 0)
           -1
-          (try
+          (with-cleanup-fast
+            (staging-arena-bucket3-release-write! e.fast-geometry)
             (let* ((off (staging-bucket3-pingpong-offset slot-bit))
                    (gen (fx+ (atomic-fxbox-ref e.sigma-commit-af (memory-order acquire)) 1)))
               (if (staging-write-capsule-into-endpoint!
@@ -399,52 +381,57 @@
                   (staging-arena-bucket3-commit-slot! e.fast-geometry slot-bit)
                   (atomic-fxbox-set! e.sigma-commit-af gen (memory-order release))
                   gen)
-                -1))
-            (finally
-              (staging-arena-bucket3-release-write! e.fast-geometry))))))))
+                -1))))))))
 
 ;; Crash-safe Bucket-3 Ping-Pong recovery (Process B after Process A `kill -9`):
-;; inspects BOTH 8 MiB Ping-Pong slots, validates magic + FNV-1a-64 + Law-3, and
-;; returns the intact payload with highest monotonic `commit-gen` (`memcmp == 0`).
+;; validates both 8 MiB Ping-Pong slots, picks highest intact `commit-gen` (`memcmp == 0`),
+;; and syncs active slot + monotonic `sigma-commit-af` for lossless multi-generation failover.
 (def (staging-transport-recover-sigma-cut (ep : staging-transport-endpoint))
   => staging-sigma-recovery
   (using (e ep :- staging-transport-endpoint)
-    (let ((%probe-slot
-            (lambda (slot-bit)
-              (let* ((off  (staging-bucket3-pingpong-offset slot-bit))
-                     (hbuf (make-u8vector +staging-envelope-bytes+ 0)))
-                (if (not (fx= (interconnect-ep-read-slice! e.fast-ep off hbuf 0 +staging-envelope-bytes+) 0))
-                  #f
-                  (let ((hdr (staging-unpack-capsule-header hbuf 0)))
-                    (if (not hdr)
-                      #f
-                      (using (h hdr :- staging-capsule-hdr)
-                        (let ((plen h.payload-bytes))
-                          (if (or (fx<= plen 0) (fx> plen 8388544) (<= h.commit-gen 0))
-                            #f
-                            (let ((frame (make-u8vector (fx+ +staging-envelope-bytes+ plen) 0)))
-                              (subu8vector-move! hbuf 0 +staging-envelope-bytes+ frame 0)
-                              (if (and (fx= (interconnect-ep-read-slice!
-                                              e.fast-ep (fx+ off +staging-envelope-bytes+)
-                                              frame +staging-envelope-bytes+ plen)
-                                            0)
-                                       (eq? (staging-verify-capsule-frame frame 0 +staging-law3-risk-cap-mnats+) 'ok))
-                                (let ((pay (make-u8vector plen 0)))
-                                  (subu8vector-move! frame +staging-envelope-bytes+
-                                                     (fx+ +staging-envelope-bytes+ plen) pay 0)
-                                  (make-staging-sigma-recovery 'recovered slot-bit h.commit-gen h.epoch-seq pay))
-                                #f))))))))))))
-      (let ((s0 (%probe-slot 0))
-            (s1 (%probe-slot 1)))
-        (cond
-          ((and (staging-sigma-recovery? s0) (staging-sigma-recovery? s1))
-           (let ((r0 (:- s0 staging-sigma-recovery))
-                 (r1 (:- s1 staging-sigma-recovery)))
-             (if (>= (staging-sigma-recovery-commit-gen r1) (staging-sigma-recovery-commit-gen r0))
-               r1 r0)))
-          ((staging-sigma-recovery? s0) (:- s0 staging-sigma-recovery))
-          ((staging-sigma-recovery? s1) (:- s1 staging-sigma-recovery))
-          (else (make-staging-sigma-recovery 'no-valid-cut -1 0 0 #f)))))))
+    (let* ((%probe-slot
+             (lambda (slot-bit)
+               (let* ((off  (staging-bucket3-pingpong-offset slot-bit))
+                      (hbuf (make-u8vector +staging-envelope-bytes+ 0)))
+                 (and (fx= (interconnect-ep-read-slice! e.fast-ep off hbuf 0 +staging-envelope-bytes+) 0)
+                      (let ((hdr (staging-unpack-capsule-header hbuf 0)))
+                        (and hdr
+                             (using (h hdr :- staging-capsule-hdr)
+                               (let ((plen h.payload-bytes))
+                                 (and (fx> plen 0) (fx<= plen 8388544) (> h.commit-gen 0)
+                                      (let ((frame (make-u8vector (fx+ +staging-envelope-bytes+ plen) 0)))
+                                        (subu8vector-move! hbuf 0 +staging-envelope-bytes+ frame 0)
+                                        (and (fx= (interconnect-ep-read-slice!
+                                                    e.fast-ep (fx+ off +staging-envelope-bytes+)
+                                                    frame +staging-envelope-bytes+ plen) 0)
+                                             (eq? (staging-verify-capsule-frame
+                                                    frame 0 +staging-law3-risk-cap-mnats+) 'ok)
+                                             (let ((pay (make-u8vector plen 0)))
+                                               (subu8vector-move! frame +staging-envelope-bytes+
+                                                                  (fx+ +staging-envelope-bytes+ plen) pay 0)
+                                               (make-staging-sigma-recovery
+                                                 'recovered slot-bit h.commit-gen h.epoch-seq pay)))))))))))))
+           (s0 (%probe-slot 0))
+           (s1 (%probe-slot 1))
+           (best (cond
+                   ((and (staging-sigma-recovery? s0) (staging-sigma-recovery? s1))
+                    (if (>= (staging-sigma-recovery-commit-gen (:- s1 staging-sigma-recovery))
+                            (staging-sigma-recovery-commit-gen (:- s0 staging-sigma-recovery)))
+                      (:- s1 staging-sigma-recovery) (:- s0 staging-sigma-recovery)))
+                   ((staging-sigma-recovery? s0) (:- s0 staging-sigma-recovery))
+                   ((staging-sigma-recovery? s1) (:- s1 staging-sigma-recovery))
+                   (else #f))))
+      (if (not best)
+        (make-staging-sigma-recovery 'no-valid-cut -1 0 0 #f)
+        (let ((rgen (:- (staging-sigma-recovery-commit-gen best) :fixnum)))
+          (staging-arena-bucket3-sync-recovered! e.fast-geometry (staging-sigma-recovery-slot-bit best) rgen)
+          (let lp ()
+            (let ((cur (atomic-fxbox-ref e.sigma-commit-af (memory-order acquire))))
+              (when (and (fx< cur rgen)
+                         (not (fx= (atomic-fxbox-compare-and-swap!
+                                     e.sigma-commit-af cur rgen (memory-order acquire-release)) cur)))
+                (lp))))
+          best)))))
 
 ;; 120Hz VSync-bounded zero-alloc harvest quantum (`<= 32` CQEs).
 (def (staging-transport-harvest-quantum!

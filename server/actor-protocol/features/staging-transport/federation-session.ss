@@ -41,6 +41,7 @@
                  bucket-zero-advance-revocation-epoch!)
         "./objects.ss"
         "./pd-staging-handoff.ss"
+        "./pd-tree-race.ss"
         "./tri-backend-controller.ss"
         "./control-plane-handshake.ss")
 
@@ -52,6 +53,8 @@
   federation-admit-peer-offer!
   federation-peer-authenticated?
   federation-authenticated-pd-dispatch!
+  federation-authenticated-pd-dispatch-async!
+  federation-authenticated-tree-race!
   federation-checkpoint-peer-sigma!
   federation-failover-and-revoke-cascade!
   federation-session-snapshot)
@@ -158,6 +161,44 @@
     (and (staging-peer-session? sess)
          (staging-peer-session-active? (:- sess staging-peer-session)))))
 
+;; Shared fail-closed UCAN/session admission guard (0 bytes touch the staging ring on reject).
+(def (%federation-admit-peer-session!
+       (fs : staging-federation-session)
+       (peer-did : :string))
+  (let ((sess (staging-handshake-peer-session
+                (staging-federation-session-control-plane fs) peer-did)))
+    (cond
+      ((not (staging-peer-session? sess))
+       (atomic-fxbox-fetch-add!
+         (staging-federation-session-auth-reject-unauth-af fs) 1 (memory-order acquire-release))
+       (values #f (make-staging-federation-dispatch-result
+                    'fail-closed-unauthenticated-peer peer-did 'unauthenticated 0 #f)))
+      ((not (staging-peer-session-active? (:- sess staging-peer-session)))
+       (atomic-fxbox-fetch-add!
+         (staging-federation-session-auth-reject-revoked-af fs) 1 (memory-order acquire-release))
+       (values #f (make-staging-federation-dispatch-result
+                    'fail-closed-revoked-peer peer-did 'revoked
+                    (staging-peer-session-session-epoch (:- sess staging-peer-session)) #f)))
+      (else
+       (values (:- sess staging-peer-session) #f)))))
+
+(def (%federation-record-dispatch-outcome!
+       (fs : staging-federation-session)
+       (peer-did : :string)
+       (ps : staging-peer-session)
+       (bres : tri-backend-dispatch-result)) => staging-federation-dispatch-result
+  (let ((bst    (tri-backend-dispatch-result-status bres))
+        (broute (tri-backend-dispatch-result-hardware-route bres)))
+    (cond
+      ((or (eq? bst 'ok) (eq? bst 'ok-ip-escape))
+       (atomic-fxbox-fetch-add!
+         (staging-federation-session-auth-dispatch-ok-af fs) 1 (memory-order acquire-release)))
+      ((eq? bst 'fail-closed-hardware)
+       (atomic-fxbox-fetch-add!
+         (staging-federation-session-auth-reject-hardware-af fs) 1 (memory-order acquire-release))))
+    (make-staging-federation-dispatch-result
+      bst peer-did broute (staging-peer-session-session-epoch ps) bres)))
+
 ;; Fail-closed authenticated P/D KV dispatch:
 ;; Rejects unknown or revoked peers BEFORE touching `tri-backend-dispatch-pd-kv!`
 ;; or the 32 MiB Universal Staging Ring.
@@ -177,47 +218,97 @@
        strided-2d?: (strided-2d? : :boolean := #f)
        piggyback-gossip?: (piggyback-gossip? : :boolean := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
-    (let* ((cp   fs.control-plane)
-           (sess (staging-handshake-peer-session cp peer-did)))
-      (cond
-        ((not (staging-peer-session? sess))
-         (atomic-fxbox-fetch-add! fs.auth-reject-unauth-af 1 (memory-order acquire-release))
-         (make-staging-federation-dispatch-result
-           'fail-closed-unauthenticated-peer peer-did 'unauthenticated 0 #f))
-        ((not (staging-peer-session-active? (:- sess staging-peer-session)))
-         (atomic-fxbox-fetch-add! fs.auth-reject-revoked-af 1 (memory-order acquire-release))
-         (make-staging-federation-dispatch-result
-           'fail-closed-revoked-peer peer-did 'revoked
-           (staging-peer-session-session-epoch (:- sess staging-peer-session)) #f))
-        (else
-         (using (ps (:- sess staging-peer-session) :- staging-peer-session)
-           (let* ((ctrl      (staging-control-plane-registry-controller cp))
-                  (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass)
-                               "bridge0"
-                               "rdma_en0"))
-                  (eff-plane (if (eq? ps.backend-kind 'ascend-hixl)
-                               'hixl-plane-f
-                               'none))
-                  (bres      (tri-backend-dispatch-pd-kv!
-                               ctrl fs.coordinator peer-did actor-name block-idx
-                               slab-u8 raw-floor-q16 fresh? live-h-mbits margin-milli
-                               risk-mnats
-                               iface-name: eff-iface
-                               batch-wrs: batch-wrs
-                               die-id: ps.die-id
-                               plane-sym: eff-plane
-                               aligned-offset: aligned-offset
-                               strided-2d?: strided-2d?
-                               piggyback-gossip?: piggyback-gossip?))
-                  (bst       (tri-backend-dispatch-result-status bres))
-                  (broute    (tri-backend-dispatch-result-hardware-route bres)))
-             (cond
-               ((or (eq? bst 'ok) (eq? bst 'ok-ip-escape))
-                (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
-               ((eq? bst 'fail-closed-hardware)
-                (atomic-fxbox-fetch-add! fs.auth-reject-hardware-af 1 (memory-order acquire-release))))
-             (make-staging-federation-dispatch-result
-               bst peer-did broute ps.session-epoch bres))))))))
+    (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
+      (if (not ps-opt)
+        (:- rej staging-federation-dispatch-result)
+        (using (ps (:- ps-opt staging-peer-session) :- staging-peer-session)
+          (let* ((ctrl      (staging-control-plane-registry-controller fs.control-plane))
+                 (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
+                 (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
+                 (bres      (tri-backend-dispatch-pd-kv!
+                              ctrl fs.coordinator peer-did actor-name block-idx
+                              slab-u8 raw-floor-q16 fresh? live-h-mbits margin-milli
+                              risk-mnats
+                              iface-name: eff-iface
+                              batch-wrs: batch-wrs
+                              die-id: ps.die-id
+                              plane-sym: eff-plane
+                              aligned-offset: aligned-offset
+                              strided-2d?: strided-2d?
+                              piggyback-gossip?: piggyback-gossip?)))
+            (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
+
+;; Fail-closed zero-pinned-carrier SRFI-226 async authenticated P/D KV dispatch.
+(def (federation-authenticated-pd-dispatch-async!
+       (fsess : staging-federation-session)
+       (peer-did : :string)
+       (actor-name : :string)
+       (block-idx : :fixnum)
+       (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       batch-wrs: (batch-wrs : :fixnum := 1)
+       aligned-offset: (aligned-offset : :fixnum := 0)
+       strided-2d?: (strided-2d? : :boolean := #f)
+       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
+       on-ticket-armed: (on-ticket-armed : :t := #f)) => staging-federation-dispatch-result
+  (using (fs fsess :- staging-federation-session)
+    (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
+      (if (not ps-opt)
+        (:- rej staging-federation-dispatch-result)
+        (using (ps (:- ps-opt staging-peer-session) :- staging-peer-session)
+          (let* ((ctrl      (staging-control-plane-registry-controller fs.control-plane))
+                 (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
+                 (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
+                 (bres      (tri-backend-dispatch-pd-kv-async!
+                              ctrl fs.coordinator peer-did actor-name block-idx
+                              slab-u8 raw-floor-q16 fresh? live-h-mbits margin-milli
+                              risk-mnats
+                              iface-name: eff-iface
+                              batch-wrs: batch-wrs
+                              die-id: ps.die-id
+                              plane-sym: eff-plane
+                              aligned-offset: aligned-offset
+                              strided-2d?: strided-2d?
+                              piggyback-gossip?: piggyback-gossip?
+                              on-ticket-armed: on-ticket-armed)))
+            (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
+
+;; Fail-closed authenticated Federated Tree-Race speculative quorum:
+;; filters out unauthenticated & UCAN-revoked candidate peers BEFORE spawning any
+;; SRFI-226 fiber so 0 unauthorized bytes touch the 32 MiB Universal Staging Ring.
+(def (federation-authenticated-tree-race!
+       (fsess : staging-federation-session)
+       (peer-dids : :list)
+       (actor-name : :string)
+       (block-idx : :fixnum)
+       (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       (max-quanta : :fixnum := 64)) => pd-tree-race-result
+  (using (fs fsess :- staging-federation-session)
+    (let ((admitted
+            (let lp ((xs peer-dids) (acc '()))
+              (if (null? xs)
+                (reverse acc)
+                (let ((pdid (:- (car xs) :string)))
+                  (let-values (((ps-opt _rej) (%federation-admit-peer-session! fs pdid)))
+                    (lp (cdr xs) (if ps-opt (cons pdid acc) acc))))))))
+      (if (null? admitted)
+        (make-pd-tree-race-result 'fail-closed-unauthenticated #f -1 #f 0 0 0)
+        (let ((res (pd-staging-dispatch-tree-race!
+                     fs.coordinator admitted actor-name block-idx slab-u8
+                     raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                     1000000 10.0 4.0 max-quanta)))
+          (when (eq? (pd-tree-race-result-status res) 'ok)
+            (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
+          res)))))
 
 ;; Fail-closed authenticated Bucket-3 `Sigma_c` checkpoint:
 ;; Allows local self-checkpoint (`peer-did` = `local-did`) or an active admitted peer;

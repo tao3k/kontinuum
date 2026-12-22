@@ -1,0 +1,23 @@
+{
+  "name": "staging-dual-process-sigkill-takeover",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 20,
+  "sources": [
+    "kernel/ring-buffer/features/staging-arena/objects.ss",
+    "server/actor-protocol/features/staging-transport/objects.ss",
+    "server/actor-protocol/features/staging-transport/tri-backend-controller.ss",
+    "server/actor-protocol/features/staging-transport/federation-session.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-dual-process-sigkill-takeover-test.ss"
+  ],
+  "fault": {
+    "anchor": "(b3RegressionFaults == 0)",
+    "mutant": "(b3RegressionFaults >= 0)"
+  }
+}
