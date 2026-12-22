@@ -429,4 +429,276 @@ theorem feasibility_first_transfer_gate_sound :
     unfold feasibilityFirstTransferAdmitted
     simp [hA]
 
+/-!
+## 32. Taboo-Free Anchor Escape & Constraint-Tightened Shannon-Backoff Repair
+    (Attack 32 & Theorem 41)
+
+When bitemporal contract tightening invalidates an earlier apex schedule `anchor`
+(e.g., `coding-mode = q4-block32` becomes tabooed under `StrictRd 0.02`, rolling the
+incumbent back to `baseline = fp32-raw`), naive orthogonal anchor perturbation checks
+`¬taboo` only on the perturbed axis and inherits `q4-block32` on the unperturbed coding
+axis — emitting guaranteed-inadmissible candidates. Conversely, enforcing global
+taboo-freedom across all axes AND dispatching a Conservation-Preserving Shannon-Backoff
+escape whenever the sole tabooed axis on `anchor` is a `shannon-coding` rung (`aIdx > 0`)
+preserves all clean orthogonal discoveries (`persistent-reg-arena`, `vec=4`) while
+stepping directly down the non-taboo Shannon ladder (`int8 -> fp16`).
+-/
+
+structure AnchorRepairState where
+  anchorCodingRung     : Nat  -- 0=fp32, 1=fp16, 2=int8, 3=q4
+  codingAxisTabooed    : Bool -- Active RD taboo on `anchorCodingRung`
+  otherAxesTabooed     : Bool -- Any non-coding axis of `anchor` is tabooed
+  hasLowerNonTabooRung : Bool -- Exists non-taboo `v < anchorCodingRung`
+  hasCleanOrthAlt      : Bool -- Exists non-taboo orthogonal tuning alternative
+  deriving DecidableEq, Repr
+
+/-- Naive orthogonal anchor escape: ignores `codingAxisTabooed` and emits orthogonal
+    perturbations that still carry the tabooed coding rung (`tabooContaminated = true`). -/
+def naiveAnchorEscapeContaminated (s : AnchorRepairState) : Bool :=
+  s.hasCleanOrthAlt && (s.codingAxisTabooed || s.otherAxesTabooed)
+
+/-- Dual Anchor-Escape Dispatch Mode:
+    - `0` = suppressed (non-coding axis tabooed or no valid taboo-free move),
+    - `1` = clean-anchor orthogonal perturbation (Theorem 37),
+    - `2` = conservation-preserving Shannon-backoff repair (Theorem 41). -/
+def dualAnchorEscapeMode (s : AnchorRepairState) : Nat :=
+  if s.otherAxesTabooed then 0
+  else if s.codingAxisTabooed then
+    if decide (s.anchorCodingRung > 0) && s.hasLowerNonTabooRung then 2 else 0
+  else
+    if s.hasCleanOrthAlt then 1 else 0
+
+/-- Global taboo contamination indicator under `dualAnchorEscapeMode`:
+    a candidate emitted in mode 1 has zero tabooed axes on `anchor`, and in mode 2
+    replaces the sole tabooed coding axis with a non-taboo lower rung. -/
+def dualAnchorEscapeContaminated (s : AnchorRepairState) : Bool :=
+  match dualAnchorEscapeMode s with
+  | 1 => s.codingAxisTabooed || s.otherAxesTabooed
+  | 2 => s.otherAxesTabooed || !s.hasLowerNonTabooRung
+  | _ => false
+
+def s6bTabooAnchorWitness : AnchorRepairState :=
+  { anchorCodingRung := 3, codingAxisTabooed := true, otherAxesTabooed := false,
+    hasLowerNonTabooRung := true, hasCleanOrthAlt := true }
+
+/-- Attack 32 (Constructive Kernel Refutation via `refuteBeq`):
+    Checking taboo status only on the perturbed orthogonal axis leaks active
+    RD-taboo coding values (`q4-block32`) into every generated escape move. -/
+theorem taboo_blind_anchor_escape_refuted :
+    ¬ (∀ s : AnchorRepairState,
+        s.codingAxisTabooed = true → naiveAnchorEscapeContaminated s = false) := by
+  intro hAll
+  have hRef := refuteBeq s6bTabooAnchorWitness
+    (fun s => if s.codingAxisTabooed then false else naiveAnchorEscapeContaminated s)
+    naiveAnchorEscapeContaminated (by decide)
+  apply hRef; intro s
+  by_cases h1 : s.codingAxisTabooed = true
+  · have hEq := hAll s h1
+    simp [h1, hEq]
+  · simp [h1]
+
+/-- Theorem 41 (Taboo-Free Dual Anchor-Escape & Shannon-Backoff Soundness):
+    (a) For EVERY `AnchorRepairState`, `dualAnchorEscapeContaminated s = false`
+        (zero inherited taboo contamination across all axes);
+    (b) When the sole tabooed axis is `shannon-coding` with an available lower
+        non-taboo rung, mode `2` (conservation-preserving Shannon backoff) is chosen;
+    (c) When all anchor axes are clean and an orthogonal alternative exists, mode `1`
+        (Theorem 37 orthogonal escape) is preserved;
+    (d) Confirmed on `s6bTabooAnchorWitness` (`mode = 2`, `contaminated = false`). -/
+theorem taboo_free_anchor_repair_escape_sound :
+    (∀ s : AnchorRepairState, dualAnchorEscapeContaminated s = false) ∧
+    (∀ s : AnchorRepairState,
+      s.otherAxesTabooed = false → s.codingAxisTabooed = true →
+      s.anchorCodingRung > 0 → s.hasLowerNonTabooRung = true →
+      dualAnchorEscapeMode s = 2) ∧
+    (∀ s : AnchorRepairState,
+      s.otherAxesTabooed = false → s.codingAxisTabooed = false →
+      s.hasCleanOrthAlt = true →
+      dualAnchorEscapeMode s = 1) ∧
+    dualAnchorEscapeMode s6bTabooAnchorWitness = 2 := by
+  refine ⟨?_, ?_, ?_, by decide⟩
+  · intro s
+    unfold dualAnchorEscapeContaminated dualAnchorEscapeMode
+    cases hO : s.otherAxesTabooed <;> cases hC : s.codingAxisTabooed <;>
+    cases hL : s.hasLowerNonTabooRung <;> cases hA : s.hasCleanOrthAlt <;>
+    by_cases hR : s.anchorCodingRung > 0 <;> simp [hR]
+  · intro s hO hC hR hL
+    unfold dualAnchorEscapeMode
+    simp [hO, hC, hR, hL]
+  · intro s hO hC hA
+    unfold dualAnchorEscapeMode
+    simp [hO, hC, hA]
+
+/-!
+## 33. Escape-Preserving & Bottleneck-Aligned Silicon-Law Transfer Gate
+    (Attack 33 & Theorem 42)
+
+Even on an admissible incumbent (such as after RD rollback to `baseline = fp32-raw`),
+prepending cross-operator `'silicon-law-transfer` moves harvested from an FP32 sibling
+ahead of same-session quarantine/backoff escapes or ahead of binding Shannon-channel
+moves (`binding = shannon-channel`, `shannon_hr > 0.15`) wastes deterministic steps on
+non-bottleneck axes while leaving the primary `2x-7x` Shannon bottleneck untouched.
+-/
+
+structure BottleneckTransferState where
+  hasSessionEscape     : Bool -- Same-session quarantine or constraint-backoff escape ready
+  preferShannon        : Bool -- `binding = shannon-channel` and `shannon_hr > 0.15`
+  hasShannonMove       : Bool -- Base frontier has a Shannon/fusion-advancing move
+  hasTransferMove      : Bool -- Cross-operator `'silicon-law-transfer` move available
+  transferTouchesShan  : Bool -- Transfer move itself advances Shannon/fusion
+  deriving DecidableEq, Repr
+
+/-- Selected move class:
+    `0` = sessionEscape, `1` = shannonTransfer, `2` = bindingShannonBase,
+    `3` = nonShannonTransfer, `4` = otherBase. -/
+def naiveTransferFirstSelect (s : BottleneckTransferState) : Nat :=
+  if s.hasTransferMove then (if s.transferTouchesShan then 1 else 3)
+  else if s.hasSessionEscape then 0
+  else if s.preferShannon && s.hasShannonMove then 2
+  else 4
+
+def bottleneckAlignedSelect (s : BottleneckTransferState) : Nat :=
+  if s.hasSessionEscape then 0
+  else if s.hasTransferMove && (!s.preferShannon || s.transferTouchesShan) then
+    (if s.transferTouchesShan then 1 else 3)
+  else if s.preferShannon && s.hasShannonMove then 2
+  else if s.hasTransferMove then 3
+  else 4
+
+def fp32TransferHijacksShannonWitness : BottleneckTransferState :=
+  { hasSessionEscape := false, preferShannon := true, hasShannonMove := true,
+    hasTransferMove := true, transferTouchesShan := false }
+
+/-- Attack 33 (Constructive Kernel Refutation via `refuteBeq`):
+    Unconditional transfer-first ordering allows a non-Shannon FP32 sibling transfer
+    (`code = 3`) to preempt a binding Shannon-channel move (`code = 2`) when
+    `preferShannon = true`. -/
+theorem transfer_preempts_escape_and_binding_shannon_refuted :
+    ¬ (∀ s : BottleneckTransferState,
+        s.preferShannon = true → s.hasShannonMove = true →
+        s.transferTouchesShan = false →
+        naiveTransferFirstSelect s ≠ 3) := by
+  intro hAll
+  have hRef := refuteBeq fp32TransferHijacksShannonWitness
+    (fun s => if s.preferShannon && s.hasShannonMove && !s.transferTouchesShan
+              then decide (naiveTransferFirstSelect s ≠ 3) else true)
+    (fun _ => true) (by decide)
+  apply hRef; intro s
+  by_cases h1 : s.preferShannon = true
+  · by_cases h2 : s.hasShannonMove = true
+    · by_cases h3 : s.transferTouchesShan = false
+      · have hNe := hAll s h1 h2 h3
+        simp [h1, h2, h3, hNe]
+      · simp [h1, h2, h3]
+    · simp [h1, h2]
+  · simp [h1]
+
+/-- Theorem 42 (Escape-Preserving & Bottleneck-Aligned Transfer Gate Soundness):
+    (a) Same-session escape moves ALWAYS strictly dominate cross-operator transfers (`= 0`);
+    (b) Under `preferShannon = true` with an available Shannon move, a non-Shannon
+        sibling transfer NEVER preempts Shannon progress (`≠ 3`);
+    (c) When `preferShannon = false` and no session escape is active, lossless
+        cross-operator transfer activates immediately (`= 1 ∨ = 3`);
+    (d) Confirmed on `fp32TransferHijacksShannonWitness` (`= 2`). -/
+theorem escape_and_bottleneck_aligned_transfer_gate_sound :
+    (∀ s : BottleneckTransferState,
+      s.hasSessionEscape = true → bottleneckAlignedSelect s = 0) ∧
+    (∀ s : BottleneckTransferState,
+      s.preferShannon = true → s.hasShannonMove = true →
+      s.transferTouchesShan = false →
+      bottleneckAlignedSelect s ≠ 3) ∧
+    (∀ s : BottleneckTransferState,
+      s.hasSessionEscape = false → s.preferShannon = false →
+      s.hasTransferMove = true →
+      (bottleneckAlignedSelect s = 1 ∨ bottleneckAlignedSelect s = 3)) ∧
+    bottleneckAlignedSelect fp32TransferHijacksShannonWitness = 2 := by
+  refine ⟨?_, ?_, ?_, by decide⟩
+  · intro s hEsc
+    unfold bottleneckAlignedSelect
+    simp [hEsc]
+  · intro s hPref hShan hNoT
+    unfold bottleneckAlignedSelect
+    cases s.hasSessionEscape <;> cases s.hasTransferMove <;>
+    simp [hPref, hShan, hNoT]
+  · intro s hEsc hPref hTr
+    unfold bottleneckAlignedSelect
+    cases s.transferTouchesShan <;> simp [hEsc, hPref, hTr]
+
+/-!
+## 34. Empirical Ceteris-Paribus Factor-Cone Axis Multiplier Envelope
+    (Attack 34 & Theorem 43)
+
+Using a fixed `1.30x` (`1300` milli) multiplier for every probed non-structural axis
+with an untried non-default value suffers from two opposite errors:
+  1. On a high-sensitivity axis (e.g., `memory-caching` with `prior = 2000` milli whose
+     empirical ceteris-paribus probe just measured `g_obs = 1450` milli), static `1300`
+     UNDERESTIMATES observed axis leverage (`1300 < 1450`), risking premature infeasibility!
+  2. On a low-sensitivity axis (e.g., `occupancy` measuring `g_obs = 1020` milli), static
+     `1300` OVERINFLATES the factor cone vs the empirically padded bound `1120` milli.
+Replacing static `1300` with `min(priorMilli, max(1120, (1080 * obsGainMilli) / 1000))`
+whenever ceteris-paribus observations exist fixes BOTH errors simultaneously.
+-/
+
+def staticProbedAxisMultMilli : Nat := 1300
+
+def empiricalAxisMultMilli (priorMilli obsGainMilli : Nat) : Nat :=
+  let padded := (1080 * obsGainMilli) / 1000
+  let floored := Nat.max 1120 padded
+  Nat.min priorMilli floored
+
+/-- Attack 34 (Constructive Kernel Refutation via `refuteBeq`):
+    Static `1300` milli underestimates an empirically measured `1450` milli axis
+    within its `2000` milli physical prior. -/
+theorem static_probed_cone_multiplier_distorts_sensitivity_refuted :
+    ¬ (∀ priorMilli obsGainMilli : Nat,
+        obsGainMilli ≤ priorMilli → staticProbedAxisMultMilli ≥ obsGainMilli) := by
+  intro hAll
+  have hRef := refuteBeq (2000, 1450)
+    (fun p => if decide (p.2 ≤ p.1) then decide (staticProbedAxisMultMilli ≥ p.2) else true)
+    (fun _ => true) (by decide)
+  apply hRef; intro p
+  by_cases hLe : p.2 ≤ p.1
+  · have hGe := hAll p.1 p.2 hLe
+    simp [hLe, hGe]
+  · simp [hLe]
+
+/-- Theorem 43 (Empirical Ceteris-Paribus Factor-Cone Envelope Soundness):
+    For every physical prior `priorMilli ≥ 1120` and empirical ceteris-paribus gain
+    `obsGainMilli ≥ 1000`:
+    (a) Lower-bound soundness: `empiricalAxisMultMilli ≥ min(priorMilli, obsGainMilli)`
+        and `empiricalAxisMultMilli ≥ 1120` (never collapses below observed leverage or floor);
+    (b) Prior-ceiling preservation: `empiricalAxisMultMilli ≤ priorMilli`;
+    (c) Low-sensitivity tightening: whenever `obsGainMilli ≤ 1100`,
+        `empiricalAxisMultMilli < 1300` strictly tightens the cone vs static `1300`. -/
+theorem empirical_ceteris_paribus_factor_cone_envelope_sound :
+    (∀ priorMilli obsGainMilli : Nat,
+      priorMilli ≥ 1120 → obsGainMilli ≥ 1000 →
+      empiricalAxisMultMilli priorMilli obsGainMilli ≥ Nat.min priorMilli obsGainMilli ∧
+      empiricalAxisMultMilli priorMilli obsGainMilli ≥ 1120 ∧
+      empiricalAxisMultMilli priorMilli obsGainMilli ≤ priorMilli) ∧
+    (∀ priorMilli obsGainMilli : Nat,
+      priorMilli ≥ 1120 → obsGainMilli ≤ 1100 →
+      empiricalAxisMultMilli priorMilli obsGainMilli < staticProbedAxisMultMilli) := by
+  constructor
+  · intro p g hP hG
+    unfold empiricalAxisMultMilli
+    dsimp only
+    have hPadGe : (1080 * g) / 1000 ≥ g := by omega
+    have hFlGeG : Nat.max 1120 ((1080 * g) / 1000) ≥ g :=
+      Nat.le_trans hPadGe (Nat.le_max_right _ _)
+    have hFlGe1120 : Nat.max 1120 ((1080 * g) / 1000) ≥ 1120 := Nat.le_max_left _ _
+    refine ⟨?_, ?_, Nat.min_le_left _ _⟩
+    · exact Nat.le_min.mpr ⟨Nat.min_le_left _ _, Nat.le_trans (Nat.min_le_right _ _) hFlGeG⟩
+    · exact Nat.le_min.mpr ⟨hP, hFlGe1120⟩
+  · intro p g _ hLow
+    unfold empiricalAxisMultMilli staticProbedAxisMultMilli
+    dsimp only
+    have hPadLt : (1080 * g) / 1000 < 1300 := by omega
+    have hFlLt : Nat.max 1120 ((1080 * g) / 1000) < 1300 := by
+      simp only [Nat.max_def]
+      split <;> omega
+    have hMinLe : Nat.min p (Nat.max 1120 ((1080 * g) / 1000)) ≤ Nat.max 1120 ((1080 * g) / 1000) :=
+      Nat.min_le_right _ _
+    omega
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

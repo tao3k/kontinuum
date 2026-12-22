@@ -86,6 +86,10 @@ module epistemic_halt_calculus_lib {
     quarantinePuncturedEscapes: int,
     compositeFirstFrontierWins: int,
     inadmissibleTransferHijacksBlocked: int,
+    boundaryCutStutterImmunities: int,
+    tabooFreeAnchorBackoffRepairs: int,
+    bottleneckAlignedTransferWins: int,
+    empiricalFactorConeAdjustments: int,
   }
 
   type SafetyViolations = {
@@ -133,6 +137,10 @@ module epistemic_halt_calculus_lib {
     distantQuarantineEscapeMisses: int,
     frontierPriorityInversions: int,
     inadmissibleTransferHijacksAdmitted: int,
+    boundaryCutFalseStutterAborts: int,
+    tabooContaminatedAnchorEscapes: int,
+    nonShannonTransferPreemptions: int,
+    empiricalConeSensitivityViolations: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -293,6 +301,36 @@ module epistemic_halt_calculus_lib {
   pure def feasibilityFirstTransferAdmitted(incAdm: bool, transferRepairsRd: bool): bool =
     incAdm or transferRepairsRd
 
+  // Boundary-Cut Stutter Immunity (Lab Thm 23)
+  pure def boundaryCutStutterHalts(isBoundaryCut: bool, digestRepeated: bool, streak: int, maxStutter: int): bool =
+    digestRepeated and not(isBoundaryCut) and (streak + 1 >= maxStutter)
+
+  // Taboo-Free Dual Anchor-Escape Dispatch (Kontinuum Thm 41)
+  // 0 = suppressed, 1 = clean orthogonal escape, 2 = Shannon-backoff repair
+  pure def dualAnchorEscapeMode(
+    codingRung: int, codingTabooed: bool, otherTabooed: bool, hasLowerNonTaboo: bool, hasOrthAlt: bool
+  ): int =
+    if (otherTabooed) 0
+    else if (codingTabooed) (if (codingRung > 0 and hasLowerNonTaboo) 2 else 0)
+    else (if (hasOrthAlt) 1 else 0)
+
+  // Escape-Preserving & Bottleneck-Aligned Transfer Select (Kontinuum Thm 42)
+  // 0 = sessionEscape, 1 = shannonTransfer, 2 = bindingShannonBase, 3 = nonShannonTransfer, 4 = otherBase
+  pure def bottleneckAlignedSelectCode(
+    hasEscape: bool, preferShan: bool, hasShanBase: bool, hasTransfer: bool, transferTouchesShan: bool
+  ): int =
+    if (hasEscape) 0
+    else if (hasTransfer and (not(preferShan) or transferTouchesShan)) (if (transferTouchesShan) 1 else 3)
+    else if (preferShan and hasShanBase) 2
+    else if (hasTransfer) 3
+    else 4
+
+  // Empirical Ceteris-Paribus Factor-Cone Axis Multiplier (Kontinuum Thm 43)
+  pure def empiricalAxisMultMilli(priorMilli: int, obsGainMilli: int): int =
+    val padded = (1080 * obsGainMilli) / 1000
+    val floored = if (padded > 1120) padded else 1120
+    if (priorMilli < floored) priorMilli else floored
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -325,6 +363,8 @@ module epistemic_halt_calculus_lib {
     conservationFrontierPrunes: 0, baselineGhostConeShrinkages: 0,
     multiMetricAmbiguityCatches: 0, quarantinePuncturedEscapes: 0,
     compositeFirstFrontierWins: 0, inadmissibleTransferHijacksBlocked: 0,
+    boundaryCutStutterImmunities: 0, tabooFreeAnchorBackoffRepairs: 0,
+    bottleneckAlignedTransferWins: 0, empiricalFactorConeAdjustments: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -346,6 +386,8 @@ module epistemic_halt_calculus_lib {
     baselineGhostConeInflations: 0, borderlineThroughputSlips: 0,
     distantQuarantineEscapeMisses: 0, frontierPriorityInversions: 0,
     inadmissibleTransferHijacksAdmitted: 0,
+    boundaryCutFalseStutterAborts: 0, tabooContaminatedAnchorEscapes: 0,
+    nonShannonTransferPreemptions: 0, empiricalConeSensitivityViolations: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -371,5 +413,41 @@ module epistemic_halt_calculus_lib {
     s.conservationFrontierDowngradesAdmitted == 0, s.baselineGhostConeInflations == 0,
     s.borderlineThroughputSlips == 0, s.distantQuarantineEscapeMisses == 0,
     s.frontierPriorityInversions == 0, s.inadmissibleTransferHijacksAdmitted == 0,
+    s.boundaryCutFalseStutterAborts == 0, s.tabooContaminatedAnchorEscapes == 0,
+    s.nonShannonTransferPreemptions == 0, s.empiricalConeSensitivityViolations == 0,
+  }
+
+  pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
+    t.inadmissibleTakeoversBlocked >= 1, t.saddleEscapeWins >= 1,
+    t.transientSpikesFiltered >= 1, t.persistentJittersRejected >= 1,
+    t.falsePlateausBlocked >= 1, t.zeroLlmDetWins >= 1,
+    t.detToOracleHandoffs >= 1, t.fourthBoundVetoes >= 1,
+    t.stutterRecoveries >= 1, t.stutterLivelocksBlocked >= 1,
+    t.mode0DredEvictions >= 1, t.reopenEpochStepsReset >= 1,
+    t.openHeadroomContinuations >= 1, t.openHeadroomBasinHalts >= 1,
+    t.crossOpTransferAdmissions >= 1, t.crossOpTransferVetoes >= 1,
+    t.medianCeilingConfirmations >= 1, t.optimisticGlitchesRejected >= 1,
+    t.paretoLosslessLawTransfers >= 1, t.unverifiedLossyLawsBlocked >= 1,
+    t.dramStreamingMonotoneSaturations >= 1, t.cacheResidentMonotoneTiers >= 1,
+    t.confirmedApexDischarges >= 1, t.jitteryApexDischargesBlocked >= 1,
+    t.anchorPinnedCompactions >= 1, t.hysteresisPrefixWindowHits >= 1,
+    t.calmFastPathApexDischarges >= 1, t.borderlineTwoWindowBlocks >= 1,
+    t.paretoEnvelopeCalmWitnessRetained >= 1, t.hydratedReopenZeroOracleWins >= 1,
+    t.dedupAnchorSingleFrontierWins >= 1, t.dedupGqlStrictTokenSavings >= 1,
+    t.calibratedSlcHeadroomExposed >= 1, t.cacheCapacityInconsistencyFlagged >= 1,
+    t.targetInfeasibilityCertified >= 1, t.disjunctiveOrSlaPreserved >= 1,
+    t.telescopingBasinHalts >= 1, t.compoundClimbsPreserved >= 1,
+    t.zeroCostDetPreservedOverVoi >= 1, t.voiDominatedHalts >= 1,
+    t.median3BaselineSpikeFiltered >= 1, t.causalFactorConeInfeasibleHalts >= 1,
+    t.causalFactorConeShannonLeapsPreserved >= 1, t.detSubBasinConsecutiveYields >= 1,
+    t.unsaturatedAxisAdvances >= 1, t.rdTabooPreservedOnPromotion >= 1,
+    t.rdTabooRetractedOnConstraintRev >= 1, t.informativeRdCutZeroLlmBackoffs >= 1,
+    t.unprobedStructuralConeDeferrals >= 1, t.baselineDowngradeEscapesBlocked >= 1,
+    t.boundaryCutPlateauPreserved >= 1, t.monotoneShannonDowngradesBlocked >= 1,
+    t.conservationFrontierPrunes >= 1, t.baselineGhostConeShrinkages >= 1,
+    t.multiMetricAmbiguityCatches >= 1, t.quarantinePuncturedEscapes >= 1,
+    t.compositeFirstFrontierWins >= 1, t.inadmissibleTransferHijacksBlocked >= 1,
+    t.boundaryCutStutterImmunities >= 1, t.tabooFreeAnchorBackoffRepairs >= 1,
+    t.bottleneckAlignedTransferWins >= 1, t.empiricalFactorConeAdjustments >= 1,
   }
 }

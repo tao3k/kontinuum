@@ -1629,4 +1629,117 @@
                          (aug-f  (silicon-law-augment-frontier reg sess base-f)))
                     (check (pair? aug-f) => #t)
                     (check (not (eq? (causal-frontier-move-move-kind (car aug-f)) 'silicon-law-transfer)) => #t)))))))))
+
+    (test-case "29. Taboo-Free Dual Anchor-Escape, Bottleneck-Aligned Transfer Gate & Empirical Cone Envelope (Thms 41-43)"
+      (let* ((axes (list
+                     (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                     (make-operator-factor-axis 'coding-mode '(fp32-raw fp16-packed int8-affine q4-block32) 'fp32-raw 'shannon-coding "coding")
+                     (make-operator-factor-axis 'tg-size '(64 128 256) 64 'occupancy "tg")
+                     (make-operator-factor-axis 'vec-width '(1 2 4) 1 'vectorization "vec")))
+             (base-cfg '((arena-mode . unfused) (coding-mode . fp32-raw) (tg-size . 64) (vec-width . 1)))
+             (mk-spec
+               (lambda (rd-budget)
+                 (.o (:: @ [OperatorVerificationSpec.])
+                     (operator-name := 'AnchorBackoffAndEmpiricalConeMock.)
+                     (backend := 'apple-metal)
+                     (peak-bandwidth-gb-s := 180.0)
+                     (peak-cache-bandwidth-gb-s := 450.0)
+                     (peak-tflops := 10.0)
+                     (workload-flops := 10000000)
+                     (logical-unfused-bytes := 117440512)
+                     (entropy-floor-bytes := 8388608)
+                     (max-abs-err-budget := rd-budget)
+                     (max-tail-jitter-ratio := 1.50)
+                     (coding-axis-name := 'coding-mode)
+                     (baseline-config := base-cfg)
+                     (factor-axes := axes)
+                     (.config-bits-per-elem :=
+                       (lambda (cfg)
+                         (case (operator-config-ref cfg 'coding-mode 'fp32-raw)
+                           ((q4-block32) 4.5) ((int8-affine) 8.0) ((fp16-packed) 16.0) (else 32.0))))
+                     (.evaluate-candidate :=
+                       (lambda (cfg)
+                         (let* ((ar  (operator-config-ref cfg 'arena-mode 'unfused))
+                                (cm  (operator-config-ref cfg 'coding-mode 'fp32-raw))
+                                (tg  (operator-config-ref cfg 'tg-size 64))
+                                (vw  (operator-config-ref cfg 'vec-width 1))
+                                (err (case cm ((q4-block32) 0.54) ((int8-affine) 0.05) ((fp16-packed) 0.01) (else 0.0)))
+                                (bud rd-budget)
+                                (lat (cond ((and (eq? ar 'persistent) (eq? cm 'q4-block32) (fx= vw 4)) 96.0)
+                                           ((and (eq? ar 'persistent) (eq? cm 'int8-affine) (fx= vw 4)) 125.0)
+                                           ((and (eq? ar 'persistent) (eq? cm 'fp16-packed) (fx= vw 4)) 170.0)
+                                           ((and (eq? ar 'persistent) (eq? cm 'fp16-packed) (fx= tg 128)) 392.0)
+                                           ((and (eq? ar 'persistent) (eq? cm 'fp16-packed)) 400.0)
+                                           ((and (eq? ar 'persistent) (eq? cm 'fp32-raw) (fx= tg 128)) 392.0)
+                                           ((and (eq? ar 'persistent) (eq? cm 'fp32-raw)) 400.0)
+                                           (else 770.0)))
+                                (bytes (case cm ((q4-block32) 9450000) ((int8-affine) 16793600) ((fp16-packed) 33587200) (else 67174400))))
+                           (make-operator-eval-report 'AnchorBackoffAndEmpiricalConeMock. 'apple-metal cfg
+                             compile-ok?: #t audit-ok?: #t parity-ok?: (fl<= err bud)
+                             max-abs-err: err nan-inf-count: 0 latency-us: lat tail-latency-us: (fl* lat 1.04)
+                             achieved-gb-s: (fl/ (exact->inexact bytes) (fl* lat 1000.0))
+                             memory-bytes: bytes launch-count: (if (eq? ar 'persistent) 1 2))))))))
+             (draft-spec  (mk-spec 0.75))
+             (strict-spec (mk-spec 0.02))
+             (sess (create-opt-session draft-spec))
+             (reg  (create-silicon-law-registry)))
+        ;; Step 1 under DraftRd 0.75: achieve high-speed q4-block32 apex `(persistent, q4, tg=64, vec=4)`
+        (opt-step! sess (make-opt-proposal 's '((arena-mode . persistent) (coding-mode . q4-block32) (vec-width . 4)) "draft-apex" "" #t))
+        ;; Populate silicon-law registry with a lossless FP32 sibling law (`tg-size=256`)
+        (let ((sib (create-opt-session strict-spec)))
+          (opt-step! sib (make-opt-proposal 's '((arena-mode . persistent) (tg-size . 128)) "fp32-sib" "" #t))
+          (silicon-law-registry-harvest-session! reg sib))
+        ;; Tighten contract `0.75 -> 0.02`: rolls incumbent back to baseline `fp32-raw`, taboos `q4-block32`!
+        (opt-session-revise-constraint! sess strict-spec constraint-label: "rd-0.75-to-0.02")
+        ;; 29a. Theorem 41 (Taboo-Free Dual Anchor-Escape & Conservation-Preserving Shannon Backoff):
+        ;; M1 MUST be `'quarantine-saddle-escape` preserving `arena=persistent, vec=4` while
+        ;; stepping `coding-mode` down to `int8-affine` (NEVER keeping tabooed `q4-block32`!)
+        (let* ((f1   (causal-optimizer-action-frontier sess))
+               (m1   (car f1))
+               (cfg1 (causal-frontier-move-target-config m1)))
+          (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
+          (check (operator-config-ref cfg1 'arena-mode #f) => 'persistent)
+          (check (operator-config-ref cfg1 'vec-width #f) => 4)
+          (check (operator-config-ref cfg1 'coding-mode #f) => 'int8-affine)
+          ;; Global taboo-freedom: NO emitted escape may retain tabooed `q4-block32`!
+          (check (let lp ((ms f1))
+                   (cond ((null? ms) #t)
+                         ((eq? (operator-config-ref (causal-frontier-move-target-config (car ms)) 'coding-mode #f) 'q4-block32) #f)
+                         (else (lp (cdr ms))))) => #t)
+          ;; 29b. Theorem 42 (Escape-Preserving & Bottleneck-Aligned Transfer Gate):
+          ;; `silicon-law-augment-frontier` MUST keep `'quarantine-saddle-escape` at M1 ahead of `'silicon-law-transfer`!
+          (let ((aug (silicon-law-augment-frontier reg sess f1)))
+            (check (causal-frontier-move-move-kind (car aug)) => 'quarantine-saddle-escape))
+          ;; And when `binding = shannon-channel` (`shannon-headroom > 0.15`), a non-Shannon FP32 transfer
+          ;; MUST NOT preempt a Shannon-advancing attribution move in `opt-select-det-move`!
+          (let* ((m-tr (make-causal-frontier-move "M1" '((tg-size . 128))
+                         '((arena-mode . unfused) (coding-mode . fp32-raw) (tg-size . 128) (vec-width . 1))
+                         1.50 'silicon-law-transfer))
+                 (m-sh (make-causal-frontier-move "M2" '((coding-mode . fp16-packed))
+                         '((arena-mode . unfused) (coding-mode . fp16-packed) (tg-size . 64) (vec-width . 1))
+                         1.40 'attribution-synthesized))
+                 (snap-sh (.o (binding-bound-id := 'shannon-channel) (shannon-headroom := 0.75)))
+                 (pick (opt-select-det-move strict-spec (list m-tr m-sh) snap-sh inc-cfg: base-cfg inc-admissible?: #t)))
+            (check (causal-frontier-move-move-id pick) => "M2"))
+          ;; Running deterministic-first loop from tightened state converges to `fp16-packed` in 0 LLM, 2 det!
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop! sess KernelFactorGuidedOptimizer.
+                          target-speedup: 3.0 target-super-roofline-mult: 2.5 max-launches: 1
+                          deterministic-first?: #t max-det-non-improving: 1
+                          silicon-law-registry: reg safety-fuse-cap: 8)))
+            (check (.@ rcpt halt-decision) => 'obligation-discharged)
+            (check (.@ rcpt oracle-steps) => 0)
+            (check (<= (.@ rcpt deterministic-steps) 2) => #t)
+            (check (operator-config-ref (opt-session-incumbent-config sess) 'coding-mode #f) => 'fp16-packed)))
+        ;; 29c. Theorem 43 (Empirical Ceteris-Paribus Factor-Cone Envelope):
+        ;; Observing `tg-size: 64 -> 128` yielding only `400/392 = 1.02x` tightens the
+        ;; `tg-size` remaining-axis multiplier strictly below static `1.30x` (`1.12x`)!
+        (let* ((s-emp (create-opt-session strict-spec))
+               (_1 (opt-step! s-emp (make-opt-proposal 's '((arena-mode . persistent) (coding-mode . fp16-packed)) "p1" "" #t)))
+               (_2 (opt-step! s-emp (make-opt-proposal 's '((arena-mode . persistent) (coding-mode . fp16-packed) (tg-size . 128)) "p2" "" #t)))
+               (snap-emp (.o (speedup-vs-base := 2.0) (shannon-channel-efficiency-pct := 100.0)))
+               (c-emp (opt-assess-causal-factor-cone-infeasibility strict-spec s-emp snap-emp target-speedup: 50.0)))
+          ;; `tg-size` (low empirical gain 1.02x -> 1.12x) * `vec-width` (unprobed prior 1.5x) = 1.68 < 1.30 * 1.5 = 1.95!
+          (check (< (.@ c-emp non-shannon-remaining-mult) 1.75) => #t)
+          (check (>= (.@ c-emp non-shannon-remaining-mult) 1.65) => #t))))
   ))

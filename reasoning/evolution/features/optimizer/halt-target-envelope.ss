@@ -144,6 +144,63 @@
     ((tiling memory-caching)        2.0)
     (else                           1.5)))
 
+(def (%hte-same-context-except? axes cfg1 cfg2 target-nm)
+  (let lp ((as axes))
+    (if (null? as)
+      #t
+      (let* ((ax   (car as))
+             (nm   (OperatorFactorAxis-name ax))
+             (defv (OperatorFactorAxis-default-value ax)))
+        (if (eq? nm target-nm)
+          (lp (cdr as))
+          (if (equal? (operator-config-ref cfg1 nm defv)
+                      (operator-config-ref cfg2 nm defv))
+            (lp (cdr as))
+            #f))))))
+
+;; Empirical Ceteris-Paribus Axis Gain Ratio (`FrontierAndConfirmation.lean` Theorem 43):
+;; Scans admissible reports in `reports` for ceteris-paribus pairs differing ONLY on
+;; `target-nm`, returning the max observed latency ratio `g_obs >= 1.0` (or `#f` if none).
+(def (%hte-empirical-axis-gain axes reports target-nm)
+  (let ((adm (let lp ((rs reports) (acc '()))
+               (if (null? rs)
+                 acc
+                 (let ((r (car rs)))
+                   (if (and (OperatorEvalReport? r)
+                            (OperatorEvalReport-compile-ok? r)
+                            (OperatorEvalReport-audit-ok? r)
+                            (OperatorEvalReport-parity-ok? r)
+                            (fx= (OperatorEvalReport-nan-inf-count r) 0)
+                            (fl> (exact->inexact (OperatorEvalReport-latency-us r)) 0.0))
+                     (lp (cdr rs) (cons r acc))
+                     (lp (cdr rs) acc)))))))
+    (let lp-i ((xs adm) (best #f))
+      (if (null? xs)
+        best
+        (let* ((r1 (car xs))
+               (c1 (OperatorEvalReport-config-alist r1))
+               (v1 (operator-config-ref c1 target-nm #f))
+               (l1 (exact->inexact (OperatorEvalReport-latency-us r1))))
+          (let lp-j ((ys (cdr xs)) (cur-best best))
+            (if (null? ys)
+              (lp-i (cdr xs) cur-best)
+              (let* ((r2 (car ys))
+                     (c2 (OperatorEvalReport-config-alist r2))
+                     (v2 (operator-config-ref c2 target-nm #f))
+                     (l2 (exact->inexact (OperatorEvalReport-latency-us r2))))
+                (if (and (not (equal? v1 v2))
+                         (%hte-same-context-except? axes c1 c2 target-nm))
+                  (let ((g (fl/ (flmax l1 l2) (flmin l1 l2))))
+                    (lp-j (cdr ys) (if cur-best (flmax cur-best g) g)))
+                  (lp-j (cdr ys) cur-best))))))))))
+
+(def (%hte-probed-axis-mult axes reports nm kind)
+  (let ((g-obs (%hte-empirical-axis-gain axes reports nm)))
+    (if (real? g-obs)
+      (flmin (%hte-axis-prior-mult kind)
+             (flmax 1.12 (fl* 1.08 (exact->inexact g-obs))))
+      1.30)))
+
 ;;; Dynamic Baseline-Ghost-Free Causal Factor-Cone Infeasibility Assessor
 ;;; (`FactorConeAndBudget.lean` Thm 19 & `BaselineAndFactorCone.lean` Thms 32, 36):
 ;;; Computes `U_causal = sp_inc * (100 / eta_shan) * prod_{open non-Shannon a} M_rem(a) * boost`.
@@ -203,7 +260,11 @@
                  ((or (eq? kind 'shannon-coding) (eq? kind 'fusion))
                   (lp (cdr as) prod unp?))
                  (has-untried-nd?
-                  (let ((m (if probed-non-def? 1.30 (%hte-axis-prior-mult kind))))
+                  (let ((m (if probed-non-def?
+                             (if struct-ns?
+                               1.30
+                               (%hte-probed-axis-mult axes (opt-session-eval-reports-rev sess) nm kind))
+                             (%hte-axis-prior-mult kind))))
                     (lp (cdr as) (fl* prod m) unp?)))
                  (has-untried-def?
                   (let ((m (if (and inc-adm? struct-ns?) 1.0 1.15)))
@@ -286,9 +347,15 @@
                (cond ((null? ms) #f)
                      ((%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?) (car ms))
                      (else (lp (cdr ms))))))
+        ;; Bottleneck-Aligned Transfer Priority (Theorem 42):
+        ;; When `prefer-shan?` (`binding = shannon-channel ∧ shannon-headroom > 0.15`),
+        ;; ONLY Shannon-touching transfer moves precede binding Shannon frontier moves!
         (let lp ((ms frontier))
           (cond ((null? ms) #f)
-                ((eq? (causal-frontier-move-move-kind (car ms)) 'silicon-law-transfer) (car ms))
+                ((and (eq? (causal-frontier-move-move-kind (car ms)) 'silicon-law-transfer)
+                      (or (not prefer-shan?)
+                          (%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?)))
+                 (car ms))
                 (else (lp (cdr ms)))))
         (and prefer-shan?
              (let lp ((ms frontier))
@@ -302,6 +369,11 @@
                (cond ((null? ms) #f)
                      ((%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?) (car ms))
                      (else (lp (cdr ms))))))
+        ;; Fallback to non-Shannon transfer moves only after Shannon-advancing moves are exhausted
+        (let lp ((ms frontier))
+          (cond ((null? ms) #f)
+                ((eq? (causal-frontier-move-move-kind (car ms)) 'silicon-law-transfer) (car ms))
+                (else (lp (cdr ms)))))
         (let lp ((ms frontier))
           (cond ((null? ms) #f)
                 ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized) (car ms))

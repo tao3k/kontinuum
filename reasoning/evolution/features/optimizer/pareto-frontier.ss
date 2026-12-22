@@ -347,12 +347,15 @@
          (pipeline-sync . tiling)
          (occupancy . vectorization))))))
 
-;; Quarantine-Punctured Orthogonal Neighborhood Escape (`FrontierAndConfirmation.lean`
-;; Attack 28 & Theorem 37): when point-quarantine rolls `inc-cfg` back to a distant
-;; safe fallback `c_safe` (Hamming distance d >= 2), synthesize Hamming-1 orthogonal
-;; tuning perturbations directly around the fastest clean quarantined anchor `anchor-cfg`
-;; (strictly preserving active `fusion`, `shannon-coding`, and `transcendental` values!)
-;; so self-healing converges in 1 deterministic step regardless of rollback distance.
+;; Taboo-Free Dual Anchor-Escape & Conservation-Preserving Shannon-Backoff
+;; (`FrontierAndConfirmation.lean` Theorems 37 & 41):
+;;   - Mode 0 (other axis tabooed): suppress to enforce global taboo-freedom across all axes.
+;;   - Mode 2 (sole tabooed axis on `anchor-cfg` is `shannon-coding`, e.g. RD tightening):
+;;     preserve EVERY clean orthogonal/conservation axis of `anchor-cfg` and step the
+;;     coding axis monotonically downward (`vi < a-idx`, strictly above admissible `inc-idx`).
+;;   - Mode 1 (all anchor axes clean, e.g. runtime tail-jitter quarantine):
+;;     emit Hamming-1 orthogonal perturbations (`occupancy`/`tiling` first), strictly
+;;     preserving `fusion`, `shannon-coding`, and `transcendental`.
 (def (pareto-generate-quarantine-anchor-escapes
        (axes : :list) (ordered-axes : :list) (inc-cfg : :list) (anchor-cfg : :list)
        tried-fn taboo-fn seen-cfg
@@ -360,22 +363,8 @@
   (let* ((cnt     start-cnt)
          (out     '())
          (esc-cap (fxmin max-moves (fx+ start-cnt 4)))
-         ;; Prefer occupancy/tiling perturbations FIRST (leaving active vectorization/
-         ;; pipeline-sync intact unless occupancy/tiling alternatives are exhausted!),
-         ;; and iterate domains highest non-default value first!
-         (occ-axes
-           (let lp ((xs ordered-axes) (acc '()))
-             (cond ((null? xs) (reverse acc))
-                   ((memq (OperatorFactorAxis-kind (car xs)) '(occupancy tiling))
-                    (lp (cdr xs) (cons (car xs) acc)))
-                   (else (lp (cdr xs) acc)))))
-         (rem-orth
-           (let lp ((xs ordered-axes) (acc '()))
-             (cond ((null? xs) (reverse acc))
-                   ((memq (OperatorFactorAxis-kind (car xs)) '(fusion shannon-coding transcendental occupancy tiling))
-                    (lp (cdr xs) acc))
-                   (else (lp (cdr xs) (cons (car xs) acc))))))
-         (orth-axes (append occ-axes rem-orth))
+         (taboo-coding '())
+         (taboo-other  '())
          (diff-vs-inc
            (lambda (cand)
              (let lp ((as axes) (acc '()))
@@ -385,41 +374,105 @@
                         (defv (OperatorFactorAxis-default-value ax))
                         (iv   (operator-config-ref inc-cfg nm defv))
                         (cv   (operator-config-ref cand nm defv)))
-                   (lp (cdr as) (if (equal? iv cv) acc (cons (cons nm cv) acc)))))))))
+                   (lp (cdr as) (if (equal? iv cv) acc (cons (cons nm cv) acc))))))))
+         (cand-taboo-free?
+           (lambda (cand)
+             (let lp ((as axes))
+               (cond ((null? as) #t)
+                     ((let* ((ax (car as))
+                             (nm (OperatorFactorAxis-name ax))
+                             (v  (operator-config-ref cand nm (OperatorFactorAxis-default-value ax))))
+                        (taboo-fn nm v))
+                      #f)
+                     (else (lp (cdr as)))))))
+         (emit-esc!
+           (lambda (cand score)
+             (let ((ckey (%pf-sexpr->str cand))
+                   (ovs  (diff-vs-inc cand)))
+               (when (and (fx< cnt esc-cap)
+                          (pair? ovs)
+                          (cand-taboo-free? cand)
+                          (not (hash-key? seen-cfg ckey))
+                          (not (tried-fn cand)))
+                 (hash-put! seen-cfg ckey #t)
+                 (set! cnt (fx+ cnt 1))
+                 (set! out
+                       (cons (make-causal-frontier-move
+                               (string-append "M" (number->string cnt))
+                               ovs cand score 'quarantine-saddle-escape)
+                             out)))))))
+    ;; Classify active taboo contamination across all axes of `anchor-cfg`
     (for-each
       (lambda (ax)
         (let* ((nm   (OperatorFactorAxis-name ax))
                (defv (OperatorFactorAxis-default-value ax))
-               (av   (operator-config-ref anchor-cfg nm defv))
-               (revd (reverse (OperatorFactorAxis-domain ax)))
-               ;; Try non-default high rungs before falling back to axis default
-               (ordered-vals (append (let lp ((xs revd) (a '()))
-                                       (cond ((null? xs) (reverse a))
-                                             ((equal? (car xs) defv) (lp (cdr xs) a))
-                                             (else (lp (cdr xs) (cons (car xs) a)))))
-                                     (list defv))))
-          (when (fx< cnt esc-cap)
-            (for-each
-              (lambda (v)
-                (when (and (fx< cnt esc-cap)
-                           (not (equal? v av))
-                           (not (taboo-fn nm v)))
-                  (let* ((cand (operator-config-merge axes anchor-cfg (list (cons nm v))))
-                         (ckey (%pf-sexpr->str cand))
-                         (ovs  (diff-vs-inc cand)))
-                    (when (and (pair? ovs)
-                               (not (hash-key? seen-cfg ckey))
-                               (not (tried-fn cand)))
-                      (hash-put! seen-cfg ckey #t)
-                      (set! cnt (fx+ cnt 1))
-                      (set! out
-                            (cons (make-causal-frontier-move
-                                    (string-append "M" (number->string cnt))
-                                    ovs cand 1.48 'quarantine-saddle-escape)
-                                  out))))))
-              ordered-vals))))
-      orth-axes)
-    (values out cnt)))
+               (av   (operator-config-ref anchor-cfg nm defv)))
+          (when (taboo-fn nm av)
+            (if (eq? (OperatorFactorAxis-kind ax) 'shannon-coding)
+              (set! taboo-coding (cons ax taboo-coding))
+              (set! taboo-other  (cons ax taboo-other))))))
+      axes)
+    (cond
+      ;; Mode 0: non-coding axis tabooed on anchor -> suppress (zero inherited taboos!)
+      ((pair? taboo-other)
+       (values out cnt))
+      ;; Mode 2: sole tabooed axis is `shannon-coding` -> conservation-preserving Shannon backoff (Thm 41)
+      ((and (pair? taboo-coding) (null? (cdr taboo-coding)))
+       (let* ((cax   (car taboo-coding))
+              (nm    (OperatorFactorAxis-name cax))
+              (dom   (OperatorFactorAxis-domain cax))
+              (defv  (OperatorFactorAxis-default-value cax))
+              (av    (operator-config-ref anchor-cfg nm defv))
+              (iv    (operator-config-ref inc-cfg nm defv))
+              (a-idx (%pf-domain-index dom av))
+              (i-idx (%pf-domain-index dom iv))
+              (dlen  (length dom)))
+         (let lp ((vs (reverse dom)) (vi (fx- dlen 1)))
+           (when (and (pair? vs) (fx< cnt esc-cap))
+             (let ((v (car vs)))
+               (when (and (fx< vi a-idx) (fx> vi i-idx) (not (taboo-fn nm v)))
+                 (emit-esc! (operator-config-merge axes anchor-cfg (list (cons nm v))) 1.49)))
+             (lp (cdr vs) (fx- vi 1)))))
+       (values out cnt))
+      ;; Multiple tabooed coding axes -> suppress
+      ((pair? taboo-coding)
+       (values out cnt))
+      ;; Mode 1: all anchor axes clean -> Hamming-1 orthogonal tuning escape (Thm 37)
+      (else
+       (let* ((occ-axes
+                (let lp ((xs ordered-axes) (acc '()))
+                  (cond ((null? xs) (reverse acc))
+                        ((memq (OperatorFactorAxis-kind (car xs)) '(occupancy tiling))
+                         (lp (cdr xs) (cons (car xs) acc)))
+                        (else (lp (cdr xs) acc)))))
+              (rem-orth
+                (let lp ((xs ordered-axes) (acc '()))
+                  (cond ((null? xs) (reverse acc))
+                        ((memq (OperatorFactorAxis-kind (car xs)) '(fusion shannon-coding transcendental occupancy tiling))
+                         (lp (cdr xs) acc))
+                        (else (lp (cdr xs) (cons (car xs) acc))))))
+              (orth-axes (append occ-axes rem-orth)))
+         (for-each
+           (lambda (ax)
+             (let* ((nm   (OperatorFactorAxis-name ax))
+                    (defv (OperatorFactorAxis-default-value ax))
+                    (av   (operator-config-ref anchor-cfg nm defv))
+                    (revd (reverse (OperatorFactorAxis-domain ax)))
+                    (ordered-vals (append (let lp ((xs revd) (a '()))
+                                            (cond ((null? xs) (reverse a))
+                                                  ((equal? (car xs) defv) (lp (cdr xs) a))
+                                                  (else (lp (cdr xs) (cons (car xs) a)))))
+                                          (list defv))))
+               (when (fx< cnt esc-cap)
+                 (for-each
+                   (lambda (v)
+                     (when (and (fx< cnt esc-cap)
+                                (not (equal? v av))
+                                (not (taboo-fn nm v)))
+                       (emit-esc! (operator-config-merge axes anchor-cfg (list (cons nm v))) 1.48)))
+                   ordered-vals))))
+           orth-axes)
+         (values out cnt))))))
 
 ;; Quarantine-Aware 2-Factor Saddle-Escape Synthesis (Lean Theorem 10):
 ;; Whenever a non-taboo 1-factor target `(nm1 . v1)` collides with a quarantined/tried

@@ -27,13 +27,14 @@
         "silicon-law-transfer.ss"
         "constraint-revision.ss"
         "halt-target-envelope.ss"
+        "graph-loop-confirmation.ss"
         "objects.ss")
 
 (export
   (import: "halt-target-envelope.ss")
+  (import: "graph-loop-confirmation.ss")
   opt-session->obligation-graph
   opt-session->lab-turn-packet
-  opt-evaluate-metric-matrix
   opt-run-epistemic-graph-loop!
   opt-reopen-graph-loop-on-perturbation!
   opt-reopen-on-contract-tightening!
@@ -54,19 +55,6 @@
         (+ (OperatorEvalReport-memory-bytes rep)
            (OperatorEvalReport-launch-count rep))))
 
-(def (%glp-correctness-clean? (rep : OperatorEvalReport)) => :boolean
-  (let ((lat (OperatorEvalReport-latency-us rep)))
-    (if (and (OperatorEvalReport-compile-ok? rep)
-             (OperatorEvalReport-parity-ok? rep)
-             (fx= (OperatorEvalReport-nan-inf-count rep) 0)
-             (real? lat) (finite? lat)
-             (fl> (exact->inexact lat) 0.0))
-      #t #f)))
-
-(def (%glp-report-clean? (rep : OperatorEvalReport)) => :boolean
-  (and (%glp-correctness-clean? rep)
-       (OperatorEvalReport-audit-ok? rep)))
-
 (def +opt-goal-obligation-ids+
   '("ob-correctness-0ulp"
     "ob-sram-pipe-envelope"
@@ -76,174 +64,14 @@
     "ob-tail-stability-sla"
     "ob-apex-release"))
 
-(def (%glp-report->metric-snapshot spec (rep : OperatorEvalReport) (baseline-rep : OperatorEvalReport)
-                                   (p50 : :flonum) (p95 : :flonum) (p99 : :flonum)
-                                   (max-err : :flonum) (bad-n : :fixnum)
-                                   (disch-n : :fixnum) (total-n : :fixnum))
-  (let* ((base-us (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us baseline-rep))))
-         (base-m  (max 1 (OperatorEvalReport-memory-bytes baseline-rep)))
-         (cand-m  (OperatorEvalReport-memory-bytes rep))
-         (hbm-cut (fl* 100.0 (fl/ (exact->inexact (- base-m cand-m)) (exact->inexact base-m))))
-         (peak-bw (flmax 1e-6 (exact->inexact (.@ spec peak-bandwidth-gb-s))))
-         (peak-l2 (flmax peak-bw (exact->inexact (.@ spec peak-cache-bandwidth-gb-s))))
-         (peak-tf (flmax 1e-6 (exact->inexact (.@ spec peak-tflops))))
-         (flops   (.@ spec workload-flops))
-         (unf-b   (let ((u (.@ spec logical-unfused-bytes)))
-                    (if (and (integer? u) (> u 0)) u base-m)))
-         (h-floor (let ((h (.@ spec entropy-floor-bytes)))
-                    (if (and (integer? h) (> h 0)) h cand-m)))
-         (b-ref   (exact->inexact (.@ spec logical-bits-per-elem)))
-         (b-eff   (exact->inexact (.call spec .config-bits-per-elem (OperatorEvalReport-config-alist rep))))
-         (rd-bud  (exact->inexact (.@ spec max-abs-err-budget)))
-         (max-jr  (exact->inexact (.@ spec max-tail-jitter-ratio)))
-         (tgt-jr  (exact->inexact (.@ spec target-tail-jitter-ratio)))
-         (max-ws  (.@ spec max-working-set-bytes))
-         (tgt-ws  (let ((raw (.@ spec target-working-set-bytes)))
-                    (if (and (> h-floor 0) (< h-floor max-ws))
-                      (max h-floor raw)
-                      raw)))
-         (max-bub (exact->inexact (.@ spec max-pipe-bubble-pct)))
-         (tgt-bub (exact->inexact (.@ spec target-pipe-bubble-pct)))
-         (res-b   (ge.make-resource-envelope-bound
-                   working-set-bytes: cand-m
-                   max-working-set-bytes: max-ws
-                   target-working-set-bytes: tgt-ws
-                   pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct rep)
-                   max-pipe-bubble-pct: max-bub
-                   target-pipe-bubble-pct: tgt-bub))
-         (p99-eff (flmax p99 (exact->inexact (OperatorEvalReport-tail-latency-us rep))))
-         (gb-s    (if (fl> p50 1e-6)
-                    (fl/ (exact->inexact cand-m) (fl* p50 1000.0))
-                    (exact->inexact (OperatorEvalReport-achieved-gb-s rep))))
-         (eff-gb  (flmax gb-s (exact->inexact (OperatorEvalReport-achieved-gb-s rep))))
-         (util    (fl* 100.0 (fl/ eff-gb peak-bw)))
-         (sp      (if (fl> p50 1e-6) (fl/ base-us p50) 0.0)))
-    (ge.make-epistemic-metric-snapshot
-     p50-us: p50 p95-us: p95 p99-us: p99-eff
-     speedup-vs-base: sp
-     achieved-gb-s: eff-gb
-     roofline-util-pct: util
-     memory-bytes: cand-m
-     hbm-reduction-pct: hbm-cut
-     launch-count: (OperatorEvalReport-launch-count rep)
-     max-abs-err: max-err
-     nan-inf-count: bad-n
-     pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct rep)
-     sfu-op-count: (OperatorEvalReport-sfu-op-count rep)
-     reg-reread-count: (OperatorEvalReport-reg-reread-count rep)
-     discharged-obligations: disch-n
-     total-obligations: total-n
-     flops: flops
-     logical-unfused-bytes: unf-b
-     entropy-floor-bytes: h-floor
-     bits-per-elem: b-eff
-     logical-bits-per-elem: b-ref
-     peak-dram-bw-gb-s: peak-bw
-     peak-l2-bw-gb-s: peak-l2
-     cache-capacity-bytes: (if (.slot? spec 'cache-capacity-bytes) (.@ spec cache-capacity-bytes) #f)
-     peak-tflops: peak-tf
-     distortion-budget: rd-bud
-     max-tail-jitter-ratio: max-jr
-     target-tail-jitter-ratio: tgt-jr
-     extra-bounds: (list res-b))))
-
-;; Multi-Sample Production Metric Matrix Evaluator (`ge.EpistemicMetricSnapshot.`):
-;; Measures real p50/p95/p99 latency distribution & tail jitter ratio alongside
-;; composable Roofline & Shannon bounds (hierarchical roofline, super-roofline
-;; multiplier, compression gain, channel efficiency, 0-ULP / RD parity).
-(def (opt-evaluate-metric-matrix
-       spec (cfg : :list) (baseline-rep : OperatorEvalReport)
-       samples: (samples : :fixnum := 3)
-       discharged-obligations: (disch-n : :fixnum := 0)
-       total-obligations: (total-n : :fixnum := 6))
-  (let* ((reps    (let lp ((k (fxmax 1 samples)) (acc '()))
-                    (if (fx<= k 0)
-                      (reverse acc)
-                      (lp (fx- k 1) (cons (evaluate-operator-candidate spec cfg) acc)))))
-         (lats    (opt-sort-flonums (map (lambda (r) (exact->inexact (OperatorEvalReport-latency-us r))) reps)))
-         (p50     (opt-nearest-rank-percentile lats 0.50))
-         (p95     (opt-nearest-rank-percentile lats 0.95))
-         (p99     (opt-nearest-rank-percentile lats 0.99))
-         (rep0    (car reps))
-         (max-err (let lp ((xs reps) (m 0.0))
-                    (if (null? xs) m
-                      (lp (cdr xs) (flmax m (exact->inexact (OperatorEvalReport-max-abs-err (car xs))))))))
-         (bad-n   (let lp ((xs reps) (s 0))
-                    (if (null? xs) s
-                      (lp (cdr xs) (fx+ s (OperatorEvalReport-nan-inf-count (car xs))))))))
-    (%glp-report->metric-snapshot spec rep0 baseline-rep p50 p95 p99 max-err bad-n disch-n total-n)))
-
-;; Confirmed Nearest-Rank Multi-Sample Incumbent Matrix with Unified Multi-Metric
-;; Ambiguity-Band Two-Window Verification (`FactorConeAndBudget.lean` Thm 22 &
-;; `FrontierAndConfirmation.lean` Thm 39): clear-margin schedules pay ZERO Window-2
-;; overhead; borderline jitter, speedup, super-roofline, or roofline schedules must survive Window 2!
-(def (%glp-confirm-incumbent-matrix!
-       (sess : opt-session) confirm-ht
-       (max-tail-jr : :t := #f) (target-sp : :t := #f) (target-sg : :t := #f) (target-rf : :t := #f))
-  (let* ((spec    (opt-session-spec sess)) (base-r (opt-session-baseline-report sess))
-         (inc-cfg (opt-session-incumbent-config sess)) (inc-rep (opt-session-incumbent-report sess))
-         (lim-jr  (cond ((real? max-tail-jr) (exact->inexact max-tail-jr))
-                        ((eq? max-tail-jr #t) (exact->inexact (.@ spec max-tail-jitter-ratio)))
-                        (else #f)))
-         (cdig    (string-append (causal-opt-cfg-digest inc-cfg) ":"
-                                 (if lim-jr (number->string lim-jr) "-") ":"
-                                 (if (real? target-sp) (number->string target-sp) "-") ":"
-                                 (if (real? target-sg) (number->string target-sg) "-") ":"
-                                 (if (real? target-rf) (number->string target-rf) "-")))
-         (cached  (hash-get confirm-ht cdig)))
-    (or cached
-        (let* ((m1  (opt-evaluate-metric-matrix spec inc-cfg base-r samples: 3 discharged-obligations: 0 total-obligations: 7))
-               (jr1 (exact->inexact (.ref m1 'tail-jitter-ratio)))
-               (sp1 (exact->inexact (.ref m1 'speedup-vs-base)))
-               (sg1 (exact->inexact (.ref m1 'shannon-super-roofline-mult)))
-               (rf1 (exact->inexact (.ref m1 'hierarchical-roofline-pct)))
-               (m   (if (ge.multi-metric-ambiguity-band-triggered?
-                         jr1: jr1 max-jr: lim-jr sp1: sp1 target-speedup: target-sp
-                         sigma1: sg1 target-super-roofline-mult: target-sg
-                         hier1: rf1 target-roofline-pct: target-rf)
-                      (let* ((m2   (opt-evaluate-metric-matrix spec inc-cfg base-r samples: 3 discharged-obligations: 0 total-obligations: 7))
-                             (jr2  (exact->inexact (.ref m2 'tail-jitter-ratio)))
-                             (p50  (flmax (exact->inexact (.ref m1 'p50-us)) (exact->inexact (.ref m2 'p50-us))))
-                             (p95  (flmax (exact->inexact (.ref m1 'p95-us)) (exact->inexact (.ref m2 'p95-us))))
-                             (p99  (flmax (flmax (exact->inexact (.ref m1 'p99-us)) (exact->inexact (.ref m2 'p99-us)))
-                                          (fl* p50 (flmax jr1 jr2))))
-                             (merr (flmax (exact->inexact (.ref m1 'max-abs-err)) (exact->inexact (.ref m2 'max-abs-err))))
-                             (badn (fx+ (.ref m1 'nan-inf-count) (.ref m2 'nan-inf-count))))
-                        (%glp-report->metric-snapshot spec inc-rep base-r p50 p95 p99 merr badn 0 7))
-                      m1)))
-          (hash-put! confirm-ht cdig m)
-          m))))
-
-(def (%glp-sync-confirmed-incumbent! (sess : opt-session) (inc-rep : OperatorEvalReport) csnap)
-  (set! (opt-session-incumbent-report sess)
-        (make-operator-eval-report
-         (OperatorEvalReport-operator-name inc-rep) (OperatorEvalReport-backend inc-rep) (OperatorEvalReport-config-alist inc-rep)
-         compile-ok?: (OperatorEvalReport-compile-ok? inc-rep) audit-ok?: (OperatorEvalReport-audit-ok? inc-rep)
-         parity-ok?: (and (OperatorEvalReport-parity-ok? inc-rep) (.ref csnap 'rate-distortion-admissible?))
-         max-abs-err: (.ref csnap 'max-abs-err) nan-inf-count: (.ref csnap 'nan-inf-count)
-         latency-us: (.ref csnap 'p50-us) tail-latency-us: (.ref csnap 'p99-us) achieved-gb-s: (.ref csnap 'achieved-gb-s)
-         memory-bytes: (OperatorEvalReport-memory-bytes inc-rep) launch-count: (OperatorEvalReport-launch-count inc-rep)
-         pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct inc-rep) sfu-op-count: (OperatorEvalReport-sfu-op-count inc-rep)
-         reg-reread-count: (OperatorEvalReport-reg-reread-count inc-rep) diagnostics: (OperatorEvalReport-diagnostics inc-rep))))
-
-;; Project live `opt-session` state into `agentic-ai-lab`'s 7-Obligation Dependency
-;; DAG (`ob-correctness-0ulp`, `ob-sram-pipe-envelope`, `ob-hbm-compression`,
-;; `ob-roofline-sla`, `ob-shannon-super-roofline`, `ob-tail-stability-sla` -> `ob-apex-release`).
-(def (opt-session->obligation-graph
+;; Internal 7-value projection returning `(values graph max-hr fcnt lyap det-mv snap fvoi)`
+;; so `%glp-build-loop-state` computes `causal-optimizer-action-frontier` and
+;; `silicon-law-augment-frontier` exactly ONCE per step!
+(def (%glp-project-obligation-graph
        (sess : opt-session)
-       target-speedup: (target-speedup : :t := #f)
-       target-roofline-pct: (target-roofline-pct : :t := #f)
-       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
-       target-super-roofline-mult: (target-super-rf : :t := #f)
-       target-shannon-gain: (target-shan-gain : :t := #f)
-       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
-       max-launches: (max-launches : :t := #f)
-       max-pipe-bubble-pct: (max-pipe-bubble-pct : :t := #f)
-       force-open?: (force-open? : :boolean := #f)
-       deterministic-first?: (det-first? : :boolean := #f)
-       max-frontier-moves: (max-moves : :fixnum := 12)
-       silicon-law-registry: (law-reg : :t := #f)
-       confirm-ht: (confirm-ht : :t := #f))
+       target-speedup target-roofline-pct target-hbm-cut-pct
+       target-super-rf target-shan-gain max-tail-jr max-launches max-pipe-bubble-pct
+       force-open? det-first? max-moves law-reg confirm-ht)
   (let* ((spec     (opt-session-spec sess))
          (base-rep (opt-session-baseline-report sess))
          (inc-rep  (opt-session-incumbent-report sess))
@@ -253,7 +81,7 @@
          (base-m   (max 1 (OperatorEvalReport-memory-bytes base-rep)))
          (inc-m    (OperatorEvalReport-memory-bytes inc-rep))
          (hbm-cut  (fl* 100.0 (fl/ (exact->inexact (- base-m inc-m)) (exact->inexact base-m))))
-         (snap0    (%glp-report->metric-snapshot
+         (snap0    (glp-report->metric-snapshot
                     spec inc-rep base-rep inc-us0 inc-tail inc-tail
                     (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))
                     (OperatorEvalReport-nan-inf-count inc-rep) 0 7))
@@ -264,7 +92,7 @@
                    (sg-v    (exact->inexact (.ref s 'shannon-super-roofline-mult)))
                    (gs-v    (exact->inexact (.ref s 'shannon-compression-gain)))
                    (jr-v    (exact->inexact (.ref s 'tail-jitter-ratio)))
-                   (c-ok?   (and (%glp-correctness-clean? inc-rep)
+                   (c-ok?   (and (glp-correctness-clean? inc-rep)
                                  (fx= (.ref s 'nan-inf-count) 0)
                                  (.ref s 'rate-distortion-admissible?)))
                    (sr-ok?  (and c-ok? (OperatorEvalReport-audit-ok? inc-rep)
@@ -296,10 +124,10 @@
                     (if (and ap0 (hash-table? confirm-ht) (fx> (opt-session-iteration sess) 0)
                              (or (real? max-tail-jr) (eq? max-tail-jr #t)
                                  (real? target-speedup) (real? target-super-rf) (real? target-roofline-pct)))
-                      (let ((csnap (%glp-confirm-incumbent-matrix!
+                      (let ((csnap (glp-confirm-incumbent-matrix!
                                     sess confirm-ht max-tail-jr target-speedup target-super-rf target-roofline-pct)))
                         (let-values (((s1 sp1 hp1 sg1 gs1 jr1 c1 sr1 cl1 hb1 sl1 sh1 tl1 ap1) (eval-gates csnap)))
-                          (%glp-sync-confirmed-incumbent! sess inc-rep csnap)
+                          (glp-sync-confirmed-incumbent! sess inc-rep csnap)
                           (values s1 sp1 hp1 sg1 gs1 jr1 c1 sr1 cl1 hb1 sl1 sh1 tl1 ap1)))
                       (values s0 sp0 hp0 sg0 gs0 jr0 c0 sr0 cl0 hb0 sl0 sh0 tl0 ap0))))
         (let* ((inc-us   (exact->inexact (.ref snap 'p50-us)))
@@ -308,6 +136,7 @@
                (raw-front (causal-optimizer-action-frontier sess max-moves: max-moves))
                (front     (silicon-law-augment-frontier law-reg sess raw-front max-moves))
                (f-cnt     (length front))
+               (f-voi     (opt-frontier-max-voi front max-hr))
                (det-mv   (and det-first?
                               (opt-select-det-move spec front snap
                                 inc-cfg: (opt-session-incumbent-config sess)
@@ -371,23 +200,30 @@
                                   required-evidence-ids: '("ev-goal-certified")
                                   depends-on: '("ob-hbm-compression" "ob-roofline-sla" "ob-shannon-super-roofline" "ob-tail-stability-sla")))
                           evidence: evs det-tasks: det-ts synthesis-holes: holes cut: (+ iter 1))))
-          (values graph max-hr f-cnt (%glp-lyapunov-measure (opt-session-incumbent-report sess)) det-mv snap))))))
+          (values graph max-hr f-cnt (%glp-lyapunov-measure (opt-session-incumbent-report sess)) det-mv snap f-voi))))))
 
-;; Median-of-3 Near-Ceiling Confirmation (`EfficiencyCeilingHaltingSafety.lean` Theorem 19):
-(def (%glp-maybe-confirm-ceiling-snapshot!
-       (sess : opt-session) snap confirm-ht ceil-eps enable-ceil?)
-  (if (or (not enable-ceil?) (not (hash-table? confirm-ht))
-          (fx<= (opt-session-iteration sess) 0))
-    snap
-    (let* ((ca (ge.assess-epistemic-ceilings snap headroom-eps-override: ceil-eps))
-           (eps-v (exact->inexact (if (real? ceil-eps) ceil-eps 0.10)))
-           (band  (flmax 0.28 (fl* 2.5 eps-v))))
-      (if (and (.ref ca 'all-admissible?)
-               (not (.ref ca 'all-saturated?))
-               (eq? (.ref ca 'binding-bound-id) 'hierarchical-roofline)
-               (fl<= (exact->inexact (.ref ca 'max-remaining-headroom)) band))
-        (%glp-confirm-incumbent-matrix! sess confirm-ht)
-        snap))))
+;; Public 6-value obligation-graph projection API:
+(def (opt-session->obligation-graph
+       (sess : opt-session)
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       target-super-roofline-mult: (target-super-rf : :t := #f)
+       target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
+       max-launches: (max-launches : :t := #f)
+       max-pipe-bubble-pct: (max-pipe-bubble-pct : :t := #f)
+       force-open?: (force-open? : :boolean := #f)
+       deterministic-first?: (det-first? : :boolean := #f)
+       max-frontier-moves: (max-moves : :fixnum := 12)
+       silicon-law-registry: (law-reg : :t := #f)
+       confirm-ht: (confirm-ht : :t := #f))
+  (let-values (((g hr fcnt lyap det-mv snap _fvoi)
+                (%glp-project-obligation-graph
+                 sess target-speedup target-roofline-pct target-hbm-cut-pct
+                 target-super-rf target-shan-gain max-tail-jr max-launches max-pipe-bubble-pct
+                 force-open? det-first? max-moves law-reg confirm-ht)))
+    (values g hr fcnt lyap det-mv snap)))
 
 (def (%glp-build-loop-state
        (sess : opt-session)
@@ -402,32 +238,19 @@
        (inf-boost : :real := 1.08)
        (inf-mode : :symbol := 'after-basin)
        (bcut? : :boolean := #f))
-  (let-values (((g hr fcnt lyap det-mv raw-snap)
-                (opt-session->obligation-graph
-                 sess
-                 target-speedup: target-speedup
-                 target-roofline-pct: target-roofline-pct
-                 target-hbm-cut-pct: target-hbm-cut-pct
-                 target-super-roofline-mult: target-super-rf
-                 target-shannon-gain: target-shan-gain
-                 max-tail-jitter-ratio: max-tail-jr
-                 max-launches: max-launches
-                 deterministic-first?: det-first?
-                 max-frontier-moves: max-moves
-                 silicon-law-registry: law-reg
-                 confirm-ht: confirm-ht)))
-    (let* ((snap (%glp-maybe-confirm-ceiling-snapshot! sess raw-snap confirm-ht ceil-eps enable-ceil?))
+  (let-values (((g hr fcnt lyap det-mv raw-snap fvoi)
+                (%glp-project-obligation-graph
+                 sess target-speedup target-roofline-pct target-hbm-cut-pct
+                 target-super-rf target-shan-gain max-tail-jr max-launches #f
+                 #f det-first? max-moves law-reg confirm-ht)))
+    (let* ((snap (glp-maybe-confirm-ceiling-snapshot! sess raw-snap confirm-ht ceil-eps enable-ceil?))
            (cone-cert (and (not (eq? inf-mode 'disabled))
                            (real? target-speedup)
                            (opt-assess-causal-factor-cone-infeasibility
                             (opt-session-spec sess) sess snap
                             target-speedup: target-speedup
                             target-roofline-pct: target-roofline-pct
-                            boost-factor: inf-boost)))
-           (fvoi (opt-frontier-max-voi
-                  (silicon-law-augment-frontier law-reg sess
-                    (causal-optimizer-action-frontier sess max-moves: max-moves) max-moves)
-                  hr)))
+                            boost-factor: inf-boost))))
       (ge.make-epistemic-loop-state
        g payload: (cons sess det-mv) lyapunov-measure: lyap
        max-remaining-headroom: hr frontier-remaining-count: fcnt
@@ -729,21 +552,6 @@
                      new-frontier-count: fcnt new-lyapunov: lyap new-metric-snapshot: snap)))
         (values reop? next-st cone)))))
 
-(def (%glp-select-safe-historical-report (sess : opt-session) (quarantined-cfg : :list))
-  (let* ((base-rep (opt-session-baseline-report sess))
-         (spec     (opt-session-spec sess))
-         (axes     (.@ spec factor-axes))
-         (q-canon  (operator-config-merge axes quarantined-cfg '())))
-    (let lp ((rs (opt-session-eval-reports-rev sess)) (best #f) (best-us +inf.0))
-      (if (null? rs)
-        (or best base-rep)
-        (let* ((r    (car rs))
-               (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
-               (lat  (exact->inexact (OperatorEvalReport-latency-us r))))
-          (if (and (%glp-report-clean? r) (not (equal? rcfg q-canon)) (fl< lat best-us))
-            (lp (cdr rs) r lat)
-            (lp (cdr rs) best best-us)))))))
-
 ;; Autonomous Self-Healing on N-Bound Circuit-Breaker Trip (Lean Theorems 8 & 25).
 (def (opt-reopen-graph-loop-on-circuit-breaker!
        prev-receipt
@@ -769,7 +577,7 @@
          (prev-st (.ref prev-receipt 'final-state))
          (lsess   (opt-session-lineage-session sess))
          (crev    (causal-opt-constraint-rev sess))
-         (fb-rep  (or fallback-rep (%glp-select-safe-historical-report sess q-canon)))
+         (fb-rep  (or fallback-rep (glp-select-safe-historical-report sess q-canon)))
          (fb-cfg  (OperatorEvalReport-config-alist fb-rep))
          (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
     (when (causal-lineage-session? lsess)

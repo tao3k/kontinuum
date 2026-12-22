@@ -406,9 +406,22 @@
                                                (causal-frontier-move-headroom-score m)
                                                (causal-frontier-move-move-kind m))
                                              out))))))))
+            (let ((esc-base (let lp ((ms base-frontier) (a '()))
+                              (cond ((null? ms) (reverse a))
+                                    ((eq? (causal-frontier-move-move-kind (car ms)) 'quarantine-saddle-escape)
+                                     (lp (cdr ms) (cons (car ms) a)))
+                                    (else (lp (cdr ms) a)))))
+                  (rem-base (let lp ((ms base-frontier) (a '()))
+                              (cond ((null? ms) (reverse a))
+                                    ((eq? (causal-frontier-move-move-kind (car ms)) 'quarantine-saddle-escape)
+                                     (lp (cdr ms) a))
+                                    (else (lp (cdr ms) (cons (car ms) a)))))))
+              ;; Escape-Preserving Ordering (Theorem 42): same-session quarantine /
+              ;; constraint-backoff escapes ALWAYS precede cross-operator transfers!
+              (for-each push! esc-base)
               (for-each push! tmoves)
-              (for-each push! base-frontier)
-              (reverse out))))))))
+              (for-each push! rem-base)
+              (reverse out)))))))))
 
 (def (silicon-law-registry-telemetry (reg : silicon-law-registry)) => :list
   (using (r reg :- silicon-law-registry)

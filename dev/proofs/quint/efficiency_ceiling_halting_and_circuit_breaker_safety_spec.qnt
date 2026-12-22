@@ -685,18 +685,57 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
 
   // Attack 37: Feasibility-First Transfer Gate on Inadmissible Incumbents (Kontinuum Thm 40)
   action attack37FeasibilityFirstTransferGate = {
-    val nonRepairBlocked = not(feasibilityFirstTransferAdmitted(false, false))
-    val admissibleUnlocked = feasibilityFirstTransferAdmitted(true, false)
-    val ok = nonRepairBlocked and admissibleUnlocked
+    val ok = not(feasibilityFirstTransferAdmitted(false, false)) and feasibilityFirstTransferAdmitted(true, false)
     all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        inadmissibleTransferHijacksBlocked: tel.inadmissibleTransferHijacksBlocked + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        inadmissibleTransferHijacksAdmitted: saf.inadmissibleTransferHijacksAdmitted + (if (not(ok)) 1 else 0),
-      },
+      not(core.halted), core' = core,
+      tel' = { ...tel, inadmissibleTransferHijacksBlocked: tel.inadmissibleTransferHijacksBlocked + (if (ok) 1 else 0) },
+      saf' = { ...saf, inadmissibleTransferHijacksAdmitted: saf.inadmissibleTransferHijacksAdmitted + (if (not(ok)) 1 else 0) },
+    }
+  }
+
+  // Attack 38: Stutter-Invariant Informative Boundary Cut (Lab Thm 23)
+  action attack38BoundaryCutStutterImmunity = {
+    val ok = not(boundaryCutStutterHalts(true, true, 1, 2)) and boundaryCutStutterHalts(false, true, 1, 2)
+    all {
+      not(core.halted), core' = core,
+      tel' = { ...tel, boundaryCutStutterImmunities: tel.boundaryCutStutterImmunities + (if (ok) 1 else 0) },
+      saf' = { ...saf, boundaryCutFalseStutterAborts: saf.boundaryCutFalseStutterAborts + (if (not(ok)) 1 else 0) },
+    }
+  }
+
+  // Attack 39: Taboo-Free Dual Anchor-Escape & Shannon-Backoff Repair (Kontinuum Thm 41)
+  action attack39TabooFreeAnchorRepairEscape = {
+    val ok = (dualAnchorEscapeMode(3, true, false, true, true) == 2) and
+             (dualAnchorEscapeMode(2, false, false, true, true) == 1) and
+             (dualAnchorEscapeMode(3, true, true, true, true) == 0)
+    all {
+      not(core.halted), core' = core,
+      tel' = { ...tel, tabooFreeAnchorBackoffRepairs: tel.tabooFreeAnchorBackoffRepairs + (if (ok) 1 else 0) },
+      saf' = { ...saf, tabooContaminatedAnchorEscapes: saf.tabooContaminatedAnchorEscapes + (if (not(ok)) 1 else 0) },
+    }
+  }
+
+  // Attack 40: Escape-Preserving & Bottleneck-Aligned Transfer Gate (Kontinuum Thm 42)
+  action attack40BottleneckAlignedTransferGate = {
+    val ok = (bottleneckAlignedSelectCode(true, true, true, true, false) == 0) and
+             (bottleneckAlignedSelectCode(false, true, true, true, false) == 2) and
+             (bottleneckAlignedSelectCode(false, false, false, true, false) == 3)
+    all {
+      not(core.halted), core' = core,
+      tel' = { ...tel, bottleneckAlignedTransferWins: tel.bottleneckAlignedTransferWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, nonShannonTransferPreemptions: saf.nonShannonTransferPreemptions + (if (not(ok)) 1 else 0) },
+    }
+  }
+
+  // Attack 41: Empirical Ceteris-Paribus Factor-Cone Axis Multiplier Envelope (Kontinuum Thm 43)
+  action attack41EmpiricalFactorConeEnvelope = {
+    val hi = empiricalAxisMultMilli(2000, 1450)
+    val lo = empiricalAxisMultMilli(1500, 1020)
+    val ok = (hi >= 1450) and (hi <= 2000) and (lo >= 1120) and (lo < 1300)
+    all {
+      not(core.halted), core' = core,
+      tel' = { ...tel, empiricalFactorConeAdjustments: tel.empiricalFactorConeAdjustments + (if (ok) 1 else 0) },
+      saf' = { ...saf, empiricalConeSensitivityViolations: saf.empiricalConeSensitivityViolations + (if (not(ok)) 1 else 0) },
     }
   }
 
@@ -738,7 +777,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack35QuarantinePuncturedEscape,
     attack36CompositeFirstFrontierOrdering,
     attack37FeasibilityFirstTransferGate,
+    attack38BoundaryCutStutterImmunity,
+    attack39TabooFreeAnchorRepairEscape,
+    attack40BottleneckAlignedTransferGate,
+    attack41EmpiricalFactorConeEnvelope,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm
+  val allCornersReached: bool = allAdversarialCornersReached(tel)
 }
