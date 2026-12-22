@@ -40,6 +40,7 @@
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
+        :tao3k/kontinuum/reasoning/evolution/features/optimizer/constraint-revision
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/superwave-mixin
         "../org-gql-context/org-contract.ss"
         "../org-gql-context/org-layer-envelope.ss"
@@ -157,26 +158,41 @@
                               "- Choose ONE untried move ID from the active Causal Action Frontier.\n"
                               "- Reply strictly with one compact JSON object: "
                               "{\"action\":\"M1\",\"hypothesis\":\"<concise ASCII <= 48 chars>\"}.")))
-         (s1-spec   (make-org-section-spec
-                      1 (string-append "Stratum-1 Operator Spec: " (symbol->string (.@ spec operator-name))
-                                       " (" (symbol->string (.@ spec backend)) ")")
-                      priority: "A"
-                      tags: '("opt_spec" "stratum1")
-                      properties: (list (cons "ID" spec-id)
-                                        (cons "EMUU_STRATUM" "1")
-                                        (cons "C4_RANK" "1")
-                                        (cons "DEPENDS_ON" dom-id)
-                                        (cons "OPERATOR" (symbol->string (.@ spec operator-name)))
-                                        (cons "BACKEND" (symbol->string (.@ spec backend)))
-                                        (cons "ROOFLINE_GB_S" (%scf-fmt-dec (.@ spec peak-bandwidth-gb-s)))
-                                        (cons "BASELINE_LAT_US" (%scf-fmt-dec (OperatorEvalReport-latency-us base-rep)))
-                                        (cons "BASELINE_BW_GB_S" (%scf-fmt-dec (OperatorEvalReport-achieved-gb-s base-rep)))
-                                        (cons "CFG_DIGEST" cfg-dig)
-                                        (cons "WITNESS_DIGEST" cfg-dig))
-                      body: (string-append
-                              "Baseline config: " (%scf-sexpr->str base-cfg) "\n\n"
-                              (%babel-block "json" axes-json)
-                              "\n\nInitial Factor Attribution:\n" attr-lines)))
+          (crev      (causal-opt-constraint-rev sess))
+          (clabel    (causal-opt-constraint-label sess))
+          (s1-spec   (make-org-section-spec
+                       1 (string-append "Stratum-1 Operator Spec: " (symbol->string (.@ spec operator-name))
+                                        " (" (symbol->string (.@ spec backend)) ")"
+                                        (if (fx> crev 0)
+                                          (string-append " [ConstraintRev=" (number->string crev) ":" clabel "]")
+                                          ""))
+                       priority: "A"
+                       tags: '("opt_spec" "stratum1")
+                       properties: (append
+                                     (list (cons "ID" spec-id)
+                                           (cons "EMUU_STRATUM" "1")
+                                           (cons "C4_RANK" "1")
+                                           (cons "DEPENDS_ON" dom-id)
+                                           (cons "OPERATOR" (symbol->string (.@ spec operator-name)))
+                                           (cons "BACKEND" (symbol->string (.@ spec backend)))
+                                           (cons "ROOFLINE_GB_S" (%scf-fmt-dec (.@ spec peak-bandwidth-gb-s)))
+                                           (cons "BASELINE_LAT_US" (%scf-fmt-dec (OperatorEvalReport-latency-us base-rep)))
+                                           (cons "BASELINE_BW_GB_S" (%scf-fmt-dec (OperatorEvalReport-achieved-gb-s base-rep)))
+                                           (cons "CFG_DIGEST" cfg-dig)
+                                           (cons "WITNESS_DIGEST" cfg-dig))
+                                     (if (fx> crev 0)
+                                       (list (cons "CONSTRAINT_REV" (number->string crev))
+                                             (cons "CONSTRAINT_LABEL" clabel))
+                                       '()))
+                       body: (string-append
+                               (if (fx> crev 0)
+                                 (string-append "Active Hardware Constraint Revision #" (number->string crev)
+                                                " (" clabel "): incumbent=" (%scf-sexpr->str (opt-session-incumbent-config sess))
+                                                " lat=" (%scf-fmt-dec (OperatorEvalReport-latency-us (opt-session-incumbent-report sess))) "us\n")
+                                 "")
+                               "Baseline config: " (%scf-sexpr->str base-cfg) "\n\n"
+                               (%babel-block "json" axes-json)
+                               "\n\nInitial Factor Attribution:\n" attr-lines)))
          (f0-spec   (make-org-section-spec
                       1 "Initial Grounded Causal Action Frontier"
                       priority: "A"

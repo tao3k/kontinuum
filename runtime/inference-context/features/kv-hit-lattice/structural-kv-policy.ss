@@ -37,7 +37,7 @@
 
 (def +structural-kv-default-uniform-oopp-cap+ 8192)
 (def +structural-kv-max-gpu-slab-bytes+       (* 192 1024 1024)) ;; 192 MiB bounded GPU section slab pool
-(def +structural-kv-max-host-anchor-bytes+    (* 1536 1024 1024)) ;; 1.5 GiB bounded Host-RAM EMKV2 C4-layer checkpoints (0 B persistent GPU VRAM)
+(def +structural-kv-max-host-anchor-bytes+    (* 2048 1024 1024)) ;; 2.0 GiB bounded Host-RAM EMKV2 C4-layer checkpoints (0 B persistent GPU VRAM)
 (def +structural-kv-min-anchor-tokens+        32)
 (def +org-c4-max-checkpoints-per-doc+         4)
 

@@ -43,6 +43,7 @@
   +causal-opt-grounded-cone-sexpr+
   causal-opt-cfg-digest
   causal-opt-cfg-fp60
+  causal-opt-last-constraint-rev-iter
   causal-opt-taboo-key
   causal-opt-taboo-fp60
   causal-opt-spec-node-id
@@ -96,7 +97,23 @@
 (def (%cc-fp60 (tag : :string) (payload : :string)) => :fixnum
   (:- (bitwise-and (%cc-fnv1a-u64 (string-append tag ":" payload)) +causal-opt-fp60-mask+) :fixnum))
 (def (causal-opt-cfg-digest (cfg : :list)) => :string (%cc-fnv1a-hex (%cc-sexpr->str cfg)))
-(def (causal-opt-cfg-fp60 (cfg : :list)) => :fixnum (%cc-fp60 "opt-cfg" (%cc-sexpr->str cfg)))
+(def (causal-opt-cfg-fp60 (cfg : :list) (rev : :fixnum := 0)) => :fixnum
+  (%cc-fp60 (if (fx> rev 0) (string-append "opt-cfg-r" (number->string rev)) "opt-cfg") (%cc-sexpr->str cfg)))
+(def (%cc-idx-constraint-rev idx (iter : :fixnum)) => :fixnum
+  (if (epistemic-org-graph-index? idx)
+    (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
+    0))
+(def (causal-opt-last-constraint-rev-iter (sess : opt-session)) => :fixnum
+  (let ((idx (opt-session-causal-index sess)))
+    (if (not (epistemic-org-graph-index? idx)) 0
+      (let ((cids (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx (opt-session-iteration sess))))
+            (id2r (epistemic-org-graph-index-id->rank idx))
+            (nvec (epistemic-org-graph-index-nodes-vec idx)))
+        (let lp ((xs cids) (mx 0))
+          (if (null? xs) mx
+            (let* ((rk (hash-get id2r (car xs)))
+                   (vt (if (fixnum? rk) (epistemic-org-node-valid-start (vector-ref nvec rk)) 0)))
+              (lp (cdr xs) (fxmax mx vt)))))))))
 (def (causal-opt-taboo-key axis-sym val) => :string (string-append (symbol->string axis-sym) "=" (%cc-sexpr->str val)))
 (def (causal-opt-taboo-fp60 axis-sym val) => :fixnum (%cc-fp60 "opt-taboo" (causal-opt-taboo-key axis-sym val)))
 (def (causal-opt-spec-node-id spec) => :string (string-append "OPT:SPEC:" (symbol->string (.@ spec operator-name))))
@@ -311,30 +328,32 @@
     ;; Pillar 3 (`Reasoning.lineage`): Step lineage DAG + immortal `noneOf` ban on EXACT full config ONLY
     ;; (Context-conditioned single-factor taboos live in Pillar 1 TemporalCausality DReD so enabling
     ;; promotions automatically retract stale taboos while keeping exact failing configs immortally banned!)
-    (causal-lineage-step-and-seal! lsess (if promoted? 0 1) iter (not promoted?))
-    (causal-lineage-ban-fingerprint!
-      lsess (causal-opt-cfg-fp60 cand-cfg)
-      (if promoted? "observed-promoted" "observed-rejected"))
-    ;; Pillar 1 (`Reasoning.temporal-causality`): Append graph nodes/edges & run DReD
-    (let* ((gen-str (number->string (causal-lineage-session-active-gen lsess)))
-           (n-tr    (%make-opt-org-node
-                      tr-id spec-id spec-id 2 1
-                      (string-append "Trial " (number->string iter)
-                                     (if promoted? " PROMOTED" " REJECTED")
-                                     " lat=" lat-str "us")
-                      (if promoted? '("opt_trial" "opt_promoted") '("opt_trial" "opt_rejected"))
-                      (list (cons "ID" tr-id)
-                            (cons "EMUU_STRATUM" "1")
-                            (cons "CFG_DIGEST" cfg-dig)
-                            (cons "CFG_SEXPR" cfg-str)
-                            (cons "LAT_US" lat-str)
-                            (cons "BW_GB_S" bw-str)
-                            (cons "PASSED" (if passed? "true" "false"))
-                            (cons "LINEAGE_GEN" gen-str)
-                            (cons "WITNESS_DIGEST" cfg-dig))
-                      iter iter
-                      (list (list 'trial 'cfg cand-cfg)
-                            (list 'trial 'lat-us (OperatorEvalReport-latency-us cand-rep)))))
+    (let ((crev (%cc-idx-constraint-rev idx iter)))
+      (causal-lineage-step-and-seal! lsess (if promoted? 0 1) iter (not promoted?))
+      (causal-lineage-ban-fingerprint!
+        lsess (causal-opt-cfg-fp60 cand-cfg crev)
+        (if promoted? "observed-promoted" "observed-rejected"))
+      ;; Pillar 1 (`Reasoning.temporal-causality`): Append graph nodes/edges & run DReD
+      (let* ((gen-str (number->string (causal-lineage-session-active-gen lsess)))
+             (n-tr    (%make-opt-org-node
+                        tr-id spec-id spec-id 2 1
+                        (string-append "Trial " (number->string iter)
+                                       (if promoted? " PROMOTED" " REJECTED")
+                                       " lat=" lat-str "us")
+                        (if promoted? '("opt_trial" "opt_promoted") '("opt_trial" "opt_rejected"))
+                        (list (cons "ID" tr-id)
+                              (cons "EMUU_STRATUM" "1")
+                              (cons "CONSTRAINT_REV" (number->string crev))
+                              (cons "CFG_DIGEST" cfg-dig)
+                              (cons "CFG_SEXPR" cfg-str)
+                              (cons "LAT_US" lat-str)
+                              (cons "BW_GB_S" bw-str)
+                              (cons "PASSED" (if passed? "true" "false"))
+                              (cons "LINEAGE_GEN" gen-str)
+                              (cons "WITNESS_DIGEST" cfg-dig))
+                        iter iter
+                        (list (list 'trial 'cfg cand-cfg)
+                              (list 'trial 'lat-us (OperatorEvalReport-latency-us cand-rep)))))
            ;; Empirical trial depends on immutable Stratum-0 `spec-id` (NOT `prev-inc-id`!),
            ;; preventing incumbent supersession from collapsing winning trial observations.
            (cur-idx (epistemic-index-append-node!
@@ -392,22 +411,28 @@
                         (%make-opt-edge tr-id new-inc-id 'depends-on iter))))
           (set! cur-inc new-inc-id)))
       (let ((dred (epistemic-memory-compute-dred-revision cur-idx (causal-opt-mvcc-ctx iter))))
-        (values cur-idx dred cur-inc)))))
+        (values cur-idx dred cur-inc))))))
 
 ;; -------------------------------------------------------------------------
 ;; 3. Three-Pillar Queries (Lineage `noneOf` + Temporal S-Expr/GQL + Ascent DAG)
 ;; -------------------------------------------------------------------------
 
 (def (causal-opt-config-tried? (sess : opt-session) (cfg : :list)) => :boolean
-  (let ((lsess (opt-session-lineage-session sess))
-        (idx   (opt-session-causal-index sess)))
+  (let* ((lsess (opt-session-lineage-session sess))
+         (idx   (opt-session-causal-index sess))
+         (iter  (opt-session-iteration sess))
+         (crev  (%cc-idx-constraint-rev idx iter)))
     (or (and (causal-lineage-session? lsess)
-             (causal-lineage-fingerprint-banned? lsess (causal-opt-cfg-fp60 cfg)))
+             (causal-lineage-fingerprint-banned? lsess (causal-opt-cfg-fp60 cfg crev)))
         (and (epistemic-org-graph-index? idx)
              (pair? (epistemic-index-sexpr-select-node-ids
                       idx
-                      `(and (tag "opt_trial") (prop "CFG_DIGEST" ,(causal-opt-cfg-digest cfg)))
-                      (causal-opt-mvcc-ctx (opt-session-iteration sess)))))
+                      (if (fx= crev 0)
+                        `(and (tag "opt_trial") (prop "CFG_DIGEST" ,(causal-opt-cfg-digest cfg)))
+                        `(and (tag "opt_trial")
+                              (prop "CONSTRAINT_REV" ,(number->string crev))
+                              (prop "CFG_DIGEST" ,(causal-opt-cfg-digest cfg))))
+                      (causal-opt-mvcc-ctx iter))))
         (if (hash-key? (opt-session-tried-configs-ht sess) (%cc-sexpr->str cfg)) #t #f))))
 
 ;; Context-conditioned DReD taboo check (Lean `ConditionedDredTabooEvolutionSafety`):
@@ -563,6 +588,43 @@
             queues)
           (when (and progressed? (fx> rem-cap 0) (pair? next-qs)) (rr (reverse next-qs) rem-cap)))))
     (let* ((s-ordered (reverse singles)) (res-rev singles))
+      (when (and include-two-factor? (fx< cnt max-moves))
+        ;; Cross-kind physics-coupled synergistic pairs (extreme untried non-taboo endpoints:
+        ;; e.g. fusion x memory-caching, memory-caching x tiling, fusion x occupancy, pipeline-sync x tiling)
+        (let ((hi-val (lambda (ax)
+                        (let ((nm (OperatorFactorAxis-name ax)) (cur (operator-config-ref inc-cfg (OperatorFactorAxis-name ax) #f)))
+                          (let lp ((vs (reverse (OperatorFactorAxis-domain ax))))
+                            (cond ((null? vs) #f)
+                                  ((or (equal? (car vs) cur) (causal-opt-axis-taboo? sess nm (car vs))) (lp (cdr vs)))
+                                  (else (car vs))))))))
+          (for-each
+            (lambda (kp)
+              (when (fx< cnt max-moves)
+                (for-each
+                  (lambda (ax1)
+                    (when (and (fx< cnt max-moves) (eq? (OperatorFactorAxis-kind ax1) (car kp)))
+                      (let ((v1 (hi-val ax1)))
+                        (when v1
+                          (for-each
+                            (lambda (ax2)
+                              (when (and (fx< cnt max-moves) (eq? (OperatorFactorAxis-kind ax2) (cdr kp))
+                                         (not (eq? (OperatorFactorAxis-name ax1) (OperatorFactorAxis-name ax2))))
+                                (let ((v2 (hi-val ax2)))
+                                  (when v2
+                                    (let* ((ovs (list (cons (OperatorFactorAxis-name ax1) v1)
+                                                      (cons (OperatorFactorAxis-name ax2) v2)))
+                                           (cand-cfg (operator-config-merge axes inc-cfg ovs))
+                                           (ckey (%cc-sexpr->str cand-cfg)))
+                                      (unless (or (hash-key? seen-cfg ckey) (causal-opt-config-tried? sess cand-cfg))
+                                        (hash-put! seen-cfg ckey #t) (set! cnt (fx+ cnt 1))
+                                        (set! res-rev (cons (make-causal-frontier-move
+                                                              (string-append "M" (number->string cnt))
+                                                              ovs cand-cfg 1.15 'synergistic-two-factor)
+                                                            res-rev))))))))
+                            (reverse axes))))))
+                  axes)))
+            '((fusion . memory-caching) (memory-caching . tiling) (fusion . occupancy)
+              (pipeline-sync . tiling) (occupancy . vectorization)))))
       (when (and include-two-factor? (fx< cnt max-moves) (pair? s-ordered) (pair? (cdr s-ordered)))
         (let lp-i ((xs s-ordered))
           (when (and (pair? xs) (fx< cnt max-moves))
@@ -601,173 +663,111 @@
       (reverse res-rev))))
 
 (def (causal-opt-lineage-telemetry (sess : opt-session)) => :list
-  (let* ((idx   (opt-session-causal-index sess))
-         (dred  (opt-session-dred-receipt sess))
-         (lsess (opt-session-lineage-session sess))
-         (rets  (causal-opt-retracted-incumbents sess))
-         (gvis  (causal-opt-grounded-visible-ids sess))
-         (front (causal-optimizer-action-frontier sess))
-         (s0    (opt-session-stratum0-anchor-text sess))
-         (dag   (causal-opt-verify-lineage-dag sess))
+  (let* ((idx   (opt-session-causal-index sess)) (dred (opt-session-dred-receipt sess))
+         (lsess (opt-session-lineage-session sess)) (rets (causal-opt-retracted-incumbents sess))
+         (gvis  (causal-opt-grounded-visible-ids sess)) (front (causal-optimizer-action-frontier sess))
+         (s0    (opt-session-stratum0-anchor-text sess)) (dag (causal-opt-verify-lineage-dag sess))
          (dag-v (let ((p (and (pair? dag) (assq 'valid? dag)))) (and p (eq? (cdr p) #t)))))
-    (list (cons 'graph-nodes (if (epistemic-org-graph-index? idx)
-                               (epistemic-org-graph-index-node-count idx) 0))
-          (cons 'graph-edges (if (epistemic-org-graph-index? idx)
-                               (epistemic-org-graph-index-edge-count idx) 0))
-          (cons 'dred-iterations (if (memory-revision-receipt? dred)
-                                   (memory-revision-receipt-dred-iterations dred) 0))
+    (list (cons 'graph-nodes (if (epistemic-org-graph-index? idx) (epistemic-org-graph-index-node-count idx) 0))
+          (cons 'graph-edges (if (epistemic-org-graph-index? idx) (epistemic-org-graph-index-edge-count idx) 0))
+          (cons 'dred-iterations (if (memory-revision-receipt? dred) (memory-revision-receipt-dred-iterations dred) 0))
           (cons 'grounded-visible-count (length gvis))
           (cons 'retracted-incumbent-count (length rets))
           (cons 'retracted-incumbent-ids rets)
           (cons 'dred-retracted-taboos (causal-opt-retracted-taboos sess))
           (cons 'active-incumbent-node (opt-session-incumbent-node-id sess))
-          (cons 'evidence-sealed-count
-                (if (causal-lineage-session? lsess)
-                  (evidence-store-count (causal-lineage-session-estore lsess))
-                  0))
-          (cons 'lineage-active-gen
-                (if (causal-lineage-session? lsess)
-                  (causal-lineage-session-active-gen lsess)
-                  0))
-          (cons 'lineage-immortal-bans
-                (if (causal-lineage-session? lsess)
-                  (hash-length (causal-lineage-session-immortal-bans lsess))
-                  0))
-          (cons 'lineage-dead-excisions
-                (if (causal-lineage-session? lsess)
-                  (causal-lineage-session-dead-excisions lsess)
-                  0))
+          (cons 'evidence-sealed-count (if (causal-lineage-session? lsess) (evidence-store-count (causal-lineage-session-estore lsess)) 0))
+          (cons 'lineage-active-gen (if (causal-lineage-session? lsess) (causal-lineage-session-active-gen lsess) 0))
+          (cons 'lineage-immortal-bans (if (causal-lineage-session? lsess) (hash-length (causal-lineage-session-immortal-bans lsess)) 0))
+          (cons 'lineage-dead-excisions (if (causal-lineage-session? lsess) (causal-lineage-session-dead-excisions lsess) 0))
           (cons 'lineage-ascent-dag-valid? dag-v)
           (cons 'frontier-remaining (length front))
           (cons 'append-only-turns (length (opt-session-turn-transcript-rev sess)))
           (cons 'stratum0-bytes (if (string? s0) (string-length s0) 0))
           (cons 'grounded-cone-gql (causal-opt-grounded-cone-gql)))))
 
-;; -------------------------------------------------------------------------
 ;; 5. Pure Structured JSON Payloads (Zero `display` Org Concatenation!)
-;; -------------------------------------------------------------------------
-
 (def (%move->json-obj (m : causal-frontier-move))
   (let ((ov-h (make-hash-table)))
     (for-each (lambda (kv) (hash-put! ov-h (symbol->string (car kv)) (%cc-axis-val->json (cdr kv))))
               (causal-frontier-move-overrides m))
-    (hash ("id" (causal-frontier-move-move-id m))
-          ("factor_overrides" ov-h))))
+    (hash ("id" (causal-frontier-move-move-id m)) ("factor_overrides" ov-h))))
 
 (def (causal-opt-stratum0-json-payload
-       (sess : opt-session)
-       (domain-header : :string := "general optimization target")
+       (sess : opt-session) (domain-header : :string := "general optimization target")
        (domain-constraints : :string := "")) => :string
-  (let* ((spec     (opt-session-spec sess))
-         (base-rep (opt-session-baseline-report sess))
-         (axes-js  (map (lambda (ax)
-                          (hash ("name" (symbol->string (OperatorFactorAxis-name ax)))
-                                ("kind" (symbol->string (OperatorFactorAxis-kind ax)))
-                                ("domain" (map %cc-axis-val->json (OperatorFactorAxis-domain ax)))
-                                ("description" (OperatorFactorAxis-description ax))))
-                        (.@ spec factor-axes)))
+  (let* ((spec (opt-session-spec sess)) (base-rep (opt-session-baseline-report sess))
+         (axes-js (map (lambda (ax)
+                         (hash ("name" (symbol->string (OperatorFactorAxis-name ax)))
+                               ("kind" (symbol->string (OperatorFactorAxis-kind ax)))
+                               ("domain" (map %cc-axis-val->json (OperatorFactorAxis-domain ax)))
+                               ("description" (OperatorFactorAxis-description ax))))
+                       (.@ spec factor-axes)))
          (frontier (map %move->json-obj (causal-optimizer-action-frontier sess))))
     (json->string
-      (hash ("stratum" 0)
-            ("domain" domain-header)
-            ("target" (symbol->string (.@ spec operator-name)))
-            ("backend" (symbol->string (.@ spec backend)))
-            ("roofline_gb_s" (.@ spec peak-bandwidth-gb-s))
+      (hash ("stratum" 0) ("domain" domain-header) ("target" (symbol->string (.@ spec operator-name)))
+            ("backend" (symbol->string (.@ spec backend))) ("roofline_gb_s" (.@ spec peak-bandwidth-gb-s))
             ("baseline_lat_us" (OperatorEvalReport-latency-us base-rep))
             ("baseline_config" (%cc-sexpr->str (OperatorEvalReport-config-alist base-rep)))
-            ("constraints" domain-constraints)
-            ("gql_grounded_query" (causal-opt-grounded-cone-gql))
-            ("axes" axes-js)
-            ("causal_frontier" frontier)))))
+            ("constraints" domain-constraints) ("gql_grounded_query" (causal-opt-grounded-cone-gql))
+            ("axes" axes-js) ("causal_frontier" frontier)))))
 
 (def (causal-opt-stratum1-delta-json-payload (sess : opt-session) (rec : opt-step-record)) => :string
-  (let* ((rep      (opt-step-record-report rec))
-         (inc-rep  (opt-session-incumbent-report sess))
-         (lsess    (opt-session-lineage-session sess))
+  (let* ((rep (opt-step-record-report rec)) (inc-rep (opt-session-incumbent-report sess))
+         (lsess (opt-session-lineage-session sess))
          (frontier (map %move->json-obj (causal-optimizer-action-frontier sess))))
     (json->string
-      (hash ("stratum" 1)
-            ("iteration" (opt-step-record-iteration rec))
+      (hash ("stratum" 1) ("iteration" (opt-step-record-iteration rec))
             ("outcome" (if (opt-step-record-promoted? rec) "PROMOTED" "REJECTED"))
             ("lat_us" (OperatorEvalReport-latency-us rep))
             ("active_incumbent_id" (opt-session-incumbent-node-id sess))
             ("active_incumbent_lat_us" (OperatorEvalReport-latency-us inc-rep))
             ("retracted_incumbents" (causal-opt-retracted-incumbents sess))
             ("dred_retracted_taboos" (causal-opt-retracted-taboos sess))
-            ("lineage_immortal_bans"
-             (if (causal-lineage-session? lsess)
-               (hash-length (causal-lineage-session-immortal-bans lsess))
-               0))
-            ("new_taboos" (map (lambda (kv) (causal-opt-taboo-key (car kv) (cdr kv)))
-                               (opt-step-record-tabooed-pairs rec)))
+            ("lineage_immortal_bans" (if (causal-lineage-session? lsess) (hash-length (causal-lineage-session-immortal-bans lsess)) 0))
+            ("new_taboos" (map (lambda (kv) (causal-opt-taboo-key (car kv) (cdr kv))) (opt-step-record-tabooed-pairs rec)))
             ("causal_frontier" frontier)))))
 
-(def (build-optimizer-llm-prompt (sess : opt-session)
-                                 (domain-header : :string := "general optimization target")) => :string
+(def (build-optimizer-llm-prompt (sess : opt-session) (domain-header : :string := "general optimization target")) => :string
   (causal-opt-stratum0-json-payload sess domain-header ""))
 
-;; -------------------------------------------------------------------------
-;; 6. Dynamic Closed-Set Causal-Frontier JSON Schema Projection
-;;    (Dual-admissible by BOTH Kontinuum Yuanxu `(json-schema)` + `:gerbil-parser`
-;;     LALR(1) Universal Structural Collapse AND Byte-DFA!)
-;; -------------------------------------------------------------------------
-
+;; 6. Dynamic Closed-Set Causal-Frontier JSON Schema Projection (LALR(1) + Byte-DFA)
 (def (causal-frontier-lookup-move (frontier : :list) (move-id : :string))
   (let lp ((xs frontier))
-    (cond
-      ((null? xs) #f)
-      ((string=? (causal-frontier-move-move-id (car xs)) move-id) (car xs))
-      (else (lp (cdr xs))))))
+    (cond ((null? xs) #f)
+          ((string=? (causal-frontier-move-move-id (car xs)) move-id) (car xs))
+          (else (lp (cdr xs))))))
 
 (def (build-causal-frontier-json-schema
        (sess : opt-session)
        max-frontier-moves: (max-moves : :fixnum := +causal-frontier-default-max-moves+))
   (let ((frontier (causal-optimizer-action-frontier sess max-moves: max-moves)))
-    (if (null? frontier)
-      #f
-      (let ((move-ids (map causal-frontier-move-move-id frontier)))
-        (hash ("type" "json_schema")
-              ("json_schema"
-               (hash ("name" "causal_frontier_optimizer_proposal")
-                     ("strict" #t)
-                     ("schema"
-                      (hash ("type" "object")
-                            ("required" '("action" "hypothesis"))
-                            ("additionalProperties" #f)
-                            ("properties"
-                             (hash ("action"
-                                    (hash ("type" "string")
-                                          ("enum" move-ids)))
-                                   ("hypothesis"
-                                    (hash ("type" "string")
-                                          ("pattern" +causal-hypothesis-ascii-pattern+))))))))))))))
+    (if (null? frontier) #f
+      (hash ("type" "json_schema")
+            ("json_schema"
+             (hash ("name" "causal_frontier_optimizer_proposal") ("strict" #t)
+                   ("schema"
+                    (hash ("type" "object") ("required" '("action" "hypothesis")) ("additionalProperties" #f)
+                          ("properties"
+                           (hash ("action" (hash ("type" "string") ("enum" (map causal-frontier-move-move-id frontier))))
+                                 ("hypothesis" (hash ("type" "string") ("pattern" +causal-hypothesis-ascii-pattern+)))))))))))))
 
 (def (build-optimizer-json-schema axes)
   (let ((props (make-hash-table)))
-    (for-each
-      (lambda (ax)
-        (hash-put! props
-                   (symbol->string (OperatorFactorAxis-name ax))
-                   (hash ("enum" (map %cc-axis-val->json (OperatorFactorAxis-domain ax))))))
-      axes)
+    (for-each (lambda (ax)
+                (hash-put! props (symbol->string (OperatorFactorAxis-name ax))
+                           (hash ("enum" (map %cc-axis-val->json (OperatorFactorAxis-domain ax))))))
+              axes)
     (hash ("type" "json_schema")
           ("json_schema"
-           (hash ("name" "optimizer_proposal")
-                 ("strict" #f)
+           (hash ("name" "optimizer_proposal") ("strict" #f)
                  ("schema"
-                  (hash ("type" "object")
-                        ("required" '("factor_overrides" "hypothesis"))
-                        ("additionalProperties" #f)
+                  (hash ("type" "object") ("required" '("factor_overrides" "hypothesis")) ("additionalProperties" #f)
                         ("properties"
-                         (hash ("factor_overrides"
-                                (hash ("type" "object")
-                                      ("additionalProperties" #f)
-                                      ("properties" props)))
+                         (hash ("factor_overrides" (hash ("type" "object") ("additionalProperties" #f) ("properties" props)))
                                ("hypothesis" (hash ("type" "string"))))))))))))
 
 (def (causal-context-sealed?) => :boolean
   (if (and (fx= +causal-frontier-default-max-moves+ 12)
            (fx> (string-length +causal-hypothesis-ascii-pattern+) 0)
-           (fx> (string-length (causal-opt-grounded-cone-gql)) 0))
-    #t
-    #f))
+           (fx> (string-length (causal-opt-grounded-cone-gql)) 0)) #t #f))

@@ -385,8 +385,8 @@
             ((and in-drw? (%str-prefix-ci? line ":END:"))
              (set! in-drw? #f) (lp nxt))
             ((fx> hlv 0)
-             ;; Avoid splitting a tiny `#+TITLE:` preamble (`cur-lv = 0`, `< 128B`) away from the first `* ` headline!
-             (when (and (fx> i cur-st) (or (fx> cur-lv 0) (pair? spans) (fx>= (fx- i cur-st) 128)))
+             ;; Avoid splitting a tiny `#+TITLE:` preamble (`cur-lv = 0`, `< 256B`) away from the first `* ` headline!
+             (when (and (fx> i cur-st) (or (fx> cur-lv 0) (pair? spans) (fx>= (fx- i cur-st) 256)))
                (flush-span! i))
              (set! cur-lv hlv) (lp nxt))
             ((and (not in-src?) (not in-drw?) (%line-blank? line)

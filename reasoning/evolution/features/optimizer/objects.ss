@@ -412,13 +412,14 @@
                 (let ((built (optimizer-render-stratum0-context p session)))
                   (set! (opt-session-stratum0-anchor-text session) built)
                   built)))
-        (seen-iters (make-hash-table-eqv)))
+        (seen-iters (make-hash-table-eqv))
+        (min-iter   (causal-opt-last-constraint-rev-iter session)))
     (for-each (lambda (e) (hash-put! seen-iters (car e) #t))
               (opt-session-turn-transcript-rev session))
     (for-each
       (lambda (rec)
         (let ((it (opt-step-record-iteration rec)))
-          (unless (hash-key? seen-iters it)
+          (unless (or (fx<= it min-iter) (hash-key? seen-iters it))
             (hash-put! seen-iters it #t)
             (let* ((syn-prop (make-opt-proposal
                                (opt-step-record-proposer-id rec)

@@ -18,7 +18,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import (only-in :clan/poo/object .@ .call .has? force-object object?)
+(import (only-in :clan/poo/object .@ .call .has? .mix .o force-object object?)
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
@@ -28,6 +28,7 @@
   STileMoeGroupedAscendSpec.
   STilePersistentLayerSuperwaveSpec.
   STileCoupledQuantRingGemmAscendSpec.
+  make-coupled-quant-ring-gemm-ascend-spec
   STileCoupledMlaSwaFlashAscendSpec.
   s-tile-lang-superwave-specs-catalog
   s-tile-lang-superwave-specs-sealed?)
@@ -274,7 +275,8 @@
        (m0 : :fixnum) (n0 : :fixnum) (k0 : :fixnum)
        (tm0 : :fixnum) (tn0 : :fixnum) (tk0 : :fixnum)
        (db0 : :fixnum) (topo : :symbol) (qdt : :symbol) (epi : :symbol)
-       (sram-mode : :symbol) (sku : :symbol))
+       (sram-mode : :symbol) (sku : :symbol)
+       ub-cap-bytes: (ub-cap : :fixnum := 180224))
   (let* ((phys       (%resolve-sku-physics sku))
          (tsplit     (plan-gemm-tail-split m0 n0 k0 tm0 tn0 tk0))
          (full-k     (fxmax 1 (.@ tsplit total-k-tiles)))
@@ -311,7 +313,7 @@
          (pro-death  (if (eq? sram-mode 'interval-graph) 1 5))
          (caps       (map (lambda (p)
                             (if (eq? (car p) 'ub)
-                              (cons 'ub (fxmin (cdr p) 180224))
+                              (cons 'ub (fxmin (cdr p) ub-cap))
                               p))
                           (.@ phys sram-pools-bytes)))
          (sram-bufs  (list (make-checked-sram-live-buf 'ub_qraw 'ub (if lowbit? q-bytes b-bytes) 0 pro-death double-buffer: db0)
@@ -437,6 +439,28 @@
         'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
         "UB allocator: naive-flat overlaps prologue/epilogue [0,5] causing 176KiB UB overflow on large tiles; interval-graph reuses disjoint [0,1]/[4,5]"))
   .evaluate-candidate: %eval-coupled-quant-ring-gemm)
+
+;; Live Hardware Constraint Revision constructor (e.g. tightening UB budget from
+;; 176 KiB -> 64 KiB or switching target SKU `ascend-910c -> ascend-910b` mid-Evolution!).
+(def (make-coupled-quant-ring-gemm-ascend-spec
+       ub-cap-bytes: (ub-cap : :fixnum := 180224)
+       sku: (sku : :symbol := 'ascend-910c))
+  (.mix (.o .evaluate-candidate:
+            (lambda (cfg)
+              (%eval-coupled-superwave-cst
+                's-tile-coupled-quant-ring-gemm-ascend cfg
+                1000 2048 2048
+                (operator-config-ref cfg 'm-tile 16)
+                (operator-config-ref cfg 'n-tile 16)
+                (operator-config-ref cfg 'k-tile 32)
+                (operator-config-ref cfg 'double-buffer 1)
+                (operator-config-ref cfg 'topology 'fused)
+                (operator-config-ref cfg 'quant-prologue 'fp16)
+                (operator-config-ref cfg 'epilogue 'silu)
+                (operator-config-ref cfg 'sram-lifetime 'naive-flat)
+                sku
+                ub-cap-bytes: ub-cap)))
+        STileCoupledQuantRingGemmAscendSpec.))
 
 ;; 6. 7-Axis Coupled DeepSeek-MLA / SWA Latent Flash Super-Wave (864 coupled schedules!)
 (def (%eval-coupled-mla-swa-flash cfg)

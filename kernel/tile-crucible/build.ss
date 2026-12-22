@@ -30,6 +30,7 @@
         "s-tile-lang-operator-specs"
         "s-tile-lang-metal-coupled-spec"
         "s-tile-lang-superwave-specs"
+        "s-tile-lang-crystallize"
         "parallel-silicon-wave"
         "types"
         "objects"

@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-superwave-specs
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-metal-coupled-spec
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
         :tao3k/kontinuum/reasoning/evolution/optimizer
         :tao3k/kontinuum/runtime/inference-context/system)
 
@@ -235,4 +236,86 @@
         (check (OperatorEvalReport-compile-ok? fast-rep) => #t)
         (check (OperatorEvalReport-parity-ok? fast-rep) => #t)
         (check (fl< (OperatorEvalReport-latency-us fast-rep)
-                    (OperatorEvalReport-latency-us base-rep)) => #t)))))
+                    (OperatorEvalReport-latency-us base-rep)) => #t)))
+
+    (test-case "7. Live Hardware Constraint Revision (176KiB -> 64KiB UB) + Kleene LFP DReD + L_0 Preserved / L_1 Revised"
+      (let* ((sess  (create-opt-session STileCoupledQuantRingGemmAscendSpec.))
+             (prop  IcsStructuralContextSuperwaveOptimizer.)
+             ;; Reach 176KiB UB champion `(interval-graph, db=2, m=64, n=128, k=64)` (uses ~140 KiB UB -> valid at 176 KiB!)
+             (r1    (opt-step! sess (make-opt-proposal 'test
+                                      '((topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                                        (m-tile . 64) (n-tile . 128) (k-tile . 64) (sram-lifetime . interval-graph))
+                                      "jump to 512B aligned 176KiB optimum" "" #t)))
+             (msgs0 (optimizer-build-messages prop sess))
+             (s0-before (hash-get (cadr msgs0) "content"))
+             (ev-before (cdr (assq 'evidence-sealed-count (causal-opt-lineage-telemetry sess))))
+             ;; Tighten hardware UB budget mid-Evolution: 176 KiB -> 64 KiB!
+             (tight-spec (make-coupled-quant-ring-gemm-ascend-spec ub-cap-bytes: 65536))
+             (rev-rec    (opt-session-revise-constraint! sess tight-spec constraint-label: "ub-tighten-64kib"))
+             (msgs1      (optimizer-build-messages prop sess))
+             (s0-after   (hash-get (cadr msgs1) "content"))
+             (tel-after  (causal-opt-lineage-telemetry sess))
+             (gref       (lambda (al k) (cdr (assq k al)))))
+        (check (opt-step-record-promoted? r1) => #t)
+        (check (length msgs1) => 2)
+        (check (causal-opt-constraint-rev sess) => 1)
+        (check (causal-opt-constraint-label sess) => "ub-tighten-64kib")
+        ;; Old 176KiB incumbent violates 64KiB UB -> automatically defeated & fell back to admissible 64KiB schedule!
+        (check (gref rev-rec 'old-incumbent-admitted?) => #f)
+        (check (OperatorEvalReport-audit-ok? (opt-session-incumbent-report sess)) => #t)
+        (check (pair? (member "OPT:INCUMBENT:1" (causal-opt-retracted-incumbents sess))) => #t)
+        ;; Rank-3 Evidence seals strictly grow & Lineage Ascent DAG remains acyclic!
+        (check (fx> (gref tel-after 'evidence-sealed-count) ev-before) => #t)
+        (check (gref tel-after 'lineage-ascent-dag-valid?) => #t)
+        ;; Native C4 Org Object Layer check: L_0 (Stratum-0 Domain Anchor) is BIT-IDENTICAL, L_1 carries CONSTRAINT_REV: 1!
+        (let-values (((env0 chain0) (ics-structural-feed-c4-layer-stack prop sess)))
+          (check (ics-resolved-turn-envelope-has-org-c4-layers? env0) => #t)
+          (check (fx>= (length chain0) 3) => #t)
+          (check (and (string-contains s0-after ":CONSTRAINT_REV: 1") #t) => #t)
+          (check (string-contains s0-before ":CONSTRAINT_REV: 1") => #f)
+          ;; L_0 section header & content match identically across constraint revisions!
+          (let* ((secs-b (ics-structural-feed-extract-org-sections s0-before "before.org"))
+                 (secs-a (ics-structural-feed-extract-org-sections s0-after "after.org")))
+            (check (ics-org-element-section-spec-content-digest (car secs-b))
+                   => (ics-org-element-section-spec-content-digest (car secs-a)))
+            (check (not (string=? (ics-org-element-section-spec-content-digest (cadr secs-b))
+                                  (ics-org-element-section-spec-content-digest (cadr secs-a))))
+                   => #t)))))
+
+    (test-case "8. Coupled Synergistic 2-Factor Frontier + Saddle-Escape + Fail-Closed S-Tile-Lang Champion Crystallization"
+      (check (s-tile-lang-crystallize-sealed?) => #t)
+      (let* ((sess  (create-opt-session STileCoupledQuantRingGemmAscendSpec.))
+             (front (causal-optimizer-action-frontier sess max-moves: 12))
+             (syn2  (filter (lambda (m) (eq? (causal-frontier-move-move-kind m) 'synergistic-two-factor)) front)))
+        ;; Cross-kind synergistic 2-factor moves surface high-leverage coupled pairs (`tri-core + q2_lm64`, `interval-graph + n-tile=128`)!
+        (check (fx>= (length syn2) 2) => #t)
+        ;; Hit cliff first (`n-tile=128` under `db=2 m=64 k=64 naive-flat`) -> explicit saddle-escape pair proposes `(interval-graph, n-tile=128)`!
+        (opt-step! sess (make-opt-proposal 'test '((double-buffer . 2) (m-tile . 64) (k-tile . 64)) "widen" "" #t))
+        (opt-step! sess (make-opt-proposal 'test '((n-tile . 128)) "cliff" "" #t))
+        (let* ((escapes (causal-optimizer-saddle-escape-moves sess max-moves: 4))
+               (jump    (let lp ((xs escapes))
+                          (cond ((null? xs) #f)
+                                ((let ((ovs (causal-frontier-move-overrides (car xs))))
+                                   (and (equal? (assq 'sram-lifetime ovs) '(sram-lifetime . interval-graph))
+                                        (equal? (assq 'n-tile ovs) '(n-tile . 128))))
+                                 (car xs))
+                                (else (lp (cdr xs)))))))
+          (check (causal-frontier-move? jump) => #t)
+          (check (causal-opt-config-tried? sess (causal-frontier-move-target-config jump)) => #f)
+          ;; Executing the single saddle-escape move jumps straight across the cliff to 512B Fixpipe alignment!
+          (let* ((r-jump (opt-step! sess (make-opt-proposal 'test (causal-frontier-move-overrides jump)
+                                           "saddle escape jump" "" #t)))
+                 (summ   (opt-session-summary sess))
+                 (art    (crystallize-s-tile-lang-champion-from-summary
+                           STileCoupledQuantRingGemmAscendSpec. summ
+                           (opt-session-incumbent-report sess)
+                           (opt-session-baseline-report sess))))
+            (check (opt-step-record-promoted? r-jump) => #t)
+            (check (verify-crystallized-champion-reproducible? STileCoupledQuantRingGemmAscendSpec. art) => #t)
+            (check (fl> (.@ art speedup) 5.0) => #t)
+            (check (and (string-contains (.@ art module-source) "(.def Crystallized") #t) => #t)
+            ;; Red-team negative check: fail-closed rejects champion with audit-ok? = #f!
+            (let ((bad-rep (make-operator-eval-report 's-tile-coupled-quant-ring-gemm-ascend 'ascend-npu
+                                                      (opt-session-incumbent-config sess)
+                                                      compile-ok?: #t audit-ok?: #f parity-ok?: #t latency-us: 100.0)))
+              (check (s-tile-lang-champion-admissible? bad-rep (opt-session-baseline-report sess)) => #f))))))))

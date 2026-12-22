@@ -29,6 +29,7 @@
         "features/causal-anti-collapse/types"
         "features/optimizer/types"
         "features/optimizer/causal-context"
+        "features/optimizer/constraint-revision"
         (gxc: "features/causal-anti-collapse/policy-spec"
               (extra-inputs: ("reasoning/evolution/features/causal-anti-collapse/specs/causal-anti-collapse-default.json")))
         "types"
