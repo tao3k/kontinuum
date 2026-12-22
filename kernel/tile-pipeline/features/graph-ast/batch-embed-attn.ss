@@ -14,10 +14,13 @@
 (def (%gqa-sym prefix idx)
   (string->symbol (string-append prefix (number->string idx))))
 
-;; Pure-Scheme compile-time unrolled, ZERO-stack-spill vectorized `half4`/`float4`
-;; 8-simdgroup (256t) GQA attention kernel generator (`D = n-f4 * 128` for 128/256/512).
-;; Eliminates dynamic `q_reg[16]`/`acc[16]` DRAM stack spills, inner-loop `%` modulo,
-;; and dual `exp()` overhead (up to 30x-45x faster at multi-turn `pos=512..4096`).
+;; Pure-Scheme compile-time unrolled, ZERO-stack-spill, ZERO-modulo-ring vectorized
+;; `float4`-Q / overlapped-`V` 8-simdgroup (256t) GQA attention kernel generator
+;; (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean` Section 2):
+;;   - Preserves 0-ULP FP32 `Q` and hides `V` load latency behind `exp()` SFU execution.
+;;   - Splits `is_tree == 1` into a branch-free, modulo-free hot prefix `[t_loop_start .. pref_end)`
+;;     with incremental ring pointer `slot += 8; if (slot >= kv_cap) slot -= kv_cap;`
+;;     plus a short tree suffix `[max(t_loop_start, pref_end) .. t_lim)`.
 (def (%emit-mg-gqa-attn-vec-kernel name n-f4)
   (let* ((D  (* n-f4 128))
          (cs (%gqa-idx-list n-f4))
@@ -114,18 +117,44 @@
        (decl ulong bmask (?: (== is_tree (u 1)) (ref (ptr-field tm ancestor_mask) b) (ul 0)))
        (decl ulong kv_stride (* (call ulong (field p n_kv)) (ul ,D)))
        (decl ulong h_off (* (call ulong hkv) (ul ,D)))
-       (decl bool need_mod (and (> (field p kv_cap) (u 0)) (or cb_mode (> t_lim (field p kv_cap)))))
+       (decl uint kv_cap (field p kv_cap))
+       (decl bool need_mod (and (> kv_cap (u 0)) (or cb_mode (> t_lim kv_cap))))
        (decl float m_sg (neg (f 1e+30)))
        (decl float l_sg (f 0.0))
-       (if (and (== is_tree (u 0)) (not need_mod))
+       ;; Branch-free, zero-modulo prefix / tree-suffix partition
+       ;; (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean` Section 2):
+       ;; replaces inner-loop `% kv_cap` divisions with exact `slot += 8; if (slot >= kv_cap) slot -= kv_cap;`
+       ;; and isolates tree ancestor-bitmask checks strictly to `[pref_end .. t_lim)` (`<= 16` tokens).
+       (if (not cb_mode)
+         ((decl uint pref_end (?: (== is_tree (u 1)) (call min t_lim pos0) t_lim))
+          (if (not need_mod)
+            ((for (decl uint t (+ t_loop_start sg)) (< t pref_end) (+= t (u 8))
+               (decl ulong base (+ (* (call ulong t) kv_stride) h_off))
+               ,@step-stmts))
+            ((if (>= kv_cap (u 8))
+               ((decl uint t0 (+ t_loop_start sg))
+                (if (< t0 pref_end)
+                  ((decl uint slot (% t0 kv_cap))
+                   (for (decl uint t t0) (< t pref_end) (+= t (u 8))
+                     (decl ulong base (+ (* (call ulong slot) kv_stride) h_off))
+                     ,@step-stmts
+                     (+= slot (u 8))
+                     (if (>= slot kv_cap) ((-= slot kv_cap)))))))
+               ((for (decl uint t (+ t_loop_start sg)) (< t pref_end) (+= t (u 8))
+                  (decl uint slot (% t kv_cap))
+                  (decl ulong base (+ (* (call ulong slot) kv_stride) h_off))
+                  ,@step-stmts)))))
+          (if (and (== is_tree (u 1)) (< pref_end t_lim))
+            ((decl uint suf_start (call max t_loop_start pref_end))
+             (for (decl uint t (+ suf_start sg)) (< t t_lim) (+= t (u 8))
+               (decl uint j (- t pos0))
+               (if (== (bit-and (shr bmask j) (ul 1)) (ul 0)) ((continue)))
+               (decl uint slot (?: need_mod (% t kv_cap) t))
+               (decl ulong base (+ (* (call ulong slot) kv_stride) h_off))
+               ,@step-stmts))))
          ((for (decl uint t (+ t_loop_start sg)) (< t t_lim) (+= t (u 8))
-            (decl ulong base (+ (* (call ulong t) kv_stride) h_off))
-            ,@step-stmts))
-         ((for (decl uint t (+ t_loop_start sg)) (< t t_lim) (+= t (u 8))
-            (if (and (== is_tree (u 1)) (>= t pos0))
-              ((decl uint j (- t pos0)) (if (== (bit-and (shr bmask j) (ul 1)) (ul 0)) ((continue)))))
-            (decl uint phys_t (?: (and cb_mode (>= t cb_p)) (+ (+ cb_p (* b cb_s)) (- t cb_p)) t))
-            (decl uint slot (?: need_mod (% phys_t (field p kv_cap)) phys_t))
+            (decl uint phys_t (?: (>= t cb_p) (+ (+ cb_p (* b cb_s)) (- t cb_p)) t))
+            (decl uint slot (?: need_mod (% phys_t kv_cap) phys_t))
             (decl ulong base (+ (* (call ulong slot) kv_stride) h_off))
             ,@step-stmts)))
        (tg-array float sh_m 8)

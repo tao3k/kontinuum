@@ -97,7 +97,7 @@
   pb-session-seed-tokens! pb-session-seed-tokens-async!
   pb-session-await-seed! pb-session-seed-sig-matches?
   pb-session-seed-delta-tokens!
-  pb-session-attach-grammar! pb-session-attach-streaming-ast! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-attach-entropy-sync! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-attach-grammar! pb-session-attach-streaming-ast! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-attach-entropy-sync! pb-session-attach-b1-prepare! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   b1-isolated-wave-us
   EpistemicWaveDriver.)
@@ -375,6 +375,8 @@
    ;; Zero-Lag Pre-Commit Silicon Entropy Sync callback (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean`)
    ;; plus pre-allocated zero-alloc `B=1` scratch buffers for `gpu-prog-run-step!`.
    (entropy-sync-fn : :t)
+   ;; Demand-driven `B == 1` pre-step hook (e.g., Super32 sync strictly on actual `B == 1` waves).
+   (b1-prepare-fn : :t)
    (b1-tok1-buf : :s32vector)
    (b1-out1-buf : :s32vector)
    (b1-st4-buf : :u32vector))
@@ -422,7 +424,7 @@
       0 #f
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
       #f
-      #f (make-s32vector 1 0) (make-s32vector 1 -1) (make-u32vector 4 0))))
+      #f #f (make-s32vector 1 0) (make-s32vector 1 -1) (make-u32vector 4 0))))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
   (using (s sess :- epistemic-wave-session)
@@ -452,6 +454,10 @@
 (def (pb-session-attach-entropy-sync! (sess : epistemic-wave-session) fn-opt) => :void
   (using (s sess :- epistemic-wave-session)
     (set! s.entropy-sync-fn (and (procedure? fn-opt) fn-opt))) (void))
+
+(def (pb-session-attach-b1-prepare! (sess : epistemic-wave-session) fn-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.b1-prepare-fn (and (procedure? fn-opt) fn-opt))) (void))
 
 (def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
   (using (s sess :- epistemic-wave-session)
@@ -1545,6 +1551,8 @@
                                                 (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
                                            (dec.target-lmhead-shortlist-coverage-admissible? crk hard-esc? #f (fx>= bid 0) #f kfr vsz))))
                             (b1-prn (if df-sl? #f (jacobi-device-pruner-for-b1 d tenc)))
+                            (_b1p   (when (procedure? s.b1-prepare-fn)
+                                      (s.b1-prepare-fn (gpu-prog-pos prog))))
                             (t-b1-0 (%now-us))
                             (rc     (if df-sl?
                                       (let ((df (:- s.dflash-opt dflash-block-engine)))

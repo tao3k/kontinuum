@@ -22,7 +22,7 @@
 
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
         +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
-        new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
+        new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-invalidate-b1-tapes! graph-tape-cache-stats
         graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
         graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?

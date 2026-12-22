@@ -584,8 +584,10 @@
                                     (eq? (cdar as) 'full)
                                     (lp (cdr as))))))
              (dirty?     (and has-act? (or rebuilt? (not (fx= prev-seq seq-len))))))
+        ;; Selective B=1 eviction preserves 100% of cached B>=2 concurrent-DAG speculative tapes
+        ;; (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean` Section 3).
         (when (and dirty? (graph-tape-encoder? tenc-opt))
-          (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))
+          (graph-tape-invalidate-b1-tapes! (:- tenc-opt graph-tape-encoder)))
         `((wave-mode . decode-super32-synced)
           (batch . ,batch)
           (seq-len . ,seq-len)

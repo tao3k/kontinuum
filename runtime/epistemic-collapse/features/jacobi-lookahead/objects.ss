@@ -136,6 +136,7 @@
       (pb-entropy-gov := epistemic-wave-session-entropy-gov)
       (pb-attach-dflash! := pb-session-attach-dflash!)
       (pb-attach-entropy-sync! := pb-session-attach-entropy-sync!)
+      (pb-attach-b1-prepare! := pb-session-attach-b1-prepare!)
       (postwave-entropy-poll-required? := postwave-entropy-poll-required?)
       (pb-set-escape-directive! :=
         (lambda (ws ban-toks (ttl 1) (force-tok -1) (delta 14.0))

@@ -15,6 +15,9 @@
   has-vendor-dense-blas?: #t
   has-packed-char4?:      #t
   .ld-packed-s8x4-f16: (lambda (ptr) `(call half4 (deref-cast (device const packed_char4 *) ,ptr)))
+  .ld-packed-s8x4-f32: (lambda (ptr) `(call float4 (deref-cast (device const packed_char4 *) ,ptr)))
+  .ld-packed-u16x2:    (lambda (ptr) `(call-t as_type (uint) (deref-cast (device const packed_ushort2 *) ,ptr)))
+  .ld-packed-u16x4:    (lambda (ptr) `(call-t as_type (uint2) (deref-cast (device const packed_ushort4 *) ,ptr)))
   .gptr-ro:     (lambda (elem) `(device const ,elem *))
   .gptr-rw:     (lambda (elem) `(device ,elem *))
   .gptr-coherent-rw: (lambda (elem) `(|coherent(device)| device ,elem *))

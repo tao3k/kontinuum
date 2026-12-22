@@ -25,7 +25,7 @@
   +graph-tape-range-hooks+ +graph-tape-oopp-moe-hooks+ +graph-tape-rewriter-subtags+
   new-graph-tape-encoder %sync-poo-caches!
   graph-tape-set-policy! graph-tape-adapt-residency!
-  graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
+  graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-invalidate-b1-tapes! graph-tape-cache-stats
   graph-tape-set-shortlist! graph-tape-clear-shortlist!
   graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
   graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
@@ -137,6 +137,26 @@
   (invalidate-state! 'shader-library (graph-tape-encoder-lib-state enc) (lambda (_o _s) (void)) (lambda (_o) (void))) (%sync-poo-caches! enc))
 (def (graph-tape-invalidate-tapes! (enc : graph-tape-encoder))
   (invalidate-state! 'compiled-tapes (graph-tape-encoder-tape-state enc) (lambda (_o _s) (void)) (lambda (_o) (void))) (%sync-poo-caches! enc))
+;; Selective `B == 1` tape eviction (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean` Section 3):
+;; evicts ONLY `b-cls == 1` entries (plus their DAG metadata) so `B >= 2` compiled/DAG speculative
+;; tapes suffer 0% eviction during `Super32` `B == 1` synchronization.
+(def (graph-tape-invalidate-b1-tapes! (enc : graph-tape-encoder))
+  (let ((ht (graph-tape-encoder-tape-cache enc))
+        (victims '()))
+    (hash-for-each
+      (lambda (k v)
+        (when (and (pair? k) (pair? (cdr k)) (pair? (cddr k)) (pair? (cdddr k))
+                   (fixnum? (cadddr k)) (fx= (cadddr k) 1))
+          (set! victims (cons (cons k v) victims))))
+      ht)
+    (for-each
+      (lambda (pr)
+        (let ((v (cdr pr)))
+          (when (compiled-tape-template? v)
+            (concurrent-table-delete! +graph-tape-dag-meta-by-u8+
+                                      (compiled-tape-template-tape-u8 v))))
+        (hash-remove! ht (car pr)))
+      victims)))
 (def (graph-tape-set-policy! (enc : graph-tape-encoder) new-policy)
   (let ((p-anc (.+ new-policy (.o))))
     (.@ p-anc mv4-max-batch) (set! (graph-tape-encoder-policy enc) new-policy)

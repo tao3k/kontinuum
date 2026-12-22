@@ -82,6 +82,21 @@
                                ,(.call self .ld-ro 'char `(+ ,ptr (u 1)))
                                ,(.call self .ld-ro 'char `(+ ,ptr (u 2)))
                                ,(.call self .ld-ro 'char `(+ ,ptr (u 3)))))
+  .ld-packed-s8x4-f32:
+    (lambda (ptr) `(call float4 (call float ,(.call self .ld-ro 'char ptr))
+                                (call float ,(.call self .ld-ro 'char `(+ ,ptr (u 1))))
+                                (call float ,(.call self .ld-ro 'char `(+ ,ptr (u 2))))
+                                (call float ,(.call self .ld-ro 'char `(+ ,ptr (u 3))))))
+  ;; 2B-aligned packed 32-bit / 64-bit loads for 210B Q6_K superblocks
+  ;; (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean` Section 1).
+  .ld-packed-u16x2:
+    (lambda (ptr)
+      `(bit-or (call uint ,(.call self .ld-ro 'ushort ptr))
+               (shl (call uint ,(.call self .ld-ro 'ushort `(+ ,ptr (u 2)))) (u 16))))
+  .ld-packed-u16x4:
+    (lambda (ptr)
+      `(call uint2 ,(.call self .ld-packed-u16x2 ptr)
+                   ,(.call self .ld-packed-u16x2 `(+ ,ptr (u 4)))))
   .ld-local:    (lambda (elem ptr) `(deref-cast ,(.call self .lptr-ro elem) ,ptr))
   .st-local:    (lambda (elem ptr val) `(set! (deref-cast ,(.call self .lptr-rw elem) ,ptr) ,val))
   .f32x4->f16x4:(lambda (expr) `(call half4 ,expr))

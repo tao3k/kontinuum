@@ -829,7 +829,14 @@
       (lambda ()
         ((.@ jl pb-attach-entropy-sync!) ws
           (lambda (n-acc)
-            (poll-silicon-entropy! (poll-rows-fn n-acc n-acc)))))
+            (poll-silicon-entropy! (poll-rows-fn n-acc n-acc))))
+        ;; Demand-driven Super32 sync strictly on actual `B == 1` waves (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean`).
+        ((.@ jl pb-attach-b1-prepare!) ws
+          (and s32b
+               (lambda (p)
+                 (when (and (fx>= p 1024)
+                            (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) p))
+                   (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) p 1 tenc: tenc))))))
       (lambda ()
         (if (actor-wave-pipeline-runtime-enabled?)
           (run-three-stage-actor-wave-pipeline!
@@ -876,9 +883,6 @@
             (log-decode-timing! emitted waves)
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
-            (when (and s32b (fx>= pos 1024)
-                       (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
-              (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
             (when bslv (bf-enter! bslv))
             (let ((tw0 (%now-ms))
                   (eb0 (if df-ok? (df-eblk-fn df) 0)))
@@ -1041,4 +1045,5 @@
                                           (flmax 0.01 (fl- (%now-ms) t0))))
                                 (scan (fx+ i 1) (fx+ em 1))))))))))))))))))))))
       (lambda ()
-        ((.@ jl pb-attach-entropy-sync!) ws #f)))))
+        ((.@ jl pb-attach-entropy-sync!) ws #f)
+        ((.@ jl pb-attach-b1-prepare!) ws #f)))))
