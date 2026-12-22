@@ -14,7 +14,11 @@
 
 (import :std/test
         :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
-        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate)
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
+                 resolve-idwr-runtime-module-plan
+                 idwr-plan-stratum2-regime
+                 idwr-plan-overram-quiescent-residency?))
 
 (export shannon-mtp-horizon-and-staging-ring-pbt-test)
 
@@ -159,4 +163,45 @@
                     (check (and (fx>= w 1) (fx<= w 4)) => #t)))
                 '(500 1800 3500 6000)))
             '(0 2500 4500 9000)))
-        '(0 2500 5000 6200 8500 10000)))))
+        '(0 2500 5000 6200 8500 10000)))
+
+    (test-case "SMH-2d: Over-RAM quiescent residency admits elastic-overram-vmm-pool and overram-capsule-ring"
+      ;; Calm Over-RAM (`32 GiB` host, `14.5 GiB` avail, `22 GiB` routed file, `ΔSwap=0`) ->
+      ;; selects `'elastic-overram-vmm-pool` AND admits quiescent premount/post-turn residency!
+      (let ((p-elastic (resolve-idwr-runtime-module-plan
+                         inram-strided?: #f
+                         elastic-vmm-pool?: #t
+                         avail-ram-mib: 14500
+                         routed-full-mib: 22000
+                         spine-mib: 3500
+                         n-layers: 40
+                         n-experts: 256
+                         top-k: 8
+                         delta-swapouts: 0
+                         pressure-level: 0))
+            (p-capsule (resolve-idwr-runtime-module-plan
+                         inram-strided?: #f
+                         elastic-vmm-pool?: #f
+                         avail-ram-mib: 14500
+                         routed-full-mib: 22000
+                         spine-mib: 3500
+                         n-layers: 40
+                         n-experts: 256
+                         top-k: 8
+                         delta-swapouts: 1
+                         pressure-level: 1))
+            (p-inram   (resolve-idwr-runtime-module-plan
+                         inram-strided?: #t
+                         avail-ram-mib: 24000
+                         routed-full-mib: 14000
+                         spine-mib: 2000
+                         n-layers: 30
+                         n-experts: 128
+                         top-k: 8)))
+        (check (idwr-plan-stratum2-regime p-elastic) => 'elastic-overram-vmm-pool)
+        (check (idwr-plan-overram-quiescent-residency? p-elastic) => #t)
+        (check (idwr-plan-stratum2-regime p-capsule) => 'overram-capsule-ring)
+        (check (idwr-plan-overram-quiescent-residency? p-capsule) => #t)
+        (check (idwr-plan-stratum2-regime p-inram) => 'inram-strided)
+        (check (idwr-plan-overram-quiescent-residency? p-inram) => #f)
+        (check (idwr-plan-overram-quiescent-residency? #f) => #f)))))

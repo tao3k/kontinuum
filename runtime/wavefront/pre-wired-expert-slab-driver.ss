@@ -55,7 +55,8 @@
 (def (%stage-layer-for-plan-resume!
        (drv : pre-wired-expert-slab-driver) (lay : pre-wired-slab-layer)
        (B : :fixnum) (root-b : :fixnum)
-       (fl-root : :fixnum) (fl-spec : :fixnum) (kmin-r : :fixnum)) => :boolean
+       (fl-root : :fixnum) (fl-spec : :fixnum) (kmin-r : :fixnum)
+       (prefix-50pct? : :boolean := #f)) => :boolean
   (let* ((prog (pre-wired-expert-slab-driver-prog drv))
          (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg  (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
@@ -76,6 +77,7 @@
                     (let ((nw (make-f32vector need 0.0)))
                       (set! (pre-wired-expert-slab-driver-tmp-ws-f32 drv) nw) nw))))
         (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch drv))
+        (pre-wired-split-reap-pending-lookahead! stg sup prog pool li)
         (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
         (gpu-prog-read-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws need)
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f)))
@@ -85,7 +87,8 @@
                          B K E root-b fl-root fl-spec kmin-r ids ws e2s
                          (pre-wired-transient-staging-ring-slot-layer stg)
                          (pre-wired-transient-staging-ring-slot-eid stg)
-                         li))
+                         li
+                         prefix-50pct?))
                (n-need (length non-t1)))
           (if (or (fx<= n-need 0) (fx> n-need sc))
             #f
@@ -174,10 +177,10 @@
                              (and (fx>= B 1) (fx<= B 64)
                                   (parameterize ((current-layer-prefetch-actor (pre-wired-expert-slab-driver-prefetch-actor drv))
                                                  (current-split-ind-plan-resume-stager
-                                                   (lambda (li b rb flr fls km)
+                                                   (lambda (li b rb flr fls km (p50? #f))
                                                      (%stage-layer-for-plan-resume!
                                                        drv (:- (vector-ref lays li) pre-wired-slab-layer)
-                                                       b rb flr fls km))))
+                                                       b rb flr fls km p50?))))
                                     (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-expert-slab-driver-live-entropy-mbits drv) sub!
                                       pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind))))))
             (if (and (fixnum? ind-tk) (fx>= ind-tk 0))
@@ -595,8 +598,8 @@
       (when tenc (graph-tape-clear-range-submit-hook! tenc) (graph-tape-clear-oopp-moe-hook! tenc))
       (when prog
         (concurrent-table-delete! +pool-drivers-by-prog+ prog) (gpu-prog-release-tickets! prog) (pre-wired-residency-stratum-close! (pre-wired-expert-slab-driver-residency-stratum drv) prog) (pre-wired-grouped-gemm-close! (pre-wired-expert-slab-driver-grouped-gemm drv) prog)
-        (when (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-split-up-staging-close! (pre-wired-expert-slab-driver-split-up drv)))
         (when (pre-wired-transient-staging? stg) (pre-wired-transient-staging-close! (:- stg pre-wired-transient-staging)))
+        (when (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-split-up-staging-close! (pre-wired-expert-slab-driver-split-up drv)))
         (when (pre-wired-pool-state? pool) (pre-wired-pool-drain-all! (:- pool pre-wired-pool-state)))
         (do ((l 0 (fx+ l 1))) ((fx>= l (vector-length lays)))
           (let* ((lay (:- (vector-ref lays l) pre-wired-slab-layer)) (gwv (pre-wired-slab-layer-slot-gu-wids lay)) (uwv (pre-wired-slab-layer-slot-up-wids lay)) (dwv (pre-wired-slab-layer-slot-dn-wids lay)))

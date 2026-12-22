@@ -133,6 +133,7 @@
   idwr-plan-warm-full-splitk?
   idwr-plan-decouple-slab-cert-bridge?
   idwr-plan-stratum2-regime
+  idwr-plan-overram-quiescent-residency?
   idwr-plan-elastic-vmm-pool?
   idwr-plan-vmm-lend-free-kv?
   idwr-plan-bpat-cold-miss-prune?
@@ -747,6 +748,16 @@
 
 (def (idwr-plan-stratum2-regime (plan : feature-module-plan)) => :symbol
   (:- (feature-module-plan-option plan 'stratum2-regime 'overram-capsule-ring) :symbol))
+
+;; Unified Over-RAM quiescent residency regime (`SMH-2d`,
+;; `OverramResidencyWakeAndRecurrentOpenSpanLaw.lean`):
+;; admits BOTH healthy `'elastic-overram-vmm-pool` and degraded `'overram-capsule-ring`
+;; for WARM hydrated premount and post-turn quiescent promotion (skipping strictly `'inram-strided`).
+(def (idwr-plan-overram-quiescent-residency? plan) => :boolean
+  (and (feature-module-plan? plan)
+       (let ((reg (idwr-plan-stratum2-regime (:- plan feature-module-plan))))
+         (or (eq? reg 'elastic-overram-vmm-pool)
+             (eq? reg 'overram-capsule-ring)))))
 
 (def (idwr-plan-elastic-vmm-pool? (plan : feature-module-plan)) => :boolean
   (feature-module-plan-enabled? plan 'elastic-overram-vmm-pool))

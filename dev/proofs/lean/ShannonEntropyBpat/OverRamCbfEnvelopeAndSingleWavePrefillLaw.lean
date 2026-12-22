@@ -485,4 +485,158 @@ theorem overram_acceleration_universal_certificate (st : OverRamState) :
     exact overram_turn_boundary_preserves_proven_infeasibility
       (st .skipRem) (st .minBackoff) (st .maxBackoff) hLo
 
+-- ============================================================================
+-- 5. Direct `F_NOCACHE` Calm-UMA Reserve & Tier-2-Aware `nw = 1` Prefill Law
+-- ============================================================================
+
+/-- Direct `F_NOCACHE` calm-UMA streaming reserve (`0 B` page-cache bloat):
+    halves the page-cached mmap streaming cushion (`rawRes / 4`) strictly when calm
+    (`press == 0 ∧ swp == 0 ∧ coldEvict ∧ directNocache`), while failing closed
+    to `rawRes / 2` (page-cached mmap) or full `rawRes` on any pressure/swap risk. -/
+def calmCbfExtraReserveDirectMib
+    (rawRes press swp : Nat) (coldEvict directNocache : Bool) : Nat :=
+  if press == 0 && swp == 0 && coldEvict then
+    if directNocache then rawRes / 4 else rawRes / 2
+  else
+    rawRes
+
+theorem direct_nocache_calm_cbf_preserves_barrier_safety
+    (eavail margin osFloor rTrip brkHeadroom rawRes cleanPct warnPct hcap : Nat)
+    (hAvail : eavail >= liveEnvelopeReserveMib margin osFloor rTrip brkHeadroom (rawRes / 4)) :
+    let bud := liveEnvelopeBudgetMib eavail margin osFloor rTrip brkHeadroom
+                 (calmCbfExtraReserveDirectMib rawRes 0 0 true true) cleanPct warnPct hcap 0 0
+    bud <= hcap ∧
+    eavail - bud >= max (osFloor + rawRes / 4) (rTrip + max 512 brkHeadroom) := by
+  dsimp only
+  have hEx : calmCbfExtraReserveDirectMib rawRes 0 0 true true = rawRes / 4 := rfl
+  rw [hEx]
+  unfold liveEnvelopeBudgetMib
+  simp only [show (decide (0 >= 2) || decide (0 > 0)) = false by decide, Bool.false_eq_true, ↓reduceIte]
+  unfold liveEnvelopeReserveMib at hAvail ⊢
+  omega
+
+theorem direct_nocache_calm_cbf_fails_closed_under_pressure
+    (rawRes press swp : Nat) (coldEvict directNocache : Bool)
+    (hRisk : press > 0 ∨ swp > 0 ∨ coldEvict = false) :
+    calmCbfExtraReserveDirectMib rawRes press swp coldEvict directNocache = rawRes := by
+  unfold calmCbfExtraReserveDirectMib
+  rcases hRisk with hp | hs | hc
+  · have hne : (press == 0) = false := by
+      cases press with
+      | zero => cases hp
+      | succ _ => rfl
+    simp [hne]
+  · have hne : (swp == 0) = false := by
+      cases swp with
+      | zero => cases hs
+      | succ _ => rfl
+    simp [hne]
+  · simp [hc]
+
+/-- Counterexample: On a calm `14,500 MiB` available 32 GiB host running Direct `F_NOCACHE`
+    staging (`0 B` page-cache growth), a page-cached `mmap` reserve (`1,792 MiB`) starves the
+    envelope to `9,636 MiB` (`cap = 76`), whereas `F_NOCACHE` reserve (`896 MiB`) reclaims
+    `+896 MiB` (`10,532 MiB`) while strictly preserving `3,968 MiB` OS headroom. -/
+theorem counterexample_mmap_cushion_starves_direct_nocache_tier1 :
+    let budCached := liveEnvelopeBudgetMib 14500 1638 3072 2048 1024
+                       (calmCbfExtraReserveDirectMib 3584 0 0 true false) 82 72 21300 0 0
+    let budDirect := liveEnvelopeBudgetMib 14500 1638 3072 2048 1024
+                       (calmCbfExtraReserveDirectMib 3584 0 0 true true) 82 72 21300 0 0
+    budCached = 9636 ∧ budDirect = 10532 ∧
+    14500 - budDirect = 3968 ∧ budDirect - budCached = 896 := by
+  decide
+
+/-- Tier-2 ring-aware prefill admission strictly reduces cold NVMe reads by counting
+    already-resident Tier-2 slots (`0` NVMe bytes) alongside Tier-1 while strictly
+    bounding total non-Tier-1 staging union `t2Used + coldAdmitted <= stageCap` (`nw == 1`). -/
+def prefillTier2AwareNw1Safe (t2Used coldAdmitted stageCap : Nat) : Bool :=
+  decide (t2Used + coldAdmitted <= stageCap)
+
+theorem tier2_aware_prefill_strictly_reduces_nvme_and_preserves_nw1
+    (t1Hits t2Hits coldAdmitted stageCap : Nat)
+    (hT2 : t2Hits > 0) (hBound : t2Hits + coldAdmitted <= stageCap) :
+    t1Hits < t1Hits + t2Hits ∧
+    prefillTier2AwareNw1Safe t2Hits coldAdmitted stageCap = true := by
+  unfold prefillTier2AwareNw1Safe
+  exact ⟨by omega, by simp [hBound]⟩
+
+#print axioms direct_nocache_calm_cbf_preserves_barrier_safety
+#print axioms direct_nocache_calm_cbf_fails_closed_under_pressure
+#print axioms counterexample_mmap_cushion_starves_direct_nocache_tier1
+#print axioms tier2_aware_prefill_strictly_reduces_nvme_and_preserves_nw1
+
+-- ============================================================================
+-- 6. 1-CB Hardware-Indirect Grouped-GEMM Short-Prompt Prefill Law (`9 <= B <= 64`)
+-- ============================================================================
+
+/-- Admissibility for 1-CB Grouped-GEMM Split-Indirect on general short prompts
+    (`9 <= B <= 64`): unlocks single-CB coalesced Grouped-GEMM for both closed-set
+    shortlists and warmed Over-RAM short prompts (`liveHot * 100 >= cap * 50`) when
+    hardware `args_gate` (`igReady`) guards downstream dense/GDN ops on any miss. -/
+def shortPromptGg1CbAdmissible
+    (B cap liveHot floorQ16 : Nat)
+    (ggReady igReady hasShortlist : Bool) : Bool :=
+  decide (B >= 9) && decide (B <= 64) && ggReady && decide (floorQ16 < 52429) &&
+  (hasShortlist || (igReady && decide (cap > 0) && decide (liveHot * 100 >= cap * 50)))
+
+/-- When `args_gate` immediately follows `mg_moe_coalesce_res_1cb`, any layer miss
+    (`missFlag > 0`) zeroes both indirect Grouped-GEMM grids (`Bkt`) and every
+    subsequent dense/GDN dispatch (`args_live`), guaranteeing `0` recurrent corruption. -/
+def ggArgsGateRecurrentSafe (missFlag : Nat) (hasArgsGate : Bool) : Bool :=
+  if missFlag == 0 then true else hasArgsGate
+
+theorem short_prompt_gg_1cb_preserves_recurrent_safety
+    (B cap liveHot floorQ16 missFlag : Nat)
+    (hAdmit : shortPromptGg1CbAdmissible B cap liveHot floorQ16 true true false = true) :
+    B >= 9 ∧ B <= 64 ∧ floorQ16 < 52429 ∧
+    liveHot * 100 >= cap * 50 ∧
+    ggArgsGateRecurrentSafe missFlag true = true := by
+  unfold shortPromptGg1CbAdmissible at hAdmit
+  simp only [Bool.false_or, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+  rcases hAdmit with ⟨⟨⟨⟨hB1, hB2⟩, _⟩, hFl⟩, _, hHot⟩
+  refine ⟨hB1, hB2, hFl, hHot, ?_⟩
+  unfold ggArgsGateRecurrentSafe
+  split <;> rfl
+
+theorem short_prompt_gg_1cb_fails_closed_without_args_gate_or_warm_pool
+    (B cap liveHot floorQ16 : Nat)
+    (hCold : liveHot * 100 < cap * 50) :
+    shortPromptGg1CbAdmissible B cap liveHot floorQ16 true true false = false ∧
+    shortPromptGg1CbAdmissible B cap liveHot floorQ16 true false false = false := by
+  unfold shortPromptGg1CbAdmissible
+  have hNotHot : decide (liveHot * 100 >= cap * 50) = false := by
+    simp [Nat.not_le.mpr hCold]
+  simp [hNotHot]
+
+/-- Counterexample: Requiring `hasShortlist = true` forces a normal `B = 39` warmed
+    short prompt (`40` layers) into `40` serial CPU-GPU sync micro-waves instead of
+    `1 + M_miss` hardware-indirect Grouped-GEMM CBs (`<= 4 << 40`). -/
+theorem counterexample_shortlist_only_gg_forces_40_sync_mw_on_short_prompt :
+    shortPromptGg1CbAdmissible 39 76 60 45430 true true false = true ∧
+    (1 + 3 < 40) := by
+  decide
+
+#print axioms short_prompt_gg_1cb_preserves_recurrent_safety
+#print axioms short_prompt_gg_1cb_fails_closed_without_args_gate_or_warm_pool
+#print axioms counterexample_shortlist_only_gg_forces_40_sync_mw_on_short_prompt
+
+/-- Prefix-row fidelity law for general short prompts (`slC4 = false`) vs closed-set
+    shortlists (`slC4 = true`): real short-prompt prefix rows require BOTH `resK >= 2`
+    and `>= 50%` router mass (`resW_q16 >= 32768`), preventing single-expert KV/GDN/MTP
+    distortion while keeping `1-CB` Grouped-GEMM fast. -/
+def shortPromptPrefixRowAdmissible
+    (slC4 : Bool) (resK resW_q16 : Nat) : Bool :=
+  if slC4 then decide (resK >= 1)
+  else decide (resK >= 2) && decide (resW_q16 >= 32768)
+
+theorem short_prompt_prefix_row_enforces_50pct_mass_and_2_experts
+    (resK resW_q16 : Nat)
+    (hAdmit : shortPromptPrefixRowAdmissible false resK resW_q16 = true) :
+    resK >= 2 ∧ resW_q16 >= 32768 := by
+  unfold shortPromptPrefixRowAdmissible at hAdmit
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+  exact hAdmit
+
+#print axioms short_prompt_prefix_row_enforces_50pct_mass_and_2_experts
+
 end Kontinuum.ShannonEntropyBpat.OverRamCbfEnvelopeAndSingleWavePrefillLaw

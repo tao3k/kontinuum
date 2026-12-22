@@ -468,6 +468,77 @@ theorem smh2_selective_recertification_frames_rewind_on_floor_patch
 #print axioms ce_syntactic_roofline_refuted_by_structured_shannon_collapse
 #print axioms smh2_selective_recertification_frames_rewind_on_floor_patch
 
+-- ============================================================================
+-- 5. Unified Over-RAM Quiescent Residency Regime Law (`SMH-2d`)
+-- ============================================================================
+
+inductive Stratum2Regime where
+  | inramStrided
+  | elasticOverramVmmPool
+  | overramCapsuleRing
+  deriving DecidableEq, Repr
+
+/-- Both healthy `elasticOverramVmmPool` and degraded `overramCapsuleRing` are
+    Over-RAM regimes requiring WARM hydrated premount & post-turn quiescent Tier-1
+    promotion; strictly `inramStrided` (100% full-model resident) skips it. -/
+def overramQuiescentResidencyAdmissible (r : Stratum2Regime) : Bool :=
+  match r with
+  | .inramStrided          => false
+  | .elasticOverramVmmPool => true
+  | .overramCapsuleRing    => true
+
+theorem smh2d_overram_quiescent_admits_elastic_and_capsule :
+    overramQuiescentResidencyAdmissible .elasticOverramVmmPool = true ∧
+    overramQuiescentResidencyAdmissible .overramCapsuleRing = true ∧
+    overramQuiescentResidencyAdmissible .inramStrided = false := by
+  decide
+
+/-- Adversarial Counterexample: Matching only `overramCapsuleRing` disables WARM
+    premount and turn-boundary promotion on healthy `elasticOverramVmmPool`, leaving
+    Tier-1 cold on Turn 1 and freezing `promotes = 0` across all turns. -/
+theorem ce_capsule_only_gate_starves_healthy_elastic_vmm_pool :
+    (Stratum2Regime.elasticOverramVmmPool == .overramCapsuleRing) = false ∧
+    overramQuiescentResidencyAdmissible .elasticOverramVmmPool = true := by
+  decide
+
+#print axioms smh2d_overram_quiescent_admits_elastic_and_capsule
+#print axioms ce_capsule_only_gate_starves_healthy_elastic_vmm_pool
+
+-- ============================================================================
+-- 6. Calm Over-RAM Silence-Warm Premount Budget Law (`SMH-2e`)
+-- ============================================================================
+
+/-- Calm Over-RAM silence-warm premount fill budget: bounded simultaneously by
+    `SMH-2a` deficit (`min(cap - reserve, ceil(E * tgtPct / 100)) - hot0`) and live
+    free-RAM headroom `ramHeadroomCap`, eliminating the stale `16`-slot bottleneck
+    while guaranteeing `0` evictions and `>= reserve` free dynamic slots. -/
+def overramWarmPremountCap
+    (hot0 cap E tgtPct reserve ramHeadroomCap : Nat) : Nat :=
+  let targetSlots := min (cap - reserve) ((E * tgtPct + 99) / 100)
+  let deficit     := targetSlots - hot0
+  min deficit ramHeadroomCap
+
+theorem smh2e_warm_premount_preserves_dynamic_reserve_and_ram_bound
+    (hot0 cap E tgtPct reserve ramHeadroomCap : Nat)
+    (hRes : hot0 + reserve <= cap) :
+    let q := overramWarmPremountCap hot0 cap E tgtPct reserve ramHeadroomCap
+    q <= ramHeadroomCap ∧ hot0 + q + reserve <= cap := by
+  dsimp only [overramWarmPremountCap]
+  omega
+
+/-- Adversarial Counterexample: At `cap = 76, E = 256, hot0 = 0`, clamping WARM
+    premount to `16` leaves `44` free budgeted slots cold per layer (`1,760` cold
+    experts across 40 layers!), whereas `overramWarmPremountCap` fills `60` slots
+    (`>= 16` dynamic slots reserved, `0` evictions). -/
+theorem ce_16slot_clamp_starves_warm_premount_on_turn1 :
+    overramWarmPremountCap 0 76 256 40 16 60 = 60 ∧
+    overramWarmPremountCap 0 131 256 40 16 103 = 103 ∧
+    16 < overramWarmPremountCap 0 76 256 40 16 60 := by
+  decide
+
+#print axioms smh2e_warm_premount_preserves_dynamic_reserve_and_ram_bound
+#print axioms ce_16slot_clamp_starves_warm_premount_on_turn1
+
 #eval IO.println "=== LEANPOO_SMH_2_GREEN ==="
 
 end Kontinuum.ShannonEntropyBpat.OverramResidencyWakeAndRecurrentOpenSpanLaw

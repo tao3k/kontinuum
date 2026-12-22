@@ -910,6 +910,78 @@ theorem counterexample_blind_clock_clobbers_warm_tier2_slot :
     lookaheadRingSlotCreditSafe false 10 10 2 5 0 = true := by
   decide
 
+-- ============================================================================
+-- 12. Decoupled GPU-Overlapped Non-Blocking `li -> li+1` Co-Router Async Staging
+-- ============================================================================
+
+/-- Slot admission for Tier-2 second-chance eviction when a slot may carry an
+    in-flight background `F_NOCACHE` lookahead DMA (`inflight = true`). -/
+def stagingRingSecondChanceActionWithInflight
+    (pinnedInCall inflight : Bool) (slotGpuEp completedGpuEp credits : Nat) : SecondChanceAction :=
+  stagingRingSecondChanceAction (pinnedInCall || inflight) slotGpuEp completedGpuEp credits
+
+/-- Slot admission for launching background `li -> li+1` lookahead DMA:
+    strictly excludes both pinned slots and already-in-flight DMA slots. -/
+def lookaheadRingSlotAsyncSafe
+    (pinnedInCall inflight : Bool) (slotGpuEp completedGpuEp : Nat)
+    (slotLayer : Int) (curLayer credits : Nat) : Bool :=
+  (!inflight) && lookaheadRingSlotCreditSafe pinnedInCall slotGpuEp completedGpuEp slotLayer curLayer credits
+
+/-- GPU `e2addr` publication gate for background lookahead slots:
+    a background lookahead slot may be bound into GPU `e2addr` strictly AFTER all
+    async `F_NOCACHE` stripes complete (`dmaDone = true`) and `inflight = false` (`0` torn reads!). -/
+def asyncLookaheadGpuBindSafe (dmaDone inflight : Bool) : Bool :=
+  dmaDone && (!inflight)
+
+/-- Critical-path NVMe bytes blocking the stopped GPU before resuming `Plan(li)`. -/
+def bundledLookaheadCriticalPathBytes (missN laN expertBytes : Nat) : Nat :=
+  (missN + laN) * expertBytes
+
+def decoupledLookaheadCriticalPathBytes (missN _laN expertBytes : Nat) : Nat :=
+  missN * expertBytes
+
+theorem inflight_slot_never_evicted_or_clobbered
+    (pinned : Bool) (slotEp compEp curLayer credits : Nat) (slotLayer : Int) :
+    stagingRingSecondChanceActionWithInflight pinned true slotEp compEp credits = .skip ∧
+    lookaheadRingSlotAsyncSafe pinned true slotEp compEp slotLayer curLayer credits = false := by
+  unfold stagingRingSecondChanceActionWithInflight stagingRingSecondChanceAction
+    lookaheadRingSlotAsyncSafe
+  simp
+
+theorem inflight_slot_never_torn_read_by_gpu
+    (dmaDone inflight : Bool)
+    (hRisk : dmaDone = false ∨ inflight = true) :
+    asyncLookaheadGpuBindSafe dmaDone inflight = false := by
+  unfold asyncLookaheadGpuBindSafe
+  rcases hRisk with hd | hi
+  · simp [hd]
+  · simp [hi]
+
+theorem decoupled_lookahead_strictly_cuts_gpu_idle_bytes
+    (missN laN expertBytes : Nat) (hLa : laN >= 1) (hBytes : expertBytes > 0) :
+    decoupledLookaheadCriticalPathBytes missN laN expertBytes <
+      bundledLookaheadCriticalPathBytes missN laN expertBytes ∧
+    bundledLookaheadCriticalPathBytes missN laN expertBytes -
+      decoupledLookaheadCriticalPathBytes missN laN expertBytes = laN * expertBytes := by
+  unfold decoupledLookaheadCriticalPathBytes bundledLookaheadCriticalPathBytes
+  have hDist : (missN + laN) * expertBytes = missN * expertBytes + laN * expertBytes :=
+    Nat.add_mul missN laN expertBytes
+  have hPos : laN * expertBytes > 0 := Nat.mul_pos (by omega) hBytes
+  omega
+
+/-- Adversarial Counterexample 13: Bundling `laN = 2` speculative `li + 1` experts
+    into the same synchronous `await` as a `missN = 1` layer-`li` miss forces the
+    stopped GPU to wait for `6,144 KiB` (`3x` the required `2,048 KiB`); decoupling
+    `laN` into non-blocking background slots cuts GPU-stalled NVMe bytes `3x` with
+    zero torn reads and zero eviction races. -/
+theorem counterexample_bundled_lookahead_triples_gpu_stall_bytes :
+    decoupledLookaheadCriticalPathBytes 1 2 2048 = 2048 ∧
+    bundledLookaheadCriticalPathBytes 1 2 2048 = 6144 ∧
+    asyncLookaheadGpuBindSafe false false = false ∧
+    asyncLookaheadGpuBindSafe true true = false ∧
+    asyncLookaheadGpuBindSafe true false = true := by
+  decide
+
 #print axioms counterexample_1to1_core_cap_narrows_nm_actor_protocol
 #print axioms nonblocking_bridge_zero_smp_carrier_pinning
 #print axioms stripe_spans_pairwise_disjoint_and_bounded
@@ -925,5 +997,9 @@ theorem counterexample_blind_clock_clobbers_warm_tier2_slot :
 #print axioms second_chance_credit_bounded
 #print axioms lookahead_credit_safe_never_evicts_warm_tier2_slot
 #print axioms counterexample_blind_clock_clobbers_warm_tier2_slot
+#print axioms inflight_slot_never_evicted_or_clobbered
+#print axioms inflight_slot_never_torn_read_by_gpu
+#print axioms decoupled_lookahead_strictly_cuts_gpu_idle_bytes
+#print axioms counterexample_bundled_lookahead_triples_gpu_stall_bytes
 
 end Kontinuum.ShannonEntropyBpat.ActorStagingAndDelimitedContinuationOverlapLaw

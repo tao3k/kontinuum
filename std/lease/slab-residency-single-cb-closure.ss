@@ -61,7 +61,6 @@
   slab-prefill-active-free-fill-admissible?
   slab-prefill-handoff-free-fill-cap
   slab-inram-shared-chunk-admissible?
-  slab-split-ind-max-misses
   slab-split-ind-proportional-max-misses
   slab-calm-cbf-extra-reserve-mib
   SlabResidencySingleCbAlgebra.)
@@ -657,12 +656,6 @@
          (fx= swapout-pps 0)
          (<= (* total-bytes 100) (* total-ram-mib 1048576 eff-max)))))
 
-;; Split-Ind per-wave rollback cap bounded in `[1, 6]` (legacy helper preserved for PBT compatibility).
-(def (slab-split-ind-max-misses
-       (m : :fixnum) (raw-mm : :fixnum) (cfg-cap : :fixnum)) => :fixnum
-  (let ((eff-cap (fxmax 1 (fxmin cfg-cap 6))))
-    (fxmin (fxmax 1 m) (fxmax 1 (fxmin raw-mm eff-cap)))))
-
 ;; Layer-proportional Split-Ind miss tolerance (1-to-1 with Lean 4 `splitIndProportionalMaxMisses`):
 ;; prevents premature bailout to 40-sync serial micro-waves on deep Near-RAM models (`m=40 -> 10`)
 ;; while remaining strictly bounded `<= m`.
@@ -672,21 +665,21 @@
          (prop (fxmin 12 (fxmax (fxmax 1 cfg-min) (fxquotient mm 4)))))
     (fxmin mm (fxmax (fxmax 1 raw-mm) prop))))
 
-;; Calm-UMA CBF streaming-cushion extra mmap reserve (`OR-CBF-1` in
+;; Calm-UMA CBF streaming-cushion extra reserve (`OR-CBF-1` & §5 in
 ;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
-;; When `press == 0 ∧ swp == 0 ∧ cold-evict? == #t`, `MADV_DONTNEED` prevents
-;; unbounded mmap page-cache accumulation while retaining `raw-res / 2` as a
-;; clean file-backed streaming cushion so Over-RAM Turn-1 SSD page-ins stay strictly
-;; in `p = 0` without triggering XNU VM compression storms.
+;; When `press == 0 ∧ swp == 0 ∧ cold-evict? == #t`:
+;;   - Direct `F_NOCACHE` (`direct-nocache? = #t`, `0 B` page-cache bloat): `raw-res / 4`.
+;;   - Page-cached `mmap` (`direct-nocache? = #f`): `raw-res / 2`.
 ;; Fails closed to full `raw-res` on any `press > 0 ∨ swp > 0 ∨ (not cold-evict?)`.
 (def (slab-calm-cbf-extra-reserve-mib
        (raw-res : :fixnum)
        (press : :fixnum)
        (swp : :fixnum)
-       (cold-evict? : :boolean)) => :fixnum
+       (cold-evict? : :boolean)
+       (direct-nocache? : :boolean := #f)) => :fixnum
   (let ((r (fxmax 0 raw-res)))
     (if (and (fx<= press 0) (fx<= swp 0) cold-evict?)
-      (fxquotient r 2)
+      (if direct-nocache? (fxquotient r 4) (fxquotient r 2))
       r)))
 
 (.def SlabResidencySingleCbAlgebra.
@@ -730,6 +723,5 @@
   prefill-active-free-fill?: slab-prefill-active-free-fill-admissible?
   prefill-handoff-fill-cap:  slab-prefill-handoff-free-fill-cap
   inram-shared-chunk-ok?:    slab-inram-shared-chunk-admissible?
-  split-ind-max-misses:      slab-split-ind-max-misses
   split-ind-prop-misses:     slab-split-ind-proportional-max-misses
   calm-cbf-extra-reserve:    slab-calm-cbf-extra-reserve-mib)

@@ -107,6 +107,8 @@
    (ring-slot-gpu-ep  : :s32vector)  ;; `SMH-1d`: per-slot GPU submission epoch for QSBR WAR safety
    (ring-slot-credits : :s32vector)  ;; bounded second-chance hit credits `[0 .. +staging-ring-max-credits+]`
    (ring-le2s         : :vector)     ;; `O(1)` reverse map `layer -> s32vector(E)` (`eid -> ring-slot | -1`)
+   (ring-slot-inflight : :u8vector)  ;; `1` while background async `F_NOCACHE` lookahead DMA owns slot
+   (pending-la-entries : :vector)    ;; bounded `4`-entry pending `#(slot layer eid tks n-tks)` descriptors
    (ring-clock-hand   : :fixnum)     ;; `SMH-1d`: clock replacement cursor in `[0 .. stage-cap - 1]`
    (ring-used-slots   : :s32vector)  ;; `SMH-1d`: slots touched in the pending staging call
    (ring-used-cnt     : :fixnum)     ;; `SMH-1d`: count of valid entries in `ring-used-slots`
@@ -162,7 +164,7 @@
       0 (make-s32vector n-layers 0) gfv dtv wtc wte 0 0 0 0 #f #f phv (make-s32vector n-experts -1)
       0 0 0 0 0 0 0 0 0 0 0 0 0 0
       0 (make-s32vector sc -1) (make-s32vector sc -1) (make-s32vector sc 0)
-      (make-s32vector sc 0) rl2s 0 (make-s32vector sc -1) 0
+      (make-s32vector sc 0) rl2s (make-u8vector sc 0) (make-vector 4 #f) 0 (make-s32vector sc -1) 0
       (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f 0 #f #f)))
 
 (def (pre-wired-transient-set-layer-strides! (stg : pre-wired-transient-staging) (li : :fixnum) (gu-st : :integer) (dn-st : :integer)) => :void
@@ -193,8 +195,16 @@
   (when (and (pre-wired-transient-staging? stg)
              (not (pre-wired-transient-staging-closed? stg)))
     (set! (pre-wired-transient-staging-closed? stg) #t)
-    (let ((prog (pre-wired-transient-staging-prog stg)))
+    (let ((prog (pre-wired-transient-staging-prog stg))
+          (pla  (pre-wired-transient-staging-pending-la-entries stg))
+          (rinf (pre-wired-transient-staging-ring-slot-inflight stg)))
       (when prog
+        (do ((j 0 (fx+ j 1))) ((fx>= j (vector-length pla)))
+          (let ((ent (vector-ref pla j)))
+            (when (vector? ent)
+              (gpu-prog-await-async-io-tickets! prog (vector-ref ent 3) (vector-ref ent 4))
+              (u8vector-set! rinf (vector-ref ent 0) 0)
+              (vector-set! pla j #f))))
         (let ((ind (pre-wired-transient-staging-ind-table stg)))
           (when ind
             (expert-slab-ind-close! ind prog)
@@ -884,7 +894,7 @@
                         buf-u32 m-base buf-u32 b-base buf-u32)))
           (lp (cdr gs) (fx+ gi 1) (cons nt nt-rev) (fx+ tot-t nt)))))))
 
-;; Legacy unpacked `8slice_batch` fallback packer (used only if grouped PSOs unavailable).
+;; Unpacked `8slice_batch` packer (used when grouped PSOs are unavailable).
 (def (pre-wired-transient-pack-batch-bks!
        (groups : :list) (ids-u32 : :u32vector) (tot-p : :fixnum) (E : :fixnum)
        (pstr-u32 : :fixnum) (gmap : :s32vector) (bks : :u32vector)) => :void
@@ -916,10 +926,11 @@
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
+         (cev?   (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))
          (xres   (slab-calm-cbf-extra-reserve-mib
                    (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib)
-                   press swp
-                   (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib)))
+                   press swp cev?
+                   (actor-staging-direct-nocache-vm-map-free? cev? #t)))
          (sbud   (live-adaptive-envelope-budget-mib
                    tram eavail margin hcap um2a-fl press swp
                    (:- (.@ ChatWaveConvergenceSpec. envelope-clean-share-pct) :fixnum)

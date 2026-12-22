@@ -45,7 +45,7 @@
                  live-recurrent-split-single-cb-batch-admissible?
                  split-ind-row-floor-q16)
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
-                 slab-split-ind-max-misses)
+                 slab-split-ind-proportional-max-misses)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
                  epistemic-mtp-roi-admissible-with-split-ind?)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
@@ -1288,7 +1288,7 @@
             (up   (dflash-clean-obs-next-ewma 4.09 5.09 #t #f #f)))
         (check (fl< (flabs (fl- down 5.59)) 1e-6) => #t)
         (check (fl< (flabs (fl- up 4.34)) 1e-6) => #t))
-      ;; 3. Bounded Split-MoE recovery ceiling strictly stays <= 6 (refuting low-residency m/3 thrash)
-      (check (slab-split-ind-max-misses 40 13 4) => 4)
-      (check (slab-split-ind-max-misses 40 13 13) => 6)
-      (check (slab-split-ind-max-misses 40 2 4) => 2))))
+      ;; 3. Layer-proportional Split-Ind recovery ceiling scales cleanly (`m=40 -> 10`, capped at 12)
+      (check (slab-split-ind-proportional-max-misses 40 4 4) => 10)
+      (check (slab-split-ind-proportional-max-misses 40 13 4) => 13)
+      (check (slab-split-ind-proportional-max-misses 8 2 4) => 4))))

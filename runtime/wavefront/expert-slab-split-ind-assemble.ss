@@ -92,10 +92,10 @@
                        (expert-slab-split-ind-table-gg-1cb-ready? tbl)
                        (fx>= bkt-id 0) (fx>= ymp-id 0)
                        (>= (gpu-program-moe-tmp-bytes prog) need-mt)))
-         (use-ig?  (and want-ig? (not use-gg?) (expert-slab-split-ind-table-ind-gate-ready? tbl)))
-         (use-cmp? (and use-ig? (expert-slab-split-ind-table-compact-plan-ready? tbl)))
-         (use-conc? (and use-ig? (wavefront-inram-concurrent-dag-enabled?)))
-         (moe-nd  (cond (use-gg? 4) (use-ig? 3) (else 2)))
+         (use-ig?  (and want-ig? (expert-slab-split-ind-table-ind-gate-ready? tbl)))
+         (use-cmp? (and use-ig? (not use-gg?) (expert-slab-split-ind-table-compact-plan-ready? tbl)))
+         (use-conc? (and use-ig? (not use-gg?) (wavefront-inram-concurrent-dag-enabled?)))
+         (moe-nd  (cond ((and use-gg? use-ig?) 5) (use-gg? 4) (use-ig? 3) (else 2)))
          (gbufs   (expert-slab-split-ind-table-e2addr-g-bufs tbl))
          (ubufs   (expert-slab-split-ind-table-e2addr-u-bufs tbl))
          (dbufs   (expert-slab-split-ind-table-e2addr-d-bufs tbl))
@@ -234,11 +234,14 @@
                  (set! fl-acc (cons (fx* cur +dev-disp-bytes+) fl-acc))
                  (cond
                    (use-gg?
-                    ;; 4-dispatch GPU-side 1-CB AMX Grouped-GEMM (`9 <= B <= 64` closed-set shortlist)
+                    ;; GPU-side 1-CB AMX Grouped-GEMM (`9 <= B <= 64` shortlists & warmed short prompts);
+                    ;; when `use-ig?` is active, emits `p-ag` right after `mg_moe_coalesce_res_1cb` so any
+                    ;; miss zeroes ALL downstream dense/GDN dispatches (`0` recurrent corruption!).
                     (let ((h-bkt (%h-dev bkt-id))
                           (h-ymp (%h-dev ymp-id))
                           (h-bkv (%h-dev (expert-slab-split-ind-table-gg-bk-valid-buf tbl)))
                           (h-ws  (%h-dev (expert-slab-split-ind-table-gg-wsrc-t1-buf tbl)))
+                          (ag-d  (if use-ig? 1 0))
                           (cmpk  (fxior (fxarithmetic-shift-left li 16)
                                         (fxior (fxarithmetic-shift-left (fxand kmin 255) 8)
                                                (fxior (fxarithmetic-shift-left (fxand root-b 63) 2)
@@ -249,20 +252,24 @@
                         (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-ids) (list 3 h-tw)
                               (list 4 h-bkt) (list 5 h-bkv) (list 6 h-mf))
                         (list (list 7 B) (list 8 K) (list 9 E) (list 10 ff-e) (list 11 H) (list 12 fl-root-q16) (list 13 cmpk)))
-                      (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref (expert-slab-split-ind-table-pso-gu-gg-v tbl) li) 0 0 0 128 1 1
+                      (when use-ig?
+                        (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ p-ag 1 1 1 256 1 1
+                          (list (list 0 h-mf) (list 1 h-alive))
+                          (list (list 2 0) (list 3 0))))
+                      (pack-gpu-dispatch-256b! tape (fx+ cur (fx+ 1 ag-d)) +dev-disp-indirect+ (s32vector-ref (expert-slab-split-ind-table-pso-gu-gg-v tbl) li) 0 0 0 128 1 1
                         (list (list 0 h-e2g) (list 1 h-e2u) (list 2 +dev-buf-dummy+) (list 3 +dev-buf-dummy+)
                               (list 4 h-ws) (list 5 h-hm) (list 6 h-bkt) (list 7 h-ma))
                         (list (list 8 H) (list 9 ff-e) (list 10 K) (list 11 act) (list 12 0) (list 13 0))
                         h-bkt 24)
-                      (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+ (s32vector-ref (expert-slab-split-ind-table-pso-dn-gg-v tbl) li) 0 0 0 128 1 1
+                      (pack-gpu-dispatch-256b! tape (fx+ cur (fx+ 2 ag-d)) +dev-disp-indirect+ (s32vector-ref (expert-slab-split-ind-table-pso-dn-gg-v tbl) li) 0 0 0 128 1 1
                         (list (list 0 h-e2d) (list 1 +dev-buf-dummy+) (list 2 h-ws) (list 3 h-ma)
                               (list 4 h-bkt) (list 5 h-ymp))
                         (list (list 6 H) (list 7 ff-e) (list 8 K) (list 9 0))
                         h-bkt 36)
-                      (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-tg+ (expert-slab-split-ind-table-pso-redk-renorm tbl) (%cdiv H 256) B 1 256 1 1
+                      (pack-gpu-dispatch-256b! tape (fx+ cur (fx+ 3 ag-d)) +dev-disp-tg+ (expert-slab-split-ind-table-pso-redk-renorm tbl) (%cdiv H 256) B 1 256 1 1
                         (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bkv) (list 3 h-ym) (list 4 h-mf))
                         (list (list 5 H) (list 6 K)))
-                      (set! cur (fx+ cur 4))))
+                      (set! cur (fx+ cur (fx+ 4 ag-d)))))
                    (use-cmp?
                     ;; 1-TG Fused Plan/Gate + Compact Indirect GU + 4-Warp Compact Down
                     ;; On `2 <= B <= 4 && K <= 16` with `Q4_K`/`Q6_K`, engage Unique-EID Multi-Row
@@ -436,7 +443,9 @@
                          (kind (u8-ref-u32-le ftape off))
                          (pso  (u8-ref-u32-le ftape (fx+ off 4))))
                     (cond
-                      ((or (fx= kind +gpu-disp-barrier+) (fx= kind +dev-disp-use-weights+))
+                      ((or (fx= kind +gpu-disp-barrier+)
+                           (fx= kind +dev-disp-use-weights+)
+                           (fx= kind +dev-disp-indirect+))
                        (void))
                       (use-cmp?
                        (cond
@@ -507,7 +516,7 @@
                         (u8-put-u32-le! ftape (fx+ (car pr) 176) (cdr pr))
                         (u8-put-u32-le! ftape (fx+ (car pr) 180) tot-u32))
                       g-offs)))
-                (values ok-g? ftape fnd fp0 fp1 ok-tpl? fsd ffl use-gg? trim-u32 conc-used? (and ig-ok? use-cmp?))))))))))
+                (values ok-g? ftape fnd fp0 fp1 ok-tpl? fsd ffl use-gg? trim-u32 conc-used? (and ig-ok? (or use-cmp? use-gg?)))))))))))
 
 (def (%assemble-sb!
        (tbl : expert-slab-split-ind-table) prog (enc : graph-tape-encoder)

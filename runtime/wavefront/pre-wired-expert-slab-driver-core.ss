@@ -373,11 +373,13 @@
                                        (pre-wired-transient-staging-evict-cold-mmap? stg)
                                        (graph-tape-encoder-shortlist-buf-id enc)
                                        (graph-tape-encoder-shortlist-len enc))))
-                         (pre-wired-overram-prefill-compact!
-                           (:- foc pre-wired-residency-stratum-ctx) B K E ids-u32 ws-f32
-                           (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
-                           liveh sc fl-eff sp-row (pre-wired-transient-staging-evict-cold-mmap? stg)
-                           sl-bk?)))
+                         (let ((t2-l (let ((rl2 (pre-wired-transient-staging-ring-le2s stg)))
+                                       (and (fx>= li 0) (fx< li (vector-length rl2)) (vector-ref rl2 li)))))
+                           (pre-wired-overram-prefill-compact!
+                             (:- foc pre-wired-residency-stratum-ctx) B K E ids-u32 ws-f32
+                             (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
+                             liveh sc fl-eff sp-row (pre-wired-transient-staging-evict-cold-mmap? stg)
+                             sl-bk? t2-l))))
                       ((ect-moe-fpv-compact-eligible? fused? (pre-wired-expert-slab-driver-cert-alpha-q16 drv) B cap E sc sp-row)
                        (ect-moe-fpv-prefix-compact! pool li B K E ids-u32 ws-f32 sc sp-row))
                       (fused?
@@ -388,13 +390,15 @@
                          (cond
                            ((and (pre-wired-residency-stratum-ctx? foc) (pre-wired-residency-stratum-ctx-over-ram? (:- foc pre-wired-residency-stratum-ctx)) pf? (fx>= B 4))
                             (let ((sl-pf? (and (fx>= (graph-tape-encoder-shortlist-buf-id enc) 0)
-                                               (fx> (graph-tape-encoder-shortlist-len enc) 0))))
+                                               (fx> (graph-tape-encoder-shortlist-len enc) 0)))
+                                  (t2-l   (let ((rl2 (pre-wired-transient-staging-ring-le2s stg)))
+                                            (and (fx>= li 0) (fx< li (vector-length rl2)) (vector-ref rl2 li)))))
                               (pre-wired-overram-prefill-compact!
                                 (:- foc pre-wired-residency-stratum-ctx) B K E ids-u32 ws-f32
                                 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
                                 liveh sc fl-eff (if pf? (fx- B 1) 0)
                                 (pre-wired-transient-staging-evict-cold-mmap? stg)
-                                sl-pf?)))
+                                sl-pf? t2-l)))
                            ((ect-moe-prefill-union-compact-ok? pf? B fl-eff cap liveh E)
                             (live-prefill-residency-union-compact! B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) sc (active-headroom-prefill-cold-union-cap) fl-eff k-min (if pf? (fx- B 1) 0)))
                            (else
@@ -702,6 +706,8 @@
         (let lp ((idx 0) (prev-top1 -1) (lay0-top1 -1))
           (if (fx>= idx m)
             (begin
+              (pre-wired-split-reap-pending-lookahead!
+                stg (pre-wired-expert-slab-driver-split-up drv) prog pool -1)
               (when (fx> t2-hits 0)
                 (set! (pre-wired-transient-staging-stage-ring-hits stg)
                   (fx+ (pre-wired-transient-staging-stage-ring-hits stg) t2-hits)))

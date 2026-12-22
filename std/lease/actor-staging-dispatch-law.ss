@@ -38,7 +38,10 @@
   staging-ring-credit-inc
   staging-ring-credit-decay
   staging-ring-second-chance-action
-  staging-ring-lookahead-credit-safe?)
+  staging-ring-lookahead-credit-safe?
+  staging-ring-second-chance-action-with-inflight
+  staging-ring-lookahead-async-safe?
+  async-lookahead-gpu-bind-safe?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -274,3 +277,33 @@
   (and (staging-ring-lookahead-slot-safe?
          pinned-in-call? slot-gpu-ep completed-gpu-ep slot-layer cur-layer)
        (fx<= credits 0)))
+
+;; Decoupled GPU-Overlapped Non-Blocking `li -> li+1` Co-Router Async Staging
+;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §12):
+;; Strictly protects in-flight background DMA destination slots from eviction,
+;; lookahead clobber, and premature GPU `e2addr` publication (`0` torn reads!).
+(def (staging-ring-second-chance-action-with-inflight
+       (pinned-in-call? : :boolean)
+       (inflight? : :boolean)
+       (slot-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)
+       (credits : :fixnum)) => :symbol
+  (staging-ring-second-chance-action
+    (or pinned-in-call? inflight?) slot-gpu-ep completed-gpu-ep credits))
+
+(def (staging-ring-lookahead-async-safe?
+       (pinned-in-call? : :boolean)
+       (inflight? : :boolean)
+       (slot-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)
+       (slot-layer : :fixnum)
+       (cur-layer : :fixnum)
+       (credits : :fixnum)) => :boolean
+  (and (not inflight?)
+       (staging-ring-lookahead-credit-safe?
+         pinned-in-call? slot-gpu-ep completed-gpu-ep slot-layer cur-layer credits)))
+
+(def (async-lookahead-gpu-bind-safe?
+       (dma-done? : :boolean)
+       (inflight? : :boolean)) => :boolean
+  (and dma-done? (not inflight?)))

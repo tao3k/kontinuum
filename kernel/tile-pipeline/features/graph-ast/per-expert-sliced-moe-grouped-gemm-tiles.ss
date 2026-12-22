@@ -390,7 +390,14 @@
        (if (>= fl (u 65536))
          ((set! ok (?: (== res_k act_k) (u 1) (u 0))))
          ((if (not is_root)
-            ((set! ok (?: (or (and (< fl (u 52429)) (>= res_k (u 1))) (== res_k act_k)) (u 1) (u 0))))
+            ((set! ok (?: (or (== res_k act_k)
+                              (and (< fl (u 52429))
+                                   (?: sl_c4
+                                       (>= res_k (u 1))
+                                       (and (>= res_k (u 2))
+                                            (> tot_w (f 0.0))
+                                            (>= (* res_w (f 65536.0)) (* tot_w (f 32768.0)))))))
+                          (u 1) (u 0))))
             ((decl uint fl_admit (?: (>= fl (u 52429)) fl
                                      (?: (>= fl (u 42598)) (u 39322)
                                          (?: (>= fl (u 39322)) (u 32768) (u 16384)))))

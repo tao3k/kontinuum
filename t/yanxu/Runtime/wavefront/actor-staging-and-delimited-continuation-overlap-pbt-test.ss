@@ -19,8 +19,10 @@
         :std/sync/atomic
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+        :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+        :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops)
 
 (export actor-staging-and-delimited-continuation-overlap-pbt-test)
@@ -211,4 +213,29 @@
       (check (staging-ring-lookahead-credit-safe? #f 10 10 2 5 0) => #t)
       (check (staging-ring-lookahead-credit-safe? #f 10 10 2 5 1) => #f)
       (check (staging-ring-lookahead-credit-safe? #f 10 10 2 5 3) => #f)
-      (check (staging-ring-lookahead-credit-safe? #f 10 10 5 5 0) => #f))))
+      (check (staging-ring-lookahead-credit-safe? #f 10 10 5 5 0) => #f))
+
+    (test-case "Decoupled async F_NOCACHE lookahead inflight safety & Direct-I/O calm CBF reserve"
+      ;; Inflight background DMA slot is NEVER evicted/decayed or clobbered by lookahead
+      (check (staging-ring-second-chance-action-with-inflight #f #t 10 10 0) => 'skip)
+      (check (staging-ring-second-chance-action-with-inflight #f #t 10 10 3) => 'skip)
+      (check (staging-ring-second-chance-action-with-inflight #f #f 10 10 0) => 'evict)
+      (check (staging-ring-second-chance-action-with-inflight #f #f 10 10 2) => 'decay)
+      (check (staging-ring-lookahead-async-safe? #f #t 10 10 2 5 0) => #f)
+      (check (staging-ring-lookahead-async-safe? #f #f 10 10 2 5 0) => #t)
+      (check (staging-ring-lookahead-async-safe? #f #f 10 10 2 5 1) => #f)
+      ;; GPU indirection bind requires DMA completed AND inflight flag cleared (`0` torn reads)
+      (check (async-lookahead-gpu-bind-safe? #f #t) => #f)
+      (check (async-lookahead-gpu-bind-safe? #f #f) => #f)
+      (check (async-lookahead-gpu-bind-safe? #t #t) => #f)
+      (check (async-lookahead-gpu-bind-safe? #t #f) => #t)
+      ;; Direct F_NOCACHE calm-UMA reserve reclaims +896 MiB (raw/4 vs raw/2) and fails closed on pressure
+      (check (slab-calm-cbf-extra-reserve-mib 3584 0 0 #t #t) => 896)
+      (check (slab-calm-cbf-extra-reserve-mib 3584 0 0 #t #f) => 1792)
+      (check (slab-calm-cbf-extra-reserve-mib 3584 1 0 #t #t) => 3584)
+      (check (slab-calm-cbf-extra-reserve-mib 3584 0 1 #t #t) => 3584)
+      (check (slab-calm-cbf-extra-reserve-mib 3584 0 0 #f #t) => 3584)
+      ;; Already-retired async I/O tickets (`-1`) terminate immediately in both poll and await
+      (let ((done-tks (s32vector -1 -1 -1)))
+        (check (gpu-prog-poll-async-io-tickets! #f done-tks 3) => 0)
+        (check (gpu-prog-await-async-io-tickets! #f done-tks 3) => 0)))))

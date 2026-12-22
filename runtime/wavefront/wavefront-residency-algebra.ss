@@ -422,7 +422,8 @@
 ;; Uses `quiescent-free-fill-headroom-floor-mib` for already-budgeted Tier-1 slots
 ;; while strictly forbidding any fill under OS pressure (`prs > 0`) or swap (`swp > 0`).
 (def (ect-moe-quiescent-free-fill-cap
-       (default-max : :fixnum) (n-layers : :fixnum) (slice-bytes : :integer)) => :fixnum
+       (default-max : :fixnum) (n-layers : :fixnum) (slice-bytes : :integer)
+       (slack-div-opt #f)) => :fixnum
   (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
          (dcap (fxmax default-max (:- (.@ sp quiescent-free-fill-max-per-layer) :fixnum)))
          (tel  (host-os-detailed-memory-telemetry))
@@ -430,7 +431,9 @@
          (prs  (host-memory-telemetry-kernel-pressure-level tel))
          (swp  (host-memory-telemetry-swapout-pages-per-s tel))
          (flr  (:- (.@ sp quiescent-free-fill-headroom-floor-mib) :fixnum))
-         (sdiv (:- (.@ sp premount-slack-divisor) :fixnum))
+         (sdiv (if (and (fixnum? slack-div-opt) (fx>= (:- slack-div-opt :fixnum) 2))
+                 (:- slack-div-opt :fixnum)
+                 (:- (.@ sp premount-slack-divisor) :fixnum)))
          (trb  (* (:- (.@ sp premount-tight-round-mib) :fixnum) 1048576))
          (tcap (:- (.@ sp premount-tight-max-cap) :fixnum)))
     (slab-headroom-safe-fill-cap av flr prs swp n-layers slice-bytes dcap sdiv trb tcap)))

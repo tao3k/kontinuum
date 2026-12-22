@@ -640,6 +640,10 @@
         (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))
         (attractor-escapes . ,d.escape-count)
         (mtp-roi-skips     . ,(speculative-roi-gate-roi-skips d.mtp-roi-gate))
+        (mtp-passed-ewma   . ,d.mtp-passed-ewma)
+        (mtp-tested-ewma   . ,d.mtp-tested-ewma)
+        (mtp-entry-us      . ,d.mtp-entry-num-ewma)
+        (mtp-marg-us       . ,d.mtp-marg-num-ewma)
         (quotient         . ,(and (canonical-quotient-session? d.quotient-opt)
                                   (quotient-session-stats (:- d.quotient-opt canonical-quotient-session))))))))
 

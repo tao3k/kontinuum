@@ -243,7 +243,8 @@
        (e2s-s32 : :s32vector) (live-hot : :fixnum)
        (stage-cap : :fixnum) (floor-q16 : :fixnum)
        (spine-row : :fixnum) (evict-cold-mmap? : :boolean)
-       (shortlist-spine-bounded-kl? : :boolean := #f))
+       (shortlist-spine-bounded-kl? : :boolean := #f)
+       (t2-e2s-opt #f))
   (let* ((pol       WavefrontResidencyStratumPolicy.)
          (over?     (pre-wired-residency-stratum-ctx-over-ram? ctx))
          (base-ccap (wavefront-over-ram-prefill-batch-cold-cap
@@ -260,14 +261,34 @@
                   (fx>= (f32vector-length ws-f32) (fx* B K))))
       (values 0 0 0 (fxmax 0 B) #f 0)
       (let* ((e2s-len (s32vector-length e2s-s32))
+             (t2-v    (and (s32vector? t2-e2s-opt) (:- t2-e2s-opt :s32vector)))
+             (t2-len  (if t2-v (s32vector-length t2-v) 0))
+             (t2-cap  (fxmax 0 (fx- stage-cap base-ccap)))
+             (t2-res  (make-u8vector E 0))
+             (t2-used 0)
              (admit   (make-u8vector E 0))
              (zcmass  (make-f32vector E 0.0))
              (cmass   (make-f32vector E 0.0))
              (sp-used 0)
              (zw 0) (cd 0) (rp 0) (re (if shortlist-spine-bounded-kl? 0 1)) (any-ren? #f))
+        ;; Pre-mark Tier-2 GPU-resident ring experts (`0` NVMe reads!) within `t2-cap <= stage-cap - base-ccap`
+        ;; so `t2-used + cold-admitted <= stage-cap` (`nw == 1`) holds unconditionally.
+        (when (and t2-v (fx> t2-cap 0))
+          (let ((tot-p (fx* B K)))
+            (do ((i 0 (fx+ i 1))) ((or (fx>= i tot-p) (fx>= t2-used t2-cap)))
+              (let ((e (u32vector-ref ids-u32 i)))
+                (when (and (fx>= e 0) (fx< e E) (fx< e t2-len)
+                           (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                           (fx>= (s32vector-ref t2-v e) 0)
+                           (fx= (u8vector-ref t2-res e) 0))
+                  (u8vector-set! t2-res e 1)
+                  (set! t2-used (fx+ t2-used 1)))))))
+        (let ((in-res? (lambda (e)
+                         (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                             (not (fx= (u8vector-ref t2-res e) 0))))))
         ;; 1. Spine row `sp-r` admission:
         ;;    - Open-vocab prefill (`shortlist-spine-bounded-kl? = #f`): unconditionally
-        ;;      admit ALL cold experts on `sp-r` (`100%` exact).
+        ;;      admit ALL non-(Tier-1 ∪ Tier-2) cold experts on `sp-r` (`100%` exact).
         ;;    - Closed-set grammar shortlist (`SMH-4a`, `shortlist-spine-bounded-kl? = #t`):
         ;;      resident-first `BoundedKl` (`k-min`, `floor-q16`) + Top-1 protection
         ;;      (`top1Dropped = 0`), matching `B = 1` / `B = 4` decode exactly!
@@ -277,7 +298,7 @@
               (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
                     (w (f32vector-ref ws-f32 (fx+ sbase k))))
                 (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
-                  (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                  (when (and (not (in-res? e))
                              (fx= (u8vector-ref admit e) 0))
                     (u8vector-set! admit e 1)
                     (set! sp-used (fx+ sp-used 1))))))
@@ -288,7 +309,7 @@
                   (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
                     (set! sp-tot (fl+ sp-tot w))
                     (when (fl> w t1-w) (set! t1-w w) (set! t1-e e))
-                    (when (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                    (when (in-res? e)
                       (set! sp-kn (fx+ sp-kn 1))
                       (set! sp-ksum (fl+ sp-ksum w))))))
               ;; Closed-set shortlist cold budget (`shortlistClosedSetColdBudget`): on closed-set shortlist waves
@@ -296,17 +317,17 @@
               ;; (zero-coverage infinite distortion); already-covered spine rows pay 0 SSD I/O!
               (when (and (fx= sp-kn 0)
                          (fx>= t1-e 0)
-                         (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                         (not (in-res? t1-e))
                          (fx= (u8vector-ref admit t1-e) 0))
                 (u8vector-set! admit t1-e 1)
                 (set! sp-used (fx+ sp-used 1))
                 (set! sp-kn (fx+ sp-kn 1))
                 (set! sp-ksum (fl+ sp-ksum t1-w))))))
         (let ((ccap (if shortlist-spine-bounded-kl?
-                      (fxmin 1 (fxmax 0 stage-cap))
-                      base-ccap)))
+                      (fxmin 1 (fxmax 0 (fx- stage-cap t2-used)))
+                      (fxmin base-ccap (fxmax 0 (fx- stage-cap t2-used))))))
         ;; 2. `OS-1` Shannon Demand-Only Cold Mass Accumulation:
-        ;;    Skip bulk rows already covered by Tier-1 hot + spine-admitted experts above
+        ;;    Skip bulk rows already covered by (Tier-1 ∪ Tier-2) + spine-admitted experts above
         ;;    `floor-q16` & `k-min` (0 wasted cold SSD reads!); accumulate demand ONLY for deficit rows.
         (do ((b 0 (fx+ b 1))) ((fx>= b B))
           (unless (fx= b sp-r)
@@ -317,7 +338,7 @@
                   (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
                     (set! tot (fl+ tot w))
                     (when (fl> w t1-w) (set! t1-w w) (set! t1-e e))
-                    (when (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                    (when (or (in-res? e)
                               (not (fx= (u8vector-ref admit e) 0)))
                       (set! hcnt (fx+ hcnt 1))
                       (set! hsum (fl+ hsum w))))))
@@ -325,23 +346,23 @@
                          (overram-prefill-bulk-row-has-deficit? hcnt k-min hsum tot floor-q16))
                 ;; `SMH-3b`: Zero-coverage bulk rows (`hcnt == 0`, infinite distortion!)
                 ;; register their Top-1 cold expert into `zcmass` for strict priority admission
-                ;; inside `ccap <= stage-cap` before partial-coverage deficit rows (`hcnt >= 1`).
+                ;; inside `ccap <= stage-cap - t2-used` before partial-coverage deficit rows (`hcnt >= 1`).
                 (when (and (fx= hcnt 0) (fx>= t1-e 0)
-                           (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                           (not (in-res? t1-e))
                            (fx= (u8vector-ref admit t1-e) 0))
                   (f32vector-set! zcmass t1-e (fl+ (f32vector-ref zcmass t1-e) t1-w)))
                 (do ((k 0 (fx+ k 1))) ((fx>= k K))
                   (let ((e (u32vector-ref ids-u32 (fx+ base k)))
                         (w (f32vector-ref ws-f32 (fx+ base k))))
                     (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
-                               (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                               (not (in-res? e))
                                (fx= (u8vector-ref admit e) 0))
                       (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w)))))
                 (when (and (fx>= t1-e 0)
-                           (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                           (not (in-res? t1-e))
                            (fx= (u8vector-ref admit t1-e) 0))
                   (f32vector-set! cmass t1-e (fl+ (f32vector-ref cmass t1-e) (fl* 2.0 t1-w))))))))
-        ;; 2.5. `SMH-3b` Zero-Coverage Infinite-Distortion Priority Admission inside `ccap <= stage-cap`.
+        ;; 2.5. `SMH-3b` Zero-Coverage Infinite-Distortion Priority Admission inside `ccap <= stage-cap - t2-used`.
         (let zlp ()
           (when (fx< sp-used ccap)
             (let ((be -1) (bw 0.0))
@@ -381,15 +402,15 @@
                     (begin
                       (set! vn (fx+ vn 1)) (set! tot (fl+ tot w))
                       (when (fl> w t1-w) (set! t1-w w) (set! t1-k k))
-                      (when (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                      (when (or (in-res? e)
                                 (not (fx= (u8vector-ref admit e) 0)))
                         (set! kn (fx+ kn 1)) (set! ksum (fl+ ksum w))))
                     (set! zw (fx+ zw 1)))))
-              ;; Never zero a row: if `kn == 0`, protect `t1-k` (admitting if `sp-used < stage-cap`).
+              ;; Never zero a row: if `kn == 0`, protect `t1-k` (admitting if `t2-used + sp-used < stage-cap`).
               (let ((prot-t1? (and (fx= kn 0) (fx>= t1-k 0))))
                 (when prot-t1?
                   (let ((e1 (u32vector-ref ids-u32 (fx+ base t1-k))))
-                    (when (and (fx< sp-used stage-cap) (fx>= e1 0) (fx< e1 E) (fx= (u8vector-ref admit e1) 0))
+                    (when (and (fx< (fx+ t2-used sp-used) stage-cap) (fx>= e1 0) (fx< e1 E) (fx= (u8vector-ref admit e1) 0))
                       (u8vector-set! admit e1 1)
                       (set! sp-used (fx+ sp-used 1)))
                     (set! kn 1) (set! ksum t1-w)))
@@ -405,7 +426,7 @@
                               (w (f32vector-ref ws-f32 (fx+ base k))))
                           (if (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
                                    (or (and prot-t1? (fx= k t1-k))
-                                       (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                                       (in-res? e)
                                        (not (fx= (u8vector-ref admit e) 0))))
                             (f32vector-set! ws-f32 (fx+ base k)
                               (if (and prot-t1? (fx= k t1-k)) tot (fl* w sc-f)))
@@ -417,7 +438,7 @@
           (fx+ (pre-wired-residency-stratum-ctx-compact-waves ctx) 1))
         (set! (pre-wired-residency-stratum-ctx-compact-pruned-rows ctx)
           (fx+ (pre-wired-residency-stratum-ctx-compact-pruned-rows ctx) rp))
-        (values zw cd rp re any-ren? cd))))))
+        (values zw cd rp re any-ren? cd)))))))
 
 (def (pre-wired-residency-stratum-close! ctx prog) => :void
   (when (pre-wired-residency-stratum-ctx? ctx)

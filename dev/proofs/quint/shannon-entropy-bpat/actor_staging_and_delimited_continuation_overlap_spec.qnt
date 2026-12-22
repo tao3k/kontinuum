@@ -41,6 +41,11 @@ module actor_staging_and_delimited_continuation_overlap_spec {
   // Shannon Second-Chance (LFU-Credit) Tier-2 Ring Replacement state
   var warmSlotCredit: int
   var warmSlotEvictedByLookahead: bool
+  // Decoupled non-blocking background `li -> li+1` lookahead DMA state
+  var bgLookaheadInflight: int
+  var bgLookaheadPublished: bool
+  var bgLookaheadTornBind: bool
+  var bgLookaheadEvictedInflight: bool
 
   pure def minInt(a: int, b: int): int = if (a <= b) a else b
   pure def maxInt(a: int, b: int): int = if (a >= b) a else b
@@ -105,6 +110,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = 0,
     warmSlotCredit' = 0,
     warmSlotEvictedByLookahead' = false,
+    bgLookaheadInflight' = 0,
+    bgLookaheadPublished' = false,
+    bgLookaheadTornBind' = false,
+    bgLookaheadEvictedInflight' = false,
   }
 
   // Host topology & slab capacity adapt dynamically (zero hardcoded machine assumptions)
@@ -140,6 +149,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       pinnedSmpCarriers' = pinnedSmpCarriers,
       warmSlotCredit' = warmSlotCredit,
       warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+      bgLookaheadInflight' = bgLookaheadInflight,
+      bgLookaheadPublished' = bgLookaheadPublished,
+      bgLookaheadTornBind' = bgLookaheadTornBind,
+      bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
     }
   }
 
@@ -175,6 +188,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       pinnedSmpCarriers' = pinnedSmpCarriers,
       warmSlotCredit' = warmSlotCredit,
       warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+      bgLookaheadInflight' = bgLookaheadInflight,
+      bgLookaheadPublished' = bgLookaheadPublished,
+      bgLookaheadTornBind' = bgLookaheadTornBind,
+      bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
     }
   }
 
@@ -210,6 +227,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       pinnedSmpCarriers' = pinnedSmpCarriers,
       warmSlotCredit' = warmSlotCredit,
       warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+      bgLookaheadInflight' = bgLookaheadInflight,
+      bgLookaheadPublished' = bgLookaheadPublished,
+      bgLookaheadTornBind' = bgLookaheadTornBind,
+      bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
     }
   }
 
@@ -243,6 +264,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = warmSlotCredit,
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // Metal GPU finishes command buffer, advancing `completedGpuEp`.
@@ -273,6 +298,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = warmSlotCredit,
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // Toggle `with-commit-barrier` around SSE emission boundaries.
@@ -303,6 +332,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = warmSlotCredit,
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // Native `:std/control` `shift-one-shot-to-control-prompt`: park Actor A while
@@ -335,6 +368,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = warmSlotCredit,
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // One-shot resume via atomic 60-bit header CAS (`pending -> resumed`, `inv = 1`).
@@ -367,6 +404,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = warmSlotCredit,
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // Deterministic abort (`pending -> aborted`, affine resources drained).
@@ -397,6 +438,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = warmSlotCredit,
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // True N:M non-blocking async F_NOCACHE submission: N >> M logical Actors
@@ -430,15 +475,20 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       pinnedSmpCarriers' = 0,
       warmSlotCredit' = warmSlotCredit,
       warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+      bgLookaheadInflight' = bgLookaheadInflight,
+      bgLookaheadPublished' = bgLookaheadPublished,
+      bgLookaheadTornBind' = bgLookaheadTornBind,
+      bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
     }
   }
 
   // Non-blocking completion handler retires async NVMe DMA slots & wakes parked Actors.
   action stepCompleteAsyncNmIo = {
     nondet done = oneOf(Set(1, 3, 9, 18, 36, 64))
-    val retired = minInt(asyncIoInflight, done)
+    val nonBg = asyncIoInflight - bgLookaheadInflight
+    val retired = minInt(nonBg, done)
     all {
-      asyncIoInflight > 0,
+      nonBg > 0,
       stageCap' = stageCap,
       hostProcs' = hostProcs,
       innerStripes' = innerStripes,
@@ -464,6 +514,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       pinnedSmpCarriers' = 0,
       warmSlotCredit' = warmSlotCredit,
       warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+      bgLookaheadInflight' = bgLookaheadInflight,
+      bgLookaheadPublished' = bgLookaheadPublished,
+      bgLookaheadTornBind' = bgLookaheadTornBind,
+      bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
     }
   }
 
@@ -507,6 +561,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       pinnedSmpCarriers' = 0,
       warmSlotCredit' = warmSlotCredit,
       warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+      bgLookaheadInflight' = bgLookaheadInflight,
+      bgLookaheadPublished' = bgLookaheadPublished,
+      bgLookaheadTornBind' = bgLookaheadTornBind,
+      bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
     }
   }
 
@@ -537,6 +595,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = ringCreditInc(warmSlotCredit),
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   // Second-chance clock pass decays warm slot credit instead of immediately clobbering it.
@@ -568,6 +630,83 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     pinnedSmpCarriers' = pinnedSmpCarriers,
     warmSlotCredit' = ringCreditDecay(warmSlotCredit),
     warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = bgLookaheadInflight,
+    bgLookaheadPublished' = bgLookaheadPublished,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
+  }
+
+  // Launch decoupled non-blocking background `li -> li+1` lookahead DMA into an unpinned,
+  // zero-credit, non-inflight Tier-2 slot WITHOUT blocking GPU `Plan(li)` resume (`e2addr` stays 0!).
+  action stepLaunchDecoupledBgLookahead = all {
+    bgLookaheadInflight == 0,
+    warmSlotCredit == 0,
+    asyncIoInflight + 3 <= maxAsyncIoSlots,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors + 3,
+    asyncIoInflight' = asyncIoInflight + 3,
+    pinnedSmpCarriers' = 0,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = 3,
+    bgLookaheadPublished' = false,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
+  }
+
+  // Reap completed background lookahead stripes and publish `e2addr` strictly AFTER DMA completes (`0` torn reads!).
+  action stepReapPublishBgLookahead = all {
+    bgLookaheadInflight > 0,
+    asyncIoInflight >= bgLookaheadInflight,
+    logicalActors >= bgLookaheadInflight,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors - bgLookaheadInflight,
+    asyncIoInflight' = asyncIoInflight - bgLookaheadInflight,
+    pinnedSmpCarriers' = 0,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+    bgLookaheadInflight' = 0,
+    bgLookaheadPublished' = true,
+    bgLookaheadTornBind' = bgLookaheadTornBind,
+    bgLookaheadEvictedInflight' = bgLookaheadEvictedInflight,
   }
 
   action step = any {
@@ -585,6 +724,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     stepQuiescentLookaheadBatch,
     stepTier2HitCredit,
     stepSecondChanceDecay,
+    stepLaunchDecoupledBgLookahead,
+    stepReapPublishBgLookahead,
   }
 
   val invAdaptiveWorkerBounds =
@@ -625,11 +766,19 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     warmSlotCredit <= maxRingCredits and
     not(warmSlotEvictedByLookahead)
 
+  val invDecoupledBgLookaheadSafety =
+    bgLookaheadInflight >= 0 and
+    bgLookaheadInflight <= asyncIoInflight and
+    not(bgLookaheadTornBind) and
+    not(bgLookaheadEvictedInflight) and
+    (bgLookaheadPublished implies bgLookaheadInflight == 0)
+
   val invAll =
     invAdaptiveWorkerBounds and
     invAtomicBarrierVisibility and
     invQsbrWarSafety and
     invDelimitedOneShotLinearity and
     invTrueNmZeroCarrierPinning and
-    invSecondChanceRingSafety
+    invSecondChanceRingSafety and
+    invDecoupledBgLookaheadSafety
 }

@@ -595,7 +595,7 @@
                                               (nl0   (if (vector? lays0) (vector-length lays0) 0))
                                               (E0    (if (pre-wired-pool-state? pool0) (pre-wired-pool-state-n-experts pool0) 0))
                                               ;; Check digest-admissibility (`sediment_admissible_breaks_double_deadlock`),
-                                              ;; never bare `file-exists?`, so stale legacy path-hash files recalibrate!
+                                              ;; never bare `file-exists?`, so stale path-hash files recalibrate!
                                               (sed-ex? (and (host-storage-file-exists? sed-p)
                                                             (expert-sediment-file-admissible?
                                                               sed-p (expert-model-identity-digest gguf) nl0 E0 #t)))
@@ -643,7 +643,6 @@
                                                           (pool (pre-wired-expert-slab-driver-pool pdrv))
                                                           (nl   (if (vector? lays) (vector-length lays) 0))
                                                           (sb   (if (fx> nl 0) (let ((l0 (vector-ref lays 0))) (+ (pre-wired-slab-layer-gu-stride l0) (pre-wired-slab-layer-up-stride l0) (pre-wired-slab-layer-dn-stride l0))) 0))
-                                                          (raw-q (if (and (fx> nl 0) (> sb 0)) (ect-moe-quiescent-free-fill-cap 20 nl sb) 0))
                                                           (qcap (if (and (pre-wired-pool-state? pool) (fx> nl 0) (> sb 0))
                                                                   (let* ((cap0 (pre-wired-pool-state-cap-per-layer pool))
                                                                          (E0   (pre-wired-pool-state-n-experts pool))
@@ -651,17 +650,19 @@
                                                                          (hot0 (if (pre-wired-transient-staging? stg0)
                                                                                  (pre-wired-transient-layer-live-hot stg0 0)
                                                                                  0))
-                                                                         ;; `SMH-2a`: Subtract actual live `hot0` (never assumed `cap0 / 2`)
-                                                                         ;; so cold Turn-1 reaches warm Split-Ind residency while reserving `>= 16` slots.
-                                                                         (tgt  (ect-moe-premount-deficit-slots hot0 cap0 E0 40 16)))
-                                                                    (fxmin tgt (ect-moe-premount-target-fill-cap raw-q cap0 nl E0 sb)))
-                                                                  raw-q))
+                                                                         ;; `SMH-2a` + `SMH-2e`: Fill up to `min(cap0 - 16, 40% * E0) - hot0`
+                                                                         ;; strictly bounded by live free-RAM headroom (`0` evictions, `ΔSwapouts = 0`),
+                                                                         ;; without the stale `16`-slot bottleneck that left Turn 1 cold!
+                                                                         (tgt  (ect-moe-premount-deficit-slots hot0 cap0 E0 40 16))
+                                                                         (rq   (ect-moe-quiescent-free-fill-cap (fxmax 1 tgt) nl sb (if (fx= prs 0) 2 4))))
+                                                                    (fxmin tgt rq))
+                                                                  0))
                                                           (qtel   (host-os-detailed-memory-telemetry))
                                                           (qram   (fxmax 2048 (host-memory-telemetry-total-ram-mib qtel)))
                                                           (qgcap  (host-memory-telemetry-gpu-working-set-cap-mib qtel))
                                                           (qfloor (adaptive-os-floor-mib qram qgcap)))
                                                      (when (and (not (%should-yield?))
-                                                                (eq? (idwr-plan-stratum2-regime wplan2) 'overram-capsule-ring)
+                                                                (idwr-plan-overram-quiescent-residency? wplan2)
                                                                 (fx> qcap 0)
                                                                 (>= (full-rt-live-avail-ram-mb) qfloor)
                                                                 (wave-gov-quiescent-promote-admissible? #t 0 prs))
@@ -941,7 +942,7 @@
             (ap     (active-idwr-runtime-module-plan)))
         (when (and pdrv-q
                    (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
-                   (and ap (eq? (idwr-plan-stratum2-regime ap) 'overram-capsule-ring))
+                   (and ap (idwr-plan-overram-quiescent-residency? ap))
                    (wave-gov-quiescent-promote-admissible? #t 0 prs))
           (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
       (unless (or (pre-wired-expert-slab-driver-for-prog prog)

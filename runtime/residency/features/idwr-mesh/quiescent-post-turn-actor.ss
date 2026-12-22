@@ -284,7 +284,7 @@
                             (ap     (active-idwr-runtime-module-plan)))
                         (when (and pdrv-q
                                    (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
-                                   (and ap (eq? (idwr-plan-stratum2-regime ap) 'overram-capsule-ring))
+                                   (and ap (idwr-plan-overram-quiescent-residency? ap))
                                    (wave-gov-quiescent-promote-admissible? #t 0 prs))
                           (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
                       (unless (or (pre-wired-expert-slab-driver-for-prog prog)

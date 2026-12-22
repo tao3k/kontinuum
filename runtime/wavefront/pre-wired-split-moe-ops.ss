@@ -16,7 +16,6 @@
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  actor-staging-worker-fanout
                  actor-staging-copy-inner-stripes
-                 actor-staging-decouple-evict?
                  actor-staging-direct-nocache-vm-map-free?
                  actor-staging-3tensor-fanout
                  +actor-staging-nvme-stripe-bytes+
@@ -29,7 +28,10 @@
                  staging-ring-credit-inc
                  staging-ring-credit-decay
                  staging-ring-second-chance-action
-                 staging-ring-lookahead-credit-safe?)
+                 staging-ring-second-chance-action-with-inflight
+                 staging-ring-lookahead-credit-safe?
+                 staging-ring-lookahead-async-safe?
+                 async-lookahead-gpu-bind-safe?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in "./actor-staging-overlap.ss"
                  current-wave-actor-scheduler
@@ -38,12 +40,7 @@
         "device-program.ss"
         "wavefront-residency-algebra.ss"
         "pre-wired-transient-staging.ss"
-        "expert-slab-split-ind.ss"
-        (only-in "layer-residency-pipeline.ss"
-                 current-layer-prefetch-actor
-                 layer-prefetch-actor
-                 layer-prefetch-actor?
-                 layer-prefetch-actor-enqueue-evict!))
+        "expert-slab-split-ind.ss")
 
 (export
   +split-ggml-q4-0+
@@ -63,6 +60,7 @@
   pre-wired-split-up-staging-close!
   pre-wired-split-up-staging-set-layer-stride!
   pre-wired-split-up-staging-stage-chunk!
+  pre-wired-split-reap-pending-lookahead!
   pre-wired-split-stage-chunk-with-preadvise!
   current-wave-actor-scheduler
   pre-wired-split-stage-chunk-overlap-actor!
@@ -320,6 +318,54 @@
 ;;   - Pass 3: Flattens misses into `3 * miss-cnt` disjoint `(gate, up, down)` tensor slices via
 ;;             `actor-staging-3tensor-fanout` with `miss-cnt >= 1` async `MADV_DONTNEED` decoupling
 ;;             onto the single-writer VM-map Actor (`CE-8` serialized `vm_map_lock`, `ΔSwapouts = 0`).
+(def (%find-free-pla (pla : :vector)) => :fixnum
+  (let ((n (vector-length pla)))
+    (let lp ((i 0))
+      (cond ((fx>= i n) -1)
+            ((not (vector-ref pla i)) i)
+            (else (lp (fx+ i 1)))))))
+
+;; Reap completed (or `target-li`-matching) decoupled async `F_NOCACHE` lookahead
+;; DMA tickets and publish their GPU indirection bindings strictly after release
+;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §12).
+(def (pre-wired-split-reap-pending-lookahead!
+       (stg : pre-wired-transient-staging)
+       (stg-up : pre-wired-split-up-staging)
+       prog
+       pool-opt
+       (target-li : :fixnum := -1)) => :fixnum
+  (let* ((pla  (pre-wired-transient-staging-pending-la-entries stg))
+         (rinf (pre-wired-transient-staging-ring-slot-inflight stg))
+         (n    (vector-length pla))
+         (reaped 0))
+    (do ((j 0 (fx+ j 1))) ((fx>= j n))
+      (let ((ent (vector-ref pla j)))
+        (when (vector? ent)
+          (let* ((s    (:- (vector-ref ent 0) :fixnum))
+                 (tli  (:- (vector-ref ent 1) :fixnum))
+                 (te   (:- (vector-ref ent 2) :fixnum))
+                 (tks  (vector-ref ent 3))
+                 (nt   (:- (vector-ref ent 4) :fixnum))
+                 (done?
+                   (if (and (fx>= target-li 0) (fx= tli target-li))
+                     (let ((rc (gpu-prog-await-async-io-tickets! prog tks nt)))
+                       (when (not (fx= rc 0))
+                         (error "pre-wired-split-reap-pending-lookahead!: async lookahead failed" tli te rc))
+                       #t)
+                     (let ((pr (gpu-prog-poll-async-io-tickets! prog tks nt)))
+                       (when (fx< pr 0)
+                         (error "pre-wired-split-reap-pending-lookahead!: async lookahead poll error" tli te pr))
+                       (fx= pr 0)))))
+            (when done?
+              (u8vector-set! rinf s 0)
+              (vector-set! pla j #f)
+              (when (and pool-opt (async-lookahead-gpu-bind-safe? #t #f))
+                (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s tli te))
+              (set! (pre-wired-transient-staging-madvise-prefetches stg)
+                (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
+              (set! reaped (fx+ reaped 1)))))))
+    reaped))
+
 (def (pre-wired-split-stage-chunk-with-preadvise!
        (stg : pre-wired-transient-staging)
        sup-opt
@@ -366,6 +412,7 @@
              (e2s    (pre-wired-transient-staging-stage-e2s stg)))
         (when (fx> cnt sc)
           (error "pre-wired-split-stage-chunk-with-preadvise!: BE-1b staging overflow" cnt sc))
+        (pre-wired-split-reap-pending-lookahead! stg stg-up prog pool-opt li)
         (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
         (set! (pre-wired-transient-staging-ring-used-cnt stg) 0)
         (when (fx> cnt 0)
@@ -373,6 +420,8 @@
                  (reid     (pre-wired-transient-staging-ring-slot-eid stg))
                  (rep      (pre-wired-transient-staging-ring-slot-gpu-ep stg))
                  (rcred    (pre-wired-transient-staging-ring-slot-credits stg))
+                 (rinf     (pre-wired-transient-staging-ring-slot-inflight stg))
+                 (pla      (pre-wired-transient-staging-pending-la-entries stg))
                  (rle2s    (pre-wired-transient-staging-ring-le2s stg))
                  (rle2s-li (and (fx>= li 0) (fx< li (vector-length rle2s))
                                 (:- (vector-ref rle2s li) :s32vector)))
@@ -393,6 +442,7 @@
                             -1)))
                   (if (and (fx>= s 0) (fx< s sc)
                            (fx= (u8vector-ref pinned s) 0)
+                           (fx= (u8vector-ref rinf s) 0)
                            (staging-ring-hit-admissible? (s32vector-ref rlayer s) (s32vector-ref reid s) li e))
                     (begin
                       (u8vector-set! pinned s 1)
@@ -411,7 +461,7 @@
               (set! (pre-wired-transient-staging-stage-ring-hits stg)
                 (fx+ (pre-wired-transient-staging-stage-ring-hits stg) hit-n)))
             ;; Pass 2: Single-pass bounded Shannon second-chance (`CLOCK-Pro / LFU-Credit`)
-            ;; 3-domain QSBR WAR-safe slot allocation (`<= sc` steps, zero deadlock, preserves warm slots).
+            ;; 3-domain QSBR WAR-safe + inflight-safe slot allocation (`<= sc` steps).
             (let ((hand (pre-wired-transient-staging-ring-clock-hand stg)))
               (do ((mi-i 0 (fx+ mi-i 1))) ((fx>= mi-i miss-n))
                 (let ((e (s32vector-ref miss-e mi-i)))
@@ -431,8 +481,9 @@
                           (set! used-n (fx+ used-n 1))
                           (set! hand (fxremainder (fx+ best-fb 1) sc))))
                       (let* ((cr  (s32vector-ref rcred cur))
-                             (act (staging-ring-second-chance-action
+                             (act (staging-ring-second-chance-action-with-inflight
                                     (not (fx= (u8vector-ref pinned cur) 0))
+                                    (not (fx= (u8vector-ref rinf cur) 0))
                                     (s32vector-ref rep cur)
                                     completed-epoch
                                     cr)))
@@ -457,45 +508,12 @@
                            (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) best-fb best-cr))))))))
               (set! (pre-wired-transient-staging-ring-clock-hand stg) hand))
             (set! (pre-wired-transient-staging-ring-used-cnt stg) used-n)
-            ;; Pass 3: Direct `F_NOCACHE` `pread` (when `ev-chunk? = #t`: ZERO `MADV_WILLNEED`,
-            ;; ZERO `MADV_DONTNEED`, ZERO `vm_map_lock` contention, full `3 * miss-n` N:M Actor
-            ;; fan-out!) or zero-evict `memcpy` strictly for ring misses (`miss-n`), ZERO work on ring hits!
+            ;; Pass 3: Direct `F_NOCACHE` async sub-stripe DMA (when `ev-chunk? = #t`: ZERO
+            ;; `MADV_WILLNEED`/`MADV_DONTNEED`, ZERO `vm_map_lock`) or warm in-RAM `memcpy`
+            ;; strictly for ring misses (`miss-n`), ZERO work on ring hits!
             (when (fx> miss-n 0)
               (let* ((ev-chunk? (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
                      (direct?   (actor-staging-direct-nocache-vm-map-free? ev-chunk? #t)))
-                (when (and ev-chunk?
-                           (not direct?)
-                           (ect-moe-stage-chunk-preadvise? miss-n sc))
-                  (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
-                    (let ((e (s32vector-ref miss-e i)))
-                      (gpu-prog-advise-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
-                      (gpu-prog-advise-file-range! prog dn-path (+ dn-base-off (* e fds)) fds)
-                      (pre-wired-split-up-advise-expert! prog sup-opt up-path up-base-off li e))))
-                (let* ((ev?       ev-chunk?)
-                     (ev-actor  (current-layer-prefetch-actor))
-                     (decouple? (and (not direct?)
-                                     (actor-staging-decouple-evict? ev? miss-n (layer-prefetch-actor? ev-actor))))
-                     ;; Under `direct? = #t`, pass `copy-ev? = #t` (`bit 30`) to engage actuator
-                     ;; wait-free `F_NOCACHE` `pread`, while keeping `vm-mut? = #f` for 3-way Actor fan-out!
-                     (copy-ev?  (or direct? (and ev? (not decouple?))))
-                     (vm-mut?   (and ev? (not direct?) (not decouple?)))
-                     (procs     (fxmax 1 (host-os-port-processor-count)))
-                     (stripes   (actor-staging-copy-inner-stripes (max fgs (max fus fds))))
-                     (n-slices  (fx* 3 miss-n))
-                     (eff-w     (actor-staging-3tensor-fanout miss-n procs stripes vm-mut?))
-                     (stage-1slice!
-                       (lambda (t)
-                         (let* ((idx  (fxquotient t 3))
-                                (kind (fxremainder t 3))
-                                (e    (s32vector-ref miss-e idx))
-                                (s    (s32vector-ref miss-s idx))
-                                (rc   (case kind
-                                        ((0) (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs copy-ev?))
-                                        ((1) (gpu-prog-copy-mmap-to-buf! prog mi (+ up-base-off (* e fus)) sup (* s us) fus copy-ev?))
-                                        (else (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds copy-ev?)))))
-                           (when (not (fx= rc 0))
-                             (error "pre-wired-split-stage-chunk-with-preadvise!: 3-tensor mmap-to-buf copy failed"
-                                    e s kind rc))))))
                 (if direct?
                   ;; True N:M non-blocking async Direct `F_NOCACHE` sub-stripe staging
                   ;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §9-§10):
@@ -540,12 +558,14 @@
                                      (in-t2? (and (fx>= t2s 0) (fx< t2s sc)
                                                   (staging-ring-hit-admissible?
                                                     (s32vector-ref rlayer t2s) (s32vector-ref reid t2s) la-nli cand-e))))
-                                (when (actor-staging-lookahead-admissible?
-                                        #t in-t1? in-t2? li la-nli la-nl miss-n 4 la-n 2 cand-f 2)
+                                (when (and (fx>= (%find-free-pla pla) 0)
+                                           (actor-staging-lookahead-admissible?
+                                             #t in-t1? in-t2? li la-nli la-nl miss-n 4 la-n 2 cand-f 2))
                                   (let lscan ((tries 0) (cur lhand))
                                     (when (fx< tries sc)
-                                      (if (staging-ring-lookahead-credit-safe?
+                                      (if (staging-ring-lookahead-async-safe?
                                             (not (fx= (u8vector-ref pinned cur) 0))
+                                            (not (fx= (u8vector-ref rinf cur) 0))
                                             (s32vector-ref rep cur)
                                             completed-epoch
                                             (s32vector-ref rlayer cur)
@@ -558,23 +578,15 @@
                                           (s32vector-set! la-e la-n cand-e)
                                           (s32vector-set! la-s la-n cur)
                                           (set! la-n (fx+ la-n 1))
-                                          (when (fx< used-n sc)
-                                            (s32vector-set! rused used-n cur)
-                                            (set! used-n (fx+ used-n 1)))
                                           (set! lhand (fxremainder (fx+ cur 1) sc)))
                                         (lscan (fx+ tries 1) (fxremainder (fx+ cur 1) sc)))))))))
                           la-al)
                         (when (fx> la-n 0)
-                          (set! (pre-wired-transient-staging-ring-clock-hand stg) lhand)
-                          (set! (pre-wired-transient-staging-ring-used-cnt stg) used-n))))
+                          (set! (pre-wired-transient-staging-ring-clock-hand stg) lhand))))
                     (let* ((ng     (actor-staging-stripe-count fgs st-sz))
                            (nu     (actor-staging-stripe-count fus st-sz))
                            (nd     (actor-staging-stripe-count fds st-sz))
-                           (lng    (if (fx> la-n 0) (actor-staging-stripe-count la-fgs st-sz) 0))
-                           (lnu    (if (fx> la-n 0) (actor-staging-stripe-count la-fus st-sz) 0))
-                           (lnd    (if (fx> la-n 0) (actor-staging-stripe-count la-fds st-sz) 0))
-                           (max-io (fx+ (fx* miss-n (fx+ ng (fx+ nu nd)))
-                                        (fx* la-n (fx+ lng (fx+ lnu lnd)))))
+                           (max-io (fx* miss-n (fx+ ng (fx+ nu nd))))
                            (tks    (make-s32vector (fxmax 1 max-io) -1))
                            (n-tks  0))
                       (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
@@ -583,55 +595,69 @@
                           (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
                           (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ up-base-off (* e fus)) sup (* s us) fus tks n-tks st-sz))
                           (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
-                      (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
-                        (let ((e (s32vector-ref la-e i))
-                              (s (s32vector-ref la-s i)))
-                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-gb (* e la-fgs)) sgu (* s gs) la-fgs tks n-tks st-sz))
-                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-ub (* e la-fus)) sup (* s us) la-fus tks n-tks st-sz))
-                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-db (* e la-fds)) sdn (* s ds) la-fds tks n-tks st-sz))))
+                      ;; Launch `la-n` decoupled background DMA tickets (NOT awaited on layer `li`
+                      ;; critical path -> overlaps `li+1` NVMe with GPU compute; reaped & published
+                      ;; before `li+1` GPU bind, `0` torn reads!).
+                      (when (fx> la-n 0)
+                        (let* ((lng (actor-staging-stripe-count la-fgs st-sz))
+                               (lnu (actor-staging-stripe-count la-fus st-sz))
+                               (lnd (actor-staging-stripe-count la-fds st-sz))
+                               (lcap (fxmax 1 (fx+ lng (fx+ lnu lnd)))))
+                          (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
+                            (let ((k (fxmax -1 (%find-free-pla pla)))
+                                  (e (s32vector-ref la-e i))
+                                  (s (s32vector-ref la-s i)))
+                              (when (fx>= k 0)
+                                (let ((ltks (make-s32vector lcap -1)) (lnt 0))
+                                  (u8vector-set! rinf s 1)
+                                  (set! lnt (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-gb (* e la-fgs)) sgu (* s gs) la-fgs ltks lnt st-sz))
+                                  (set! lnt (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-ub (* e la-fus)) sup (* s us) la-fus ltks lnt st-sz))
+                                  (set! lnt (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-db (* e la-fds)) sdn (* s ds) la-fds ltks lnt st-sz))
+                                  (vector-set! pla k (vector s la-nli e ltks lnt))))))))
+                      ;; Await ONLY layer `li` required misses (`miss-n`), letting Metal resume immediately.
                       (when (fx> n-tks 0)
                         (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
                           (when (not (fx= arc 0))
                             (error "pre-wired-split-stage-chunk-with-preadvise!: async direct staging failed"
-                                   li n-tks arc))))
-                      ;; Publish `e2addr[la-nli]` strictly AFTER async DMA release completion (`0` torn reads!).
-                      (when (and pool-opt (fx> la-n 0))
-                        (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
-                          (pre-wired-split-sync-ind-t2-bind-slot!
-                            stg-up prog pool-opt (s32vector-ref la-s i) la-nli (s32vector-ref la-e i)))
-                        (set! (pre-wired-transient-staging-madvise-prefetches stg)
-                          (fx+ (pre-wired-transient-staging-madvise-prefetches stg) la-n)))))
-                  (if (fx<= eff-w 1)
-                    (let lp ((t 0))
-                      (when (fx< t n-slices)
-                        (stage-1slice! t)
-                        (lp (fx+ t 1))))
-                    ;; Non-direct `mmap` memcpy path via N:M Actor pool + delimited continuation overlap.
-                    (pre-wired-split-stage-chunk-overlap-actor!
-                      #f n-slices
-                      (lambda (_tid _scratch lo hi)
-                        (let lp ((t lo))
-                          (when (fx< t hi)
-                            (stage-1slice! t)
-                            (lp (fx+ t 1)))))
-                      vm-mut?
-                      eff-workers: eff-w)))
-                ;; Async single-writer VM-map Actor `MADV_DONTNEED` only when non-direct fallback is active.
-                (when decouple?
-                  (layer-prefetch-actor-enqueue-evict!
-                    (:- ev-actor layer-prefetch-actor)
-                    (lambda ()
-                      (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
-                        (let ((e (s32vector-ref miss-e i)))
-                          (gpu-prog-evict-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
-                          (gpu-prog-evict-file-range! prog up-path (+ up-base-off (* e fus)) fus)
-                          (gpu-prog-evict-file-range! prog dn-path (+ dn-base-off (* e fds)) fds))))))
+                                   li n-tks arc))))))
+                  ;; Warm in-RAM page-cache memcpy path (`ev-chunk? = #f`) via N:M Actor pool.
+                  (let* ((procs     (fxmax 1 (host-os-port-processor-count)))
+                         (stripes   (actor-staging-copy-inner-stripes (max fgs (max fus fds))))
+                         (n-slices  (fx* 3 miss-n))
+                         (eff-w     (actor-staging-3tensor-fanout miss-n procs stripes #f))
+                         (stage-1slice!
+                           (lambda (t)
+                             (let* ((idx  (fxquotient t 3))
+                                    (kind (fxremainder t 3))
+                                    (e    (s32vector-ref miss-e idx))
+                                    (s    (s32vector-ref miss-s idx))
+                                    (rc   (case kind
+                                            ((0) (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs #f))
+                                            ((1) (gpu-prog-copy-mmap-to-buf! prog mi (+ up-base-off (* e fus)) sup (* s us) fus #f))
+                                            (else (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds #f)))))
+                               (when (not (fx= rc 0))
+                                 (error "pre-wired-split-stage-chunk-with-preadvise!: 3-tensor mmap-to-buf copy failed"
+                                        e s kind rc))))))
+                    (if (fx<= eff-w 1)
+                      (let lp ((t 0))
+                        (when (fx< t n-slices)
+                          (stage-1slice! t)
+                          (lp (fx+ t 1))))
+                      (pre-wired-split-stage-chunk-overlap-actor!
+                        #f n-slices
+                        (lambda (_tid _scratch lo hi)
+                          (let lp ((t lo))
+                            (when (fx< t hi)
+                              (stage-1slice! t)
+                              (lp (fx+ t 1)))))
+                        #f
+                        eff-workers: eff-w))))
                 (when pool-opt
                   (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
                     (pre-wired-split-sync-ind-t2-bind-slot!
                       stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i))))
                 (set! (pre-wired-transient-staging-stage-copies stg)
-                  (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n)))))))
+                  (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n))))))
         e2s))))
 
 ;; Delegate to unified `actor-staging-overlap.ss` SSOT (zero duplicated overlap code).

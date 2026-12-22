@@ -62,7 +62,7 @@
   +default-lean-batch-cap+
   gpu-prog-free-buf!
   gpu-prog-bind-weight! gpu-prog-bind-file-slice! gpu-prog-bind-file-shared-slice! gpu-prog-unbind-weight-slice!
-  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-copy-mmap-stripes-async! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
+  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-copy-mmap-stripes-async! gpu-prog-poll-async-io-tickets! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -491,29 +491,46 @@
                     (error "gpu-prog-copy-mmap-stripes-async!: direct stripe copy failed"
                            mmap-idx si rc))))))))
       cur)))
+;; Wait-free non-blocking poll across `tickets[0..n-1]`: retires finished slots
+;; to `-1` and returns `0` when all finished OK, `1` while any remain pending, `< 0` on error.
+(def (gpu-prog-poll-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
+  (if (or (not prog) (fx<= n 0))
+    0
+    (let ((dev (gpu-program-dev prog)) (pend 0) (err 0))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n) (if (fx< err 0) err (if (fx> pend 0) 1 0)))
+        (let ((tk (s32vector-ref tickets i)))
+          (when (fx>= tk 0)
+            (let ((st (blind-gpu-dev-poll-ticket dev tk)))
+              (cond
+                ((fx= st 1) (s32vector-set! tickets i -1))
+                ((fx< st 0) (s32vector-set! tickets i -1) (when (fx= err 0) (set! err st)))
+                (else (set! pend (fx+ pend 1)))))))))))
+
 ;; Cooperatively await an arbitrary vector of `N` pending async `F_NOCACHE` I/O tickets
 ;; without pinning Gambit SMP carriers (`check -> drain -> re-check -> wait-input!`).
+;; Safe to call after partial or full retirement via `gpu-prog-poll-async-io-tickets!`.
 (def (gpu-prog-await-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
   (if (or (not prog) (fx<= n 0))
     0
     (let ((dev (gpu-program-dev prog))
           (wp  (concurrent-table-ref +gpu-prog-wake-table+ prog #f))
           (err 0)
-          (rem n))
+          (rem 0))
       (let ((poll-pass!
               (lambda ()
+                (set! rem 0)
                 (do ((i 0 (fx+ i 1))) ((fx>= i n))
                   (let ((tk (s32vector-ref tickets i)))
                     (when (fx>= tk 0)
                       (let ((st (blind-gpu-dev-poll-ticket dev tk)))
                         (cond
                           ((fx= st 1)
-                           (s32vector-set! tickets i -1)
-                           (set! rem (fx- rem 1)))
+                           (s32vector-set! tickets i -1))
                           ((fx< st 0)
                            (s32vector-set! tickets i -1)
-                           (set! rem (fx- rem 1))
-                           (when (fx= err 0) (set! err st)))))))))))
+                           (when (fx= err 0) (set! err st)))
+                          (else
+                           (set! rem (fx+ rem 1)))))))))))
         (let lp ()
           (poll-pass!)
           (if (fx<= rem 0)
