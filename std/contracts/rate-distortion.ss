@@ -142,6 +142,18 @@
     (lambda ((cur-n : :fixnum) (verify-cap : :fixnum))
       (fxmax 0 (fx- verify-cap cur-n)))
 
+  ;; Entropy-coupled MTP rollout cap (`CoupledRateDistortionPhaseTransitionLaw.lean`):
+  ;; Expands speculative rollout width monotonically as Shannon entropy drops
+  ;; (`ultra-calm <= 3`, `calm <= 2`, `active/uncalibrated <= 1`), bounded in `[1, base-cap]`.
+  mtp-rollout-cap:
+    (lambda ((raw-floor-q16 : :fixnum) (live-h-valid? : :boolean)
+             (live-h-mbits : :fixnum) (base-cap : :fixnum))
+      (let ((eff-base (fxmax 1 base-cap)))
+        (case (.call self entropy-stratum raw-floor-q16 live-h-valid? live-h-mbits)
+          ((ultra-calm) (fxmin eff-base 3))
+          ((calm)       (fxmin eff-base 2))
+          (else         (fxmin eff-base 1)))))
+
   ;; Source-Channel Compression & Super-Roofline Efficiency Extensions
   ;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1, 2 & 5):
   ;; Composes seamlessly with `RooflineContractMixin.` and any future POO

@@ -87,20 +87,18 @@
                 (if (> wj top1_w) ((set! top1_w wj) (set! top1_res is_r)))
                 (if (!= is_r (u 0))
                   ((+= res_k (u 1)) (+= res_w wj) (set! res_mask (bit-or res_mask (shl (u 1) j))))))))
-           ;; Recurrent GDN Renorm Safety Law:
-           ;;   - `bkl_mass` (`top1_res == 0` bypass) strictly requires `res_w >= 60%` (`39322`,
-           ;;     `<= 1.67x` renorm) AND `res_k >= 3` on Row 0, preventing `3.33x` GDN matrix drift!
-           ;;   - `top1_res != 0` admits calm entropy-adaptive `fl_admit` (`50%` ultra-calm, `55%`
-           ;;     calm, `50%` active) with `k_admit = k_min >= 2` while preserving Top-1 intact.
-           (decl uint fl_admit (?: (>= fl (u 52429)) fl
-                                   (?: (>= fl (u 42598)) (?: is_root (u 39322) (shr fl (int 1)))
-                                       (?: (>= fl (u 39322)) (?: is_root (u 32768) (shr fl (int 1)))
-                                           (?: is_root (?: (> fl (u 32768)) fl (u 32768)) fl)))))
+           ;; Strictly Monotone Rate-Distortion Admission (`CoupledRateDistortionPhaseTransitionLaw.lean`):
+           ;;   - `fl_admit` is strictly monotone in `fl` (`fl >= 52429 ? fl : is_root ? fl : fl >> 1`),
+           ;;     eliminating the legacy kernel inversion where `calm` was stricter than `active`.
+           ;;   - `bkl_mass` (`top1_res == 0` rescue under `BoundedKl`) scales monotonically via
+           ;;     `min(39322, fl + 3277)` (`55%` ultra-calm, `60%` calm/active) with `res_k >= 3`.
+           (decl uint fl_admit (?: (>= fl (u 52429)) fl (?: is_root fl (shr fl (int 1)))))
            (decl uint k_admit  (?: is_root k_min (?: (>= fl (u 52429)) k_min (u 1))))
            (decl uint k_no_t1  (?: (> k_admit (u 3)) k_admit (u 3)))
            (decl uint t1_ok    (?: is_root top1_res (u 1)))
+           (decl uint no_t1_fl (?: (<= (+ fl (u 3277)) (u 39322)) (+ fl (u 3277)) (u 39322)))
            (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_no_t1) (> res_k (u 0)) (> tot_w (f 0.0))
-                                        (>= (* res_w (f 65536.0)) (* tot_w (f 39322.0)))) (u 1) (u 0)))
+                                        (>= (* res_w (f 65536.0)) (* tot_w (call float no_t1_fl)))) (u 1) (u 0)))
            ;; Speculative-row zero-halt admission (`splitIndSpecRowZeroHaltAdmit`): under `BoundedKl` (`fl < 52429`),
            ;; non-root rows (`!is_root`) with at least 1 resident expert (`res_k >= 1`) NEVER halt the 40-layer
            ;; 1-CB; `is_root` (`b == 0` in decode/spec, `b == B - 1` in prefill), `res_k == 0`, and
@@ -497,15 +495,13 @@
                      (if (> wj top1_w) ((set! top1_w wj) (set! top1_res is_r)))
                      (if (!= is_r (u 0))
                        ((+= res_k (u 1)) (+= res_w wj) (set! res_mask (bit-or res_mask (shl (u 1) j))))))))
-                (decl uint fl_admit (?: (>= fl (u 52429)) fl
-                                        (?: (>= fl (u 42598)) (?: is_root (u 39322) (shr fl (int 1)))
-                                            (?: (>= fl (u 39322)) (?: is_root (u 32768) (shr fl (int 1)))
-                                                (?: is_root (?: (> fl (u 32768)) fl (u 32768)) fl)))))
+                (decl uint fl_admit (?: (>= fl (u 52429)) fl (?: is_root fl (shr fl (int 1)))))
                 (decl uint k_admit  (?: is_root k_min (?: (>= fl (u 52429)) k_min (u 1))))
                 (decl uint k_no_t1  (?: (> k_admit (u 3)) k_admit (u 3)))
                 (decl uint t1_ok    (?: is_root top1_res (u 1)))
+                (decl uint no_t1_fl (?: (<= (+ fl (u 3277)) (u 39322)) (+ fl (u 3277)) (u 39322)))
                 (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_no_t1) (> res_k (u 0)) (> tot_w (f 0.0))
-                                             (>= (* res_w (f 65536.0)) (* tot_w (f 39322.0)))) (u 1) (u 0)))
+                                             (>= (* res_w (f 65536.0)) (* tot_w (call float no_t1_fl)))) (u 1) (u 0)))
                 (decl uint ok (?: (or (and (not is_root) (< fl (u 52429)) (>= res_k (u 1)))
                                       (!= bkl_mass (u 0))
                                       (and (!= t1_ok (u 0)) (>= res_k k_admit) (> res_k (u 0)) (> tot_w (f 0.0))

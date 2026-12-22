@@ -41,7 +41,9 @@
                  pre-wired-expert-slab-driver-handoff-ops
                  pre-wired-expert-slab-driver-maybe-midturn-promote!
                  pre-wired-expert-slab-driver-pool
-                 pre-wired-expert-slab-driver-staging)
+                 pre-wired-expert-slab-driver-staging
+                 pre-wired-expert-slab-driver-live-entropy-mbits
+                 pre-wired-expert-slab-driver-res-mass-floor-q16)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state
                  pre-wired-pool-state?
@@ -1400,7 +1402,17 @@
                                                (draft-hw (if (and has-m? has-r? over-m? spl-m?)
                                                            (fxmin 4 verify-cap)
                                                            (mtp-overram-verify-cap has-m? has-r? over-m? verify-cap)))
-                                               (mcap     (jacobi-device-mtp-adaptive-width d draft-hw 3)))
+                                               (h-live   (if (pre-wired-expert-slab-driver? pdrv-m)
+                                                           (pre-wired-expert-slab-driver-live-entropy-mbits pdrv-m)
+                                                           -1))
+                                               (raw-fl-m (if (pre-wired-expert-slab-driver? pdrv-m)
+                                                           (pre-wired-expert-slab-driver-res-mass-floor-q16 pdrv-m)
+                                                           39322))
+                                               (ent-roll (if (and has-m? over-m?)
+                                                           (:- (.call RateDistortionContractMixin. mtp-rollout-cap
+                                                                      raw-fl-m (fx>= h-live 0) h-live 2) :fixnum)
+                                                           3))
+                                               (mcap     (jacobi-device-mtp-adaptive-width d draft-hw ent-roll)))
                                           (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf mcap has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
                                             (set! mtp-draft-us (flmax 0.0 (fl- (%now-us) tm-d0)))
                                             ;; `C2`: Zero-GPU Streaming-AST Spine-Tip Tail-Extension (`0` extra MTP draft calls!)

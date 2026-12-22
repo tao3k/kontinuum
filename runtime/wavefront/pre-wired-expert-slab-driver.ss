@@ -627,7 +627,11 @@
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f)))
           (when hk (hk drv li B K E ids ws)))
         (let* ((e2s (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
-               (non-t1 (split-ind-plan-select-non-t1 B K E root-b fl-root fl-spec kmin-r ids ws e2s))
+               (non-t1 (split-ind-plan-select-non-t1
+                         B K E root-b fl-root fl-spec kmin-r ids ws e2s
+                         (pre-wired-transient-staging-ring-slot-layer stg)
+                         (pre-wired-transient-staging-ring-slot-eid stg)
+                         li))
                (n-need (length non-t1)))
           (if (or (fx<= n-need 0) (fx> n-need sc))
             #f
@@ -952,8 +956,13 @@
               (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
               (set! (pre-wired-expert-slab-driver-layer-cache drv) (wave-layer-residency-cache-create nl))
               (set! (pre-wired-expert-slab-driver-prefetch-actor drv) (layer-prefetch-actor-create))
-              (let ((over-ev? (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib)))
-                    (tot-mb   (+ (* nl E sbyte) (* (fxmax 0 dkvmib) 1048576))))
+              ;; True backing-file total bytes (`CoupledRateDistortionPhaseTransitionLaw.lean` `CRD-ATK-6`):
+              ;; uses full `gguf-mmap-store-total-bytes` (compute + Cold PLE lookup + companion MTP overlay)
+              ;; so deep Over-RAM models never falsely disable `MADV_DONTNEED` (`ΔSwapouts = 0`).
+              (let* ((slab-mb  (+ (* nl E sbyte) (* (fxmax 0 dkvmib) 1048576)))
+                     (store-mb (if st-drv (gguf-mmap-store-total-bytes st-drv) 0))
+                     (tot-mb   (max slab-mb store-mb))
+                     (over-ev? (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))))
                 (set! (pre-wired-transient-staging-evict-cold-mmap? stg) over-ev?)
                 (set! (pre-wired-transient-staging-total-model-bytes stg) tot-mb)
                 (set! (pre-wired-transient-staging-cold-dontneed? stg)

@@ -86,10 +86,10 @@
   max-backoff: 64
   probe-waves: 2)
 
-;; Over-RAM models with Split-Ind batch 1-CB (`SMH-1b`/`SMH-1e`):
-;; 3-wave aggregate Renewal-Reward canary probe prevents single bimodal `n_acc = 1`
-;; misses from re-locking a `+30%` faster MTP drafter into 64-wave backoff, while
-;; 1-wave Shannon oracle-impossibility fast-exit still guards against catastrophic cliffs.
+;; Over-RAM models with Split-Ind batch 1-CB (`CoupledRateDistortionPhaseTransitionLaw.lean`):
+;; 3-wave aggregate Renewal-Reward canary probe + `obs >= 2` cold-spike immunity prevents
+;; a single cold sidecar fault from locking a profitable MTP drafter into 128-wave backoff,
+;; with bounded `[12, 48]` recovery window as Tier-1/Tier-2 residency warms up.
 (.def OverramMtpSpeculativeRoiPolicy.
   min-obs:     4
   margin-bp:   10200

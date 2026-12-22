@@ -42,12 +42,13 @@
     (test-case "IPMR-ATK-5: bit-exact Plan(m) admission floor and minimal non-Tier-1 staging parity"
       (check (split-ind-plan-admit-floor #t 65536) => 65536)
       (check (split-ind-plan-admit-floor #t 52429) => 52429)
-      (check (split-ind-plan-admit-floor #t 45430) => 39322)
+      (check (split-ind-plan-admit-floor #t 45430) => 45430)
       (check (split-ind-plan-admit-floor #f 45430) => 22715)
-      (check (split-ind-plan-admit-floor #t 39322) => 32768)
+      (check (split-ind-plan-admit-floor #t 39322) => 39322)
       (check (split-ind-plan-admit-floor #f 39322) => 19661)
       (check (split-ind-plan-admit-floor #t 32768) => 32768)
-      (check (split-ind-plan-admit-floor #f 16384) => 16384)
+      (check (split-ind-plan-admit-floor #t 24576) => 24576)
+      (check (split-ind-plan-admit-floor #f 16384) => 8192)
 
       ;; B=2, K=4, E=16: Tier-1 resident = [0..3], cold = [4..15].
       ;; Row 0 (root): cold Top-1=10 (0.45), hot=1 (0.25), cold=11 (0.20), cold=12 (0.10)

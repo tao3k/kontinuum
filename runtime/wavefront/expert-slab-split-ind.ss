@@ -1137,16 +1137,16 @@
 ;; miss-resume staging: `(stager miss-li B root-b fl-root fl-spec kmin-r) => :boolean`.
 (def current-split-ind-plan-resume-stager (make-parameter #f))
 
-;; Pure Lean-bound `mg_moe_split_ind_plan` admission floor (`planAdmitFloor`).
+;; Pure Lean-bound strictly monotone `mg_moe_split_ind_plan` admission floor
+;; (`monotonePlanAdmitFloor` in `CoupledRateDistortionPhaseTransitionLaw.lean`).
 (def (split-ind-plan-admit-floor (is-root? : :boolean) (fl : :fixnum)) => :fixnum
   (cond
     ((fx>= fl 52429) fl)
-    ((fx>= fl 42598) (if is-root? 39322 (fxarithmetic-shift-right fl 1)))
-    ((fx>= fl 39322) (if is-root? 32768 (fxarithmetic-shift-right fl 1)))
-    (is-root?        (fxmax fl 32768))
-    (else            fl)))
+    (is-root?        fl)
+    (else            (fxarithmetic-shift-right fl 1))))
 
-;; Pure Lean-bound bit-exact `mg_moe_split_ind_plan` row admission predicate (`planRowAdmitted`).
+;; Pure Lean-bound bit-exact `mg_moe_split_ind_plan` row admission predicate
+;; (`monotonePlanRowAdmitted` in `CoupledRateDistortionPhaseTransitionLaw.lean`).
 (def (split-ind-plan-row-admitted?
        (is-root? : :boolean) (fl : :fixnum) (k-min : :fixnum)
        (top1-res? : :boolean) (res-k : :fixnum)
@@ -1157,8 +1157,9 @@
            (k-admit  (if is-root? k-min (if (fx>= fl 52429) k-min 1)))
            (k-no-t1  (fxmax k-admit 3))
            (t1-ok?   (if is-root? top1-res? #t))
+           (no-t1-fl (fxmin 39322 (fx+ fl 3277)))
            (bkl-mass (and (fx< fl 42598) (fx>= res-k k-no-t1) (fx> res-k 0) (fl> tot-w 0.0)
-                          (fl>= (fl* res-w 65536.0) (fl* tot-w 39322.0)))))
+                          (fl>= (fl* res-w 65536.0) (fl* tot-w (exact->inexact no-t1-fl))))))
       (or (and (not is-root?) (fx< fl 52429) (fx>= res-k 1))
           bkl-mass
           (and t1-ok? (fx>= res-k k-admit) (fx> res-k 0) (fl> tot-w 0.0)
@@ -1175,22 +1176,39 @@
        (fx>= plan-rec 2) (fx< plan-rec nA)
        (fx> need-non-t1 0) (fx<= need-non-t1 stage-cap)))
 
-;; Select the minimal deduped list of non-Tier-1 experts required across rows `0 .. B-1`
+;; Select the minimal deduped list of non-resident experts required across rows `0 .. B-1`
 ;; so `mg_moe_split_ind_plan` admits layer `m` with `miss_flag = 0` on in-place resume.
+;; Accounts for BOTH Tier-1 (`e2s`) AND already-bound Tier-2 ring slots (`t2-rlayer`/`t2-reid`),
+;; matching GPU `e2addr[li][e] != 0` 1-to-1 and avoiding redundant re-staging (`CRD-ATK-3`).
 (def (split-ind-plan-select-non-t1
        (B : :fixnum) (K : :fixnum) (E : :fixnum) (root-b : :fixnum)
        (fl-root : :fixnum) (fl-spec : :fixnum) (k-min : :fixnum)
-       (ids : :u32vector) (ws : :f32vector) (e2s : :s32vector)) => :list
-  (let ((e2s-len (s32vector-length e2s))
-        (picked  (make-u8vector (fxmax 1 E) 0))
-        (acc     '()))
-    (let ((is-t1? (lambda (e) (and (fx>= e 0) (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0))))
-          (add!   (lambda (e)
-                    (when (and (fx>= e 0) (fx< e E)
-                               (not (and (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0)))
-                               (fx= (u8vector-ref picked e) 0))
-                      (u8vector-set! picked e 1)
-                      (set! acc (cons e acc))))))
+       (ids : :u32vector) (ws : :f32vector) (e2s : :s32vector)
+       (t2-rlayer #f) (t2-reid #f) (layer-idx : :fixnum := -1)) => :list
+  (let* ((e2s-len (s32vector-length e2s))
+         (in-t2   (make-u8vector (fxmax 1 E) 0))
+         (picked  (make-u8vector (fxmax 1 E) 0))
+         (acc     '()))
+    (when (and (s32vector? t2-rlayer) (s32vector? t2-reid) (fx>= layer-idx 0))
+      (let* ((rl (:- t2-rlayer :s32vector))
+             (re (:- t2-reid :s32vector))
+             (sc (fxmin (s32vector-length rl) (s32vector-length re))))
+        (do ((s 0 (fx+ s 1))) ((fx>= s sc))
+          (when (fx= (s32vector-ref rl s) layer-idx)
+            (let ((eid (s32vector-ref re s)))
+              (when (and (fx>= eid 0) (fx< eid E))
+                (u8vector-set! in-t2 eid 1)))))))
+    (let ((is-res? (lambda (e)
+                     (and (fx>= e 0) (fx< e E)
+                          (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0))
+                              (not (fx= (u8vector-ref in-t2 e) 0))))))
+          (add!    (lambda (e)
+                     (when (and (fx>= e 0) (fx< e E)
+                                (not (and (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0)))
+                                (fx= (u8vector-ref in-t2 e) 0)
+                                (fx= (u8vector-ref picked e) 0))
+                       (u8vector-set! picked e 1)
+                       (set! acc (cons e acc))))))
       (do ((b 0 (fx+ b 1))) ((fx>= b B) (reverse acc))
         (let* ((base     (fx* b K))
                (is-root? (fx= b root-b))
@@ -1201,7 +1219,7 @@
             (let ((w (f32vector-ref ws (fx+ base k))))
               (when (and (flfinite? w) (fl> w 0.0))
                 (let* ((e (u32vector-ref ids (fx+ base k)))
-                       (r? (and (fx>= e 0) (fx< e E) (or (is-t1? e) (not (fx= (u8vector-ref picked e) 0))))))
+                       (r? (and (fx>= e 0) (fx< e E) (or (is-res? e) (not (fx= (u8vector-ref picked e) 0))))))
                   (set! tot-w (fl+ tot-w w))
                   (when (fl> w t1-w) (set! t1-w w) (set! t1-e e) (set! t1-res? r?))
                   (when r? (set! res-k (fx+ res-k 1)) (set! res-w (fl+ res-w w)))))))
@@ -1225,7 +1243,7 @@
                        (when (and (flfinite? w) (fl> w bw))
                          (let ((e (u32vector-ref ids (fx+ base k))))
                            (when (and (fx>= e 0) (fx< e E)
-                                      (not (is-t1? e))
+                                      (not (is-res? e))
                                       (fx= (u8vector-ref picked e) 0))
                              (set! bw w) (set! be e))))))
                    (when (fx>= be 0)
