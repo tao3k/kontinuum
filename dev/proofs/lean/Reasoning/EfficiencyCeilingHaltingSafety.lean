@@ -865,4 +865,243 @@ theorem epoch_scoped_fuse_prevents_reopen_doa_starvation
   · intro hZ hP; unfold epochScopedFuseTripped; exact decide_eq_false (by omega)
   · intro hG; unfold epochScopedFuseTripped; exact decide_eq_true hG
 
+-- =========================================================================
+-- Attack 8 & Theorem 17: Headroom-Stratified Plateau Halting Soundness
+-- (Refutes Live Wave 3b S1 False `zero-headroom-lyapunov-plateau` under
+-- Open Theoretical Ceiling Headroom `effH = 0.286 > hEps = 0.02`!)
+-- =========================================================================
+
+inductive PlateauHaltOutcome where
+  | continueExploring
+  | haltZeroHeadroomPlateau
+  | haltOpenHeadroomBasin
+  | haltInadmissibleBlocked
+  deriving DecidableEq, Repr
+
+structure PlateauEvalState where
+  allAdm           : Bool
+  effHeadroomMilli : Nat
+  headroomEpsMilli : Nat
+  plateauStreak    : Nat
+  plateauWindow    : Nat
+  openPlateauWin   : Nat
+  deriving DecidableEq, Repr
+
+def naiveHeadroomBlindPlateau (st : PlateauEvalState) : PlateauHaltOutcome :=
+  if st.allAdm &&
+     ((decide (st.plateauStreak ≥ st.plateauWindow) && decide (st.effHeadroomMilli ≤ st.headroomEpsMilli)) ||
+      decide (st.plateauStreak ≥ 2 * st.plateauWindow)) then
+    .haltZeroHeadroomPlateau
+  else if !st.allAdm && decide (st.plateauStreak ≥ 2 * st.plateauWindow) then
+    .haltInadmissibleBlocked
+  else
+    .continueExploring
+
+def headroomStratifiedPlateau (st : PlateauEvalState) : PlateauHaltOutcome :=
+  if st.allAdm && decide (st.effHeadroomMilli ≤ st.headroomEpsMilli) &&
+     decide (st.plateauStreak ≥ st.plateauWindow) then
+    .haltZeroHeadroomPlateau
+  else if st.allAdm && decide (st.effHeadroomMilli > st.headroomEpsMilli) &&
+          decide (st.plateauStreak ≥ st.openPlateauWin) then
+    .haltOpenHeadroomBasin
+  else if !st.allAdm && decide (st.plateauStreak ≥ st.openPlateauWin) then
+    .haltInadmissibleBlocked
+  else
+    .continueExploring
+
+def liveS1OpenHeadroomWitness : PlateauEvalState :=
+  { allAdm := true, effHeadroomMilli := 286, headroomEpsMilli := 20,
+    plateauStreak := 4, plateauWindow := 2, openPlateauWin := 6 }
+
+/-- Attack 8 (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive headroom-blind `2 * pWin` plateau halting using the exact
+    live Wave 3b S1 witness (`effH=286m > hEps=20m`, `pStreak=4 < openPWin=6`). -/
+theorem naive_headroom_blind_plateau_falsely_certifies_zero_headroom_refuted :
+    ¬ (∀ st : PlateauEvalState,
+      (headroomStratifiedPlateau st == naiveHeadroomBlindPlateau st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS1OpenHeadroomWitness]
+    headroomStratifiedPlateau
+    naiveHeadroomBlindPlateau
+    (fun _ a b => a == b)
+    liveS1OpenHeadroomWitness rfl
+
+/-- Theorem 17: Headroom-Stratified Plateau Soundness. -/
+theorem headroom_stratified_plateau_soundness
+    (st : PlateauEvalState) :
+    (headroomStratifiedPlateau st = .haltZeroHeadroomPlateau →
+      st.allAdm = true ∧ st.effHeadroomMilli ≤ st.headroomEpsMilli ∧
+      st.plateauStreak ≥ st.plateauWindow) ∧
+    (st.effHeadroomMilli > st.headroomEpsMilli → st.plateauStreak < st.openPlateauWin →
+      headroomStratifiedPlateau st = .continueExploring) ∧
+    (st.allAdm = true → st.effHeadroomMilli > st.headroomEpsMilli →
+      st.plateauStreak ≥ st.openPlateauWin →
+      headroomStratifiedPlateau st = .haltOpenHeadroomBasin) ∧
+    (st.allAdm = false →
+      headroomStratifiedPlateau st ≠ .haltZeroHeadroomPlateau ∧
+      headroomStratifiedPlateau st ≠ .haltOpenHeadroomBasin) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hZ
+    unfold headroomStratifiedPlateau at hZ
+    split at hZ
+    · rename_i hCond
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hCond
+      exact ⟨hCond.1.1, hCond.1.2, hCond.2⟩
+    · split at hZ
+      · cases hZ
+      · split at hZ <;> cases hZ
+  · intro hGt hLt
+    unfold headroomStratifiedPlateau
+    have hLeF : decide (st.effHeadroomMilli ≤ st.headroomEpsMilli) = false := decide_eq_false (by omega)
+    have hOpF : decide (st.plateauStreak ≥ st.openPlateauWin) = false := decide_eq_false (by omega)
+    simp [hLeF, hOpF]
+  · intro hAdm hGt hGe
+    unfold headroomStratifiedPlateau
+    have hLeF : decide (st.effHeadroomMilli ≤ st.headroomEpsMilli) = false := decide_eq_false (by omega)
+    have hGtT : decide (st.effHeadroomMilli > st.headroomEpsMilli) = true := decide_eq_true hGt
+    have hOpT : decide (st.plateauStreak ≥ st.openPlateauWin) = true := decide_eq_true hGe
+    simp [hAdm, hLeF, hGtT, hOpT]
+  · intro hBad
+    unfold headroomStratifiedPlateau
+    cases decide (st.plateauStreak ≥ st.openPlateauWin) <;> simp [hBad]
+
+-- =========================================================================
+-- Attacks 9a, 9b, 9c & Theorem 18:
+-- Evidence-Backed Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer
+-- (`reasoning/evolution/features/optimizer/silicon-law-transfer.ss`)
+-- =========================================================================
+
+structure SiliconLawTransferQuery where
+  evidenceRank          : Nat   -- Rank-3 = machine-verified SHA-256 evidence seal
+  hasSealDigest         : Bool
+  lawBackendId          : Nat   -- e.g. 0 = apple-metal, 1 = ascend-npu
+  targetBackendId       : Nat
+  observedErrMilli      : Nat   -- e.g. 540 = q4-block32 (0.54), 10 = fp16 (0.01)
+  targetRdBudgetMilli   : Nat   -- e.g. 20 = StrictRd (0.02), 750 = DraftRd (0.75)
+  observedJitterMilli   : Nat   -- e.g. 1050 = 1.05x
+  targetMaxJitterMilli  : Nat   -- e.g. 1500 = 1.50x
+  inTargetDomain        : Bool
+  notTaboo              : Bool
+  empEvalPassed         : Bool  -- Live empirical evaluation + feasibility-first dominance
+  deriving DecidableEq, Repr
+
+/-- Naive backend-blind cross-operator transfer (ignores `lawBackendId == targetBackendId`). -/
+def naiveBackendBlindTransfer (q : SiliconLawTransferQuery) : Bool :=
+  decide (q.evidenceRank ≥ 3) && q.hasSealDigest &&
+  decide (q.observedErrMilli ≤ q.targetRdBudgetMilli) &&
+  decide (q.observedJitterMilli ≤ q.targetMaxJitterMilli) &&
+  q.inTargetDomain && q.notTaboo
+
+/-- Naive RD-blind cross-operator transfer (ignores Rate-Distortion error budget). -/
+def naiveRdBlindTransfer (q : SiliconLawTransferQuery) : Bool :=
+  decide (q.evidenceRank ≥ 3) && q.hasSealDigest &&
+  decide (q.lawBackendId == q.targetBackendId) &&
+  decide (q.observedJitterMilli ≤ q.targetMaxJitterMilli) &&
+  q.inTargetDomain && q.notTaboo
+
+/-- Naive blind promotion bypass (promotes transferred prior without empirical evaluation). -/
+def naiveBlindTransferPromotes (q : SiliconLawTransferQuery) : Bool :=
+  decide (q.lawBackendId == q.targetBackendId) &&
+  decide (q.observedErrMilli ≤ q.targetRdBudgetMilli) &&
+  q.inTargetDomain && q.notTaboo
+
+/-- Fail-Closed Candidate Admission Gate (`silicon-law-admissible-for-target?`):
+    admits a stored law ONLY as a frontier candidate prior (NEVER pre-promoted!). -/
+def failClosedSiliconLawCandidateAdmitted (q : SiliconLawTransferQuery) : Bool :=
+  decide (q.evidenceRank ≥ 3) && q.hasSealDigest &&
+  decide (q.lawBackendId == q.targetBackendId) &&
+  decide (q.observedErrMilli ≤ q.targetRdBudgetMilli) &&
+  decide (q.observedJitterMilli ≤ q.targetMaxJitterMilli) &&
+  q.inTargetDomain && q.notTaboo
+
+/-- Fail-Closed Promotion Gate: requires BOTH candidate admission AND live empirical
+    evaluation + feasibility-first dominance (`empEvalPassed = true`)! -/
+def failClosedSiliconLawPromoted (q : SiliconLawTransferQuery) : Bool :=
+  failClosedSiliconLawCandidateAdmitted q && q.empEvalPassed
+
+def ascendToMetalContaminationWitness : SiliconLawTransferQuery :=
+  { evidenceRank := 3, hasSealDigest := true,
+    lawBackendId := 1, targetBackendId := 0,
+    observedErrMilli := 0, targetRdBudgetMilli := 150,
+    observedJitterMilli := 1000, targetMaxJitterMilli := 1500,
+    inTargetDomain := true, notTaboo := true, empEvalPassed := true }
+
+def draftToStrictRdBreachWitness : SiliconLawTransferQuery :=
+  { evidenceRank := 3, hasSealDigest := true,
+    lawBackendId := 0, targetBackendId := 0,
+    observedErrMilli := 540, targetRdBudgetMilli := 20,
+    observedJitterMilli := 1080, targetMaxJitterMilli := 1500,
+    inTargetDomain := true, notTaboo := true, empEvalPassed := true }
+
+def unsealedUnmeasuredBypassWitness : SiliconLawTransferQuery :=
+  { evidenceRank := 1, hasSealDigest := false,
+    lawBackendId := 0, targetBackendId := 0,
+    observedErrMilli := 0, targetRdBudgetMilli := 150,
+    observedJitterMilli := 1000, targetMaxJitterMilli := 1500,
+    inTargetDomain := true, notTaboo := true, empEvalPassed := false }
+
+/-- Attack 9a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves backend-blind transfer using the Ascend 910C -> Apple Metal 3 witness. -/
+theorem naive_cross_backend_transfer_contaminates_target_refuted :
+    ¬ (∀ q : SiliconLawTransferQuery,
+      (failClosedSiliconLawCandidateAdmitted q == naiveBackendBlindTransfer q) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [ascendToMetalContaminationWitness]
+    failClosedSiliconLawCandidateAdmitted
+    naiveBackendBlindTransfer
+    (fun _ a b => a == b)
+    ascendToMetalContaminationWitness rfl
+
+/-- Attack 9b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves RD-blind transfer using the live S6A->S6B `q4-block32` (`540m > 20m`) witness. -/
+theorem naive_rd_blind_transfer_breaches_strict_contract_refuted :
+    ¬ (∀ q : SiliconLawTransferQuery,
+      (failClosedSiliconLawCandidateAdmitted q == naiveRdBlindTransfer q) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [draftToStrictRdBreachWitness]
+    failClosedSiliconLawCandidateAdmitted
+    naiveRdBlindTransfer
+    (fun _ a b => a == b)
+    draftToStrictRdBreachWitness rfl
+
+/-- Attack 9c (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves unsealed low-rank / unmeasured blind promotion bypass. -/
+theorem naive_unsealed_or_unmeasured_transfer_bypass_refuted :
+    ¬ (∀ q : SiliconLawTransferQuery,
+      (failClosedSiliconLawPromoted q == naiveBlindTransferPromotes q) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [unsealedUnmeasuredBypassWitness]
+    failClosedSiliconLawPromoted
+    naiveBlindTransferPromotes
+    (fun _ a b => a == b)
+    unsealedUnmeasuredBypassWitness rfl
+
+/-- Theorem 18: Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer Soundness.
+    Every admitted candidate prior is guaranteed to be:
+      (a) Rank-3 machine-verified & SHA-256 sealed (`evidenceRank ≥ 3 ∧ hasSealDigest`),
+      (b) Strictly backend-identical (`lawBackendId = targetBackendId`),
+      (c) Rate-Distortion & Tail-Jitter envelope compatible (`err ≤ rdBudget ∧ jitter ≤ maxJitter`),
+      (d) In target axis domain and non-taboo,
+      (e) NEVER promoted without live empirical verification (`empEvalPassed = true`)! -/
+theorem fail_closed_cross_operator_silicon_law_transfer_soundness
+    (q : SiliconLawTransferQuery) :
+    (failClosedSiliconLawCandidateAdmitted q = true →
+      q.evidenceRank ≥ 3 ∧ q.hasSealDigest = true ∧
+      q.lawBackendId = q.targetBackendId ∧
+      q.observedErrMilli ≤ q.targetRdBudgetMilli ∧
+      q.observedJitterMilli ≤ q.targetMaxJitterMilli ∧
+      q.inTargetDomain = true ∧ q.notTaboo = true) ∧
+    (failClosedSiliconLawPromoted q = true →
+      failClosedSiliconLawCandidateAdmitted q = true ∧ q.empEvalPassed = true) := by
+  refine ⟨?_, ?_⟩
+  · intro hAdm
+    unfold failClosedSiliconLawCandidateAdmitted at hAdm
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hAdm
+    exact ⟨hAdm.1.1.1.1.1.1, hAdm.1.1.1.1.1.2, hAdm.1.1.1.1.2,
+           hAdm.1.1.1.2, hAdm.1.1.2, hAdm.1.2, hAdm.2⟩
+  · intro hProm
+    unfold failClosedSiliconLawPromoted at hProm
+    simp only [Bool.and_eq_true] at hProm
+    exact hProm
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

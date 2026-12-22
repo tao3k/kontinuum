@@ -10,6 +10,7 @@
 ;;;   `(import :tao3k/kontinuum/reasoning/evolution/optimizer)`
 
 (import "./features/optimizer/objects.ss"
+        "./features/optimizer/silicon-law-transfer.ss"
         "./features/optimizer/constraint-revision.ss"
         "./features/optimizer/graph-loop-projection.ss"
         "./features/optimizer/wave-runner.ss"
@@ -17,6 +18,7 @@
 
 (export
   (import: "./features/optimizer/objects.ss")
+  (import: "./features/optimizer/silicon-law-transfer.ss")
   (import: "./features/optimizer/constraint-revision.ss")
   (import: "./features/optimizer/graph-loop-projection.ss")
   (import: "./features/optimizer/wave-runner.ss")

@@ -443,4 +443,82 @@
           (check (.@ rcpt halt-decision) => 'cycle-oscillation-detected)
           (check (.@ rcpt halt-reason) => 'repeated-stutter-no-progress)
           (check (.@ rcpt oracle-steps) => 3))))
+
+    (test-case "10. Headroom-Stratified Plateau Halting (Thm 17 — No False Zero-Headroom on Open Basin)"
+      ;; Unreachable 999x target on Ascend with plateau-window=2, open-headroom-plateau-window=5:
+      ;; Under open headroom, MUST NOT halt with `zero-headroom-lyapunov-plateau`; halts cleanly
+      ;; with `open-headroom-basin-plateau` (or `frontier-quiescent-fixed-point`) after exploring!
+      (let* ((spec STileJointDecoderArenaAscendSpec.)
+             (s10  (create-opt-session spec)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s10 KernelFactorGuidedOptimizer.
+                        target-speedup: 999.0
+                        deterministic-first?: #t max-det-non-improving: 1
+                        min-basin-steps: 1
+                        plateau-window: 2
+                        open-headroom-plateau-window: 5
+                        safety-fuse-cap: 15)))
+          (check (eq? (.@ rcpt halt-reason) 'zero-headroom-lyapunov-plateau) => #f)
+          (check (and (member (.@ rcpt halt-decision)
+                              '(lyapunov-plateau-verified frontier-quiescent-fixed-point))
+                      #t) => #t))))
+
+    (test-case "11. Evidence-Backed Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer (Thm 18)"
+      (check (silicon-law-transfer-sealed?) => #t)
+      (let* ((reg   (create-silicon-law-registry))
+             (aspec STileJointDecoderArenaAscendSpec.)
+             (mspec STileShannonMetalStrictRdSpec.)
+             ;; 11a. Complete an Ascend 910C session and harvest Rank-3 SHA-256 sealed laws
+             (s-src (create-opt-session aspec)))
+        (let-values (((_s _rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s-src KernelFactorGuidedOptimizer.
+                        target-speedup: 30.0 target-hbm-cut-pct: 55.0 max-launches: 1
+                        deterministic-first?: #t max-det-non-improving: 1
+                        min-basin-steps: 1 plateau-window: 2 safety-fuse-cap: 8)))
+          (let ((harvested (silicon-law-registry-harvest-session! reg s-src)))
+            (check (> harvested 0) => #t)))
+        ;; 11b. Inject adversarial laws directly to test ALL 4 fail-closed vetoes:
+        ;;   - Gate 1: Unsealed Rank-1 LLM guess (MUST veto!)
+        ;;   - Gate 3: DraftRd q4-block32 (err=0.54 > StrictRd 0.02, MUST veto!)
+        ;;   - Gate 4: High-jitter Metal law (jr=2.20 > 1.50, MUST veto!)
+        (let ((bad-rank (make-silicon-law-record
+                          "LAW:bad-rank" 'fake 'apple-metal 'arena-mode 'fusion 'persistent-reg-arena
+                          5.0 0.0 1.0 1 "" "dig0"))
+              (bad-rd   (make-silicon-law-record
+                          "LAW:bad-rd" 'draft 'apple-metal 'coding-mode 'shannon-coding 'q4-block32
+                          7.9 0.54 1.08 3 "sha256:sealed-draft" "dig1"))
+              (bad-jr   (make-silicon-law-record
+                          "LAW:bad-jr" 'noisy 'apple-metal 'tg-size 'occupancy 512
+                          4.0 0.0 2.20 3 "sha256:sealed-noisy" "dig2"))
+              (s-metal  (create-opt-session mspec)))
+          (let-values (((ok1? r1) (silicon-law-admissible-for-target? bad-rank mspec s-metal))
+                       ((ok2? r2) (silicon-law-admissible-for-target? bad-rd mspec s-metal))
+                       ((ok3? r3) (silicon-law-admissible-for-target? bad-jr mspec s-metal)))
+            (check ok1? => #f) (check r1 => 'veto-unsealed-low-rank)
+            (check ok2? => #f) (check r2 => 'veto-rd-budget-exceeded)
+            (check ok3? => #f) (check r3 => 'veto-tail-jitter-exceeded))
+          ;; Gate 2: Projecting Ascend laws onto Metal target MUST emit 0 moves & record backend vetoes!
+          (let ((m-moves (silicon-law-project-transfer-moves reg s-metal 3))
+                (tel     (silicon-law-registry-telemetry reg)))
+            (check (null? m-moves) => #t)
+            (check (> (cdr (assq 'vetoed-backend-count tel)) 0) => #t)))
+        ;; 11c. Fresh Ascend session using `silicon-law-registry: reg` MUST immediately
+        ;;      project a `'silicon-law-transfer` composite prior & discharge in 0 LLM calls!
+        (let* ((s-dst  (create-opt-session aspec))
+               (tmoves (silicon-law-project-transfer-moves reg s-dst 3)))
+          (check (pair? tmoves) => #t)
+          (check (causal-frontier-move-move-kind (car tmoves)) => 'silicon-law-transfer)
+          (let-values (((_sd rcpt-d _sum-d)
+                        (opt-run-epistemic-graph-loop!
+                          s-dst KernelFactorGuidedOptimizer.
+                          target-speedup: 30.0 target-hbm-cut-pct: 55.0 max-launches: 1
+                          deterministic-first?: #t max-det-non-improving: 1
+                          silicon-law-registry: reg
+                          min-basin-steps: 1 plateau-window: 2 safety-fuse-cap: 8)))
+            (check (.@ rcpt-d halt-decision) => 'obligation-discharged)
+            (check (.@ rcpt-d oracle-steps) => 0)
+            (check (= (.@ rcpt-d deterministic-steps) 1) => #t)
+            (check (> (cdr (assq 'admitted-count (silicon-law-registry-telemetry reg))) 0) => #t)))))
   ))

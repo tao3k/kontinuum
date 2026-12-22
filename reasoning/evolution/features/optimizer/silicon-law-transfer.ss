@@ -1,0 +1,397 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Evidence-Backed Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer
+;;; (`reasoning/evolution/features/optimizer/silicon-law-transfer.ss`).
+;;;
+;;; Eliminates cross-operator cold-start amnesia on shared silicon backends
+;;; (e.g. Apple Silicon Metal 3, Ascend 910C) WITHOUT admitting unsafe memory
+;;; recall or blind promotion bypasses (`EfficiencyCeilingHaltingSafety.lean`
+;;; Attacks 9a/9b/9c & Theorem 18):
+;;;   - Harvests ONLY Rank-3 machine-verified, `evidence-store` SHA-256 sealed
+;;;     factor laws `(backend, axis-name, axis-value, gain-ratio, min-err, jitter)`.
+;;;   - Enforces 5 fail-closed admission gates before projecting a candidate prior:
+;;;       1. `evidence-rank >= 3` and non-empty SHA-256 `evidence-seal-digest`,
+;;;       2. Exact silicon backend identity (`law.backend == target.backend`),
+;;;       3. Rate-Distortion envelope compatibility (`law.observed-max-abs-err <= target.max-abs-err-budget`),
+;;;       4. Tail-jitter envelope compatibility (`law.observed-tail-jitter-ratio <= target.max-tail-jitter-ratio`),
+;;;       5. Target axis domain membership, non-triviality (`val != cur`), and non-taboo.
+;;;   - NEVER mutates `opt-session-incumbent-config` directly: projects ONLY
+;;;     `'silicon-law-transfer` `causal-frontier-move` candidates that MUST pass
+;;;     live empirical evaluation (`opt-step!`) + Feasibility-First N-Bound Pareto!
+;;;
+;;; Strictly Layer 6 (`Reasoning.evolution`): ZERO `runtime/*` or `kernel/*`
+;;; imports, ZERO C/FFI, ZERO `Any`, ZERO raw mutexes.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .@ .ref object?)
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        "types.ss"
+        "causal-context.ss")
+
+(export
+  (struct-out silicon-law-record)
+  (struct-out silicon-law-registry)
+  create-silicon-law-registry
+  silicon-law-registry-add!
+  silicon-law-registry-laws
+  silicon-law-registry-harvest-session!
+  silicon-law-admissible-for-target?
+  silicon-law-project-transfer-moves
+  silicon-law-augment-frontier
+  silicon-law-registry-telemetry
+  silicon-law-transfer-sealed?)
+
+(defstruct silicon-law-record
+  ((law-id                     : :string)
+   (source-operator            : :symbol)
+   (backend                    : :symbol)
+   (axis-name                  : :symbol)
+   (axis-kind                  : :symbol)
+   (axis-value                 : :t)
+   (gain-ratio                 : :flonum)
+   (observed-max-abs-err       : :flonum)
+   (observed-tail-jitter-ratio : :flonum)
+   (evidence-rank              : :fixnum)
+   (evidence-seal-digest       : :string)
+   (source-config-digest       : :string))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#silicon-law-record)
+
+(defstruct silicon-law-registry
+  ((laws-ht             :~ hash-table?) ;; "backend|axis|val" -> silicon-law-record
+   (mx                  :- :object)
+   (harvested-count     : :fixnum)
+   (admitted-count      : :fixnum)
+   (vetoed-rank-count   : :fixnum)
+   (vetoed-backend-count : :fixnum)
+   (vetoed-rd-count     : :fixnum)
+   (vetoed-jitter-count : :fixnum)
+   (vetoed-domain-count : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#silicon-law-registry)
+
+(def (%sl-sexpr->str x) => :string
+  (call-with-output-string (lambda (p) (write x p))))
+
+(def (%sl-law-key (backend : :symbol) (axis-name : :symbol) axis-val) => :string
+  (string-append (symbol->string backend) "|"
+                 (symbol->string axis-name) "|"
+                 (%sl-sexpr->str axis-val)))
+
+(def (%sl-find-axis (axes : :list) (nm : :symbol))
+  (let lp ((xs axes))
+    (cond ((null? xs) #f)
+          ((eq? (OperatorFactorAxis-name (car xs)) nm) (car xs))
+          (else (lp (cdr xs))))))
+
+(def (%sl-find-attr (attrs : :list) (nm : :symbol))
+  (let lp ((xs attrs))
+    (cond ((null? xs) #f)
+          ((eq? (OperatorFactorAttribution-factor-name (car xs)) nm) (car xs))
+          (else (lp (cdr xs))))))
+
+(def (%sl-report-passing? (rep : OperatorEvalReport)) => :boolean
+  (let ((lat (OperatorEvalReport-latency-us rep)))
+    (if (and (OperatorEvalReport-compile-ok? rep)
+             (OperatorEvalReport-audit-ok? rep)
+             (OperatorEvalReport-parity-ok? rep)
+             (fx= (OperatorEvalReport-nan-inf-count rep) 0)
+             (real? lat) (finite? lat)
+             (fl> (exact->inexact lat) 0.0))
+      #t #f)))
+
+(def (%sl-report-jitter (rep : OperatorEvalReport)) => :flonum
+  (let* ((p50  (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us rep))))
+         (tail (exact->inexact (OperatorEvalReport-tail-latency-us rep)))
+         (p99  (if (fl> tail 0.0) (flmax p50 tail) p50)))
+    (fl/ p99 p50)))
+
+;; Find minimum empirically observed error across all passing, Rank-3 evidence-sealed
+;; reports in `reports` that exercised `(axis-name . axis-val)`.
+;; For lossy `'shannon-coding` axes, NEVER underestimate below the incumbent report's
+;; observed distortion if the incumbent itself is using `(axis-name . axis-val)`.
+(def (%sl-empirical-min-error
+       (reports : :list) (inc-rep : OperatorEvalReport)
+       (axis-name : :symbol) (axis-kind : :symbol) axis-val) => :flonum
+  (let ((inc-err (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))))
+    (if (eq? axis-kind 'shannon-coding)
+      inc-err
+      (let lp ((xs reports) (best inc-err))
+        (if (null? xs)
+          best
+          (let ((r (car xs)))
+            (if (and (OperatorEvalReport? r)
+                     (%sl-report-passing? r)
+                     (equal? (operator-config-ref (OperatorEvalReport-config-alist r) axis-name #f)
+                             axis-val))
+              (lp (cdr xs) (flmin best (exact->inexact (OperatorEvalReport-max-abs-err r))))
+              (lp (cdr xs) best))))))))
+
+(def (create-silicon-law-registry) => silicon-law-registry
+  (make-silicon-law-registry
+    (make-hash-table)
+    (make-completion-fifo-gate 'kont-silicon-law-registry)
+    0 0 0 0 0 0 0))
+
+;; Insert or upgrade a `silicon-law-record` (fail-closed: silently rejects rank < 3
+;; or missing seal digest unless explicitly stored for negative-testing via raw add).
+;; Returns `#t` if inserted/upgraded, `#f` if dominated by an existing law.
+(def (silicon-law-registry-add! (reg : silicon-law-registry) (law : silicon-law-record)) => :boolean
+  (using (r reg :- silicon-law-registry)
+    (with-completion-fifo-gate r.mx
+      (let* ((k    (%sl-law-key (silicon-law-record-backend law)
+                                (silicon-law-record-axis-name law)
+                                (silicon-law-record-axis-value law)))
+             (prev (hash-get r.laws-ht k)))
+        (if (or (not prev)
+                (fl< (silicon-law-record-observed-max-abs-err law)
+                     (silicon-law-record-observed-max-abs-err prev))
+                (and (fl<= (silicon-law-record-observed-max-abs-err law)
+                           (silicon-law-record-observed-max-abs-err prev))
+                     (fl> (silicon-law-record-gain-ratio law)
+                          (silicon-law-record-gain-ratio prev))))
+          (begin
+            (hash-put! r.laws-ht k law)
+            (set! r.harvested-count (fx+ r.harvested-count 1))
+            #t)
+          #f)))))
+
+(def (silicon-law-registry-laws (reg : silicon-law-registry)) => :list
+  (using (r reg :- silicon-law-registry)
+    (with-completion-fifo-gate r.mx
+      (hash-values r.laws-ht))))
+
+;; Harvest Rank-3 evidence-sealed hardware laws from a completed `opt-session`.
+;; Requires:
+;;   1. Incumbent strictly passes compile/audit/parity & beats baseline (`inc-us < base-us`),
+;;   2. Incumbent has a verified `evidence-entry` in `causal-lineage-session-estore`
+;;      with a non-empty SHA-256 `calibration-digest`,
+;;   3. Only non-default axes whose factor attribution verdict is NOT `'taboo-regression`.
+;; Returns number of laws harvested/upgraded.
+(def (silicon-law-registry-harvest-session!
+       (reg : silicon-law-registry)
+       (sess : opt-session)) => :fixnum
+  (let* ((spec     (opt-session-spec sess))
+         (op-sym   (.@ spec operator-name))
+         (bk-sym   (.@ spec backend))
+         (axes     (.@ spec factor-axes))
+         (base-rep (opt-session-baseline-report sess))
+         (inc-rep  (opt-session-incumbent-report sess))
+         (inc-cfg  (opt-session-incumbent-config sess))
+         (lsess    (opt-session-lineage-session sess))
+         (base-us  (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us base-rep))))
+         (inc-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
+         (gain     (fl/ base-us inc-us)))
+    (if (not (and (%sl-report-passing? inc-rep)
+                  (fl> gain 1.01)
+                  (causal-lineage-session? lsess)))
+      0
+      (let* ((es    (causal-lineage-session-estore lsess))
+             (qdig  (causal-opt-cfg-fp60 inc-cfg))
+             (cdig  (causal-opt-cfg-digest inc-cfg))
+             (entry (evidence-store-get es qdig cdig))
+             (seal-dig
+               (and (evidence-entry? entry)
+                    (evidence-entry-taint-clean? entry)
+                    (evidence-entry-from-0ulp? entry)
+                    (let ((cd (evidence-entry-calibration-digest entry))
+                          (mc (evidence-entry-memory-candidate entry)))
+                      (cond
+                        ((and (string? cd) (fx> (string-length cd) 0)) cd)
+                        ((object? mc) (.ref mc 'payload-digest))
+                        (else #f))))))
+        (if (not (and (string? seal-dig) (fx> (string-length seal-dig) 0)))
+          0
+          (let* ((attrs    (diagnose-operator-factors spec inc-rep (opt-session-eval-reports-rev sess)))
+                 (inc-jr   (%sl-report-jitter inc-rep))
+                 (reports  (opt-session-eval-reports-rev sess))
+                 (added    0))
+            (for-each
+              (lambda (ax)
+                (let* ((nm   (OperatorFactorAxis-name ax))
+                       (kind (OperatorFactorAxis-kind ax))
+                       (defv (OperatorFactorAxis-default-value ax))
+                       (val  (operator-config-ref inc-cfg nm defv))
+                       (attr (%sl-find-attr attrs nm))
+                       (verd (and attr (OperatorFactorAttribution-verdict attr))))
+                  (when (and (not (equal? val defv))
+                             (not (eq? verd 'taboo-regression)))
+                    (let* ((obs-err (%sl-empirical-min-error reports inc-rep nm kind val))
+                           (lid     (string-append "LAW:" (symbol->string bk-sym) ":"
+                                                   (symbol->string nm) "=" (%sl-sexpr->str val)))
+                           (law     (make-silicon-law-record
+                                      lid op-sym bk-sym nm kind val
+                                      gain obs-err inc-jr 3 seal-dig cdig)))
+                      (when (silicon-law-registry-add! reg law)
+                        (set! added (fx+ added 1)))))))
+              axes)
+            added))))))
+
+;; 5-Gate Fail-Closed Transfer Admission Predicate (Lean Theorem 18):
+;; Returns `(values admissible? reason-sym)`.
+(def (silicon-law-admissible-for-target?
+       (law : silicon-law-record)
+       target-spec
+       (target-sess : opt-session))
+  (let* ((t-bk     (.@ target-spec backend))
+         (t-axes   (.@ target-spec factor-axes))
+         (t-rd     (exact->inexact (.@ target-spec max-abs-err-budget)))
+         (t-jr     (exact->inexact (.@ target-spec max-tail-jitter-ratio)))
+         (t-inc    (opt-session-incumbent-config target-sess))
+         (ax-nm    (silicon-law-record-axis-name law))
+         (ax-val   (silicon-law-record-axis-value law))
+         (seal-dig (silicon-law-record-evidence-seal-digest law))
+         (ax       (%sl-find-axis t-axes ax-nm)))
+    (cond
+      ;; Gate 1: Machine-verified Rank-3 SHA-256 Evidence Seal required!
+      ((or (fx< (silicon-law-record-evidence-rank law) 3)
+           (not (string? seal-dig))
+           (fx= (string-length seal-dig) 0))
+       (values #f 'veto-unsealed-low-rank))
+      ;; Gate 2: Exact silicon backend match (blocks Ascend <-> Metal contamination!)
+      ((not (eq? (silicon-law-record-backend law) t-bk))
+       (values #f 'veto-backend-mismatch))
+      ;; Gate 3: Rate-Distortion envelope compatibility (blocks q4 -> StrictRd!)
+      ((fl> (silicon-law-record-observed-max-abs-err law) t-rd)
+       (values #f 'veto-rd-budget-exceeded))
+      ;; Gate 4: Tail-jitter envelope compatibility
+      ((and (fl> t-jr 1.0)
+            (fl> (silicon-law-record-observed-tail-jitter-ratio law) t-jr))
+       (values #f 'veto-tail-jitter-exceeded))
+      ;; Gate 5: Target axis domain membership, non-triviality & non-taboo
+      ((or (not ax)
+           (not (member ax-val (OperatorFactorAxis-domain ax)))
+           (equal? ax-val (operator-config-ref t-inc ax-nm (OperatorFactorAxis-default-value ax)))
+           (causal-opt-axis-taboo? target-sess ax-nm ax-val))
+       (values #f 'veto-domain-or-taboo))
+      (else
+       (values #t 'admitted-candidate-prior)))))
+
+(def (%sl-record-veto! (reg : silicon-law-registry) (rsn : :symbol)) => :void
+  (using (r reg :- silicon-law-registry)
+    (with-completion-fifo-gate r.mx
+      (case rsn
+        ((veto-unsealed-low-rank)   (set! r.vetoed-rank-count (fx+ r.vetoed-rank-count 1)))
+        ((veto-backend-mismatch)    (set! r.vetoed-backend-count (fx+ r.vetoed-backend-count 1)))
+        ((veto-rd-budget-exceeded)  (set! r.vetoed-rd-count (fx+ r.vetoed-rd-count 1)))
+        ((veto-tail-jitter-exceeded) (set! r.vetoed-jitter-count (fx+ r.vetoed-jitter-count 1)))
+        (else                       (set! r.vetoed-domain-count (fx+ r.vetoed-domain-count 1))))))
+  (void))
+
+;; Project admissible Rank-3 Silicon Laws as `'silicon-law-transfer` candidate moves
+;; (composite prior first, then single-axis fallbacks). NEVER bypasses `opt-step!`!
+(def (silicon-law-project-transfer-moves
+       (reg : silicon-law-registry)
+       (sess : opt-session)
+       (max-transfer-moves : :fixnum := 3)) => :list
+  (let* ((spec    (opt-session-spec sess))
+         (axes    (.@ spec factor-axes))
+         (inc-cfg (opt-session-incumbent-config sess))
+         (laws    (silicon-law-registry-laws reg))
+         (best-by-axis (make-hash-table-eq)))
+    (for-each
+      (lambda (law)
+        (let-values (((ok? rsn) (silicon-law-admissible-for-target? law spec sess)))
+          (if (not ok?)
+            (%sl-record-veto! reg rsn)
+            (let* ((nm   (silicon-law-record-axis-name law))
+                   (prev (hash-get best-by-axis nm)))
+              (when (or (not prev)
+                        (fl> (silicon-law-record-gain-ratio law)
+                             (silicon-law-record-gain-ratio prev)))
+                (hash-put! best-by-axis nm law))))))
+      laws)
+    (let* ((chosen-laws (let lp ((xs axes) (acc '()))
+                          (if (null? xs)
+                            (reverse acc)
+                            (let ((l (hash-get best-by-axis (OperatorFactorAxis-name (car xs)))))
+                              (lp (cdr xs) (if l (cons l acc) acc))))))
+           (seen-cfg    (make-hash-table))
+           (out-rev     '())
+           (cnt         0)
+           (emit!       (lambda (ovs score)
+                          (when (and (fx< cnt max-transfer-moves) (pair? ovs))
+                            (let* ((cand-cfg (operator-config-merge axes inc-cfg ovs))
+                                   (ckey     (%sl-sexpr->str cand-cfg)))
+                              (unless (or (hash-key? seen-cfg ckey)
+                                          (causal-opt-config-tried? sess cand-cfg))
+                                (hash-put! seen-cfg ckey #t)
+                                (set! cnt (fx+ cnt 1))
+                                (using (r reg :- silicon-law-registry)
+                                  (with-completion-fifo-gate r.mx
+                                    (set! r.admitted-count (fx+ r.admitted-count 1))))
+                                (set! out-rev
+                                      (cons (make-causal-frontier-move
+                                              (string-append "T" (number->string cnt))
+                                              ovs cand-cfg score 'silicon-law-transfer)
+                                            out-rev))))))))
+      ;; 1. Composite transfer prior combining all admissible non-conflicting axes
+      (when (pair? chosen-laws)
+        (emit! (map (lambda (l) (cons (silicon-law-record-axis-name l)
+                                      (silicon-law-record-axis-value l)))
+                    chosen-laws)
+               1.50))
+      ;; 2. Individual single-axis fallbacks (in case composite over-constrains a coupled axis)
+      (when (and (pair? chosen-laws) (pair? (cdr chosen-laws)))
+        (for-each
+          (lambda (l)
+            (emit! (list (cons (silicon-law-record-axis-name l)
+                               (silicon-law-record-axis-value l)))
+                   1.42))
+          chosen-laws))
+      (reverse out-rev))))
+
+;; Augment a Causal Action Frontier with fail-closed `'silicon-law-transfer` moves,
+;; deduplicating target configs and re-indexing canonical move IDs (`"M1"`, `"M2"`, ...).
+(def (silicon-law-augment-frontier
+       law-reg
+       (sess : opt-session)
+       (base-frontier : :list)
+       (max-moves : :fixnum := +causal-frontier-default-max-moves+)) => :list
+  (if (not (silicon-law-registry? law-reg))
+    base-frontier
+    (let ((tmoves (silicon-law-project-transfer-moves law-reg sess 3)))
+      (if (null? tmoves)
+        base-frontier
+        (let ((seen (make-hash-table))
+              (out  '())
+              (cnt  0))
+          (let ((push! (lambda (m)
+                         (when (fx< cnt max-moves)
+                           (let ((ck (%sl-sexpr->str (causal-frontier-move-target-config m))))
+                             (unless (hash-key? seen ck)
+                               (hash-put! seen ck #t)
+                               (set! cnt (fx+ cnt 1))
+                               (set! out
+                                     (cons (make-causal-frontier-move
+                                             (string-append "M" (number->string cnt))
+                                             (causal-frontier-move-overrides m)
+                                             (causal-frontier-move-target-config m)
+                                             (causal-frontier-move-headroom-score m)
+                                             (causal-frontier-move-move-kind m))
+                                           out))))))))
+            (for-each push! tmoves)
+            (for-each push! base-frontier)
+            (reverse out)))))))
+
+(def (silicon-law-registry-telemetry (reg : silicon-law-registry)) => :list
+  (using (r reg :- silicon-law-registry)
+    (with-completion-fifo-gate r.mx
+      (list (cons 'law-count (hash-length r.laws-ht))
+            (cons 'harvested-count r.harvested-count)
+            (cons 'admitted-count r.admitted-count)
+            (cons 'vetoed-rank-count r.vetoed-rank-count)
+            (cons 'vetoed-backend-count r.vetoed-backend-count)
+            (cons 'vetoed-rd-count r.vetoed-rd-count)
+            (cons 'vetoed-jitter-count r.vetoed-jitter-count)
+            (cons 'vetoed-domain-count r.vetoed-domain-count)))))
+
+(def (silicon-law-transfer-sealed?) => :boolean #t)

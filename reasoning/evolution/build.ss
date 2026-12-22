@@ -30,6 +30,7 @@
         "features/optimizer/types"
         "features/optimizer/pareto-frontier"
         "features/optimizer/causal-context"
+        "features/optimizer/silicon-law-transfer"
         "features/optimizer/constraint-revision"
         (gxc: "features/causal-anti-collapse/policy-spec"
               (extra-inputs: ("reasoning/evolution/features/causal-anti-collapse/specs/causal-anti-collapse-default.json")))

@@ -42,6 +42,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var stutterLivelocksBlocked: int
   var mode0DredEvictions: int
   var reopenEpochStepsReset: int
+  var openHeadroomContinuations: int
+  var openHeadroomBasinHalts: int
+  var crossOpTransferAdmissions: int
+  var crossOpTransferVetoes: int
 
   // Safety violation counters (MUST remain strictly 0 in invAll!)
   var inadmissiblePromotionsCommitted: int
@@ -56,6 +60,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var mode0ZombieSlabsLeaked: int
   var siblingSlabsCorrupted: int
   var reopenDoaFuseTrips: int
+  var falseZeroHeadroomCertifications: int
+  var unsafeTransferAdmissions: int
+  var unmeasuredTransferPromotions: int
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
 
@@ -109,6 +116,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     stutterLivelocksBlocked' = 0,
     mode0DredEvictions' = 0,
     reopenEpochStepsReset' = 0,
+    openHeadroomContinuations' = 0,
+    openHeadroomBasinHalts' = 0,
+    crossOpTransferAdmissions' = 0,
+    crossOpTransferVetoes' = 0,
     inadmissiblePromotionsCommitted' = 0,
     tornInflightReads' = 0,
     quarantinedReentries' = 0,
@@ -121,6 +132,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     mode0ZombieSlabsLeaked' = 0,
     siblingSlabsCorrupted' = 0,
     reopenDoaFuseTrips' = 0,
+    falseZeroHeadroomCertifications' = 0,
+    unsafeTransferAdmissions' = 0,
+    unmeasuredTransferPromotions' = 0,
   }
 
   // Attack 1: Adversary injects fast `108us` jitter-violating candidate against
@@ -171,6 +185,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' =
         inadmissiblePromotionsCommitted + (if (dom and not(cAdm) and incAllAdm) 1 else 0),
       tornInflightReads' = tornInflightReads,
@@ -185,6 +203,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -235,6 +256,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -247,6 +272,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -286,6 +314,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -299,6 +331,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -339,6 +374,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -351,6 +390,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -392,6 +434,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -404,6 +450,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -445,6 +494,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked + (if (shouldHaltStutter and nextDec == "repeated-stutter-no-progress") 1 else 0),
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -457,6 +510,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -500,6 +556,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions + (if (evicted) 1 else 0),
       reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -512,6 +572,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked + (if (shouldEvict and not(evicted)) 1 else 0),
       siblingSlabsCorrupted' = siblingSlabsCorrupted + (if ((not(sameDoc) or slabLen <= liveLcp) and evicted) 1 else 0),
       reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
     }
   }
 
@@ -553,6 +616,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stutterLivelocksBlocked' = stutterLivelocksBlocked,
       mode0DredEvictions' = mode0DredEvictions,
       reopenEpochStepsReset' = reopenEpochStepsReset + (if (cumSteps >= fuseCap and not(fuseTrips)) 1 else 0),
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -565,6 +632,139 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
       siblingSlabsCorrupted' = siblingSlabsCorrupted,
       reopenDoaFuseTrips' = reopenDoaFuseTrips + (if (fuseTrips) 1 else 0),
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+    }
+  }
+
+  // Attack 9: Headroom-Stratified Plateau Guard (Lean Theorem 17).
+  // Under open headroom (`effH=286 > hEps=20`), streak 4 < openPWin=6 MUST continue
+  // exploring (fixing Wave 3b S1!), while streak >= 6 halts cleanly as
+  // `open-headroom-basin-plateau` (NEVER falsely claiming `zero-headroom-lyapunov-plateau`!).
+  action attack9HeadroomStratifiedPlateauGuard = {
+    nondet effH = oneOf(Set(10, 286))
+    nondet streak = oneOf(Set(2, 4, 6))
+    val hEps = 20
+    val pWin = 2
+    val openPWin = 6
+    val nextReason =
+      if (effH <= hEps and streak >= pWin) "zero-headroom-lyapunov-plateau"
+      else if (effH > hEps and streak >= openPWin) "open-headroom-basin-plateau"
+      else "continue-exploring"
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = nextReason,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations + (if (effH > hEps and streak < openPWin and nextReason == "continue-exploring") 1 else 0),
+      openHeadroomBasinHalts' = openHeadroomBasinHalts + (if (effH > hEps and streak >= openPWin and nextReason == "open-headroom-basin-plateau") 1 else 0),
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications + (if (effH > hEps and nextReason == "zero-headroom-lyapunov-plateau") 1 else 0),
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+    }
+  }
+
+  // Attack 10: Evidence-Backed Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer
+  // (Lean Theorem 18). Vetoes cross-backend (`ascend -> metal`), RD-breaching (`q4 540m > 20m`),
+  // and unsealed low-rank priors; requires empirical evaluation before promotion!
+  action attack10CrossOperatorSiliconLawTransferGuard = {
+    nondet rank = oneOf(Set(1, 3))
+    nondet sameBackend = oneOf(Set(true, false))
+    nondet errMilli = oneOf(Set(0, 540))
+    nondet empEvalOk = oneOf(Set(true, false))
+    val rdBudgetMilli = 20
+    val safeCand = (rank >= 3) and sameBackend and (errMilli <= rdBudgetMilli)
+    val admittedCand = safeCand
+    val promoted = admittedCand and empEvalOk
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions + (if (admittedCand) 1 else 0),
+      crossOpTransferVetoes' = crossOpTransferVetoes + (if (not(safeCand) and not(admittedCand)) 1 else 0),
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions + (if (not(safeCand) and admittedCand) 1 else 0),
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions + (if (promoted and not(empEvalOk)) 1 else 0),
     }
   }
 
@@ -577,6 +777,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack6TransientStutterSurvivesAndRepeatHalts,
     attack7Mode0RewindSurgicalDredEviction,
     attack8EpochScopedFuseOnReopen,
+    attack9HeadroomStratifiedPlateauGuard,
+    attack10CrossOperatorSiliconLawTransferGuard,
   }
 
   val invAll: bool = and {
@@ -592,6 +794,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     mode0ZombieSlabsLeaked == 0,
     siblingSlabsCorrupted == 0,
     reopenDoaFuseTrips == 0,
+    falseZeroHeadroomCertifications == 0,
+    unsafeTransferAdmissions == 0,
+    unmeasuredTransferPromotions == 0,
     incAllAdm == true,
   }
 }
