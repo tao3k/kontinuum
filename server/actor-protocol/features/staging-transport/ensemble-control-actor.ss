@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         "./control-plane-handshake.ss"
-        "./federation-session.ss")
+        "./federation-session.ss"
+        "./hardware-capability-probe.ss")
 
 (export
   +staging-control-actor-default-name+
@@ -39,6 +40,7 @@
   staging-revoke->json-bytes
   json-bytes->staging-revoke
   ensemble-publish-staging-offer!
+  ensemble-bootstrap-staging-peer!
   ensemble-publish-staging-revoke!
   spawn-staging-control-actor!
   stop-staging-control-actor!
@@ -199,6 +201,25 @@
           (set! sent (fx+ sent 1))))
       peer-dids)
     sent))
+
+;; Zero-config mTLS peer bootstrap: synthesize canonical offer from probed hardware
+;; capability and broadcast it immediately over encrypted `:std/ensemble/network`.
+;; Returns `(values sent-count synthesized-offer)`.
+(def (ensemble-bootstrap-staging-peer!
+       (ehost : ensemble-actor-host)
+       (peer-dids : :list)
+       (local-did : :string)
+       (hw-cap : staging-hardware-capability)
+       ucan-cap-slot: (ucan-cap-slot : :fixnum := 1)
+       session-epoch: (session-epoch : :fixnum := 1)
+       actor-name: (actor-name : :string := +staging-control-actor-default-name+))
+  (let* ((offer (synthesize-local-staging-offer
+                  local-did hw-cap
+                  ucan-cap-slot: ucan-cap-slot
+                  session-epoch: session-epoch))
+         (sent  (ensemble-publish-staging-offer!
+                  ehost peer-dids offer actor-name: actor-name)))
+    (values sent offer)))
 
 (def (ensemble-publish-staging-revoke!
        (ehost : ensemble-actor-host)

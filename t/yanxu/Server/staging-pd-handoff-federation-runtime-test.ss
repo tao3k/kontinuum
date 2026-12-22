@@ -23,24 +23,36 @@
 
 (import :std/test
         :std/actor
+        :std/os/pid
         :std/string/utf8
         :std/time/time
         :std/sync/atomic
         :std/sync/threads
         :std/ensemble/keystore/interface
         :std/ensemble/keystore/memory
+        :std/ensemble/keystore/persistent
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/contracts/host-http-port-capability
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 host-ensemble-open-persistent-keystore
+                 host-ensemble-open-capability-context
                  host-ensemble-capability-context-close!
                  host-ensemble-keystore-close!)
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/records
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
@@ -53,6 +65,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/hardware-capability-probe
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor)
 
 (export staging-pd-handoff-federation-runtime-test)
@@ -252,4 +265,131 @@
                 (host-ensemble-keystore-close! ks-a)
                 (host-ensemble-keystore-close! ks-b)
                 (host-ensemble-keystore-close! root-ks)
+                (##gc)))))))
+
+    (test-case "2. Live start-serve-ensemble-listener! -> /health -> mTLS auto-offer -> zero-fault reverse-DAG stop"
+      (check (procedure? serve-ensemble-handle-staging-hardware-probe) => #t)
+      (let* ((tmp-dir  (string-append "/tmp/kont-serve-ens-staging-" (number->string (getpid))))
+             (ks-dir   (string-append tmp-dir "/ks"))
+             (ucan-db  (string-append tmp-dir "/ucan.db"))
+             (pass-str "kontinuum-serve-ens-staging-pass")
+             (pass-u8  (string->utf8 pass-str))
+             (root-ks  (make-memory-keystore pass-u8))
+             (root-did (Keystore-generate-key! root-ks))
+             (root-cap (open-capability-context ":memory:" root-ks))
+             (expire   (+ (inexact->exact (floor (time->seconds (current-time)))) 3600))
+             (arena    (emmu-arena-create 4 64))
+             (radix    (radix-create arena 16))
+             (st       (make-server-state
+                         "staging-test-model" #f #f '#() arena #f #f #f radix
+                         4 64 4 64 16 64
+                         (make-hash-table) (make-hash-table)
+                         (create-fact-store) (create-graph-kv-store) #f
+                         (make-completion-fifo-gate 'staging-rt-q) #f '()
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         "audit" "metal-native" #t 1
+                         '() '() (make-atomic-fxbox 0) #f -1 #f
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                         (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+        (CapabilityContext-add-root! root-cap root-did)
+        (when (file-exists? tmp-dir)
+          (delete-file-or-directory tmp-dir #t))
+        (create-directory (list path: tmp-dir permissions: #o700))
+        (let* ((ks-init (create-persistent-keystore ks-dir pass-u8))
+               (srv-did (Keystore-generate-key! ks-init))
+               (cap-init (host-ensemble-open-capability-context ucan-db ks-init)))
+          (CapabilityContext-add-root! cap-init root-did)
+          (CapabilityContext-add-output-anchor!
+            cap-init (CapabilityContext-grant! root-cap DELEGATE root-did srv-did "/" expire))
+          (host-ensemble-capability-context-close! cap-init)
+          (host-ensemble-keystore-close! ks-init))
+        (let-values (((ks-peer cap-peer did-peer ehost-peer)
+                      (%make-mtls-host root-cap root-did expire)))
+          (let ((hdl #f)
+                (env-cap (make-hermetic-host-env-capability
+                           'serve-ens-staging-env
+                           `(("KONTINUUM_ENSEMBLE_LISTEN"       . "127.0.0.1:0")
+                             ("KONTINUUM_ENSEMBLE_KEYSTORE_DIR" . ,ks-dir)
+                             ("KONTINUUM_ENSEMBLE_UCAN_DB"      . ,ucan-db)
+                             ("KONTINUUM_ENSEMBLE_PASSPHRASE"   . ,pass-str)
+                             ("KONTINUUM_STAGING_PROFILE"       . "auto")
+                             ("KONTINUUM_STAGING_IFACES"        . "bridge0, rdma_en0")
+                             ("KONTINUUM_STAGING_GID_INDEX"     . "1"))))
+                (os-cap  (make-hermetic-host-os-telemetry-capability
+                           'serve-ens-staging-macos os-kind: 'macos)))
+            (unwind-protect
+              (begin
+                (reset-serve-ensemble-teardown-fault-count!)
+                (with-host-os-telemetry-capability os-cap
+                  (lambda ()
+                    (with-host-env-capability env-cap
+                      (lambda ()
+                        (set! hdl (start-serve-ensemble-listener! st))))))
+                (check (serve-ensemble-handle? hdl) => #t)
+                (let ((hw (serve-ensemble-handle-staging-hardware-probe hdl))
+                      (cp (serve-ensemble-handle-staging-control-plane hdl))
+                      (fs (serve-ensemble-handle-staging-federation-session hdl))
+                      (ca (serve-ensemble-handle-staging-control-actor hdl)))
+                  (check (staging-hardware-capability? hw) => #t)
+                  (check (staging-hardware-capability-selected-backend hw) => 'apple-tb5)
+                  (check (staging-hardware-capability-iface-name hw) => "rdma_en0")
+                  (check (staging-control-plane-registry? cp) => #t)
+                  (check (staging-federation-session? fs) => #t)
+                  (check (staging-control-actor? ca) => #t)
+
+                  ;; Connect remote mTLS peer and auto-bootstrap canonical offer from hardware probe.
+                  (let ((srv-addr (host-transport-string->address (serve-ensemble-handle-listen-addr hdl)))
+                        (srv-did  (serve-ensemble-handle-did hdl)))
+                    (ensemble-host-connect! ehost-peer srv-did (list srv-addr))
+                    (let-values (((sent _off)
+                                  (ensemble-bootstrap-staging-peer!
+                                    ehost-peer (list srv-did) did-peer hw
+                                    ucan-cap-slot: 11 session-epoch: 5)))
+                      (check sent => 1)
+                      (check (%wait-until (lambda () (federation-peer-authenticated? fs did-peer))) => #t)))
+
+                  ;; Verify live `/health` telemetry exposes hardware-probe, control-plane, federation-session & control-actor.
+                  (let* ((health (current-ensemble-health-payload))
+                         (st-al  (and (hash-table? health) (hash-get health "staging_transport")))
+                         (hw-al  (%alist-ref st-al 'hardware-probe))
+                         (cp-al  (%alist-ref st-al 'control-plane))
+                         (fs-al  (%alist-ref st-al 'federation-session))
+                         (ca-al  (%alist-ref st-al 'control-actor)))
+                    (check (hash-table? health) => #t)
+                    (check (pair? st-al) => #t)
+                    (check (%alist-ref hw-al 'selected-backend) => 'apple-tb5)
+                    (check (%alist-ref hw-al 'iface-name) => "rdma_en0")
+                    (check (%alist-ref hw-al 'mr-count) => 1)
+                    (check (%alist-ref hw-al 'degraded) => #f)
+                    (check (%alist-ref cp-al 'admitted-sessions) => 1)
+                    (check (%alist-ref cp-al 'active-sessions) => 1)
+                    (check (%alist-ref fs-al 'local-did) => (serve-ensemble-handle-did hdl))
+                    (check (%alist-ref ca-al 'offers-admitted) => 1))
+
+                  ;; Strict reverse-DAG teardown: 0 faults, sidecars cleared, health unregistered.
+                  (stop-serve-ensemble-listener! hdl)
+                  (check (serve-ensemble-teardown-fault-count) => 0)
+                  (check (serve-ensemble-handle-staging-hardware-probe hdl) => #f)
+                  (check (serve-ensemble-handle-staging-control-plane hdl) => #f)
+                  (check (serve-ensemble-handle-staging-federation-session hdl) => #f)
+                  (check (serve-ensemble-handle-staging-control-actor hdl) => #f)
+                  (check (hash-get (current-ensemble-health-payload) "enabled") => #f)
+                  (set! hdl #f)))
+              (begin
+                (when (serve-ensemble-handle? hdl)
+                  (with-catch void (lambda () (stop-serve-ensemble-listener! hdl))))
+                (ensemble-host-close! ehost-peer)
+                (host-ensemble-capability-context-close! cap-peer)
+                (host-ensemble-capability-context-close! root-cap)
+                (host-ensemble-keystore-close! ks-peer)
+                (host-ensemble-keystore-close! root-ks)
+                (radix-destroy! radix)
+                (emmu-arena-destroy! arena)
+                (with-catch void (lambda () (delete-file-or-directory tmp-dir #t)))
                 (##gc)))))))))
