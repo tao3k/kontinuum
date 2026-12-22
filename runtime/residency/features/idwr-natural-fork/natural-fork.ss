@@ -52,12 +52,12 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
-                 pre-wired-expert-slab-driver-fp-overram
+                 pre-wired-expert-slab-driver-residency-stratum
                  pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-be-env-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
-                 pre-wired-fastpath-overram-ctx?
-                 pre-wired-fastpath-overram-ctx-over-ram?)
+                 pre-wired-residency-stratum-ctx?
+                 pre-wired-residency-stratum-ctx-over-ram?)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state? pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
@@ -115,10 +115,10 @@
   (let* ((pdrv   (and prog (pre-wired-expert-slab-driver-for-prog prog)))
          (pw?    (and pdrv #t))
          (inram? (and pw? (pre-wired-expert-slab-driver-inram-strided? pdrv)))
-         (foc    (and pw? (pre-wired-expert-slab-driver-fp-overram pdrv)))
+         (foc    (and pw? (pre-wired-expert-slab-driver-residency-stratum pdrv)))
          (over?  (and pw? (not inram?)
-                      (pre-wired-fastpath-overram-ctx? foc)
-                      (pre-wired-fastpath-overram-ctx-over-ram? foc)))
+                      (pre-wired-residency-stratum-ctx? foc)
+                      (pre-wired-residency-stratum-ctx-over-ram? foc)))
          (ecap   (cond
                    (inram? (let ((pl (pre-wired-expert-slab-driver-pool pdrv)))
                              (if (pre-wired-pool-state? pl) (pre-wired-pool-state-n-experts pl) 128)))

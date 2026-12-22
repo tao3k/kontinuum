@@ -314,6 +314,8 @@
                       (u8vector-set! pinned s 1)
                       (s32vector-set! e2s e s)
                       (s32vector-set! rused used-n s)
+                      (when pool-opt
+                        (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s li e))
                       (set! used-n (fx+ used-n 1))
                       (set! hit-n (fx+ hit-n 1)))
                      (else (find-hit (fx+ s 1)))))))

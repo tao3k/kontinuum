@@ -38,7 +38,7 @@
       ;; Positive: Over-RAM fused shortlist hop (B=16, sp-row=15, BoundedKl 39322, stage-cap=16)
       (check (overram-fused-spine-compact-admissible? #t #t 16 15 39322 16 #t) => #t)
       (check (overram-fused-spine-compact-admissible? #t #t 2 1 45430 16 #t) => #t)
-      (check ((.@ WavefrontFastPathOverRamPolicy. fused-spine-compact-admissible?) #t #t 39 38 39322 16 #t) => #t)
+      (check ((.@ WavefrontResidencyStratumPolicy. fused-spine-compact-admissible?) #t #t 39 38 39322 16 #t) => #t)
       ;; Attack SMH3-ATK-1: In-RAM strictly untouched
       (check (overram-fused-spine-compact-admissible? #f #t 16 15 39322 16 #t) => #f)
       ;; Attack SMH3-ATK-2: zero-ulp-exact strictly fails closed
@@ -83,7 +83,7 @@
       ;; Rows 2..30 are PARTIAL-COVERAGE deficit rows with high cold weight on [40..55] (> 11 cold experts).
       ;; Under SMH-3b, cold experts 30 and 31 MUST be admitted inside ccap=16 so total distinct cold == 16 (nw=1)!
       (let* ((B 32) (K 8) (E 64) (sc 16)
-             (ctx (make-pre-wired-fastpath-overram-ctx #t 'certified #t #t #t '() #t 22000 16384 16 0 0 #f))
+             (ctx (make-pre-wired-residency-stratum-ctx #t 'certified #t #t #t '() #t 22000 16384 16 0 0 #f))
              (e2s (make-s32vector E -1))
              (ids (make-u32vector (* B K) 0))
              (ws  (make-f32vector (* B K) 0.0)))

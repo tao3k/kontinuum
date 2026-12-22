@@ -20,7 +20,7 @@
 (export overram-shortlist-spine-bounded-kl-and-kv-regime-recal-pbt-test)
 
 (def (%mk-overram-ctx over?)
-  (make-pre-wired-fastpath-overram-ctx
+  (make-pre-wired-residency-stratum-ctx
     #t 'certified #t #t #t '()
     over? 21000 24576 16 0 0 #f))
 
@@ -29,7 +29,7 @@
     (test-case "SMH-4a fail-closed admission boundaries (In-RAM, ZeroUlp, open-vocab, wide FR-Spec, suffix)"
       ;; Admitted on Over-RAM fused tail-spine closed-set shortlist under BoundedKl
       (check (overram-fused-shortlist-spine-bounded-kl-admissible? #t #t 14 13 39322 16 #t 7 64) => #t)
-      (check ((.@ WavefrontFastPathOverRamPolicy. fused-shortlist-spine-bounded-kl?)
+      (check ((.@ WavefrontResidencyStratumPolicy. fused-shortlist-spine-bounded-kl?)
               #t #t 12 11 45875 16 #t 3 1024) => #t)
       ;; In-RAM strictly untouched
       (check (overram-fused-shortlist-spine-bounded-kl-admissible? #f #t 14 13 39322 16 #t 7 64) => #f)
@@ -46,7 +46,7 @@
     (test-case "SMH-4a shortlist cold cap single-micro-wave bound and 2x Syntactic Roofline savings"
       ;; Exact Lean counterexample: B=14, K=8, kMin=3, baseCcap=8, stageCap=16, spUsed=2 -> 4 (2x fewer!)
       (check (overram-shortlist-cold-cap 8 16 14 3 2) => 4)
-      (check ((.@ WavefrontFastPathOverRamPolicy. shortlist-cold-cap) 8 16 14 3 2) => 4)
+      (check ((.@ WavefrontResidencyStratumPolicy. shortlist-cold-cap) 8 16 14 3 2) => 4)
       ;; Exhaustive property sweep: always <= min(base, stageCap) and preserves spUsed + 1 when room exists
       (for-each
         (lambda (sc)
@@ -69,7 +69,7 @@
       ;; Spine row sp-r=13 has 2 hot experts (w=0.22, 0.20 = 0.42) + Top-1 cold expert 25 (w=0.25)
       ;; + 5 weaker cold experts (26..30, w=0.066 each).
       ;; Resident-first BoundedKl (0.60, k-min=3) needs ONLY cold expert 25 (total kept = 0.67 >= 0.60, kn = 3)!
-      (let* ((ctx (make-pre-wired-fastpath-overram-ctx #t 'certified #t #t #t '() #t 21000 24576 16 0 0 #f))
+      (let* ((ctx (make-pre-wired-residency-stratum-ctx #t 'certified #t #t #t '() #t 21000 24576 16 0 0 #f))
              (B 14) (K 8) (E 64)
              (e2s (make-s32vector E -1))
              (mk-vecs

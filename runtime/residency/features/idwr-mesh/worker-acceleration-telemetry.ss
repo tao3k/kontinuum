@@ -260,6 +260,7 @@
                            ("split_ind_active_waves" (%alist-ref st 'split-ind-active-waves 0))
                            ("split_ind_ind_gate_waves" (%alist-ref st 'split-ind-ind-gate-waves 0))
                            ("split_ind_compact_plan_waves" (%alist-ref st 'split-ind-compact-plan-waves 0))
+                           ("split_ind_plan_resumes" (%alist-ref st 'split-ind-plan-resumes 0))
                            ("split_ind_conc_dag_tapes" (%alist-ref st 'split-ind-conc-dag-tapes 0))
                            ("split_ind_conc_dag_bars_saved" (%alist-ref st 'split-ind-conc-dag-bars-saved 0))
                            ("entropy_updates" (%alist-ref st 'entropy-updates 0))

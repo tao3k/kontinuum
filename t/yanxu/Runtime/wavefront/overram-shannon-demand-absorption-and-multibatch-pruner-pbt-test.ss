@@ -20,7 +20,7 @@
 (export overram-shannon-demand-absorption-and-multibatch-pruner-pbt-test)
 
 (def (make-mock-overram-ctx)
-  (make-pre-wired-fastpath-overram-ctx
+  (make-pre-wired-residency-stratum-ctx
     #t 'certified #t #t #t '() #t 22686 32768 32 0 0 #f))
 
 (def overram-shannon-demand-absorption-and-multibatch-pruner-pbt-test

@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
-;;; Feature:   Fail-Closed Fast-Path Integrity (`AR-10`, `FI-1..FI-4`) &
-;;;            Over-RAM SSD-I/O Roofline Governor (`AR-2`/`AR-8`, `OR-1..OR-4`)
+;;; Feature:   Fail-Closed Wavefront Residency Contract &
+;;;            Over-RAM SSD-I/O Roofline Governor
 ;;;
 ;;; Declarative L1 JSON-Prototype contract (`specs/residency-stratum-default.json`)
-;;; bound 1-to-1 with:
+;;; composed on `RateDistortionContractMixin.` and bound 1-to-1 with:
 ;;;   - Lean 4:  `dev/proofs/lean/Wavefront/FastPathIntegrityAndOverRamRooflineSafety.lean`
 ;;;   - Quint:   `dev/proofs/quint/wavefront_fastpath_integrity_and_overram_roofline_spec.qnt`
 ;;;   - Attack:  `dev/proofs/attacks/wavefront-fastpath-integrity-and-overram-roofline-attack.json`
@@ -16,17 +16,18 @@
 ;;; (ZERO `std/` additions, ZERO `Chat`/`Live` naming pollution, ZERO C/FFI).
 
 (import (only-in :clan/poo/object .def .@ force-object)
+        (only-in :tao3k/kontinuum/std/contracts/objects RateDistortionContractMixin.)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
-  WavefrontFastPathOverRamContract
-  WavefrontFastPathOverRamDefaultJson
-  WavefrontFastPathOverRamPolicy.
-  current-wavefront-strict-fastpath?
-  wavefront-fastpath-overram-spec-valid?
-  validate-wavefront-fastpath-overram-spec!
+  WavefrontResidencyStratumContract
+  WavefrontResidencyStratumDefaultJson
+  WavefrontResidencyStratumPolicy.
+  current-wavefront-strict-residency-contract?
+  wavefront-residency-stratum-spec-valid?
+  validate-wavefront-residency-stratum-spec!
   wavefront-kmsl-cache-admissible?
-  wavefront-fastpath-contract-verdict
+  wavefront-residency-contract-verdict
   wavefront-over-ram-regime?
   wavefront-adaptive-inram-ceiling-mib
   wavefront-adaptive-over-ram-regime?
@@ -47,11 +48,11 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def WavefrontFastPathOverRamContract
+(def WavefrontResidencyStratumContract
   (ProtoRecord
     (list
-      (list 'policy-id                              ProtoSymbol  'wavefront-fastpath-and-overram-roofline)
-      (list 'require-fast-path-contract             ProtoBool    #t)
+      (list 'policy-id                              ProtoSymbol  'wavefront-residency-stratum)
+      (list 'require-residency-contract             ProtoBool    #t)
       (list 'require-kmsl-manifest-closure          ProtoBool    #t)
       (list 'require-kmsl-symbol-seal               ProtoBool    #t)
       (list 'over-ram-trigger-pct                   ProtoInteger 95)
@@ -65,14 +66,14 @@
       (list 'over-ram-ssd-bw-mib-s                  ProtoInteger 0)
       (list 'over-ram-ram-bw-mib-s                  ProtoInteger 0))))
 
-;; Runtime fail-closed parameter (`AR-10` / `FI-3`): defaults to `#t` so missing certified
-;; fast-path PSOs (`split-ind`, `fused-ind`, `gated-rec`, `grouped-gemm`) raise immediately
+;; Runtime fail-closed parameter: defaults to `#t` so missing certified
+;; residency PSOs (`split-ind`, `fused-ind`, `gated-rec`, `grouped-gemm`) raise immediately
 ;; instead of silently falling back to 10x slower 40-sync execution.
-(def current-wavefront-strict-fastpath? (make-parameter #t))
+(def current-wavefront-strict-residency-contract? (make-parameter #t))
 
-;; Bit-identical to Lean 4 `kmslCacheAdmissible` (`AR-10` / `FI-1` / `FI-2`):
+;; Bit-identical to Lean 4 `kmslCacheAdmissible`:
 ;; Requires 100% generator manifest closure (`tracked-deps == total-deps`),
-;; matching source digest, and `0` missing required fast-path kernel symbols.
+;; matching source digest, and `0` missing required kernel symbols.
 (def (wavefront-kmsl-cache-admissible?
        (total-deps : :fixnum)
        (tracked-deps : :fixnum)
@@ -83,9 +84,9 @@
        src-digest-match?
        (fx= missing-sym-count 0)))
 
-;; Bit-identical to Lean 4 `fastpathContractVerdict` (`AR-10` / `FI-3` / `FI-4`):
+;; Bit-identical to Lean 4 `fastpathContractVerdict`:
 ;; Returns `'certified`, `'degraded-warn`, or `'rejected-fail-closed`.
-(def (wavefront-fastpath-contract-verdict
+(def (wavefront-residency-contract-verdict
        (strict? : :boolean)
        (ind-req? : :boolean) (ind-ok? : :boolean)
        (gg-req? : :boolean)  (gg-ok? : :boolean)
@@ -393,9 +394,9 @@
     0
     (:- (quotient (* read-mib 1000) ssd-bw-mib-s) :fixnum)))
 
-(def (wavefront-fastpath-overram-spec-valid? spec) => :boolean
-  (and (boolean? (.@ spec require-fast-path-contract))
-       (.@ spec require-fast-path-contract)
+(def (wavefront-residency-stratum-spec-valid? spec) => :boolean
+  (and (boolean? (.@ spec require-residency-contract))
+       (.@ spec require-residency-contract)
        (boolean? (.@ spec require-kmsl-manifest-closure))
        (.@ spec require-kmsl-manifest-closure)
        (boolean? (.@ spec require-kmsl-symbol-seal))
@@ -417,27 +418,27 @@
               (or (and (fx= ssdbw 0) (fx= rambw 0))
                   (and (fx> ssdbw 0) (fx> rambw ssdbw)))))))
 
-(def (validate-wavefront-fastpath-overram-spec! spec)
-  (unless (wavefront-fastpath-overram-spec-valid? spec)
-    (error "WavefrontFastPathOverRamPolicy.: invalid JSON prototype contract"
+(def (validate-wavefront-residency-stratum-spec! spec)
+  (unless (wavefront-residency-stratum-spec-valid? spec)
+    (error "WavefrontResidencyStratumPolicy.: invalid JSON prototype contract"
            (.@ spec policy-id)
-           (.@ spec require-fast-path-contract)
+           (.@ spec require-residency-contract)
            (.@ spec over-ram-trigger-pct)
            (.@ spec over-ram-prefill-warm-cold-cap)
            (.@ spec over-ram-prefill-cold-boot-cap)))
   spec)
 
-(def WavefrontFastPathOverRamDefaultJson
-  (let ((p (json-proto WavefrontFastPathOverRamContract
+(def WavefrontResidencyStratumDefaultJson
+  (let ((p (json-proto WavefrontResidencyStratumContract
                        "./specs/residency-stratum-default.json")))
     (force-object p)
-    (validate-wavefront-fastpath-overram-spec! p)))
+    (validate-wavefront-residency-stratum-spec! p)))
 
-(.def (WavefrontFastPathOverRamPolicy. self [WavefrontFastPathOverRamDefaultJson])
-  feature-name:                    'wavefront-fastpath-and-overram-roofline
-  spec-valid?:                     wavefront-fastpath-overram-spec-valid?
+(.def (WavefrontResidencyStratumPolicy. self [RateDistortionContractMixin. WavefrontResidencyStratumDefaultJson])
+  feature-name:                    'wavefront-residency-stratum
+  spec-valid?:                     wavefront-residency-stratum-spec-valid?
   kmsl-cache-admissible?:          wavefront-kmsl-cache-admissible?
-  fastpath-contract-verdict:       wavefront-fastpath-contract-verdict
+  residency-contract-verdict:      wavefront-residency-contract-verdict
   over-ram-regime?:                wavefront-over-ram-regime?
   adaptive-inram-ceiling-mib:      wavefront-adaptive-inram-ceiling-mib
   adaptive-over-ram-regime?:       wavefront-adaptive-over-ram-regime?

@@ -4,8 +4,8 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
 ;;;
-;;; Unified Epistemic-Collapse MoE Fastpath Executors driven by L1 Dynamic Config
-;;; (`EpistemicCollapseThinkOoppSpec.` + POO mixins) and pure Tier-1 `Std.Lease`
+;;; Unified Epistemic-Collapse MoE Residency Algebra driven by L1 Dynamic Config
+;;; (`EpistemicCollapseThinkOoppSpec.` + `RateDistortionContractMixin.`) and pure Tier-1 `Std.Lease`
 ;;; algebraic laws (`std/lease/slab-residency-single-cb-closure.ss`):
 ;;;   1. Top-1-Protected Resident-First `B = 1` Pruning (`ect-moe-b1-prune-row`)
 ;;;   2. Scale-Invariant Resident-Aware Top-1-Protected FPV Query-Prefix Compaction
@@ -15,6 +15,7 @@
 ;;;   5. Headroom-Aware Quiescent Free-Fill & Large-GGUF Anti-Swap Reserve
 
 (import (only-in :clan/poo/object .def .@)
+        (only-in :tao3k/kontinuum/std/contracts/objects RateDistortionContractMixin.)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
@@ -69,7 +70,7 @@
   ect-moe-prefill-handoff-free-fill-cap
   ect-moe-inram-shared-chunk-ok?
   ect-moe-split-ind-max-layer-misses
-  EpistemicCollapseMoeFastpath.)
+  WavefrontResidencyAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -153,7 +154,7 @@
                         (lp (cdr es) (cdr ws) (cons p valid) zw (fl+ tot w) (fx+ vn 1) t1-p t1-w)))
                     (lp (cdr es) (cdr ws) valid (fx+ zw 1) tot vn t1-p t1-w)))))))))))
 
-;; 1a-ii. Speculative-Row Zero-Cold-Amplification Parity (`P2-7`):
+;; 1a-ii. Speculative-Row Zero-Cold-Amplification Parity:
 ;; Under `BoundedKl` (`raw-floor-q16 < 52429`) on decode speculative rows `b >= 1`,
 ;; keeps ALL Tier-1 resident routed experts (`0` cold DMA!) whenever `res_k >= 1`
 ;; (matching GPU `Split-Ind` `C4` 1:1), falling back to `top1` strictly when `res_k == 0`.
@@ -712,9 +713,9 @@
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))
     (slab-split-ind-proportional-max-misses m raw-mm (:- (.@ sp split-ind-max-layer-misses) :fixnum))))
 
-(.def EpistemicCollapseMoeFastpath.
+(.def (WavefrontResidencyAlgebra. self [RateDistortionContractMixin.])
   feature-name:                'wavefront-residency-algebra
-  implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-fastpath
+  implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-residency
   b1-prune-row:                ect-moe-b1-prune-row
   fpv-prefix-compact!:         ect-moe-fpv-prefix-compact!
   prefill-union-compact-ok?:   ect-moe-prefill-union-compact-ok?

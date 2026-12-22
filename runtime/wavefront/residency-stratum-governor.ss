@@ -4,8 +4,8 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
 ;;;
-;;; Sibling Fail-Closed Fast-Path Integrity Verifier (`AR-10`, `FI-1..FI-4`) &
-;;; Over-RAM SSD-I/O Roofline Prefill Governor (`AR-2`/`AR-8`, `OR-1..OR-4`)
+;;; Sibling Fail-Closed Residency Contract Verifier &
+;;; Over-RAM SSD-I/O Roofline Prefill Governor
 ;;; for `pre-wired-expert-slab-driver`.
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `std/` additions, ZERO `Chat`/`Live` naming.
@@ -23,9 +23,9 @@
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  bounded-kl-effective-k-min)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
-                 WavefrontFastPathOverRamPolicy.
-                 current-wavefront-strict-fastpath?
-                 wavefront-fastpath-contract-verdict
+                 WavefrontResidencyStratumPolicy.
+                 current-wavefront-strict-residency-contract?
+                 wavefront-residency-contract-verdict
                  wavefront-over-ram-regime?
                  wavefront-adaptive-over-ram-regime?
                  wavefront-thermodynamic-stratum-inram-working-set-mib
@@ -46,16 +46,16 @@
         "pre-wired-inram-strided.ss")
 
 (export
-  (struct-out pre-wired-fastpath-overram-ctx)
-  pre-wired-finalize-fastpath-and-overram!
+  (struct-out pre-wired-residency-stratum-ctx)
+  pre-wired-finalize-residency-stratum!
   overram-prefill-bulk-row-has-deficit?
   pre-wired-overram-prefill-compact!
-  pre-wired-fastpath-overram-close!
-  pre-wired-fastpath-overram-stats)
+  pre-wired-residency-stratum-close!
+  pre-wired-residency-stratum-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(defstruct pre-wired-fastpath-overram-ctx
+(defstruct pre-wired-residency-stratum-ctx
   ((fp-certified?        : :boolean)
    (fp-verdict           : :symbol)
    (ind-ready?           : :boolean)
@@ -71,7 +71,7 @@
    (inram-strided        : :t))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum#pre-wired-fastpath-overram-ctx)
+  id: tao3k/kontinuum#pre-wired-residency-stratum-ctx)
 
 (def (%expected-ind-gu-name (sp? : :boolean) (gt : :fixnum))
   (if sp?
@@ -102,7 +102,7 @@
 (def (%add-unique (x : :string) (xs : :list))
   (if (member x xs) xs (cons x xs)))
 
-(def (%diagnose-missing-fastpath-psos
+(def (%diagnose-missing-residency-psos
        prog (nl : :fixnum) (lays : :vector)
        (split?-fn : :procedure) (gu-t-fn : :procedure) (dn-t-fn : :procedure))
   (let ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
@@ -138,9 +138,9 @@
           (chk! "mg_ple_gate_and_conv_b_gated")))
       (values ind-req? gg-req? has-rec? (reverse miss)))))
 
-;; Finalize fail-closed Fast-Path Integrity (`AR-10` / `FI-1..FI-4`) and
-;; exact multi-shard Over-RAM Roofline context (`OR-1..OR-4`).
-(def (pre-wired-finalize-fastpath-and-overram!
+;; Finalize fail-closed Residency Contract Verification and
+;; exact multi-shard Over-RAM Roofline context.
+(def (pre-wired-finalize-residency-stratum!
        prog store (stg : pre-wired-transient-staging) stg-up gg-ctx
        (nl : :fixnum) (E : :fixnum) (sbyte : :integer) (dkvmib : :fixnum)
        (lays : :vector)
@@ -148,8 +148,8 @@
        (gu-p-fn #f) (gu-o-fn #f) (gu-s-fn #f)
        (dn-p-fn #f) (dn-o-fn #f) (dn-s-fn #f)
        (up-p-fn #f) (up-o-fn #f) (up-s-fn #f))
-  => pre-wired-fastpath-overram-ctx
-  (let* ((pol     WavefrontFastPathOverRamPolicy.)
+  => pre-wired-residency-stratum-ctx
+  (let* ((pol     WavefrontResidencyStratumPolicy.)
          (sp0?    (and (fx> nl 0) (split?-fn (vector-ref lays 0)) #t))
          (ind-t   (if sp0?
                     (and (pre-wired-split-up-staging? stg-up)
@@ -165,11 +165,11 @@
     (let-values (((ind-req? gg-req? gated-req? miss)
                   (if (and ind-ok? gg-ok? grec-ok?)
                     (values #t #t has-r? '())
-                    (%diagnose-missing-fastpath-psos prog nl lays split?-fn gu-t-fn dn-t-fn))))
-      (let* ((strict?  (and (current-wavefront-strict-fastpath?)
-                            (.@ pol require-fast-path-contract)
+                    (%diagnose-missing-residency-psos prog nl lays split?-fn gu-t-fn dn-t-fn))))
+      (let* ((strict?  (and (current-wavefront-strict-residency-contract?)
+                            (.@ pol require-residency-contract)
                             #t))
-             (verdict  (wavefront-fastpath-contract-verdict
+             (verdict  (wavefront-residency-contract-verdict
                          strict? ind-req? ind-ok? gg-req? gg-ok? gated-req? grec-ok? (length miss)))
              (store-b  (gguf-mmap-store-compute-bytes store))
              (ovl-b    (gguf-mmap-store-overlay-bytes store))
@@ -200,11 +200,11 @@
         (when (and over? (.@ pol over-ram-require-cold-madvise-dontneed))
           (set! (pre-wired-transient-staging-evict-cold-mmap? stg) #t))
         (when (eq? verdict 'rejected-fail-closed)
-          (error "pre-wired-expert-slab-driver-finalize!: AR-10 fail-closed fast-path contract violation (missing Metal PSOs or stale .kmsl cache)"
+          (error "pre-wired-expert-slab-driver-finalize!: fail-closed residency contract violation (missing Metal PSOs or stale .kmsl cache)"
                  miss 'ind-ok? ind-ok? 'gg-ok? gg-ok? 'gated-rec-ok? grec-ok?))
         (when (eq? verdict 'degraded-warn)
           (let ((ep (host-console-error-port)))
-            (display "[fastpath-integrity] DEGRADED (non-strict): missing=" ep)
+            (display "[residency-contract] DEGRADED (non-strict): missing=" ep)
             (write miss ep) (newline ep) (force-output ep)))
         (let ((inram (and (not over?)
                           (procedure? gu-p-fn) (procedure? dn-p-fn)
@@ -212,7 +212,7 @@
                             prog store stg gg-ctx nl E lays split?-fn
                             gu-p-fn gu-o-fn gu-s-fn dn-p-fn dn-o-fn dn-s-fn
                             stg-up up-p-fn up-o-fn up-s-fn))))
-          (make-pre-wired-fastpath-overram-ctx
+          (make-pre-wired-residency-stratum-ctx
             (eq? verdict 'certified) verdict ind-ok? gg-ok? grec-ok? miss
             over? fmib ram-mib pf-cap 0 0 inram))))))
 
@@ -237,15 +237,15 @@
 ;;   - Preserves non-empty renormalized rows (never zeros any bulk row!).
 ;; Returns `(values zw cd rp re ren? pfp)`.
 (def (pre-wired-overram-prefill-compact!
-       (ctx : pre-wired-fastpath-overram-ctx)
+       (ctx : pre-wired-residency-stratum-ctx)
        (B : :fixnum) (K : :fixnum) (E : :fixnum)
        (ids-u32 : :u32vector) (ws-f32 : :f32vector)
        (e2s-s32 : :s32vector) (live-hot : :fixnum)
        (stage-cap : :fixnum) (floor-q16 : :fixnum)
        (spine-row : :fixnum) (evict-cold-mmap? : :boolean)
        (shortlist-spine-bounded-kl? : :boolean := #f))
-  (let* ((pol       WavefrontFastPathOverRamPolicy.)
-         (over?     (pre-wired-fastpath-overram-ctx-over-ram? ctx))
+  (let* ((pol       WavefrontResidencyStratumPolicy.)
+         (over?     (pre-wired-residency-stratum-ctx-over-ram? ctx))
          (base-ccap (wavefront-over-ram-prefill-batch-cold-cap
                       over? B K stage-cap live-hot E
                       (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
@@ -291,7 +291,7 @@
                     (when (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
                       (set! sp-kn (fx+ sp-kn 1))
                       (set! sp-ksum (fl+ sp-ksum w))))))
-              ;; Stage C `C5` (`shortlistClosedSetColdBudget`): on closed-set shortlist waves
+              ;; Closed-set shortlist cold budget (`shortlistClosedSetColdBudget`): on closed-set shortlist waves
               ;; (`H <= 1.5 bits`), only admit Top-1 cold expert on `sp-r` if `sp-kn == 0`
               ;; (zero-coverage infinite distortion); already-covered spine rows pay 0 SSD I/O!
               (when (and (fx= sp-kn 0)
@@ -354,7 +354,7 @@
                 (set! sp-used (fx+ sp-used 1))
                 (zlp)))))
         ;; 3. Greedily admit remaining `(ccap - sp-used)` partial-deficit cold experts (`nw = 1` bound!).
-        ;;    Stage C `C5`: closed-set shortlist waves (`shortlist-spine-bounded-kl? = #t`) pay `0`
+        ;;    Closed-set shortlist waves (`shortlist-spine-bounded-kl? = #t`) pay `0`
         ;;    partial-deficit SSD reads (zero-coverage `zlp` already handled above!).
         (unless shortlist-spine-bounded-kl?
           (let ((rem (fxmax 0 (fx- ccap sp-used))))
@@ -412,35 +412,35 @@
                             (begin
                               (u32vector-set! ids-u32 (fx+ base k) E)
                               (f32vector-set! ws-f32 (fx+ base k) 0.0))))))))))))
-        (set! (pre-wired-fastpath-overram-ctx-prefill-cold-cap ctx) ccap)
-        (set! (pre-wired-fastpath-overram-ctx-compact-waves ctx)
-          (fx+ (pre-wired-fastpath-overram-ctx-compact-waves ctx) 1))
-        (set! (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx)
-          (fx+ (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx) rp))
+        (set! (pre-wired-residency-stratum-ctx-prefill-cold-cap ctx) ccap)
+        (set! (pre-wired-residency-stratum-ctx-compact-waves ctx)
+          (fx+ (pre-wired-residency-stratum-ctx-compact-waves ctx) 1))
+        (set! (pre-wired-residency-stratum-ctx-compact-pruned-rows ctx)
+          (fx+ (pre-wired-residency-stratum-ctx-compact-pruned-rows ctx) rp))
         (values zw cd rp re any-ren? cd))))))
 
-(def (pre-wired-fastpath-overram-close! ctx prog) => :void
-  (when (pre-wired-fastpath-overram-ctx? ctx)
+(def (pre-wired-residency-stratum-close! ctx prog) => :void
+  (when (pre-wired-residency-stratum-ctx? ctx)
     (pre-wired-inram-strided-close!
-      (pre-wired-fastpath-overram-ctx-inram-strided (:- ctx pre-wired-fastpath-overram-ctx))
+      (pre-wired-residency-stratum-ctx-inram-strided (:- ctx pre-wired-residency-stratum-ctx))
       prog))
   (void))
 
-(def (pre-wired-fastpath-overram-stats ctx) => :list
-  (if (not (pre-wired-fastpath-overram-ctx? ctx))
+(def (pre-wired-residency-stratum-stats ctx) => :list
+  (if (not (pre-wired-residency-stratum-ctx? ctx))
     '()
-    (let ((c (:- ctx pre-wired-fastpath-overram-ctx)))
+    (let ((c (:- ctx pre-wired-residency-stratum-ctx)))
       (append
-        `((fp-certified?       . ,(pre-wired-fastpath-overram-ctx-fp-certified? c))
-          (fp-verdict          . ,(pre-wired-fastpath-overram-ctx-fp-verdict c))
-          (fp-ind-ready?       . ,(pre-wired-fastpath-overram-ctx-ind-ready? c))
-          (fp-gg-ready?        . ,(pre-wired-fastpath-overram-ctx-grouped-gemm-ready? c))
-          (fp-gated-rec-ready? . ,(pre-wired-fastpath-overram-ctx-gated-rec-ready? c))
-          (fp-missing-psos     . ,(pre-wired-fastpath-overram-ctx-missing-psos c))
-          (over-ram?           . ,(pre-wired-fastpath-overram-ctx-over-ram? c))
-          (model-file-mib      . ,(pre-wired-fastpath-overram-ctx-model-file-mib c))
-          (host-ram-mib        . ,(pre-wired-fastpath-overram-ctx-host-ram-mib c))
-          (over-ram-cold-cap   . ,(pre-wired-fastpath-overram-ctx-prefill-cold-cap c))
-          (over-ram-pf-waves   . ,(pre-wired-fastpath-overram-ctx-compact-waves c))
-          (over-ram-pf-pruned  . ,(pre-wired-fastpath-overram-ctx-compact-pruned-rows c)))
-        (pre-wired-inram-strided-stats (pre-wired-fastpath-overram-ctx-inram-strided c))))))
+        `((fp-certified?       . ,(pre-wired-residency-stratum-ctx-fp-certified? c))
+          (fp-verdict          . ,(pre-wired-residency-stratum-ctx-fp-verdict c))
+          (fp-ind-ready?       . ,(pre-wired-residency-stratum-ctx-ind-ready? c))
+          (fp-gg-ready?        . ,(pre-wired-residency-stratum-ctx-grouped-gemm-ready? c))
+          (fp-gated-rec-ready? . ,(pre-wired-residency-stratum-ctx-gated-rec-ready? c))
+          (fp-missing-psos     . ,(pre-wired-residency-stratum-ctx-missing-psos c))
+          (over-ram?           . ,(pre-wired-residency-stratum-ctx-over-ram? c))
+          (model-file-mib      . ,(pre-wired-residency-stratum-ctx-model-file-mib c))
+          (host-ram-mib        . ,(pre-wired-residency-stratum-ctx-host-ram-mib c))
+          (over-ram-cold-cap   . ,(pre-wired-residency-stratum-ctx-prefill-cold-cap c))
+          (over-ram-pf-waves   . ,(pre-wired-residency-stratum-ctx-compact-waves c))
+          (over-ram-pf-pruned  . ,(pre-wired-residency-stratum-ctx-compact-pruned-rows c)))
+        (pre-wired-inram-strided-stats (pre-wired-residency-stratum-ctx-inram-strided c))))))

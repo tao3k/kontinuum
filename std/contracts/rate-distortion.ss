@@ -63,7 +63,7 @@
   gdn-zero-blit-cap:         8
   pure-attn-tree-cap:        16
 
-  ;; Phase 3 (`MarginGuardedEntropyResidencyAndWarmMtpLaw.lean` `P3-1b`):
+  ;; Margin-guarded live entropy projection (`MarginGuardedEntropyResidencyAndWarmMtpLaw.lean`):
   ;; Projects live silicon `(fresh?, h-mbits, margin-milli)` with 0-wave fail-closed
   ;; snap to `-1` (`'active`) on any stale reading, invalid entropy, or narrow ambiguous
   ;; top1-top2 logit margin (`< min-calm-margin-milli`).
@@ -115,7 +115,7 @@
     (lambda ((admit-floor-q16 : :fixnum))
       (fxmax admit-floor-q16 (:- (.@ self keep-floor-min-q16) :fixnum)))
 
-  ;; Stage C (`MultiSourceWavefrontCollapseLaw.lean` `C1`..`C3`):
+  ;; Multi-source wavefront collapse width (`MultiSourceWavefrontCollapseLaw.lean`):
   ;; Capability-derived 1-CB verification width separating neural draft rollout from
   ;; zero-GPU multi-source verification capacity (`<= 8` on recurrent GDN Zero-Blit Tree-WY).
   wavefront-verify-width-cap:

@@ -1,6 +1,6 @@
 {
-  "policy-id": "wavefront-fastpath-and-overram-roofline",
-  "require-fast-path-contract": true,
+  "policy-id": "wavefront-residency-stratum",
+  "require-residency-contract": true,
   "require-kmsl-manifest-closure": true,
   "require-kmsl-symbol-seal": true,
   "over-ram-trigger-pct": 95,

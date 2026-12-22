@@ -20,14 +20,14 @@
 (def fastpath-integrity-and-overram-roofline-pbt-test
   (test-suite "Wavefront Fast-Path Integrity (FI-1..4) & Over-RAM Roofline (OR-1..4)"
     (test-case "JSON Prototype contract validates & binds default invariants"
-      (check (wavefront-fastpath-overram-spec-valid? WavefrontFastPathOverRamPolicy.) => #t)
-      (check (.@ WavefrontFastPathOverRamPolicy. require-fast-path-contract) => #t)
-      (check (.@ WavefrontFastPathOverRamPolicy. require-kmsl-manifest-closure) => #t)
-      (check (.@ WavefrontFastPathOverRamPolicy. require-kmsl-symbol-seal) => #t)
-      (check (.@ WavefrontFastPathOverRamPolicy. over-ram-trigger-pct) => 95)
-      (check (.@ WavefrontFastPathOverRamPolicy. over-ram-prefill-warm-cold-cap) => 32)
-      (check (.@ WavefrontFastPathOverRamPolicy. over-ram-prefill-cold-boot-cap) => 48)
-      (check (.@ WavefrontFastPathOverRamPolicy. over-ram-require-cold-madvise-dontneed) => #t))
+      (check (wavefront-residency-stratum-spec-valid? WavefrontResidencyStratumPolicy.) => #t)
+      (check (.@ WavefrontResidencyStratumPolicy. require-residency-contract) => #t)
+      (check (.@ WavefrontResidencyStratumPolicy. require-kmsl-manifest-closure) => #t)
+      (check (.@ WavefrontResidencyStratumPolicy. require-kmsl-symbol-seal) => #t)
+      (check (.@ WavefrontResidencyStratumPolicy. over-ram-trigger-pct) => 95)
+      (check (.@ WavefrontResidencyStratumPolicy. over-ram-prefill-warm-cold-cap) => 32)
+      (check (.@ WavefrontResidencyStratumPolicy. over-ram-prefill-cold-boot-cap) => 48)
+      (check (.@ WavefrontResidencyStratumPolicy. over-ram-require-cold-madvise-dontneed) => #t))
 
     (test-case "FI-1 & FI-2: 100% live directory bijection & stale .kmsl missing-symbol rejection"
       (let* ((tracked (kmsl-generator-tracked-files))
@@ -54,16 +54,16 @@
           (check (and (member "mg_moe_gu_split_ind_q5_k" missing) #t) => #t)
           (check (wavefront-kmsl-cache-admissible? n-act n-trk #t (length missing)) => #f))))
 
-    (test-case "FI-3 & FI-4: fail-closed fast-path contract forbids silent 10x fallback"
-      (check (wavefront-fastpath-contract-verdict #t #t #t #t #t #t #t 0) => 'certified)
+    (test-case "FI-3 & FI-4: fail-closed residency contract forbids silent 10x fallback"
+      (check (wavefront-residency-contract-verdict #t #t #t #t #t #t #t 0) => 'certified)
       ;; RED-NEG-FI-3: strict mode rejects missing gated-rec, split-ind, or grouped-gemm.
-      (check (wavefront-fastpath-contract-verdict #t #t #t #t #t #t #f 0) => 'rejected-fail-closed)
-      (check (wavefront-fastpath-contract-verdict #t #t #f #t #t #f #t 0) => 'rejected-fail-closed)
-      (check (wavefront-fastpath-contract-verdict #t #t #t #t #f #f #t 0) => 'rejected-fail-closed)
+      (check (wavefront-residency-contract-verdict #t #t #t #t #t #t #f 0) => 'rejected-fail-closed)
+      (check (wavefront-residency-contract-verdict #t #t #f #t #t #f #t 0) => 'rejected-fail-closed)
+      (check (wavefront-residency-contract-verdict #t #t #t #t #f #f #t 0) => 'rejected-fail-closed)
       ;; RED-NEG-FI-4: any missing symbol forbids certified.
-      (check (wavefront-fastpath-contract-verdict #t #t #t #t #t #t #t 1) => 'rejected-fail-closed)
+      (check (wavefront-residency-contract-verdict #t #t #t #t #t #t #t 1) => 'rejected-fail-closed)
       ;; Explicit non-strict opt-out logs degraded-warn instead of silent certified.
-      (check (wavefront-fastpath-contract-verdict #f #t #t #t #f #t #f 2) => 'degraded-warn))
+      (check (wavefront-residency-contract-verdict #f #t #t #t #f #t #f 2) => 'degraded-warn))
 
     (test-case "OR-1..OR-4: Over-RAM regime, single-micro-wave cold cap, zero-ulp & spine sanctity"
       ;; RED-NEG-OR-1: true 2-shard 33,778 MiB > 95% of 32,768 MiB -> Over-RAM; 15,100 MiB -> In-RAM.
@@ -85,7 +85,7 @@
       (check (wavefront-over-ram-ssd-read-mib 41 32 1812) => 2322))
 
     (test-case "Runtime pre-wired-overram-prefill-compact! enforces nw=1, spine exactness & zero-ulp guard"
-      (let* ((ctx (make-pre-wired-fastpath-overram-ctx
+      (let* ((ctx (make-pre-wired-residency-stratum-ctx
                     #t 'certified #t #t #t '() #t 33778 32768 32 0 0 #f))
              (B 64) (K 8) (E 256) (sc 48)
              (e2s (make-s32vector E -1))

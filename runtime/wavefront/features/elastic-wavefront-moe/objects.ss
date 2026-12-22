@@ -27,7 +27,7 @@
       (contract-admitted? := idwr-elastic-wavefront-admitted?)
       (SlabConvergencePolicy. := SlabConvergencePolicy.)
       (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)
-      (WavefrontFastPathOverRamPolicy. := WavefrontFastPathOverRamPolicy.)
+      (WavefrontResidencyStratumPolicy. := WavefrontResidencyStratumPolicy.)
       (WavefrontInRamStridedPolicy. := WavefrontInRamStridedPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))

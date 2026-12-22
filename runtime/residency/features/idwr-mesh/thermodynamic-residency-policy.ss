@@ -190,7 +190,7 @@
          (dens-min (fxquotient (fx+ num (fx- den 1)) den)))
     (fxmin 16 (fxmax base-min dens-min))))
 
-;; Single-source-of-truth delegation to `WavefrontFastPathOverRamPolicy.` Fisher waterfilling
+;; Single-source-of-truth delegation to `WavefrontResidencyStratumPolicy.` Fisher waterfilling
 ;; (`5:4` boundary sensitivity, `CBF h(x_t) >= 0`).
 (def thermodynamic-stratum-fisher-boundary-cap wavefront-fisher-boundary-cap)
 (def thermodynamic-stratum-fisher-middle-cap   wavefront-fisher-middle-cap)
