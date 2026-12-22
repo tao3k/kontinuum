@@ -741,7 +741,8 @@
        turns-str first-in-tok max-toks temp seed think-val effort-w
        gov-cfg span-pt?
        emit-text-str! emit-token! flush-wave! broken?-fn
-       emitted-rev nf-box tb-box cb-box tg-box ans-cert-box)
+       emitted-rev nf-box tb-box cb-box tg-box ans-cert-box
+       (on-think-close!-opt #f))
   (let* ((tenc (make-metal-tape-encoder prog))
          (c4   (full-rt-worker-ctx-c4-stack st))
          (allow-nf? (or (string=? strat-nm "natural-fork") (string=? strat-nm "mimo-fork")))
@@ -808,7 +809,7 @@
              (run-pass!
                (lambda (tok0 hist0 rem0 sd0 sfn)
                  (if greedy?
-                   (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn broken?-fn rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid cb)
+                   (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn broken?-fn rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid cb on-think-close!-opt)
                    (let-values (((obs-loop! loop-stop?) (full-rt-make-abliterated-loop-stopper slot-pid rt)))
                      (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 (lambda (tk) (obs-loop! tk) (emit-token! tk)) flush-wave! #f (lambda () (or (sfn) (loop-stop?))))))
                        (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t) (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t) (decode-telemetry-elapsed-ms t))))))))

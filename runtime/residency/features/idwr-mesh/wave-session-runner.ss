@@ -651,7 +651,8 @@
        (dflash-path-opt #f)
        (stab-br-opt #f)
        (profile-id-opt #f)
-       (cb-opt #f))
+       (cb-opt #f)
+       (on-think-close!-opt #f))
   (let* ((jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
          (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt ws))
@@ -850,7 +851,8 @@
               ans-out ans-chars-box
               finish-kv-observe!
               worker-set-live-causal-stats! worker-set-live-bpat-stats!
-              poll-ms-box))
+              poll-ms-box
+              on-think-close!-opt))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)

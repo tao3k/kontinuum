@@ -101,4 +101,27 @@
       ;; Tombstoned Markov endpoints blocked
       (check (markov-transition-admissible? 101 9001 #t #t #t #f #t) => #f)
       (check (markov-transition-admissible? 9001 202 #t #t #t #t #f) => #f)
-      (check (markov-transition-admissible? 101 202 #t #t #t #f #f)  => #t))))
+      (check (markov-transition-admissible? 101 202 #t #t #t #f #f)  => #t))
+
+    (test-case "Deferred certificate span-before-reset drain prevents span-inversion clamping"
+      (check (stream-cert-effective-reset-rank 0 2 0 #f #t) => 0)
+      (check (stream-cert-effective-reset-rank 0 2 0 #t #t) => 1)
+      (check (stream-cert-effective-reset-rank 0 2 0 #t #f) => 2)
+      (check (stream-cert-effective-reset-rank 1 2 0 #f #t) => 1)
+      ;; Exiting thought (`pending-span = 0`) + resetting to BoundedKl (`pending-reset = 0`)
+      ;; MUST drain span first and land cleanly at BoundedKl (`eff = 0`).
+      (let-values (((in-s eff dw) (stream-cert-drain-deferred-order 0 2 #t #t 2 3 0 0)))
+        (check in-s => #f)
+        (check eff  => 0)
+        (check dw   => 0))
+      ;; Re-entering a protected code fence (`pending-span = 1`) in the same wave as a
+      ;; BoundedKl reset (`pending-reset = 0`) MUST still enforce span protection (`eff >= 1`).
+      (let-values (((in-s eff dw) (stream-cert-drain-deferred-order 0 2 #t #f 0 4 1 0)))
+        (check in-s => #t)
+        (check eff  => 1)
+        (check dw   => 0))
+      ;; No pending updates leaves state untouched.
+      (let-values (((in-s eff dw) (stream-cert-drain-deferred-order 0 2 #t #f 0 5 -1 -1)))
+        (check in-s => #f)
+        (check eff  => 0)
+        (check dw   => 5)))))

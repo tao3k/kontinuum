@@ -694,7 +694,8 @@
                                                    turns-str first-in-tok max-toks temp seed think-val effort-w
                                                    gov-cfg span-pt?
                                                    emit-text-str! emit-token! flush-wave! (lambda () (atomic-box-ref broken?))
-                                                   emitted-rev nf-box tb-box cb-box tg-box ans-cert-box))))
+                                                   emitted-rev nf-box tb-box cb-box tg-box ans-cert-box
+                                                   (lambda () (turn-cert-observer-on-think-close! cert-obs))))))
                                              (_kv-sync (cond
                                                          (use-ecc?
                                                           (%full-rt-sync-ecc-live-kv-locked! st prog pos-before))

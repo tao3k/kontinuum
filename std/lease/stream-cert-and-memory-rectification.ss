@@ -44,6 +44,8 @@
   StrictExactStreamMixin.
   resolve-stream-cert-governance
   effective-stream-cert-floor
+  stream-cert-effective-reset-rank
+  stream-cert-drain-deferred-order
   stream-next-cert-state
   asymmetric-stream-next-cert-state
   asymmetric-root-exact-span-next-cert-state
@@ -148,6 +150,56 @@
   (let ((cf (fxmax 0 (fxmin 2 caller-floor-rank)))
         (sg (fxmax 0 (fxmin 2 span-guard-rank))))
     (if in-protected-span? (fxmax cf sg) cf)))
+
+;; Exact reset rank under protected-span & asymmetric root-exact custody
+;; (`ActorCertCausalityColdGuAndQ8VectorLaw.lean`).
+(def (stream-cert-effective-reset-rank
+       (caller-floor-rank : :fixnum)
+       (span-guard-rank : :fixnum)
+       (req-rank : :fixnum)
+       (in-protected-span? : :boolean)
+       (asym-root-exact? : :boolean)) => :fixnum
+  (let* ((cf   (fxmax 0 (fxmin 2 caller-floor-rank)))
+         (sg   (fxmax 0 (fxmin 2 span-guard-rank)))
+         (rq   (fxmax 0 (fxmin 2 req-rank)))
+         (irk0 (fxmax cf rq)))
+    (if in-protected-span?
+      (if asym-root-exact?
+        (fxmax irk0 +stream-cert-rank-argmax+)
+        (fxmax irk0 sg))
+      irk0)))
+
+;; Pure Span-Before-Reset deferred drain resolver (`ActorCertCausalityColdGuAndQ8VectorLaw.lean`):
+;; drains `pending-span-flag` (`-1` none, `0` false, `1` true) strictly BEFORE
+;; `pending-reset-rank` (`-1` none, `0..2` rank) so think-close reset never suffers
+;; stale protected-span clamping. Returns `(values next-in-span? next-eff-rank next-dwell)`.
+(def (stream-cert-drain-deferred-order
+       (caller-floor-rank : :fixnum)
+       (span-guard-rank : :fixnum)
+       (asym-root-exact? : :boolean)
+       (cur-in-span? : :boolean)
+       (cur-eff-rank : :fixnum)
+       (cur-dwell : :fixnum)
+       (pending-span-flag : :fixnum)
+       (pending-reset-rank : :fixnum))
+  (let* ((cf (fxmax 0 (fxmin 2 caller-floor-rank)))
+         (sg (fxmax 0 (fxmin 2 span-guard-rank)))
+         (in1 (if (fx>= pending-span-flag 0) (fx= pending-span-flag 1) cur-in-span?))
+         (eff1 (if (and (fx>= pending-span-flag 0) in1)
+                 (let ((snap (if asym-root-exact?
+                               (fxmax cf +stream-cert-rank-argmax+)
+                               (effective-stream-cert-floor cf sg #t))))
+                   (fxmax cur-eff-rank snap))
+                 cur-eff-rank))
+         (dw1  (if (and (fx>= pending-span-flag 0)
+                        (or in1 (not (eq? in1 cur-in-span?))))
+                 0
+                 cur-dwell)))
+    (if (fx>= pending-reset-rank 0)
+      (values in1
+              (stream-cert-effective-reset-rank cf sg pending-reset-rank in1 asym-root-exact?)
+              0)
+      (values in1 eff1 dw1))))
 
 ;; Per-wave closed-loop certificate transition with 0-wave protected-span
 ;; snap-back, 0-wave stale/spike/narrow-margin snap-back, hysteresis + dwell,

@@ -32,6 +32,7 @@
   create-entropy-certificate-bridge
   entropy-certificate-bridge-reset!
   entropy-certificate-bridge-set-async-deferred!
+  entropy-certificate-bridge-drain-deferred!
   entropy-certificate-bridge-set-protected-span!
   entropy-certificate-bridge-observe-wave!
   entropy-certificate-bridge-stats
@@ -79,7 +80,8 @@
    (span-snaps      : :fixnum)
    (span-transitions : :fixnum)
    (async-deferred-box : :t)
-   (pending-span-box   : :t))
+   (pending-span-box   : :t)
+   (pending-reset-box  : :t))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-certificate-bridge)
@@ -145,26 +147,36 @@
       residency-policy
       0 0 0 0 0 0 0 0 0
       (make-atomic-fxbox 0)
+      (make-atomic-fxbox -1)
       (make-atomic-fxbox -1))))
+
+(def (%apply-reset-local! (b : entropy-certificate-bridge) (req-rank : :fixnum)) => :void
+  (let* ((eff (if (fx>= req-rank 0)
+                (stream-cert-effective-reset-rank
+                  b.floor-rank b.span-guard-rank req-rank
+                  b.in-protected-span? b.asym-root-exact?)
+                +cert-rank-zero-ulp+)))
+    (entropy-cert-governor-reset! b.governor initial-cert: (%rank->cert eff))
+    (set! b.gov-rank eff)
+    (set! b.eff-rank eff)
+    (set! b.calm-dwell 0)
+    (when (pre-wired-expert-slab-driver? b.slab-drv-opt)
+      (pre-wired-expert-slab-driver-set-live-entropy-mbits!
+        (:- b.slab-drv-opt pre-wired-expert-slab-driver) -1))
+    (%apply-cert-in-place! b eff))
+  (void))
 
 (def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge) (initial-cert #f)) => :void
   (using (b bridge :- entropy-certificate-bridge)
-    (let* ((ic   (if initial-cert (coerce-information-certificate initial-cert) ZeroUlpExactCert.))
-           (irk0 (if initial-cert (fxmax b.floor-rank (cert-strictness-rank ic)) +cert-rank-zero-ulp+))
-           (eff  (cond
-                   ((and initial-cert b.in-protected-span? (not b.asym-root-exact?))
-                    (fxmax irk0 b.span-guard-rank))
-                   ((and initial-cert b.in-protected-span? b.asym-root-exact?)
-                    (fxmax irk0 +cert-rank-argmax+))
-                   (else irk0))))
-      (entropy-cert-governor-reset! b.governor initial-cert: (%rank->cert eff))
-      (set! b.gov-rank eff)
-      (set! b.eff-rank eff)
-      (set! b.calm-dwell 0)
-      (when (pre-wired-expert-slab-driver? b.slab-drv-opt)
-        (pre-wired-expert-slab-driver-set-live-entropy-mbits!
-          (:- b.slab-drv-opt pre-wired-expert-slab-driver) -1))
-      (%apply-cert-in-place! b eff)))
+    (let ((req-rk (if initial-cert
+                    (cert-strictness-rank (coerce-information-certificate initial-cert))
+                    +cert-rank-zero-ulp+)))
+      ;; Single-owner safety (`ActorCertCausalityColdGuAndQ8VectorLaw.lean`):
+      ;; while `async-deferred = 1`, Stage 3 posts ONLY to `pending-reset-box` (0 GPU writes!)
+      ;; and Stage 1 drains `pending-span-box` strictly BEFORE `pending-reset-box`.
+      (if (not (fx= (atomic-fxbox-ref b.async-deferred-box (memory-order acquire)) 0))
+        (atomic-fxbox-set! b.pending-reset-box req-rk (memory-order release))
+        (%apply-reset-local! b (if initial-cert req-rk -1)))))
   (void))
 
 ;; Update protected reasoning/code span state.
@@ -199,10 +211,21 @@
           (values old #f)))
       (values b.eff-rank #f))))
 
+;; Stage-1 sole-owner deferred drain (`ActorCertCausalityColdGuAndQ8VectorLaw.lean`):
+;; ALWAYS drains `pending-span-box` FIRST, THEN `pending-reset-box` SECOND so
+;; think-close reset never observes stale `in-protected-span? = #t`!
 (def (%drain-pending-span-local! (b : entropy-certificate-bridge)) => :void
   (let ((p (atomic-fxbox-swap! b.pending-span-box -1 (memory-order acquire-release))))
     (when (fx>= p 0)
       (%apply-protected-span-local! b (fx= p 1))))
+  (let ((r (atomic-fxbox-swap! b.pending-reset-box -1 (memory-order acquire-release))))
+    (when (fx>= r 0)
+      (%apply-reset-local! b r)))
+  (void))
+
+(def (entropy-certificate-bridge-drain-deferred! (bridge : entropy-certificate-bridge)) => :void
+  (using (b bridge :- entropy-certificate-bridge)
+    (%drain-pending-span-local! b))
   (void))
 
 ;; Toggle wait-free deferred protected-span mode for the 3-stage Gambit SMP
@@ -309,6 +332,7 @@
   create:              create-entropy-certificate-bridge
   reset!:              entropy-certificate-bridge-reset!
   set-async-deferred!: entropy-certificate-bridge-set-async-deferred!
+  drain-deferred!:     entropy-certificate-bridge-drain-deferred!
   set-protected-span!: entropy-certificate-bridge-set-protected-span!
   observe-wave!:       entropy-certificate-bridge-observe-wave!
   stats:               entropy-certificate-bridge-stats)

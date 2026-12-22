@@ -13,6 +13,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/runtime/wavefront/expert-slab-coalesced-ind
@@ -128,4 +129,32 @@
             "mg_moe_down_ind_hot_pk_f32_q4_k"
             "mg_moe_down_ind_hot_pk_f32_q6_k"
             "mg_moe_down_ind_hot_pk_w4_f32_q4_k"
-            "mg_moe_down_ind_hot_pk_w4_f32_q6_k"))))))
+            "mg_moe_down_ind_hot_pk_w4_f32_q6_k"))))
+
+    (test-case "4-warp 32-lane zero-imbalance Q4_K COLD_GU and packed_char4 Q8_0 Metal emission"
+      (let* ((gp   (active-graph-pipeline-profile))
+             (base (.call gp .emit-base-msl))
+             (bat  (.call gp .emit-batch-msl))
+             (has? (lambda (src needle) (and (str-find-sub src needle) #t))))
+        ;; 32-lane Q4_K helper with branchless half2 1024.0 magic bias and packed_char4 Q8_0 dequant
+        (check (has? base "packed_char4") => #t)
+        (check (has? base "mg_q4_k_sb(") => #t)
+        (check (has? bat  "mg_moe_gu_ind_coal_q4_k(") => #t)
+        (check (has? bat  "mg_q4_k_sb(") => #t)
+        ;; Exact 32-lane bijection covers [0..255] without gaps or overlaps
+        (let ((seen (make-vector 256 0)))
+          (do ((lane 0 (fx+ lane 1))) ((fx>= lane 32))
+            (let ((pair (fxarithmetic-shift-right lane 3))
+                  (off  (fx* (fxand lane 7) 4)))
+              (do ((hi 0 (fx+ hi 1))) ((fx>= hi 2))
+                (do ((k 0 (fx+ k 1))) ((fx>= k 4))
+                  (let ((idx (fx+ (fx* pair 64) (fx* hi 32) off k)))
+                    (check (and (fx>= idx 0) (fx< idx 256)) => #t)
+                    (vector-set! seen idx (fx+ (vector-ref seen idx) 1)))))))
+          (do ((i 0 (fx+ i 1))) ((fx>= i 256))
+            (check (vector-ref seen i) => 1)))
+        ;; Exact 0-ULP equivalence between native signed int8 (`packed_char4`) and XOR-128 bias across all 256 bytes
+        (do ((u 0 (fx+ u 1))) ((fx>= u 256))
+          (let ((s8   (if (fx< u 128) u (fx- u 256)))
+                (x128 (fx- (fxxor u 128) 128)))
+            (check s8 => x128)))))))

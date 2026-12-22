@@ -30,11 +30,12 @@
   turn-cert-observer-on-piece!)
 
 (defstruct turn-cert-observer
-  ((span-pt?     : :boolean)
-   (span-pc?     : :boolean)
-   (span-tr-box  : :t)
-   (cb-box       : :t)
-   (ans-cert-box : :t))
+  ((span-pt?        : :boolean)
+   (span-pc?        : :boolean)
+   (span-tr-box     : :t)
+   (cb-box          : :t)
+   (ans-cert-box    : :t)
+   (think-closed-box : :t))
   transparent: #t
   final: #t
   id: tao3k/kontinuum/runtime/residency#turn-cert-observer)
@@ -49,20 +50,24 @@
     span-pc?
     (make-atomic-box (make-initial-stream-span-tracker (and think-val span-pt?)))
     cb-box
-    ans-cert-box))
+    ans-cert-box
+    (make-atomic-fxbox 0)))
 
+;; Atomic once-only think-close transition (`ActorCertCausalityColdGuAndQ8VectorLaw.lean`): Stage 1 fires synchronously at wave boundary (0-wave lag), while Stage 3's
+;; subsequent `emit-token!` sees `think-closed-box == 1` and performs 0 duplicate resets.
 (def (turn-cert-observer-on-think-close! (obs : turn-cert-observer)) => :void
   (using (o obs :- turn-cert-observer)
-    (let* ((nxt-tr (stream-span-tracker-exit-thought (atomic-box-ref o.span-tr-box)))
-           (cb-c   (atomic-box-ref o.cb-box))
-           (ac     (atomic-box-ref o.ans-cert-box)))
-      (atomic-box-set! o.span-tr-box nxt-tr)
-      (when cb-c
-        (entropy-certificate-bridge-set-protected-span!
-          cb-c
-          (stream-span-tracker-protected? nxt-tr o.span-pt? o.span-pc?))
-        (when ac
-          (entropy-certificate-bridge-reset! cb-c ac)))))
+    (when (fx= (atomic-fxbox-swap! o.think-closed-box 1 (memory-order acquire-release)) 0)
+      (let* ((nxt-tr (stream-span-tracker-exit-thought (atomic-box-ref o.span-tr-box)))
+             (cb-c   (atomic-box-ref o.cb-box))
+             (ac     (atomic-box-ref o.ans-cert-box)))
+        (atomic-box-set! o.span-tr-box nxt-tr)
+        (when cb-c
+          (entropy-certificate-bridge-set-protected-span!
+            cb-c
+            (stream-span-tracker-protected? nxt-tr o.span-pt? o.span-pc?))
+          (when ac
+            (entropy-certificate-bridge-reset! cb-c ac))))))
   (void))
 
 (def (turn-cert-observer-on-piece! (obs : turn-cert-observer) (piece : :string)) => :void

@@ -94,7 +94,8 @@
                  logit-entropy-sensor-last-wave-min-margin)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
                  entropy-certificate-bridge?
-                 entropy-certificate-bridge-set-async-deferred!)
+                 entropy-certificate-bridge-set-async-deferred!
+                 entropy-certificate-bridge-drain-deferred!)
         (only-in :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
                  super32-layer-bank
                  super32-layer-bank-has-admissible-layer?
@@ -155,7 +156,8 @@
    ans-out ans-chars-box
    finish-kv-observe!
    publish-causal-stats! publish-bpat-stats!
-   poll-ms-box)
+   poll-ms-box
+   on-think-close!)
   transparent: #t
   final: #t
   id: tao3k/kontinuum/runtime/residency#actor-wave-pipeline-env)
@@ -338,6 +340,10 @@
             ((eq? k 'force-close-think)
              (when in-think?
                (set! in-think? #f)
+               (when (procedure? e.on-think-close!)
+                 (e.on-think-close!))
+               (when (entropy-certificate-bridge? e.cb)
+                 (entropy-certificate-bridge-drain-deferred! e.cb))
                (pb-set-er! e.ws -1)
                (let ((eff-pc (if (pair? e.eos-ids) (append e.pc-bans e.eos-ids) e.pc-bans)))
                  (when (pair? eff-pc)
@@ -521,9 +527,12 @@
                    (waves 0 :- :fixnum)
                    (d-prop 0 :- :fixnum)
                    (d-acc 0 :- :fixnum))
-            ;; 1. Drain wait-free S3->S1 AST obs & S2->S1 governance directives (< 5 us).
+            ;; 1. Drain wait-free S3->S1 AST obs, S2->S1 governance directives, and
+            ;;    deferred certificate span/reset transitions strictly BEFORE `step!` (< 5 us).
             (drain-ast-obs!)
             (governance-mailbox-drain! gov-mb apply-governance-directive!)
+            (when (entropy-certificate-bridge? e.cb)
+              (entropy-certificate-bridge-drain-deferred! e.cb))
             (when (and (not eos-barrier-cleared?)
                        (not (fx= (atomic-fxbox-ref clear-eos-box (memory-order acquire)) 0)))
               (set! eos-barrier-cleared? #t)
@@ -633,6 +642,10 @@
                                   (cond
                                     ((and in-think? (fx>= e.close-think-tok 0) (fx= tk e.close-think-tok))
                                      (set! in-think? #f)
+                                     (when (procedure? e.on-think-close!)
+                                       (e.on-think-close!))
+                                     (when (entropy-certificate-bridge? e.cb)
+                                       (entropy-certificate-bridge-drain-deferred! e.cb))
                                      (pb-set-er! e.ws -1)
                                      (let ((eff-pc (if (pair? e.eos-ids) (append e.pc-bans e.eos-ids) e.pc-bans)))
                                        (when (pair? eff-pc)
@@ -643,6 +656,10 @@
                                               (fx< (fx+ emitted i 2) e.max-tokens))
                                        (begin
                                          (set! in-think? #f)
+                                         (when (procedure? e.on-think-close!)
+                                           (e.on-think-close!))
+                                         (when (entropy-certificate-bridge? e.cb)
+                                           (entropy-certificate-bridge-drain-deferred! e.cb))
                                          (pb-set-er! e.ws -1)
                                          (let ((eff-pc (if (pair? e.eos-ids) (append e.pc-bans e.eos-ids) e.pc-bans)))
                                            (when (pair? eff-pc)

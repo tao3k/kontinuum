@@ -12,7 +12,9 @@
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge)
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/turn-cert-observer
+        :std/sync/atomic)
 
 (export entropy-certificate-bridge-pure-pbt-test)
 
@@ -196,4 +198,34 @@
             (entropy-certificate-bridge-observe-wave! b-amx #t 400 1000))
           (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant)
           (entropy-certificate-bridge-observe-wave! b-amx #t 3600 1000)
-          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'zero-ulp-exact))))))
+          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'zero-ulp-exact))))
+
+    (test-case "Async-deferred certificate reset preserves single-owner safety, span-before-reset order, and once-only think-close"
+      (let* ((pdrv (pre-wired-expert-slab-driver-create #f #f ""))
+             (b    (create-entropy-certificate-bridge
+                     caller-floor: BoundedKlCert.
+                     span-guard-cert: ZeroUlpExactCert.
+                     initial-protected-span?: #t
+                     asym-root-exact?: #t
+                     slab-drv-opt: pdrv))
+             (cb-box  (make-atomic-box b))
+             (ac-box  (make-atomic-box BoundedKlCert.))
+             (obs     (create-turn-cert-observer #t #t #t cb-box ac-box)))
+        (entropy-certificate-bridge-reset! b ArgmaxInvariantCert.)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv) => 'argmax-invariant)
+        (entropy-certificate-bridge-set-async-deferred! b #t)
+        ;; Stage 3 think-close while async-deferred = #t must NOT mutate `b` or `pdrv` directly.
+        (turn-cert-observer-on-think-close! obs)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv) => 'argmax-invariant)
+        (check (%stat-ref (entropy-certificate-bridge-stats b) 'protected-span?) => #t)
+        ;; Stage 1 sole-owner drain applies `pending-span = #f` strictly BEFORE `pending-reset = BoundedKl`.
+        (entropy-certificate-bridge-drain-deferred! b)
+        (check (%stat-ref (entropy-certificate-bridge-stats b) 'protected-span?) => #f)
+        (check (%stat-ref (entropy-certificate-bridge-stats b) 'eff-rank) => 0)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv) => 'bounded-kl)
+        ;; Second call to `turn-cert-observer-on-think-close!` is strictly idempotent (0 duplicate resets).
+        (let ((syncs-before (%stat-ref (entropy-certificate-bridge-stats b) 'slab-sync-count)))
+          (turn-cert-observer-on-think-close! obs)
+          (entropy-certificate-bridge-drain-deferred! b)
+          (check (%stat-ref (entropy-certificate-bridge-stats b) 'slab-sync-count) => syncs-before))
+        (entropy-certificate-bridge-set-async-deferred! b #f)))))
