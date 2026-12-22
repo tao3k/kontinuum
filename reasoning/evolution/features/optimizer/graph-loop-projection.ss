@@ -584,13 +584,29 @@
       deterministic-first?: det-first?
       max-frontier-moves: max-moves)))
 
-;; Autonomous Self-Healing on Runtime Telemetry Circuit-Breaker Trip:
-;; When `STileQuiescentDispatcher.` quarantines a faulty champion mid-serving:
-;;   1. Permanently bans the faulty config in Lineage `noneOf` + `tried-configs-ht`,
-;;   2. Rolls back `opt-session` incumbent to baseline (or surviving safe report),
-;;   3. Emits a `tc.`/`ge.` bitemporal perturbation over `("runtime-circuit-breaker" -> "ev-goal-certified")`,
-;;   4. Selectively reopens the Epistemic Graph Loop so the LLM autonomously
-;;      synthesizes a fresh, non-quarantined replacement champion!
+(def (%glp-select-safe-historical-report (sess : opt-session) (quarantined-cfg : :list))
+  (let* ((base-rep (opt-session-baseline-report sess))
+         (spec     (opt-session-spec sess))
+         (axes     (.@ spec factor-axes))
+         (q-canon  (operator-config-merge axes quarantined-cfg '())))
+    (let lp ((rs (opt-session-eval-reports-rev sess)) (best #f) (best-us +inf.0))
+      (if (null? rs)
+        (or best base-rep)
+        (let* ((r    (car rs))
+               (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
+               (lat  (exact->inexact (OperatorEvalReport-latency-us r))))
+          (if (and (%glp-report-clean? r)
+                   (not (equal? rcfg q-canon))
+                   (fl< lat best-us))
+            (lp (cdr rs) r lat)
+            (lp (cdr rs) best best-us)))))))
+
+;; Autonomous Self-Healing on N-Bound Runtime Telemetry Circuit-Breaker Trip
+;; (`EfficiencyCeilingHaltingSafety.lean` Theorem 8):
+;; Delegates the canonical bitemporal circuit-breaker cone directly to
+;; `tao3k/agentic-ai-lab`'s `ge.epistemic-loop-reopen-on-circuit-breaker` while
+;; banning the quarantined config at `crev` and recovering the fastest safe
+;; historical schedule in `opt-session`.
 (def (opt-reopen-graph-loop-on-circuit-breaker!
        prev-receipt
        (sess : opt-session)
@@ -598,56 +614,53 @@
        (sealed-vt : :fixnum)
        (query-vt : :fixnum)
        fallback-report: (fallback-rep : :t := #f)
+       quarantine-reason: (q-reason : :string := "runtime-circuit-breaker-quarantined")
        target-speedup: (target-speedup : :t := #f)
        target-roofline-pct: (target-roofline-pct : :t := #f)
        target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       target-super-roofline-mult: (target-super-rf : :t := #f)
+       target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12))
   (let* ((spec    (opt-session-spec sess))
          (prev-st (.ref prev-receipt 'final-state))
          (lsess   (opt-session-lineage-session sess))
-         (fb-rep  (or fallback-rep (opt-session-baseline-report sess)))
+         (crev    (causal-opt-constraint-rev sess))
+         (fb-rep  (or fallback-rep (%glp-select-safe-historical-report sess quarantined-cfg)))
          (fb-cfg  (OperatorEvalReport-config-alist fb-rep))
-         (mut     (ge.make-org-bitemporal-mutation
-                   (string-append "mut:circuit-breaker:" (number->string query-vt))
-                   "runtime-circuit-breaker" query-vt query-vt))
          (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
-    ;; 1. Permanently ban quarantined config in Lineage `noneOf` & session tried set
+    ;; 1. Permanently ban quarantined config at current `crev` in Lineage `noneOf` & tried set
     (when (causal-lineage-session? lsess)
       (causal-lineage-ban-fingerprint!
-       lsess (causal-opt-cfg-fp60 quarantined-cfg 0) "runtime-circuit-breaker-quarantined"))
+       lsess (causal-opt-cfg-fp60 quarantined-cfg crev) q-reason))
     (hash-put! (opt-session-tried-configs-ht sess)
                (call-with-output-string (lambda (p) (write quarantined-cfg p))) #t)
-    ;; 2. Roll back active incumbent to verified safe fallback
+    ;; 2. Roll back active incumbent to verified safe historical fallback
     (set! (opt-session-incumbent-report sess) fb-rep)
     (set! (opt-session-incumbent-config sess) fb-cfg)
-    ;; 3. Re-project ObligationGraph & selectively reopen via `agentic-ai-lab` impact analysis
-    (let-values (((g hr fcnt lyap det-mv _snap)
+    ;; 3. Re-project 7-Obligation DAG + N-bound snapshot & reopen via `agentic-ai-lab` library
+    (let-values (((g hr fcnt lyap det-mv snap)
                   (opt-session->obligation-graph
                    sess
                    target-speedup: target-speedup
                    target-roofline-pct: target-roofline-pct
                    target-hbm-cut-pct: target-hbm-cut-pct
+                   target-super-roofline-mult: target-super-rf
+                   target-shannon-gain: target-shan-gain
+                   max-tail-jitter-ratio: max-tail-jr
                    max-launches: max-launches
                    deterministic-first?: det-first?
                    max-frontier-moves: max-moves)))
-      (let-values (((reop? next-st impact cone)
-                    (ge.epistemic-loop-record-perturbation-impact
-                     prev-st
-                     cone-id
-                     '("runtime-circuit-breaker" "active-champion" "ev-goal-certified")
-                     '(("active-champion" "runtime-circuit-breaker" depends-on)
-                       ("ev-goal-certified" "active-champion" depends-on))
-                     '("runtime-circuit-breaker")
-                     sealed-vt sealed-vt query-vt query-vt
-                     (list mut)
-                     retracted-evidence-ids: '("ev-goal-certified")
-                     new-payload: (cons sess det-mv)
-                     new-graph: g
-                     new-headroom: hr
-                     new-frontier-count: fcnt
-                     new-lyapunov: lyap)))
-        (values reop? next-st impact cone)))))
+      (ge.epistemic-loop-reopen-on-circuit-breaker
+       prev-st cone-id sealed-vt query-vt
+       retracted-evidence-ids: '("ev-goal-certified")
+       new-payload: (cons sess det-mv)
+       new-graph: g
+       new-headroom: hr
+       new-frontier-count: fcnt
+       new-lyapunov: lyap
+       new-metric-snapshot: snap))))
 
 (def (graph-loop-projection-sealed?) => :boolean #t)

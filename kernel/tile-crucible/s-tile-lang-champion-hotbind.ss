@@ -271,10 +271,14 @@
       (cons (cons 'staged? #f) (cons (cons 'committed? #t) (cons (cons 'live-epoch ep) res))))))
 
 ;; Runtime Telemetry Circuit-Breaker & Permanent Digest Quarantine
-;; (Lean Theorem 3 in `AttributionSynergyAndCircuitBreakerSafety.lean`):
-;;   - Evaluates live silicon telemetry (`observed-us`, `parity-ok?`, `nan-inf-count`)
-;;     against the active champion's `max-allowed-us` ceiling.
-;;   - On anomaly (`nan-inf > 0` OR `not parity-ok?` OR `observed-us > max-allowed-us`):
+;; (Lean Theorem 3 in `AttributionSynergyAndCircuitBreakerSafety.lean` &
+;;  Theorem 8 in `EfficiencyCeilingHaltingSafety.lean`):
+;;   - Evaluates live N-bound silicon telemetry (`observed-us`, `parity-ok?`,
+;;     `nan-inf-count`, optional Rate-Distortion `max-abs-err`/`max-abs-err-budget`,
+;;     and optional Tail-Stability `tail-latency-us`/`max-tail-jitter-ratio`)
+;;     against the active champion's admissibility envelope.
+;;   - On ANY bound breach (`nan-inf > 0`, `not parity-ok?`, Rate-Distortion drift,
+;;     Tail-Stability jitter breach, or `observed-us > max-allowed-us`):
 ;;       1. Permanently quarantines the active champion's `kernel-source-digest`,
 ;;       2. If `in-flight-turns > 0`, stages a zero-tear quiescent rollback without
 ;;          mutating `live-snapshot-box` mid-turn,
@@ -286,7 +290,11 @@
        parity-ok?: (parity-ok? : :boolean := #t)
        nan-inf-count: (nan-inf-count : :fixnum := 0)
        regression-ratio: (regression-ratio : :real := 1.35)
-       max-allowed-us: (explicit-max-us : :t := #f))
+       max-allowed-us: (explicit-max-us : :t := #f)
+       tail-latency-us: (tail-us-opt : :t := #f)
+       max-tail-jitter-ratio: (max-jr-opt : :t := #f)
+       max-abs-err: (max-err-opt : :t := #f)
+       max-abs-err-budget: (rd-budget-opt : :t := #f))
   (let ((act (dispatcher-active-champion disp op bk)))
     (if (not act)
       (list (cons 'tripped? #f) (cons 'reason 'no-active-champion))
@@ -295,9 +303,20 @@
              (max-u    (if (real? explicit-max-us)
                          (exact->inexact explicit-max-us)
                          (fl* base-u (exact->inexact regression-ratio))))
+             (tail-jr  (if (and (real? tail-us-opt) (finite? obs) (fl> obs 1e-6))
+                         (fl/ (flmax obs (exact->inexact tail-us-opt)) obs)
+                         1.0))
+             (rd-bad?  (and (real? max-err-opt) (real? rd-budget-opt)
+                            (let ((ev (exact->inexact max-err-opt)))
+                              (or (not (finite? ev))
+                                  (fl> ev (exact->inexact rd-budget-opt))))))
+             (jr-bad?  (and (real? tail-us-opt) (real? max-jr-opt)
+                            (fl> tail-jr (exact->inexact max-jr-opt))))
              (reason   (cond
                          ((fx> nan-inf-count 0) 'runtime-nan-inf-anomaly)
                          ((not parity-ok?)      'runtime-parity-breach)
+                         (rd-bad?               'runtime-rate-distortion-breach)
+                         (jr-bad?               'runtime-tail-jitter-breach)
                          ((or (not (finite? obs)) (fl<= obs 0.0) (fl> obs max-u))
                           'runtime-latency-regression)
                          (else #f))))
@@ -305,6 +324,7 @@
           (list (cons 'tripped? #f)
                 (cons 'reason 'healthy)
                 (cons 'observed-us obs)
+                (cons 'tail-jitter-ratio tail-jr)
                 (cons 'max-allowed-us max-u)
                 (cons 'active-proto (.@ act proto-name)))
           (let ((dig (.@ act kernel-source-digest)))

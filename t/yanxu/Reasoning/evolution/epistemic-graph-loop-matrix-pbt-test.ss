@@ -246,5 +246,68 @@
                       (check (eq? (operator-config-ref final-cfg 'coding-mode 'fp32-raw) 'fp16-packed) => #t)
                       (check (OperatorEvalReport-parity-ok? final-rep) => #t)
                       (check (fl<= (OperatorEvalReport-max-abs-err final-rep) 0.02) => #t))))))
+            ;; 5e. N-Bound Runtime Circuit-Breaker & Zero-Tear Self-Healing Hot-Swap (Lean Theorem 8):
+            ;;     Crystallize live Metal 3 Shannon champion -> hot-bind into `STileQuiescentDispatcher.`
+            ;;     -> open active turn -> inject N-bound `runtime-tail-jitter-breach` -> verify ZERO torn
+            ;;     read mid-turn -> quiescent drain quarantines digest -> `opt-reopen-graph-loop-on-circuit-breaker!`
+            ;;     re-synthesizes distinct non-quarantined Metal 3 replacement -> re-crystallize & hot-swap!
+            (let* ((reg   (create-s-tile-champion-registry))
+                   (disp  (create-quiescent-champion-dispatcher reg))
+                   (sum0  (opt-session-summary sess))
+                   (cfg0  (opt-session-incumbent-config sess))
+                   (rep0  (opt-session-incumbent-report sess))
+                   (art0  (crystallize-s-tile-lang-champion-from-summary
+                            sspec sum0 rep0 base constraint-rev: 0 constraint-label: "shannon-live-v1"))
+                   (dig0  (.@ art0 kernel-source-digest))
+                   (st0   (dispatcher-stage-promotion! disp sspec art0)))
+              (check (cdr (assq 'committed? st0)) => #t)
+              (check (verify-crystallized-champion-source-integrity? sspec art0) => #t)
+              ;; Open in-flight serving turn & inject Tail-Stability jitter breach (`260us / 110us = 2.36x > 1.25x`)
+              (let* ((turn1 (dispatcher-begin-turn! disp))
+                     (cb-r  (dispatcher-record-turn-telemetry!
+                              disp (.@ sspec operator-name) (.@ sspec backend) 110.0
+                              tail-latency-us: 260.0 max-tail-jitter-ratio: 1.25)))
+                (check (cdr (assq 'tripped? cb-r)) => #t)
+                (check (eq? (cdr (assq 'reason cb-r)) 'runtime-tail-jitter-breach) => #t)
+                (check (cdr (assq 'staged? cb-r)) => #t)
+                ;; ZERO torn reads mid-turn: active turn handle still observes `art0`
+                (check (string=? (.@ (dispatcher-turn-lookup turn1 (.@ sspec operator-name) (.@ sspec backend))
+                                     kernel-source-digest)
+                                 dig0) => #t)
+                ;; Quiescent drain (`1 -> 0`) commits rollback & permanently quarantines `dig0`
+                (let ((dr (dispatcher-end-turn! disp)))
+                  (check (cdr (assq 'quiescent-drained? dr)) => #t)
+                  (check (dispatcher-quarantined? disp dig0) => #t)
+                  ;; Re-promoting quarantined `art0` fails closed!
+                  (check (cdr (assq 'committed? (dispatcher-stage-promotion! disp sspec art0))) => #f)
+                  ;; Re-open Epistemic Graph Loop with N-bound targets & self-heal on live Metal 3!
+                  (let-values (((reop? st-heal _imp _cone)
+                                (opt-reopen-graph-loop-on-circuit-breaker!
+                                  rcpt sess cfg0 100 110
+                                  quarantine-reason: "runtime-tail-jitter-breach"
+                                  target-speedup: 4.5 target-super-roofline-mult: 4.0
+                                  target-shannon-gain: 5.0 max-tail-jitter-ratio: 1.50
+                                  max-launches: 1 deterministic-first?: #t)))
+                    (check reop? => #t)
+                    (let-values (((_sh rcpt-h sum-h)
+                                  (opt-run-epistemic-graph-loop!
+                                    sess KernelFactorGuidedOptimizer.
+                                    target-speedup: 4.5 target-super-roofline-mult: 4.0
+                                    target-shannon-gain: 5.0 max-tail-jitter-ratio: 1.50
+                                    max-launches: 1 deterministic-first?: #t
+                                    safety-fuse-cap: 16 initial-state: st-heal)))
+                      (let* ((cfg1 (opt-session-incumbent-config sess))
+                             (rep1 (opt-session-incumbent-report sess))
+                             (art1 (crystallize-s-tile-lang-champion-from-summary
+                                     sspec sum-h rep1 base constraint-rev: 0 constraint-label: "shannon-healed-v2"))
+                             (dig1 (.@ art1 kernel-source-digest))
+                             (st1  (dispatcher-stage-promotion! disp sspec art1)))
+                        (check (.@ rcpt-h converged?) => #t)
+                        (check (not (equal? cfg1 cfg0)) => #t)
+                        (check (not (string=? dig1 dig0)) => #t)
+                        (check (cdr (assq 'committed? st1)) => #t)
+                        (check (string=? (.@ (dispatcher-active-champion disp (.@ sspec operator-name) (.@ sspec backend))
+                                             kernel-source-digest)
+                                         dig1) => #t)))))))
             (release-shannon-metal-arena-gpu-fixtures!)))))))
   )

@@ -255,4 +255,132 @@ theorem bitemporal_contract_tightening_invalidates_ceiling_sound
   · intro hAdm hOpen
     exact ((composable_bounds_forbid_premature_ceiling_halt bsAfter hAdm).2 b' hMem hOpen).1
 
+/-- Quiescent self-healing runtime state coupling N-bound ceiling evaluation
+    with permanent digest quarantine (`s-tile-lang-champion-hotbind.ss` x
+    `graph-loop-projection.ss`). -/
+structure SelfHealingServingState where
+  inFlightTurns    : Nat
+  liveDigest       : Option Nat
+  quarantined      : List Nat
+  rollbackPending  : Bool
+  reopenCount      : Nat
+  deriving DecidableEq, Repr
+
+/-- Record live N-bound telemetry on an active champion: if ANY bound in
+    `bsRuntime` is inadmissible (`evaluateComposableCeilings bsRuntime = .rejectInadmissible`),
+    permanently quarantines `cur`, leaves `liveDigest` strictly invariant while
+    `inFlightTurns > 0`, and rolls back + reopens on quiescent drain. -/
+def shRecordNBoundTelemetry
+    (st : SelfHealingServingState) (bsRuntime : List BoundReading) :
+    SelfHealingServingState :=
+  match evaluateComposableCeilings bsRuntime, st.liveDigest with
+  | .rejectInadmissible, some cur =>
+    let q' := cur :: st.quarantined
+    if st.inFlightTurns > 0 then
+      { st with quarantined := q', rollbackPending := true }
+    else
+      { st with
+        liveDigest      := none
+        quarantined     := q'
+        rollbackPending := false
+        reopenCount     := st.reopenCount + 1 }
+  | _, _ => st
+
+def shEndTurnAndReopen (st : SelfHealingServingState) : SelfHealingServingState :=
+  match st.inFlightTurns with
+  | 0 => st
+  | n + 1 =>
+    if n = 0 then
+      if st.rollbackPending then
+        { st with
+          inFlightTurns   := 0
+          liveDigest      := none
+          rollbackPending := false
+          reopenCount     := st.reopenCount + 1 }
+      else
+        { st with inFlightTurns := 0 }
+    else
+      { st with inFlightTurns := n }
+
+/-- Fail-closed self-healed champion promotion gate: requires `inFlightTurns = 0`,
+    ALL N bounds admissible on the replacement (`allBoundsAdmissible bsHealed = true`),
+    and a strictly non-quarantined digest (`d' ∉ st.quarantined`). -/
+def shPromoteReplacement
+    (st : SelfHealingServingState) (d' : Nat) (bsHealed : List BoundReading) :
+    SelfHealingServingState × Bool :=
+  if st.inFlightTurns = 0 && allBoundsAdmissible bsHealed && !(decide (d' ∈ st.quarantined)) then
+    ({ st with liveDigest := some d', rollbackPending := false }, true)
+  else
+    (st, false)
+
+/-- Theorem 8: N-Bound Runtime Circuit-Breaker & Self-Healing Hot-Swap Soundness.
+    When an active champion `cur` serving an in-flight turn (`inFlightTurns = 1`)
+    violates ANY bound `bRt ∈ bsRuntime` (e.g. Rate-Distortion drift, Tail-Stability
+    jitter breach, NaN/Inf, or latency regression):
+      (a) The N-bound ceiling controller fail-closed returns `.rejectInadmissible`,
+      (b) Mid-turn `liveDigest` stays strictly `some cur` (ZERO torn reads) while
+          `cur` is immediately quarantined,
+      (c) Quiescent drain (`1 → 0`) atomically demotes `cur` and increments
+          `reopenCount`,
+      (d) Re-promoting `cur` fails closed (`admitted = false`), and
+      (e) ANY admitted replacement `(d', bsHealed)` MUST satisfy `d' ≠ cur`
+          and `allBoundsAdmissible bsHealed = true`! -/
+theorem runtime_circuit_breaker_n_bound_self_healing_sound
+    (st : SelfHealingServingState) (cur : Nat)
+    (bsRuntime : List BoundReading) (bRt : BoundReading)
+    (hOne  : st.inFlightTurns = 1)
+    (hLive : st.liveDigest = some cur)
+    (hMem  : bRt ∈ bsRuntime)
+    (hBad  : bRt.admissible = false) :
+    let st1 := shRecordNBoundTelemetry st bsRuntime
+    let st2 := shEndTurnAndReopen st1
+    evaluateComposableCeilings bsRuntime = .rejectInadmissible ∧
+    st1.liveDigest = some cur ∧
+    cur ∈ st1.quarantined ∧
+    st2.inFlightTurns = 0 ∧
+    st2.liveDigest = none ∧
+    st2.reopenCount = st.reopenCount + 1 ∧
+    (∀ bsAny, shPromoteReplacement st2 cur bsAny = (st2, false)) ∧
+    (∀ d' bsHealed st3,
+      shPromoteReplacement st2 d' bsHealed = (st3, true) →
+      d' ≠ cur ∧ allBoundsAdmissible bsHealed = true ∧ st3.liveDigest = some d') := by
+  have hRej : evaluateComposableCeilings bsRuntime = .rejectInadmissible :=
+    (inadmissible_bound_vetoes_ceiling_halt bsRuntime bRt hMem hBad).1
+  have hSt1 : shRecordNBoundTelemetry st bsRuntime =
+      { st with quarantined := cur :: st.quarantined, rollbackPending := true } := by
+    unfold shRecordNBoundTelemetry
+    simp [hRej, hLive, hOne]
+  have hSt2 : shEndTurnAndReopen (shRecordNBoundTelemetry st bsRuntime) =
+      { st with
+        inFlightTurns   := 0
+        liveDigest      := none
+        quarantined     := cur :: st.quarantined
+        rollbackPending := false
+        reopenCount     := st.reopenCount + 1 } := by
+    rw [hSt1]
+    unfold shEndTurnAndReopen
+    simp [hOne]
+  refine ⟨hRej, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hSt1]; exact hLive
+  · rw [hSt1]; simp
+  · rw [hSt2]
+  · rw [hSt2]
+  · rw [hSt2]
+  · intro bsAny
+    rw [hSt2]
+    unfold shPromoteReplacement
+    simp
+  · intro d' bsHealed st3 hProm
+    rw [hSt2] at hProm
+    unfold shPromoteReplacement at hProm
+    dsimp only at hProm
+    split at hProm
+    · rename_i hCond
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', decide_eq_false_iff_not,
+                 List.mem_cons, not_or] at hCond
+      simp only [Prod.mk.injEq, and_true] at hProm
+      refine ⟨hCond.2.1, hCond.1.2, ?_⟩
+      rw [← hProm]
+    · simp only [Prod.mk.injEq, Bool.false_eq_true, and_false] at hProm
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

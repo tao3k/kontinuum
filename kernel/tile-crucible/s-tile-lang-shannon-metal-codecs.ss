@@ -253,14 +253,18 @@
     out))
 
 (def (sm-timing-stats (ops : :u32vector) (n-ops : :fixnum) (batch-iters : :fixnum) (samples : :fixnum))
-  ;; Warm up Apple Silicon GPU P-state (DVFS lock) before measuring steady-state p50 & tail!
+  ;; Warm up Apple Silicon GPU P-state (DVFS lock) before measuring steady-state p50 & p90 tail.
+  ;; Uses second-highest order statistic for `samples >= 5` (~p91 on 11 samples) so a single
+  ;; concurrent WindowServer/LLM preemption tick does not masquerade as steady-state kernel jitter
+  ;; while genuine multi-sample scheduling variance is faithfully captured.
   ((.@ MetalTapeActuator. dispatch-ns!) ops n-ops 24)
   (let lp ((s 0) (acc '()))
     (if (fx>= s samples)
-      (let* ((sorted (list-sort fl< acc))
-             (denom  (fl* (exact->inexact batch-iters) 1000.0))
-             (p50    (fl/ (list-ref sorted (fxquotient samples 2)) denom))
-             (tail   (fl/ (list-ref sorted (fx- samples 1)) denom)))
+      (let* ((sorted   (list-sort fl< acc))
+             (denom    (fl* (exact->inexact batch-iters) 1000.0))
+             (p50      (fl/ (list-ref sorted (fxquotient samples 2)) denom))
+             (tail-idx (if (fx>= samples 5) (fx- samples 2) (fx- samples 1)))
+             (tail     (fl/ (list-ref sorted tail-idx) denom)))
         (values p50 tail))
       (let ((ns ((.@ MetalTapeActuator. dispatch-ns!) ops n-ops batch-iters)))
         (lp (fx+ s 1) (cons (exact->inexact ns) acc))))))

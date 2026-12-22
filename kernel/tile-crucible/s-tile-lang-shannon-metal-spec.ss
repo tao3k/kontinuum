@@ -550,7 +550,7 @@
                   (bytes (if q4?
                            (fx+ (fx* nbq4 5) (fx* nb2 2) (fx* nbw 2))
                            (fx+ (fx* nb 7) (fx* nbw 2)))))
-             (let-values (((us tail-us) (sm-timing-stats ops 2 24 7))
+             (let-values (((us tail-us) (sm-timing-stats ops 2 24 11))
                           ((merr bad)   (sm-read-max-err cmode by ref-y (fx* 16 D) +sm-sy+ (if q4? bys -1))))
                (let ((gb-s (fl/ (exact->inexact bytes) (fl* us 1000.0))))
                  (make-operator-eval-report
@@ -568,7 +568,7 @@
                              (list (list p0 rows tg (list bxq bxs brq brs bw1 buq bus bw2 byq bys) (list D)))
                              (list (list p0 rows tg (list bx br bw1 bu bw2 by) (list D))))))
                   (bytes (fx+ (fx* nb 4) (fx* nbw 2))))
-             (let-values (((us tail-us) (sm-timing-stats ops 1 32 7))
+             (let-values (((us tail-us) (sm-timing-stats ops 1 32 11))
                           ((merr bad)   (sm-read-max-err cmode by ref-y (fx* 16 D) +sm-sy+ (if q4? bys -1))))
                (let ((gb-s (fl/ (exact->inexact bytes) (fl* us 1000.0))))
                  (make-operator-eval-report
