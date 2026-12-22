@@ -23,6 +23,7 @@
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
+        (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
@@ -44,12 +45,9 @@
   ics-build-unified-causality-view
   ics-hydrate-opt-session-into-gql-store!)
 
-(def (%babel-gql-block (gql-src : :string)) => :string
-  (string-append "#+BEGIN_SRC gql\n" gql-src "\n#+END_SRC"))
-
 ;; Materialize every DReD-grounded surviving node of `opt-session` into a single
-;; parser-verified `.org` SSOT strictly via `orgize` (`make-org-section-spec` +
-;; `org-document-from-specs`, ZERO `display` Org concatenation!).
+;; parser-verified `.org` SSOT strictly via `agentic-ai-lab`'s
+;; `ge.compile-stratum-org-document` + `orgize` (ZERO `display` Org concatenation!).
 (def (ics-project-opt-session-to-org-ssot (sess : opt-session)) => :string
   (let* ((idx   (opt-session-causal-index sess))
          (g     (epistemic-org-graph-index-graph idx))
@@ -69,15 +67,15 @@
                                                 (epistemic-org-node-authority nd))
                                     tags: (epistemic-org-node-tags nd)
                                     properties: (epistemic-org-node-props-alist nd)
-                                    body: (%babel-gql-block gql))
+                                    body: (ge.format-org-babel-block "gql" gql))
                                   acc))
-                        (lp (cdr ids) acc))))))
-         (doc   (org-document-from-specs
-                  (string-append "Kontinuum ICS Unified Causality SSOT: "
-                                 (symbol->string (.@ (opt-session-spec sess) operator-name)))
-                  specs)))
-    (org-scan-projection-document doc)
-    doc))
+                        (lp (cdr ids) acc)))))))
+    (let-values (((doc _scanned)
+                  (ge.compile-stratum-org-document
+                   (string-append "Kontinuum ICS Unified Causality SSOT: "
+                                  (symbol->string (.@ (opt-session-spec sess) operator-name)))
+                   specs)))
+      doc)))
 
 ;; Correlate ALL THREE Reasoning causality pillars (`TemporalCausality` +
 ;; `Evidence` + `Lineage`) inside `Runtime.InferenceContext` core:

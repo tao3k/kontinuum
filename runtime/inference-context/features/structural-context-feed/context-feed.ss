@@ -34,6 +34,7 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
+        (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string)
         :tao3k/kontinuum/std/testing/operator-bench
@@ -87,16 +88,13 @@
               (causal-frontier-move-overrides m))
     (string-append (causal-frontier-move-move-id m) ": " (json->string ov-h))))
 
-(def (%babel-block (lang : :string) (content : :string)) => :string
-  (string-append "#+BEGIN_SRC " lang "\n" content "\n#+END_SRC"))
-
 (def (%format-frontier-babel-body (frontier : :list)) => :string
   (if (null? frontier)
     "Causal Action Frontier: EXHAUSTED (0 untried non-banned moves)."
     (string-append
-      (%babel-block "gql" (causal-opt-grounded-cone-gql))
+      (ge.format-org-babel-block "gql" (causal-opt-grounded-cone-gql))
       "\n\n"
-      (%babel-block "json" (string-join (map %scf-move->json-line frontier) "\n"))
+      (ge.format-org-babel-block "json" (string-join (map %scf-move->json-line frontier) "\n"))
       "\n\nSelect ONE untried move ID above (e.g. M1). Reply strictly with one compact JSON object: "
       "{\"action\":\"M1\",\"hypothesis\":\"<concise ASCII <= 48 chars>\"}.")))
 
@@ -138,52 +136,52 @@
                                 "] " (OperatorFactorAttribution-rationale a)))
                             attrs)
                        "\n"))
-         (s0-domain (make-org-section-spec
+         (s0-domain (ge.make-stratum-org-section-spec
                       1 (string-append "Stratum-0 Domain Anchor: " domain-header)
+                      dom-id
+                      stratum: 0
+                      c4-rank: 0
                       priority: "A"
                       tags: '("opt_domain" "stratum0")
-                      properties: (list (cons "ID" dom-id)
-                                        (cons "EMUU_STRATUM" "0")
-                                        (cons "C4_RANK" "0")
-                                        (cons "EMUU_VERIFY_TRACK" "strict-bit-zero-ulp")
-                                        (cons "DOMAIN" domain-header)
-                                        (cons "WITNESS_DIGEST" dom-dig))
+                      witness-digest: dom-dig
+                      extra-properties: (list (cons "EMUU_VERIFY_TRACK" "strict-bit-zero-ulp")
+                                              (cons "DOMAIN" domain-header))
                       body: (string-append
                               (if (fx> (string-length domain-constraints) 0)
                                 (string-append domain-constraints "\n\n")
                                 "")
                               "Shared Grounded Causal Cone Query Protocol:\n"
-                              (%babel-block "gql" (causal-opt-grounded-cone-gql))
+                              (ge.format-org-babel-block "gql" (causal-opt-grounded-cone-gql))
                               "\n\nResponse Contract:\n"
                               "- Choose ONE untried move ID from the active Causal Action Frontier.\n"
                               "- Reply strictly with one compact JSON object: "
                               "{\"action\":\"M1\",\"hypothesis\":\"<concise ASCII <= 48 chars>\"}.")))
           (crev      (causal-opt-constraint-rev sess))
           (clabel    (causal-opt-constraint-label sess))
-          (s1-spec   (make-org-section-spec
+          (s1-spec   (ge.make-stratum-org-section-spec
                        1 (string-append "Stratum-1 Operator Spec: " (symbol->string (.@ spec operator-name))
                                         " (" (symbol->string (.@ spec backend)) ")"
                                         (if (fx> crev 0)
                                           (string-append " [ConstraintRev=" (number->string crev) ":" clabel "]")
                                           ""))
+                       spec-id
+                       stratum: 1
+                       c4-rank: 1
                        priority: "A"
                        tags: '("opt_spec" "stratum1")
-                       properties: (append
-                                     (list (cons "ID" spec-id)
-                                           (cons "EMUU_STRATUM" "1")
-                                           (cons "C4_RANK" "1")
-                                           (cons "DEPENDS_ON" dom-id)
-                                           (cons "OPERATOR" (symbol->string (.@ spec operator-name)))
-                                           (cons "BACKEND" (symbol->string (.@ spec backend)))
-                                           (cons "ROOFLINE_GB_S" (%scf-fmt-dec (.@ spec peak-bandwidth-gb-s)))
-                                           (cons "BASELINE_LAT_US" (%scf-fmt-dec (OperatorEvalReport-latency-us base-rep)))
-                                           (cons "BASELINE_BW_GB_S" (%scf-fmt-dec (OperatorEvalReport-achieved-gb-s base-rep)))
-                                           (cons "CFG_DIGEST" cfg-dig)
-                                           (cons "WITNESS_DIGEST" cfg-dig))
-                                     (if (fx> crev 0)
-                                       (list (cons "CONSTRAINT_REV" (number->string crev))
-                                             (cons "CONSTRAINT_LABEL" clabel))
-                                       '()))
+                       depends-on: (list dom-id)
+                       witness-digest: cfg-dig
+                       extra-properties: (append
+                                           (list (cons "OPERATOR" (symbol->string (.@ spec operator-name)))
+                                                 (cons "BACKEND" (symbol->string (.@ spec backend)))
+                                                 (cons "ROOFLINE_GB_S" (%scf-fmt-dec (.@ spec peak-bandwidth-gb-s)))
+                                                 (cons "BASELINE_LAT_US" (%scf-fmt-dec (OperatorEvalReport-latency-us base-rep)))
+                                                 (cons "BASELINE_BW_GB_S" (%scf-fmt-dec (OperatorEvalReport-achieved-gb-s base-rep)))
+                                                 (cons "CFG_DIGEST" cfg-dig))
+                                           (if (fx> crev 0)
+                                             (list (cons "CONSTRAINT_REV" (number->string crev))
+                                                   (cons "CONSTRAINT_LABEL" clabel))
+                                             '()))
                        body: (string-append
                                (if (fx> crev 0)
                                  (string-append "Active Hardware Constraint Revision #" (number->string crev)
@@ -191,22 +189,22 @@
                                                 " lat=" (%scf-fmt-dec (OperatorEvalReport-latency-us (opt-session-incumbent-report sess))) "us\n")
                                  "")
                                "Baseline config: " (%scf-sexpr->str base-cfg) "\n\n"
-                               (%babel-block "json" axes-json)
+                               (ge.format-org-babel-block "json" axes-json)
                                "\n\nInitial Factor Attribution:\n" attr-lines)))
-         (f0-spec   (make-org-section-spec
+         (f0-spec   (ge.make-stratum-org-section-spec
                       1 "Initial Grounded Causal Action Frontier"
+                      (string-append spec-id ":FRONTIER:0")
+                      stratum: 1
+                      c4-rank: 2
                       priority: "A"
                       tags: '("opt_frontier" "stratum1")
-                      properties: (list (cons "ID" (string-append spec-id ":FRONTIER:0"))
-                                        (cons "EMUU_STRATUM" "1")
-                                        (cons "C4_RANK" "2")
-                                        (cons "DEPENDS_ON" spec-id))
-                      body: (%format-frontier-babel-body frontier)))
-         (doc       (org-document-from-specs
-                      (string-append "ICS Structural Context Feed: " domain-header)
-                      (list s0-domain s1-spec f0-spec))))
-    (org-scan-projection-document doc)
-    doc))
+                      depends-on: (list spec-id)
+                      body: (%format-frontier-babel-body frontier))))
+    (let-values (((doc _scanned)
+                  (ge.compile-stratum-org-document
+                   (string-append "ICS Structural Context Feed: " domain-header)
+                   (list s0-domain s1-spec f0-spec))))
+      doc)))
 
 ;; Materialize Stratum-1 Causal Delta section via Law-11
 ;; `epistemic-memory-make-descriptor` + `OrgSymbioticEnrichPersister.`
@@ -284,12 +282,12 @@
                       facts: (list (string-append "CFG_DIGEST=" cfg-dig)
                                    (string-append "LINEAGE_GEN=" (number->string gen-id))
                                    (string-append "EMUU_STRATUM=1"))))
-         (sec-spec  (org-emit-section-spec OrgSymbioticEnrichPersister. desc 1))
-         (doc       (org-document-from-specs
-                      (string-append "Stratum-1 Causal Delta iter=" (number->string iter))
-                      (list sec-spec))))
-    (org-scan-projection-document doc)
-    doc))
+         (sec-spec  (org-emit-section-spec OrgSymbioticEnrichPersister. desc 1)))
+    (let-values (((doc _scanned)
+                  (ge.compile-stratum-org-document
+                   (string-append "Stratum-1 Causal Delta iter=" (number->string iter))
+                   (list sec-spec))))
+      doc)))
 
 ;; Single-pass lossless Orgize projection of any structural context document into
 ;; typed `ics-org-element-section-spec` descriptors for downstream 5-mode EMUU-KV planning.

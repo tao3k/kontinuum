@@ -544,11 +544,10 @@
               (values reop? next-st cone2))))))))
 
 ;; Bitemporal Contract-Tightening Re-Opening (`EfficiencyCeilingHaltingSafety.lean` Thm 7):
-;; When a Rate-Distortion or Tail-Stability contract overlay tightens mid-session
-;; (e.g. `STileShannonMetalDraftRdSpec.` -> `STileShannonMetalStrictRdSpec.`),
-;; selectively invalidates only breached obligations and carries the tightened
-;; 3-bound `EpistemicMetricSnapshot.` into the reopened loop state while preserving
-;; Zone-1 KV prefix stability!
+;; Delegates the canonical contract-tightening causal cone directly to
+;; `tao3k/agentic-ai-lab`'s `ge.epistemic-loop-reopen-on-contract-tightening`
+;; while revising the active hardware/SLA spec in `opt-session` and carrying
+;; the tightened N-bound `EpistemicMetricSnapshot.` into the reopened loop state!
 (def (opt-reopen-on-contract-tightening!
        prev-receipt
        (sess : opt-session)
@@ -566,23 +565,32 @@
        max-launches: (max-launches : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12))
-  (let ((subs (if (member contract-subject '("rate-distortion-contract" "tail-stability-contract"))
-                '("rate-distortion-contract" "tail-stability-contract")
-                (cons contract-subject '("rate-distortion-contract" "tail-stability-contract")))))
-    (opt-reopen-graph-loop-on-perturbation!
-      prev-receipt sess tightened-spec
-      subs
-      contract-subject sealed-vt query-vt
-      constraint-label: label
-      target-speedup: target-speedup
-      target-roofline-pct: target-roofline-pct
-      target-hbm-cut-pct: target-hbm-cut-pct
-      target-super-roofline-mult: target-super-rf
-      target-shannon-gain: target-shan-gain
-      max-tail-jitter-ratio: max-tail-jr
-      max-launches: max-launches
-      deterministic-first?: det-first?
-      max-frontier-moves: max-moves)))
+  (let* ((prev-st (.ref prev-receipt 'final-state))
+         (cone-id (string-append "cone:" (symbol->string (.@ tightened-spec operator-name)))))
+    (opt-session-revise-constraint! sess tightened-spec constraint-label: label)
+    (let-values (((g hr fcnt lyap det-mv snap)
+                  (opt-session->obligation-graph
+                   sess
+                   target-speedup: target-speedup
+                   target-roofline-pct: target-roofline-pct
+                   target-hbm-cut-pct: target-hbm-cut-pct
+                   target-super-roofline-mult: target-super-rf
+                   target-shannon-gain: target-shan-gain
+                   max-tail-jitter-ratio: max-tail-jr
+                   max-launches: max-launches
+                   deterministic-first?: det-first?
+                   max-frontier-moves: max-moves)))
+      (let-values (((reop? next-st _impact cone)
+                    (ge.epistemic-loop-reopen-on-contract-tightening
+                     prev-st cone-id contract-subject sealed-vt query-vt
+                     retracted-evidence-ids: '("ev-goal-certified")
+                     new-payload: (cons sess det-mv)
+                     new-graph: g
+                     new-headroom: hr
+                     new-frontier-count: fcnt
+                     new-lyapunov: lyap
+                     new-metric-snapshot: snap)))
+        (values reop? next-st cone)))))
 
 (def (%glp-select-safe-historical-report (sess : opt-session) (quarantined-cfg : :list))
   (let* ((base-rep (opt-session-baseline-report sess))
