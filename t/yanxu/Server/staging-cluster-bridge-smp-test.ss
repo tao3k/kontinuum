@@ -1,0 +1,395 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Adversarial & Multi-Core SMP Conformance Suite for:
+;;;   1. Mid-Flight UCAN Revocation TOCTOU Fencing & Ascend Die Quarantine in Federated Tree-Race
+;;;   2. 4D Credit-Conserved Zero-Pinned-Carrier Cluster Staging P/D & Tree-Race Bridge
+;;;   3. True Multi-Core Gambit SMP Concurrent Stress with UC-Drop Multi-Hop Escape
+
+(import :std/test
+        :std/actor
+        :std/sync/atomic
+        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
+        (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
+                 +interconnect-prov-still-loopback+
+                 +interconnect-status-ok+
+                 +interconnect-status-uc-dropped+
+                 register-blind-interconnect-port-capability!)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+                 make-native-blind-interconnect-port-capability
+                 dock-blind-interconnect-port-capability!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/credit-stock
+                 stock-4d-zero
+                 stock-4d-equal?
+                 credit-ledger-node-leased
+                 credit-ledger-all-conserved?
+                 credit-ledger-stats)
+        (only-in :tao3k/kontinuum/server/actor-protocol/cluster-placement
+                 make-cluster-state
+                 make-cluster-worker
+                 cluster-state-register-worker!
+                 cluster-worker-inflight-b
+                 cluster-worker-served-b)
+        (only-in :tao3k/kontinuum/server/actor-protocol/pd-handoff
+                 cluster-credit-ledger
+                 cluster-set-worker-role!
+                 cluster-set-worker-credit!
+                 cluster-worker-warm-blocks
+                 cluster-register-staging-federation-session!)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-tree-race
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge)
+
+(export staging-cluster-bridge-smp-test)
+
+(def (%aget al k)
+  (let ((p (assq k al))) (if p (cdr p) #f)))
+
+(def (%admit-peer! fsess peer-did backend iface qpn ucan-slot epoch
+                   (plane 'none) (die-id 0))
+  (let-values (((st _s)
+                (federation-admit-peer-offer!
+                  fsess
+                  (make-staging-handshake-offer
+                    peer-did backend iface qpn 0
+                    (make-canonical-staging-bucket-offsets)
+                    ucan-slot 1 epoch plane die-id #t))))
+    st))
+
+(def (%make-test-cluster-state)
+  (make-cluster-state
+    #f #f #f #f '()
+    (make-atomic-fxbox 1)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+
+(def (%register-test-worker! cs nid did role linear-0ulp? cap-alist)
+  (let ((w (make-cluster-worker
+             nid did (Handle did nid) (if linear-0ulp? "audit" "fast") linear-0ulp?
+             (make-atomic-fxbox 1)
+             (make-atomic-fxbox 1)
+             (make-atomic-fxbox 0)
+             (make-atomic-fxbox 0)
+             (make-atomic-fxbox 0)
+             (make-atomic-fxbox 0))))
+    (cluster-state-register-worker! cs w)
+    (cluster-set-worker-role! cs nid role)
+    (cluster-set-worker-credit! cs nid cap-alist)
+    w))
+
+(def staging-cluster-bridge-smp-test
+  (test-suite "Layer-4 Cluster Staging Bridge, Mid-Flight Revocation & Multi-Core SMP Stress"
+
+    (test-case "1. Mid-flight UCAN revocation TOCTOU fence & Ascend ACL 507015 quarantine inside Tree-Race"
+      (dock-blind-interconnect-port-capability! #t)
+      ;; (a) Mid-flight revocation of branch 0 while parked -> branch 0 fenced, branch 1 wins!
+      (let* ((tr    (create-staging-ensemble-wire-transport
+                      "did:kont:toctou-leader" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+             (coord (create-pd-staging-handoff-coordinator tr))
+             (fsess (create-staging-federation-session "did:kont:toctou-leader" coord #f 1))
+             (cp    (staging-federation-session-control-plane fsess))
+             (slab  (make-u8vector 4096 #x3D))
+             (revoked-once (make-atomic-fxbox 0)))
+        (with-cleanup-fast
+          (close-pd-staging-handoff-coordinator! coord)
+          (%admit-peer! fsess "did:kont:tr-p0" 'local-shm "shm0" 6000 100 2)
+          (%admit-peer! fsess "did:kont:tr-p1" 'local-shm "shm0" 6001 101 2)
+          (%admit-peer! fsess "did:kont:tr-p2" 'local-shm "shm0" 6002 102 2)
+          (let ((res (federation-authenticated-tree-race!
+                       fsess '("did:kont:tr-p0" "did:kont:tr-p1" "did:kont:tr-p2")
+                       "decode" 0 slab 32768 #t 400 500 20 64
+                       on-branch-armed:
+                       (lambda (idx _pdid _tkt)
+                         (when (and (fx= idx 0)
+                                    (fx= (atomic-fxbox-compare-and-swap!
+                                           revoked-once 0 1 (memory-order acquire-release)) 0))
+                           (staging-handshake-revoke-ucan! cp 100 3 #f #f))))))
+            (check (pd-tree-race-result-status res) => 'ok)
+            (check (not (equal? (pd-tree-race-result-winner-peer-did res) "did:kont:tr-p0")) => #t)
+            (check (pd-tree-race-result-winner-peer-did res) => "did:kont:tr-p1")
+            (check (pd-tree-race-result-launched-branches res) => 3)
+            (check (pd-staging-handoff-result? (pd-tree-race-result-handoff-result res)) => #t)
+            (check (>= (%aget (federation-session-snapshot fsess) 'auth-dispatch-reject-revoked) 1) => #t)
+            (let ((wstats (staging-wire-transport-stats tr)))
+              (check (%aget (%aget wstats 'tx-scratch-pool) 'inflight) => 0)
+              (check (%aget wstats 'inflight-arena-slots) => 0)))
+          ;; (b) All remaining peers revoked mid-flight -> fail-closed-revoked-midflight, 0 leaks.
+          (let ((rev-all (make-atomic-fxbox 0)))
+            (let ((res2 (federation-authenticated-tree-race!
+                          fsess '("did:kont:tr-p1" "did:kont:tr-p2")
+                          "decode" 1 slab 32768 #t 400 500 20 64
+                          on-branch-armed:
+                          (lambda (idx _pdid _tkt)
+                            (when (and (fx= idx 1)
+                                       (fx= (atomic-fxbox-compare-and-swap!
+                                              rev-all 0 1 (memory-order acquire-release)) 0))
+                              (staging-handshake-revoke-ucan! cp 101 4 #f #f)
+                              (staging-handshake-revoke-ucan! cp 102 4 #f #f))))))
+              (check (pd-tree-race-result-status res2) => 'fail-closed-revoked-midflight)
+              (check (pd-tree-race-result-winner-peer-did res2) => #f)
+              (let ((wstats (staging-wire-transport-stats tr)))
+                (check (%aget (%aget wstats 'tx-scratch-pool) 'inflight) => 0)
+                (check (%aget wstats 'inflight-arena-slots) => 0))))))
+
+      ;; (c) Ascend ACL 507015 quarantined die fails closed inside Tree-Race while healthy die wins!
+      (let* ((tr    (create-staging-ensemble-wire-transport
+                      "did:kont:asc-leader" +interconnect-prov-still-loopback+ #f 10 #f StagingAscendHixlPolicy.))
+             (coord (create-pd-staging-handoff-coordinator tr))
+             (ctrl  (create-tri-backend-controller 'ascend-hixl 10))
+             (cp    (create-staging-control-plane-registry ctrl))
+             (fsess (create-staging-federation-session "did:kont:asc-leader" coord cp 1))
+             (slab  (make-u8vector 4096 #x4E)))
+        (with-cleanup-fast
+          (close-pd-staging-handoff-coordinator! coord)
+          (%admit-peer! fsess "did:kont:asc-d0" 'ascend-hixl "hixl0" 7000 110 2 'hixl-plane-f 0)
+          (%admit-peer! fsess "did:kont:asc-d1" 'ascend-hixl "hixl1" 7001 111 2 'hixl-plane-f 1)
+          (ascend-report-die-fault! ctrl 0 +ascend-acl-die-poison-code+ #f 3)
+          (let ((ares (federation-authenticated-tree-race!
+                        fsess '("did:kont:asc-d0" "did:kont:asc-d1")
+                        "decode" 0 slab 32768 #t 400 500 20 64 aligned-offset: 512)))
+            (check (pd-tree-race-result-status ares) => 'ok)
+            (check (pd-tree-race-result-winner-peer-did ares) => "did:kont:asc-d1")
+            (check (>= (%aget (federation-session-snapshot fsess) 'auth-dispatch-reject-hw) 1) => #t)
+            (let ((wstats (staging-wire-transport-stats tr)))
+              (check (%aget (%aget wstats 'tx-scratch-pool) 'inflight) => 0)
+              (check (%aget wstats 'inflight-arena-slots) => 0))))))
+
+    (test-case "2. Credit-conserved Cluster Staging Async P/D & Tree-Race Bridge"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((cs    (%make-test-cluster-state))
+             (ledger (cluster-credit-ledger cs))
+             (tr    (create-staging-ensemble-wire-transport
+                      "did:kont:cluster-coord" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+             (coord (create-pd-staging-handoff-coordinator tr))
+             (fsess (create-staging-federation-session "did:kont:cluster-coord" coord #f 1))
+             (cp    (staging-federation-session-control-plane fsess))
+             (slab  (make-u8vector 4096 #x61))
+             (need  '((host-mb . 64) (device-mb . 128) (batch-slots . 1) (kv-pages . 8)))
+             (cap   '((host-mb . 512) (device-mb . 1024) (batch-slots . 8) (kv-pages . 64)))
+             (tiny  '((host-mb . 8) (device-mb . 8) (batch-slots . 0) (kv-pages . 0))))
+        (with-cleanup-fast
+          (close-pd-staging-handoff-coordinator! coord)
+          ;; Fail-closed when no federation session attached.
+          (let ((nf (cluster-dispatch-staging-pd-async!
+                      cs "req-nofed" need 0 slab 32768 #t 400 500 20)))
+            (check (cluster-staging-pd-result-status nf) => 'fail-closed-no-federation)
+            (check (cluster-staging-pd-result-all-conserved? nf) => #t))
+          (let ((nf-tr (cluster-dispatch-staging-tree-race!
+                         cs "req-nofed-tr" need 0 slab 32768 #t 400 500 20)))
+            (check (cluster-staging-treerace-result-status nf-tr) => 'fail-closed-no-federation))
+
+          (cluster-register-staging-federation-session! cs fsess)
+          (let ((w-unauth  (%register-test-worker! cs "n-unauth"  "did:kont:c-unauth"  'decode  #t cap))
+                (w-revoked (%register-test-worker! cs "n-revoked" "did:kont:c-revoked" 'decode  #t cap))
+                (w-lowcred (%register-test-worker! cs "n-lowcred" "did:kont:c-lowcred" 'decode  #t tiny))
+                (w-prefill (%register-test-worker! cs "n-prefill" "did:kont:c-prefill" 'prefill #t cap))
+                (w-fast    (%register-test-worker! cs "n-fast"    "did:kont:c-fast"    'decode  #f cap))
+                (w-dec0    (%register-test-worker! cs "n-dec0"    "did:kont:c-dec0"    'decode  #t cap))
+                (w-dec1    (%register-test-worker! cs "n-dec1"    "did:kont:c-dec1"    'hybrid  #t cap)))
+            (%admit-peer! fsess "did:kont:c-revoked" 'local-shm "shm0" 8000 120 2)
+            (%admit-peer! fsess "did:kont:c-lowcred" 'local-shm "shm0" 8001 121 2)
+            (%admit-peer! fsess "did:kont:c-prefill" 'local-shm "shm0" 8002 122 2)
+            (%admit-peer! fsess "did:kont:c-fast"    'local-shm "shm0" 8003 123 2)
+            (staging-handshake-revoke-ucan! cp 120 3 #f #f)
+
+            ;; (a) Unauth / revoked / low-credit fail-closed with 0 credit churn on unauth/revoked.
+            (let ((r-unauth (cluster-dispatch-staging-pd-async!
+                              cs "req-u" need 0 slab 32768 #t 400 500 20 target-node-id: "n-unauth")))
+              (check (cluster-staging-pd-result-status r-unauth) => 'fail-closed-unauthenticated)
+              (check (cluster-staging-pd-result-credit-acquired? r-unauth) => #f))
+            (let ((r-rev (cluster-dispatch-staging-pd-async!
+                           cs "req-r" need 0 slab 32768 #t 400 500 20 target-node-id: "n-revoked")))
+              (check (cluster-staging-pd-result-status r-rev) => 'fail-closed-unauthenticated)
+              (check (cluster-staging-pd-result-credit-acquired? r-rev) => #f))
+            (check (%aget (credit-ledger-stats ledger) 'total-acquires) => 0)
+            (check (%aget (staging-wire-transport-stats tr) 'fast-tx) => 0)
+
+            ;; Low-credit worker fails closed cleanly with credit conservation.
+            (let ((r-low (cluster-dispatch-staging-pd-async!
+                           cs "req-low" need 0 slab 32768 #t 400 500 20
+                           target-node-id: "n-lowcred" require-0ulp?: #t)))
+              (check (cluster-staging-pd-result-status r-low) => 'fail-closed-credit-unavailable)
+              (check (cluster-staging-pd-result-all-conserved? r-low) => #t))
+
+            ;; Now admit 0-ULP decode workers n-dec0 and n-dec1 at epoch 4 (> revoked epoch 3).
+            (%admit-peer! fsess "did:kont:c-dec0" 'local-shm "shm0" 8004 124 4)
+            (%admit-peer! fsess "did:kont:c-dec1" 'local-shm "shm0" 8005 125 4)
+
+            ;; (b) Single-worker async staging P/D dispatch on n-dec0 with 4D credit conservation.
+            (let ((r-ok (cluster-dispatch-staging-pd-async!
+                          cs "req-pd1" need 0 slab 32768 #t 400 500 20
+                          target-node-id: "n-dec0"
+                          prompt-hashes: '("h-a" "h-b")
+                          require-0ulp?: #t)))
+              (check (cluster-staging-pd-result-status r-ok) => 'ok)
+              (check (cluster-staging-pd-result-node-id r-ok) => "n-dec0")
+              (check (cluster-staging-pd-result-credit-acquired? r-ok) => #t)
+              (check (cluster-staging-pd-result-credit-released? r-ok) => #t)
+              (check (cluster-staging-pd-result-all-conserved? r-ok) => #t)
+              (check (atomic-fxbox-ref (cluster-worker-served-b w-dec0) (memory-order acquire)) => 1)
+              (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec0) (memory-order acquire)) => 0)
+              (check (cluster-worker-warm-blocks cs "n-dec0") => '("h-a" "h-b"))
+              (check (stock-4d-equal? (credit-ledger-node-leased ledger "n-dec0") stock-4d-zero) => #t))
+
+            ;; (c) Credit-conserved Federated Tree-Race with mid-flight revocation of n-dec0!
+            (let* ((rev-armed (make-atomic-fxbox 0))
+                   (tr-ok (cluster-dispatch-staging-tree-race!
+                            cs "req-tr1" need 1 slab 32768 #t 400 500 20
+                            max-branches: 4
+                            prompt-hashes: '("h-race-1")
+                            require-0ulp?: #t
+                            on-branch-armed:
+                            (lambda (_idx pdid _tkt)
+                              (when (and (equal? pdid "did:kont:c-dec0")
+                                         (fx= (atomic-fxbox-compare-and-swap!
+                                                rev-armed 0 1 (memory-order acquire-release)) 0))
+                                (staging-handshake-revoke-ucan! cp 124 5 #f #f))))))
+              (check (cluster-staging-treerace-result-status tr-ok) => 'ok)
+              (check (cluster-staging-treerace-result-winner-node-id tr-ok) => "n-dec1")
+              (check (cluster-staging-treerace-result-winner-peer-did tr-ok) => "did:kont:c-dec1")
+              (check (cluster-staging-treerace-result-rejected-unauth-n tr-ok) => 2)
+              (check (cluster-staging-treerace-result-skipped-credit-n tr-ok) => 1)
+              (check (cluster-staging-treerace-result-credit-acquired-n tr-ok) => 2)
+              (check (cluster-staging-treerace-result-credit-released-n tr-ok) => 2)
+              (check (cluster-staging-treerace-result-all-conserved? tr-ok) => #t)
+              ;; Winner n-dec1 got served=1 & warm hash; mid-flight revoked n-dec0 stayed at served=1!
+              (check (atomic-fxbox-ref (cluster-worker-served-b w-dec1) (memory-order acquire)) => 1)
+              (check (atomic-fxbox-ref (cluster-worker-served-b w-dec0) (memory-order acquire)) => 1)
+              (check (cluster-worker-warm-blocks cs "n-dec1") => '("h-race-1"))
+              ;; Zero leaked inflight counters, 0 leased credits, 0 arena slots, 0 scratch slabs!
+              (for-each
+                (lambda (w)
+                  (check (atomic-fxbox-ref (cluster-worker-inflight-b w) (memory-order acquire)) => 0))
+                (list w-unauth w-revoked w-lowcred w-prefill w-fast w-dec0 w-dec1))
+              (check (stock-4d-equal? (credit-ledger-node-leased ledger "n-dec0") stock-4d-zero) => #t)
+              (check (stock-4d-equal? (credit-ledger-node-leased ledger "n-dec1") stock-4d-zero) => #t)
+              (let ((wstats (staging-wire-transport-stats tr))
+                    (bstats (cluster-staging-bridge-stats cs)))
+                (check (%aget bstats 'federation-attached) => #t)
+                (check (%aget bstats 'all-credits-conserved) => #t)
+                (check (%aget (%aget wstats 'tx-scratch-pool) 'inflight) => 0)
+                (check (%aget wstats 'inflight-arena-slots) => 0)))))))
+
+    (test-case "3. True Multi-Core Gambit SMP Concurrent Stress with 12.5% UC-Drop Escape"
+      ;; Install 12.5% deterministic UC-drop fault hook on fast-ring to exercise concurrent multi-hop escape!
+      (register-blind-interconnect-port-capability!
+        (make-native-blind-interconnect-port-capability
+          'smp-stress-uc-drop-interconnect
+          fault-hook: (lambda (_peer _off _len ticket)
+                        (if (fx= (fxand ticket 7) 1)
+                          +interconnect-status-uc-dropped+
+                          +interconnect-status-ok+))))
+      (with-cleanup-fast
+        (dock-blind-interconnect-port-capability! #t)
+        (let* ((cs    (%make-test-cluster-state))
+               (ledger (cluster-credit-ledger cs))
+               (tr    (create-staging-ensemble-wire-transport
+                        "did:kont:smp-coord" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+               (coord (create-pd-staging-handoff-coordinator tr))
+               (fsess (create-staging-federation-session "did:kont:smp-coord" coord #f 1))
+               (cp    (staging-federation-session-control-plane fsess))
+               (sched (pd-staging-handoff-scheduler coord))
+               (slab  (make-u8vector 2048 #x2B))
+               (need  '((host-mb . 16) (device-mb . 32) (batch-slots . 1) (kv-pages . 2)))
+               (cap   '((host-mb . 1024) (device-mb . 2048) (batch-slots . 64) (kv-pages . 512)))
+               (ok-af   (make-atomic-fxbox 0))
+               (err-af  (make-atomic-fxbox 0))
+               (done-af (make-atomic-fxbox 0)))
+          (with-cleanup-fast
+            (close-pd-staging-handoff-coordinator! coord)
+            (cluster-register-staging-federation-session! cs fsess)
+            (let ((ws
+                    (list
+                      (%register-test-worker! cs "smp-w0" "did:kont:smp-w0" 'decode #t cap)
+                      (%register-test-worker! cs "smp-w1" "did:kont:smp-w1" 'decode #t cap)
+                      (%register-test-worker! cs "smp-w2" "did:kont:smp-w2" 'decode #t cap)
+                      (%register-test-worker! cs "smp-w3" "did:kont:smp-w3" 'decode #t cap))))
+              (%admit-peer! fsess "did:kont:smp-w0" 'local-shm "shm0" 9000 130 2)
+              (%admit-peer! fsess "did:kont:smp-w1" 'local-shm "shm0" 9001 131 2)
+              (%admit-peer! fsess "did:kont:smp-w2" 'local-shm "shm0" 9002 132 2)
+              (%admit-peer! fsess "did:kont:smp-w3" 'local-shm "shm0" 9003 133 2)
+
+              ;; Spawn 4 concurrent producer threads + 1 concurrent harvester + 1 concurrent mid-run revoker!
+              (let* ((producers
+                       (let lp ((tid 0) (acc '()))
+                         (if (fx>= tid 4)
+                           acc
+                           (let ((my-id tid))
+                             (lp (fx+ tid 1)
+                                 (cons
+                                   (spawn
+                                     (lambda ()
+                                       (with-catch
+                                         (lambda (_e)
+                                           (atomic-fxbox-fetch-add! err-af 1 (memory-order acquire-release)))
+                                         (lambda ()
+                                           (let iter ((k 0))
+                                             (when (fx< k 12)
+                                               (let ((rid (string-append "smp-" (number->string my-id) "-" (number->string k))))
+                                                 (if (fx= (fxand k 1) 0)
+                                                   (let ((r (cluster-dispatch-staging-tree-race!
+                                                              cs rid need k slab 32768 #t 400 500 20
+                                                              max-branches: 3 require-0ulp?: #t)))
+                                                     (when (eq? (cluster-staging-treerace-result-status r) 'ok)
+                                                       (atomic-fxbox-fetch-add! ok-af 1 (memory-order acquire-release))))
+                                                   (let ((r (cluster-dispatch-staging-pd-async!
+                                                              cs rid need k slab 32768 #t 400 500 20
+                                                              require-0ulp?: #t)))
+                                                     (when (or (eq? (cluster-staging-pd-result-status r) 'ok)
+                                                               (eq? (cluster-staging-pd-result-status r) 'ok-ip-escape))
+                                                       (atomic-fxbox-fetch-add! ok-af 1 (memory-order acquire-release))))))
+                                               (iter (fx+ k 1))))))))
+                                   acc))))))
+                     (harvester
+                       (spawn
+                         (lambda ()
+                           (let lp ((rounds 0))
+                             (when (and (fx= (atomic-fxbox-ref done-af (memory-order acquire)) 0)
+                                        (fx< rounds 200))
+                               (staging-nm-scheduler-harvest-quantum! sched #f 16)
+                               (thread-yield!)
+                               (lp (fx+ rounds 1)))))))
+                     (revoker
+                       (spawn
+                         (lambda ()
+                           ;; Yield briefly so producers are mid-flight, then revoke smp-w0!
+                           (let lp ((y 0))
+                             (when (fx< y 16)
+                               (thread-yield!)
+                               (lp (fx+ y 1))))
+                           (staging-handshake-revoke-ucan! cp 130 5 #f #f)
+                           (cluster-staging-bridge-stats cs)))))
+                (for-each thread-join! producers)
+                (atomic-fxbox-set! done-af 1 (memory-order release))
+                (thread-join! harvester)
+                (thread-join! revoker)
+                (staging-nm-scheduler-drain-until-idle! sched #f 128)
+                (check (atomic-fxbox-ref err-af (memory-order acquire)) => 0)
+                (check (>= (atomic-fxbox-ref ok-af (memory-order acquire)) 24) => #t)
+                (check (credit-ledger-all-conserved? ledger) => #t)
+                (for-each
+                  (lambda (w)
+                    (check (atomic-fxbox-ref (cluster-worker-inflight-b w) (memory-order acquire)) => 0))
+                  ws)
+                (for-each
+                  (lambda (nid)
+                    (check (stock-4d-equal? (credit-ledger-node-leased ledger nid) stock-4d-zero) => #t))
+                  '("smp-w0" "smp-w1" "smp-w2" "smp-w3"))
+                (let* ((wstats (staging-wire-transport-stats tr))
+                       (nm     (%aget wstats 'nm-async-scheduler))
+                       (pool   (%aget wstats 'tx-scratch-pool)))
+                  (check (%aget nm 'pinned-carriers) => 0)
+                  (check (%aget nm 'inflight-tickets) => 0)
+                  (check (%aget nm 'inflight-arena-slots) => 0)
+                  (check (%aget pool 'inflight) => 0))))))))))

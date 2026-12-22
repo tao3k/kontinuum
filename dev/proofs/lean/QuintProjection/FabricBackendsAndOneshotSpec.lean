@@ -33,6 +33,7 @@ def positiveRuns : List QntRun :=
           .call "cancelTreeRaceTicket" [],
           .call "harvestVsyncQuantumResume" [.int 1],
           .call "runTreeRaceSpeculativeQuorum" [.int 4],
+          .call "stepClusterTreeraceWithMidflightRevocation" [.int 4],
           .call "tbFiveReloadSessionStaticMr" [],
           .call "postBatchedDoorbell" [.int 16],
           .call "quarantineFaultedAscendDie" [],
@@ -45,8 +46,11 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "checkedOutSlabs") (.int 0),
               QntExpr.eq (v "unwindReentryFaults") (.int 0),
               QntExpr.eq (v "pinnedCarriers") (.int 0),
-              QntExpr.eq (v "treeRaceWins") (.int 1),
-              QntExpr.eq (v "cancelledTickets") (.int 4),
+              QntExpr.eq (v "treeRaceWins") (.int 2),
+              QntExpr.eq (v "cancelledTickets") (.int 7),
+              QntExpr.eq (v "treeraceRevokedWinnerFaults") (.int 0),
+              QntExpr.eq (v "clusterCreditLeakFaults") (.int 0),
+              QntExpr.eq (v "clusterCreditLeased") (.int 0),
               QntExpr.eq (v "tbFiveMrCount") (.int 1),
               QntExpr.eq (v "roceDoorbells") (.int 1),
               QntExpr.eq (v "roceWrsPosted") (.int 16),
@@ -123,6 +127,17 @@ def mutantTakeoverWithoutSlotSyncDestroysLatest : QntSpec :=
       { name := "bugTakeoverOverwriteActiveSlot",
         updates := [("b3RegressionFaults", .int 1)] })
 
+def mutantTreeraceMidflightRevokedWins : QntSpec :=
+  mkOracleMutant positiveSpec "neg_treerace_midflight_revoked_wins"
+    (QntSpec.injectAction
+      { name := "bugTreeraceAdmitsRevokedWinner",
+        updates := [("treeraceRevokedWinnerFaults", .int 1)] })
+
+def mutantClusterTreeraceLeaksLoserCredit : QntSpec :=
+  mkOracleMutant positiveSpec "neg_cluster_treerace_leaks_loser_credit"
+    (QntSpec.replaceActionUpdate "stepClusterTreeraceWithMidflightRevocation"
+      "clusterCreditLeakFaults" (QntExpr.add (v "clusterCreditLeakFaults") (.int 1)))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -173,6 +188,16 @@ theorem mutantTakeoverWithoutSlotSyncDestroysLatest_preserves_oracle :
     mutantTakeoverWithoutSlotSyncDestroysLatest.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
 
+theorem mutantTreeraceMidflightRevokedWins_preserves_oracle :
+    mutantTreeraceMidflightRevokedWins.vars = positiveSpec.vars ∧
+    mutantTreeraceMidflightRevokedWins.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
+theorem mutantClusterTreeraceLeaksLoserCredit_preserves_oracle :
+    mutantClusterTreeraceLeaksLoserCredit.vars = positiveSpec.vars ∧
+    mutantClusterTreeraceLeaksLoserCredit.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -181,8 +206,8 @@ def artifact : QntArtifact where
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
-    "// Dual-Process SIGKILL Multi-Gen Ping-Pong Takeover, macOS TB5, Linux RoCEv2/IB,\n" ++
-    "// and Huawei Ascend DaVinci P2P + 10 kernel-checked delta mutants."
+    "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
+    "// macOS TB5, Linux RoCEv2/IB, and Huawei Ascend DaVinci P2P + 12 kernel-checked delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -194,7 +219,9 @@ def artifact : QntArtifact where
       mutantCancelLeaksScratchSlab,
       mutantDynamicWindReentryCrash,
       mutantTakeoverWithoutGenSyncRegresses,
-      mutantTakeoverWithoutSlotSyncDestroysLatest ]
+      mutantTakeoverWithoutSlotSyncDestroysLatest,
+      mutantTreeraceMidflightRevokedWins,
+      mutantClusterTreeraceLeaksLoserCredit ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

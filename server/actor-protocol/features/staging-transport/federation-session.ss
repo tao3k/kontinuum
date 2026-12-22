@@ -278,8 +278,12 @@
             (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
 
 ;; Fail-closed authenticated Federated Tree-Race speculative quorum:
-;; filters out unauthenticated & UCAN-revoked candidate peers BEFORE spawning any
-;; SRFI-226 fiber so 0 unauthorized bytes touch the 32 MiB Universal Staging Ring.
+;;   1. Filters unauthenticated & UCAN-revoked candidate peers BEFORE launching any SRFI-226 fiber
+;;      so 0 unauthorized bytes touch the 32 MiB Universal Staging Ring.
+;;   2. Routes EVERY branch through `tri-backend-dispatch-pd-kv-async!` so Apple TB5, Linux RoCEv2,
+;;      and Huawei Ascend (`ACL 507015` die quarantine, 512B align) admission is enforced per branch.
+;;   3. Re-verifies `federation-peer-authenticated?` POST-RESUME before accepting any winner,
+;;      closing the mid-flight UCAN revocation TOCTOU race under true multi-core SMP.
 (def (federation-authenticated-tree-race!
        (fsess : staging-federation-session)
        (peer-dids : :list)
@@ -291,21 +295,53 @@
        (live-h-mbits : :fixnum)
        (margin-milli : :fixnum)
        (risk-mnats : :integer)
-       (max-quanta : :fixnum := 64)) => pd-tree-race-result
+       (max-quanta : :fixnum := 64)
+       aligned-offset: (aligned-offset : :fixnum := 0)
+       on-branch-armed: (on-branch-armed : :t := #f)) => pd-tree-race-result
   (using (fs fsess :- staging-federation-session)
-    (let ((admitted
-            (let lp ((xs peer-dids) (acc '()))
-              (if (null? xs)
-                (reverse acc)
-                (let ((pdid (:- (car xs) :string)))
-                  (let-values (((ps-opt _rej) (%federation-admit-peer-session! fs pdid)))
-                    (lp (cdr xs) (if ps-opt (cons pdid acc) acc))))))))
-      (if (null? admitted)
+    (let-values (((admitted-dids admitted-sessions)
+                  (let lp ((xs peer-dids) (dacc '()) (sacc '()))
+                    (if (null? xs)
+                      (values (reverse dacc) (list->vector (reverse sacc)))
+                      (let ((pdid (:- (car xs) :string)))
+                        (let-values (((ps-opt _rej) (%federation-admit-peer-session! fs pdid)))
+                          (if ps-opt
+                            (lp (cdr xs) (cons pdid dacc) (cons ps-opt sacc))
+                            (lp (cdr xs) dacc sacc))))))))
+      (if (null? admitted-dids)
         (make-pd-tree-race-result 'fail-closed-unauthenticated #f -1 #f 0 0 0)
-        (let ((res (pd-staging-dispatch-tree-race!
-                     fs.coordinator admitted actor-name block-idx slab-u8
-                     raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-                     1000000 10.0 4.0 max-quanta)))
+        (let* ((ctrl (staging-control-plane-registry-controller fs.control-plane))
+               (res  (pd-staging-dispatch-tree-race!
+                       fs.coordinator admitted-dids actor-name block-idx slab-u8
+                       raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                       1000000 10.0 4.0 max-quanta
+                       dispatch-branch:
+                       (lambda (idx pdid on-armed)
+                         (using (ps (:- (vector-ref admitted-sessions idx) staging-peer-session)
+                                 :- staging-peer-session)
+                           (let* ((eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
+                                  (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
+                                  (bres      (tri-backend-dispatch-pd-kv-async!
+                                               ctrl fs.coordinator pdid actor-name block-idx
+                                               slab-u8 raw-floor-q16 fresh? live-h-mbits margin-milli
+                                               risk-mnats
+                                               iface-name: eff-iface
+                                               die-id: ps.die-id
+                                               plane-sym: eff-plane
+                                               aligned-offset: aligned-offset
+                                               on-ticket-armed: on-armed))
+                                  (bst       (tri-backend-dispatch-result-status bres)))
+                             (when (eq? bst 'fail-closed-hardware)
+                               (atomic-fxbox-fetch-add! fs.auth-reject-hardware-af 1 (memory-order acquire-release)))
+                             (cons (or (eq? bst 'ok) (eq? bst 'ok-ip-escape))
+                                   (tri-backend-dispatch-result-handoff-result bres)))))
+                       admit-winner?:
+                       (lambda (pdid _hres)
+                         (federation-peer-authenticated? fsess pdid))
+                       on-branch-armed: on-branch-armed
+                       on-branch-rejected:
+                       (lambda (_pdid _reason)
+                         (atomic-fxbox-fetch-add! fs.auth-reject-revoked-af 1 (memory-order acquire-release))))))
           (when (eq? (pd-tree-race-result-status res) 'ok)
             (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
           res)))))

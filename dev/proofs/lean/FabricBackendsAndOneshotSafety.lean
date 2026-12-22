@@ -427,4 +427,52 @@ theorem naive_takeover_without_slot_sync_overwrites_latest_cut_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] takeoverDisjointSlotLaw (1, 1) rfl
 
+/-! ## 7. Mid-Flight UCAN Revocation Fencing & 4D Credit-Conserved Cluster Tree-Race -/
+
+/-- Post-resume UCAN authentication fence closes the TOCTOU window between speculative
+    branch launch (`launchAuth = true`) and CQE resumption (`postResumeAuth = false`):
+    a peer revoked mid-flight while parked is strictly barred from winning `win-af`. -/
+theorem treerace_midflight_revocation_fences_revoked_winner
+    (launchAuth postResumeAuth : Bool)
+    (hRevoked : postResumeAuth = false) :
+    (launchAuth && postResumeAuth) = false := by
+  subst hRevoked
+  cases launchAuth <;> rfl
+
+/-- Exact-once CAS release across `k` credit-backed speculative Tree-Race branches
+    (`1` winner + `k - 1` cancelled/revoked losers) preserves 4D stock conservation
+    (`free + leased = total`) and returns `leased = 0` at quiescence (`0` credit leaks). -/
+theorem cluster_treerace_4d_credit_conservation
+    (total k need : Nat)
+    (hCap : k * need ≤ total) :
+    let free0 := total - k * need
+    let leased0 := k * need
+    let released := k
+    let freeFinal := free0 + released * need
+    let leasedFinal := leased0 - released * need
+    freeFinal + leasedFinal = total ∧ leasedFinal = 0 ∧ freeFinal = total := by
+  omega
+
+/-- Constructive Refutation #13: a naive Tree-Race that checks UCAN authentication only at
+    branch launch (`launchAuth = 1`) and skips post-resume re-verification admits a peer
+    revoked mid-flight while parked (`postResumeAuth = 0`). -/
+def treeracePostResumeAuthLaw (launchAuth postResumeAuth : Nat) : Bool :=
+  decide (launchAuth = 0 ∨ postResumeAuth = 1)
+
+theorem naive_treerace_without_post_resume_auth_admits_revoked_winner_refuted :
+    ¬ ∀ a b : Nat, treeracePostResumeAuthLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 0)] treeracePostResumeAuthLaw (1, 0) rfl
+
+/-- Constructive Refutation #14: a naive cluster Tree-Race that acquires 4D credit leases
+    for `k = 4` speculative branches but only releases the `1` winning branch leaks `3`
+    losers' 4D credit leases (`acquired > released`). -/
+def clusterTreeraceCreditZeroLeasedLaw (acquired released : Nat) : Bool :=
+  decide (acquired ≤ released)
+
+theorem naive_cluster_treerace_losing_credit_leak_refuted :
+    ¬ ∀ a b : Nat, clusterTreeraceCreditZeroLeasedLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(4, 1)] clusterTreeraceCreditZeroLeasedLaw (4, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

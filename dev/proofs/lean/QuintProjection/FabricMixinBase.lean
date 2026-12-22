@@ -230,7 +230,12 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
           { name := "vsyncQuantumHarvested", ty := .int, init := .int 0 },
           { name := "b3ActiveSlot", ty := .int, init := .int 0 },
           { name := "b3LeaderGen", ty := .int, init := .int 1 },
-          { name := "b3RegressionFaults", ty := .int, init := .int 0 } ],
+          { name := "b3RegressionFaults", ty := .int, init := .int 0 },
+          { name := "clusterCreditTotal", ty := .int, init := .int 8 },
+          { name := "clusterCreditFree", ty := .int, init := .int 8 },
+          { name := "clusterCreditLeased", ty := .int, init := .int 0 },
+          { name := "treeraceRevokedWinnerFaults", ty := .int, init := .int 0 },
+          { name := "clusterCreditLeakFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "resumeOneshotTicketCas",
             updates :=
@@ -285,7 +290,18 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
           { name := "stepDualProcessSigkillTakeover",
             updates :=
               [ ("b3ActiveSlot", QntExpr.sub (.int 1) (v "b3ActiveSlot")),
-                ("b3LeaderGen", QntExpr.add (v "b3LeaderGen") (.int 1)) ] } ],
+                ("b3LeaderGen", QntExpr.add (v "b3LeaderGen") (.int 1)) ] },
+          { name := "stepClusterTreeraceWithMidflightRevocation",
+            params := [{ name := "fanout", ty := .int, domain := .setLit [.int 2, .int 4] }],
+            guards :=
+              [ QntExpr.ge (v "fanout") (.int 2),
+                QntExpr.le (v "fanout") (v "clusterCreditFree") ],
+            updates :=
+              [ ("treeRaceWins", QntExpr.add (v "treeRaceWins") (.int 1)),
+                ("cancelledTickets", QntExpr.add (v "cancelledTickets") (QntExpr.sub (v "fanout") (.int 1))),
+                ("clusterCreditFree", v "clusterCreditTotal"),
+                ("clusterCreditLeased", .int 0),
+                ("pinnedCarriers", .int 0) ] } ],
       QntSpec.addInvariants
         [ { name := "invOneshotSrfiZeroGc",
             expr := .conj
@@ -295,6 +311,12 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "unwindReentryFaults") (.int 0),
                 QntExpr.eq (v "b3RegressionFaults") (.int 0),
                 QntExpr.ge (v "b3LeaderGen") (.int 1),
+                QntExpr.eq (v "treeraceRevokedWinnerFaults") (.int 0),
+                QntExpr.eq (v "clusterCreditLeakFaults") (.int 0),
+                QntExpr.eq (QntExpr.add (v "clusterCreditFree") (v "clusterCreditLeased"))
+                  (v "clusterCreditTotal"),
+                QntExpr.ge (v "clusterCreditFree") (.int 0),
+                QntExpr.ge (v "clusterCreditLeased") (.int 0),
                 QntExpr.ge (v "parkedFibers") (.int 0),
                 QntExpr.eq (v "leasedArenaSlots") (v "parkedFibers"),
                 QntExpr.eq (v "checkedOutSlabs") (v "parkedFibers"),

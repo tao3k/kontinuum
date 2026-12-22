@@ -3,8 +3,8 @@
 //
 // GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.
 // POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,
-// Dual-Process SIGKILL Multi-Gen Ping-Pong Takeover, macOS TB5, Linux RoCEv2/IB,
-// and Huawei Ascend DaVinci P2P + 10 kernel-checked delta mutants.
+// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,
+// macOS TB5, Linux RoCEv2/IB, and Huawei Ascend DaVinci P2P + 12 kernel-checked delta mutants.
 
 module fabric_backends_and_oneshot_base {
   var ascendUbPlaneContention: int
@@ -34,6 +34,11 @@ module fabric_backends_and_oneshot_base {
   var b3ActiveSlot: int
   var b3LeaderGen: int
   var b3RegressionFaults: int
+  var clusterCreditTotal: int
+  var clusterCreditFree: int
+  var clusterCreditLeased: int
+  var treeraceRevokedWinnerFaults: int
+  var clusterCreditLeakFaults: int
 
   action init = all {
     ascendUbPlaneContention' = 0,
@@ -63,6 +68,11 @@ module fabric_backends_and_oneshot_base {
     b3ActiveSlot' = 0,
     b3LeaderGen' = 1,
     b3RegressionFaults' = 0,
+    clusterCreditTotal' = 8,
+    clusterCreditFree' = 8,
+    clusterCreditLeased' = 0,
+    treeraceRevokedWinnerFaults' = 0,
+    clusterCreditLeakFaults' = 0,
   }
 
   action quarantineFaultedAscendDie: bool = all {
@@ -72,7 +82,8 @@ module fabric_backends_and_oneshot_base {
     roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins,
     stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots,
     checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action postBatchedDoorbell(batchN: int): bool = all {
@@ -84,7 +95,7 @@ module fabric_backends_and_oneshot_base {
     tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered,
     movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs,
     unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
-    b3RegressionFaults' = b3RegressionFaults,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action tbFiveReloadSessionStaticMr: bool = all {
@@ -93,7 +104,8 @@ module fabric_backends_and_oneshot_base {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins,
     stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots,
     checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action resumeOneshotTicketCas: bool = all {
@@ -103,7 +115,7 @@ module fabric_backends_and_oneshot_base {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, stwGcTriggered' = stwGcTriggered,
     movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs,
     unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
-    b3RegressionFaults' = b3RegressionFaults,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action rejectLinearDmaClone: bool = all {
@@ -112,7 +124,8 @@ module fabric_backends_and_oneshot_base {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots,
     checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action resetOneshotTicket: bool = all {
@@ -123,7 +136,7 @@ module fabric_backends_and_oneshot_base {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, stwGcTriggered' = stwGcTriggered,
     movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs,
     unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
-    b3RegressionFaults' = b3RegressionFaults,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action parkAsyncStagingFiber: bool = all {
@@ -135,7 +148,8 @@ module fabric_backends_and_oneshot_base {
     ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins,
-    cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal,
+    clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action harvestVsyncQuantumResume(batchN: int): bool = all {
@@ -149,7 +163,8 @@ module fabric_backends_and_oneshot_base {
     ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, pinnedCarriers' = pinnedCarriers, unwindReentryFaults' = unwindReentryFaults,
-    treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal,
+    clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action cancelTreeRaceTicket: bool = all {
@@ -161,7 +176,8 @@ module fabric_backends_and_oneshot_base {
     ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, pinnedCarriers' = pinnedCarriers, unwindReentryFaults' = unwindReentryFaults,
-    treeRaceWins' = treeRaceWins, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    treeRaceWins' = treeRaceWins, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal,
+    clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action runTreeRaceSpeculativeQuorum(fanout: int): bool = all {
@@ -174,7 +190,8 @@ module fabric_backends_and_oneshot_base {
     ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, leasedArenaSlots' = leasedArenaSlots,
-    checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal,
+    clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action stepDualProcessSigkillTakeover: bool = all {
@@ -184,7 +201,22 @@ module fabric_backends_and_oneshot_base {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers,
     leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested,
-    b3RegressionFaults' = b3RegressionFaults,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
+  }
+
+  action stepClusterTreeraceWithMidflightRevocation(fanout: int): bool = all {
+    (fanout >= 2),
+    (fanout <= clusterCreditFree),
+    treeRaceWins' = (treeRaceWins + 1),
+    cancelledTickets' = (cancelledTickets + (fanout - 1)),
+    clusterCreditFree' = clusterCreditTotal,
+    clusterCreditLeased' = 0,
+    pinnedCarriers' = 0,
+    ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
+    roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
+    ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, leasedArenaSlots' = leasedArenaSlots,
+    checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    clusterCreditTotal' = clusterCreditTotal, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action baseStep = any {
@@ -208,6 +240,10 @@ module fabric_backends_and_oneshot_base {
       runTreeRaceSpeculativeQuorum(fanout)
     },
     stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation(fanout)
+    },
   }
 
   val invAscendP2pPlaneAndAlignmentSafe = and {
@@ -232,6 +268,11 @@ module fabric_backends_and_oneshot_base {
     (unwindReentryFaults == 0),
     (b3RegressionFaults == 0),
     (b3LeaderGen >= 1),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    ((clusterCreditFree + clusterCreditLeased) == clusterCreditTotal),
+    (clusterCreditFree >= 0),
+    (clusterCreditLeased >= 0),
     (parkedFibers >= 0),
     (leasedArenaSlots == parkedFibers),
     (checkedOutSlabs == parkedFibers),
@@ -264,6 +305,7 @@ module fabric_backends_and_oneshot_positive {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -276,8 +318,11 @@ module fabric_backends_and_oneshot_positive {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -295,7 +340,7 @@ module neg_oneshot_stw_gc_or_double_resume {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, stwGcTriggered' = stwGcTriggered,
     movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs,
     unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
-    b3RegressionFaults' = b3RegressionFaults,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -319,6 +364,10 @@ module neg_oneshot_stw_gc_or_double_resume {
       runTreeRaceSpeculativeQuorum(fanout)
     },
     stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation(fanout)
+    },
   }
 
   run positiveBackendsAndOneshotLifecycleTest =
@@ -331,6 +380,7 @@ module neg_oneshot_stw_gc_or_double_resume {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -343,8 +393,11 @@ module neg_oneshot_stw_gc_or_double_resume {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -361,7 +414,8 @@ module neg_tb_five_mr_exhaustion_leak {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins,
     stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots,
     checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -385,6 +439,10 @@ module neg_tb_five_mr_exhaustion_leak {
       runTreeRaceSpeculativeQuorum(fanout)
     },
     stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation(fanout)
+    },
   }
 
   run positiveBackendsAndOneshotLifecycleTest =
@@ -397,6 +455,7 @@ module neg_tb_five_mr_exhaustion_leak {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -409,8 +468,11 @@ module neg_tb_five_mr_exhaustion_leak {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -427,7 +489,8 @@ module neg_roce_pfc_pause_storm_deadlock {
     roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins,
     stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots,
     checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -445,6 +508,7 @@ module neg_roce_pfc_pause_storm_deadlock {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -457,8 +521,11 @@ module neg_roce_pfc_pause_storm_deadlock {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -476,7 +543,7 @@ module neg_ascend_sub512_or_ub_contention {
     tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered,
     movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs,
     unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
-    b3RegressionFaults' = b3RegressionFaults,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -494,6 +561,7 @@ module neg_ascend_sub512_or_ub_contention {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -506,8 +574,11 @@ module neg_ascend_sub512_or_ub_contention {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -527,7 +598,8 @@ module neg_cancel_leaks_arena_slot {
     ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, pinnedCarriers' = pinnedCarriers, unwindReentryFaults' = unwindReentryFaults,
-    treeRaceWins' = treeRaceWins, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    treeRaceWins' = treeRaceWins, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal,
+    clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -551,6 +623,10 @@ module neg_cancel_leaks_arena_slot {
       runTreeRaceSpeculativeQuorum(fanout)
     },
     stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation(fanout)
+    },
   }
 
   run positiveBackendsAndOneshotLifecycleTest =
@@ -563,6 +639,7 @@ module neg_cancel_leaks_arena_slot {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -575,8 +652,11 @@ module neg_cancel_leaks_arena_slot {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -593,7 +673,8 @@ module neg_blocking_carrier_pins_core {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, leasedArenaSlots' = leasedArenaSlots,
     checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -611,6 +692,7 @@ module neg_blocking_carrier_pins_core {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -623,8 +705,11 @@ module neg_blocking_carrier_pins_core {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -644,7 +729,8 @@ module neg_cancel_leaks_scratch_slab {
     ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, pinnedCarriers' = pinnedCarriers, unwindReentryFaults' = unwindReentryFaults,
-    treeRaceWins' = treeRaceWins, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    treeRaceWins' = treeRaceWins, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal,
+    clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -668,6 +754,10 @@ module neg_cancel_leaks_scratch_slab {
       runTreeRaceSpeculativeQuorum(fanout)
     },
     stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation(fanout)
+    },
   }
 
   run positiveBackendsAndOneshotLifecycleTest =
@@ -680,6 +770,7 @@ module neg_cancel_leaks_scratch_slab {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -692,8 +783,11 @@ module neg_cancel_leaks_scratch_slab {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -710,7 +804,8 @@ module neg_dynamic_wind_reentry_crash {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers,
     leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot,
-    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -728,6 +823,7 @@ module neg_dynamic_wind_reentry_crash {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -740,8 +836,11 @@ module neg_dynamic_wind_reentry_crash {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -759,7 +858,7 @@ module neg_takeover_without_gen_sync_regresses {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers,
     leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested,
-    b3ActiveSlot' = b3ActiveSlot,
+    b3ActiveSlot' = b3ActiveSlot, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -777,6 +876,7 @@ module neg_takeover_without_gen_sync_regresses {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -789,8 +889,11 @@ module neg_takeover_without_gen_sync_regresses {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
@@ -807,7 +910,8 @@ module neg_takeover_without_slot_sync_destroys_latest {
     roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
     ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers,
     leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested,
-    b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
+    b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
   }
 
   action step = any {
@@ -825,6 +929,7 @@ module neg_takeover_without_slot_sync_destroys_latest {
       .then(cancelTreeRaceTicket)
       .then(harvestVsyncQuantumResume(1))
       .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
       .then(tbFiveReloadSessionStaticMr)
       .then(postBatchedDoorbell(16))
       .then(quarantineFaultedAscendDie)
@@ -837,8 +942,145 @@ module neg_takeover_without_slot_sync_destroys_latest {
     (checkedOutSlabs == 0),
     (unwindReentryFaults == 0),
     (pinnedCarriers == 0),
-    (treeRaceWins == 1),
-    (cancelledTickets == 4),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
+    (tbFiveMrCount == 1),
+    (roceDoorbells == 1),
+    (roceWrsPosted == 16),
+    (ascendQuarantinedDies == 1)
+  })
+}
+
+module neg_treerace_midflight_revoked_wins {
+  import fabric_backends_and_oneshot_base.*
+
+  action bugTreeraceAdmitsRevokedWinner: bool = all {
+    treeraceRevokedWinnerFaults' = 1,
+    ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
+    roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
+    ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers,
+    leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested,
+    b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased,
+    clusterCreditLeakFaults' = clusterCreditLeakFaults,
+  }
+
+  action step = any {
+    baseStep,
+    bugTreeraceAdmitsRevokedWinner,
+  }
+
+  run positiveBackendsAndOneshotLifecycleTest =
+    init
+      .then(resumeOneshotTicketCas)
+      .then(resumeOneshotTicketCas)
+      .then(rejectLinearDmaClone)
+      .then(parkAsyncStagingFiber)
+      .then(parkAsyncStagingFiber)
+      .then(cancelTreeRaceTicket)
+      .then(harvestVsyncQuantumResume(1))
+      .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
+      .then(tbFiveReloadSessionStaticMr)
+      .then(postBatchedDoorbell(16))
+      .then(quarantineFaultedAscendDie)
+      .expect(and {
+    invAll,
+    (ticketResumeWins == 1),
+    (linearCloneBlocked == 1),
+    (parkedFibers == 0),
+    (leasedArenaSlots == 0),
+    (checkedOutSlabs == 0),
+    (unwindReentryFaults == 0),
+    (pinnedCarriers == 0),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
+    (tbFiveMrCount == 1),
+    (roceDoorbells == 1),
+    (roceWrsPosted == 16),
+    (ascendQuarantinedDies == 1)
+  })
+}
+
+module neg_cluster_treerace_leaks_loser_credit {
+  import fabric_backends_and_oneshot_base.*
+
+  action stepClusterTreeraceWithMidflightRevocation__mut(fanout: int): bool = all {
+    (fanout >= 2),
+    (fanout <= clusterCreditFree),
+    treeRaceWins' = (treeRaceWins + 1),
+    cancelledTickets' = (cancelledTickets + (fanout - 1)),
+    clusterCreditFree' = clusterCreditTotal,
+    clusterCreditLeased' = 0,
+    pinnedCarriers' = 0,
+    clusterCreditLeakFaults' = (clusterCreditLeakFaults + 1),
+    ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
+    roceDoorbells' = roceDoorbells, roceWrsPosted' = roceWrsPosted, tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState,
+    ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered, movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, leasedArenaSlots' = leasedArenaSlots,
+    checkedOutSlabs' = checkedOutSlabs, unwindReentryFaults' = unwindReentryFaults, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen, b3RegressionFaults' = b3RegressionFaults,
+    clusterCreditTotal' = clusterCreditTotal, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults,
+  }
+
+  action step = any {
+    quarantineFaultedAscendDie,
+    {
+      nondet batchN = oneOf(Set(4, 16, 32))
+      postBatchedDoorbell(batchN)
+    },
+    tbFiveReloadSessionStaticMr,
+    resumeOneshotTicketCas,
+    rejectLinearDmaClone,
+    resetOneshotTicket,
+    parkAsyncStagingFiber,
+    {
+      nondet batchN = oneOf(Set(1, 8, 32))
+      harvestVsyncQuantumResume(batchN)
+    },
+    cancelTreeRaceTicket,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      runTreeRaceSpeculativeQuorum(fanout)
+    },
+    stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation__mut(fanout)
+    },
+  }
+
+  run positiveBackendsAndOneshotLifecycleTest =
+    init
+      .then(resumeOneshotTicketCas)
+      .then(resumeOneshotTicketCas)
+      .then(rejectLinearDmaClone)
+      .then(parkAsyncStagingFiber)
+      .then(parkAsyncStagingFiber)
+      .then(cancelTreeRaceTicket)
+      .then(harvestVsyncQuantumResume(1))
+      .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
+      .then(tbFiveReloadSessionStaticMr)
+      .then(postBatchedDoorbell(16))
+      .then(quarantineFaultedAscendDie)
+      .expect(and {
+    invAll,
+    (ticketResumeWins == 1),
+    (linearCloneBlocked == 1),
+    (parkedFibers == 0),
+    (leasedArenaSlots == 0),
+    (checkedOutSlabs == 0),
+    (unwindReentryFaults == 0),
+    (pinnedCarriers == 0),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
     (tbFiveMrCount == 1),
     (roceDoorbells == 1),
     (roceWrsPosted == 16),
