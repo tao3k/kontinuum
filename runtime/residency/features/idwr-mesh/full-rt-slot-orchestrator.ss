@@ -798,7 +798,8 @@
                               cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
                               holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
                               tenc-opt: tenc
-                              slab-drv-opt: pdrv-cb)))
+                              slab-drv-opt: pdrv-cb
+                              entropy-slab-drv-opt: pdrv-d)))
              (_tg      (begin (atomic-box-set! tg-box tg) (atomic-box-set! ans-cert-box (rk->c ans-rk))))
              (tjb      (%feat idwr-span-stream ensure-trace-jit-locked! st))
              (_tj      (when eng (decode-engine-attach-trace-jit-bridge! eng tjb)))

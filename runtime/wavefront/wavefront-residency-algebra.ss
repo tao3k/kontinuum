@@ -45,6 +45,7 @@
   ect-moe-quiescent-free-fill-cap
   ect-moe-large-model-reserve-mib
   ect-moe-over-ram-cold-evict?
+  ect-moe-cold-mmap-dontneed-required?
   ect-moe-over-ram-cap-clamp
   ect-moe-premount-target-fill-cap
   ect-moe-premount-deficit-slots
@@ -448,7 +449,21 @@
     (slab-over-ram-cold-evict-admissible?
       tot-b tram (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
 
-;; 9. Tiered Near-RAM vs Deep Over-RAM adaptive Tier-1 wired cap clamp.
+;; 8b. Phase 3 (`P3-5`): Dynamic pressure-gated `MADV_DONTNEED` check preserving clean VNODE
+;;     page cache on calm Near-RAM (`model < 90% RAM`, `press = 0`, `swp = 0`, `avail >= 2048 MiB`).
+(def (ect-moe-cold-mmap-dontneed-required?
+       (total-model-bytes : :integer)
+       (floor-mib : :fixnum := 2048)
+       (deep-over-ram-pct : :fixnum := 90)) => :boolean
+  (let ((tel (host-os-detailed-memory-telemetry)))
+    (slab-cold-mmap-dontneed-required?
+      total-model-bytes
+      (host-memory-telemetry-total-ram-mib tel)
+      (host-memory-telemetry-effective-avail-mib tel)
+      floor-mib
+      (host-memory-telemetry-kernel-pressure-level tel)
+      (host-memory-telemetry-swapout-pages-per-s tel)
+      deep-over-ram-pct)))
 (def (ect-moe-over-ram-cap-clamp
        (raw-cap : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
        (n-layers : :fixnum) (slice-bytes : :integer)

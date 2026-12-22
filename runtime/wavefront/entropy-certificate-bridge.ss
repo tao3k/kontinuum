@@ -14,7 +14,8 @@
 ;;; proved in `CertificateMorphAndSwapGuardSafety.lean`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ .call)
+        (only-in :tao3k/kontinuum/std/contracts/objects RateDistortionContractMixin.)
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
@@ -69,6 +70,7 @@
    (holo-opt        : :t)
    (tenc-opt        : :t)
    (slab-drv-opt    : :t)
+   (entropy-slab-drv-opt : :t)
    (residency-pol   : :t)
    (waves-observed  : :fixnum)
    (morph-count     : :fixnum)
@@ -127,11 +129,15 @@
        holo-opt:                (holo-opt #f)
        tenc-opt:                (tenc-opt #f)
        slab-drv-opt:            (slab-drv-opt #f)
+       entropy-slab-drv-opt:    (entropy-slab-drv-opt #f)
        residency-policy:        (residency-policy TopicSedimentPolicy.)) => entropy-certificate-bridge
   (let* ((cf   (coerce-information-certificate caller-floor))
          (flr  (cert-strictness-rank cf))
          (sgc  (coerce-information-certificate span-guard-cert))
          (sgr  (cert-strictness-rank sgc))
+         (eslb (if (pre-wired-expert-slab-driver? entropy-slab-drv-opt)
+                 entropy-slab-drv-opt
+                 (and (pre-wired-expert-slab-driver? slab-drv-opt) slab-drv-opt)))
          (gov  (create-entropy-cert-governor
                  caller-floor: cf
                  initial-cert: ZeroUlpExactCert.
@@ -144,6 +150,7 @@
       (and (holographic-moe-corouter? holo-opt) holo-opt)
       (and (graph-tape-encoder? tenc-opt) tenc-opt)
       (and (pre-wired-expert-slab-driver? slab-drv-opt) slab-drv-opt)
+      eslb
       residency-policy
       0 0 0 0 0 0 0 0 0
       (make-atomic-fxbox 0)
@@ -160,9 +167,9 @@
     (set! b.gov-rank eff)
     (set! b.eff-rank eff)
     (set! b.calm-dwell 0)
-    (when (pre-wired-expert-slab-driver? b.slab-drv-opt)
+    (when (pre-wired-expert-slab-driver? b.entropy-slab-drv-opt)
       (pre-wired-expert-slab-driver-set-live-entropy-mbits!
-        (:- b.slab-drv-opt pre-wired-expert-slab-driver) -1))
+        (:- b.entropy-slab-drv-opt pre-wired-expert-slab-driver) -1))
     (%apply-cert-in-place! b eff))
   (void))
 
@@ -277,9 +284,11 @@
         (set! b.eff-rank nxt-eff)
         (set! b.calm-dwell nxt-dw)
         (set! b.waves-observed (fx+ b.waves-observed 1))
-        (when (and fresh? (fx>= h-mbits 0) (pre-wired-expert-slab-driver? b.slab-drv-opt))
+        (when (pre-wired-expert-slab-driver? b.entropy-slab-drv-opt)
           (pre-wired-expert-slab-driver-set-live-entropy-mbits!
-            (:- b.slab-drv-opt pre-wired-expert-slab-driver) h-mbits))
+            (:- b.entropy-slab-drv-opt pre-wired-expert-slab-driver)
+            (:- (.call RateDistortionContractMixin. effective-live-entropy-mbits
+                       fresh? h-mbits margin-milli) :fixnum)))
         (let ((morphed? (not (fx= nxt-eff old-eff))))
           (when morphed?
             (set! b.morph-count (fx+ b.morph-count 1))
@@ -322,6 +331,7 @@
         (tape-promos      . ,b.tape-promos)
         (margin-snaps     . ,b.margin-snaps)
         (slab-sync-count  . ,b.slab-syncs)
+        (entropy-sink-coupled? . ,(and (pre-wired-expert-slab-driver? b.entropy-slab-drv-opt) #t))
         (span-snaps       . ,b.span-snaps)
         (span-transitions . ,b.span-transitions)
         (dual-parity?     . ,(certificate-morph-sync-pair? b.eff-rank cs-rk ho-rk cs-on? ho-on?))

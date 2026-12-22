@@ -120,15 +120,20 @@
     (let ((fit (:- (quotient 134217728 slice-bytes) :fixnum)))
       (fxmin 48 (fxmax 16 fit)))))
 
-;; Lean 4 `NDB-1`/`NDB-2`: select largest shared Tier-2 staging capacity in
-;; `[min-sc .. max-sc]` that keeps total wired MiB strictly within `budget-mib`
-;; and staging <= 128 MiB, collapsing `B > 1` No-Decode waves to `nw = 1`.
+;; Lean 4 `NDB-1`/`NDB-2` + Phase 3 `P3-2`: select largest shared Tier-2 staging capacity
+;; in `[min-sc .. max-sc]` that keeps total wired MiB strictly within `budget-mib` and
+;; staging `<= 128 MiB`, expanding GPU-addressable Tier-2 ring slots up to `64` on `<= 2 MiB`
+;; slices at strictly `0 B` over the `128 MiB` Law `NDB-1` envelope.
 (def (pre-wired-select-adaptive-stage-cap
        (dkv-mib : :fixnum) (budget-mib : :fixnum)
        (n-layers : :fixnum) (est-cap : :fixnum) (slice-bytes : :integer)
        min-sc: (min-sc : :fixnum := 16)
        max-sc: (max-sc #f)) => :fixnum
-  (let* ((m-sc (if (fixnum? max-sc) (:- max-sc :fixnum) (if (< slice-bytes 2621440) 48 32)))
+  (let* ((m-sc (if (fixnum? max-sc)
+                 (:- max-sc :fixnum)
+                 (if (<= slice-bytes 0)
+                   48
+                   (fxmin 64 (fxmax 32 (:- (quotient 134217728 slice-bytes) :fixnum))))))
          (lo   (fxmax 8 min-sc))
          (hi   (fxmax lo m-sc))
          (t1-m (:- (pre-wired-pool-ceil-mib (* n-layers (fxmax 1 est-cap) slice-bytes)) :fixnum))
@@ -203,7 +208,8 @@
          (us   (pre-wired-split-up-staging-up-stride stg-up))
          (uv   (pre-wired-split-up-staging-layer-up-strides stg-up))
          (fus  (if (and (fx>= li 0) (fx< li (vector-length uv))) (vector-ref uv li) us)))
-    (let ((ev? (pre-wired-transient-staging-evict-cold-mmap? stg)))
+    (let ((ev? (or (fx> (length chunk-eids) 8)
+                   (pre-wired-transient-staging-cold-dontneed? stg))))
       (let lp ((xs chunk-eids) (s 0))
         (when (pair? xs)
           (let* ((e  (:- (car xs) :fixnum))
@@ -344,13 +350,15 @@
             ;; Pass 3: `MADV_WILLNEED` + 3-tensor disjoint-slice N:M Actor parallel copy + async `ev-actor` evict
             ;; strictly for ring misses (`miss-n`), ZERO work on ring hits!
             (when (fx> miss-n 0)
-              (when (ect-moe-stage-chunk-preadvise? miss-n sc)
-                (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
-                  (let ((e (s32vector-ref miss-e i)))
-                    (gpu-prog-advise-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
-                    (gpu-prog-advise-file-range! prog dn-path (+ dn-base-off (* e fds)) fds)
-                    (pre-wired-split-up-advise-expert! prog sup-opt up-path up-base-off li e))))
-              (let* ((ev?       (pre-wired-transient-staging-evict-cold-mmap? stg))
+              (let ((ev-chunk? (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg))))
+                (when (and ev-chunk?
+                           (ect-moe-stage-chunk-preadvise? miss-n sc))
+                  (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
+                    (let ((e (s32vector-ref miss-e i)))
+                      (gpu-prog-advise-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
+                      (gpu-prog-advise-file-range! prog dn-path (+ dn-base-off (* e fds)) fds)
+                      (pre-wired-split-up-advise-expert! prog sup-opt up-path up-base-off li e))))
+                (let* ((ev?       ev-chunk?)
                      (ev-actor  (current-layer-prefetch-actor))
                      (decouple? (actor-staging-decouple-evict? ev? miss-n (layer-prefetch-actor? ev-actor)))
                      (copy-ev?  (and ev? (not decouple?)))
@@ -402,7 +410,7 @@
                     (pre-wired-split-sync-ind-t2-bind-slot!
                       stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i))))
                 (set! (pre-wired-transient-staging-stage-copies stg)
-                  (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n))))))
+                  (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n)))))))
         e2s))))
 
 ;; Cooperative delimited-continuation (`actor-continuation-lane`) + async Actor pool

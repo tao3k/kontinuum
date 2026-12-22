@@ -99,7 +99,7 @@
    (staging : :t) (split-up : :t)
    (be-prefill-pruned : :fixnum) (be-env-cap : :fixnum) (be-safe-budget-mib : :fixnum)
    (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t) (fp-overram : :t) (shared-chunk-mode? : :boolean)
-   (layer-cache : :t) (prefetch-actor : :t) (live-entropy-mbits : :fixnum))
+   (layer-cache : :t) (prefetch-actor : :t) (live-entropy-mbits : :fixnum) (entropy-updates : :fixnum))
   transparent: #t)
 
 (def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
@@ -108,10 +108,13 @@
     -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
     (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
     'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0
-    #f #f 0 0 0 0 0 #f #f #f #f #f -1))
+    #f #f 0 0 0 0 0 #f #f #f #f #f -1 0))
 
 (def (pre-wired-expert-slab-driver-set-live-entropy-mbits! (drv : pre-wired-expert-slab-driver) (h-mbits : :fixnum)) => :void
   (set! (pre-wired-expert-slab-driver-live-entropy-mbits drv) h-mbits)
+  (when (fx>= h-mbits 0)
+    (set! (pre-wired-expert-slab-driver-entropy-updates drv)
+      (fx+ (pre-wired-expert-slab-driver-entropy-updates drv) 1)))
   (void))
 
 (def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
@@ -610,7 +613,7 @@
           (let* ((_bw (pre-wired-transient-begin-wave! stg)) (_ho (when (fx<= B 16) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv)))))
                  (lays (pre-wired-expert-slab-driver-layers drv)) (lvec (list->vector in-lays)) (fpl (fxmax 0 (current-fused-prefill-spine-row)))
                  (wave-lm? (not (fx= run-lmhead 0)))
-                 (sub! (lambda (lo hi rlm) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb wave-lm?)))))
+                 (sub! (lambda (lo hi rlm (skip-pre-router? #f)) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb wave-lm? skip-pre-router?)))))
                  (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
                                   (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
@@ -623,12 +626,14 @@
        (drv : pre-wired-expert-slab-driver) (enc : graph-tape-encoder) (lvec : :vector)
        (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum)
        (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum)
-       (wave-lm?-opt : :boolean := #f)) => :fixnum
+       (wave-lm?-opt : :boolean := #f)
+       (skip-pre-router? : :boolean := #f)) => :fixnum
   (parameterize ((current-layer-prefetch-actor (pre-wired-expert-slab-driver-prefetch-actor drv)))
   (let* ((prog (pre-wired-expert-slab-driver-prog drv)) (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg  (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
          (lm?  (not (fx= run-lmhead 0))) (wlm? (or lm? wave-lm?-opt)) (m (vector-length lvec)) (lay0 (:- (vector-ref lvec 0) pre-wired-slab-layer))
-         (tk-A (graph-tape-submit-range-raw! enc op-start (pre-wired-slab-layer-router-end lay0) B pos0 0 akb)))
+         (direct0? (and skip-pre-router? (fx= m 1)))
+         (tk-A (if direct0? 0 (graph-tape-submit-range-raw! enc op-start (pre-wired-slab-layer-router-end lay0) B pos0 0 akb))))
     (if (fx= B 1)
       (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
       (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1)))
@@ -643,9 +648,10 @@
                    (last? (fx= (fx+ idx 1) m))
                    (next-lay (and (not last?) (:- (vector-ref lvec (fx+ idx 1)) pre-wired-slab-layer)))
                    (tail-end (if last? op-end (pre-wired-slab-layer-router-end next-lay)))
-                   (tk-B  (if (fx< d-lo d-hi)
+                   (dir-i? (and direct0? (fx= idx 0)))
+                   (tk-B  (if (and (not dir-i?) (fx< d-lo d-hi))
                             (graph-tape-submit-range-raw! enc d-lo d-hi B pos0 0 akb) -1))
-                   (wrc   (gpu-prog-wait-ticket! prog cur-A)))
+                   (wrc   (if dir-i? 0 (gpu-prog-wait-ticket! prog cur-A))))
               (when (fx>= prev-B 0) (gpu-prog-wait-ticket! prog prev-B))
               (if (not (fx= wrc 0))
                 (begin (when (fx>= tk-B 0) (gpu-prog-wait-ticket! prog tk-B)) -1)
@@ -883,7 +889,13 @@
               (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
               (set! (pre-wired-expert-slab-driver-layer-cache drv) (wave-layer-residency-cache-create nl))
               (set! (pre-wired-expert-slab-driver-prefetch-actor drv) (layer-prefetch-actor-create))
-              (set! (pre-wired-transient-staging-evict-cold-mmap? stg) (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))) (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
+              (let ((over-ev? (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib)))
+                    (tot-mb   (+ (* nl E sbyte) (* (fxmax 0 dkvmib) 1048576))))
+                (set! (pre-wired-transient-staging-evict-cold-mmap? stg) over-ev?)
+                (set! (pre-wired-transient-staging-total-model-bytes stg) tot-mb)
+                (set! (pre-wired-transient-staging-cold-dontneed? stg)
+                  (and over-ev? (ect-moe-cold-mmap-dontneed-required? tot-mb 4096))))
+              (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (if (pre-wired-slab-layer-split-gu? lay0)
                 (begin
@@ -1030,4 +1042,4 @@
               (cons 'cert-kind (pre-wired-expert-slab-driver-cert-kind drv)) (cons 'res-mass-floor-q16 (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)) (cons 'hr-zero-w-skipped (pre-wired-expert-slab-driver-hr-zero-w-skipped drv))
               (cons 'hr-cold-dropped (pre-wired-expert-slab-driver-hr-cold-dropped drv)) (cons 'hr-rows-pruned (pre-wired-expert-slab-driver-hr-rows-pruned drv)) (cons 'hr-rows-exact (pre-wired-expert-slab-driver-hr-rows-exact drv))
               (cons 'hr-renorm-writes (pre-wired-expert-slab-driver-hr-renorm-writes drv)) (cons 'be-prefill-pruned (pre-wired-expert-slab-driver-be-prefill-pruned drv)) (cons 'be-env-cap (pre-wired-expert-slab-driver-be-env-cap drv))
-              (cons 'be-safe-budget-mib (pre-wired-expert-slab-driver-be-safe-budget-mib drv)) (cons 'eg-grouped-waves (pre-wired-expert-slab-driver-eg-grouped-waves drv)) (cons 'eg-grouped-tiles (pre-wired-expert-slab-driver-eg-grouped-tiles drv)) (cons 'closed? (pre-wired-expert-slab-driver-closed? drv)))))))
+              (cons 'be-safe-budget-mib (pre-wired-expert-slab-driver-be-safe-budget-mib drv)) (cons 'eg-grouped-waves (pre-wired-expert-slab-driver-eg-grouped-waves drv)) (cons 'eg-grouped-tiles (pre-wired-expert-slab-driver-eg-grouped-tiles drv)) (cons 'live-entropy-mbits (pre-wired-expert-slab-driver-live-entropy-mbits drv)) (cons 'entropy-updates (pre-wired-expert-slab-driver-entropy-updates drv)) (cons 'closed? (pre-wired-expert-slab-driver-closed? drv)))))))

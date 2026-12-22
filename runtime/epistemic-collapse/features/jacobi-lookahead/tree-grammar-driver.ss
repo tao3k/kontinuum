@@ -838,11 +838,16 @@
            (pos0    (gpu-prog-pos prog))
            (max-seq (gpu-prog-max-seq prog))
            (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted) (fx- max-seq pos0)))))
-           ;; Silicon Pareto-optimal tree verification ceiling:
-           ;; - GDN (`has-r?`): branching Tree-WY `<= 8`, locked linear chains (`streak >= 2`) `<= 16`
-           ;; - MoE (`has-m?`): exponential ramp `2 -> 8 -> 16` at `streak >= 2` (never `B=32`)
+           ;; Silicon Pareto-optimal tree verification ceiling (`P3-10`):
+           ;; - Over-RAM MoE (`has-m? && over-m?`): BPAT-optimal narrow batch `<= 3` (`4` on streak >= 2)
+           ;;   avoiding `5x` GEMV / multi-expert miss blowup at `B = 7..8`
+           ;; - In-RAM GDN (`has-r?`) / MoE (`has-m?`): `8 -> 16` at `streak >= 2`
            ;; - Dense pure-attention AMX: `<= 32`
+           (pdrv-w      (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+           (over-m?     (and (pre-wired-expert-slab-driver? pdrv-w)
+                             (not (pre-wired-expert-slab-driver-inram-strided? pdrv-w))))
            (hw-wave-cap (cond
+                          ((and has-m? over-m?) (if (fx>= s.accept-streak 2) 4 3))
                           (has-r? (if (fx>= s.accept-streak 2) 16 8))
                           (has-m? (if (fx>= s.accept-streak 2) 16 8))
                           (else 32)))
@@ -1567,11 +1572,13 @@
                      (let* ((pdrv-c  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
                             (spl-c?  (and (pre-wired-expert-slab-driver? pdrv-c)
                                           (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv-c)))
-                            (eff-cap (cond
-                                       (tj-hit? (trace-jit-bridge-effective-wave-cap s.trace-jit-opt has-r? has-m? hot? room))
-                                       ((eq? draft-src 'dflash) (dflash-aligned-verify-cap wave-cap v-n df-hw room))
-                                       ((and has-m? (not hot?) (not spl-c?) (eq? draft-src 'other)) (fxmin 4 wave-cap))
-                                       (else wave-cap)))
+                            (eff-cap (let ((raw-cap
+                                             (cond
+                                               (tj-hit? (trace-jit-bridge-effective-wave-cap s.trace-jit-opt has-r? has-m? hot? room))
+                                               ((eq? draft-src 'dflash) (dflash-aligned-verify-cap wave-cap v-n df-hw room))
+                                               ((and has-m? (not hot?) (not spl-c?) (eq? draft-src 'other)) (fxmin 4 wave-cap))
+                                               (else wave-cap))))
+                                       (if (and has-m? over-m?) (fxmin wave-cap raw-cap) raw-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
                             (pos0-v  (if prog (gpu-prog-pos prog) 0))
                             (_b1p    (when (and slot (not (eq? draft-src 'mtp)))

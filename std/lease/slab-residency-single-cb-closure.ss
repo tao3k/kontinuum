@@ -37,6 +37,7 @@
   slab-over-ram-mmap-reserve-mib
   slab-tiered-over-ram-mmap-reserve-mib
   slab-over-ram-cold-evict-admissible?
+  slab-cold-mmap-dontneed-required?
   slab-empty-slot-reclaim-safe?
   slab-over-ram-cap-clamp
   slab-tiered-over-ram-cap-clamp
@@ -350,6 +351,27 @@
   (and (fx> total-ram-mib 0)
        (fx>= min-pct 50)
        (>= (* total-model-bytes 100) (* total-ram-mib 1048576 min-pct))))
+
+;; Phase 3 (`P3-5` Pressure-Gated Near-RAM Clean Page-Cache Preservation Law):
+;; Enforces `MADV_DONTNEED` strictly on Deep Over-RAM (`model >= deep-pct% * RAM`, default `90%`),
+;; ANY kernel memory pressure (`pressure-level > 0`), ANY swapout activity (`swapout-pps > 0`),
+;; OR low available headroom (`avail-mib < floor-mib`). On calm Near-RAM (`model < 90% RAM`,
+;; `press == 0`, `swp == 0`, `avail >= floor`), preserves macOS's zero-swap clean VNODE file
+;; page cache (`89x` faster RAM `memcpy` vs NVMe page fault, `0 B` wired delta, `dSwap = 0`!).
+(def (slab-cold-mmap-dontneed-required?
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (avail-mib : :fixnum)
+       (floor-mib : :fixnum)
+       (pressure-level : :fixnum)
+       (swapout-pps : :fixnum)
+       (deep-over-ram-pct : :fixnum := 90)) => :boolean
+  (let ((eff-pct (fxmax 50 (fxmin 100 deep-over-ram-pct))))
+    (or (fx<= total-ram-mib 0)
+        (fx> pressure-level 0)
+        (fx> swapout-pps 0)
+        (fx< avail-mib floor-mib)
+        (>= (* total-model-bytes 100) (* total-ram-mib 1048576 eff-pct)))))
 
 ;; Empty Tier-1 slot reclamation safety: prefers empty dynamic slots `[bcap .. cap-1]`
 ;; first, and reclaims `[0 .. bcap-1]` ONLY when strictly empty (`not slot-occupied?`)

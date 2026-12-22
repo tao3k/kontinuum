@@ -115,6 +115,7 @@
    (advised-seen-u8   : :u8vector)
    (ind-table         : :t)
    (closed?           : :boolean) (evict-cold-mmap? : :boolean)
+   (cold-dontneed?    : :boolean) (total-model-bytes : :integer)
    (scope-victim-eval-fn  : :t)      ;; `#f` or `(li sl eid is-prefill?) => fixnum` (`<0` forbidden)
    (scope-slot-mutated-fn : :t))     ;; `#f` or `(li sl old-eid new-eid is-prefill?) => void`
   transparent: #t
@@ -161,7 +162,7 @@
       0 (make-s32vector n-layers 0) gfv dtv wtc wte 0 0 0 0 #f #f phv (make-s32vector n-experts -1)
       0 0 0 0 0 0 0 0 0 0 0 0 0 0
       0 (make-s32vector sc -1) (make-s32vector sc -1) (make-s32vector sc 0) 0 (make-s32vector sc -1) 0
-      (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f #f)))
+      (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f 0 #f #f)))
 
 (def (pre-wired-transient-set-layer-strides! (stg : pre-wired-transient-staging) (li : :fixnum) (gu-st : :integer) (dn-st : :integer)) => :void
   (let ((gv (pre-wired-transient-staging-layer-gu-strides stg)) (dv (pre-wired-transient-staging-layer-dn-strides stg)))
@@ -254,11 +255,19 @@
       (s32vector-ref v li)
       0)))
 
-;; Law 38 (`HC-1c`): Start a new wave epoch for distinct-wave tracking & rate-capped IOMMU promotes (`<= 4`).
+;; Law 38 (`HC-1c`) + Phase 3 (`P3-5`): Start a new wave epoch for distinct-wave tracking
+;; & rate-capped IOMMU promotes (`<= 4`), and periodically refresh dynamic pressure-gated
+;; `cold-dontneed?` every 16 waves so any live OS memory pressure/swap immediately engages `MADV_DONTNEED`.
 (def (pre-wired-transient-begin-wave! (stg : pre-wired-transient-staging)) => :void
-  (set! (pre-wired-transient-staging-wave-seq stg)
-    (fx+ (pre-wired-transient-staging-wave-seq stg) 1))
-  (set! (pre-wired-transient-staging-wave-promotes stg) 0)
+  (let ((wseq (fx+ (pre-wired-transient-staging-wave-seq stg) 1)))
+    (set! (pre-wired-transient-staging-wave-seq stg) wseq)
+    (set! (pre-wired-transient-staging-wave-promotes stg) 0)
+    (when (and (pre-wired-transient-staging-evict-cold-mmap? stg)
+               (> (pre-wired-transient-staging-total-model-bytes stg) 0)
+               (fx= (fxand wseq 15) 0))
+      (set! (pre-wired-transient-staging-cold-dontneed? stg)
+        (ect-moe-cold-mmap-dontneed-required?
+          (pre-wired-transient-staging-total-model-bytes stg) 4096))))
   (void))
 
 ;; Find the coldest unpinned, GPU-quiesced Tier-1 slot in `slots` (or `-1` if none).
@@ -575,7 +584,7 @@
              cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch))
     (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
     (when (fx> cnt 0)
-      (let* ((ev?   (pre-wired-transient-staging-evict-cold-mmap? stg))
+      (let* ((ev?   (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
              (eids  (make-vector cnt 0))
              (procs (fxmax 1 (host-os-port-processor-count)))
              (stripes (actor-staging-copy-inner-stripes (max fgs fds)))
@@ -924,6 +933,7 @@
   (if (not (pre-wired-transient-staging? stg)) '()
     `((staging-slots       . ,(pre-wired-transient-staging-stage-cap stg))
       (staging-mib         . ,(pre-wired-transient-staging-staging-mib stg))
+      (cold-dontneed?      . ,(pre-wired-transient-staging-cold-dontneed? stg))
       (stage-copies        . ,(pre-wired-transient-staging-stage-copies stg))
       (stage-ring-hits     . ,(pre-wired-transient-staging-stage-ring-hits stg))
       (hot-core-fills      . ,(pre-wired-transient-staging-hot-core-fills stg))

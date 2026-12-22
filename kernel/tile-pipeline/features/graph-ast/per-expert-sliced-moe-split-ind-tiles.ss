@@ -87,20 +87,20 @@
                 (if (> wj top1_w) ((set! top1_w wj) (set! top1_res is_r)))
                 (if (!= is_r (u 0))
                   ((+= res_k (u 1)) (+= res_w wj) (set! res_mask (bit-or res_mask (shl (u 1) j))))))))
-           ;; Stage A Shannon Entropy-Driven Zero-Halt Admission vs Decoupled Resident-Mass Keep
-           ;; (`ShannonEntropySplitIndResidencyLaw.lean`):
-           ;;   - Admission (`ok`): Row 0 enforces `res_k >= k_min >= 2` (ZERO single-expert GDN drift!)
-           ;;     and admits calm layers (`19661 <= fl < 39322`) without halting the 40-layer GPU CB.
-           ;;   - Execution (`fl_keep = max(fl, 39322)`, `k_keep_r0 = max(k_min, 3)`): retains 100% of
-           ;;     resident Tier-1 experts whenever `res_w < fl_keep` (`0` resident mass discarded!).
+           ;; Phase 3 (`P3-1f` Recurrent GDN Renorm Safety Law):
+           ;;   - `bkl_mass` (`top1_res == 0` bypass) strictly requires `res_w >= 60%` (`39322`,
+           ;;     `<= 1.67x` renorm) AND `res_k >= 3` on Row 0, preventing `3.33x` GDN matrix drift!
+           ;;   - `top1_res != 0` admits calm entropy-adaptive `fl_admit` (`50%` ultra-calm, `55%`
+           ;;     calm, `50%` active) with `k_admit = k_min >= 2` while preserving Top-1 intact.
            (decl uint fl_admit (?: (>= fl (u 52429)) fl
                                    (?: (>= fl (u 42598)) (?: is_root (u 39322) (shr fl (int 1)))
                                        (?: (>= fl (u 39322)) (?: is_root (u 32768) (shr fl (int 1)))
-                                           (?: is_root (u 16384) fl)))))
+                                           (?: is_root (?: (> fl (u 32768)) fl (u 32768)) fl)))))
            (decl uint k_admit  (?: is_root k_min (?: (>= fl (u 52429)) k_min (u 1))))
+           (decl uint k_no_t1  (?: (> k_admit (u 3)) k_admit (u 3)))
            (decl uint t1_ok    (?: is_root top1_res (u 1)))
-           (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_admit) (> res_k (u 0)) (> tot_w (f 0.0))
-                                        (>= (* res_w (f 65536.0)) (* tot_w (call float fl)))) (u 1) (u 0)))
+           (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_no_t1) (> res_k (u 0)) (> tot_w (f 0.0))
+                                        (>= (* res_w (f 65536.0)) (* tot_w (f 39322.0)))) (u 1) (u 0)))
            ;; Stage C `C4` + Phase 2 `P2-3` (`splitIndSpecRowZeroHaltAdmit`): under `BoundedKl` (`fl < 52429`),
            ;; non-root rows (`!is_root`) with at least 1 resident expert (`res_k >= 1`) NEVER halt the 40-layer
            ;; 1-CB; `is_root` (`b == 0` in decode/spec, `b == B - 1` in prefill), `res_k == 0`, and
@@ -394,6 +394,33 @@
          (+= (ref hb i) (+ gv (call mg_silu csum))))
        (tg-barrier))))
 
+;; 5. Phase 3d (`P3-9` Hardware-Indirect Zero-Waste Single-Encoder Superblock):
+;;    `mg_split_ind_args_init`: copies `n_u32` indirect dispatch args (`src -> dst`) inside
+;;    the active compute encoder (`1` TG x `256` threads, `< 0.5 us`, zero blit switch!).
+(def (%emit-split-ind-args-init)
+  '(kernel mg_split_ind_args_init
+     (((device const uint *) src_args (buffer 0))
+      ((device uint *) dst_args (buffer 1))
+      ((constant uint &) n_u32 (buffer 2))
+      (uint tid thread_index_in_threadgroup))
+     (for (decl uint i tid) (< i n_u32) (+= i (u 256))
+       (set! (ref dst_args i) (ref src_args i)))))
+
+;; 6. Phase 3d (`P3-9` Hardware-Indirect Zero-Waste Single-Encoder Superblock):
+;;    `mg_split_ind_args_gate`: returns in 1 cycle when `miss_flag[0] == 0`; on miss,
+;;    zeroes `dst_args[start_u32 .. end_u32)` so Metal hardware skips ALL post-miss
+;;    dispatches (`{0, 0, 0}`: zero dense waste, zero recurrent mutation, zero scratch clobber!).
+(def (%emit-split-ind-args-gate)
+  '(kernel mg_split_ind_args_gate
+     (((device const uint *) miss_flag (buffer 0))
+      ((device uint *) dst_args (buffer 1))
+      ((constant uint &) start_u32 (buffer 2))
+      ((constant uint &) end_u32 (buffer 3))
+      (uint tid thread_index_in_threadgroup))
+     (if (== (ref miss_flag (u 0)) (u 0)) ((return)))
+     (for (decl uint i (+ start_u32 tid)) (< i end_u32) (+= i (u 256))
+       (set! (ref dst_args i) (u 0)))))
+
 (def (emit-per-expert-sliced-moe-split-ind-tiles-ast (lowering MetalTileLowering.))
   (list
     (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_iq4xs 'mg_dot4_iq4_xs 8 136)
@@ -403,4 +430,6 @@
     (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q4_0  'mg_dot4_q4_0   5 18)
     (%emit-gdn-conv1d-silu-gated)
     (%emit-gdn-recurrence-b1-gated lowering)
-    (%emit-ple-gate-and-conv-gated)))
+    (%emit-ple-gate-and-conv-gated)
+    (%emit-split-ind-args-init)
+    (%emit-split-ind-args-gate)))

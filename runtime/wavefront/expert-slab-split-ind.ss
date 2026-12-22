@@ -82,6 +82,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +split-ind-max-batch+ 64)
+(def +split-ind-max-indir-disps+ 2048)
 
 (defstruct expert-slab-split-ind-table
   ((n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum) (cap-per-layer : :fixnum)
@@ -112,6 +113,11 @@
    (gg-1cb-ready? : :boolean) (pso-coal-1cb : :fixnum) (pso-redk-renorm : :fixnum)
    (pso-gu-gg-v : :s32vector) (pso-dn-gg-v : :s32vector)
    (gg-bk-valid-buf : :fixnum) (gg-wsrc-t1-buf : :fixnum)
+   ;; Phase 3 (`P3-1`): Read-only entropy stratum counters for live silicon telemetry
+   (ultra-calm-waves : :fixnum) (calm-waves : :fixnum) (active-waves : :fixnum)
+   ;; Phase 3d (`P3-9`): Hardware-Indirect Zero-Waste Single-Encoder 40-Layer Superblock
+   (ind-gate-ready? : :boolean) (pso-args-init : :fixnum) (pso-args-gate : :fixnum)
+   (args-src-buf : :fixnum) (args-live-buf : :fixnum) (ind-gate-waves : :fixnum)
    (closed? : :boolean))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-split-ind-table)
 
@@ -315,13 +321,23 @@
               #f)
             (let* ((gg-bkv (if gg-pso-ok? (gpu-prog-alloc-raw-buf! prog (fx* +split-ind-max-batch+ (fx* (fxmax 8 K) 4)) 0) -1))
                    (gg-ws  (if (and gg-pso-ok? (fx>= gg-bkv 0)) (gpu-prog-alloc-raw-buf! prog (fx* (fxmax 512 E) 4) 0) -1))
-                   (gg-ok? (and gg-pso-ok? (fx>= gg-bkv 0) (fx>= gg-ws 0))))
+                   (gg-ok? (and gg-pso-ok? (fx>= gg-bkv 0) (fx>= gg-ws 0)))
+                   (p-ai   (gpu-prog-resolve-pso! prog 1 "mg_split_ind_args_init" -1 0 0 0 0))
+                   (p-ag   (gpu-prog-resolve-pso! prog 1 "mg_split_ind_args_gate" -1 0 0 0 0))
+                   (asrc   (if (and (fx>= p-ai 0) (fx>= p-ag 0))
+                             (gpu-prog-alloc-raw-buf! prog (fx* +split-ind-max-indir-disps+ 12) 0) -1))
+                   (alive  (if (fx>= asrc 0)
+                             (gpu-prog-alloc-raw-buf! prog (fx* +split-ind-max-indir-disps+ 12) 0) -1))
+                   (ig-ok? (and (fx>= p-ai 0) (fx>= p-ag 0) (fx>= asrc 0) (fx>= alive 0))))
               (if gg-ok?
                 (let ((wv (make-u32vector (fxmax 512 E) #xFFFFFFFE)))
                   (gpu-prog-write-u32! prog gg-ws 0 wv (fxmax 512 E)))
                 (begin
                   (when (fx>= gg-bkv 0) (gpu-prog-free-buf! prog gg-bkv) (set! gg-bkv -1))
                   (when (fx>= gg-ws 0)  (gpu-prog-free-buf! prog gg-ws)  (set! gg-ws -1))))
+              (unless ig-ok?
+                (when (fx>= asrc 0)  (gpu-prog-free-buf! prog asrc)  (set! asrc -1))
+                (when (fx>= alive 0) (gpu-prog-free-buf! prog alive) (set! alive -1)))
               (make-expert-slab-split-ind-table
                 nl E K cap has-rec? rec-ok? brec-ok? b-res res-bytes max-b sres entries ends
                 p-gu-v p-dn-v p-co p-cg p-go p-gg p-gfb p-gfbg p-gn p-gng p-gt p-gc16 p-gc16g p-po p-pg
@@ -331,6 +347,8 @@
                 (make-hash-table) #f -1 0 0 0 0 0 0 0 8 0 -1
                 #f 0 0 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0)
                 gg-ok? p-coal1 p-redr p-gug-v p-dng-v gg-bkv gg-ws
+                0 0 0
+                ig-ok? p-ai p-ag asrc alive 0
                 #f))))))))
 
 (def (%read-dev-buf-gpu-addr64 prog (scratch-e2 : :fixnum) (dev-bid : :fixnum) (tmp2 : :u32vector)) => :integer
@@ -572,11 +590,12 @@
 ;; Assemble `B in 1..8` superblock `[s .. e]` with post-`A_l` residual checkpoints
 ;; (`save-res[li * max-ind-b * rb .. + B*rb)`), gated/read-only recurrent PSOs,
 ;; and split indirect MoE dispatches.
-(def (%assemble-sb!
+(def (%assemble-sb-core!
        (tbl : expert-slab-split-ind-table) prog (enc : graph-tape-encoder)
        (lvec : :vector) (s : :fixnum) (e : :fixnum) (B : :fixnum)
        (blk-lo : :fixnum) (blk-hi : :fixnum) (pos0 : :fixnum) (blk-lm? : :boolean) (akb : :fixnum)
        (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (kmin-root : :fixnum) (root-b : :fixnum)
+       (want-ig? : :boolean)
        (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
        (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
@@ -598,7 +617,8 @@
                        (expert-slab-split-ind-table-gg-1cb-ready? tbl)
                        (fx>= bkt-id 0) (fx>= ymp-id 0)
                        (>= (gpu-program-moe-tmp-bytes prog) need-mt)))
-         (moe-nd  (if use-gg? 4 2))
+         (use-ig? (and want-ig? (not use-gg?) (expert-slab-split-ind-table-ind-gate-ready? tbl)))
+         (moe-nd  (cond (use-gg? 4) (use-ig? 3) (else 2)))
          (gbufs   (expert-slab-split-ind-table-e2addr-g-bufs tbl))
          (ubufs   (expert-slab-split-ind-table-e2addr-u-bufs tbl))
          (dbufs   (expert-slab-split-ind-table-e2addr-d-bufs tbl))
@@ -606,12 +626,14 @@
          (h-mf    (%h-dev (expert-slab-split-ind-table-miss-flag-buf tbl)))
          (h-res   (%h-dev (expert-slab-split-ind-table-b-res tbl)))
          (h-sres  (%h-dev (expert-slab-split-ind-table-save-res-buf tbl)))
+         (h-asrc  (if use-ig? (%h-dev (expert-slab-split-ind-table-args-src-buf tbl)) 0))
+         (h-alive (if use-ig? (%h-dev (expert-slab-split-ind-table-args-live-buf tbl)) 0))
          (rb      (expert-slab-split-ind-table-res-bytes tbl))
          (max-b   (expert-slab-split-ind-table-max-ind-b tbl))
          (b-rb    (fx* B rb))
          (l-str   (fx* max-b rb))
          (segs    '())
-         (tot-nd  1))
+         (tot-nd  (if use-ig? 2 1)))
     (let lp ((k 0) (cur-op blk-lo))
       (if (fx>= k cnt)
         (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op blk-hi B pos0 blk-lm? akb)))
@@ -621,7 +643,7 @@
                (gu-op (:- (lay-gu-op-fn lay) :fixnum))
                (mlo   (:- (lay-merge-lo-fn lay) :fixnum))
                (me    (s32vector-ref entries li)))
-          (if (and (fx>= me cur-op) (fx< me gu-op))
+          (if (and (not use-ig?) (fx>= me cur-op) (fx< me gu-op))
             (begin
               (when (fx> me cur-op)
                 (let-values (((u1 n1 _s1) (graph-tape-compile-or-patch-range! enc cur-op me B pos0 #f akb)))
@@ -644,10 +666,57 @@
                   (set! segs (cons (vector 'mark (fx+ k 1)) segs))
                   (lp (fx+ k 1) mlo))))
             (lp (fx+ k 1) mlo)))))
-    (let ((tape (%ensure-tape! tbl (fx+ tot-nd 16))) (cur 0) (p0-acc '()) (p1-acc '())
-          (sd-v (make-s32vector cnt 1)) (ok-tpl? #t) (ok-g? #t))
+    (let* ((tape    (%ensure-tape! tbl (fx+ tot-nd 16)))
+           (cur     0) (p0-acc '()) (p1-acc '()) (fl-acc '())
+           (sd-v    (make-s32vector cnt (if use-ig? 2 1)))
+           (ok-tpl? #t) (ok-g? #t)
+           (ig-ok?  use-ig?)
+           (in-g?   #f)
+           (ind-i   0)
+           (src-u32 (if use-ig? (make-u32vector (fx* +split-ind-max-indir-disps+ 3) 0) #f))
+           (g-offs  '())
+           (conv!
+             (lambda (rec-idx)
+               (when (and ig-ok? in-g?)
+                 (if (fx>= ind-i +split-ind-max-indir-disps+)
+                   (set! ig-ok? #f)
+                   (let* ((off  (fx* rec-idx +dev-disp-bytes+))
+                          (kind (u8-ref-u32-le tape off))
+                          (gx   (u8-ref-u32-le tape (fx+ off 8)))
+                          (gy   (u8-ref-u32-le tape (fx+ off 12)))
+                          (gz   (u8-ref-u32-le tape (fx+ off 16)))
+                          (bx   (u8-ref-u32-le tape (fx+ off 20)))
+                          (by   (u8-ref-u32-le tape (fx+ off 24)))
+                          (bz   (u8-ref-u32-le tape (fx+ off 28))))
+                     (cond
+                       ((fx= kind +dev-disp-tg+)
+                        (let ((u0 (fx* ind-i 3)))
+                          (u32vector-set! src-u32 u0 gx)
+                          (u32vector-set! src-u32 (fx+ u0 1) gy)
+                          (u32vector-set! src-u32 (fx+ u0 2) gz)
+                          (u8-put-u32-le! tape off +dev-disp-indirect+)
+                          (u8-put-u32-le! tape (fx+ off 32) h-alive)
+                          (u8-put-u32-le! tape (fx+ off 36) (fx* ind-i 12))
+                          (set! ind-i (fx+ ind-i 1))))
+                       ((fx= kind +dev-disp-threads+)
+                        (let ((u0 (fx* ind-i 3)))
+                          (u32vector-set! src-u32 u0 (%cdiv gx bx))
+                          (u32vector-set! src-u32 (fx+ u0 1) (%cdiv gy by))
+                          (u32vector-set! src-u32 (fx+ u0 2) (%cdiv gz bz))
+                          (u8-put-u32-le! tape off +dev-disp-indirect+)
+                          (u8-put-u32-le! tape (fx+ off 32) h-alive)
+                          (u8-put-u32-le! tape (fx+ off 36) (fx* ind-i 12))
+                          (set! ind-i (fx+ ind-i 1))))
+                       (else
+                        (set! ig-ok? #f)))))))))
       (pack-gpu-dispatch-256b! tape 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
-      (set! cur 1)
+      (if use-ig?
+        (begin
+          (pack-gpu-dispatch-256b! tape 1 +dev-disp-tg+ (expert-slab-split-ind-table-pso-args-init tbl) 1 1 1 256 1 1
+            (list (list 0 h-asrc) (list 1 h-alive))
+            (list (list 2 0)))
+          (set! cur 2))
+        (set! cur 1))
       (for-each
         (lambda (it)
           (when ok-g?
@@ -667,10 +736,17 @@
                            (let ((v0 (compiled-tape-template-pos0-offs (:- tpl compiled-tape-template)))
                                  (v1 (compiled-tape-template-pos0p1-offs (:- tpl compiled-tape-template))))
                              (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v0)))
-                               (set! p0-acc (cons (fx+ boff (u32vector-ref v0 j)) p0-acc)))
+                               (let ((po (u32vector-ref v0 j)))
+                                 (when (and ig-ok? in-g? (fx< (fxand po 255) 176)) (set! ig-ok? #f))
+                                 (set! p0-acc (cons (fx+ boff po) p0-acc))))
                              (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v1)))
-                               (set! p1-acc (cons (fx+ boff (u32vector-ref v1 j)) p1-acc))))
+                               (let ((po (u32vector-ref v1 j)))
+                                 (when (and ig-ok? in-g? (fx< (fxand po 255) 176)) (set! ig-ok? #f))
+                                 (set! p1-acc (cons (fx+ boff po) p1-acc)))))
                            (set! ok-tpl? #f))))
+                     (when (and ok-g? ig-ok? in-g?)
+                       (do ((r 0 (fx+ r 1))) ((or (not ig-ok?) (fx>= r nd)))
+                         (conv! (fx+ cur r))))
                      (set! cur (fx+ cur nd))))))
               ((svx)
                (pack-gpu-dispatch-256b! tape cur +dev-disp-blit-copy+ 0 b-rb 0 0 0 0 0
@@ -694,6 +770,7 @@
                       (h-hm  (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
                       (h-ma  (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
                       (h-ym  (%h-dev (:- (lay-b-ym-fn lay) :fixnum))))
+                 (set! fl-acc (cons (fx* cur +dev-disp-bytes+) fl-acc))
                  (if use-gg?
                    ;; Phase 2 (`P2-5`): 4-dispatch GPU-side 1-CB AMX Grouped-GEMM (`9 <= B <= 64` closed-set shortlist)
                    (let ((h-bkt (%h-dev bkt-id))
@@ -729,13 +806,88 @@
                        (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-ids) (list 3 h-tw)
                              (list 4 h-hm) (list 5 h-ma) (list 6 (%h-dev (s32vector-ref wbufs li))) (list 7 h-mf))
                        (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K) (list 12 fl-root-q16) (list 13 fl-spec-q16) (list 14 mpk)))
-                     (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%cdiv H 4) B 1 256 1 1
-                       (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 (%h-dev (s32vector-ref wbufs li)))
-                             (list 4 h-ym) (list 5 h-mf))
-                       (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
-                     (set! cur (fx+ cur 2)))))))))
+                     (if use-ig?
+                       (begin
+                         (conv! cur)
+                         (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ (expert-slab-split-ind-table-pso-args-gate tbl) 1 1 1 256 1 1
+                           (list (list 0 h-mf) (list 1 h-alive))
+                           (list (list 2 0) (list 3 0)))
+                         (conv! (fx+ cur 1))
+                         (set! g-offs (cons (cons (fx* (fx+ cur 1) +dev-disp-bytes+) (fx* ind-i 3)) g-offs))
+                         (set! in-g? #t)
+                         (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%cdiv H 4) B 1 256 1 1
+                           (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 (%h-dev (s32vector-ref wbufs li)))
+                                 (list 4 h-ym) (list 5 h-mf))
+                           (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                         (conv! (fx+ cur 2))
+                         (set! cur (fx+ cur 3)))
+                       (begin
+                         (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%cdiv H 4) B 1 256 1 1
+                           (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 (%h-dev (s32vector-ref wbufs li)))
+                                 (list 4 h-ym) (list 5 h-mf))
+                           (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                         (set! cur (fx+ cur 2)))))))))))
         (reverse segs))
-      (values ok-g? tape cur (list->u32vector (reverse p0-acc)) (list->u32vector (reverse p1-acc)) ok-tpl? sd-v))))
+      (if (and use-ig? (not ig-ok?))
+        ;; Fail-closed fallback: unexpected non-TG/THREADS op or grid pos0 patch -> assemble proven `svx` tape
+        (%assemble-sb-core! tbl prog enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 kmin-root root-b #f
+          lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+          lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn)
+        (let* ((tot-u32 (if ig-ok? (fx* ind-i 3) 0))
+               (trim-u32 (if (and ig-ok? (fx> tot-u32 0))
+                           (let ((v (make-u32vector tot-u32 0)))
+                             (do ((j 0 (fx+ j 1))) ((fx>= j tot-u32) v)
+                               (u32vector-set! v j (u32vector-ref src-u32 j))))
+                           #f)))
+          (when (and ig-ok? (fx> tot-u32 0))
+            (u8-put-u32-le! tape (fx+ +dev-disp-bytes+ 176) tot-u32)
+            (for-each
+              (lambda (pr)
+                (u8-put-u32-le! tape (fx+ (car pr) 176) (cdr pr))
+                (u8-put-u32-le! tape (fx+ (car pr) 180) tot-u32))
+              g-offs))
+          (values ok-g? tape cur (list->u32vector (reverse p0-acc)) (list->u32vector (reverse p1-acc))
+                  ok-tpl? sd-v (list->u32vector (reverse fl-acc)) use-gg? trim-u32))))))
+
+(def (%assemble-sb!
+       (tbl : expert-slab-split-ind-table) prog (enc : graph-tape-encoder)
+       (lvec : :vector) (s : :fixnum) (e : :fixnum) (B : :fixnum)
+       (blk-lo : :fixnum) (blk-hi : :fixnum) (pos0 : :fixnum) (blk-lm? : :boolean) (akb : :fixnum)
+       (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (kmin-root : :fixnum) (root-b : :fixnum)
+       (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
+       (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
+       (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
+       (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure))
+  (%assemble-sb-core! tbl prog enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 kmin-root root-b #t
+    lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+    lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
+
+;; Phase 3 (`P3-6` In-Place Floor/KMin Tape Patching):
+;; Patches `fl-root-q16`, `fl-spec-q16`, and `kmin` bits `8..15` directly in the cached
+;; superblock tape (`< 1 us`, ZERO `sb-cache` misses when live entropy switches strata!).
+(def (%patch-sb-floors! (u : :u8vector) (fl-v : :u32vector) (use-gg? : :boolean)
+                        (K : :fixnum) (sl-len : :fixnum)
+                        (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (kmin-root : :fixnum)) => :void
+  (let ((n    (u32vector-length fl-v))
+        (kmin (fxmax 1 (fxmin K kmin-root))))
+    (if use-gg?
+      (let ((sl-bit (if (and (fx> sl-len 0) (fx< fl-root-q16 52429)) 1 0)))
+        (do ((j 0 (fx+ j 1))) ((fx>= j n))
+          (let* ((boff (u32vector-ref fl-v j))
+                 (old  (u8-ref-u32-le u (fx+ boff 200)))
+                 (nmpk (fxior (fxand old #xFFFF00FE)
+                              (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) sl-bit))))
+            (u8-put-u32-le! u (fx+ boff 196) fl-root-q16)
+            (u8-put-u32-le! u (fx+ boff 200) nmpk))))
+      (do ((j 0 (fx+ j 1))) ((fx>= j n))
+        (let* ((boff (u32vector-ref fl-v j))
+               (old  (u8-ref-u32-le u (fx+ boff 200)))
+               (nmpk (fxior (fxand old #xFFFF00FF)
+                            (fxarithmetic-shift-left (fxand kmin 255) 8))))
+          (u8-put-u32-le! u (fx+ boff 192) fl-root-q16)
+          (u8-put-u32-le! u (fx+ boff 196) fl-spec-q16)
+          (u8-put-u32-le! u (fx+ boff 200) nmpk))))))
 
 ;; Pure Lean-bound O(1) suffix-slice dispatch count (`split_ind_suffix_slice_bounds_sound`).
 (def (split-ind-suffix-slice-nd (sd : :fixnum) (nA : :fixnum)) => :fixnum
@@ -765,7 +917,7 @@
          (root-b (split-ind-root-row B gdn-ro sl-len)))
     (if (and (expert-slab-split-ind-table-has-recurrent? tbl) (fx> B 1) (fx= gdn-ro 0)
              (not (expert-slab-split-ind-table-gated-batch-rec-ready? tbl)))
-      (values -2 #f)
+      (values -2 #f #f)
       (let* ((mf-id  (expert-slab-split-ind-table-miss-flag-buf tbl))
              (ext-nd (if (pair? tail-tape-pair) (cdr tail-tape-pair) 0))
              (sl-ok? (and (vector? slice-ctx) (fx>= s (vector-ref slice-ctx 0))
@@ -773,17 +925,26 @@
              (sl-sd  (if sl-ok? (s32vector-ref (vector-ref slice-ctx 3) (fx- s (vector-ref slice-ctx 0))) 0))
              (sl-nd1 (if sl-ok? (split-ind-suffix-slice-nd sl-sd (vector-ref slice-ctx 2)) 0)))
         (if (fx> sl-nd1 0)
-          (let* ((uA (:- (vector-ref slice-ctx 1) :u8vector)) (nA (:- (vector-ref slice-ctx 2) :fixnum))
-                 (tbuf (%ensure-tape! tbl (fx+ sl-nd1 ext-nd 2))))
+          (let* ((uA     (:- (vector-ref slice-ctx 1) :u8vector))
+                 (nA     (:- (vector-ref slice-ctx 2) :fixnum))
+                 (ig-u32 (:- (vector-ref slice-ctx 4) :fixnum))
+                 (hdr    (if (fx> ig-u32 0) 2 1))
+                 (sl-nd  (fx+ hdr (fx- nA sl-sd)))
+                 (tbuf   (%ensure-tape! tbl (fx+ sl-nd ext-nd 2))))
             (pack-gpu-dispatch-256b! tbuf 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
-            (subu8vector-move! uA (fx* sl-sd +dev-disp-bytes+) (fx* nA +dev-disp-bytes+) tbuf +dev-disp-bytes+)
+            (when (fx> ig-u32 0)
+              (pack-gpu-dispatch-256b! tbuf 1 +dev-disp-tg+ (expert-slab-split-ind-table-pso-args-init tbl) 1 1 1 256 1 1
+                (list (list 0 (%h-dev (expert-slab-split-ind-table-args-src-buf tbl)))
+                      (list 1 (%h-dev (expert-slab-split-ind-table-args-live-buf tbl))))
+                (list (list 2 ig-u32))))
+            (subu8vector-move! uA (fx* sl-sd +dev-disp-bytes+) (fx* nA +dev-disp-bytes+) tbuf (fx* hdr +dev-disp-bytes+))
             (when (fx> ext-nd 0)
-              (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) tbuf (fx* sl-nd1 +dev-disp-bytes+)))
+              (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) tbuf (fx* sl-nd +dev-disp-bytes+)))
             (gpu-prog-write-u32! prog mf-id 0 (expert-slab-split-ind-table-zero-u32 tbl) 1)
-            (let ((tk (gpu-prog-submit-tape! prog tbuf (fx+ sl-nd1 ext-nd) 0)))
-              (if (or (fx< tk 0) (not (fx= (gpu-prog-wait-ticket! prog tk) 0))) (values -1 slice-ctx)
+            (let ((tk (gpu-prog-submit-tape! prog tbuf (fx+ sl-nd ext-nd) 0)))
+              (if (or (fx< tk 0) (not (fx= (gpu-prog-wait-ticket! prog tk) 0))) (values -1 slice-ctx (fx> ig-u32 0))
                 (let ((mv (expert-slab-split-ind-table-miss-u32 tbl)))
-                  (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) slice-ctx)))))
+                  (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) slice-ctx (fx> ig-u32 0))))))
           (let* ((comp?  (graph-tape-oopp-compacted? enc))
                  (m-len  (vector-length lvec))
                  (use-c? (split-ind-oopp-sb-cache-admissible? comp? s e m-len ext-nd))
@@ -795,39 +956,43 @@
               (hash-clear! (expert-slab-split-ind-table-sb-cache tbl))
               (set! (expert-slab-split-ind-table-sb-cache-enc tbl) enc)
               (set! (expert-slab-split-ind-table-sb-cache-rev tbl) rev))
-            (let-values (((ok-g? tape base-nd sctx)
+            (let-values (((ok-g? tape base-nd sctx src-u32)
                           (if (not use-c?)
-                            (let-values (((og u n _p0 _p1 _ok _sd)
+                            (let-values (((og u n _p0 _p1 _ok _sd _fl _ug su)
                                           (%assemble-sb! tbl prog enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 kmin-root root-b
                                             lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                                             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn)))
                               (when (split-ind-batch-cold-compile-observed? B og #f cm0 (graph-tape-encoder-cache-misses enc))
                                 (set! (expert-slab-split-ind-table-batch-sb-compiles tbl)
                                   (fx+ (expert-slab-split-ind-table-batch-sb-compiles tbl) 1)))
-                              (values og u n #f))
+                              (values og u n #f su))
                             (let* ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc))
                                    (rb-fn (graph-tape-encoder-runtime-bufs-fn enc)) (rb (and rb-fn (rb-fn)))
                                    (tokb  (if (and (vector? rb) (fx> (vector-length rb) 0)) (vector-ref rb 0) -1))
                                    (planb (if (and (vector? rb) (fx> (vector-length rb) 1)) (vector-ref rb 1) -1))
                                    (lm-t  (if blk-lm? (fp-lmhead-row-offset B) 0))
-                                   (key   (list s e B blk-lo blk-hi blk-lm? lm-t akb fl-root-q16 fl-spec-q16 kmin-root root-b save-r gdn-ro comp?
+                                   ;; `P3-6`: `fl-root-q16`, `fl-spec-q16`, `kmin-root` patched in-place (`< 1 us`) — omitted from key!
+                                   (key   (list s e B blk-lo blk-hi blk-lm? lm-t akb root-b save-r gdn-ro comp?
                                                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                                                 (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                                                 tokb planb))
                                    (ht    (expert-slab-split-ind-table-sb-cache tbl))
                                    (ent   (hash-get ht key)))
                               (if ent
-                                (let ((u (vector-ref ent 0)) (n (vector-ref ent 1)) (sdv (vector-ref ent 4)))
+                                (let ((u (vector-ref ent 0)) (n (vector-ref ent 1)) (sdv (vector-ref ent 4)) (su (vector-ref ent 7)))
                                   (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
+                                  (%patch-sb-floors! u (vector-ref ent 5) (vector-ref ent 6)
+                                                     (expert-slab-split-ind-table-top-k tbl) sl-len
+                                                     fl-root-q16 fl-spec-q16 kmin-root)
                                   (if (or (not comp?)
                                           (graph-tape-patch-oopp-kv-pos! enc u (vector-ref ent 2) (vector-ref ent 3)))
-                                    (values #t u n (vector s u n sdv))
-                                    (let-values (((og u2 n2 _p0 _p1 _ok _sd)
+                                    (values #t u n (vector s u n sdv (if (u32vector? su) (u32vector-length su) 0)) su)
+                                    (let-values (((og u2 n2 _p0 _p1 _ok _sd _fl _ug su2)
                                                   (%assemble-sb! tbl prog enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 kmin-root root-b
                                                     lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                                                     lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn)))
-                                      (values og u2 n2 #f))))
-                                (let-values (((og tA nA p0v p1v ok-tpl? sdv)
+                                      (values og u2 n2 #f su2))))
+                                (let-values (((og tA nA p0v p1v ok-tpl? sdv flv ugg? su)
                                               (%assemble-sb! tbl prog enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 kmin-root root-b
                                                 lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                                                 lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn)))
@@ -836,30 +1001,34 @@
                                                (graph-tape-patch-oopp-kv-pos! enc tA p0v p1v)))
                                     (let ((uA (make-u8vector (fx* (fx+ nA 16) +dev-disp-bytes+) 0)))
                                       (subu8vector-move! tA 0 (fx* nA +dev-disp-bytes+) uA 0)
-                                      (hash-put! ht key (vector uA nA p0v p1v sdv))
+                                      (hash-put! ht key (vector uA nA p0v p1v sdv flv ugg? su))
                                       (when (split-ind-batch-cold-compile-observed? B og #t cm0 (graph-tape-encoder-cache-misses enc))
                                         (set! (expert-slab-split-ind-table-batch-sb-compiles tbl)
                                           (fx+ (expert-slab-split-ind-table-batch-sb-compiles tbl) 1)))
                                       (set! (graph-tape-encoder-cache-misses enc)
                                         (fx+ (graph-tape-encoder-cache-misses enc) 1))
-                                      (values #t uA nA (vector s uA nA sdv)))
+                                      (values #t uA nA (vector s uA nA sdv (if (u32vector? su) (u32vector-length su) 0)) su))
                                     (begin
                                       (when (split-ind-batch-cold-compile-observed? B og #f cm0 (graph-tape-encoder-cache-misses enc))
                                         (set! (expert-slab-split-ind-table-batch-sb-compiles tbl)
                                           (fx+ (expert-slab-split-ind-table-batch-sb-compiles tbl) 1)))
-                                      (values og tA nA #f)))))))))
-              (if (not ok-g?)
-                (values -2 #f)
-                (begin
-                  (when (fx> ext-nd 0)
-                    (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* base-nd +dev-disp-bytes+)))
-                  (gpu-prog-write-u32! prog mf-id 0 (expert-slab-split-ind-table-zero-u32 tbl) 1)
-                  (let ((tk (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd) 0)))
-                    (if (fx< tk 0) (values -1 sctx)
-                      (let ((wrc (gpu-prog-wait-ticket! prog tk)))
-                        (if (not (fx= wrc 0)) (values -1 sctx)
-                          (let ((mv (expert-slab-split-ind-table-miss-u32 tbl)))
-                            (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) sctx)))))))))))))))
+                                      (values og tA nA #f su)))))))))
+              (let ((ig-used? (and (u32vector? src-u32) (fx> (u32vector-length src-u32) 0))))
+                (if (not ok-g?)
+                  (values -2 #f #f)
+                  (begin
+                    (when ig-used?
+                      (gpu-prog-write-u32! prog (expert-slab-split-ind-table-args-src-buf tbl)
+                                           0 src-u32 (u32vector-length src-u32)))
+                    (when (fx> ext-nd 0)
+                      (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* base-nd +dev-disp-bytes+)))
+                    (gpu-prog-write-u32! prog mf-id 0 (expert-slab-split-ind-table-zero-u32 tbl) 1)
+                    (let ((tk (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd) 0)))
+                      (if (fx< tk 0) (values -1 sctx ig-used?)
+                        (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+                          (if (not (fx= wrc 0)) (values -1 sctx ig-used?)
+                            (let ((mv (expert-slab-split-ind-table-miss-u32 tbl)))
+                              (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) sctx ig-used?))))))))))))))))
 
 (def (expert-slab-split-ind-batch-ready? tbl) => :boolean
   (and (expert-slab-split-ind-table? tbl)
@@ -942,6 +1111,10 @@
         ((not (or std-ok? ckpt-mode-b?))
          #f)
         (else
+         (case (.call SlabConvergencePolicy. entropy-stratum res-floor-q16 h-ok? live-h-mbits)
+           ((ultra-calm) (set! (expert-slab-split-ind-table-ultra-calm-waves t) (fx+ (expert-slab-split-ind-table-ultra-calm-waves t) 1)))
+           ((calm)       (set! (expert-slab-split-ind-table-calm-waves t) (fx+ (expert-slab-split-ind-table-calm-waves t) 1)))
+           (else         (set! (expert-slab-split-ind-table-active-waves t) (fx+ (expert-slab-split-ind-table-active-waves t) 1))))
          (let* ((m       (vector-length lvec))
                 (entries (expert-slab-split-ind-table-moe-entry-ops t))
                 (ends    (expert-slab-split-ind-table-layer-end-ops t))
@@ -950,16 +1123,18 @@
                 (rb      (expert-slab-split-ind-table-res-bytes t))
                 (b-rb    (fx* B rb))
                 (l-str   (fx* max-b rb))
-                ;; Phase 2 (`P2-6` Dense-Waste Crossover Law):
-                ;; Full-model `blk-sz = m` is strictly optimal when `mMiss == 0` (`sl_c4` closed-set
-                ;; shortlist `B >= 9` with wave coverage guard, `cap >= 75%`, or `consec-clean >= 1`);
-                ;; open Over-RAM decode (`mMiss > 0`) MUST use Adaptive Mode-B (`blk-sz = 4..10`) to
-                ;; bound post-miss un-gated dense matmul waste `<= span - 1`!
-                (full?   (or sl-gg?
-                             (split-ind-full-1cb-batch-admissible?
-                               B res-floor-q16 cap E (expert-slab-split-ind-table-consec-clean t))
+                ;; Phase 3d (`P3-9` Hardware-Indirect Zero-Waste Single-Encoder Superblock):
+                ;; When `ind-gate-ready?` is `#t` (`B <= 8`), full `blk-sz = m` (`40` layers in 1
+                ;; continuous compute encoder!) has ZERO post-miss dense waste, ZERO `svx` blit
+                ;; switches, and 100% direct miss recovery across all layers `0..m-1`!
+                (ig-avail? (and (not sl-gg?) (expert-slab-split-ind-table-ind-gate-ready? t) (fx<= B 8)))
+                (cc-hyst (let ((cc (expert-slab-split-ind-table-consec-clean t)))
+                           (if (fx>= cc 3) cc 0)))
+                (full?   (or ig-avail?
+                             sl-gg?
+                             (split-ind-full-1cb-batch-admissible? B res-floor-q16 cap E cc-hyst)
                              (live-single-cb-mode-a-cert-admissible?
-                               1 cap E fl-eff (fx>= m 8) (expert-slab-split-ind-table-consec-clean t) 1 bkl-p ex-p)))
+                               1 cap E fl-eff (fx>= m 8) (expert-slab-split-ind-table-consec-clean t) 3 bkl-p ex-p)))
                 (blk-sz  (if full? m (ect-moe-mode-b-adaptive-span cap E (expert-slab-split-ind-table-roi-score t) m)))
                 (raw-mm  (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
                 (max-mm  (ect-moe-split-ind-max-layer-misses m raw-mm))
@@ -974,76 +1149,91 @@
                              (hi    (if last? op-end (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec e)) :fixnum)))))
                         (blp (if (fx= hi op-end) m (fx+ e 1)) hi
                              (cons (vector s (if (fx= hi op-end) (fx- m 1) e) lo hi (and (fx= hi op-end) lm?) #f) acc)))))))
-           (let hlp ((hs blocks) (hits-n 0) (misses-n 0) (bailed? #f))
-             (if (null? hs)
-               (begin
-                 (unless bailed?
-                   (let-values (((nroi ncd) (ect-moe-mode-b-token-roi-step (expert-slab-split-ind-table-roi-score t) m hits-n misses-n 0)))
-                     (set! (expert-slab-split-ind-table-roi-score t) nroi)
-                     (let ((ecd (split-ind-wave-end-cooldown hits-n ncd)))
-                       (when (fx> ecd 0) (set! (expert-slab-split-ind-table-cooldown-left t) ecd)))))
-                 (when (and full? (fx= misses-n 0))
-                   (if (fx= B 1)
-                     (set! (expert-slab-split-ind-table-fast-1cb-hits t) (fx+ (expert-slab-split-ind-table-fast-1cb-hits t) 1))
-                     (set! (expert-slab-split-ind-table-batch-1cb-hits t) (fx+ (expert-slab-split-ind-table-batch-1cb-hits t) 1))))
-                 (set! (expert-slab-split-ind-table-consec-clean t)
-                       (split-ind-next-consec-clean (expert-slab-split-ind-table-consec-clean t) bailed? misses-n))
-                 (gpu-prog-submit-tape! prog (expert-slab-split-ind-table-tape-u8 t) 0
-                   (split-ind-mark-recur-saved-flag
-                     (and (gpu-program-wave-save-recur-in? prog) #t)
-                     op-end (graph-tape-encoder-n-ops enc))))
-               (let* ((h      (car hs))
-                      (s      (vector-ref h 0)) (e (vector-ref h 1))
-                      (lo     (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4)) (sctx0 (vector-ref h 5))
-                      (htpair (and (null? (cdr hs)) tpair (not (vector-ref tb 2)) tpair)))
-                 (let-values (((mf sctx1)
-                               (%run-superblock!
-                                 t prog enc lvec s e B lo hi pos0 hlm? akb eff-fl-root fl-spec kmin-r
-                                 lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-                                 lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn htpair sctx0)))
-                   (cond
-                     ((fx= mf -2)
-                      ;; Aborted BEFORE GPU submission -> safe to decline to exact path!
-                      (if (and (fx= lo op-start) (fx= misses-n 0)) #f
-                        (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                          (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) -1 (hlp '() hits-n (fx+ misses-n 1) #t)))))
-                     ((fx= mf 0)
-                      (when htpair (vector-set! tb 2 #t))
-                      (set! (expert-slab-split-ind-table-superblock-hits t) (fx+ (expert-slab-split-ind-table-superblock-hits t) 1))
-                      (hlp (cdr hs) (fx+ hits-n 1) misses-n bailed?))
-                     (else
-                      ;; Exact post-`A_m` in-place recovery + O(1) suffix-slice continuation!
-                      (let* ((nm      (fx+ misses-n 1))
-                             (miss-li (if (fx> mf 0) (fx- mf 1) -1))
-                             (mk      (let flp ((k s))
-                                        (cond ((fx> k e) -1)
-                                              ((fx= (:- (lay-idx-fn (vector-ref lvec k)) :fixnum) miss-li) k)
-                                              (else (flp (fx+ k 1)))))))
-                        (let-values (((nroi ncd _rx) (single-cb-mode-b-block-outcome mf (expert-slab-split-ind-table-roi-score t))))
-                          (set! (expert-slab-split-ind-table-roi-score t) nroi)
-                          (when (fx< mf 0) (set! (expert-slab-split-ind-table-cooldown-left t) (fxmax 1 ncd)))
-                          (set! (expert-slab-split-ind-table-superblock-misses t) (fx+ (expert-slab-split-ind-table-superblock-misses t) 1))
-                          (set! (expert-slab-split-ind-table-in-place-recoveries t) (fx+ (expert-slab-split-ind-table-in-place-recoveries t) 1))
-                          (when (fx>= miss-li 0) (set! (expert-slab-split-ind-table-last-miss-layer t) miss-li))
-                          (if (not (and (fx>= mk s) (fx<= mk e)))
-                            -1
-                            (let* ((m-lo (s32vector-ref entries miss-li))
-                                   (m-hi (if (fx= mk e) hi (s32vector-ref ends miss-li))))
-                              (gpu-prog-copy-buf! prog sres (fx* miss-li l-str) prog b-res 0 b-rb)
-                              (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0))))
-                                (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0)))
-                                  -1
-                                  (cond
-                                    ((and (fx= m-hi op-end) (null? (cdr hs)))
-                                     (hlp '() hits-n nm bailed?))
-                                    ((split-ind-rate-gated-bailout? nm mk m max-mm)
-                                     (set! (expert-slab-split-ind-table-cooldown-left t) (split-ind-bailout-cooldown hits-n))
-                                     (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
-                                       (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t))))
-                                    ((and (fx< mk e) (fx< m-hi hi))
-                                     (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm? sctx1) (cdr hs)) hits-n nm bailed?))
-                                    (else
-                                     (hlp (cdr hs) hits-n nm bailed?)))))))))))))))))))))
+            (let hlp ((hs blocks) (hits-n 0) (misses-n 0) (bailed? #f))
+              (if (null? hs)
+                (begin
+                  (unless bailed?
+                    (let-values (((nroi ncd) (ect-moe-mode-b-token-roi-step (expert-slab-split-ind-table-roi-score t) m hits-n misses-n 0)))
+                      (set! (expert-slab-split-ind-table-roi-score t) nroi)
+                      (let ((ecd (split-ind-wave-end-cooldown hits-n ncd)))
+                        (when (fx> ecd 0) (set! (expert-slab-split-ind-table-cooldown-left t) ecd)))))
+                  (when (and full? (fx= misses-n 0))
+                    (if (fx= B 1)
+                      (set! (expert-slab-split-ind-table-fast-1cb-hits t) (fx+ (expert-slab-split-ind-table-fast-1cb-hits t) 1))
+                      (set! (expert-slab-split-ind-table-batch-1cb-hits t) (fx+ (expert-slab-split-ind-table-batch-1cb-hits t) 1))))
+                  (set! (expert-slab-split-ind-table-consec-clean t)
+                        (split-ind-next-consec-clean (expert-slab-split-ind-table-consec-clean t) bailed? misses-n))
+                  (gpu-prog-submit-tape! prog (expert-slab-split-ind-table-tape-u8 t) 0
+                    (split-ind-mark-recur-saved-flag
+                      (and (gpu-program-wave-save-recur-in? prog) #t)
+                      op-end (graph-tape-encoder-n-ops enc))))
+                (let* ((h      (car hs))
+                       (s      (vector-ref h 0)) (e (vector-ref h 1))
+                       (lo     (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4)) (sctx0 (vector-ref h 5))
+                       ;; Defer fused LM-head tail on early Over-RAM `s < m - 8` unless clean streak >= 1
+                       (ht-ok? (or (not ig-avail?)
+                                   (fx>= (fx* (fxmax 0 cap) 100) (fx* E 75))
+                                   (fx>= (expert-slab-split-ind-table-consec-clean t) 1)
+                                   (fx>= s (fx- m 8))))
+                       (htpair (and ht-ok? (null? (cdr hs)) tpair (not (vector-ref tb 2)) tpair)))
+                  (let-values (((mf sctx1 ig-used?)
+                                (%run-superblock!
+                                  t prog enc lvec s e B lo hi pos0 hlm? akb eff-fl-root fl-spec kmin-r
+                                  lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+                                  lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn htpair sctx0)))
+                    (when (and ig-used? (fx= s 0))
+                      (set! (expert-slab-split-ind-table-ind-gate-waves t)
+                        (fx+ (expert-slab-split-ind-table-ind-gate-waves t) 1)))
+                    (cond
+                      ((fx= mf -2)
+                       ;; Aborted BEFORE GPU submission -> safe to decline to exact path!
+                       (if (and (fx= lo op-start) (fx= misses-n 0)) #f
+                         (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
+                           (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) -1 (hlp '() hits-n (fx+ misses-n 1) #t)))))
+                      ((fx= mf 0)
+                       (when htpair (vector-set! tb 2 #t))
+                       (set! (expert-slab-split-ind-table-superblock-hits t) (fx+ (expert-slab-split-ind-table-superblock-hits t) 1))
+                       (hlp (cdr hs) (fx+ hits-n 1) misses-n bailed?))
+                      (else
+                       ;; Exact post-`A_m` in-place recovery + O(1) suffix-slice continuation!
+                       (let* ((nm      (fx+ misses-n 1))
+                              (miss-li (if (fx> mf 0) (fx- mf 1) -1))
+                              (mk      (let flp ((k s))
+                                         (cond ((fx> k e) -1)
+                                               ((fx= (:- (lay-idx-fn (vector-ref lvec k)) :fixnum) miss-li) k)
+                                               (else (flp (fx+ k 1)))))))
+                         (let-values (((nroi ncd _rx) (single-cb-mode-b-block-outcome mf (expert-slab-split-ind-table-roi-score t))))
+                           (set! (expert-slab-split-ind-table-roi-score t) nroi)
+                           (when (fx< mf 0) (set! (expert-slab-split-ind-table-cooldown-left t) (fxmax 1 ncd)))
+                           (set! (expert-slab-split-ind-table-superblock-misses t) (fx+ (expert-slab-split-ind-table-superblock-misses t) 1))
+                           (set! (expert-slab-split-ind-table-in-place-recoveries t) (fx+ (expert-slab-split-ind-table-in-place-recoveries t) 1))
+                           (when (fx>= miss-li 0) (set! (expert-slab-split-ind-table-last-miss-layer t) miss-li))
+                           (if (not (and (fx>= mk s) (fx<= mk e)))
+                             -1
+                             (let* ((m-lo    (s32vector-ref entries miss-li))
+                                    (m-hi    (if (fx= mk e) hi (s32vector-ref ends miss-li)))
+                                    ;; `P3-9`: Hardware-indirect gating skips Layer `mk`'s `mg_moe_dn_ind` AND
+                                    ;; trailing merge AND all `mk+1..e`, so `b-res`/`b-hm`/`b-top-ids`/`b-top-w`/`b-shexp`
+                                    ;; are 100% intact for EVERY `mk` (`direct? = #t`, ZERO `sres` restore!).
+                                    ;; Fallback (`ig-used? = #f`): ALWAYS restore `sres -> b-res` (trailing merge ran).
+                                    (direct? (or ig-used? (and (fx= mk e) (not hlm?)))))
+                               (unless ig-used?
+                                 (gpu-prog-copy-buf! prog sres (fx* miss-li l-str) prog b-res 0 b-rb))
+                               (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0) direct?)))
+                                 (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0)))
+                                   -1
+                                   (begin
+                                     (cond
+                                       ((and (fx= m-hi op-end) (null? (cdr hs)))
+                                        (hlp '() hits-n nm bailed?))
+                                       ((split-ind-rate-gated-bailout? nm mk m max-mm)
+                                        (set! (expert-slab-split-ind-table-cooldown-left t) (split-ind-bailout-cooldown hits-n))
+                                        (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
+                                          (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t))))
+                                       ((and (fx< mk e) (fx< m-hi hi))
+                                        (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm? sctx1) (cdr hs)) hits-n nm bailed?))
+                                       (else
+                                        (hlp (cdr hs) hits-n nm bailed?))))))))))))))))))))))
 
 (def (expert-slab-split-ind-try-submit-b1!
        tbl prog enc lvec op-start op-end pos0 lm? akb res-floor-q16 live-hot live-h-mbits run-exact-subrange! . fns)
@@ -1076,7 +1266,13 @@
             (set! (expert-slab-split-ind-table-gg-bk-valid-buf t) -1))
           (when (fx>= (expert-slab-split-ind-table-gg-wsrc-t1-buf t) 0)
             (gpu-prog-free-buf! prog (expert-slab-split-ind-table-gg-wsrc-t1-buf t))
-            (set! (expert-slab-split-ind-table-gg-wsrc-t1-buf t) -1))))))
+            (set! (expert-slab-split-ind-table-gg-wsrc-t1-buf t) -1))
+          (when (fx>= (expert-slab-split-ind-table-args-src-buf t) 0)
+            (gpu-prog-free-buf! prog (expert-slab-split-ind-table-args-src-buf t))
+            (set! (expert-slab-split-ind-table-args-src-buf t) -1))
+          (when (fx>= (expert-slab-split-ind-table-args-live-buf t) 0)
+            (gpu-prog-free-buf! prog (expert-slab-split-ind-table-args-live-buf t))
+            (set! (expert-slab-split-ind-table-args-live-buf t) -1))))))
   (void))
 
 (def (expert-slab-split-ind-stats tbl) => :list
@@ -1091,4 +1287,8 @@
             (cons 'split-ind-recoveries    (expert-slab-split-ind-table-in-place-recoveries t))
             (cons 'split-ind-last-miss-lay (expert-slab-split-ind-table-last-miss-layer t))
             (cons 'split-ind-t2-binds      (expert-slab-split-ind-table-t2-binds t))
-            (cons 'split-ind-t2-evicts     (expert-slab-split-ind-table-t2-evicts t))))))
+            (cons 'split-ind-t2-evicts     (expert-slab-split-ind-table-t2-evicts t))
+            (cons 'split-ind-ultra-calm-waves (expert-slab-split-ind-table-ultra-calm-waves t))
+            (cons 'split-ind-calm-waves    (expert-slab-split-ind-table-calm-waves t))
+            (cons 'split-ind-active-waves  (expert-slab-split-ind-table-active-waves t))
+            (cons 'split-ind-ind-gate-waves (expert-slab-split-ind-table-ind-gate-waves t))))))

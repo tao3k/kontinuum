@@ -36,7 +36,8 @@
         (ac-fl (:- (.@ obj active-root-floor-q16) :fixnum))
         (sp-fl (:- (.@ obj calm-spec-floor-q16) :fixnum))
         (min-k (:- (.@ obj min-recurrent-k) :fixnum))
-        (kp-fl (:- (.@ obj keep-floor-min-q16) :fixnum)))
+        (kp-fl (:- (.@ obj keep-floor-min-q16) :fixnum))
+        (min-m (:- (.@ obj min-calm-margin-milli) :fixnum)))
     (and (fx>= uc-h 0)
          (fx<= uc-h cm-h)
          (fx>= uc-fl 16384)
@@ -46,19 +47,33 @@
          (fx>= sp-fl 16384)
          (fx<= sp-fl ac-fl)
          (fx>= min-k 2)
-         (fx>= kp-fl 39322))))
+         (fx>= kp-fl 39322)
+         (fx>= min-m 0))))
 
 (.def (RateDistortionContractMixin. self [ContractProtocolMixin.])
   ultra-calm-h-mbits:        600
   calm-h-mbits:              1800
-  ultra-calm-root-floor-q16: 19661
-  calm-root-floor-q16:       22938
+  ultra-calm-root-floor-q16: 32768
+  calm-root-floor-q16:       36045
   active-root-floor-q16:     39322
   calm-spec-floor-q16:       16384
   min-recurrent-k:           2
   keep-floor-min-q16:        39322
+  min-calm-margin-milli:     250
   gdn-zero-blit-cap:         8
   pure-attn-tree-cap:        16
+
+  ;; Phase 3 (`MarginGuardedEntropyResidencyAndWarmMtpLaw.lean` `P3-1b`):
+  ;; Projects live silicon `(fresh?, h-mbits, margin-milli)` with 0-wave fail-closed
+  ;; snap to `-1` (`'active`) on any stale reading, invalid entropy, or narrow ambiguous
+  ;; top1-top2 logit margin (`< min-calm-margin-milli`).
+  effective-live-entropy-mbits:
+    (lambda ((fresh? : :boolean) (h-mbits : :fixnum) (margin-milli : :fixnum))
+      (if (and fresh?
+               (fx>= h-mbits 0)
+               (fx>= margin-milli (:- (.@ self min-calm-margin-milli) :fixnum)))
+        h-mbits
+        -1))
 
   entropy-stratum:
     (lambda ((raw-floor-q16 : :fixnum) (live-h-valid? : :boolean) (live-h-mbits : :fixnum))
