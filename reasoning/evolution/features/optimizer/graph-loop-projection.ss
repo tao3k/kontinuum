@@ -48,26 +48,6 @@
              (v  (if (real? sc) (exact->inexact sc) 0.0)))
         (lp (cdr xs) (flmax m v))))))
 
-;; Prioritize Theorem 10 proven 2-factor quarantine saddle-escapes first,
-;; then Theorem 18 fail-closed Rank-3 silicon-law transfer priors, then
-;; ceteris-paribus attribution composites (all 0-LLM deterministic fast-paths!).
-(def (%glp-find-det-move (frontier : :list))
-  (or (let lp ((ms frontier))
-        (cond ((null? ms) #f)
-              ((eq? (causal-frontier-move-move-kind (car ms)) 'quarantine-saddle-escape)
-               (car ms))
-              (else (lp (cdr ms)))))
-      (let lp ((ms frontier))
-        (cond ((null? ms) #f)
-              ((eq? (causal-frontier-move-move-kind (car ms)) 'silicon-law-transfer)
-               (car ms))
-              (else (lp (cdr ms)))))
-      (let lp ((ms frontier))
-        (cond ((null? ms) #f)
-              ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized)
-               (car ms))
-              (else (lp (cdr ms)))))))
-
 (def (%glp-lyapunov-measure (rep : OperatorEvalReport))
   (cons (exact->inexact (OperatorEvalReport-latency-us rep))
         (+ (OperatorEvalReport-memory-bytes rep)
@@ -321,7 +301,7 @@
                (raw-front (causal-optimizer-action-frontier sess max-moves: max-moves))
                (front     (silicon-law-augment-frontier law-reg sess raw-front max-moves))
                (f-cnt     (length front))
-               (det-mv   (and det-first? (%glp-find-det-move front)))
+               (det-mv   (and det-first? (opt-select-det-move spec front snap)))
                (iter     (opt-session-iteration sess))
                (mk-ev    (lambda (id pay)
                            (ge.make-evidence-fact id pay cut: (+ iter 1)
@@ -408,7 +388,9 @@
        (confirm-ht : :t := #f)
        (ceil-eps : :t := #f)
        (enable-ceil? : :boolean := #f)
-       (inf-cert : :t := #f))
+       (inf-cert : :t := #f)
+       (inf-boost : :real := 1.08)
+       (inf-mode : :symbol := 'after-basin))
   (let-values (((g hr fcnt lyap det-mv raw-snap)
                 (opt-session->obligation-graph
                  sess
@@ -424,6 +406,13 @@
                  silicon-law-registry: law-reg
                  confirm-ht: confirm-ht)))
     (let* ((snap (%glp-maybe-confirm-ceiling-snapshot! sess raw-snap confirm-ht ceil-eps enable-ceil?))
+           (cone-cert (and (not (eq? inf-mode 'disabled))
+                           (real? target-speedup)
+                           (opt-assess-causal-factor-cone-infeasibility
+                            (opt-session-spec sess) sess snap
+                            target-speedup: target-speedup
+                            target-roofline-pct: target-roofline-pct
+                            boost-factor: inf-boost)))
            (fvoi (opt-frontier-max-voi
                   (silicon-law-augment-frontier law-reg sess
                     (causal-optimizer-action-frontier sess max-moves: max-moves) max-moves)
@@ -433,7 +422,8 @@
        max-remaining-headroom: hr frontier-remaining-count: fcnt
        max-frontier-voi: fvoi
        perturbation-epoch: prev-epoch reopen-count: prev-reopens
-       metric-snapshot: snap target-infeasibility: inf-cert))))
+       metric-snapshot: snap target-infeasibility: inf-cert
+       causal-cone-infeasibility: cone-cert))))
 
 (def (%glp-session-state-digest st)
   (let* ((pay  (.ref st 'payload))
@@ -468,6 +458,7 @@
        voi-gain-threshold: (voi-thresh : :t := #f)
        safety-fuse-cap: (safety-fuse-cap : :fixnum := 32)
        max-det-non-improving: (max-det-non-improving : :fixnum := 1)
+       max-det-consecutive: (max-det-consecutive : :fixnum := 3)
        max-stutter-steps: (max-stutter-steps : :fixnum := 2)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12)
@@ -489,6 +480,7 @@
                   voi-gain-threshold: voi-thresh
                   safety-fuse-cap: safety-fuse-cap
                   max-det-non-improving: max-det-non-improving
+                  max-det-consecutive: max-det-consecutive
                   max-stutter-steps: max-stutter-steps))
          (inf-cert (and (not (eq? inf-mode 'disabled))
                         (opt-assess-target-infeasibility
@@ -504,7 +496,7 @@
                    (%glp-build-loop-state
                     sess target-speedup target-roofline-pct target-hbm-cut-pct
                     target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                    0 0 law-reg confirm-ht ceiling-eps enable-ceil? inf-cert)
+                    0 0 law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode)
                    ;; Hydrate Rank-3 Silicon Law Transfer into Step-0 reopened frontier
                    ;; (`EfficiencyCeilingHaltingSafety.lean` Attack 16b & Theorem 25)!
                    (let ((epay (.ref explicit-state 'payload)))
@@ -515,7 +507,7 @@
                                    target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
                                    (.ref explicit-state 'perturbation-epoch)
                                    (.ref explicit-state 'reopen-count)
-                                   law-reg confirm-ht ceiling-eps enable-ceil? inf-cert)))
+                                   law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode)))
                          (if (cdr (.ref hyd 'payload))
                            (ge.make-epistemic-loop-state
                             (.ref hyd 'obligation-graph)
@@ -532,7 +524,8 @@
                             perturbation-epoch: (.ref explicit-state 'perturbation-epoch)
                             reopen-count: (.ref explicit-state 'reopen-count)
                             metric-snapshot: (.ref hyd 'metric-snapshot)
-                            target-infeasibility: inf-cert)
+                            target-infeasibility: inf-cert
+                            causal-cone-infeasibility: (.ref hyd 'causal-cone-infeasibility))
                            explicit-state))
                        explicit-state))))
          (rcpt   (ge.run-epistemic-graph-loop!
@@ -557,7 +550,7 @@
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
                        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert)))
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode)))
                   synth-step-fn:
                   (lambda (st _frontier)
                     (let* ((pay  (.ref st 'payload))
@@ -568,7 +561,7 @@
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
                        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert))))))
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode))))))
     (values sess rcpt (opt-session-summary sess))))
 
 ;; Delegate Multi-Obligation Org-as-Context & Two-Zone KV-Prefix-Stable Turn Packet

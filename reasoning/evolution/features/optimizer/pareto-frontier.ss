@@ -222,12 +222,23 @@
       ((and best-v (not (equal? best-v cur)) (member best-v dom) (not (bad? best-v))
             (not (eq? verd 'taboo-regression)))
        best-v)
-      ;; 2. Already moved off baseline & empirically proven/best -> DO NOT downgrade!
+      ;; 2. Already moved off baseline & empirically proven/best:
+      ;;    - Multi-step `'shannon-coding` axes advance ONLY to a non-default,
+      ;;      non-taboo higher-compression rung (e.g. `fp16-packed -> int8-affine`),
+      ;;      NEVER downgrading back to `defv`!
+      ;;    - All other active winning axes stay anchored (`#f`, never downgraded).
       ((and (not (equal? cur defv))
             (or (not attr)
                 (eq? verd 'proven-gain)
                 (equal? best-v cur)))
-       #f)
+       (and (eq? (OperatorFactorAxis-kind ax) 'shannon-coding)
+            (let lp ((vs (reverse dom)))
+              (cond ((null? vs) #f)
+                    ((or (equal? (car vs) cur)
+                         (equal? (car vs) defv)
+                         (bad? (car vs)))
+                     (lp (cdr vs)))
+                    (else (car vs))))))
       ;; 3. Axis explored and neutral/regressing at non-default -> leave anchored
       ((and (equal? cur defv) (eq? verd 'taboo-regression))
        #f)
@@ -442,7 +453,8 @@
                                   (nm   (OperatorFactorAxis-name ax))
                                   (defv (OperatorFactorAxis-default-value ax))
                                   (cur  (operator-config-ref inc-cfg nm defv))
-                                  (v    (and (equal? cur defv)
+                                  (v    (and (or (equal? cur defv)
+                                                 (eq? (OperatorFactorAxis-kind ax) 'shannon-coding))
                                              (%pf-smart-axis-val ax inc-cfg attrs taboo-fn))))
                              (if v
                                (lp (cdr xs) (cons (cons nm v) acc) (fx+ n 1))

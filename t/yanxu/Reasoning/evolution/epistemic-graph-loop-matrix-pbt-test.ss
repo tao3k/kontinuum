@@ -74,7 +74,7 @@
                      samples: 2)))
             (check (.@ rcpt converged?) => #t)
             (check (and (memq (.@ rcpt halt-decision)
-                              '(lyapunov-plateau-verified frontier-quiescent-fixed-point)) #t) => #t)
+                              '(target-infeasible-verified lyapunov-plateau-verified frontier-quiescent-fixed-point)) #t) => #t)
             (check (fx< (.@ rcpt total-steps) 25) => #t)
             (check (fl>= (.@ m speedup-vs-base) 30.0) => #t)))))
 
@@ -1040,7 +1040,7 @@
         (check tier => 'l2-cache-super-dram)
         (check (fl< hpct 55.0) => #t)))
 
-    (test-case "21. Wave 9 Entropy-Floor Physical Infeasibility & Disjunctive SLA Guard (Thm 27)"
+    (test-case "21. Entropy-Floor Physical Infeasibility & Disjunctive SLA Guard (Thm 27)"
       ;; 21a. Live S2 Softmax spec (`target-speedup: 10.0`, no roofline OR-branch) -> INFEASIBLE!
       ;; 21b. Disjunctive OR-SLA (`target-speedup: 10.0` OR `target-roofline-pct: 85.0`) -> FEASIBLE!
       ;; 21c. Immediate SLA admission mode halts in 0 oracle steps with `'target-infeasible-verified`!
@@ -1111,7 +1111,7 @@
             (check (fl< (OperatorEvalReport-latency-us (opt-session-incumbent-report sess1)) 55.0) => #t)
             (check (<= (.@ rcpt-b oracle-steps) 5) => #t)))))
 
-    (test-case "22. Wave 9 Telescoping Lyapunov Noise-Immunity vs Safety-Fuse Livelock (Thm 28)"
+    (test-case "22. Telescoping Lyapunov Noise-Immunity vs Safety-Fuse Livelock (Thm 28)"
       ;; Schedule has 6 configs oscillating with tiny 0.6%-1.1% micro-jitter in a flat converged basin
       ;; (`185 -> 183 -> 182.9 -> 182.8 -> 181.0 -> 180.9`), which would keep resetting single-step
       ;; `plateau-streak` on 1% blips! Telescoping window halts cleanly with `lyapunov-plateau-verified`
@@ -1162,8 +1162,185 @@
                         plateau-window: 2
                         open-headroom-plateau-window: 4
                         telescoping-min-window-gain: 0.03
+                        infeasibility-mode: 'disabled
                         safety-fuse-cap: 7)))
           (check (.@ rcpt converged?) => #t)
           (check (.@ rcpt halt-decision) => 'lyapunov-plateau-verified)
           (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t))))
+
+    (test-case "23. Median-of-3 Baseline Calibration Immunity (Attack 20 / Thm 29)"
+      ;; Softmax thermal spike on Probe 1 (`180us`), steady Probes 2 & 3 (`166us, 167us`):
+      ;; Median-of-3 calibrates baseline to `167us` (NOT `180us`), certifying `10.0x` infeasible!
+      (let* ((probe-i 0)
+             (spiky-base-spec
+              (.o (:: @ [OperatorVerificationSpec.])
+                  operator-name: 'SpikyBaselineCalibrationMock.
+                  backend: 'apple-metal
+                  max-abs-err-budget: 0.01
+                  max-tail-jitter-ratio: 1.50
+                  target-tail-jitter-ratio: 1.15
+                  min-non-regression-ratio: 0.96
+                  min-improvement-ratio: 1.01
+                  peak-bandwidth-gb-s: 150.0
+                  peak-cache-bandwidth-gb-s: 600.0
+                  cache-capacity-bytes: 16777216
+                  peak-tflops: 10.0
+                  workload-flops: 1000000
+                  logical-unfused-bytes: 11468800
+                  entropy-floor-bytes: 11468800
+                  logical-bits-per-elem: 32.0
+                  baseline-config: '((unroll . 1))
+                  factor-axes: (list (make-operator-factor-axis 'unroll '(1 2) 1 'tiling "unroll"))
+                  .config-bits-per-elem: (lambda (_c) 32.0)
+                  .evaluate-candidate:
+                  (lambda (cfg)
+                    (set! probe-i (+ probe-i 1))
+                    (let ((lat (cond ((= probe-i 1) 180.0)
+                                     ((= probe-i 2) 166.0)
+                                     (else          167.0))))
+                      (make-operator-eval-report 'SpikyBaselineCalibrationMock. 'apple-metal cfg
+                        compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                        max-abs-err: 0.0 nan-inf-count: 0
+                        latency-us: lat tail-latency-us: lat
+                        achieved-gb-s: (/ 11468800.0 (* lat 1000.0))
+                        memory-bytes: 11468800 launch-count: 1)))))
+             (sess (create-opt-session spiky-base-spec))
+             (base (opt-session-baseline-report sess))
+             (cert (opt-assess-target-infeasibility spiky-base-spec base
+                     target-speedup: 10.0 boost-factor: 1.08)))
+        (check (= (OperatorEvalReport-latency-us base) 167.0) => #t)
+        (check (.@ cert infeasible?) => #t)))
+
+    (test-case "24. Dynamic Causal Factor-Cone Refutation vs Shannon Preservation (Thm 19)"
+      ;; Softmax-like mock where static U_phys > 10x (generous L2 peak=900 GB/s),
+      ;; yet after activating `exp2-clamped` + `unroll=2` (`sp=3.46x, eta_shan=100%`),
+      ;; dynamic causal factor-cone proves `U_causal << 10.0x` and halts `target-infeasible-verified`
+      ;; in <= 4 steps instead of exhausting all 7 moves!
+      (let* ((cone-spec
+              (.o (:: @ [OperatorVerificationSpec.])
+                  operator-name: 'SoftmaxFactorConeMock.
+                  backend: 'apple-metal
+                  max-abs-err-budget: 0.01
+                  max-tail-jitter-ratio: 1.50
+                  target-tail-jitter-ratio: 1.15
+                  min-non-regression-ratio: 0.96
+                  min-improvement-ratio: 1.01
+                  peak-bandwidth-gb-s: 150.0
+                  peak-cache-bandwidth-gb-s: 900.0
+                  cache-capacity-bytes: 16777216
+                  peak-tflops: 15.0
+                  workload-flops: 1000000
+                  logical-unfused-bytes: 11468800
+                  entropy-floor-bytes: 11468800
+                  logical-bits-per-elem: 32.0
+                  baseline-config: '((exp-mode . ieee-exp) (unroll . 1) (reduce-mode . smem) (tg-size . 128))
+                  factor-axes:
+                  (list (make-operator-factor-axis 'exp-mode '(ieee-exp fast-exp2 exp2-clamped) 'ieee-exp 'transcendental "exp")
+                        (make-operator-factor-axis 'unroll '(1 2 4) 1 'tiling "unroll")
+                        (make-operator-factor-axis 'reduce-mode '(smem warp) 'smem 'occupancy "reduce")
+                        (make-operator-factor-axis 'tg-size '(64 128 256) 128 'occupancy "tg"))
+                  .config-bits-per-elem: (lambda (_c) 32.0)
+                  .evaluate-candidate:
+                  (lambda (cfg)
+                    (let* ((em (operator-config-ref cfg 'exp-mode 'ieee-exp))
+                           (un (operator-config-ref cfg 'unroll 1))
+                           (lat (cond ((and (eq? em 'exp2-clamped) (= un 2)) 48.0)
+                                      ((eq? em 'exp2-clamped) 65.0)
+                                      ((= un 2) 120.0)
+                                      (else 166.0))))
+                      (make-operator-eval-report 'SoftmaxFactorConeMock. 'apple-metal cfg
+                        compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                        max-abs-err: 0.0 nan-inf-count: 0
+                        latency-us: lat tail-latency-us: (+ lat 2.0)
+                        achieved-gb-s: (/ 11468800.0 (* lat 1000.0))
+                        memory-bytes: 11468800 launch-count: 1)))))
+             (sess (create-opt-session cone-spec))
+             (step-idx 0)
+             (proposer
+              (make-superwave-human-optimizer
+               callback-fn:
+               (lambda (_s _d)
+                 (set! step-idx (+ step-idx 1))
+                 (case step-idx
+                   ((1) '((exp-mode . exp2-clamped)))
+                   ((2) '((unroll . 2)))
+                   ((3) '((reduce-mode . warp)))
+                   ((4) '((tg-size . 256)))
+                   (else '((tg-size . 64))))))))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess proposer
+                        target-speedup: 10.0
+                        gain-epsilon: 0.01 min-basin-steps: 2
+                        plateau-window: 2 safety-fuse-cap: 10)))
+          (check (.@ rcpt converged?) => #t)
+          (check (.@ rcpt halt-decision) => 'target-infeasible-verified)
+          (check (.@ rcpt halt-reason) => 'causal-factor-cone-target-infeasible)
+          (check (<= (.@ rcpt oracle-steps) 4) => #t))))
+
+    (test-case "25. Unsaturated-Axis Continuation & Binding-Bound Det Priority (Thm 30)"
+      ;; Shannon-arena witness: incumbent at `fp16-packed` (`eta_shan=50%, hr=0.50 > 0.15`),
+      ;; `q4-block32` taboo -> deterministic attribution MUST advance `coding-mode` to
+      ;; `int8-affine` instead of freezing at `fp16-packed` and micro-polishing `tg-size`!
+      (let* ((s1-mock
+              (.o (:: @ [OperatorVerificationSpec.])
+                  operator-name: 'UnsaturatedShannonAxisMock.
+                  backend: 'apple-metal
+                  coding-axis-name: 'coding-mode
+                  max-abs-err-budget: 0.12
+                  max-tail-jitter-ratio: 1.50
+                  target-tail-jitter-ratio: 1.15
+                  min-non-regression-ratio: 0.96
+                  min-improvement-ratio: 1.01
+                  peak-bandwidth-gb-s: 180.0
+                  peak-cache-bandwidth-gb-s: 450.0
+                  cache-capacity-bytes: 4194304
+                  peak-tflops: 10.0
+                  workload-flops: 58720256
+                  logical-unfused-bytes: 117456896
+                  entropy-floor-bytes: 16793600
+                  logical-bits-per-elem: 32.0
+                  baseline-config: '((arena-mode . unfused) (coding-mode . fp32-raw) (tg-size . 128))
+                  factor-axes:
+                  (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                        (make-operator-factor-axis 'coding-mode '(fp32-raw fp16-packed int8-affine q4-block32) 'fp32-raw 'shannon-coding "coding")
+                        (make-operator-factor-axis 'tg-size '(64 128 256) 128 'occupancy "tg"))
+                  .config-bits-per-elem:
+                  (lambda (cfg)
+                    (case (operator-config-ref cfg 'coding-mode 'fp32-raw)
+                      ((fp16-packed) 16.0) ((int8-affine) 8.0) ((q4-block32) 4.0) (else 32.0)))
+                  .evaluate-candidate:
+                  (lambda (cfg)
+                    (let* ((am (operator-config-ref cfg 'arena-mode 'unfused))
+                           (cm (operator-config-ref cfg 'coding-mode 'fp32-raw))
+                           (mem (case cm
+                                  ((fp16-packed) (if (eq? am 'persistent) 33587200 58728448))
+                                  ((int8-affine) (if (eq? am 'persistent) 16793600 29364224))
+                                  ((q4-block32)  8396800)
+                                  (else (if (eq? am 'persistent) 67174400 117456896))))
+                           (lat (case cm
+                                  ((fp16-packed) (if (eq? am 'persistent) 205.0 340.0))
+                                  ((int8-affine) (if (eq? am 'persistent) 92.0 175.0))
+                                  ((q4-block32)  70.0)
+                                  (else (if (eq? am 'persistent) 440.0 740.0))))
+                           (err (case cm ((q4-block32) 0.54) ((int8-affine) 0.05) ((fp16-packed) 0.01) (else 0.0))))
+                      (make-operator-eval-report 'UnsaturatedShannonAxisMock. 'apple-metal cfg
+                        compile-ok?: #t audit-ok?: #t parity-ok?: (<= err 0.12)
+                        max-abs-err: err nan-inf-count: 0
+                        latency-us: lat tail-latency-us: (+ lat 4.0)
+                        achieved-gb-s: (/ (exact->inexact mem) (* lat 1000.0))
+                        memory-bytes: mem launch-count: (if (eq? am 'persistent) 1 2))))))
+             (sess (create-opt-session s1-mock)))
+        ;; Put incumbent into fp16-packed persistent and refute q4-block32 via RD failure
+        (opt-step! sess (make-opt-proposal 'seed '((arena-mode . persistent) (coding-mode . fp16-packed)) "fp16" "" #t))
+        (opt-step! sess (make-opt-proposal 'seed '((coding-mode . q4-block32)) "q4-rd-fail" "" #t))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 7.0 target-shannon-gain: 6.0
+                        deterministic-first?: #t max-det-non-improving: 1 max-det-consecutive: 3
+                        gain-epsilon: 0.01 min-basin-steps: 1 safety-fuse-cap: 8)))
+          (check (.@ rcpt halt-decision) => 'obligation-discharged)
+          (check (operator-config-ref (opt-session-incumbent-config sess) 'coding-mode #f) => 'int8-affine)
+          (check (= (.@ rcpt oracle-steps) 0) => #t))))
   ))

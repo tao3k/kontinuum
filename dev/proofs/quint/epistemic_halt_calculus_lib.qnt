@@ -68,6 +68,11 @@ module epistemic_halt_calculus_lib {
     compoundClimbsPreserved: int,
     zeroCostDetPreservedOverVoi: int,
     voiDominatedHalts: int,
+    median3BaselineSpikeFiltered: int,
+    causalFactorConeInfeasibleHalts: int,
+    causalFactorConeShannonLeapsPreserved: int,
+    detSubBasinConsecutiveYields: int,
+    unsaturatedAxisAdvances: int,
   }
 
   type SafetyViolations = {
@@ -100,6 +105,9 @@ module epistemic_halt_calculus_lib {
     inadmissibleInfeasibilityHalts: int,
     noisyBasinFuseLivelocks: int,
     zeroCostDetBlockedByVoi: int,
+    baselineSpikeCorruptedInfeasibility: int,
+    synergyBlindFalseFactorConeRefutations: int,
+    detSubBasinOracleStarvations: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -143,7 +151,7 @@ module epistemic_halt_calculus_lib {
   pure def apexAmbiguityBandFloorMilli(maxJrMilli: int): int =
     1000 + (65 * (maxJrMilli - 1000)) / 100
 
-  // Wave 9 Entropy-Floor Reachable-Tier Physical Infeasibility (Lab Thm 15 / Kontinuum Thm 27)
+  // Entropy-Floor Reachable-Tier Physical Infeasibility (Lab Thm 15 / Kontinuum Thm 27)
   pure def reachableTierBw(bytes: int, cacheCap: int, peakDram: int, peakL2: int): int =
     if (cacheCap > 0 and bytes > 0 and bytes <= cacheCap) peakL2 else peakDram
 
@@ -154,6 +162,16 @@ module epistemic_halt_calculus_lib {
     val bw = reachableTierBw(entBytes, cacheCap, peakDram, peakL2)
     (targetSpMilli > 0) and (entBytes > 0) and (bw > 0) and (boostPct >= 100) and
     (10000 * baseUs * bw * boostPct < targetSpMilli * entBytes)
+
+  // Dynamic Shannon-Guarded Causal Factor-Cone Infeasibility (Lab Thm 19)
+  pure def causalFactorConeInfeasible(
+    spIncMilli: int, etaShanMilli: int, remNonShanMultMilli: int,
+    boostPct: int, targetSpMilli: int, roofAlt: bool
+  ): bool =
+    not(roofAlt) and (targetSpMilli > 0) and (spIncMilli > 0) and
+    (etaShanMilli > 0) and (etaShanMilli <= 1000) and
+    (remNonShanMultMilli >= 1000) and (boostPct >= 100) and
+    (spIncMilli * remNonShanMultMilli * boostPct < targetSpMilli * etaShanMilli * 100)
 
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
@@ -178,6 +196,9 @@ module epistemic_halt_calculus_lib {
     calibratedSlcHeadroomExposed: 0, cacheCapacityInconsistencyFlagged: 0,
     targetInfeasibilityCertified: 0, disjunctiveOrSlaPreserved: 0, telescopingBasinHalts: 0,
     compoundClimbsPreserved: 0, zeroCostDetPreservedOverVoi: 0, voiDominatedHalts: 0,
+    median3BaselineSpikeFiltered: 0, causalFactorConeInfeasibleHalts: 0,
+    causalFactorConeShannonLeapsPreserved: 0, detSubBasinConsecutiveYields: 0,
+    unsaturatedAxisAdvances: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -191,6 +212,8 @@ module epistemic_halt_calculus_lib {
     borderlineJitterSlips: 0, calmLawWitnessErased: 0, duplicateTurn1Frontiers: 0,
     falseSlcDramSaturations: 0, falseInfeasibilityDeclarations: 0,
     inadmissibleInfeasibilityHalts: 0, noisyBasinFuseLivelocks: 0, zeroCostDetBlockedByVoi: 0,
+    baselineSpikeCorruptedInfeasibility: 0, synergyBlindFalseFactorConeRefutations: 0,
+    detSubBasinOracleStarvations: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -208,6 +231,7 @@ module epistemic_halt_calculus_lib {
     s.calmLawWitnessErased == 0, s.duplicateTurn1Frontiers == 0,
     s.falseSlcDramSaturations == 0, s.falseInfeasibilityDeclarations == 0,
     s.inadmissibleInfeasibilityHalts == 0, s.noisyBasinFuseLivelocks == 0,
-    s.zeroCostDetBlockedByVoi == 0,
+    s.zeroCostDetBlockedByVoi == 0, s.baselineSpikeCorruptedInfeasibility == 0,
+    s.synergyBlindFalseFactorConeRefutations == 0, s.detSubBasinOracleStarvations == 0,
   }
 }

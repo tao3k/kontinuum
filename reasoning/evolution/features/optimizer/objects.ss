@@ -23,7 +23,8 @@
                  host-http-client-response-content)
         "types.ss"
         "pareto-frontier.ss"
-        "causal-context.ss")
+        "causal-context.ss"
+        "halt-target-envelope.ss")
 
 (export
   (import: "types.ss")
@@ -111,10 +112,10 @@
 ;; 2. General Closed-Loop Monotone Non-Regression Session Engine
 ;; -------------------------------------------------------------------------
 
-(def (create-opt-session spec)
+(def (create-opt-session spec baseline-samples: (baseline-samples : :fixnum := 3))
   (let* ((axes     (.@ spec factor-axes))
          (base-cfg (operator-config-merge axes (.@ spec baseline-config) '()))
-         (base-rep (evaluate-operator-candidate spec '()))
+         (base-rep (opt-calibrate-baseline-report spec samples: baseline-samples))
          (tried-ht (make-hash-table))
          (taboo-ht (make-hash-table)))
     (hash-put! tried-ht (%sexpr->str base-cfg) #t)

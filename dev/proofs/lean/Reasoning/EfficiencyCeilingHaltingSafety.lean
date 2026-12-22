@@ -8,7 +8,9 @@
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
+    - `Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone`       (Theorems 29-30)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
 import Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus
+import Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone

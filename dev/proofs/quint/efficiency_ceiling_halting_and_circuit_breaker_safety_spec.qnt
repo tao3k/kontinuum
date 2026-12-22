@@ -358,7 +358,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     }
   }
 
-  // Attack 20: Wave 9 Entropy-Floor Reachable-Tier Infeasibility & Disjunctive SLA Guard (Lab Thm 15 / Thm 27)
+  // Attack 20: Entropy-Floor Reachable-Tier Infeasibility & Disjunctive SLA Guard (Lab Thm 15 / Thm 27)
   action attack20EntropyFloorTargetInfeasibility = {
     nondet scenario = oneOf(Set(0, 1, 2, 3))
     val baseUs = if (scenario == 1) 738 else 166
@@ -384,7 +384,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     }
   }
 
-  // Attack 21: Wave 9 Telescoping Monotone-Envelope Lyapunov Window Stopping (Lab Thm 16 / Thm 28)
+  // Attack 21: Telescoping Monotone-Envelope Lyapunov Window Stopping (Lab Thm 16 / Thm 28)
   action attack21TelescopingLyapunovNoisyBasin = {
     nondet scenario = oneOf(Set(0, 1, 2))
     val effHist = if (scenario == 2) 1 else 5
@@ -406,7 +406,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     }
   }
 
-  // Attack 22: Wave 9 Total Halt-Decision Priority Lattice & Cost-Aware VOI Dominance (Lab Thm 17)
+  // Attack 22: Total Halt-Decision Priority Lattice & Cost-Aware VOI Dominance (Lab Thm 17)
   action attack22HaltPriorityLatticeAndVoiDominance = {
     nondet scenario = oneOf(Set(0, 1))
     val detReady = (scenario == 0)
@@ -419,6 +419,65 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
         voiDominatedHalts: tel.voiDominatedHalts + (if (scenario == 1 and dec == "voi-frontier-dominated") 1 else 0),
       },
       saf' = { ...saf, zeroCostDetBlockedByVoi: saf.zeroCostDetBlockedByVoi + (if (scenario == 0 and dec != "continue-deterministic") 1 else 0) },
+    }
+  }
+
+  // Attack 23: Median-of-3 Baseline Calibration Immunity to Single Cold/Thermal Spike (Kontinuum Thm 29)
+  action attack23Median3BaselineCalibration = {
+    nondet scenario = oneOf(Set(0, 1))
+    val baseMed = if (scenario == 0) median3(180, 166, 167) else median3(951, 738, 742)
+    val s2Inf = entropyFloorSpeedupInfeasible(baseMed, 11468800, 16777216, 150, 600, 108, 10000)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        median3BaselineSpikeFiltered: tel.median3BaselineSpikeFiltered +
+          (if ((scenario == 0 and baseMed == 167 and s2Inf) or (scenario == 1 and baseMed == 742)) 1 else 0),
+      },
+      saf' = { ...saf,
+        baselineSpikeCorruptedInfeasibility: saf.baselineSpikeCorruptedInfeasibility +
+          (if (scenario == 0 and not(s2Inf)) 1 else 0) +
+          (if (scenario == 1 and baseMed > 750) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 24: Dynamic Shannon-Guarded Causal Factor-Cone Refutation (Lab Thm 19)
+  action attack24CausalFactorConeRefute = {
+    nondet scenario = oneOf(Set(0, 1))
+    val s1Inf = causalFactorConeInfeasible(4640, 500, 1350, 108, 7000, false)
+    val s2Inf = causalFactorConeInfeasible(3460, 1000, 1820, 108, 10000, false)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        causalFactorConeInfeasibleHalts: tel.causalFactorConeInfeasibleHalts + (if (scenario == 0 and s2Inf) 1 else 0),
+        causalFactorConeShannonLeapsPreserved: tel.causalFactorConeShannonLeapsPreserved + (if (scenario == 1 and not(s1Inf)) 1 else 0),
+      },
+      saf' = { ...saf,
+        synergyBlindFalseFactorConeRefutations: saf.synergyBlindFalseFactorConeRefutations +
+          (if (s1Inf or not(s2Inf)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 25: Bounded Consecutive Det Yield & Unsaturated-Axis Advance (Lab Thm 18 / Kontinuum Thm 30)
+  action attack25DetSubBasinYieldAndUnsatAdvance = {
+    nondet scenario = oneOf(Set(0, 1))
+    val detAllowedAt3 = (3 < 3) // hasHoles = true, detConsecutive = 3, maxDetConsecutive = 3
+    val unsatAdvances = (500 > 150) // S1 fp16-packed headroom 500m > freeze eps 150m
+    val satFrozen = not(0 > 150)    // saturated winning axis stays frozen
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        detSubBasinConsecutiveYields: tel.detSubBasinConsecutiveYields + (if (scenario == 0 and not(detAllowedAt3)) 1 else 0),
+        unsaturatedAxisAdvances: tel.unsaturatedAxisAdvances + (if (scenario == 1 and unsatAdvances and satFrozen) 1 else 0),
+      },
+      saf' = { ...saf,
+        detSubBasinOracleStarvations: saf.detSubBasinOracleStarvations +
+          (if (detAllowedAt3 or not(unsatAdvances) or not(satFrozen)) 1 else 0),
+      },
     }
   }
 
@@ -445,6 +504,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack20EntropyFloorTargetInfeasibility,
     attack21TelescopingLyapunovNoisyBasin,
     attack22HaltPriorityLatticeAndVoiDominance,
+    attack23Median3BaselineCalibration,
+    attack24CausalFactorConeRefute,
+    attack25DetSubBasinYieldAndUnsatAdvance,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm
