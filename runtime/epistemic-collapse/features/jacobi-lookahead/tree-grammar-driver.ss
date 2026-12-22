@@ -928,7 +928,7 @@
                                   (let* ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
                                          (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1))
                                          (df-vlim (dec.tile-cliff-verify-cap
-                                                    df-cap0
+                                                    (dec.horizon-commit-verify-cap df-vcap df-hw)
                                                     (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0))))
                                                     350 aux-tau8-m aux-tau16-m)))
                                     (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other) df-vlim)

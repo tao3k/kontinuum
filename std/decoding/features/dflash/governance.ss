@@ -734,7 +734,10 @@
   (and (not chunk-grounded-this-turn?) (fx< (fxmax 0 saved-toks) (fxmax 0 df-abs-end))))
 
 (def (turn-horizon-preserved-block-size (cur-blk : :fixnum) (max-blk : :fixnum)) => :fixnum
-  (if (fx> cur-blk 0) (fxmin cur-blk (fxmax cur-blk max-blk)) (fxmax 4 max-blk)))
+  (cond
+    ((fx<= cur-blk 0) (fxmax 4 max-blk))
+    ((fx>= max-blk 8) (fxmin max-blk (fxmax 8 cur-blk)))
+    (else (fxmin max-blk cur-blk))))
 
 (def (b1-pre-drain-required?
        (has-dflash? : :boolean) (prefetch-live? : :boolean) (pending-ground-live? : :boolean)) => :boolean

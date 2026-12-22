@@ -44,8 +44,10 @@
                  slab-pool-warm-stage-amx?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-has-recurrent? gpu-program-weight-dtypes gpu-program-n-weights
+                 gpu-prog-pos gpu-prog-set-pos! gpu-prog-has-recurrent? gpu-program-weight-dtypes gpu-program-n-weights
                  gpu-prog-advise-file-range!)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 kv-sync-aligned-pos)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -377,19 +379,38 @@
        (st : full-rt-worker-ctx) (pos-before : :fixnum)
        (first-in-tok : :fixnum) emitted-rev)
   (let* ((rt        (full-rt-worker-ctx-rt st))
-         (pos-after (if rt (:- (gpu-prog-pos (model-session-graph rt)) :fixnum) 0))
-         (delta     (fx- pos-after pos-before))
-         (fed-seq   (cons first-in-tok (reverse emitted-rev))))
-    (if (and (fx>= delta 0) (fx<= delta (length fed-seq)))
-      (let lp ((xs fed-seq) (k delta) (rev (full-rt-worker-ctx-live-kv-rev st)))
-        (if (or (fx<= k 0) (null? xs))
-          (begin
-            (set! (full-rt-worker-ctx-live-kv-rev st) rev)
-            (set! (full-rt-worker-ctx-live-kv-len st) pos-after))
-          (lp (cdr xs) (fx- k 1) (cons (car xs) rev))))
-      (when (not (fx= pos-after (full-rt-worker-ctx-live-kv-len st)))
-        (set! (full-rt-worker-ctx-live-kv-rev st) '())
-        (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
+         (prog      (and rt (model-session-graph rt)))
+         (has-rec?  (and prog (gpu-prog-has-recurrent? prog) #t))
+         (pos-after (if prog (:- (gpu-prog-pos prog) :fixnum) 0))
+         (fed-seq   (cons first-in-tok (reverse emitted-rev)))
+         (fed-len   (length fed-seq))
+         (aligned   (kv-sync-aligned-pos has-rec? pos-before pos-after fed-len)))
+    ;; Stream-end KV alignment (`MultiturnQuiescentKvExcisionAndAsyncLifecycleLaw.lean` Section 1):
+    ;; on non-recurrent graphs, rewind pipelined Stage-1 overshoot back to `aligned`
+    ;; instead of wiping `live-kv-len` to `0` (`saved=0/N` multi-turn regression).
+    (cond
+      ((and (fx>= aligned pos-before) (fx<= (fx- aligned pos-before) fed-len))
+       (when (and prog (not has-rec?) (fx< aligned pos-after))
+         (gpu-prog-set-pos! prog aligned))
+       (let ((delta (fx- aligned pos-before)))
+         (let lp ((xs fed-seq) (k delta) (rev (full-rt-worker-ctx-live-kv-rev st)))
+           (if (or (fx<= k 0) (null? xs))
+             (begin
+               (set! (full-rt-worker-ctx-live-kv-rev st) rev)
+               (set! (full-rt-worker-ctx-live-kv-len st) aligned))
+             (lp (cdr xs) (fx- k 1) (cons (car xs) rev))))))
+      ((and (not has-rec?) (fx> aligned 0) (fx<= aligned (full-rt-worker-ctx-live-kv-len st)))
+       (let ((drop-k (fx- (full-rt-worker-ctx-live-kv-len st) aligned)))
+         (let lp ((cur (full-rt-worker-ctx-live-kv-rev st)) (k drop-k))
+           (if (or (fx<= k 0) (null? cur))
+             (begin
+               (set! (full-rt-worker-ctx-live-kv-rev st) cur)
+               (set! (full-rt-worker-ctx-live-kv-len st) aligned))
+             (lp (cdr cur) (fx- k 1))))))
+      (else
+       (when (not (fx= pos-after (full-rt-worker-ctx-live-kv-len st)))
+         (set! (full-rt-worker-ctx-live-kv-rev st) '())
+         (set! (full-rt-worker-ctx-live-kv-len st) 0))))))
 
 ;; Phase-Split Preemptible Single-Flight Silence Warm Runner delegating strict
 ;; Phase-1 / Phase-2a (`tapes`) -> Phase-2b (`prime`) -> Phase-2c (`dflash`)

@@ -5,7 +5,8 @@
 ;;; Yuanxu Feature refinement object for `(residency +idwr-nodecode-collapse)`.
 
 (import (only-in :clan/poo/object .o object?)
-        (only-in "./nodecode-collapse.ss" slot-collapse-strategy? slot-collapse-encode-nodecode-strategy slot-collapse-encode-holedag-strategy slot-collapse-score-options-locked! slot-collapse-run-stream! slot-dfa-prewarm-shortlist-tapes! slot-collapse-depth-exit-stats))
+        (only-in "./dfa-collapse-helpers.ss" slot-dfa-prewarm-shortlist-tapes!)
+        (only-in "./nodecode-collapse.ss" slot-collapse-strategy? slot-collapse-encode-nodecode-strategy slot-collapse-encode-holedag-strategy slot-collapse-score-options-locked! slot-collapse-run-stream! slot-collapse-depth-exit-stats))
 
 (export IdwrNodecodeCollapseExports
         EnableIdwrNodecodeCollapse)

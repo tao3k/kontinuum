@@ -436,6 +436,7 @@
         "features/idwr-mesh/wave-session-core"
         "features/idwr-mesh/wave-session-runner"
         "features/idwr-mesh/full-rt-slot-orchestrator"
+        "features/idwr-mesh/quiescent-post-turn-actor"
         "features/idwr-mesh/full-rt-rpc"
         "features/online-cut-policy/policy"
         "features/idwr-mesh/actor-amb"

@@ -91,6 +91,11 @@
   spine-tip-parent-index
   fresh-turn-calibration-reset-required?
   kv-regime-contraction-detected?
+  kv-sync-aligned-pos
+  quiescent-think-excision-admissible?
+  quiescent-excision-next-done
+  reasoning-parser-fastpath-admissible?
+  horizon-commit-verify-cap
   kv-regime-b1-recal-required?
   kv-regime-tau-damp-milli
   exact-bitplane-pruner-uma-admissible?

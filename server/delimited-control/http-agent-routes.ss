@@ -32,7 +32,8 @@
                  still-wire-ring-try-borrow-slot! still-wire-ring-release-slot!)
         (only-in :tao3k/kontinuum/server/wire/epistemic-wire-codec
                  default-sse-wire-ring encode-sse-delta-into!
-                 encode-sse-delta-u8 +sse-done-still-u8+)
+                 encode-sse-delta-u8 encode-sse-reasoning-delta-into!
+                 encode-sse-reasoning-delta-u8 +sse-done-still-u8+)
         (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
@@ -169,14 +170,21 @@
           (host-transport-buffered-writer-flush! bw))))))
 
 (def (http-send-sse-reasoning-delta! (sink : http-response-sink) (req-id : :string) (piece : :string) (model-id : :string))
-  (http-send-sse-json! sink
-    (hash ("id" req-id)
-          ("object" "chat.completion.chunk")
-          ("created" (now-epoch-s))
-          ("model" model-id)
-          ("choices" (list (hash ("index" 0)
-                                 ("delta" (hash ("reasoning_content" piece)))
-                                 ("finish_reason" #!void)))))))
+  (let ((bw (http-begin-sse! sink))
+        (ts (now-epoch-s)))
+    (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-sse-wire-ring)))
+      (if (fx>= idx 0)
+        (unwind-protect
+          (let ((len (encode-sse-reasoning-delta-into! (:- buf :u8vector) 0 req-id ts model-id 0 piece)))
+            (if (fx>= len 0)
+              (host-transport-buffered-writer-write bw (:- buf :u8vector) 0 len)
+              (let ((fb (encode-sse-reasoning-delta-u8 req-id ts model-id 0 piece)))
+                (host-transport-buffered-writer-write bw fb 0 (u8vector-length fb))))
+            (host-transport-buffered-writer-flush! bw))
+          (still-wire-ring-release-slot! default-sse-wire-ring idx))
+        (let ((fb (encode-sse-reasoning-delta-u8 req-id ts model-id 0 piece)))
+          (host-transport-buffered-writer-write bw fb 0 (u8vector-length fb))
+          (host-transport-buffered-writer-flush! bw))))))
 
 (def (http-send-sse-done! (sink : http-response-sink))
   (let ((bw (http-begin-sse! sink)))

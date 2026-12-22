@@ -20,6 +20,7 @@
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
         "full-rt-slot-orchestrator.ss"
+        "quiescent-post-turn-actor.ss"
         "worker-acceleration-telemetry.ss"
         "turn-cert-observer.ss"
         "wave-session-runner.ss"
@@ -164,6 +165,7 @@
 
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
 (def %full-rt-active-turns  (make-atomic-fxbox 0))
+(def %full-rt-kv-gen        (make-atomic-fxbox 0))
 (def %full-rt-silence-warm  (%feat silence-warm make-controller))
 
 ;; Pure Lean-bound Zero-Spawn Inline Loopback Wave Egress policy
@@ -365,7 +367,9 @@
           (begin
             (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (let ((turn-rel? (make-atomic-fxbox 0)))
+          (let ((turn-rel?     (make-atomic-fxbox 0))
+                (quiescent-job #f)
+                (my-kv-gen     (fx+ (atomic-fxbox-fetch-add! %full-rt-kv-gen 1 (memory-order acquire-release)) 1)))
             (def (release-turn-once!)
               (if (fx= (atomic-fxbox-swap! turn-rel? 1 (memory-order acquire-release)) 0)
                 (let-values (((_r nxt) (turn-release-once-next #f (:- (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) :fixnum))))
@@ -628,6 +632,8 @@
                                              (span-pt? (and (stream-cert-governance-config-protect-thinking? gov-cfg) (not (%feat think-oopp allow-think-bkl?))))
                                              (span-pc? (stream-cert-governance-config-protect-code-fence? gov-cfg))
                                              (cb-box (make-atomic-box #f)) (tg-box (make-atomic-box #f)) (ans-cert-box (make-atomic-box #f))
+                                             (think-tok-cnt (make-atomic-fxbox 0))
+                                             (ans-pcs-rev   (make-atomic-box '()))
                                              (cert-obs (create-turn-cert-observer (and think-val #t) span-pt? span-pc? cb-box ans-cert-box))
                                              (emit-token!
                                               (lambda (tok-id)
@@ -637,6 +643,11 @@
                                                        (tg-cur (atomic-box-ref tg-box)))
                                                   (let-values (((phase cl-now? eff-p)
                                                                 (if tg-cur (think-classify! tg-cur tok-id piece) (values 'content #f piece))))
+                                                    (cond
+                                                      ((eq? phase 'reasoning)
+                                                       (atomic-fxbox-fetch-add! think-tok-cnt 1 (memory-order relaxed)))
+                                                      ((and (eq? phase 'content) (fx> (string-length eff-p) 0))
+                                                       (atomic-box-update! ans-pcs-rev (lambda (cur) (cons eff-p cur)))))
                                                     (when cl-now?
                                                       (turn-cert-observer-on-think-close! cert-obs))
                                                     (unless (atomic-box-ref broken?)
@@ -726,13 +737,18 @@
                                               (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
                                                 (list emitted-n (vector-ref tel-summary 1) (vector-ref tel-summary 2) (vector-ref tel-summary 3) (vector-ref tel-summary 4) (vector-ref tel-summary 5) rss-end 0 fr-code meta-len)) meta-u8 meta-len)
                                               (force-output conn)))
-                                            (when (fx= (release-turn-once!) 0)
-                                              (full-rt-post-turn-quiescent-maintenance!
-                                                st rt prog slot slot-pid gguf
-                                                %full-rt-silence-warm %full-rt-active-turns %full-rt-rpc-step!)))))))))))))))))
+                                            (set! quiescent-job
+                                              (vector rt prog slot slot-pid gguf turns-str pos-before
+                                                      (atomic-fxbox-ref think-tok-cnt (memory-order relaxed))
+                                                      (atomic-box-ref ans-pcs-rev)
+                                                      my-kv-gen
+                                                      (and think-val #t))))))))))))))))))
               (finally
                 (%feat silence-warm leave-live-turn! %full-rt-silence-warm)
-                (release-turn-once!)))))))))
+                (let ((rem-turns (release-turn-once!)))
+                  (when (and quiescent-job (fx= rem-turns 0))
+                    (full-rt-spawn-quiescent-post-turn!
+                      st quiescent-job %full-rt-silence-warm %full-rt-active-turns %full-rt-kv-gen %full-rt-rpc-step!)))))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal
 ;; chat / warm / No-Decode opcodes (`25..28`).

@@ -20,6 +20,8 @@
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/paired-k-dequant-helpers
+                 emit-pk-q4k-stage-bk128-lane16)
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/npu-disaggregated-waves
         :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
@@ -142,9 +144,17 @@
   coop-copy-a:     (if (and (.@ self uses-matrix-engine?) (fx>= (.@ self bk) 4))
                      (make-coop-copy-plan (.@ self tg-threads) (.@ self bm) (.@ self bk) 4)
                      #f)
+  split-k-warps?:  (and (.@ self uses-matrix-engine?)
+                        (fx= (.@ self staged-weights) 1)
+                        (eq? (.@ self dtype-sym) 'q4_k)
+                        (fx= (.@ self bm) 8)
+                        (fx= (.@ self bn) 16)
+                        (fx= (.@ self bk) 128)
+                        (fx= (.@ self warps) 4))
   mma-grid:        (if (.@ self uses-matrix-engine?)
                      (make-mma-warp-grid (.@ self bm) (.@ self bn) (.@ self bk)
-                                         (.@ self warps) (.@ self accum-prec)
+                                         (if (.@ self split-k-warps?) 1 (.@ self warps))
+                                         (.@ self accum-prec)
                                          (.@ self staged-weights))
                      #f)
   register-stream: (if (not (.@ self uses-matrix-engine?))
@@ -253,6 +263,7 @@
              (sk       (.@ self stride-k))
              (grid     (.@ self mma-grid))
              (dual?    (fx= (.@ self staged-weights) 2))
+             (lane16-q4k? (.@ self split-k-warps?))
              (ndim     (.@ self n-dim-sym))
              (kdim     (.@ self k-dim-sym))
              (ridx     (.call self .row-index-expr L))
@@ -272,7 +283,7 @@
             ((local-array half sBg (* bn sk))
              (local-array half sBu (* bn sk)))
             ((local-array half sB  (* bn sk))))
-          (splice (emit-mma-grid-decls L grid))
+          (splice (emit-mma-grid-decls L grid coords?: (not lane16-q4k?)))
           (decl uint mr0 (shr tid (u ,mr-sh)))
           (decl uint mc4 (shl (bit-and tid (u ,mc-msk)) (u 2)))
           (if-compile dual?
@@ -282,18 +293,40 @@
              (decl uint wq    (bit-and t_sub (u 3)))
              (decl (gptr-ro uchar) wptr (?: (== is_up (u 0)) Wg Wu))
              (decl (lptr-rw half)  wdst (?: (== is_up (u 0)) sBg sBu)))
-            ((decl uint lr (shr tid (u 2)))
-             (decl uint wq (bit-and tid (u 3)))))
+            ((if-compile lane16-q4k?
+               ((decl uint sg_w  (shr tid (u 5)))
+                (decl uint ln_w  (bit-and tid (u 31)))
+                (decl uint sub_r (shr ln_w (u 4)))
+                (decl uint hl    (bit-and ln_w (u 15)))
+                (decl uint kc0   (shl sg_w (u 5))))
+               ((decl uint lr (shr tid (u 2)))
+                (decl uint wq (bit-and tid (u 3)))))))
           (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
             (decl uint k0 (shl kp (u ,k-sh)))
             (splice (.call self .emit-load-sa L 'X kdim))
             (if-compile dual?
               ((splice (.call self .emit-pk-stage-w L 'wptr ridx ndim 'nk64 'kp 'wq `(+ wdst (* lr (u ,sk))))))
-              ((splice (.call self .emit-epilogue-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))
+              ((if-compile lane16-q4k?
+                 ((for-unroll (it '(0 1))
+                    (scope
+                      (decl uint lr (+ (+ (shl sg_w (u 2)) (u ,(* it 2))) sub_r))
+                      (splice (emit-pk-q4k-stage-bk128-lane16 L 'W ridx ndim 'nk64 'kp 'hl `(+ sB (* lr (u ,sk))))))))
+                 ((splice (.call self .emit-epilogue-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))))
             (barrier)
-            (splice (if dual?
-                      (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu sk)
-                      (emit-mma-grid-k-mac! L grid 'sA 'sB  #f   sk)))
+            (if-compile lane16-q4k?
+              ((pragma-unroll)
+               (for (decl uint kk (u 0)) (< kk (u 32)) (+= kk (u 8))
+                 (mma-frag a0)
+                 (mma-frag b0)
+                 (mma-frag b1)
+                 (mma-load a0 sA sk (+ kc0 kk) (u 0) #f)
+                 (mma-load b0 sB sk (+ kc0 kk) (u 0) #t)
+                 (mma-load b1 sB sk (+ kc0 kk) (u 8) #t)
+                 (mma-mulacc c0 a0 b0)
+                 (mma-mulacc c1 a0 b1)))
+              ((splice (if dual?
+                         (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu sk)
+                         (emit-mma-grid-k-mac! L grid 'sA 'sB  #f   sk)))))
             (barrier))
           (splice (.call self .emit-epilogue L))))))
 
@@ -516,9 +549,11 @@
                         bn: 32 custom-tag: "bk128"))
                     (list Fp16HighThroughput. Fp32ZeroUlp.)))
              (list LinearStoreEpilogue. WarpArgmaxEpilogue.)))
+      ;; High-occupancy 16-lane coalesced `BK=128, BN=16, 4-warp` (`6,336 B` SRAM -> `5` TGs/core,
+      ;; 2 rows/warp = 4x fewer cache lines per warp load; `CoalescedQ4kBn16AndTurnTailHorizonConservationLaw.lean`).
       (map (lambda (prec-m)
              (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
-               bn: 32 custom-tag: "bk128"))
+               bn: 16 custom-tag: "bk128"))
            (list Fp16HighThroughput. Fp32ZeroUlp.))
       ;; Single-Read Half-Superblock `BK=128, BN=16, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
       ;; dual-weight `Q4_K` SwiGLU verify MMA tiles (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`).

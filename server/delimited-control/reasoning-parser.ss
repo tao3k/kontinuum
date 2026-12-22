@@ -32,6 +32,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ object?)
         (only-in :std/string/misc string-trim)
+        (only-in :tao3k/kontinuum/std/decoding/objects reasoning-parser-fastpath-admissible?)
         (only-in :gerbil-parser/language-support/grammar deflanguage)
         (only-in :gerbil-parser/src/runtime/lexer lex-source)
         (only-in :gerbil-parser/src/runtime/lr-parser
@@ -391,6 +392,14 @@
           toks)
         (values (get-output-string ros) (get-output-string cos) closed?)))))
 
+(def (%str-has-open-angle? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (let lp ((i 0 :- :fixnum))
+      (cond
+        ((fx>= i n) #f)
+        ((char=? (string-ref s i) #\<) #t)
+        (else (lp (fx+ i 1)))))))
+
 ;; Feed one incremental piece from the worker stream (`worker-hint`: `'reasoning | 'content | 'raw`).
 ;; Returns `(values reasoning-delta content-delta)`.
 (def (reasoning-parser-feed-piece!
@@ -437,7 +446,17 @@
              (%cas-control-word! p +REASONING-PHASE-CONTENT+ #f 0
                                  (if (fx> (string-length clean) 0) 1 0))
              (values flushed clean)))
-          ;; In INIT / REASONING phase: run compiled `:gerbil-parser` LALR(1) lexer & checkpoint!
+          ;; In INIT / REASONING phase: O(1) delimiter-free fastpath when worker already tagged
+          ;; `'reasoning` and no `<` delimiter can begin or close; otherwise run compiled `:gerbil-parser`!
+          ((reasoning-parser-fastpath-admissible?
+             (eq? worker-hint 'reasoning)
+             (fx= (string-length s.partial-buf) 0)
+             (not s.leading-thought-lbl?)
+             (%str-has-open-angle? piece))
+           (set! s.reasoning-acc-rev (cons piece s.reasoning-acc-rev))
+           (%cas-control-word! p +REASONING-PHASE-REASONING+ #f 1 0)
+           (values piece ""))
+          ;; Fallback: run compiled `:gerbil-parser` LALR(1) lexer & checkpoint!
           (else
            (let* ((joined0 (string-append s.partial-buf piece))
                   (joined  (if (and s.leading-thought-lbl? (fx>= (string-length joined0) 8))

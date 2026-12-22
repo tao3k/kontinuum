@@ -636,3 +636,76 @@
 (def (kv-regime-contraction-detected? (old-pos : :fixnum) (new-pos : :fixnum)) => :boolean
   (and (fx>= old-pos 512)
        (fx>= old-pos (fx* 4 (fxmax 1 new-pos)))))
+
+;; Stream-end KV position alignment law
+;; (`MultiturnQuiescentKvExcisionAndAsyncLifecycleLaw.lean` Section 1):
+;; on non-recurrent graphs, rewind pipelined overshoot to `pos-before + fed-len`
+;; instead of wiping the conversation KV prefix to `0`.
+(def (kv-sync-aligned-pos
+       (has-rec? : :boolean)
+       (pos-before : :fixnum)
+       (pos-after : :fixnum)
+       (fed-len : :fixnum)) => :fixnum
+  (let ((pb (fxmax 0 pos-before))
+        (pa (fxmax 0 pos-after))
+        (fl (fxmax 0 fed-len)))
+    (if (fx<= pb pa)
+      (let ((delta (fx- pa pb)))
+        (cond
+          ((fx<= delta fl) pa)
+          ((not has-rec?) (fx+ pb fl))
+          (else 0)))
+      (if (not has-rec?) pa 0))))
+
+;; Preemptible quiescent post-turn thought-KV excision admission law
+;; (`MultiturnQuiescentKvExcisionAndAsyncLifecycleLaw.lean` Section 2):
+;; strictly forbids recurrent graphs and active turns, ensuring bounded prefix
+;; progress `[pos-before .. pos-before + ans-toks]` inside `max-seq - 64`.
+(def (quiescent-think-excision-admissible?
+       (has-rec? : :boolean)
+       (think-toks : :fixnum)
+       (ans-toks : :fixnum)
+       (active-turns : :fixnum)
+       (pos-before : :fixnum)
+       (max-seq : :fixnum)
+       (slot-matched? : :boolean)
+       (kv-gen-matched? : :boolean)) => :boolean
+  (and (not has-rec?)
+       (fx> think-toks 0)
+       (fx>= ans-toks 8)
+       (fx= active-turns 0)
+       (fx>= pos-before 0)
+       (fx>= max-seq 64)
+       (fx<= (fx+ pos-before ans-toks) (fx- max-seq 64))
+       slot-matched?
+       kv-gen-matched?))
+
+;; Preemptible chunk progress step for quiescent thought-KV excision.
+(def (quiescent-excision-next-done
+       (done : :fixnum)
+       (ans-toks : :fixnum)
+       (chunk-cap : :fixnum)
+       (active-turns : :fixnum)) => :fixnum
+  (if (or (not (fx= active-turns 0)) (fx<= chunk-cap 0) (fx>= done ans-toks))
+    done
+    (fxmin ans-toks (fx+ done chunk-cap))))
+
+;; O(1) reasoning parser delimiter-free fastpath admission law
+;; (`MultiturnQuiescentKvExcisionAndAsyncLifecycleLaw.lean` Section 4).
+(def (reasoning-parser-fastpath-admissible?
+       (worker-hint-reasoning? : :boolean)
+       (partial-buf-empty? : :boolean)
+       (leading-label-done? : :boolean)
+       (has-angle-bracket? : :boolean)) => :boolean
+  (and worker-hint-reasoning?
+       partial-buf-empty?
+       leading-label-done?
+       (not has-angle-bracket?)))
+
+;; Turn-tail `room`-invariant hardware verify cap for diffusion horizon commits
+;; (`CoalescedQ4kBn16AndTurnTailHorizonConservationLaw.lean` Section 2):
+;; prevents transient turn-tail `room <= 7` from collapsing `block-size` down to 4.
+(def (horizon-commit-verify-cap
+       (df-vcap : :fixnum)
+       (df-hw : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 df-vcap) (fxmax 0 df-hw)))

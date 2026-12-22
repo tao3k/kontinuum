@@ -42,6 +42,8 @@
   +sse-keepalive-still-u8+
   encode-sse-delta-into!
   encode-sse-delta-u8
+  encode-sse-reasoning-delta-into!
+  encode-sse-reasoning-delta-u8
   encode-sse-tool-hdr-into!
   encode-sse-tool-hdr-u8
   encode-sse-tool-arg-into!
@@ -520,6 +522,17 @@
                       (cons "delta" (walist (list (cons "content" (s 'piece)))))
                       (cons "finish_reason" #!void))))))
 
+(defstaged-json-codec live-chat-sse-reasoning-delta
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (piece :str))
+  schema:
+    (lambda (s)
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) (s 'model-name)
+        (walist (list (cons "index" (s 'choice-idx))
+                      (cons "delta" (walist (list (cons "reasoning_content" (s 'piece)))))
+                      (cons "finish_reason" #!void))))))
+
 (defstaged-json-codec live-chat-sse-delta-nomodel
   format: 'sse
   include-done?: #f
@@ -630,6 +643,19 @@
     (if is-chat?
       (live-chat-sse-delta-nomodel-encode-u8 req-id created-s choice-idx piece)
       (live-text-sse-delta-nomodel-encode-u8 req-id created-s choice-idx piece))))
+
+(def (encode-sse-reasoning-delta-into! (dst : :u8vector) (off : :fixnum)
+                                       (req-id : :string) (created-s : :fixnum)
+                                       (model-name : :string) (choice-idx : :fixnum)
+                                       (piece : :string)) => :fixnum
+  (if (or (not (epistemic-wire-offset-valid? dst off)) (fx< choice-idx 0))
+    -1
+    (live-chat-sse-reasoning-delta-encode-into! dst off req-id created-s model-name choice-idx piece)))
+
+(def (encode-sse-reasoning-delta-u8 (req-id : :string) (created-s : :fixnum)
+                                    (model-name : :string) (choice-idx : :fixnum)
+                                    (piece : :string)) => :u8vector
+  (live-chat-sse-reasoning-delta-encode-u8 req-id created-s model-name choice-idx piece))
 
 (def (encode-sse-tool-hdr-into! (dst : :u8vector) (off : :fixnum)
                                      (req-id : :string) (created-s : :fixnum)
