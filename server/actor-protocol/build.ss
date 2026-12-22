@@ -24,6 +24,8 @@
         "cluster-router"
         "features/staging-transport/types"
         "features/staging-transport/objects"
+        "features/staging-transport/shannon-roofline-policy"
+        "features/staging-transport/ensemble-wire-adapter"
         "features/staging-transport/interface"
         "types"
         "objects"

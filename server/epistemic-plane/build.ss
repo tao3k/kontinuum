@@ -12,10 +12,11 @@
         "program-verifiers"
         "substrate-wave-actuator"
         "thought-graph-transducer-plane"
-        "byzantine-gossip-plane"
         "features/bucket-zero-gossip/types"
         "features/bucket-zero-gossip/objects"
+        "features/bucket-zero-gossip/plane-bridge"
         "features/bucket-zero-gossip/interface"
+        "byzantine-gossip-plane"
         "types"
         "objects"
         "interface")))

@@ -38,6 +38,7 @@
   +b0-gossip-max-words+
   (struct-out bucket-zero-gossip-state)
   create-bucket-zero-gossip-state
+  bucket-zero-advance-revocation-epoch!
   bucket-zero-pack-crdt-frame!
   bucket-zero-admit-crdt-frame!
   bucket-zero-gossip-stats
@@ -72,6 +73,20 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)))
+
+(def (bucket-zero-advance-revocation-epoch!
+       (st : bucket-zero-gossip-state)
+       (new-epoch : :fixnum)) => :fixnum
+  (using (s st :- bucket-zero-gossip-state)
+    (let lp ()
+      (let ((cur (atomic-fxbox-ref s.rev-epoch-af (memory-order acquire))))
+        (if (fx<= new-epoch cur)
+          cur
+          (if (fx= (atomic-fxbox-compare-and-swap!
+                     s.rev-epoch-af cur new-epoch (memory-order acquire-release))
+                   cur)
+            new-epoch
+            (lp)))))))
 
 ;; Pack local CRDT bitset snapshot into a 4 KiB Bucket-0 staging frame (`out-u8[base..base+4095]`).
 (def (bucket-zero-pack-crdt-frame!

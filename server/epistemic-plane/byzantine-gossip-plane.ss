@@ -24,7 +24,9 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane)
+        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge)
 
 (export
   ;; 1. 128B `still`-Slab Prometheus Telemetry & Collector
@@ -46,6 +48,8 @@
   admit-server-gossip-capsule!
   sync-server-gossip-from-peer!
   record-server-byzantine-gossip-wire-sync-join!
+  pack-server-bucket-zero-gossip-frame!
+  admit-server-bucket-zero-gossip-frame!
   revoke-server-byzantine-gossip-epoch!
 
   ;; 4. Re-exported Wire Envelope & Outcome Accessors
@@ -305,6 +309,33 @@
 (def (record-server-byzantine-gossip-wire-sync-join!) => :void
   (%bg-rec! 6 1)
   (void))
+
+;; Bucket-0 4 KiB staging frame wire projection for `byzantine-gossip-plane` (`48.04`).
+(def (pack-server-bucket-zero-gossip-frame!
+       (out-u8 : :u8vector) (base : :fixnum)
+       (peer-slot : :fixnum) (ucan-slot : :fixnum)
+       (epoch-seq : :integer) (risk-mnats : :integer)
+       node-opt: (node-opt #f)
+       peer-votes-field: (peer-votes-field : :fixnum := 0)) => :fixnum
+  (let* ((nd   (if (byzantine-capsule-mesh-node? node-opt)
+                 (:- node-opt byzantine-capsule-mesh-node)
+                 (default-byzantine-gossip-mesh-node)))
+         (mesh (byzantine-capsule-mesh-node-mesh nd)))
+    (bucket-zero-pack-mesh-bitset-frame!
+      out-u8 base mesh peer-slot ucan-slot epoch-seq risk-mnats
+      (current-byzantine-gossip-epoch) peer-votes-field)))
+
+(def (admit-server-bucket-zero-gossip-frame!
+       (st : bucket-zero-gossip-state)
+       (frame-u8 : :u8vector) (base : :fixnum)
+       node-opt: (node-opt #f)) => :symbol
+  (let* ((nd   (if (byzantine-capsule-mesh-node? node-opt)
+                 (:- node-opt byzantine-capsule-mesh-node)
+                 (default-byzantine-gossip-mesh-node)))
+         (mesh (byzantine-capsule-mesh-node-mesh nd)))
+    (bucket-zero-admit-mesh-bitset-frame!
+      st frame-u8 base mesh default-byzantine-gossip-telemetry-sink
+      (current-byzantine-gossip-epoch))))
 
 ;; Coupled bi-temporal 44-bit revocation epoch + surgical causal-cone purge
 ;; across BOTH the Byzantine Gossip cluster mesh node AND the shared

@@ -1,0 +1,280 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Live `EnsembleWireTransport` Implementation over `(actor-protocol +staging-transport)`
+;;; (`48.02`, `48.05`, `48.06`, `48.07`).
+;;;
+;;; Strictly ZERO OS mutexes, ZERO C/FFI imports, ZERO per-frame CLOS overhead
+;;; on the staging data plane:
+;;;   - Implements `:tao3k/kontinuum/reasoning/evolution/transport-interface#EnsembleWireTransport`
+;;;     directly on `staging-ensemble-wire-transport` (`final: #t`).
+;;;   - Maps `peer-did -> peer-slot` in a wait-free-read `ConcurrentTable` so
+;;;     peers `0..9` ride the fast UC staging ring while peers `>= 10` automatically
+;;;     deflect zero-error to the parallel IP escape channel (Apple TB5 10-QP law).
+;;;   - Supports standalone zero-mutex operation OR optional backing `ensemble-actor-host`
+;;;     delegation for control-plane mTLS actor messaging.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/interface
+        :std/sync/atomic
+        :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
+                 +interconnect-max-uc-qps+
+                 +interconnect-prov-still-loopback+)
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-kind-pd-capsule+
+                 +staging-law3-risk-cap-mnats+)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
+                 slab-buffer-pool
+                 make-slab-pool
+                 slab-pool-release!
+                 slab-pool-stats)
+        :tao3k/kontinuum/reasoning/evolution/transport-interface
+        "./objects.ss"
+        "./shannon-roofline-policy.ss")
+
+(export
+  +staging-raw-slab-prefix-bytes+
+  (struct-out staging-ensemble-wire-transport)
+  create-staging-ensemble-wire-transport
+  close-staging-ensemble-wire-transport!
+  staging-wire-transport-peer-slot
+  staging-wire-transport-send-shannon-capsule!
+  staging-wire-transport-last-receipt
+  staging-wire-transport-stats)
+
+;; Compact 16B fixed header prepended to `send-raw-slab!` payloads:
+;;   u32 stream-id | u32 block-idx | u32 tag-hash32 | u32 raw-bytes-len
+(def +staging-raw-slab-prefix-bytes+ 16)
+(def +staging-wire-rx-slab-bytes+    65536)
+(def +staging-wire-rx-pool-cap+      128)
+(def +staging-wire-scratch-bytes+    65552) ;; 64 KiB + 16B prefix
+
+(defstruct staging-ensemble-wire-transport
+  ((did                : :string)
+   (staging-ep         : staging-transport-endpoint)
+   (fallback-host      : :t)               ; optional `EnsembleWireTransport` or `#f`
+   (policy             : :t)               ; `StagingShannonRooflinePolicy.` profile
+   (peer-slot-map      : ConcurrentTable)  ; wait-free `peer-did -> fixnum slot`
+   (peer-addrs-map     : ConcurrentTable)  ; wait-free `peer-did -> list`
+   (next-slot-af       : AtomicFxBox)
+   (epoch-seq-af       : AtomicFxBox)
+   (raw-slabs-sent-af  : AtomicFxBox)
+   (rx-recycled-af     : AtomicFxBox)
+   (rx-slab-pool       : slab-buffer-pool)
+   (tx-scratch-u8      : :u8vector)        ; pre-allocated `##still-copy` 64 KiB+16B scratch
+   (listen-addr-ab     : AtomicBox)
+   (disconnect-hook-ab : AtomicBox)
+   (last-receipt-ab    : AtomicBox))
+  id: tao3k/kontinuum#staging-ensemble-wire-transport
+  final: #t)
+
+(def (create-staging-ensemble-wire-transport
+       (did : :string)
+       (fast-prov : :fixnum := +interconnect-prov-still-loopback+)
+       (path : :t := #f)
+       (qp-limit : :fixnum := +interconnect-max-uc-qps+)
+       (fallback-host : :t := #f)
+       (policy : :t := StagingLocalShmPolicy.))
+  => staging-ensemble-wire-transport
+  (unless (fx> (string-length did) 0)
+    (error "create-staging-ensemble-wire-transport: did must be non-empty" did))
+  (make-staging-ensemble-wire-transport
+    did
+    (create-staging-transport-endpoint fast-prov path qp-limit)
+    fallback-host
+    policy
+    (make-concurrent-table)
+    (make-concurrent-table)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 1)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-slab-pool +staging-wire-rx-slab-bytes+ +staging-wire-rx-pool-cap+)
+    (##still-copy (make-u8vector +staging-wire-scratch-bytes+ 0))
+    (make-atomic-box #f)
+    (make-atomic-box #f)
+    (make-atomic-box #f)))
+
+(def (close-staging-ensemble-wire-transport! (tr : staging-ensemble-wire-transport)) => :void
+  (using (t tr :- staging-ensemble-wire-transport)
+    (close-staging-transport-endpoint! t.staging-ep))
+  (void))
+
+;; Wait-free deterministic peer-did -> peer-slot assignment (`0..9` fast UC, `>=10` IP deflect).
+(def (staging-wire-transport-peer-slot
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string)) => :fixnum
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let ((existing (concurrent-table-ref t.peer-slot-map peer-did #f)))
+      (if (fixnum? existing)
+        (:- existing :fixnum)
+        (let ((assigned (atomic-fxbox-fetch-add! t.next-slot-af 1 (memory-order acquire-release))))
+          (concurrent-table-set! t.peer-slot-map peer-did assigned)
+          assigned)))))
+
+(def (%staging-wire-tag-hash32 (tag : :string)) => :fixnum
+  (let* ((n (string-length tag))
+         (u (make-u8vector n 0)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (u8vector-set! u i (fxand (char->integer (string-ref tag i)) #xFF))
+        (lp (fx+ i 1))))
+    (let ((h (fnv64-u8vector-range u 0 n)))
+      (if (fixnum? h)
+        (fxand h #xFFFFFFFF)
+        (:- (bitwise-and h #xFFFFFFFF) :fixnum)))))
+
+(def (%wire-did (tr : staging-ensemble-wire-transport)) => :string
+  (staging-ensemble-wire-transport-did tr))
+
+(def (%wire-actor-host (tr : staging-ensemble-wire-transport))
+  (let ((fh (staging-ensemble-wire-transport-fallback-host tr)))
+    (if (EnsembleWireTransport? fh)
+      (EnsembleWireTransport-actor-host fh)
+      #f)))
+
+(def (%wire-listen! (tr : staging-ensemble-wire-transport) addr)
+  (using (t tr :- staging-ensemble-wire-transport)
+    (atomic-box-set! t.listen-addr-ab addr (memory-order release))
+    (if (EnsembleWireTransport? t.fallback-host)
+      (EnsembleWireTransport-listen! t.fallback-host addr)
+      addr)))
+
+(def (%wire-connect! (tr : staging-ensemble-wire-transport) (peer-did : :string) (addrs : :list))
+  (using (t tr :- staging-ensemble-wire-transport)
+    (concurrent-table-set! t.peer-addrs-map peer-did addrs)
+    (let ((slot (staging-wire-transport-peer-slot tr peer-did)))
+      (if (EnsembleWireTransport? t.fallback-host)
+        (EnsembleWireTransport-connect! t.fallback-host peer-did addrs)
+        slot))))
+
+(def (%wire-disconnect-peer! (tr : staging-ensemble-wire-transport) (peer-did : :string)) => :void
+  (using (t tr :- staging-ensemble-wire-transport)
+    (concurrent-table-delete! t.peer-slot-map peer-did)
+    (concurrent-table-delete! t.peer-addrs-map peer-did)
+    (when (EnsembleWireTransport? t.fallback-host)
+      (EnsembleWireTransport-disconnect-peer! t.fallback-host peer-did))
+    (let ((hk (atomic-box-ref t.disconnect-hook-ab (memory-order acquire))))
+      (when (procedure? hk)
+        (hk peer-did))))
+  (void))
+
+(def (%wire-set-disconnect-hook! (tr : staging-ensemble-wire-transport) hook) => :void
+  (using (t tr :- staging-ensemble-wire-transport)
+    (atomic-box-set! t.disconnect-hook-ab hook (memory-order release))
+    (when (EnsembleWireTransport? t.fallback-host)
+      (EnsembleWireTransport-set-disconnect-hook! t.fallback-host hook)))
+  (void))
+
+(def (%wire-listen-data! (tr : staging-ensemble-wire-transport) addr (lanes : :fixnum)) => :list
+  (using (t tr :- staging-ensemble-wire-transport)
+    (if (EnsembleWireTransport? t.fallback-host)
+      (EnsembleWireTransport-listen-data! t.fallback-host addr lanes)
+      (list addr))))
+
+(def (%wire-connect-data! (tr : staging-ensemble-wire-transport) (peer-did : :string) (lane-addrs : :list))
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let ((slot (staging-wire-transport-peer-slot tr peer-did)))
+      (if (EnsembleWireTransport? t.fallback-host)
+        (EnsembleWireTransport-connect-data! t.fallback-host peer-did lane-addrs)
+        slot))))
+
+;; Zero-shackle `EnsembleWireTransport-send-raw-slab!` over the 32 MiB 4-bucket staging ring.
+(def (%wire-send-raw-slab!
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string) (actor-name : :string) (tag : :string)
+       (stream-id : :fixnum) (block-idx : :fixnum) (raw-bytes : :u8vector)) => :void
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let* ((slot  (staging-wire-transport-peer-slot tr peer-did))
+           (rlen  (u8vector-length raw-bytes))
+           (tlen  (fx+ +staging-raw-slab-prefix-bytes+ rlen))
+           (buf   (if (fx<= tlen +staging-wire-scratch-bytes+)
+                    t.tx-scratch-u8
+                    (make-u8vector tlen 0)))
+           (thash (%staging-wire-tag-hash32 tag))
+           (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
+      (u8-put-u32-le! buf 0 (fxand stream-id #xFFFFFFFF))
+      (u8-put-u32-le! buf 4 (fxand block-idx #xFFFFFFFF))
+      (u8-put-u32-le! buf 8 thash)
+      (u8-put-u32-le! buf 12 rlen)
+      (when (fx> rlen 0)
+        (subu8vector-move! raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+))
+      (let ((rcpt (staging-transport-send-capsule!
+                    t.staging-ep +staging-kind-pd-capsule+ slot 1 eseq 0 buf tlen 0 0)))
+        (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
+        (if (eq? (staging-tx-receipt-route rcpt) 'rejected)
+          (error "staging-ensemble-wire-transport: fail-closed raw-slab send rejected"
+                 peer-did actor-name (staging-tx-receipt-status rcpt))
+          (atomic-fxbox-fetch-add! t.raw-slabs-sent-af 1 (memory-order relaxed))))))
+  (void))
+
+(def (%wire-recycle-rx-slab! (tr : staging-ensemble-wire-transport) (buf : :u8vector)) => :boolean
+  (using (t tr :- staging-ensemble-wire-transport)
+    (if (EnsembleWireTransport? t.fallback-host)
+      (EnsembleWireTransport-recycle-rx-slab! t.fallback-host buf)
+      (let ((ok? (slab-pool-release! t.rx-slab-pool buf)))
+        (when ok?
+          (atomic-fxbox-fetch-add! t.rx-recycled-af 1 (memory-order relaxed)))
+        ok?))))
+
+(implement EnsembleWireTransport staging-ensemble-wire-transport
+  (did %wire-did)
+  (actor-host %wire-actor-host)
+  (listen! %wire-listen!)
+  (connect! %wire-connect!)
+  (disconnect-peer! %wire-disconnect-peer!)
+  (set-disconnect-hook! %wire-set-disconnect-hook!)
+  (listen-data! %wire-listen-data!)
+  (connect-data! %wire-connect-data!)
+  (send-raw-slab! %wire-send-raw-slab!)
+  (recycle-rx-slab! %wire-recycle-rx-slab!))
+
+;; Shannon-Roofline guided capsule dispatch over `staging-ensemble-wire-transport`.
+(def (staging-wire-transport-send-shannon-capsule!
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string)
+       (kind : :fixnum)
+       (ucan-slot : :fixnum)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       (payload-u8 : :u8vector)
+       (raw-payload-len : :fixnum)) => staging-tx-receipt
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let* ((plan (staging-shannon-select-plan
+                   t.policy raw-floor-q16 fresh? live-h-mbits margin-milli
+                   raw-payload-len risk-mnats))
+           (slot (staging-wire-transport-peer-slot tr peer-did))
+           (eseq (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release)))
+           (eff-len (fxmin (u8vector-length payload-u8)
+                           (staging-framing-plan-effective-payload-bytes plan)))
+           (rcpt (if (not (staging-framing-plan-admitted-by-law3? plan))
+                   (make-staging-tx-receipt
+                     (if (> risk-mnats +staging-law3-risk-cap-mnats+)
+                       'fail-closed-law3
+                       'fail-closed-oversize)
+                     'rejected (staging-framing-plan-bucket-class plan) -1 0 eseq)
+                   (staging-transport-send-capsule!
+                     t.staging-ep kind slot ucan-slot eseq risk-mnats payload-u8 eff-len 0 0))))
+      (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
+      rcpt)))
+
+(def (staging-wire-transport-last-receipt (tr : staging-ensemble-wire-transport))
+  (atomic-box-ref (staging-ensemble-wire-transport-last-receipt-ab tr) (memory-order acquire)))
+
+(def (staging-wire-transport-stats (tr : staging-ensemble-wire-transport)) => :list
+  (using (t tr :- staging-ensemble-wire-transport)
+    (append
+      `((did . ,t.did)
+        (assigned-peers . ,(concurrent-table-size t.peer-slot-map))
+        (raw-slabs-sent . ,(atomic-fxbox-ref t.raw-slabs-sent-af (memory-order acquire)))
+        (rx-slabs-recycled . ,(atomic-fxbox-ref t.rx-recycled-af (memory-order acquire)))
+        (rx-pool . ,(slab-pool-stats t.rx-slab-pool)))
+      (staging-transport-stats t.staging-ep))))

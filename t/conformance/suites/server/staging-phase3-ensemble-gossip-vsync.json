@@ -1,0 +1,22 @@
+{
+  "name": "staging-phase3-ensemble-gossip-vsync",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/shannon-roofline-policy.ss",
+    "server/actor-protocol/features/staging-transport/ensemble-wire-adapter.ss",
+    "server/epistemic-plane/features/bucket-zero-gossip/plane-bridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-phase3-ensemble-gossip-vsync-test.ss"
+  ],
+  "fault": {
+    "anchor": "crdtSlots' = (if (((riskMnats <= 105) and (msgEpoch >= revocationEpoch))) crdtSlots.union(Set(slotId)) else crdtSlots),",
+    "mutant": "crdtSlots' = crdtSlots.union(Set(slotId)),"
+  }
+}
