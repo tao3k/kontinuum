@@ -18,6 +18,8 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 effective-stability-cap-n)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-has-recurrent?)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
@@ -52,6 +54,7 @@
    cjk-uniq16
    cjk-sustained-periods
    cjk-rollback!
+   cjk-reset!
    cjk-ngram-breakers
    cjk-horizon-observe!
    cjk-horizon-bans
@@ -91,6 +94,7 @@
     (.@ cjkf verdict-uniq16)
     (.@ cjkf verdict-sustained-periods)
     (.@ cjkf rollback-observer!)
+    (.@ cjkf reset-observer!)
     (.@ cjkf ngram-breaker-tokens)
     (.@ cjkf horizon-observe-obs!)
     (.@ cjkf horizon-query-ban-toks)
@@ -148,7 +152,8 @@
        pre-sil-mm:       (pre-sil-mm #f)
        pre-kv-pos:       (pre-kv-pos -1)
        pre-has-recur?:   (pre-has-recur? #f)
-       on-prog-rollback!: (on-prog-rollback! #f))
+       on-prog-rollback!: (on-prog-rollback! #f)
+       allow-retroactive-truncate?: (allow-retroactive-truncate? : :boolean := #t))
   (if (not stab)
     (values n-acc #f esc-used forced-closed?)
     (using (d disp :- turn-stability-dispatch)
@@ -233,7 +238,7 @@
                          (and hard? (not (or per? rec? c-skel? reg-esc?))))))
            (veto?  (stability-triggers-hard-veto? (or per? rec?) c-skel? stop? reg-esc? c-stalls))
            (esc?   (or veto? (and c-stag? (fx>= c-stalls 2))))
-           (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc))
+           (cap-n  (effective-stability-cap-n allow-retroactive-truncate? veto? n-acc))
            (next-esc esc-used)
            (next-fc  forced-closed?))
       (when (and veto? (fx> (fx- n-acc cap-n) 0))
@@ -270,17 +275,18 @@
       (when (fx> cap-n 1)
         (d.ds-commit-partial-wave! stab (fx- cap-n 1) (fx- cap-n 1)))
       (when (or veto? (fx>= c-exc-p 0))
-        (let* ((drop (fx- n-acc cap-n)))
+        (let* ((drop (fx- n-acc cap-n))
+               (eff-exc-p (if allow-retroactive-truncate? c-exc-p -1)))
           (if (procedure? on-prog-rollback!)
-            (on-prog-rollback! drop c-exc-p (and (d.df-engine? df) #t))
+            (on-prog-rollback! drop eff-exc-p (and (d.df-engine? df) #t))
             (let* ((cur-p (if (fx>= pre-kv-pos 0) pre-kv-pos (:- (gpu-prog-pos prog) :fixnum)))
                    (rec?  (if prog (gpu-prog-has-recurrent? prog) pre-has-recur?))
                    (tgt-p (cond
-                            ((and (fx>= c-exc-p 0)
+                            ((and (fx>= eff-exc-p 0)
                                   (not rec?)
-                                  (fx< c-exc-p cur-p))
-                             (gpu-prog-set-pos! prog c-exc-p)
-                             c-exc-p)
+                                  (fx< eff-exc-p cur-p))
+                             (gpu-prog-set-pos! prog eff-exc-p)
+                             eff-exc-p)
                             ((and (fx> drop 0) (not rec?))
                              (let ((np (fxmax 0 (fx- cur-p drop))))
                                (gpu-prog-set-pos! prog np)

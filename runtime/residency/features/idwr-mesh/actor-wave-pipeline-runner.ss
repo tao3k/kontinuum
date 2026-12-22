@@ -116,6 +116,7 @@
                  turn-stability-dispatch-cjk-uniq16
                  turn-stability-dispatch-cjk-sustained-periods
                  turn-stability-dispatch-cjk-rollback!
+                 turn-stability-dispatch-cjk-reset!
                  turn-stability-dispatch-cjk-ngram-breakers
                  turn-stability-dispatch-cjk-horizon-observe!
                  turn-stability-dispatch-cjk-horizon-bans
@@ -233,6 +234,7 @@
       d.cjk-uniq16
       d.cjk-sustained-periods
       d.cjk-rollback!
+      d.cjk-reset!
       d.cjk-ngram-breakers
       d.cjk-horizon-observe!
       d.cjk-horizon-bans
@@ -323,20 +325,12 @@
                          (governance-directive-ban-toks dir)
                          (governance-directive-delta dir)))
             ((eq? k 'veto-rollback)
-             (let* ((drop  (governance-directive-veto-drop dir))
-                    (exc-p (governance-directive-excise-pos dir))
-                    (cur-p (:- (gpu-prog-pos e.prog) :fixnum))
-                    (tgt-p (cond
-                             ((and (fx>= exc-p 0) (not has-rec?) (fx< exc-p cur-p))
-                              (gpu-prog-set-pos! e.prog exc-p)
-                              exc-p)
-                             ((and (fx> drop 0) (not has-rec?))
-                              (let ((np (fxmax pos-start (fx- cur-p drop))))
-                                (gpu-prog-set-pos! e.prog np)
-                                np))
-                             (else cur-p))))
+             ;; Forward-causal async governance (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean`):
+             ;; never rewind `gpu-prog-pos` asynchronously behind Stage 1's committed wave;
+             ;; arm DFlash cooldown strictly at the current committed position with zero rewind.
+             (let ((cur-p (:- (gpu-prog-pos e.prog) :fixnum)))
                (when (and e.df-ok? (governance-directive-veto-dflash? dir))
-                 (df-veto! e.df tgt-p (fx> drop 0)))))
+                 (df-veto! e.df cur-p #f))))
             ((eq? k 'force-close-think)
              (when in-think?
                (set! in-think? #f)
@@ -393,8 +387,11 @@
                                  (kvp   (wave-stage-packet-cur-kv-pos pkt))
                                  (hrec? (wave-stage-packet-has-recurrent? pkt)))
                             (drain-piece-obs!)
-                            (when (and pex? e.cgov e.cac-on-exit!)
-                              (e.cac-on-exit! e.cgov))
+                            (when pex?
+                              (when (and e.cobs e.stab-disp)
+                                ((turn-stability-dispatch-cjk-reset! e.stab-disp) e.cobs))
+                              (when (and e.cgov e.cac-on-exit!)
+                                (e.cac-on-exit! e.cgov)))
                             (set-box! tap-d-box (wave-stage-packet-tap-d pkt))
                             (let-values (((cap-n stop? next-esc next-fc)
                                           (if (and e.stab proxy-disp)
@@ -408,12 +405,13 @@
                                               pre-sil-mm: smm
                                               pre-kv-pos: kvp
                                               pre-has-recur?: hrec?
+                                              allow-retroactive-truncate?: #f
                                               on-prog-rollback!:
-                                              (lambda (drop exc-p df-v?)
+                                              (lambda (_drop _exc-p df-v?)
                                                 (governance-mailbox-publish!
                                                   gov-mb
                                                   (make-governance-directive
-                                                    'veto-rollback '() 0 -1 0.0 drop exc-p df-v?)
+                                                    'veto-rollback '() 0 -1 0.0 0 -1 df-v?)
                                                   #f)))
                                             (values n-acc #f esc-used fc?))))
                               (set! esc-used next-esc)
@@ -428,6 +426,8 @@
                                             (fx< (fx+ em-b cap-n 2) e.max-tokens)))
                                      (hard-stop? (and stop? (not force-close?))))
                                 (when force-close?
+                                  (when (and e.cobs e.stab-disp)
+                                    ((turn-stability-dispatch-cjk-reset! e.stab-disp) e.cobs))
                                   (when (and e.cgov e.cac-on-exit!)
                                     (e.cac-on-exit! e.cgov))
                                   (governance-mailbox-publish!

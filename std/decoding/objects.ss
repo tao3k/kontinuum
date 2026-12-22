@@ -39,6 +39,10 @@
   telescoping-calibrated-el-milli
   telescoping-calibrated-el-milli/cfg
   telescoping-calibrated-el-milli/meta
+  effective-stability-cap-n
+  paragraph-loop-effective-min-match
+  think-close-by-skeleton-admissible?
+  prewarm-aligned-small-delta-chunks
   prefetch-h-cap-mbits
   prefetch-h-cap-mbits/cfg
   prefetch-h-cap-mbits/meta

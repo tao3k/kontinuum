@@ -17,6 +17,8 @@
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `Any`.
 
 (import (only-in :clan/poo/object .def .o .@ object? force-object)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 paragraph-loop-effective-min-match)
         :tao3k/kontinuum/std/cjk/objects
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/profiles/config/dynamical-stability
@@ -428,35 +430,44 @@
             (list (s32vector-ref tail (fx- tlen p)))
             (try-p (fx+ p 1))))))))
 
-;; O(W) zero-alloc paragraph-scale contiguous-suffix detector (`L_min = 10` tokens across
-;; `p in 10..240`). Catches long paragraph attractors at token #10 of copy #2 and returns
-;; only the single next predicted continuation token `tail[i + 1]`.
+;; O(W) zero-alloc paragraph-scale contiguous-suffix detector (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean`):
+;; uses `max(8, min-match)` (`10`) on CJK ideograph prose and `max(24, 2 * min-match)` (`24`)
+;; on pure non-CJK ASCII/code suffixes so repeated function/class headers never false-veto.
 (def (cjk-stability-observer-paragraph-loop-tokens
        (obs : cjk-stability-observer)
        (min-match : :fixnum := 10)) => :list
   (let* ((tail obs.tail)
+         (fvec obs.flags)
          (tlen obs.len)
-         (mlen (fxmax 8 min-match)))
-    (if (fx< tlen (fx* mlen 2))
+         (base (fxmax 8 min-match)))
+    (if (fx< tlen (fx* base 2))
       '()
-      (let* ((s0  (fx- tlen mlen))
-             (lim (fx- s0 1))
-             (t-end (s32vector-ref tail (fx- tlen 1))))
-        (let scan ((i lim :- :fixnum))
-          (if (fx< i (fx- mlen 1))
-            '()
-            (if (and (fx= (s32vector-ref tail i) t-end)
-                     (let cmp ((k 1 :- :fixnum))
-                       (cond
-                         ((fx>= k mlen) #t)
-                         ((fx= (s32vector-ref tail (fx- i k))
-                               (s32vector-ref tail (fx- (fx- tlen 1) k)))
-                          (cmp (fx+ k 1)))
-                         (else #f))))
-              ;; Matched contiguous suffix of length `mlen` ending at `i` (`p = tlen - 1 - i >= mlen`)!
-              ;; Return strictly the single next predicted continuation token `tail[i + 1]`.
-              (list (s32vector-ref tail (fx+ i 1)))
-              (scan (fx- i 1)))))))))
+      (let* ((has-cjk? (let chk ((k 0 :- :fixnum))
+                         (cond
+                           ((fx>= k base) #f)
+                           ((not (fx= (fxand (u8vector-ref fvec (fx- (fx- tlen 1) k)) +CJK-FLAG-IDEOGRAPH+) 0)) #t)
+                           (else (chk (fx+ k 1))))))
+             (mlen     (paragraph-loop-effective-min-match base has-cjk?)))
+        (if (fx< tlen (fx* mlen 2))
+          '()
+          (let* ((s0  (fx- tlen mlen))
+                 (lim (fx- s0 1))
+                 (t-end (s32vector-ref tail (fx- tlen 1))))
+            (let scan ((i lim :- :fixnum))
+              (if (fx< i (fx- mlen 1))
+                '()
+                (if (and (fx= (s32vector-ref tail i) t-end)
+                         (let cmp ((k 1 :- :fixnum))
+                           (cond
+                             ((fx>= k mlen) #t)
+                             ((fx= (s32vector-ref tail (fx- i k))
+                                   (s32vector-ref tail (fx- (fx- tlen 1) k)))
+                              (cmp (fx+ k 1)))
+                             (else #f))))
+                  ;; Matched contiguous suffix of length `mlen` ending at `i` (`p = tlen - 1 - i >= mlen`)!
+                  ;; Return strictly the single next predicted continuation token `tail[i + 1]`.
+                  (list (s32vector-ref tail (fx+ i 1)))
+                  (scan (fx- i 1)))))))))))
 
 ;; `SB-55a` (`RED-NEG-SB-63` / `RED-NEG-SB-64`): Fixed-size O(1)-memory (`2048` slots, `<= 64 KiB`)
 ;; session-persistent 2-probe 4-gram horizon ring with `64`-turn epoch decay.

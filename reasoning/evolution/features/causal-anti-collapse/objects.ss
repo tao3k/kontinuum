@@ -31,6 +31,8 @@
 
 (import (only-in :clan/poo/object .def .o .mix)
         (only-in :std/string/misc string-trim)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 think-close-by-skeleton-admissible?)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
                  epistemic-fnv1a-64-normalized)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
@@ -538,7 +540,7 @@
                                    (fx< s.excises-used 6)))
                   (exc-pos   (if do-excise? s.clean-kv-pos -1))
                   (close-th? (and s.in-think?
-                                  (or cskel?
+                                  (or (think-close-by-skeleton-admissible? s.in-think? cskel? next-st)
                                       (fx>= next-debt th-lim)
                                       (and (fx>= next-r +causal-tau-close-think-milli+)
                                            (fx>= next-st 2)))))

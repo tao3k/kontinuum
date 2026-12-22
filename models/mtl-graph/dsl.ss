@@ -37,6 +37,8 @@
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  +oopp-prefill-rc-timeout+ oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 prewarm-aligned-small-delta-chunks)
         (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -537,7 +539,12 @@
       0
       (let* ((chunk-cfg (*prefill-chunk-size*))
              (chunk-sz  (max 1 (min 2048 (if (> chunk-cfg 0) chunk-cfg 1))))
-             (chunks    (plan-optimal-prefill-chunks n chunk-sz))
+             (pdrv      (pre-wired-expert-slab-driver-for-prog g))
+             (inram?    (and (pre-wired-expert-slab-driver? pdrv)
+                             (pre-wired-expert-slab-driver-inram-strided? pdrv)))
+             (chunks    (if (and inram? (<= n 31) (>= chunk-sz 16))
+                          (prewarm-aligned-small-delta-chunks #t n)
+                          (plan-optimal-prefill-chunks n chunk-sz)))
              (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
              (tot-pf    (or total-pf-opt (+ (gpu-prog-pos g) n)))
              (pos0      (gpu-prog-pos g))

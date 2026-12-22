@@ -168,6 +168,7 @@
          (cac-obs-tok!       (and stab (.@ cac observe-token!)))
          (cac-obs-piece!     (and stab (.@ cac observe-piece!)))
          (cac-on-exit!       (and stab (.@ cac on-phase-exit!)))
+         (cjk-reset!         (and stab (.@ cjkf reset-observer!)))
          (s32b  (and (c4-rewriter-stack? c4-opt)
                      (let ((b (c4-rewriter-stack-super32-bank c4-opt)))
                        (and (super32-layer-bank? b) b))))
@@ -436,6 +437,7 @@
                                 (set! in-think? #f)
                                 (set! forced-closed? #t)
                                 (pb-set-eos-redir! ws -1)
+                                (when cobs (cjk-reset! cobs))
                                 (when cgov (cac-on-exit! cgov))
                                 (let ((eff-pc (if (pair? eos-ids) (append pc-bans eos-ids) pc-bans)))
                                   (when (pair? eff-pc)
@@ -459,6 +461,7 @@
                             (set! in-think? #f)
                             (pb-set-eos-redir! ws -1)
                             ;; Surgically rehabilitate all stale think-phase bans across phase boundary.
+                            (when cobs (cjk-reset! cobs))
                             (when cgov (cac-on-exit! cgov))
                             ;; Arm structural empty-answer EOS barrier until >= 8 non-whitespace Answer
                             ;; tokens are emitted so `\n\n<eos>` right after `</think>` / `<channel|>` never
@@ -476,6 +479,7 @@
                                 (set! in-think? #f)
                                 (set! forced-closed? #t)
                                 (pb-set-eos-redir! ws -1)
+                                (when cobs (cjk-reset! cobs))
                                 (when cgov (cac-on-exit! cgov))
                                 (let ((eff-pc (if (pair? eos-ids) (append pc-bans eos-ids) pc-bans)))
                                   (when (pair? eff-pc)

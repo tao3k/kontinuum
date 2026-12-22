@@ -831,3 +831,54 @@
                           (fx+ (quotient (* d1 c-b2) q16-min)
                                (quotient (* d-tail c-fr) q16-min)))))
         (fxmin cap-m sc))))
+
+;; Zero-schizophrenia forward-causal stability cap (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean` Section 1):
+;; In an asynchronous pipelined decode loop where Stage 1 has already committed `n-acc` tokens
+;; to GPU KV and started the next wave from `acc[n-acc - 1]`, Stage 2 MUST preserve `cap-n = n-acc`
+;; (`drop = 0`) and apply governance strictly forward-causally, while synchronous execution preserves
+;; exact retroactive single-token truncation (`cap-n = 1`).
+(def (effective-stability-cap-n
+       (allow-retroactive-trunc? : :boolean)
+       (veto? : :boolean)
+       (n-acc : :fixnum)) => :fixnum
+  (if (and allow-retroactive-trunc? veto? (fx> n-acc 1))
+    1
+    n-acc))
+
+;; Syntax-safe paragraph-loop minimum contiguous match length (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean` Section 2):
+;; CJK ideograph prose preserves `max(8, base-min)` (`10`), while pure non-CJK ASCII/code suffixes
+;; require `max(24, 2 * base-min)` (`24`) contiguous tokens so repeated function/class headers never false-veto.
+(def (paragraph-loop-effective-min-match
+       (base-min : :fixnum)
+       (suffix-has-cjk? : :boolean)) => :fixnum
+  (let ((b (fxmax 8 base-min)))
+    (if suffix-has-cjk?
+      b
+      (fxmax 24 (fx* 2 b)))))
+
+;; Sustained skeleton-loop think-closure guard (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean` Section 2):
+;; prevents isolated numbered-list items (`Line 1:`, `Line 2:`) from force-injecting `</think>` mid-line
+;; while still closing sustained consecutive skeleton loops (`next-stalls >= 3`).
+(def (think-close-by-skeleton-admissible?
+       (in-think? : :boolean)
+       (cskel? : :boolean)
+       (next-stalls : :fixnum)) => :boolean
+  (and in-think? cskel? (fx>= next-stalls 3)))
+
+;; Prewarm-aligned small-delta multi-turn prefill partition (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean` Section 3):
+;; partitions any In-RAM Strided small delta `1 <= n <= 31` into at most 3 chunks whose sum equals `n`
+;; and whose widths all belong to the SilenceWarm prewarmed set `{1..8, 12, 16}` (`0` cold compiles).
+(def (%prewarm-small-sub16 (n : :fixnum)) => :list
+  (cond
+    ((fx<= n 0) '())
+    ((or (fx<= n 8) (fx= n 12) (fx= n 16)) (list n))
+    (else (list 8 (fx- n 8)))))
+
+(def (prewarm-aligned-small-delta-chunks
+       (inram-strided? : :boolean)
+       (n : :fixnum)) => :list
+  (cond
+    ((fx<= n 0) '())
+    ((or (not inram-strided?) (fx>= n 32)) (list n))
+    ((fx<= n 16) (%prewarm-small-sub16 n))
+    (else (cons 16 (%prewarm-small-sub16 (fx- n 16))))))
