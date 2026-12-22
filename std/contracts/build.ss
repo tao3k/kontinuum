@@ -12,6 +12,7 @@
         "protocols"
         "rate-distortion"
         "roofline"
+        "tail-stability"
         "capability-mop"
         "blind-gpu-device-capability"
         "host-thread-port-capability"

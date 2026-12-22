@@ -20,13 +20,15 @@
         "types.ss"
         "protocols.ss"
         "rate-distortion.ss"
-        "roofline.ss")
+        "roofline.ss"
+        "tail-stability.ss")
 
 (export
   (import: "types.ss")
   (import: "protocols.ss")
   (import: "rate-distortion.ss")
   (import: "roofline.ss")
+  (import: "tail-stability.ss")
   AlgorithmEngineBase.
   AlgorithmEngineClass
   engine-describe

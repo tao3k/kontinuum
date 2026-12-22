@@ -206,13 +206,16 @@
           (lp (fx+ i 1)))))
     out))
 
-(def (%sm-median-us (ops : :u32vector) (n-ops : :fixnum) (batch-iters : :fixnum) (samples : :fixnum))
-  ((.@ MetalTapeActuator. dispatch-ns!) ops n-ops 4)
+(def (%sm-timing-stats (ops : :u32vector) (n-ops : :fixnum) (batch-iters : :fixnum) (samples : :fixnum))
+  ;; Warm up Apple Silicon GPU P-state (DVFS lock) before measuring steady-state p50 & tail!
+  ((.@ MetalTapeActuator. dispatch-ns!) ops n-ops 24)
   (let lp ((s 0) (acc '()))
     (if (fx>= s samples)
       (let* ((sorted (list-sort fl< acc))
-             (med    (list-ref sorted (fxquotient samples 2))))
-        (fl/ med (fl* (exact->inexact batch-iters) 1000.0)))
+             (denom  (fl* (exact->inexact batch-iters) 1000.0))
+             (p50    (fl/ (list-ref sorted (fxquotient samples 2)) denom))
+             (tail   (fl/ (list-ref sorted (fx- samples 1)) denom)))
+        (values p50 tail))
       (let ((ns ((.@ MetalTapeActuator. dispatch-ns!) ops n-ops batch-iters)))
         (lp (fx+ s 1) (cons (exact->inexact ns) acc))))))
 
@@ -286,10 +289,24 @@
                          reason: 'release-shannon-metal-arena-gpu-fixtures
                          overrides: '((metal-device . #t))))
 
-(def (%sm-silu h-expr smode)
-  (if (eq? smode 'exp2-clamped)
-    `(/ ,h-expr (+ (f 1.0) (call exp2 (call fmax (f -88.0) (* (- (f 0.0) ,h-expr) (f 1.44269504))))))
-    `(/ ,h-expr (+ (f 1.0) (expf (- (f 0.0) ,h-expr))))))
+(def (%sm-vtype (base : :symbol) (vw : :fixnum)) => :symbol
+  (case vw
+    ((4) (case base ((char) 'char4) ((half) 'half4) (else 'float4)))
+    ((2) (case base ((char) 'char2) ((half) 'half2) (else 'float2)))
+    (else base)))
+
+(def (%sm-silu h-expr smode (vw 1) (base-ft 'float))
+  (let* ((ft   (%sm-vtype base-ft vw))
+         (half? (eq? base-ft 'half))
+         (sone (if half? '(call half (f 1.0)) '(f 1.0)))
+         (slog (if half? '(call half (f 1.44269504)) '(f 1.44269504)))
+         (slo  (if half? '(call half (f -14.0)) '(f -88.0)))
+         (szero (if half? '(call half (f 0.0)) '(f 0.0)))
+         (zero (if (fx> vw 1) `(call ,ft ,szero) szero))
+         (lo   (if (fx> vw 1) `(call ,ft ,slo) slo)))
+    (if (eq? smode 'exp2-clamped)
+      `(/ ,h-expr (+ ,sone (call exp2 (call fmax ,lo (* (- ,zero ,h-expr) ,slog)))))
+      `(/ ,h-expr (+ ,sone (expf (- ,zero ,h-expr)))))))
 
 (def (%sm-reduce-stmts Lm tg-size rmode)
   (let ((n-sgs (fxquotient tg-size 32)))
@@ -386,72 +403,77 @@
                     ,(st-y '(+ row_off i) `(* (+ (* silu uv) xv) (ref W2 i))))))))
 
 ;; Persistent Joint Register Arena with live Metal 3 Shannon Source-Coding
-;; (`fp32-raw` | `fp16-packed` half | `int8-affine` char + per-tensor scale)!
+;; (`fp32-raw` | `fp16-packed` half | `int8-affine` char + per-tensor scale),
+;; packed SIMD vector memory lowering (`char4`/`half4`/`float4` for `vw=4`),
+;; and native 2x-throughput FP16 register-arena ALU for coded modes (with FP32
+;; RMSNorm reduction so `ssq` never overflows)!
 (def (%sm-build-persistent-coded fn-sym cmode smode vw tg-size rmode)
   (let* ((Lm     MetalTileLowering.)
          (n-sgs  (fxquotient tg-size 32))
-         (elems  (fxquotient 2048 tg-size))
-         (chunks (fxquotient elems vw))
-         (ld-x   (lambda (ie) (case cmode
-                                ((int8-affine) `(* (call float (ref X ,ie)) (f ,+sm-sx+)))
-                                ((fp16-packed) `(call float (ref X ,ie)))
-                                (else          `(ref X ,ie)))))
-         (ld-r   (lambda (ie) (case cmode
-                                ((int8-affine) `(* (call float (ref R ,ie)) (f ,+sm-sr+)))
-                                ((fp16-packed) `(call float (ref R ,ie)))
-                                (else          `(ref R ,ie)))))
-         (ld-u   (lambda (ie) (case cmode
-                                ((int8-affine) `(* (call float (ref U ,ie)) (f ,+sm-su+)))
-                                ((fp16-packed) `(call float (ref U ,ie)))
-                                (else          `(ref U ,ie)))))
+         (chunks (fxmax 1 (fxquotient 2048 (fx* tg-size vw))))
+         (coded? (or (eq? cmode 'int8-affine) (eq? cmode 'fp16-packed)))
+         (base-t (case cmode ((int8-affine) 'char) ((fp16-packed) 'half) (else 'float)))
+         (c-base (if coded? 'half 'float))
+         (io-t   (%sm-vtype base-t vw))
+         (wt-t   (%sm-vtype 'float vw))
+         (cmp-t  (%sm-vtype c-base vw))
+         (ct-t   (%sm-vtype 'char vw))
+         (ht-t   (%sm-vtype 'half vw))
+         (f32-t  (%sm-vtype 'float vw))
+         (ld-vec (lambda (arr ie sc)
+                   (case cmode
+                     ((int8-affine) `(* (call ,cmp-t (ref ,arr ,ie)) (call half (f ,sc))))
+                     ((fp16-packed) `(ref ,arr ,ie))
+                     (else          `(ref ,arr ,ie)))))
+         (ld-w   (lambda (arr ie)
+                   (if coded? `(call ,cmp-t (ref ,arr ,ie)) `(ref ,arr ,ie))))
          (st-y   (lambda (ie expr)
                    (case cmode
                      ((int8-affine)
                       `(set! (ref Y ,ie)
-                             (call char (call rint (call fmax (f -127.0) (call fmin (f 127.0) (* ,expr (f ,(fl/ 1.0 +sm-sy+)))))))))
+                             (call ,ct-t (call rint (call clamp (* ,expr (call half (f ,(fl/ 1.0 +sm-sy+))))
+                                                          (call half (f -127.0)) (call half (f 127.0)))))))
                      ((fp16-packed)
-                      `(set! (ref Y ,ie) (call half ,expr)))
+                      `(set! (ref Y ,ie) ,expr))
                      (else
                       `(set! (ref Y ,ie) ,expr)))))
-         (args   (case cmode
-                   ((int8-affine)
-                    (tile-args Lm ((ro char X 0) (ro char R 1) (ro float W1 2)
-                                   (ro char U 3) (ro float W2 4) (rw char Y 5) (const uint D 6))))
-                   ((fp16-packed)
-                    (tile-args Lm ((ro half X 0) (ro half R 1) (ro float W1 2)
-                                   (ro half U 3) (ro float W2 4) (rw half Y 5) (const uint D 6))))
-                   (else
-                    (tile-args Lm ((ro float X 0) (ro float R 1) (ro float W1 2)
-                                   (ro float U 3) (ro float W2 4) (rw float Y 5) (const uint D 6)))))))
+         (args   (list (.call Lm .buf-arg (.call Lm .gptr-ro io-t) 'X 0)
+                       (.call Lm .buf-arg (.call Lm .gptr-ro io-t) 'R 1)
+                       (.call Lm .buf-arg (.call Lm .gptr-ro wt-t) 'W1 2)
+                       (.call Lm .buf-arg (.call Lm .gptr-ro io-t) 'U 3)
+                       (.call Lm .buf-arg (.call Lm .gptr-ro wt-t) 'W2 4)
+                       (.call Lm .buf-arg (.call Lm .gptr-rw io-t) 'Y 5)
+                       (.call Lm .const-arg 'uint 'D 6)))
+         (z-f32  (if coded? `(call ,f32-t z) 'z))
+         (ssq-up (if (fx> vw 1) `(+= ssq (call dot ,z-f32 ,z-f32)) `(+= ssq (* ,z-f32 ,z-f32))))
+         (ir-expr (if coded? '(call half inv_rms) 'inv_rms)))
     (.call Lm .kernel-1d-tid fn-sym
            args
            (append
              (list (if (eq? rmode 'smem-tree) (.call Lm .local-arr 'float 'smem_r tg-size)
                        (.call Lm .local-arr 'float 'smem n-sgs))
-                   `(array-decl float zv ,elems)
-                   `(array-decl float xv_c ,elems)
-                   `(decl uint row_off (* tgid D))
+                   `(array-decl ,cmp-t zv ,chunks)
+                   `(array-decl ,cmp-t xv_c ,chunks)
+                   `(decl uint Dv (/ D (u ,vw)))
+                   `(decl uint row_off (* tgid Dv))
                    `(decl float ssq (f 0.0))
                    `(unroll-for c ,chunks
-                      (decl uint base_i (* (+ (* c (u ,tg-size)) tid) (u ,vw)))
-                      (unroll-for lv ,vw
-                        (decl uint idx (+ base_i lv))
-                        (decl float xv ,(ld-x '(+ row_off idx)))
-                        (decl float z (+ xv ,(ld-r '(+ row_off idx))))
-                        (set! (ref zv (+ (* c (u ,vw)) lv)) z)
-                        (set! (ref xv_c (+ (* c (u ,vw)) lv)) xv)
-                        (+= ssq (* z z)))))
+                      (decl uint vi (+ (* c (u ,tg-size)) tid))
+                      (decl ,cmp-t xv ,(ld-vec 'X '(+ row_off vi) +sm-sx+))
+                      (decl ,cmp-t z (+ xv ,(ld-vec 'R '(+ row_off vi) +sm-sr+)))
+                      (set! (ref zv c) z)
+                      (set! (ref xv_c c) xv)
+                      ,ssq-up))
              (%sm-reduce-stmts Lm tg-size rmode)
              (list `(decl float inv_rms (rsqrt (+ (/ gssq (call float D)) (f 1.0e-5))))
+                   `(decl ,c-base inv_r ,ir-expr)
                    `(unroll-for c ,chunks
-                      (decl uint base_i (* (+ (* c (u ,tg-size)) tid) (u ,vw)))
-                      (unroll-for lv ,vw
-                        (decl uint idx (+ base_i lv))
-                        (decl float xv (ref xv_c (+ (* c (u ,vw)) lv)))
-                        (decl float hv (* (* (ref zv (+ (* c (u ,vw)) lv)) inv_rms) (ref W1 idx)))
-                        (decl float silu ,(%sm-silu 'hv smode))
-                        ,(st-y '(+ row_off idx)
-                               `(* (+ (* silu ,(ld-u '(+ row_off idx))) xv) (ref W2 idx))))))))))
+                      (decl uint vi (+ (* c (u ,tg-size)) tid))
+                      (decl ,cmp-t xv (ref xv_c c))
+                      (decl ,cmp-t hv (* (* (ref zv c) inv_r) ,(ld-w 'W1 'vi)))
+                      (decl ,cmp-t silu ,(%sm-silu 'hv smode vw c-base))
+                      ,(st-y '(+ row_off vi)
+                             `(* (+ (* silu ,(ld-vec 'U '(+ row_off vi) +sm-su+)) xv) ,(ld-w 'W2 'vi)))))))))
 
 (def (%sm-compile! k-ast (entry-name : :string))
   (let* ((ct  (sexpr->c-tree (list 'gpu-unit k-ast) #f))
@@ -534,31 +556,35 @@
          (if (eq? status 'unfused-ok)
            (let* ((ops   (%sm-pack-ops (list (list p0 rows tg (list bx br bw1 bh) (list D))
                                              (list p1 rows tg (list bh bu bx bw2 by) (list D)))))
-                  (us    (%sm-median-us ops 2 16 5))
-                  (bytes (fx+ (fx* nb 7) (fx* nbw 2)))
-                  (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
-             (let-values (((merr bad) (%sm-read-max-err cmode by ref-y (fx* 16 D) +sm-sy+)))
-               (make-operator-eval-report
-                 's-tile-shannon-metal-arena 'apple-metal cfg
-                 compile-ok?: #t audit-ok?: #t
-                 parity-ok?: (and (fx= bad 0) (fl<= merr 0.12))
-                 max-abs-err: merr nan-inf-count: bad
-                 latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
-                 launch-count: 2 sfu-op-count: (if (eq? smode 'exp) 1 0) reg-reread-count: 3
-                 diagnostics: (string-append "live-metal3-unfused-" (symbol->string cmode)))))
+                  (bytes (fx+ (fx* nb 7) (fx* nbw 2))))
+             (let-values (((us tail-us) (%sm-timing-stats ops 2 24 7))
+                          ((merr bad)   (%sm-read-max-err cmode by ref-y (fx* 16 D) +sm-sy+)))
+               (let ((gb-s (fl/ (exact->inexact bytes) (fl* us 1000.0))))
+                 (make-operator-eval-report
+                   's-tile-shannon-metal-arena 'apple-metal cfg
+                   compile-ok?: #t audit-ok?: #t
+                   parity-ok?: (and (fx= bad 0) (fl<= merr 0.12))
+                   max-abs-err: merr nan-inf-count: bad
+                   latency-us: us tail-latency-us: tail-us
+                   achieved-gb-s: gb-s memory-bytes: bytes
+                   launch-count: 2 sfu-op-count: (if (eq? smode 'exp) 1 0) reg-reread-count: 3
+                   diagnostics: (string-append "live-metal3-unfused-" (symbol->string cmode)
+                                               " tail_us=" (number->string tail-us))))))
            (let* ((ops   (%sm-pack-ops (list (list p0 rows tg (list bx br bw1 bu bw2 by) (list D)))))
-                  (us    (%sm-median-us ops 1 16 5))
-                  (bytes (fx+ (fx* nb 4) (fx* nbw 2)))
-                  (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
-             (let-values (((merr bad) (%sm-read-max-err cmode by ref-y (fx* 16 D) +sm-sy+)))
-               (make-operator-eval-report
-                 's-tile-shannon-metal-arena 'apple-metal cfg
-                 compile-ok?: #t audit-ok?: #t
-                 parity-ok?: (and (fx= bad 0) (fl<= merr 0.12))
-                 max-abs-err: merr nan-inf-count: bad
-                 latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
-                 launch-count: 1 sfu-op-count: (if (eq? smode 'exp) 1 0) reg-reread-count: 0
-                 diagnostics: (string-append "live-metal3-shannon-arena-" (symbol->string cmode)))))))))))
+                  (bytes (fx+ (fx* nb 4) (fx* nbw 2))))
+             (let-values (((us tail-us) (%sm-timing-stats ops 1 32 7))
+                          ((merr bad)   (%sm-read-max-err cmode by ref-y (fx* 16 D) +sm-sy+)))
+               (let ((gb-s (fl/ (exact->inexact bytes) (fl* us 1000.0))))
+                 (make-operator-eval-report
+                   's-tile-shannon-metal-arena 'apple-metal cfg
+                   compile-ok?: #t audit-ok?: #t
+                   parity-ok?: (and (fx= bad 0) (fl<= merr 0.12))
+                   max-abs-err: merr nan-inf-count: bad
+                   latency-us: us tail-latency-us: tail-us
+                   achieved-gb-s: gb-s memory-bytes: bytes
+                   launch-count: 1 sfu-op-count: (if (eq? smode 'exp) 1 0) reg-reread-count: 0
+                   diagnostics: (string-append "live-metal3-shannon-arena-" (symbol->string cmode)
+                                               " tail_us=" (number->string tail-us))))))))))))
 
 (define-operator-spec STileShannonMetalArenaSpec. [OperatorVerificationSpec.]
   backend: 'apple-metal

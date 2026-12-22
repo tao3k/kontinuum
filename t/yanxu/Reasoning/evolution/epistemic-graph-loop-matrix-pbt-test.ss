@@ -162,13 +162,13 @@
                               (silu-mode . exp2-clamped) (vec-width . 4) (tg-size . 512) (reduce-mode . warp-smem)))))
         (check (OperatorEvalReport-parity-ok? fp32-r) => #t)
         (check (eq? (classify-operator-ceiling-regime sspec fp32-r) 'dram-wall-shannon-headroom) => #t)
-        ;; Now let Epistemic Graph Loop autonomously discharge `sigma_shannon >= 2.0x` & `G_shannon >= 3.5x`!
+        ;; Now let Epistemic Graph Loop autonomously discharge `sigma_shannon >= 5.0x` & `G_shannon >= 6.0x`!
         (let-values (((_s rcpt _sum)
                       (opt-run-epistemic-graph-loop!
                         sess KernelFactorGuidedOptimizer.
-                        target-speedup: 2.5
-                        target-super-roofline-mult: 2.0
-                        target-shannon-gain: 3.5
+                        target-speedup: 6.0
+                        target-super-roofline-mult: 5.0
+                        target-shannon-gain: 6.0
                         max-launches: 1
                         deterministic-first?: #t
                         safety-fuse-cap: 16)))
@@ -179,10 +179,29 @@
             (check (.@ rcpt halt-decision) => 'obligation-discharged)
             (check (.@ m rate-distortion-admissible?) => #t)
             (check (.@ m super-roofline-achieved?) => #t)
+            (check (fx= (length (.@ m bounds)) 3) => #t)
             (check (fx= (.@ m nan-inf-count) 0) => #t)
             (check (fx= (.@ m launch-count) 1) => #t)
-            (check (fl>= (.@ m shannon-compression-gain) 3.5) => #t)
-            (check (fl>= (.@ m shannon-super-roofline-mult) 2.0) => #t)
-            (check (fl> (.@ m effective-semantic-bw-gb-s) 360.0) => #t)
+            (check (fl>= (.@ m shannon-compression-gain) 6.0) => #t)
+            (check (fl>= (.@ m shannon-super-roofline-mult) 5.0) => #t)
+            (check (fl> (.@ m effective-semantic-bw-gb-s) 900.0) => #t)
+            ;; 5c. 3-Theory POO C4 Composition (`Roofline x RateDistortion x TailStability`):
+            ;;     Noisy tail (`170 us / 100 us = 1.70x > 1.50x`) triggers fail-closed
+            ;;     `'tail-jitter-violation`, while stable tail (`108 us / 100 us = 1.08x`)
+            ;;     with saturated Roofline + Shannon yields `'theoretical-ceiling-saturated`!
+            (let ((noisy-r (make-operator-eval-report
+                             's-tile-shannon-metal-arena 'apple-metal
+                             (opt-session-incumbent-config sess)
+                             latency-us: 100.0 tail-latency-us: 170.0
+                             achieved-gb-s: 175.0 memory-bytes: 16793600
+                             launch-count: 1 sfu-op-count: 0 reg-reread-count: 0))
+                  (clean-r (make-operator-eval-report
+                             's-tile-shannon-metal-arena 'apple-metal
+                             (opt-session-incumbent-config sess)
+                             latency-us: 100.0 tail-latency-us: 108.0
+                             achieved-gb-s: 175.0 memory-bytes: 16793600
+                             launch-count: 1 sfu-op-count: 0 reg-reread-count: 0)))
+              (check (eq? (classify-operator-ceiling-regime sspec noisy-r) 'tail-jitter-violation) => #t)
+              (check (eq? (classify-operator-ceiling-regime sspec clean-r) 'theoretical-ceiling-saturated) => #t))
             (release-shannon-metal-arena-gpu-fixtures!)))))))
   )

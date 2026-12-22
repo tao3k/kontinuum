@@ -30,7 +30,8 @@
         (only-in :clan/poo/type define-type Type. Record Bool Symbol List element?)
         (only-in :tao3k/kontinuum/std/contracts/objects
                  RooflineContractMixin.
-                 RateDistortionContractMixin.)
+                 RateDistortionContractMixin.
+                 TailStabilityContractMixin.)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
@@ -122,6 +123,7 @@
    max-abs-err      ;; flonum
    nan-inf-count    ;; fixnum
    latency-us       ;; flonum (median wall-clock GPU or CST-model us)
+   tail-latency-us  ;; flonum (high-percentile tail wall-clock us, >= latency-us)
    achieved-gb-s    ;; flonum (effective memory bandwidth GB/s)
    memory-bytes     ;; fixnum/integer (total HBM/UMA bytes moved)
    launch-count     ;; fixnum (number of kernel launches)
@@ -175,6 +177,7 @@
                                 max-abs-err: (max-abs-err 0.0)
                                 nan-inf-count: (nan-inf-count 0)
                                 latency-us: (latency-us 0.0)
+                                tail-latency-us: (tail-latency-us #f)
                                 achieved-gb-s: (achieved-gb-s 0.0)
                                 memory-bytes: (memory-bytes 0)
                                 launch-count: (launch-count 1)
@@ -182,17 +185,21 @@
                                 reg-reread-count: (reg-reread-count 0)
                                 pipe-bubble-pct: (pipe-bubble-pct 0.0)
                                 diagnostics: (diagnostics "ok"))
-  (OperatorEvalReport
-    operator-name backend config-alist
-    (and compile-ok? #t) (and audit-ok? #t) (and parity-ok? #t)
-    (exact->inexact max-abs-err) (if (fixnum? nan-inf-count) nan-inf-count 0)
-    (exact->inexact latency-us) (exact->inexact achieved-gb-s)
-    (if (integer? memory-bytes) memory-bytes 0)
-    (if (fixnum? launch-count) launch-count 1)
-    (if (fixnum? sfu-op-count) sfu-op-count 0)
-    (if (fixnum? reg-reread-count) reg-reread-count 0)
-    (exact->inexact pipe-bubble-pct)
-    (if (string? diagnostics) diagnostics "")))
+  (let* ((lat  (exact->inexact latency-us))
+         (tail (if (and (real? tail-latency-us) (fl> (exact->inexact tail-latency-us) 0.0))
+                 (flmax lat (exact->inexact tail-latency-us))
+                 lat)))
+    (OperatorEvalReport
+      operator-name backend config-alist
+      (and compile-ok? #t) (and audit-ok? #t) (and parity-ok? #t)
+      (exact->inexact max-abs-err) (if (fixnum? nan-inf-count) nan-inf-count 0)
+      lat tail (exact->inexact achieved-gb-s)
+      (if (integer? memory-bytes) memory-bytes 0)
+      (if (fixnum? launch-count) launch-count 1)
+      (if (fixnum? sfu-op-count) sfu-op-count 0)
+      (if (fixnum? reg-reread-count) reg-reread-count 0)
+      (exact->inexact pipe-bubble-pct)
+      (if (string? diagnostics) diagnostics ""))))
 
 ;; -------------------------------------------------------------------------
 ;; 3. Config Validation & Canonical Merging
@@ -279,30 +286,39 @@
       (else                 'compute-or-latency-bound))))
 
 ;; Composable Theoretical Ceiling Bottleneck Classifier
-;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1-4):
+;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1-6):
 ;; Delegates directly to `spec`'s inherited `Std.Contracts` POO mixins
-;; (`RooflineContractMixin.` + `RateDistortionContractMixin.`) — zero duplicated
-;; math and open to future POO contract mixins!
+;; (`RooflineContractMixin.` + `RateDistortionContractMixin.` +
+;; `TailStabilityContractMixin.`) — zero duplicated math and open to future
+;; POO contract mixins!
 (def (classify-operator-ceiling-regime spec report)
   (let* ((peak-bw  (flmax 1e-6 (exact->inexact (.@ spec peak-bandwidth-gb-s))))
          (flops    (.@ spec workload-flops))
          (h-floor  (.@ spec entropy-floor-bytes))
          (phys-b   (max 1 (OperatorEvalReport-memory-bytes report)))
          (lat-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us report))))
+         (tail-us  (flmax lat-us (exact->inexact (OperatorEvalReport-tail-latency-us report))))
          (gb-s     (exact->inexact (OperatorEvalReport-achieved-gb-s report)))
          (tier     (.call spec roofline-tier flops phys-b gb-s))
          (rf-hr    (.call spec roofline-headroom flops phys-b lat-us gb-s))
          (sh-hr    (.call spec shannon-headroom h-floor phys-b))
+         (ts-adm?  (.call spec tail-stability-admissible? lat-us tail-us))
+         (ts-hr    (.call spec tail-stability-headroom lat-us tail-us))
          (rf-eps   (exact->inexact (.@ spec roofline-headroom-eps)))
          (sh-eps   (exact->inexact (.@ spec shannon-headroom-eps)))
+         (ts-eps   (exact->inexact (.@ spec tail-stability-headroom-eps)))
          (base-reg (classify-operator-bottleneck report peak-bw)))
     (cond
+      ((not ts-adm?)
+       'tail-jitter-violation)
       ((memq base-reg '(launch-fusion-bound npu-pipe-sync-bound sfu-transcendental-bound register-reread-bound))
        base-reg)
       ((and (fl<= rf-hr (flmax rf-eps 0.20)) (fl> sh-hr sh-eps))
        'dram-wall-shannon-headroom)
-      ((and (fl<= rf-hr rf-eps) (fl<= sh-hr sh-eps))
+      ((and (fl<= rf-hr rf-eps) (fl<= sh-hr sh-eps) (fl<= ts-hr ts-eps))
        'theoretical-ceiling-saturated)
+      ((and (fl<= rf-hr rf-eps) (fl<= sh-hr sh-eps) (fl> ts-hr ts-eps))
+       'tail-stability-headroom)
       ((eq? tier 'compute-ridge)
        'compute-ridge-bound)
       ((eq? tier 'l2-cache-super-dram)
@@ -590,7 +606,7 @@
       (lambda ()
         (.call spec .evaluate-candidate cfg)))))
 
-(.def (OperatorVerificationSpec. self [RooflineContractMixin. RateDistortionContractMixin.])
+(.def (OperatorVerificationSpec. self [RooflineContractMixin. RateDistortionContractMixin. TailStabilityContractMixin.])
   operator-name: 'unspecified-operator
   backend: 'apple-metal
   baseline-config: '()

@@ -96,6 +96,9 @@
          (b-ref   (exact->inexact (.@ spec logical-bits-per-elem)))
          (b-eff   (exact->inexact (.call spec .config-bits-per-elem (OperatorEvalReport-config-alist rep))))
          (rd-bud  (exact->inexact (.@ spec max-abs-err-budget)))
+         (max-jr  (exact->inexact (.@ spec max-tail-jitter-ratio)))
+         (tgt-jr  (exact->inexact (.@ spec target-tail-jitter-ratio)))
+         (p99-eff (flmax p99 (exact->inexact (OperatorEvalReport-tail-latency-us rep))))
          (gb-s    (if (fl> p50 1e-6)
                     (fl/ (exact->inexact cand-m) (fl* p50 1000.0))
                     (exact->inexact (OperatorEvalReport-achieved-gb-s rep))))
@@ -103,7 +106,7 @@
          (util    (fl* 100.0 (fl/ eff-gb peak-bw)))
          (sp      (if (fl> p50 1e-6) (fl/ base-us p50) 0.0)))
     (ge.make-epistemic-metric-snapshot
-     p50-us: p50 p95-us: p95 p99-us: p99
+     p50-us: p50 p95-us: p95 p99-us: p99-eff
      speedup-vs-base: sp
      achieved-gb-s: eff-gb
      roofline-util-pct: util
@@ -125,7 +128,9 @@
      peak-dram-bw-gb-s: peak-bw
      peak-l2-bw-gb-s: peak-l2
      peak-tflops: peak-tf
-     distortion-budget: rd-bud)))
+     distortion-budget: rd-bud
+     max-tail-jitter-ratio: max-jr
+     target-tail-jitter-ratio: tgt-jr)))
 
 (def (%glp-sort-fl (xs : :list))
   (let lp ((rem xs) (acc '()))
@@ -193,12 +198,13 @@
          (inc-rep  (opt-session-incumbent-report sess))
          (base-us  (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us base-rep))))
          (inc-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
+         (inc-tail (flmax inc-us (exact->inexact (OperatorEvalReport-tail-latency-us inc-rep))))
          (sp       (fl/ base-us inc-us))
          (base-m   (max 1 (OperatorEvalReport-memory-bytes base-rep)))
          (inc-m    (OperatorEvalReport-memory-bytes inc-rep))
          (hbm-cut  (fl* 100.0 (fl/ (exact->inexact (- base-m inc-m)) (exact->inexact base-m))))
          (snap     (%glp-report->metric-snapshot
-                    spec inc-rep base-rep inc-us inc-us inc-us
+                    spec inc-rep base-rep inc-us inc-tail inc-tail
                     (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))
                     (OperatorEvalReport-nan-inf-count inc-rep) 0 6))
          (hier-pct (exact->inexact (.ref snap 'hierarchical-roofline-pct)))

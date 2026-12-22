@@ -198,4 +198,28 @@ theorem inadmissible_bound_vetoes_ceiling_halt
   unfold evaluateComposableCeilings
   simp [hNotAdm]
 
+/-- Theorem 6: Concrete 3-Theory Composition (`Roofline × Shannon × TailStability`).
+    Even when BOTH Hierarchical Roofline and Shannon Channel bounds are 100%
+    saturated (`headroomMilli = 0`), a Tail-Latency Stability violation
+    (`tail.admissible = false`) fail-closed vetoes ceiling halting with
+    `.rejectInadmissible`, while an admissible-but-open tail bound
+    (`tail.headroomMilli > tail.epsMilli`) forces `.continueOptimizeBound`. -/
+theorem three_theory_roofline_shannon_tail_composition_sound
+    (roofline shannon tail : BoundReading)
+    (hRfAdm : roofline.admissible = true)
+    (hShAdm : shannon.admissible = true) :
+    (tail.admissible = false →
+      evaluateComposableCeilings [roofline, shannon, tail] = .rejectInadmissible) ∧
+    (tail.admissible = true → tail.headroomMilli > tail.epsMilli →
+      evaluateComposableCeilings [roofline, shannon, tail] = .continueOptimizeBound) := by
+  refine ⟨?_, ?_⟩
+  · intro hBad
+    exact (inadmissible_bound_vetoes_ceiling_halt
+            [roofline, shannon, tail] tail (by simp) hBad).1
+  · intro hTailAdm hOpen
+    have hAllAdm : allBoundsAdmissible [roofline, shannon, tail] = true := by
+      simp [allBoundsAdmissible, hRfAdm, hShAdm, hTailAdm]
+    exact ((composable_bounds_forbid_premature_ceiling_halt
+            [roofline, shannon, tail] hAllAdm).2 tail (by simp) hOpen).1
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting
