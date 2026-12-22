@@ -382,7 +382,52 @@
       pipe-bubble-pct: bub-pct
       diagnostics: diag)))
 
+;; Shared bare-CCE C source emission helper for `.emit-kernel-source` on coupled NPU specs:
+(def (%emit-coupled-superwave-source
+       (m0 : :fixnum) (n0 : :fixnum) (k0 : :fixnum)
+       (tm0 : :fixnum) (tn0 : :fixnum) (tk0 : :fixnum)
+       (db0 : :fixnum) (topo : :symbol) (qdt : :symbol) (epi : :symbol)
+       (sku : :symbol))
+  (let* ((phys    (%resolve-sku-physics sku))
+         (tsplit  (plan-gemm-tail-split m0 n0 k0 tm0 tn0 tk0))
+         (kt0     (fxmin 16 (fxmax 1 (.@ tsplit total-k-tiles))))
+         (sim-w   (fxmin 8 (fxmax 1 (.@ tsplit total-grid-tiles))))
+         (lowbit? (fx< (quant-dtype->bits qdt) 16))
+         (entry   (if lowbit? 'kont_coupled_qring 'kont_coupled_wave))
+         (sched   (compose-npu-schedule
+                    double-buffer: db0 topology: topo
+                    quant-dtype: qdt epilogue-vec: epi))
+         (ast     (.call sched .emit-kernel-ast
+                    AscendPipeTileLowering. entry kt0 tm0 tn0 tk0
+                    wave-tiles: sim-w))
+         (cst     (tile-kernel-ast->c-tree "ascend" ast))
+         (src     (c-tree->string cst))
+         (ulp-ok? (c-tree-audit-0ulp-clean? cst))
+         (pip-ok? (c-tree-audit-npu-pipe-deadlock-free? cst forbid-pipe-all?: #t))
+         (srm-ok? (npu-sram-pool-report-admitted?
+                    (c-tree-audit-sram-pools cst
+                      pool-budgets: (.@ phys sram-pools-bytes)
+                      double-buffer: db0))))
+    (list (cons 'language 'ascend-bare-cce)
+          (cons 'entry-name (symbol->string entry))
+          (cons 'source-code src)
+          (cons 'audit-0ulp-ok? ulp-ok?)
+          (cons 'audit-pipe-ok? pip-ok?)
+          (cons 'audit-sram-ok? srm-ok?))))
+
 ;; 5. 8-Axis Coupled Quantized Ring GEMM Super-Wave (5,184 coupled compiler schedules!)
+(def (%emit-coupled-quant-ring-gemm-source cfg (sku : :symbol := 'ascend-910c))
+  (%emit-coupled-superwave-source
+    1000 2048 2048
+    (operator-config-ref cfg 'm-tile 16)
+    (operator-config-ref cfg 'n-tile 16)
+    (operator-config-ref cfg 'k-tile 32)
+    (operator-config-ref cfg 'double-buffer 1)
+    (operator-config-ref cfg 'topology 'fused)
+    (operator-config-ref cfg 'quant-prologue 'fp16)
+    (operator-config-ref cfg 'epilogue 'silu)
+    sku))
+
 (def (%eval-coupled-quant-ring-gemm cfg)
   (%eval-coupled-superwave-cst
     's-tile-coupled-quant-ring-gemm-ascend cfg
@@ -438,6 +483,7 @@
       (make-operator-factor-axis
         'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
         "UB allocator: naive-flat overlaps prologue/epilogue [0,5] causing 176KiB UB overflow on large tiles; interval-graph reuses disjoint [0,1]/[4,5]"))
+  .emit-kernel-source: (lambda (cfg) (%emit-coupled-quant-ring-gemm-source cfg 'ascend-910c))
   .evaluate-candidate: %eval-coupled-quant-ring-gemm)
 
 ;; Live Hardware Constraint Revision constructor (e.g. tightening UB budget from
@@ -445,7 +491,9 @@
 (def (make-coupled-quant-ring-gemm-ascend-spec
        ub-cap-bytes: (ub-cap : :fixnum := 180224)
        sku: (sku : :symbol := 'ascend-910c))
-  (.mix (.o .evaluate-candidate:
+  (.mix (.o .emit-kernel-source:
+            (lambda (cfg) (%emit-coupled-quant-ring-gemm-source cfg sku))
+            .evaluate-candidate:
             (lambda (cfg)
               (%eval-coupled-superwave-cst
                 's-tile-coupled-quant-ring-gemm-ascend cfg
@@ -514,6 +562,18 @@
       (make-operator-factor-axis
         'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
         "UB allocator: naive-flat causes 176KiB UB overflow on wide tiles; interval-graph reuses disjoint prologue/softmax UB"))
+  .emit-kernel-source:
+    (lambda (cfg)
+      (%emit-coupled-superwave-source
+        37 1024 1024
+        (operator-config-ref cfg 'q-tile 16)
+        (operator-config-ref cfg 'kv-tile 32)
+        64
+        (operator-config-ref cfg 'double-buffer 1)
+        (operator-config-ref cfg 'topology 'fused)
+        (operator-config-ref cfg 'quant-prologue 'fp16)
+        (operator-config-ref cfg 'epilogue 'exp)
+        'ascend-910c))
   .evaluate-candidate: %eval-coupled-mla-swa-flash)
 
 (def s-tile-lang-superwave-specs-catalog

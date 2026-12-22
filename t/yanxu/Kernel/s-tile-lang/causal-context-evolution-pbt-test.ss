@@ -12,7 +12,7 @@
 ;;; `dev/proofs/lean/STileLang/CausalContextEvolutionSoundness.lean`.
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .cc)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         :tao3k/kontinuum/std/testing/operator-bench
@@ -22,7 +22,9 @@
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-superwave-specs
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-metal-coupled-spec
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-champion-registry
         :tao3k/kontinuum/reasoning/evolution/optimizer
         :tao3k/kontinuum/runtime/inference-context/system)
 
@@ -318,4 +320,119 @@
             (let ((bad-rep (make-operator-eval-report 's-tile-coupled-quant-ring-gemm-ascend 'ascend-npu
                                                       (opt-session-incumbent-config sess)
                                                       compile-ok?: #t audit-ok?: #f parity-ok?: #t latency-us: 100.0)))
-              (check (s-tile-lang-champion-admissible? bad-rep (opt-session-baseline-report sess)) => #f))))))))
+              (check (s-tile-lang-champion-admissible? bad-rep (opt-session-baseline-report sess)) => #f))))))
+
+    (test-case "9. Source-Level Lowered Kernel Crystallization & Tamper-Rejection Gate (Lean Theorem 1)"
+      ;; 9a. Ascend bare-CCE lowered source embedded + verified + tamper rejected!
+      (let* ((spec  STileCoupledQuantRingGemmAscendSpec.)
+             (b-rep (evaluate-operator-candidate spec '()))
+             (c-cfg '((topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                      (epilogue . silu-vrec-nr) (m-tile . 64) (n-tile . 128)
+                      (k-tile . 64) (sram-lifetime . interval-graph)))
+             (c-rep (evaluate-operator-candidate spec c-cfg))
+             (art   (crystallize-s-tile-lang-champion spec c-cfg c-rep b-rep)))
+        (check (.@ art kernel-language) => 'ascend-bare-cce)
+        (check (fx> (string-length (.@ art kernel-source)) 200) => #t)
+        (check (and (string-contains (.@ art kernel-source) "__aicore__") #t) => #t)
+        (check (verify-crystallized-champion-source-integrity? spec art) => #t)
+        (check (verify-crystallized-champion-reproducible? spec art) => #t)
+        ;; Red-team: tamper 1 byte of embedded bare-CCE source -> fail-closed rejection!
+        (let ((tampered (.cc art kernel-source: (string-append (.@ art kernel-source) " /*tamper*/"))))
+          (check (verify-crystallized-champion-source-integrity? spec tampered) => #f)
+          (check (verify-crystallized-champion-reproducible? spec tampered) => #f)))
+      ;; 9b. Live Apple Silicon Metal 3 lowered MSL embedded + live MTLDevice PSO compile + tamper rejected!
+      (let* ((mspec STileCoupledMetalRmsSwiGluSpec.)
+             (mb    (evaluate-operator-candidate mspec '()))
+             (mcfg  '((fusion-mode . fused-regcache) (silu-mode . exp2-clamped)
+                      (vec-width . 2) (tg-size . 256) (weight-cache . global-w) (reduce-mode . warp-smem)))
+             (mc    (evaluate-operator-candidate mspec mcfg))
+             (mart  (crystallize-s-tile-lang-champion mspec mcfg mc mb)))
+        (check (.@ mart kernel-language) => 'apple-metal-msl)
+        (check (fx> (string-length (.@ mart kernel-source)) 200) => #t)
+        (check (and (string-contains (.@ mart kernel-source) "kernel void") #t) => #t)
+        (check (verify-crystallized-champion-source-integrity? mspec mart) => #t)
+        (check (verify-crystallized-champion-reproducible? mspec mart) => #t)
+        (let ((mtamp (.cc mart kernel-source: (string-append (.@ mart kernel-source) "//tamper"))))
+          (check (verify-crystallized-champion-source-integrity? mspec mtamp) => #f))))
+
+    (test-case "10. Multi-Operator Joint Persistent Super-Wave Arena Co-Evolution (Lean Theorems 2 & 3)"
+      (check (s-tile-lang-joint-arena-spec-sealed?) => #t)
+      ;; 10a. Ascend 2-stage coupled decoder arena: flat UB cliff -> interval-colored + L1 zero-HBM-roundtrip breakthrough!
+      (let* ((aspec   STileJointDecoderArenaAscendSpec.)
+             (a-base  (evaluate-operator-candidate aspec '()))
+             (a-flat  (evaluate-operator-candidate aspec
+                        '((arena-mode . persistent-flat) (handoff-tier . l1-resident)
+                          (topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                          (epilogue . silu-vrec-nr) (m-tile . 64) (n-tile . 128))))
+             (a-col   (evaluate-operator-candidate aspec
+                        '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                          (topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                          (epilogue . silu-vrec-nr) (m-tile . 64) (n-tile . 128)))))
+        (check (OperatorEvalReport-audit-ok? a-base) => #t)
+        (check (OperatorEvalReport-launch-count a-base) => 2)
+        ;; Theorem 3: persistent-flat overflows 176 KiB UB cliff!
+        (check (OperatorEvalReport-audit-ok? a-flat) => #f)
+        ;; Theorem 2 & 3: persistent-colored + l1-resident fits UB, cuts launches 2->1 & eliminates 2*actBytes HBM round-trip!
+        (check (OperatorEvalReport-audit-ok? a-col) => #t)
+        (check (OperatorEvalReport-launch-count a-col) => 1)
+        (check (fx< (OperatorEvalReport-memory-bytes a-col) (OperatorEvalReport-memory-bytes a-base)) => #t)
+        (check (fl< (OperatorEvalReport-latency-us a-col) (OperatorEvalReport-latency-us a-base)) => #t))
+      ;; 10b. Live Apple Silicon Metal 3 2-stage coupled persistent arena (`STileJointMetalTwoStageArenaSpec.`)
+      (let* ((mspec   STileJointMetalTwoStageArenaSpec.)
+             (m-base  (evaluate-operator-candidate mspec '()))
+             (m-reg   (evaluate-operator-candidate mspec
+                        '((arena-mode . persistent-reg-arena) (silu-mode . exp2-clamped)
+                          (vec-width . 2) (tg-size . 256) (weight-cache . global-w) (reduce-mode . warp-smem))))
+             (m-art   (crystallize-s-tile-lang-champion mspec
+                        (OperatorEvalReport-config-alist m-reg) m-reg m-base)))
+        (check (OperatorEvalReport-parity-ok? m-base) => #t)
+        (check (OperatorEvalReport-launch-count m-base) => 2)
+        (check (OperatorEvalReport-parity-ok? m-reg) => #t)
+        (check (OperatorEvalReport-launch-count m-reg) => 1)
+        (check (fx< (OperatorEvalReport-memory-bytes m-reg) (OperatorEvalReport-memory-bytes m-base)) => #t)
+        (check (fl< (OperatorEvalReport-latency-us m-reg) (OperatorEvalReport-latency-us m-base)) => #t)
+        (check (verify-crystallized-champion-reproducible? mspec m-art) => #t)))
+
+    (test-case "11. Lock-Free POO Champion Registry: Atomic Promotion, Monotonic Epoch & Constraint Rollback (Lean Theorems 4 & 5)"
+      (check (s-tile-lang-champion-registry-sealed?) => #t)
+      (let* ((reg     (create-s-tile-champion-registry 'test-reg))
+             (spec176 (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 180224))
+             (spec64  (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 65536))
+             (b-rep   (evaluate-operator-candidate spec176 '()))
+             ;; Small 64KiB-safe champion (rev 0)
+             (c-small '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                        (topology . tri-core) (double-buffer . 1) (quant-prologue . q2_lm64)
+                        (epilogue . silu-vrec-nr) (m-tile . 16) (n-tile . 64)))
+             (r-small (evaluate-operator-candidate spec176 c-small))
+             (a-small (crystallize-s-tile-lang-champion spec176 c-small r-small b-rep constraint-rev: 0))
+             ;; Large 176KiB champion (rev 0, violates 64KiB UB!)
+             (c-wide  '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                        (topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                        (epilogue . silu-vrec-nr) (m-tile . 64) (n-tile . 128)))
+             (r-wide  (evaluate-operator-candidate spec176 c-wide))
+             (a-wide  (crystallize-s-tile-lang-champion spec176 c-wide r-wide b-rep constraint-rev: 0))
+             (gref    (lambda (al k) (cdr (assq k al)))))
+        ;; Promote small -> then promote faster wide champion
+        (check (gref (champion-registry-promote! reg spec176 a-small) 'admitted?) => #t)
+        (check (gref (champion-registry-promote! reg spec176 a-wide) 'admitted?) => #t)
+        (check (.@ (champion-registry-lookup reg 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+               => (.@ a-wide proto-name))
+        ;; Red-team: tampered source artifact rejected fail-closed!
+        (let ((tamp (.cc a-wide kernel-source: (string-append (.@ a-wide kernel-source) "/*x*/"))))
+          (check (gref (champion-registry-promote! reg spec176 tamp) 'admitted?) => #f))
+        ;; Theorem 5: Tighten UB 176 KiB -> 64 KiB! Wide champion auto-demoted to history & small champion restored!
+        (let ((rev-res (champion-registry-revise-constraint! reg spec64 constraint-label: "ub-tighten-64kib")))
+          (check (gref rev-res 'revised?) => #t)
+          (check (gref rev-res 'constraint-rev) => 1)
+          (check (gref rev-res 'active-retained?) => #f)
+          (check (gref rev-res 'status) => 'rolled-back-to-admissible-history)
+          (check (gref rev-res 'active-proto) => (.@ a-small proto-name))
+          (check (gref rev-res 'demoted-proto) => (.@ a-wide proto-name))
+          (check (.@ (champion-registry-lookup reg 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-small proto-name))
+          ;; Theorem 4: Stale rev=0 promotion is strictly rejected when registry is at rev=1!
+          (let ((stale (champion-registry-promote! reg spec64 a-small)))
+            (check (gref stale 'admitted?) => #f)
+            (check (gref stale 'reason) => 'stale-constraint-rev))
+          ;; Snapshot JSON renders cleanly
+          (check (and (string-contains (champion-registry-snapshot-json reg) "s-tile-lang-champion-registry-v1") #t) => #t))))))

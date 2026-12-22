@@ -411,6 +411,46 @@
                  reg-reread-count: (if (eq? fmode 'fused-regcache) 0 2)
                  diagnostics: "live-apple-metal-3-fused-1launch")))))))))
 
+;; Pure MSL source emission for `.emit-kernel-source` (closed-loop crystallization & independent MTLDevice JIT check!)
+(def (%emit-coupled-metal-rms-source cfg)
+  (let* ((fmode  (operator-config-ref cfg 'fusion-mode 'unfused))
+         (smode  (operator-config-ref cfg 'silu-mode 'exp))
+         (vw     (operator-config-ref cfg 'vec-width 1))
+         (tg     (operator-config-ref cfg 'tg-size 64))
+         (wcache (operator-config-ref cfg 'weight-cache 'global-w))
+         (rmode  (operator-config-ref cfg 'reduce-mode 'smem-tree)))
+    (if (eq? fmode 'unfused)
+      (let* ((n1  (%m-c-ident (string-append "stl_cm_add_" (number->string tg))))
+             (n2  (%m-c-ident (string-append "stl_cm_rms_" (symbol->string rmode) "_" (number->string tg))))
+             (n3  (%m-c-ident (string-append "stl_cm_swi_" (symbol->string smode) "_" (number->string tg))))
+             (ct  (sexpr->c-tree (list 'gpu-unit
+                                       (%build-res-add-unfused (string->symbol n1) tg)
+                                       (%build-rms-unfused (string->symbol n2) tg rmode)
+                                       (%build-swiglu-unfused (string->symbol n3) tg smode))
+                                 #f))
+             (ok0 (.call STileLang. .audit-0ulp? ct)))
+        (list (cons 'language 'apple-metal-msl)
+              (cons 'entry-name n1)
+              (cons 'source-code (c-tree->string ct))
+              (cons 'audit-0ulp-ok? ok0)
+              (cons 'audit-pipe-ok? #t)
+              (cons 'audit-sram-ok? #t)))
+      (let* ((kn  (%m-c-ident
+                    (string-append "stl_cm_f_" (symbol->string fmode) "_" (symbol->string smode)
+                                   "_v" (number->string vw) "_t" (number->string tg)
+                                   "_" (symbol->string wcache) "_" (symbol->string rmode))))
+             (ct  (sexpr->c-tree
+                    (list 'gpu-unit
+                          (%build-res-rms-swiglu-fused (string->symbol kn) fmode smode vw tg wcache rmode))
+                    #f))
+             (ok0 (.call STileLang. .audit-0ulp? ct)))
+        (list (cons 'language 'apple-metal-msl)
+              (cons 'entry-name kn)
+              (cons 'source-code (c-tree->string ct))
+              (cons 'audit-0ulp-ok? ok0)
+              (cons 'audit-pipe-ok? #t)
+              (cons 'audit-sram-ok? #t))))))
+
 (define-operator-spec STileCoupledMetalRmsSwiGluSpec. [OperatorVerificationSpec.]
   backend: 'apple-metal
   max-abs-err-budget: 2.5e-4
@@ -444,6 +484,7 @@
       (make-operator-factor-axis
         'reduce-mode '(warp-smem smem-tree) 'smem-tree 'pipeline-sync
         "Row sum-of-squares reduction: 1-barrier simd_sum warp-smem vs multi-barrier smem-tree"))
+  .emit-kernel-source: %emit-coupled-metal-rms-source
   .prepare-candidate: %prepare-coupled-metal-rms
   .measure-candidate: %measure-coupled-metal-rms)
 

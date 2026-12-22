@@ -22,7 +22,9 @@
         "./s-tile-lang-operator-specs.ss"
         "./s-tile-lang-metal-coupled-spec.ss"
         "./s-tile-lang-superwave-specs.ss"
+        "./s-tile-lang-joint-arena-spec.ss"
         "./s-tile-lang-crystallize.ss"
+        "./s-tile-lang-champion-registry.ss"
         "./parallel-silicon-wave.ss")
 
 (export
@@ -44,5 +46,7 @@
   (import: "./s-tile-lang-operator-specs.ss")
   (import: "./s-tile-lang-metal-coupled-spec.ss")
   (import: "./s-tile-lang-superwave-specs.ss")
+  (import: "./s-tile-lang-joint-arena-spec.ss")
   (import: "./s-tile-lang-crystallize.ss")
+  (import: "./s-tile-lang-champion-registry.ss")
   (import: "./parallel-silicon-wave.ss"))
