@@ -184,12 +184,15 @@
                                (cons "WITNESS_DIGEST" cfg-dig))
                          iter
                          (list (list 'constraint-rev next-rev label))))
-           ;; `cid --invalidates--> old-id` defeats old incumbent & triggers Kleene LFP DReD
-           ;; retraction of ALL stale conditioned taboos attached to `old-id`!
-           (idx1       (epistemic-index-append-node!
-                         idx n-con
-                         (list (%cr-make-edge spec-id cid 'depends-on iter)
-                               (%cr-make-edge cid old-id 'invalidates iter))))
+           ;; `cid --invalidates--> old-id` & `prev-cid` defeats old incumbent & old constraint epoch,
+           ;; retracting stale conditioned & previous-epoch RD taboos via Kleene LFP DReD (Lean Thm 31)!
+           (prev-cid   (string-append "OPT:CONSTRAINT:" (number->string (fx- next-rev 1))))
+           (con-edges  (append (list (%cr-make-edge spec-id cid 'depends-on iter)
+                                     (%cr-make-edge cid old-id 'invalidates iter))
+                               (if (hash-key? (epistemic-org-graph-index-id->rank idx) prev-cid)
+                                 (list (%cr-make-edge cid prev-cid 'invalidates iter))
+                                 '())))
+           (idx1       (epistemic-index-append-node! idx n-con con-edges))
            (n-inc      (%cr-make-node
                          new-inc-id spec-id spec-id
                          (string-append "Incumbent " (number->string iter) " (rev=" (number->string next-rev) ")")

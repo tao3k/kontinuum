@@ -4,11 +4,11 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into three cohesive submodules (< 800 LOC each):
+  Modularized into four cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
-    - `Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone`       (Theorems 29-30)
+    - `Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone`       (Theorems 29-33)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer

@@ -176,8 +176,13 @@
        (set! (opt-session-incumbent-config sess) cand-cfg)
        (set! (opt-session-promotions sess)
              (fx+ (opt-session-promotions sess) 1))
-       ;; Sync fallback table with Kleene LFP DReD retraction on incumbent promotion
-       (hash-clear! (opt-session-taboo-ht sess)))
+       ;; Sync fallback table with Stratified DReD retraction: clear performance
+       ;; taboos on promotion while retaining constraint-epoch RD violations (Lean Thm 31).
+       (let ((tht (opt-session-taboo-ht sess)))
+         (for-each (lambda (kv)
+                     (unless (eq? (cdr kv) 'rate-distortion-violation)
+                       (hash-remove! tht (car kv))))
+                   (hash->list tht))))
       (else
        (set! (opt-session-rejections sess)
              (fx+ (opt-session-rejections sess) 1))
@@ -197,7 +202,7 @@
                 (tp      (cond ((fx= (length changed) 1) (car changed))
                                (rd-pair rd-pair)
                                (else #f)))
-                (trsn    (if (and rd-pair (not (fx= (length changed) 1))) 'rate-distortion-violation reason)))
+                (trsn    (if rd-pair 'rate-distortion-violation reason)))
            (when tp
              (hash-put! (opt-session-taboo-ht sess) (%taboo-key (car tp) (cdr tp)) trsn)
              (set! new-taboo (list tp))

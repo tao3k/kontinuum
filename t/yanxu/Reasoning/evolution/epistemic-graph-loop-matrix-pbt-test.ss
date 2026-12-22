@@ -1343,4 +1343,90 @@
           (check (.@ rcpt halt-decision) => 'obligation-discharged)
           (check (operator-config-ref (opt-session-incumbent-config sess) 'coding-mode #f) => 'int8-affine)
           (check (= (.@ rcpt oracle-steps) 0) => #t))))
+
+    (test-case "26. Bitemporal Taboo Stratification & Zero-LLM RD Backoff (Attacks 16, 22 / Thms 20, 31)"
+      ;; 26a. RD taboo (`q4-block32`) learned BEFORE `fp16-packed` promotes MUST survive
+      ;; the promotion within rev=0 (preventing infinite RD bounce) while a performance-
+      ;; regression taboo (`tg-size=64`) retracts cleanly on promotion, and relaxing the
+      ;; RD budget via `opt-session-revise-constraint!` MUST retract stale rev=0 RD taboo!
+      (let* ((mk-rd-mock
+              (lambda (rd-bud)
+                (.o (:: @ [OperatorVerificationSpec.])
+                    operator-name: 'StratifiedRdTabooMock.
+                    backend: 'apple-metal
+                    coding-axis-name: 'coding-mode
+                    max-abs-err-budget: rd-bud
+                    max-tail-jitter-ratio: 1.50
+                    target-tail-jitter-ratio: 1.15
+                    min-non-regression-ratio: 0.96
+                    min-improvement-ratio: 1.01
+                    peak-bandwidth-gb-s: 180.0
+                    peak-cache-bandwidth-gb-s: 450.0
+                    cache-capacity-bytes: 4194304
+                    peak-tflops: 10.0
+                    workload-flops: 58720256
+                    logical-unfused-bytes: 117456896
+                    entropy-floor-bytes: 16793600
+                    logical-bits-per-elem: 32.0
+                    baseline-config: '((arena-mode . unfused) (coding-mode . fp32-raw) (tg-size . 128))
+                    factor-axes:
+                    (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                          (make-operator-factor-axis 'coding-mode '(fp32-raw fp16-packed int8-affine q4-block32) 'fp32-raw 'shannon-coding "coding")
+                          (make-operator-factor-axis 'tg-size '(64 128 256) 128 'occupancy "tg"))
+                    .config-bits-per-elem:
+                    (lambda (cfg)
+                      (case (operator-config-ref cfg 'coding-mode 'fp32-raw)
+                        ((fp16-packed) 16.0) ((int8-affine) 8.0) ((q4-block32) 4.0) (else 32.0)))
+                    .evaluate-candidate:
+                    (lambda (cfg)
+                      (let* ((am  (operator-config-ref cfg 'arena-mode 'unfused))
+                             (cm  (operator-config-ref cfg 'coding-mode 'fp32-raw))
+                             (tg  (operator-config-ref cfg 'tg-size 128))
+                             (mem (case cm
+                                    ((fp16-packed) (if (eq? am 'persistent) 33587200 58728448))
+                                    ((int8-affine) (if (eq? am 'persistent) 16793600 29364224))
+                                    ((q4-block32)  8396800)
+                                    (else (if (eq? am 'persistent) 67174400 117456896))))
+                             (base-lat (case cm
+                                         ((fp16-packed) (if (eq? am 'persistent) 205.0 340.0))
+                                         ((int8-affine) (if (eq? am 'persistent) 92.0 175.0))
+                                         ((q4-block32)  70.0)
+                                         (else (if (eq? am 'persistent) 440.0 740.0))))
+                             (lat (if (and (eq? cm 'fp32-raw) (= tg 64)) (+ base-lat 120.0) base-lat))
+                             (err (case cm ((q4-block32) 0.54) ((int8-affine) 0.05) ((fp16-packed) 0.01) (else 0.0))))
+                        (make-operator-eval-report 'StratifiedRdTabooMock. 'apple-metal cfg
+                          compile-ok?: #t audit-ok?: #t parity-ok?: (<= err rd-bud)
+                          max-abs-err: err nan-inf-count: 0
+                          latency-us: lat tail-latency-us: (+ lat 4.0)
+                          achieved-gb-s: (/ (exact->inexact mem) (* lat 1000.0))
+                          memory-bytes: mem launch-count: (if (eq? am 'persistent) 1 2)))))))
+             (strict-spec (mk-rd-mock 0.12))
+             (draft-spec  (mk-rd-mock 0.75))
+             (s-strat     (create-opt-session strict-spec)))
+        ;; Learn RD taboo (`q4-block32`) AND performance taboo (`tg-size=64`) BEFORE promotion
+        (opt-step! s-strat (make-opt-proposal 'seed '((coding-mode . q4-block32)) "q4-rd-fail" "" #t))
+        (opt-step! s-strat (make-opt-proposal 'seed '((tg-size . 64)) "tg64-perf-regress" "" #t))
+        (check (causal-opt-axis-taboo? s-strat 'coding-mode 'q4-block32) => #t)
+        (check (causal-opt-axis-taboo? s-strat 'tg-size 64) => #t)
+        ;; Promote `fp16-packed` within rev=0: RD taboo MUST survive, perf taboo MUST retract!
+        (opt-step! s-strat (make-opt-proposal 'seed '((arena-mode . persistent) (coding-mode . fp16-packed)) "fp16-prom" "" #t))
+        (check (causal-opt-axis-taboo? s-strat 'coding-mode 'q4-block32) => #t)
+        (check (causal-opt-axis-taboo? s-strat 'tg-size 64) => #f)
+        ;; Relax RD contract to draft (0.75): rev=1 invalidates OPT:CONSTRAINT:0 -> q4-block32 unlocks!
+        (opt-session-revise-constraint! s-strat draft-spec constraint-label: "relax-rd-0.12-to-0.75")
+        (check (causal-opt-axis-taboo? s-strat 'coding-mode 'q4-block32) => #f)
+        ;; 26b. End-to-end 0-LLM RD backoff from `fp32-raw` (NO pre-seeded taboo!):
+        ;; Step 1 cuts `q4-block32` via RD violation, Step 2 immediately jumps to `int8-affine`!
+        (let ((s-zero (create-opt-session strict-spec)))
+          (opt-step! s-zero (make-opt-proposal 'seed '((arena-mode . persistent) (coding-mode . fp32-raw)) "fp32-wall" "" #t))
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop!
+                          s-zero KernelFactorGuidedOptimizer.
+                          target-speedup: 7.0 target-shannon-gain: 6.0 max-launches: 1
+                          deterministic-first?: #t max-det-non-improving: 1 max-det-consecutive: 3
+                          gain-epsilon: 0.01 min-basin-steps: 1 safety-fuse-cap: 8)))
+            (check (.@ rcpt halt-decision) => 'obligation-discharged)
+            (check (operator-config-ref (opt-session-incumbent-config s-zero) 'coding-mode #f) => 'int8-affine)
+            (check (= (.@ rcpt oracle-steps) 0) => #t)
+            (check (<= (.@ rcpt deterministic-steps) 2) => #t)))))
   ))

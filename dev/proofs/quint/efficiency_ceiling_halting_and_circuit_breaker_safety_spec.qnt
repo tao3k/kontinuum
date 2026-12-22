@@ -481,6 +481,82 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     }
   }
 
+  // Attack 26: Bitemporal Causal Taboo Stratification (Kontinuum Thm 31)
+  action attack26BitemporalTabooStratification = {
+    nondet scenario = oneOf(Set(0, 1))
+    val rdOnProm = stratifiedBitemporalTabooActive(true, true, false)
+    val perfOnProm = stratifiedBitemporalTabooActive(false, true, false)
+    val rdOnRev = stratifiedBitemporalTabooActive(true, false, true)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        rdTabooPreservedOnPromotion: tel.rdTabooPreservedOnPromotion + (if (scenario == 0 and rdOnProm and not(perfOnProm)) 1 else 0),
+        rdTabooRetractedOnConstraintRev: tel.rdTabooRetractedOnConstraintRev + (if (scenario == 1 and not(rdOnRev)) 1 else 0),
+      },
+      saf' = { ...saf,
+        rdTabooLostOnPromotion: saf.rdTabooLostOnPromotion + (if (not(rdOnProm) or perfOnProm) 1 else 0),
+        staleRdTabooSurvivedConstraintRev: saf.staleRdTabooSurvivedConstraintRev + (if (rdOnRev) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 27: Informative RD Boundary-Cut Exemption & Anti-Starvation (Lab Thm 20)
+  action attack27InformativeRdBoundaryCut = {
+    nondet scenario = oneOf(Set(0, 1))
+    val nextFail = boundaryCutNextDetFail(true, false, true, 0)
+    val step2BackoffOk = (nextFail < 1) and (1 < 3)
+    val step3Yields = not(3 < 3)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        informativeRdCutZeroLlmBackoffs: tel.informativeRdCutZeroLlmBackoffs + (if (scenario == 0 and step2BackoffOk and step3Yields) 1 else 0),
+        detSubBasinConsecutiveYields: tel.detSubBasinConsecutiveYields + (if (scenario == 1 and step3Yields) 1 else 0),
+      },
+      saf' = { ...saf,
+        detSubBasinOracleStarvations: saf.detSubBasinOracleStarvations + (if (not(step2BackoffOk) or not(step3Yields)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 28: Unprobed-Structural-Axis Exploration Guard (Kontinuum Thm 32)
+  action attack28UnprobedStructuralAxisConeGuard = {
+    nondet scenario = oneOf(Set(0, 1))
+    val unprobedInf = structurallyGuardedConeInfeasible(true, 870, 1000, 8000, 108, 10000, false)
+    val probedInf = structurallyGuardedConeInfeasible(false, 2520, 1000, 1820, 108, 10000, false)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        unprobedStructuralConeDeferrals: tel.unprobedStructuralConeDeferrals + (if (scenario == 0 and not(unprobedInf)) 1 else 0),
+        causalFactorConeInfeasibleHalts: tel.causalFactorConeInfeasibleHalts + (if (scenario == 1 and probedInf) 1 else 0),
+      },
+      saf' = { ...saf,
+        prematureUnprobedStructuralConeHalts: saf.prematureUnprobedStructuralConeHalts + (if (unprobedInf or not(probedInf)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 29: Non-Downgrading Quarantine Saddle-Escape Admission (Kontinuum Thm 33)
+  action attack29NonDowngradingQuarantineEscape = {
+    nondet scenario = oneOf(Set(0, 1))
+    val hijackBlocked = not(nonDowngradingQuarantineSeed(true, true, true, 0, 1))
+    val s7EscapeAdmitted = nonDowngradingQuarantineSeed(true, false, true, 2, 1)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        baselineDowngradeEscapesBlocked: tel.baselineDowngradeEscapesBlocked + (if (scenario == 0 and hijackBlocked) 1 else 0),
+        saddleEscapeWins: tel.saddleEscapeWins + (if (scenario == 1 and s7EscapeAdmitted) 1 else 0),
+      },
+      saf' = { ...saf,
+        baselineDowngradeHijackedEscape: saf.baselineDowngradeHijackedEscape +
+          (if (not(hijackBlocked) or not(s7EscapeAdmitted)) 1 else 0),
+      },
+    }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion,
     attack2CircuitBreakerQuarantineAndSaddleEscape,
@@ -507,6 +583,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack23Median3BaselineCalibration,
     attack24CausalFactorConeRefute,
     attack25DetSubBasinYieldAndUnsatAdvance,
+    attack26BitemporalTabooStratification,
+    attack27InformativeRdBoundaryCut,
+    attack28UnprobedStructuralAxisConeGuard,
+    attack29NonDowngradingQuarantineEscape,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

@@ -390,7 +390,8 @@
        (enable-ceil? : :boolean := #f)
        (inf-cert : :t := #f)
        (inf-boost : :real := 1.08)
-       (inf-mode : :symbol := 'after-basin))
+       (inf-mode : :symbol := 'after-basin)
+       (bcut? : :boolean := #f))
   (let-values (((g hr fcnt lyap det-mv raw-snap)
                 (opt-session->obligation-graph
                  sess
@@ -423,7 +424,8 @@
        max-frontier-voi: fvoi
        perturbation-epoch: prev-epoch reopen-count: prev-reopens
        metric-snapshot: snap target-infeasibility: inf-cert
-       causal-cone-infeasibility: cone-cert))))
+       causal-cone-infeasibility: cone-cert
+       epistemic-boundary-cut?: bcut?))))
 
 (def (%glp-session-state-digest st)
   (let* ((pay  (.ref st 'payload))
@@ -536,21 +538,25 @@
                   (lambda (st _frontier)
                     (let* ((pay    (.ref st 'payload))
                            (s      (car pay))
-                           (det-mv (cdr pay)))
-                      (when det-mv
-                        (opt-step! s (make-opt-proposal
-                                      (if (eq? (causal-frontier-move-move-kind det-mv) 'silicon-law-transfer)
-                                        'epistemic-silicon-law-transfer
-                                        'epistemic-deterministic-attribution)
-                                      (causal-frontier-move-overrides det-mv)
-                                      (if (eq? (causal-frontier-move-move-kind det-mv) 'silicon-law-transfer)
-                                        "rank3-silicon-law-transfer-prior"
-                                        "deterministic-first-attribution-composite")
-                                      "" #t)))
+                           (det-mv (cdr pay))
+                           (rec    (and det-mv
+                                        (opt-step! s (make-opt-proposal
+                                                      (if (eq? (causal-frontier-move-move-kind det-mv) 'silicon-law-transfer)
+                                                        'epistemic-silicon-law-transfer
+                                                        'epistemic-deterministic-attribution)
+                                                      (causal-frontier-move-overrides det-mv)
+                                                      (if (eq? (causal-frontier-move-move-kind det-mv) 'silicon-law-transfer)
+                                                        "rank3-silicon-law-transfer-prior"
+                                                        "deterministic-first-attribution-composite")
+                                                      "" #t))))
+                           (rd-cut? (and rec (not (opt-step-record-promoted? rec))
+                                         (pair? (opt-step-record-tabooed-pairs rec))
+                                         (not (OperatorEvalReport-parity-ok? (opt-step-record-report rec))))))
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
                        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode)))
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode
+                       (if rd-cut? #t #f))))
                   synth-step-fn:
                   (lambda (st _frontier)
                     (let* ((pay  (.ref st 'payload))

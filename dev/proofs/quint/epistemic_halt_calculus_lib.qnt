@@ -73,6 +73,11 @@ module epistemic_halt_calculus_lib {
     causalFactorConeShannonLeapsPreserved: int,
     detSubBasinConsecutiveYields: int,
     unsaturatedAxisAdvances: int,
+    rdTabooPreservedOnPromotion: int,
+    rdTabooRetractedOnConstraintRev: int,
+    informativeRdCutZeroLlmBackoffs: int,
+    unprobedStructuralConeDeferrals: int,
+    baselineDowngradeEscapesBlocked: int,
   }
 
   type SafetyViolations = {
@@ -108,6 +113,10 @@ module epistemic_halt_calculus_lib {
     baselineSpikeCorruptedInfeasibility: int,
     synergyBlindFalseFactorConeRefutations: int,
     detSubBasinOracleStarvations: int,
+    rdTabooLostOnPromotion: int,
+    staleRdTabooSurvivedConstraintRev: int,
+    prematureUnprobedStructuralConeHalts: int,
+    baselineDowngradeHijackedEscape: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -173,6 +182,28 @@ module epistemic_halt_calculus_lib {
     (remNonShanMultMilli >= 1000) and (boostPct >= 100) and
     (spIncMilli * remNonShanMultMilli * boostPct < targetSpMilli * etaShanMilli * 100)
 
+  // Bitemporal Causal Taboo Stratification (Kontinuum Thm 31)
+  pure def stratifiedBitemporalTabooActive(isRd: bool, incProm: bool, revChanged: bool): bool =
+    if (isRd) not(revChanged) else (not(incProm) and not(revChanged))
+
+  // Informative Boundary-Cut Exemption & Anti-Starvation (Lab Thm 20)
+  pure def boundaryCutNextDetFail(isDet: bool, improved: bool, boundCut: bool, curFail: int): int =
+    if (improved or not(isDet) or (isDet and boundCut)) 0 else curFail + 1
+
+  // Structurally Guarded Causal Factor-Cone Infeasibility (Kontinuum Thm 32)
+  pure def structurallyGuardedConeInfeasible(
+    unprobedStructural: bool, spIncMilli: int, etaShanMilli: int,
+    remNonShanMultMilli: int, boostPct: int, targetSpMilli: int, roofAlt: bool
+  ): bool =
+    not(unprobedStructural) and
+    causalFactorConeInfeasible(spIncMilli, etaShanMilli, remNonShanMultMilli, boostPct, targetSpMilli, roofAlt)
+
+  // Non-Downgrading Quarantine Saddle-Escape Seed Admission (Kontinuum Thm 33)
+  pure def nonDowngradingQuarantineSeed(
+    alreadyTried: bool, isDefault: bool, isShannon: bool, targetIdx: int, curIdx: int
+  ): bool =
+    alreadyTried and not(isDefault) and (not(isShannon) or (targetIdx > curIdx))
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -198,7 +229,9 @@ module epistemic_halt_calculus_lib {
     compoundClimbsPreserved: 0, zeroCostDetPreservedOverVoi: 0, voiDominatedHalts: 0,
     median3BaselineSpikeFiltered: 0, causalFactorConeInfeasibleHalts: 0,
     causalFactorConeShannonLeapsPreserved: 0, detSubBasinConsecutiveYields: 0,
-    unsaturatedAxisAdvances: 0,
+    unsaturatedAxisAdvances: 0, rdTabooPreservedOnPromotion: 0,
+    rdTabooRetractedOnConstraintRev: 0, informativeRdCutZeroLlmBackoffs: 0,
+    unprobedStructuralConeDeferrals: 0, baselineDowngradeEscapesBlocked: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -213,7 +246,9 @@ module epistemic_halt_calculus_lib {
     falseSlcDramSaturations: 0, falseInfeasibilityDeclarations: 0,
     inadmissibleInfeasibilityHalts: 0, noisyBasinFuseLivelocks: 0, zeroCostDetBlockedByVoi: 0,
     baselineSpikeCorruptedInfeasibility: 0, synergyBlindFalseFactorConeRefutations: 0,
-    detSubBasinOracleStarvations: 0,
+    detSubBasinOracleStarvations: 0, rdTabooLostOnPromotion: 0,
+    staleRdTabooSurvivedConstraintRev: 0, prematureUnprobedStructuralConeHalts: 0,
+    baselineDowngradeHijackedEscape: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -233,5 +268,7 @@ module epistemic_halt_calculus_lib {
     s.inadmissibleInfeasibilityHalts == 0, s.noisyBasinFuseLivelocks == 0,
     s.zeroCostDetBlockedByVoi == 0, s.baselineSpikeCorruptedInfeasibility == 0,
     s.synergyBlindFalseFactorConeRefutations == 0, s.detSubBasinOracleStarvations == 0,
+    s.rdTabooLostOnPromotion == 0, s.staleRdTabooSurvivedConstraintRev == 0,
+    s.prematureUnprobedStructuralConeHalts == 0, s.baselineDowngradeHijackedEscape == 0,
   }
 }

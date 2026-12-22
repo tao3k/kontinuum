@@ -284,15 +284,22 @@
                            (list 'incumbent 'lat-us (OperatorEvalReport-latency-us base-rep)))))
          (e-tr0    (%make-opt-edge spec-id tr0-id 'depends-on 0))
          (e-dep    (%make-opt-edge tr0-id inc0-id 'depends-on 0))
+         (n-con0   (%make-opt-org-node
+                     "OPT:CONSTRAINT:0" spec-id spec-id 2 1 "Constraint Epoch 0"
+                     '("opt_constraint_base")
+                     (list (cons "ID" "OPT:CONSTRAINT:0") (cons "EMUU_STRATUM" "1") (cons "CONSTRAINT_REV" "0"))
+                     0 0 '((constraint-rev 0))))
+         (e-con0   (%make-opt-edge spec-id "OPT:CONSTRAINT:0" 'depends-on 0))
          (nht      (make-hash-table)))
     (hash-put! nht spec-id n-spec)
     (hash-put! nht tr0-id n-tr0)
     (hash-put! nht inc0-id n-inc0)
+    (hash-put! nht "OPT:CONSTRAINT:0" n-con0)
     ;; Pillar 2: Seal baseline measurement in `Reasoning.evidence`
     (%seal-trial-evidence! lsess 0 spec-id base-cfg base-rep)
     ;; Pillar 3: Ban baseline config in Lineage's Seam-3 Immortal 60-bit `noneOf` table
     (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 base-cfg) "observed-baseline")
-    (let* ((graph (make-epistemic-org-graph (list n-spec n-tr0 n-inc0) (list e-tr0 e-dep) nht))
+    (let* ((graph (make-epistemic-org-graph (list n-spec n-tr0 n-inc0 n-con0) (list e-tr0 e-dep e-con0) nht))
            (idx   (epistemic-build-org-graph-index graph))
            (dred  (epistemic-memory-compute-dred-revision idx (causal-opt-mvcc-ctx 0))))
       (values idx dred inc0-id lsess))))
@@ -360,34 +367,40 @@
            (cur-idx (epistemic-index-append-node!
                       idx n-tr (list (%make-opt-edge spec-id tr-id 'depends-on iter))))
            (cur-inc prev-inc-id))
-      (for-each
-        (lambda (kv)
-          (let* ((tkey (causal-opt-taboo-key (car kv) (cdr kv)))
-                 (tid  (causal-opt-taboo-node-id (car kv) (cdr kv) prev-inc-id)))
-            (unless (hash-key? (epistemic-org-graph-index-id->rank cur-idx) tid)
-              (let ((n-tab (%make-opt-org-node
-                             tid spec-id spec-id 2 1
-                             (string-append "Taboo " tkey " |" prev-inc-id " (" (symbol->string taboo-reason) ")")
-                             '("opt_taboo")
-                             (list (cons "ID" tid)
-                                   (cons "EMUU_STRATUM" "1")
-                                   (cons "CONDITION_INCUMBENT" prev-inc-id)
-                                   (cons "TABOO_KEY" tkey)
-                                   (cons "TABOO_AXIS" (symbol->string (car kv)))
-                                   (cons "TABOO_VAL" (%cc-sexpr->str (cdr kv)))
-                                   (cons "REASON" (symbol->string taboo-reason))
-                                   (cons "LINEAGE_GEN" gen-str)
-                                   (cons "WITNESS_DIGEST" cfg-dig))
-                             iter iter
-                             (list (list 'taboo (car kv) (cdr kv) prev-inc-id)))))
-                ;; Conditioned DReD support: `prev-inc-id --depends-on--> tid` so promoting a new
-                ;; incumbent (`new-inc --supersedes--> prev-inc`) transitively retracts `tid`!
-                (set! cur-idx
-                      (epistemic-index-append-node!
-                        cur-idx n-tab
-                        (list (%make-opt-edge prev-inc-id tid 'depends-on iter)
-                              (%make-opt-edge tid tr-id 'invalidates iter))))))))
-        new-taboos)
+      (let ((active-cid (string-append "OPT:CONSTRAINT:" (number->string crev))))
+        (for-each
+          (lambda (kv)
+            ;; Bitemporal Taboo Stratification (Lean Thm 31): intrinsic Rate-Distortion
+            ;; violations depend on `OPT:CONSTRAINT:<rev>` (immune to incumbent promotion,
+            ;; retracted only on constraint revision); performance regressions depend on
+            ;; `prev-inc-id` (retracted on enabling incumbent promotion).
+            (let* ((anchor-id (if (and (eq? taboo-reason 'rate-distortion-violation)
+                                       (hash-key? (epistemic-org-graph-index-id->rank cur-idx) active-cid))
+                                active-cid prev-inc-id))
+                   (tkey (causal-opt-taboo-key (car kv) (cdr kv)))
+                   (tid  (causal-opt-taboo-node-id (car kv) (cdr kv) anchor-id)))
+              (unless (hash-key? (epistemic-org-graph-index-id->rank cur-idx) tid)
+                (let ((n-tab (%make-opt-org-node
+                               tid spec-id spec-id 2 1
+                               (string-append "Taboo " tkey " |" anchor-id " (" (symbol->string taboo-reason) ")")
+                               '("opt_taboo")
+                               (list (cons "ID" tid)
+                                     (cons "EMUU_STRATUM" "1")
+                                     (cons "CONDITION_INCUMBENT" anchor-id)
+                                     (cons "TABOO_KEY" tkey)
+                                     (cons "TABOO_AXIS" (symbol->string (car kv)))
+                                     (cons "TABOO_VAL" (%cc-sexpr->str (cdr kv)))
+                                     (cons "REASON" (symbol->string taboo-reason))
+                                     (cons "LINEAGE_GEN" gen-str)
+                                     (cons "WITNESS_DIGEST" cfg-dig))
+                               iter iter
+                               (list (list 'taboo (car kv) (cdr kv) anchor-id)))))
+                  (set! cur-idx
+                        (epistemic-index-append-node!
+                          cur-idx n-tab
+                          (list (%make-opt-edge anchor-id tid 'depends-on iter)
+                                (%make-opt-edge tid tr-id 'invalidates iter))))))))
+          new-taboos))
       (when promoted?
         (let* ((new-inc-id (causal-opt-incumbent-node-id iter))
                (n-inc      (%make-opt-org-node
@@ -553,23 +566,27 @@
          (blocked-1f '())
          (per-axis-queues
            (map (lambda (ax)
-                  (let* ((nm (OperatorFactorAxis-name ax)) (cur (operator-config-ref inc-cfg nm #f))
+                  (let* ((nm (OperatorFactorAxis-name ax)) (kind (OperatorFactorAxis-kind ax))
+                         (defv (OperatorFactorAxis-default-value ax)) (dom (OperatorFactorAxis-domain ax))
+                         (cur (operator-config-ref inc-cfg nm defv))
+                         (cidx (let lp ((xs dom) (i 0)) (cond ((null? xs) 0) ((equal? (car xs) cur) i) (else (lp (cdr xs) (fx+ i 1))))))
                          (sc (%axis-headroom-score attrs nm)) (pri '()) (qs '()))
-                    (for-each
-                      (lambda (v)
-                        (unless (or (equal? v cur) (causal-opt-axis-taboo? sess nm v))
-                          (let* ((ovs (list (cons nm v)))
-                                 (cand-cfg (operator-config-merge axes inc-cfg ovs))
-                                 (ckey (%cc-sexpr->str cand-cfg)))
-                            (cond
-                              ((causal-opt-config-tried? sess cand-cfg)
-                               (set! blocked-1f (cons (cons nm v) blocked-1f)))
-                              ((not (hash-key? seen-cfg ckey))
-                               (hash-put! seen-cfg ckey #t)
-                               (if (hash-key? unlocked-ht (causal-opt-taboo-key nm v))
-                                 (set! pri (cons (vector ovs cand-cfg (+ sc 0.5) nm) pri))
-                                 (set! qs  (cons (vector ovs cand-cfg sc nm) qs))))))))
-                      (OperatorFactorAxis-domain ax))
+                    (let lp-v ((vs dom) (vi 0))
+                      (when (pair? vs)
+                        (let ((v (car vs)))
+                          (unless (or (equal? v cur) (causal-opt-axis-taboo? sess nm v))
+                            (let* ((ovs (list (cons nm v))) (cand-cfg (operator-config-merge axes inc-cfg ovs)) (ckey (%cc-sexpr->str cand-cfg)))
+                              (cond
+                                ((causal-opt-config-tried? sess cand-cfg)
+                                 ;; Non-downgrading quarantine seed admission (Lean Thm 33)
+                                 (when (and (not (equal? v defv)) (or (not (eq? kind 'shannon-coding)) (fx> vi cidx)))
+                                   (set! blocked-1f (cons (cons nm v) blocked-1f))))
+                                ((not (hash-key? seen-cfg ckey))
+                                 (hash-put! seen-cfg ckey #t)
+                                 (if (hash-key? unlocked-ht (causal-opt-taboo-key nm v))
+                                   (set! pri (cons (vector ovs cand-cfg (+ sc 0.5) nm) pri))
+                                   (set! qs  (cons (vector ovs cand-cfg sc nm) qs))))))))
+                        (lp-v (cdr vs) (fx+ vi 1))))
                     (append (reverse pri) (reverse qs))))
                 ordered-axes))
          (two-resv (if (and include-two-factor? (fx>= max-moves 8)) 4 0))
