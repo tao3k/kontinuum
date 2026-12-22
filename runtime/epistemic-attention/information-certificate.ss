@@ -26,7 +26,9 @@
 (import (only-in :clan/poo/object .def .o .@ .call .has? object? force-object)
         (only-in :clan/poo/type Type. define-type)
         (only-in :tao3k/kontinuum/std/lease/holographic-residency-corouting
-                 hr-res-mass-floor-q16))
+                 hr-res-mass-floor-q16)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 batched-certified-super32-seq-admissible?))
 
 (export
   InformationCertificateType
@@ -442,7 +444,7 @@
          (fx> kv-bytes-per-block 0)
          (fx>= env-bytes-per-block 0)
          env-ok?
-         (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))
+         (batched-certified-super32-seq-admissible? batch pos0 sink-blocks local-blocks)
          (fx< env-bytes-per-block kv-bytes-per-block))))
 
 ;; Exact KV `BPAT` accounting (`Theorem C-8`):

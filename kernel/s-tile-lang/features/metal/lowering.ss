@@ -54,6 +54,7 @@
                   (%check-lowering-stride! "MetalTileLowering.mma-load" stride)
                   `(call-stmt simdgroup_load ,frag ,ptr (int ,stride) (call ulong2 ,col ,row) ,(if trans? 'true 'false)))
   .mma-acc:     (lambda (dst a b) `(call-stmt simdgroup_multiply_accumulate ,dst ,a ,b ,dst))
+  .mma-mul:     (lambda (dst a b) `(call-stmt simdgroup_multiply ,dst ,a ,b))
   .mma-store:   (lambda (acc ptr stride col row)
                   (%check-lowering-stride! "MetalTileLowering.mma-store" stride)
                   `(call-stmt simdgroup_store ,acc ,ptr (int ,stride) (call ulong2 ,col ,row) false))

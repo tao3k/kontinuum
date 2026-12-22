@@ -112,6 +112,7 @@
                   (%check-lowering-stride! "TileLoweringBase.mma-load" stride)
                   `(call-stmt mma_load_8x8 ,frag ,ptr (int ,stride) ,col ,row ,(if trans? 'true 'false)))
   .mma-acc:     (lambda (dst a b) `(call-stmt mma_acc_8x8 ,dst ,a ,b ,dst))
+  .mma-mul:     (lambda (dst a b) `(call-stmt mma_mul_8x8 ,dst ,a ,b))
   .mma-store:   (lambda (acc ptr stride col row)
                   (%check-lowering-stride! "TileLoweringBase.mma-store" stride)
                   `(call-stmt mma_store_8x8 ,acc ,ptr (int ,stride) ,col ,row))

@@ -61,6 +61,14 @@
   lmhead-shortlist-amx-admissible?
   lmhead-shortlist-tile-m
   router-proj-amx-admissible?
+  amx-verify-gqa-eff-span
+  amx-verify-gqa-admissible?
+  amx-verify-gqa-pos-tier
+  amx-verify-gqa-dyadic-batch-cap
+  amx-verify-gqa-part-ml-off
+  amx-verify-gqa-scratch-total-bytes
+  amx-verify-gqa-splits
+  batched-certified-super32-seq-admissible?
   slab-pool-allow-full-file-willneed?
   kmsl-fast-proxy-use-disk-cache?
   natural-fork-prompt-might-enumerate?
@@ -496,6 +504,89 @@
   (and (fx>= B 8)
        (fx> H 0)
        (fx= (bitwise-and H 31) 0)))
+
+;; Pure Lean-bound AMX Split-K Verify GQA Admissibility, Position-Tier Bucketing,
+;; Dyadic Split-K Scratch Partitioning, and Batched Certified Super32 Short-Context Floor
+;; (`AmxVerifyGqaAndBatchedSuper32FloorLaw.lean` Sections 1, 2 & 4).
+(def (amx-verify-gqa-eff-span (pos0 : :fixnum) (B : :fixnum) (swa : :fixnum)) => :fixnum
+  (let ((raw (fx+ (fxmax 0 pos0) (fxmax 0 B))))
+    (if (and (fx> swa 0) (fx> raw swa)) swa raw)))
+
+(def (amx-verify-gqa-admissible?
+       (B : :fixnum)
+       (head-dim : :fixnum)
+       (n-kv : :fixnum)
+       (gsize : :fixnum)
+       (eff-span : :fixnum)
+       (cb-mode? : :boolean)
+       (oopp-compacted? : :boolean)) => :boolean
+  (and (not cb-mode?)
+       (not oopp-compacted?)
+       (or (fx= head-dim 256) (fx= head-dim 512))
+       (fx>= B 5)
+       (fx<= B 32)
+       (fx> n-kv 0)
+       (fx>= gsize 1)
+       (fx>= (fx* gsize B) 8)
+       (fx>= eff-span 384)))
+
+(def (amx-verify-gqa-pos-tier (B : :fixnum) (pos0 : :fixnum)) => :fixnum
+  (cond
+    ((or (fx< B 5) (fx> B 32) (fx< pos0 384)) 0)
+    ((fx< pos0 1536) 1)
+    (else 2)))
+
+(def (amx-verify-gqa-dyadic-batch-cap (B : :fixnum)) => :fixnum
+  (cond
+    ((fx<= B 8) 8)
+    ((fx<= B 16) 16)
+    (else 32)))
+
+(def (amx-verify-gqa-part-ml-off
+       (b-cap : :fixnum) (n-q : :fixnum) (P : :fixnum) (head-dim : :fixnum)) => :fixnum
+  (let ((po (fx* (fx* (fx* b-cap n-q) (fx* P head-dim)) 4)))
+    (bitwise-and (fx+ po 255) (bitwise-not 255))))
+
+(def (amx-verify-gqa-scratch-total-bytes
+       (b-cap : :fixnum) (n-q : :fixnum) (P : :fixnum) (head-dim : :fixnum)) => :fixnum
+  (if (fx<= P 1)
+    0
+    (fx+ (amx-verify-gqa-part-ml-off b-cap n-q P head-dim)
+         (fx* (fx* (fx* b-cap n-q) P) 8))))
+
+(def (amx-verify-gqa-splits
+       (head-dim : :fixnum) (n-kv : :fixnum) (gsize : :fixnum)
+       (B : :fixnum) (eff-span : :fixnum)
+       (n-q : :fixnum) (scratch-cap : :fixnum := 4194304)) => :fixnum
+  (let* ((b-cap    (amx-verify-gqa-dyadic-batch-cap B))
+         (ngrp     (fxquotient (fx+ (fx* gsize B) 7) 8))
+         (base-tgs (fx* n-kv ngrp))
+         (raw-p    (cond
+                     ((fx< eff-span 512) 2)
+                     ((fx= head-dim 256) (if (fx<= base-tgs 16) 4 2))
+                     (else (if (fx>= eff-span 1536) 8 4)))))
+    (cond
+      ((and (fx>= raw-p 8)
+            (fx<= (amx-verify-gqa-scratch-total-bytes b-cap n-q 8 head-dim) scratch-cap))
+       8)
+      ((and (fx>= raw-p 4)
+            (fx<= (amx-verify-gqa-scratch-total-bytes b-cap n-q 4 head-dim) scratch-cap))
+       4)
+      ((and (fx>= raw-p 2)
+            (fx<= (amx-verify-gqa-scratch-total-bytes b-cap n-q 2 head-dim) scratch-cap))
+       2)
+      (else 1))))
+
+(def (batched-certified-super32-seq-admissible?
+       (B : :fixnum)
+       (pos0 : :fixnum)
+       (sink-blocks : :fixnum)
+       (local-blocks : :fixnum)) => :boolean
+  (let ((hist-blks (if (fx> pos0 0) (fxarithmetic-shift-right pos0 5) 0)))
+    (if (fx<= B 1)
+      (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))
+      (and (fx>= (fx+ pos0 B) 1024)
+           (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))))))
 
 (def (slab-pool-allow-full-file-willneed? (slab-pool-active? : :boolean)) => :boolean
   (not slab-pool-active?))

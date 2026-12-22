@@ -121,6 +121,7 @@
       (st-local       .st-local       sym  expr expr)
       (local-array    .local-arr      sym  sym  val)
       (mma-mulacc     .mma-acc        expr expr expr)
+      (mma-mul        .mma-mul        expr expr expr)
       (mma-store      .mma-store      expr expr val  expr expr)
       (mma-load       .mma-load       expr expr val  expr expr val)
       ;; Bulk-Tile + Directed Pipe-Channel portable ops

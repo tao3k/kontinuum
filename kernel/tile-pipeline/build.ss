@@ -130,6 +130,7 @@
         "features/graph-ast/q4gpu-multiproj-and-postnorm-tiles"
         "features/graph-ast/mimo-dark-slot-tiles"
         "features/graph-ast/grouped-verify-attn-tiles"
+        "features/graph-ast/amx-verify-gqa-tiles"
         "features/graph-ast/paired-k-verify-tiles"
         "features/graph-ast/per-expert-sliced-moe-tiles"
         "features/graph-ast/per-expert-sliced-moe-multiquant-tiles"

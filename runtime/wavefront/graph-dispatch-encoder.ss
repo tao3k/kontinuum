@@ -13,7 +13,13 @@
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  lmhead-shortlist-amx-admissible?
                  lmhead-shortlist-tile-m
-                 router-proj-amx-admissible?)
+                 router-proj-amx-admissible?
+                 amx-verify-gqa-eff-span
+                 amx-verify-gqa-admissible?
+                 amx-verify-gqa-pos-tier
+                 amx-verify-gqa-dyadic-batch-cap
+                 amx-verify-gqa-part-ml-off
+                 amx-verify-gqa-splits)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-gqa-vgrp-admissible?
                  wavefront-gqa-regshare-queries-per-tg
@@ -167,13 +173,38 @@
                                     196 br)))
                (tape-patch-record-pos! col (fx+ ab0 192))))
            (let* ((gsize (if (fx> u1 0) (fxquotient u0 u1) 1))
+                  (ef-sp (amx-verify-gqa-eff-span pos0 B u5))
+                  (mtmp  (%rt-slot enc 3))
+                  (amx-p (and (amx-verify-gqa-admissible? B u2 u1 gsize ef-sp #f oopp-rope?)
+                              (not (fx= mtmp +gpu-buf-none+))
+                              (case u2 ((256) (%pso enc 1 "mg_gqa_amx_d256_b"))
+                                       ((512) (%pso enc 1 "mg_gqa_amx_d512_b"))
+                                       (else #f))))
+                  (amx-P (if amx-p (amx-verify-gqa-splits u2 u1 gsize B ef-sp u0) 1))
+                  (amx-r (and amx-p (or (fx<= amx-P 1) (%pso enc 1 "mg_gqa_amx_sk_reduce_b"))))
                   (rsh-m (wavefront-gqa-regshare-queries-per-tg u2))
-                  (rsh  (and (wavefront-gqa-regshare-admissible? u1 gsize B u2) (fx> u1 0) (fx> rsh-m 0)
+                  (rsh  (and (not amx-r) (wavefront-gqa-regshare-admissible? u1 gsize B u2) (fx> u1 0) (fx> rsh-m 0)
                              (case u2 ((128) (%pso enc 1 "mg_gqa_rsh_d128_b")) ((256) (%pso enc 1 "mg_gqa_rsh_d256_b")) ((512) (%pso enc 1 "mg_gqa_rsh_d512_b")) (else #f))))
-                  (vgrp (and (not rsh) (wavefront-gqa-vgrp-admissible? B gsize u2) (fx> u1 0)
+                  (vgrp (and (not amx-r) (not rsh) (wavefront-gqa-vgrp-admissible? B gsize u2) (fx> u1 0)
                              (case u2 ((128) (%pso enc 1 "mg_gqa_vgrp_d128_b")) ((256) (%pso enc 1 "mg_gqa_vgrp_d256_b")) ((512) (%pso enc 1 "mg_gqa_vgrp_d512_b")) (else #f))))
                   (abufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3)) (5 ,(%rt-slot enc 1))))
                   (base (cond
+                          (amx-r
+                           (let* ((b-cap  (amx-verify-gqa-dyadic-batch-cap B))
+                                  (ml-off (if (fx> amx-P 1) (amx-verify-gqa-part-ml-off b-cap u0 amx-P u2) 0))
+                                  (ngq    (fx* gsize B))
+                                  (xb     `((0 ,(%h-scratch b0) 0) (1 ,(%h-scratch b1) 0) (2 ,(%h-scratch b2) 0)
+                                            (3 ,(%h-scratch b3) 0) (4 ,mtmp 0) (5 ,mtmp ,ml-off) (7 ,(%rt-slot enc 1) 0)))
+                                  (b0-a   (%emit-btg! enc col amx-p (fx* u1 amx-P) (%ceil-div ngq 8) 256 xb
+                                                      `((6 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0)
+                                                        (8 ,ngq ,amx-P 0 0))
+                                                      208 8 gsize)))
+                             (when (fx> amx-P 1)
+                               (%emit-btg! enc col amx-r u0 B 32
+                                           `((0 ,mtmp 0) (1 ,mtmp ,ml-off) (2 ,(%h-scratch b0) 0) (3 ,(%h-scratch b3) 0))
+                                           `((4 ,u0 ,u2 ,amx-P ,u4))
+                                           0 -1))
+                             b0-a))
                           (rsh
                            (%emit-btg! enc col rsh u1 (%ceil-div (fx* gsize B) rsh-m) 256 abufs `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0) (6 ,(fx* gsize B))) 208 rsh-m gsize))
                           (vgrp
@@ -745,8 +776,9 @@
                (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc)) (st (concurrent-table-ref +graph-tape-rewriter-subtags+ enc #f)))
                          (and (or rw ph st) (if st (vector (and rw (car rw)) (and ph (car ph)) st) (cons (and rw (car rw)) (and ph (car ph)))))))
                (lm-tag (if run-lm? (fp-lmhead-row-offset B) 0))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag))
+               (aq-tag (amx-verify-gqa-pos-tier B pos0))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit
             (begin
@@ -787,5 +819,6 @@
     ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0))))
 (def (graph-tape-submit-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
   (let ((lm? (not (fx= run-lmhead 0))) (rh (concurrent-table-ref +graph-tape-range-hooks+ enc #f)))
+    (graph-tape-set-rewriter-subtag! enc 'amx-gqa-tier (amx-verify-gqa-pos-tier B pos0))
     (graph-tape-run-pre-submit! enc op-start op-end B pos0 lm? akb)
     (if rh (rh enc op-start op-end B pos0 run-lmhead akb) (graph-tape-submit-range-raw! enc op-start op-end B pos0 run-lmhead akb))))
