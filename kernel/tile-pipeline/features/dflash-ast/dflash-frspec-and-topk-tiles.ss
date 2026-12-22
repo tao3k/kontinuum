@@ -208,8 +208,8 @@
                                   (bit-or (shl ,(qsym kb 2) (u 12)) (shl ,(qsym kb 3) (u 28))))))))
         (tile-kernel-2d-tid L 'mg_dflash_pack_frspec_q4gpu
           ((ro uchar W_lm 0) (ro uint frspec_ids 1) (rw uchar W_gpu 2)
-           (const uint K_fr 3) (const uint H 4))
-          (decl uint tn (gid-x))
+           (const uint K_fr 3) (const uint H 4) (const uint tn_base 5))
+          (decl uint tn (+ tn_base (gid-x)))
           (decl uint kp (gid-y))
           (decl uint nt32 (shr (+ K_fr (u 31)) (int 5)))
           (decl uint nk64 (shr H (int 6)))
@@ -269,8 +269,8 @@
                                   (bit-or (shl ,(qsym kb 2) (u 12)) (shl ,(qsym kb 3) (u 28))))))))
         (tile-kernel-2d-tid L 'mg_dflash_pack_frspec_q6k_q4gpu
           ((ro uchar W_lm 0) (ro uint frspec_ids 1) (rw uchar W_gpu 2)
-           (const uint K_fr 3) (const uint H 4))
-          (decl uint tn (gid-x))
+           (const uint K_fr 3) (const uint H 4) (const uint tn_base 5))
+          (decl uint tn (+ tn_base (gid-x)))
           (decl uint kp (gid-y))
           (decl uint nt32 (shr (+ K_fr (u 31)) (int 5)))
           (decl uint nk64 (shr H (int 6)))

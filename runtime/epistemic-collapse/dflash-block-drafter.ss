@@ -76,8 +76,10 @@
         dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
         dflash-find-primary-spine-tip dflash-extend-spine-with-aux!
         dflash-target-lmhead-shortlist-admissible?
+        dflash-target-lmhead-batch-shortlist-admissible?
         dflash-oov-tail-repack-admissible?
         dflash-frspec-dynamic-head-size
+        dflash-frspec-pack-slice-plan
         dflash-spine-tip-extension-admissible?
         dflash-fresh-turn-calibration-reset-required?
         dflash-kv-regime-contraction-detected?

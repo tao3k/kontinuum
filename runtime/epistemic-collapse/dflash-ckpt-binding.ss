@@ -219,7 +219,7 @@
                               (when (fx>= fbid 0)
                                 (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient H 64) 128
                                           `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev fbid)))
-                                          `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H)))))
+                                          `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le '(0)))))
                                 (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                                   (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk)) (gpu-prog-release-tickets! e.prog))
                                 (set! e.fr-q4gpu-bid fbid)))
@@ -299,7 +299,7 @@
             (let ((tp e.taps))
               (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
                         `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                        `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
+                        `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le '(0)))))
               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
                 (gpu-prog-release-tickets! e.prog))
@@ -404,15 +404,17 @@
                ;; asynchronously onto Metal's serial FIFO queue (0 host wait on TTFT!).
                (%dflash-drain-pending-ground! e)
                (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
-               (let ((tp e.taps))
-                 (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
-                           `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                           `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
-                 (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
-                   (when (fx>= tk 0)
-                     (set! e.pending-ground-tk tk)))
-                 (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
-                 (%sync-frspec-tail-set! e)))))))))
+               (let ((tp e.taps)
+                     (khead (dflash-frspec-dynamic-head-size e.K-fr)))
+                 (let-values (((tn-base gx) (dflash-frspec-pack-slice-plan e.K-fr khead #t)))
+                   (%pack2d! e.tape-u8 0 e.p-frspec-pack gx (fxquotient e.H 64) 128
+                             `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                             `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
+                   (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                     (when (fx>= tk 0)
+                       (set! e.pending-ground-tk tk)))
+                   (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
+                   (%sync-frspec-tail-set! e))))))))))
   (void))
 
 (def (%sync-frspec-tail-set! (e : dflash-block-engine)) => :void
@@ -461,10 +463,10 @@
                   (set! added (fx+ added 1)))))
             (let ((pcnt (length e.oov-pending-rev))
                   (pf-act? (or e.prefetch-valid? (fx>= e.prefetch-tk 0))))
-              ;; Never trigger full-shortlist 98K mid-turn repacks (`tail-slice-supported? = #f`)
-              ;; or discard live GPU prefetches (`pf-act? = #t`); queued OOV tokens stay recorded
-              ;; for zero-cost turn-boundary refresh or future tile-sliced tail kernels.
-              (when (dflash-oov-tail-repack-admissible? #t #f pf-act? e.cooldown-rem pcnt e.oov-waves-since-repack)
+              ;; Tile-sliced tail repack (`BatchShortlistDecouplingAndIncrementalFrspecTailLaw.lean`):
+              ;; repacks only the dynamic tail (`64` tiles = `2,048` rows) asynchronously on FIFO
+              ;; while leaving core head rows `[0 .. k-head)` untouched and preserving live prefetches.
+              (when (dflash-oov-tail-repack-admissible? #t #t pf-act? e.cooldown-rem pcnt e.oov-waves-since-repack)
                 (let ((toks (reverse e.oov-pending-rev)))
                   (set! e.oov-pending-rev '())
                   (set! e.oov-waves-since-repack 0)
@@ -474,15 +476,17 @@
                     (when ch?
                       (%dflash-drain-pending-ground! e)
                       (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
-                      (let ((tp e.taps))
-                        (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
-                                  `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                                  `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
-                        (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
-                          (when (fx>= tk 0)
-                            (set! e.pending-ground-tk tk)))
-                        (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
-                        (%sync-frspec-tail-set! e)))))))
+                      (let ((tp e.taps)
+                            (khead (dflash-frspec-dynamic-head-size e.K-fr)))
+                        (let-values (((tn-base gx) (dflash-frspec-pack-slice-plan e.K-fr khead #t)))
+                          (%pack2d! e.tape-u8 0 e.p-frspec-pack gx (fxquotient e.H 64) 128
+                                    `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                                    `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
+                          (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                            (when (fx>= tk 0)
+                              (set! e.pending-ground-tk tk)))
+                          (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
+                          (%sync-frspec-tail-set! e))))))))
             added))))))
 
 ;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-18b` C4-safe pre-submit, `SB-19` dyadic).

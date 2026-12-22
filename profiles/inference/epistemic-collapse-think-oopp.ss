@@ -120,7 +120,7 @@
       (list 'dflash-max-ram-mib            ProtoInteger 448)
       (list 'dflash-block-size             ProtoInteger 16)
       (list 'dflash-verify-cap             ProtoInteger 16)
-      (list 'dflash-frspec-k               ProtoInteger 49152)
+      (list 'dflash-frspec-k               ProtoInteger 88064)
       (list 'dflash-max-obs-frac-pct       ProtoInteger 60)
       (list 'dflash-use-full-vocab-amx     ProtoBool    #f)
       (list 'dflash-suffix-override-min-len ProtoInteger 6)

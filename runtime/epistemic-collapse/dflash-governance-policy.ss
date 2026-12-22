@@ -86,8 +86,10 @@
   dflash-inram-eblk-probation-wakeup-state
   dflash-bf16-ground-max-chunk
   dflash-target-lmhead-shortlist-admissible?
+  dflash-target-lmhead-batch-shortlist-admissible?
   dflash-oov-tail-repack-admissible?
   dflash-frspec-dynamic-head-size
+  dflash-frspec-pack-slice-plan
   dflash-spine-tip-extension-admissible?
   dflash-fresh-turn-calibration-reset-required?
   dflash-kv-regime-contraction-detected?
@@ -188,8 +190,10 @@
 (def dflash-inram-eblk-probation-wakeup-state     dfg.inram-eblk-probation-wakeup-state)
 (def dflash-bf16-ground-max-chunk                 dfg.bf16-ground-max-chunk)
 (def dflash-target-lmhead-shortlist-admissible?   dfg.target-lmhead-shortlist-admissible?)
+(def dflash-target-lmhead-batch-shortlist-admissible? dfg.target-lmhead-batch-shortlist-admissible?)
 (def dflash-oov-tail-repack-admissible?           dfg.oov-tail-repack-admissible?)
 (def dflash-frspec-dynamic-head-size              dfg.frspec-dynamic-head-size)
+(def dflash-frspec-pack-slice-plan                dfg.frspec-pack-slice-plan)
 (def dflash-spine-tip-extension-admissible?       dfg.spine-tip-extension-admissible?)
 (def dflash-fresh-turn-calibration-reset-required? dfg.fresh-turn-calibration-reset-required?)
 (def dflash-kv-regime-contraction-detected?       dfg.kv-regime-contraction-detected?)

@@ -77,9 +77,13 @@
   target-lmhead-shortlist-coverage-admissible?
   target-lmhead-shortlist-coverage-admissible?/explain
   target-lmhead-shortlist-coverage-admissible?/meta
+  target-lmhead-batch-shortlist-admissible?
+  target-lmhead-batch-shortlist-admissible?/explain
+  target-lmhead-batch-shortlist-admissible?/meta
   frspec-adaptive-k-v2
   oov-tail-repack-admissible?
   frspec-dynamic-head-size
+  frspec-pack-slice-plan
   spine-tip-extension-admissible?
   spine-tip-extension-admissible?/explain
   spine-tip-extension-admissible?/meta
@@ -650,9 +654,11 @@
   eblk-prob-wake?:   inram-eblk-probation-wakeup?
   bf16-max-chunk:    bf16-ground-max-chunk
   target-sl-cov?:    target-lmhead-shortlist-coverage-admissible?
+  target-batch-sl?:  target-lmhead-batch-shortlist-admissible?
   frspec-k-v2:       frspec-adaptive-k-v2
   oov-repack-ok?:    oov-tail-repack-admissible?
   frspec-dyn-head:   frspec-dynamic-head-size
+  frspec-slice-plan: frspec-pack-slice-plan
   spine-ext-ok?:     spine-tip-extension-admissible?
   spine-ext-nodes:   spine-tip-extended-nodes
   fresh-cal-reset?:  fresh-turn-calibration-reset-required?

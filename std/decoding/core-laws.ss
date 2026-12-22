@@ -517,6 +517,29 @@
      ((or (fx<= vocab-size 65536) (fx< sl-len 16384) (fx>= sl-len vocab-size)) => (reject vocab-or-shortlist-bounds))
      (else => (allow coverage-exact-shortlist-admitted))))
 
+;; Batch-decoupled target LM-head shortlist admission
+;; (`BatchShortlistDecouplingAndIncrementalFrspecTailLaw.lean`):
+;; strictly rejects `B <= 1` so single-token decoding ALWAYS preserves the
+;; 0-ULP exact bitplane pruner, while admitting `B >= 2` speculative verification
+;; whenever coverage-exact shortlist invariants hold.
+(decoding-gate-chain target-lmhead-batch-shortlist-admissible?
+  authority:  'batch-decoupled-coverage-exact
+  invariants: '(b1-pruner-preserved zero-lossy-target-truncation lossless-0ulp)
+  inputs:     ((batch-size : :fixnum)
+               (cert-rank : :fixnum)
+               (hard-esc? : :boolean)
+               (temp-pos? : :boolean)
+               (sl-buf-valid? : :boolean)
+               (certified-zero-ulp? : :boolean)
+               (sl-len : :fixnum)
+               (vocab-size : :fixnum))
+  rules:
+    (((fx<= batch-size 1) => (reject b1-exact-bitplane-pruner-dominant))
+     ((not (target-lmhead-shortlist-coverage-admissible?
+             cert-rank hard-esc? temp-pos? sl-buf-valid? certified-zero-ulp? sl-len vocab-size))
+      => (reject coverage-exact-shortlist-rejected))
+     (else => (allow batch-shortlist-admitted))))
+
 ;; Extended 64-aligned RAM-budget-derived drafter FR-Spec capacity (`<= 131072`,
 ;; `0-ULP` safe on drafter because target verifies full vocabulary).
 (def (frspec-adaptive-k-v2
@@ -562,6 +585,20 @@
   (if (fx>= k-fr 256)
     (fx- k-fr (fxmin 2048 (fxquotient k-fr 8)))
     k-fr))
+
+;; Tile-sliced `(tn-base, grid-x)` FR-Spec packer dispatch plan
+;; (`BatchShortlistDecouplingAndIncrementalFrspecTailLaw.lean`):
+;; preserves immutable core rows `[0 .. k-head)` and covers `[k-head .. k-fr)`
+;; in `ceil((k-fr - k-head) / 32)` tiles when `tail-only?` and 32-row aligned.
+(def (frspec-pack-slice-plan (k-fr : :fixnum) (k-head : :fixnum) (tail-only? : :boolean))
+  (let ((kf (fxmax 0 k-fr)))
+    (if (and tail-only?
+             (fx> k-head 0)
+             (fx< k-head kf)
+             (fx= (fxmodulo k-head 32) 0))
+      (values (fxquotient k-head 32)
+              (fxquotient (fx+ (fx- kf k-head) 31) 32))
+      (values 0 (fxquotient (fx+ kf 31) 32)))))
 
 ;; Streaming-AST / Suffix spine-tip tail-extension admission (`Section 3`):
 (decoding-gate-chain spine-tip-extension-admissible?

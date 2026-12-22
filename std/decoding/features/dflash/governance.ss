@@ -81,8 +81,10 @@
   inram-eblk-probation-wakeup-state
   bf16-ground-max-chunk
   target-lmhead-shortlist-admissible?
+  target-lmhead-batch-shortlist-admissible?
   oov-tail-repack-admissible?
   frspec-dynamic-head-size
+  frspec-pack-slice-plan
   spine-tip-extension-admissible?
   fresh-turn-calibration-reset-required?
   kv-regime-contraction-detected?
@@ -304,6 +306,18 @@
   (dec.target-lmhead-shortlist-coverage-admissible?
     cert-rank hard-esc? temp-pos? sl-buf-valid? certified-zero-ulp? sl-len vocab-size))
 
+(def (target-lmhead-batch-shortlist-admissible?
+       (batch-size : :fixnum)
+       (cert-rank : :fixnum)
+       (hard-esc? : :boolean)
+       (temp-pos? : :boolean)
+       (sl-buf-valid? : :boolean)
+       (certified-zero-ulp? : :boolean)
+       (sl-len : :fixnum)
+       (vocab-size : :fixnum)) => :boolean
+  (dec.target-lmhead-batch-shortlist-admissible?
+    batch-size cert-rank hard-esc? temp-pos? sl-buf-valid? certified-zero-ulp? sl-len vocab-size))
+
 (def (oov-tail-repack-admissible?
        (has-packed-fr? : :boolean)
        (tail-slice-supported? : :boolean)
@@ -317,6 +331,9 @@
 
 (def (frspec-dynamic-head-size (k-fr : :fixnum)) => :fixnum
   (dec.frspec-dynamic-head-size k-fr))
+
+(def (frspec-pack-slice-plan (k-fr : :fixnum) (k-head : :fixnum) (tail-only? : :boolean))
+  (dec.frspec-pack-slice-plan k-fr k-head tail-only?))
 
 (def (spine-tip-extension-admissible?
        (dn : :fixnum)
