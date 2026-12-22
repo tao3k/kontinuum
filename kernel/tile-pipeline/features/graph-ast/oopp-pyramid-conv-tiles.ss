@@ -341,6 +341,32 @@
     `((decl uint idx (+ (* ,(.call L .gid-1d) (u 256)) tid))
       (if (< idx n_words) ((set! (ref dst idx) (u 0)))))))
 
+;; Single-CB Multi-Step MTP Bridge (`mg_mtp_step_bridge_b`):
+;; Records `out_tok[0]` into `draft_out[step]` and, when `copy_h4 != 0`, chains
+;; `rt_toks[0] = out_tok[0]` and copies `h4_src[0..CH-1] -> h4_dst[0..CH-1]`
+;; inside the SAME GPU command buffer (zero inter-step host-GPU sync!).
+(def (%emit-mtp-step-bridge L)
+  (.call L .kernel-1d-tid 'mg_mtp_step_bridge_b
+    (list (.call L .buf-arg (.call L .gptr-ro 'uint)  'out_tok 0)
+          (.call L .buf-arg (.call L .gptr-rw 'uint)  'draft_out 1)
+          (.call L .buf-arg (.call L .gptr-rw 'uint)  'rt_toks 2)
+          (.call L .buf-arg (.call L .gptr-ro 'float) 'h4_src 3)
+          (.call L .buf-arg (.call L .gptr-rw 'float) 'h4_dst 4)
+          (.call L .const-arg 'uint 'step 5)
+          (.call L .const-arg 'uint 'copy_h4 6)
+          (.call L .const-arg 'uint 'CH 7))
+    `((if (== tid (u 0))
+        ((decl uint tok (ref out_tok (u 0)))
+         (set! (ref draft_out step) tok)
+         (if (!= copy_h4 (u 0))
+           ((set! (ref rt_toks (u 0)) tok)))))
+      (if (!= copy_h4 (u 0))
+        ((decl uint ch4 (shr CH (u 2)))
+         (for (decl uint i tid) (< i ch4) (+= i (u 256))
+           (decl uint d (shl i (u 2)))
+           (set! (deref-cast ,(.call L .gptr-rw 'float4) (+ h4_dst (call ulong d)))
+                 ,(.call L .ld-ro 'float4 '(+ h4_src (call ulong d))))))))))
+
 (def (emit-oopp-pyramid-conv-tiles-ast (L MetalTileLowering.))
   (append
     (%emit-oopp-structs)
@@ -350,4 +376,5 @@
           (%emit-oopp-copy-rows L)
           (%emit-oopp-scatter-add-rows L)
           (%emit-router-sel-oopp L)
-          (%emit-oopp-zero-u32 L))))
+          (%emit-oopp-zero-u32 L)
+          (%emit-mtp-step-bridge L))))

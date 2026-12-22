@@ -460,11 +460,22 @@ theorem mtp_roi_charge_requires_nonzero_neural_draft (neuralN totalVn : Nat) :
 def overramLinearMtpAuxGraftAdmissible (overRam hasRec hasMoe : Bool) : Bool :=
   !(overRam && hasRec && hasMoe)
 
-/-- Cap-aware Split-Ind Over-RAM MTP turn-entry admission:
+/-- Cap-monotonic Split-Ind Over-RAM MTP turn-entry admission:
     preserves `>= 30% * E` global warm residency AND admits warmed `C_env`-bounded pools
-    (`hot0 >= 45% * cap ∧ hot0 >= 15% * E`) when `Split-Ind` batch hardware-indirect is
-    ready, while strictly rejecting cold boot (`hot0 = 16 / 256`). -/
+    (`cap >= 28% * E ∧ hot0 >= 15% * E`) when `Split-Ind` batch hardware-indirect is
+    ready, while strictly rejecting cold boot (`hot0 = 16 / 256`) and staying strictly
+    monotone in BOTH `hot0` and `cap` (generous RAM `cap = 128` never locks out MTP!). -/
 def overramSplitIndMtpTurnAdmissible
+    (overRam splitIndReady mtpWarm mtpKvSynced : Bool)
+    (hot0 cap nExp : Nat) : Bool :=
+  if !overRam then true
+  else
+    splitIndReady && mtpWarm && mtpKvSynced && decide (nExp > 0) &&
+      (decide (hot0 * 100 >= nExp * 30) ||
+       (decide (cap * 100 >= nExp * 28) && decide (hot0 * 100 >= nExp * 15)))
+
+/-- Legacy non-monotonic rule (`hot0 * 100 >= cap * 45`) kept purely for counterexample refutation. -/
+def legacyNonMonotonicOverramMtpTurnAdmissible
     (overRam splitIndReady mtpWarm mtpKvSynced : Bool)
     (hot0 cap nExp : Nat) : Bool :=
   if !overRam then true
@@ -488,11 +499,54 @@ theorem counterexample_overram_linear_mtp_turn1_and_active_m4_quantum :
     overramLinearMtpAuxGraftAdmissible true true true = false ∧
     overramLinearMtpAuxGraftAdmissible false true true = true ∧
     overramSplitIndMtpTurnAdmissible true true true true 41 84 256 = true ∧
+    overramSplitIndMtpTurnAdmissible true true true true 41 128 256 = true ∧
     overramSplitIndMtpTurnAdmissible true true true true 16 84 256 = false ∧
     overramSplitIndMtpTurnAdmissible true true false true 80 84 256 = false ∧
     overramSplitIndMtpActiveRolloutFloor true true true true 2 1 = 2 ∧
     overramSplitIndMtpActiveRolloutFloor true true true false 2 1 = 1 := by
   decide
+
+/-- Counterexample refuting the legacy `hot0 >= 45% * cap` predicate:
+    at identical warm residency `hot0 = 50 / 256`, generous free RAM `cap = 128`
+    was paradoxically REJECTED while tighter `cap = 84` was ADMITTED! -/
+theorem counterexample_legacy_cap45_violates_ram_monotonicity :
+    legacyNonMonotonicOverramMtpTurnAdmissible true true true true 50 84 256 = true ∧
+    legacyNonMonotonicOverramMtpTurnAdmissible true true true true 50 128 256 = false ∧
+    overramSplitIndMtpTurnAdmissible true true true true 50 84 256 = true ∧
+    overramSplitIndMtpTurnAdmissible true true true true 50 128 256 = true := by
+  decide
+
+theorem overram_split_ind_turn_admissible_monotone_in_cap
+    (overRam splitIndReady mtpWarm mtpKvSynced : Bool) (hot0 cap1 cap2 nExp : Nat)
+    (hCap : cap1 <= cap2)
+    (hAdm : overramSplitIndMtpTurnAdmissible overRam splitIndReady mtpWarm mtpKvSynced hot0 cap1 nExp = true) :
+    overramSplitIndMtpTurnAdmissible overRam splitIndReady mtpWarm mtpKvSynced hot0 cap2 nExp = true := by
+  cases overRam with
+  | false => simp [overramSplitIndMtpTurnAdmissible]
+  | true =>
+    simp only [overramSplitIndMtpTurnAdmissible, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hAdm ⊢
+    obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := hAdm
+    refine ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, ?_⟩
+    rcases h5 with hGlob | ⟨hC1, hH15⟩
+    · exact Or.inl hGlob
+    · exact Or.inr ⟨by omega, hH15⟩
+
+theorem overram_split_ind_turn_admissible_monotone_in_hot
+    (overRam splitIndReady mtpWarm mtpKvSynced : Bool) (hot1 hot2 cap nExp : Nat)
+    (hHot : hot1 <= hot2)
+    (hAdm : overramSplitIndMtpTurnAdmissible overRam splitIndReady mtpWarm mtpKvSynced hot1 cap nExp = true) :
+    overramSplitIndMtpTurnAdmissible overRam splitIndReady mtpWarm mtpKvSynced hot2 cap nExp = true := by
+  cases overRam with
+  | false => simp [overramSplitIndMtpTurnAdmissible]
+  | true =>
+    simp only [overramSplitIndMtpTurnAdmissible, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hAdm ⊢
+    obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := hAdm
+    refine ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, ?_⟩
+    rcases h5 with hGlob | ⟨hC, hH15⟩
+    · exact Or.inl (by omega)
+    · exact Or.inr ⟨hC, by omega⟩
 
 theorem overram_split_ind_turn_admissible_rejects_cold_boot
     (splitIndReady mtpWarm mtpKvSynced : Bool) (cap : Nat) :

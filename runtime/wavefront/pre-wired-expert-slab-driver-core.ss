@@ -675,13 +675,6 @@
   (void))
 
 ;; Closed-loop post-wave `B=1` UMA Tier-1 hit refresh & corouter harvest (`< 15 us`, `0` GPU syncs!):
-;; reads the `nl * K * 4 B` (`1.28 KB`) `b_top_ids` UMA buffers after `Split-Ind` completion so:
-;;   1. Actively GPU-hitting Tier-1 experts refresh `decode-touch-vec`, `slot.freq`, and
-;;      `slot.last-used-tick` (`0` blind Schmitt-Halo self-evictions!).
-;;   2. Strictly NEVER inflates `ghost-freq` or `wave-touch-cnt` for dropped `BoundedKl` tail
-;;      experts (`k = 3..7`) on GPU-hit layers (`0` bogus mid-turn Tier-1 churn / `ΔSwapouts = 0`!).
-;;   3. All `nl - 1` `L-1 -> L` Markov transitions train `pre-wired-pool-corouter-observe!`.
-;;   4. On Near-RAM (`cold-dontneed? = #f`), publishes bounded early-layer next-wave `MADV_WILLNEED`.
 (def (%split-ind-harvest-b1-wave!
        (drv : pre-wired-expert-slab-driver) (lvec : :vector)) => :void
   (let ((stg-raw (pre-wired-expert-slab-driver-staging drv))
@@ -698,7 +691,6 @@
         (set! (pre-wired-pool-state-tick-counter pool) tk)
         (let lp ((idx 0) (prev-top1 -1) (lay0-top1 -1))
           (if (fx>= idx m)
-            ;; Between-wave early-layer lookahead (strictly gated off under Deep Over-RAM `cold-dontneed?`).
             (when (fx>= lay0-top1 0)
               (%split-ind-publish-miss-lookahead! drv 0 lay0-top1))
             (let* ((lay   (:- (vector-ref lvec idx) pre-wired-slab-layer))

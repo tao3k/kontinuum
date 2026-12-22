@@ -347,9 +347,10 @@
        (over-ram? : :boolean) (has-rec? : :boolean) (has-moe? : :boolean)) => :boolean
   (not (and over-ram? has-rec? has-moe?)))
 
-;; Pure Lean-bound cap-aware Split-Ind Over-RAM MTP turn admission (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
-;; admits warm `C_env`-bounded pools (`hot0 >= 45% * cap ∧ hot0 >= 15% * E`) when hardware-indirect
-;; Split-Ind is ready while rejecting cold boot (`hot0 = 16 / 256`).
+;; Pure Lean-bound cap-monotonic Split-Ind Over-RAM MTP turn admission (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
+;; admits warmed `C_env`-bounded pools (`cap >= 28% * E ∧ hot0 >= 15% * E`) or global warm residency
+;; (`hot0 >= 30% * E`) when hardware-indirect Split-Ind is ready while rejecting cold boot (`hot0 = 16 / 256`).
+;; Strictly monotone in BOTH `hot0` and `cap` (generous RAM `cap = 128` never locks out MTP!).
 (def (overram-split-ind-mtp-turn-admissible?
        (over-ram? : :boolean) (split-ind-ready? : :boolean)
        (mtp-warm? : :boolean) (mtp-kv-synced? : :boolean)
@@ -359,8 +360,7 @@
     (let ((h (fxmax 0 hot0)))
       (and split-ind-ready? mtp-warm? mtp-kv-synced? (fx> n-exp 0)
            (or (fx>= (fx* h 100) (fx* n-exp 30))
-               (and (fx> cap 0)
-                    (fx>= (fx* h 100) (fx* cap 45))
+               (and (fx>= (fx* cap 100) (fx* n-exp 28))
                     (fx>= (fx* h 100) (fx* n-exp 15))))))))
 
 ;; Pure Lean-bound Over-RAM Split-Ind `M = 4` tile-quantum active rollout floor:

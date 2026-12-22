@@ -14,6 +14,7 @@
 
 (export
   Q6KHoistedLinearOp.
+  Q6KHoistedShexpDownOp.
   Q6KHoistedLmHeadOp.
   NarrowF32GemvOp.)
 
@@ -102,6 +103,49 @@
                   (if (== lane (u 0))
                     ((decl ulong yi (+ (* (ul ,m) (call ulong N)) (call ulong r)))
                      (set! (ref Y yi) (?: add_y (+ (ref Y yi) sv) sv)))))))))))))
+
+;; Zero-barrier 2-superblock/warp (`16` lanes/SB, `NR=1`, `128t` = `4` rows/TG, `0-ULP` FP32)
+;; `Q6_K` `M in {1, 2, 4}` `SHEXP_DOWN_ADD` (`ym[m*H + r] += sh_gate[m] * dot(Wd[r], act[m])`).
+(.def (Q6KHoistedShexpDownOp. self [ZeroShiftHoistedGemvOp.])
+  op-kind: 'shared-expert-down dtype-sym: 'q6_k qname: "q6_k" pso-prefix: "mg_shexp_down"
+  bm: 1 nr: 1 warps: 4 bn: 4 min-batch: 1 max-batch: 1
+  pso-name: (string-append "mg_shexp_down_zshift_q6_k_m" (number->string (.@ self bm)))
+  .emit-ast:
+    (lambda (L)
+      (let* ((M (.@ self bm)) (ms (%iota M)) (nm (string->symbol (.@ self pso-name))))
+        (tile-kernel-1d L nm
+          ((ro uchar Wd 0) (ro float act 1) (ro float sh_gate 2) (rw float ym 3)
+           (const uint H 4) (const uint ff 5) (const uint B 6))
+          (decl uint r (+ (* (gid-1d) (u 4)) sg))
+          (if (>= r H) ((return)))
+          (decl uint nb (shr ff (int 8)))
+          (decl ulong rb (* (call ulong nb) (ul 210)))
+          (splice (%emit-q6k-lane-init L))
+          (decl (gptr-ro uchar) pr (+ Wd (* (call ulong r) rb)))
+          (for-unroll (m ms) (decl float ,(%sym "a_" m) (f 0.0)))
+          (for (decl uint b sb0) (< b nb) (+= b (u 2))
+            (decl ulong bo (* (call ulong b) (ul 210)))
+            (splice (%emit-hoist-q6k-sb2 L '(+ pr bo)))
+            (decl uint kb (+ (* b (u 256)) (* sub (u 16))))
+            (for-unroll (m ms)
+              (scope
+                (decl (gptr-ro float) xb
+                      ,(if (= m 0) '(+ act kb)
+                         `(+ act (+ (* (call ulong (call min (u ,m) (- B (u 1)))) (call ulong ff)) kb))))
+                (+= ,(%sym "a_" m)
+                    (+ (+ (dot w0 (ld-ro float4 xb)) (dot w1 (ld-ro float4 (+ xb (u 4)))))
+                       (+ (dot w2 (ld-ro float4 (+ xb (u 8)))) (dot w3 (ld-ro float4 (+ xb (u 12))))))))))
+          (for-unroll (m ms)
+            (if-compile (= m 0)
+              ((scope
+                 (decl float sv (warp-sum ,(%sym "a_" m)))
+                 (if (== lane (u 0))
+                   ((+= (ref ym r) (* (ref sh_gate (u 0)) sv))))))
+              ((if (< (u ,m) B)
+                 ((decl float sv (warp-sum ,(%sym "a_" m)))
+                  (if (== lane (u 0))
+                    ((decl ulong yi (+ (* (ul ,m) (call ulong H)) (call ulong r)))
+                     (+= (ref ym yi) (* (ref sh_gate (u ,m)) sv)))))))))))))
 
 (.def (Q6KHoistedLmHeadOp. self [ZeroShiftHoistedGemvOp.])
   op-kind: 'lm-head dtype-sym: 'q6_k qname: "q6_k" pso-prefix: "mg_lmhead"

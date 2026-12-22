@@ -124,10 +124,12 @@
       (check (mtp-effective-draft-source 1 2) => 'mtp)
       (check (mtp-effective-draft-source 0 4) => 'other)
       (check (mtp-effective-draft-source 0 1) => 'none)
-      ;; Over-RAM linear MTP purity, cap-aware warm turn admission, & M=4 active floor
+      ;; Over-RAM linear MTP purity, cap-monotonic warm turn admission, & M=4 active floor
       (check (overram-linear-mtp-aux-graft-admissible? #t #t #t) => #f)
       (check (overram-linear-mtp-aux-graft-admissible? #f #t #t) => #t)
       (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 41 84 256) => #t)
+      (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 41 128 256) => #t)
+      (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 50 128 256) => #t)
       (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 16 84 256) => #f)
       (check (overram-split-ind-mtp-turn-admissible? #t #t #f #t 80 84 256) => #f)
       (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #t 2 1) => 2)

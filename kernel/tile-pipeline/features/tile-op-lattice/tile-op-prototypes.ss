@@ -606,7 +606,7 @@
                                (and (eq? kind 'gated-linear-unit) (fx= bm-v 4)))))
              (ws-v (cond
                      ((and (eq? dt 'q4_0) (fx>= bm-v 4) (or (fx>= bn-v 8) (eq? kind 'gated-linear-unit))) 4)
-                     ((and (eq? dt 'q6_k) (memq kind '(linear lm-head))) 4)
+                     ((and (eq? dt 'q6_k) (memq kind '(linear lm-head shared-expert-down))) 4)
                      ((and (eq? dt 'q4_k) (memq kind '(linear gated-linear-unit)) (fx>= bm-v 2)) 4)
                      ((and (eq? dt 'q5_0) (eq? kind 'linear) (fx>= bm-v 2)) 4)
                      (else 2)))
@@ -625,7 +625,8 @@
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_K. '((1 . 4) (2 . 8) (4 . 8) (8 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ5_0. '((1 . 4) (2 . 4)))
     (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_K. '((1 . 4) (2 . 4) (4 . 4) (8 . 4)))
-    (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ6_K. '((1 . 4) (2 . 4) (4 . 4) (8 . 4)))
+    (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"        QuantQ6_K. '((1 . 4) (2 . 4) (4 . 4) (8 . 4)))
+    (%mix-zshift-catalog LinearStoreEpilogue. 'shared-expert-down   "mg_shexp_down_zshift_" QuantQ6_K. '((1 . 4) (2 . 4) (4 . 4)))
     (%mix-zshift-catalog WarpArgmaxEpilogue.  'lm-head              "mg_lmhead_zshift_"  QuantQ6_K. '((1 . 16) (2 . 8) (4 . 8) (8 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'hyperconnection-down "mg_hc_down_zshift_" QuantQ8_0. '((1 . 2) (2 . 2) (4 . 2) (8 . 2)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'hyperconnection-up   "mg_hc_up_zshift_"   QuantQ6_K. '((1 . 4) (2 . 4) (4 . 4) (8 . 2)))

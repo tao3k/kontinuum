@@ -266,4 +266,69 @@ theorem tau_q6k_zshift_strictly_dominates_prev (lane B : Nat)
     tauQ6kZshiftMilli lane B <= tauPrevW4Milli lane B := by
   rcases hl with rfl | rfl | rfl <;> (rcases hB with rfl | rfl | rfl | rfl <;> decide)
 
+-- ============================================================================
+-- Section 6: Q6_K Hoisted Shared-Expert Down-Add (`Q6KHoistedShexpDownOp.`)
+--            & Single-CB Fused Multi-Step MTP Drafting (`mg_mtp_step_bridge_b`)
+-- ============================================================================
+
+/-- Hoisted zero-barrier `Q6_K` `SHEXP_DOWN_ADD` multi-row tile admission (`M in {1, 2, 4}`):
+    replaces scalar `mg_shexp_down_add_sb_tt` across all 40 layers with 0 barriers, 0 SRAM,
+    2 superblocks/warp FP32 `0-ULP` accumulation + sigmoid-gated residual add. -/
+def q6kShexpDownZshiftAdmissible (gt B N K : Nat) : Bool :=
+  (gt == 14) && (B >= 1) && (B <= 4) && (K >= 256) && (K % 256 == 0) && (N >= 4)
+
+def q6kShexpDownZshiftTileM (B : Nat) : Nat :=
+  if B <= 1 then 1 else if B <= 2 then 2 else 4
+
+def q6kShexpDownZshiftBarriers : Nat := 0
+def q6kShexpDownZshiftSramBytes : Nat := 0
+
+/-- Single-CB fused multi-step `blk.N` MTP drafting (`mg_mtp_step_bridge_b`):
+    replaces `cap` serial GPU CBs + `cap - 1` CPU `mg-copy-buf!` round-trips with ONE CB
+    for `2 <= cap <= 8`, preserving exact inductive KV alignment after EOS prefix truncation. -/
+def mtpFusedDraftCbCount (cap : Nat) (hasBridgePso : Bool) : Nat :=
+  if cap == 0 then 0
+  else if hasBridgePso && (cap >= 2) && (cap <= 8) then 1
+  else cap
+
+def mtpFusedDraftSyncsSaved (cap : Nat) (hasBridgePso : Bool) : Nat :=
+  cap - mtpFusedDraftCbCount cap hasBridgePso
+
+theorem q6k_shexp_down_zshift_admits_qwen4_b1_to_b4 (B : Nat)
+    (hB : B = 1 ∨ B = 2 ∨ B = 3 ∨ B = 4) :
+    q6kShexpDownZshiftAdmissible 14 B 2048 512 = true ∧
+    B <= q6kShexpDownZshiftTileM B ∧
+    q6kShexpDownZshiftTileM B <= 4 ∧
+    q6kShexpDownZshiftBarriers = 0 ∧
+    q6kShexpDownZshiftSramBytes = 0 := by
+  rcases hB with rfl | rfl | rfl | rfl <;> decide
+
+theorem q6k_shexp_down_zshift_rejects_unaligned_or_large_batch :
+    q6kShexpDownZshiftAdmissible 14 5 2048 512 = false ∧
+    q6kShexpDownZshiftAdmissible 14 4 2048 128 = false ∧
+    q6kShexpDownZshiftAdmissible 12 4 2048 512 = false := by
+  decide
+
+theorem mtp_fused_single_cb_strictly_dominates_serial
+    (cap : Nat) (hLo : cap >= 2) (hHi : cap <= 8) :
+    mtpFusedDraftCbCount cap true = 1 ∧
+    mtpFusedDraftSyncsSaved cap true = cap - 1 ∧
+    mtpFusedDraftSyncsSaved cap true >= 1 := by
+  simp only [mtpFusedDraftCbCount, mtpFusedDraftSyncsSaved]
+  have hne : (cap == 0) = false := by simp; omega
+  have hge : decide (cap >= 2) = true := by simp; omega
+  have hle : decide (cap <= 8) = true := by simp; omega
+  simp [hne, hge, hle]
+  omega
+
+/-- EOS prefix truncation inside single-CB fused `blk.N` drafting (`1 <= effDr <= cap`)
+    preserves exact inductive KV alignment for EVERY accepted prefix `1 <= nAcc <= effDr + 1`. -/
+theorem mtp_fused_eos_prefix_preserves_kv_alignment
+    (basePos mainPos cap effDr nAcc : Nat)
+    (hAlign : mtpKvAligned basePos mainPos = true)
+    (hDrLo : effDr >= 1) (_hDrHi : effDr <= cap)
+    (hAccLo : nAcc >= 1) (hAccHi : nAcc <= effDr + 1) :
+    mtpKvAligned (mtpNextBasePos basePos nAcc effDr) (mainPos + nAcc) = true :=
+  mtp_kv_aligned_preserved_by_spec_wave basePos mainPos nAcc effDr hAlign hDrLo hAccLo hAccHi
+
 end Kontinuum.Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety
