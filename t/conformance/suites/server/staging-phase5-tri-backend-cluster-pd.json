@@ -1,0 +1,19 @@
+{
+  "$extends": "../_base.json",
+  "suite": "staging-phase5-tri-backend-cluster-pd",
+  "owner": "server/actor-protocol/features/staging-transport",
+  "qntSpec": "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt",
+  "targetFiles": [
+    "server/actor-protocol/features/staging-transport/tri-backend-controller.ss",
+    "server/actor-protocol/pd-handoff.ss"
+  ],
+  "runner": {
+    "kind": "native-gxtest",
+    "testFile": "t/yanxu/Server/staging-phase5-tri-backend-cluster-pd-test.ss",
+    "suiteSymbol": "staging-phase5-tri-backend-cluster-pd-test"
+  },
+  "mutationPolicy": {
+    "mutantsPerFile": 5,
+    "strict": true
+  }
+}

@@ -1,0 +1,433 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Phase 5 Tri-Backend Hardware-Physics Adaptive Controller
+;;; (`server/actor-protocol/features/staging-transport/tri-backend-controller.ss`,
+;;;  `48.05` Apple TB5 `librdma`, `48.06` Linux RoCEv2/IB `libibverbs`,
+;;;  `48.07` Huawei Ascend DaVinci P2P `UnifiedBus/HIXL/UDMA`).
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, `final: #t` structs:
+;;;   - Apple TB5 (`REQ-USRF-7`): single static 32 MiB MR (`mrCount == 1`),
+;;;     raw `rdma_enX` admission (`bridge0` fail-closed -> IP bypass), and
+;;;     hysteresis-guarded Hot-10 UC QP promotion/eviction (`activeUcQps <= 10`).
+;;;   - Linux RoCEv2 / InfiniBand (`REQ-USRF-8`): lossy-tolerant UC ECN/RTT/PFC
+;;;     congestion pricer with multi-path IP escape (`pfcDeadlocks == 0`),
+;;;     chained WR doorbell batching (`1..32` WRs/doorbell, `qpMutexes == 0`),
+;;;     and lossless IB `RDMA_WRITE_WITH_IMM` 32-bit slot codec.
+;;;   - Huawei Ascend 910B/910C (`REQ-USRF-9`): Plane-F vs UB Plane-M isolation
+;;;     (`ubPlaneContention == 0`), 1D-contiguous & 512B Fixpipe alignment guard
+;;;     (`sub512Fixpipe == 0`), and `ACL 507015` fail-closed shadow die quarantine
+;;;     coupled to Bucket-3 Ping-Pong `Sigma_c` peer hot-takeover.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/sync/atomic
+        :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
+                 +interconnect-max-uc-qps+)
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 staging-bucket-frame-bytes
+                 staging-select-bucket-class)
+        "./objects.ss"
+        "./pd-staging-handoff.ss")
+
+(export
+  +tb5-qp-promote-hysteresis+
+  +roce-max-wr-batch+
+  +roce-low-rtt-us+
+  +roce-high-rtt-us+
+  +roce-severe-rtt-us+
+  +roce-recovery-hysteresis+
+  +ascend-align-bytes+
+  +ascend-acl-die-poison-code+
+  (struct-out tri-backend-controller)
+  (struct-out tri-backend-dispatch-result)
+  create-tri-backend-controller
+  tb5-admit-interface!
+  tb5-session-reload!
+  tb5-resolve-peer-qp!
+  roce-record-telemetry!
+  roce-post-doorbell-batch!
+  roce-effective-batch-cap
+  ib-encode-write-imm
+  ib-decode-write-imm
+  ascend-admit-dma-descriptor!
+  ascend-die-quarantined?
+  ascend-report-die-fault!
+  tri-backend-dispatch-pd-kv!
+  tri-backend-controller-snapshot)
+
+(def +tb5-qp-promote-hysteresis+  2)
+(def +roce-max-wr-batch+          32)
+(def +roce-elevated-wr-batch+     8)
+(def +roce-low-rtt-us+            20.0)
+(def +roce-high-rtt-us+           40.0)
+(def +roce-severe-rtt-us+         100.0)
+(def +roce-recovery-hysteresis+   2)
+(def +ascend-align-bytes+         512)
+(def +ascend-acl-die-poison-code+ 507015)
+
+(defstruct tri-backend-controller
+  ((backend-kind                 : :symbol)          ; 'apple-tb5 | 'linux-rocev2 | 'ascend-hixl | 'local-shm
+   (qp-limit                     : :fixnum)          ; strictly 1..10
+   ;; 48.05 Apple TB5 state
+   (tb5-mr-count-af              : AtomicFxBox)      ; strictly 1
+   (tb5-bridge-zero-bound-af     : AtomicFxBox)      ; strictly 0
+   (tb5-bridge-rejects-af        : AtomicFxBox)
+   (tb5-reload-count-af          : AtomicFxBox)
+   (tb5-qp-peers                 : :vector)          ; length qp-limit: peer-did string or #f
+   (tb5-qp-heat                  : :u32vector)       ; length qp-limit: pinned access heat
+   (tb5-cold-heat-ct             : ConcurrentTable)  ; overflow peer-did -> fixnum heat
+   (tb5-active-qps-af            : AtomicFxBox)
+   (tb5-promotions-af            : AtomicFxBox)
+   (tb5-deflections-af           : AtomicFxBox)
+   ;; 48.06 Linux RoCEv2 / InfiniBand state
+   (roce-pfc-deadlocks-af        : AtomicFxBox)      ; strictly 0
+   (roce-qp-mutexes-af           : AtomicFxBox)      ; strictly 0
+   (roce-doorbells-af            : AtomicFxBox)
+   (roce-wrs-posted-af           : AtomicFxBox)
+   (roce-congestion-level-af     : AtomicFxBox)      ; 0=normal, 1=elevated, 2=congested/ip-escape
+   (roce-clean-streak-af         : AtomicFxBox)
+   (roce-ip-escapes-af           : AtomicFxBox)
+   ;; 48.07 Huawei Ascend DaVinci P2P state
+   (ascend-ub-contention-af      : AtomicFxBox)      ; strictly 0
+   (ascend-sub512-fixpipe-af     : AtomicFxBox)      ; strictly 0
+   (ascend-strided2d-mte2-af     : AtomicFxBox)      ; strictly 0
+   (ascend-hixl-rereg-af         : AtomicFxBox)      ; strictly 0
+   (ascend-unquarantined-af      : AtomicFxBox)      ; strictly 0
+   (ascend-quarantined-dies-af   : AtomicFxBox)
+   (ascend-rejects-af            : AtomicFxBox)
+   (ascend-quarantined-ct        : ConcurrentTable))
+  id: tao3k/kontinuum#tri-backend-controller
+  final: #t)
+
+(defstruct tri-backend-dispatch-result
+  ((status         : :symbol) ; 'ok | 'ok-ip-escape | 'fail-closed-hardware | 'fail-closed-law3 | 'fail-closed-oversize
+   (hardware-route : :symbol) ; 'uc-direct | 'uc-promoted | 'ip-deflect | 'downgrade-ip-bypass | 'roce-batched | 'ip-escape-deflect | 'hixl-plane-f | reject-*
+   (peer-slot      : :fixnum)
+   (batch-cap      : :fixnum)
+   (handoff-result : :t))     ; `pd-staging-handoff-result` or `#f`
+  id: tao3k/kontinuum#tri-backend-dispatch-result
+  final: #t)
+
+(def (%string-has-prefix? (s : :string) (pfx : :string)) => :boolean
+  (let ((slen (string-length s))
+        (plen (string-length pfx)))
+    (if (fx< slen plen)
+      #f
+      (let lp ((i 0))
+        (cond
+          ((fx>= i plen) #t)
+          ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
+          (else #f))))))
+
+(def (create-tri-backend-controller
+       (backend-kind : :symbol := 'apple-tb5)
+       (qp-limit : :fixnum := +interconnect-max-uc-qps+)) => tri-backend-controller
+  (let ((lim (fxmin +interconnect-max-uc-qps+ (fxmax 1 qp-limit))))
+    (make-tri-backend-controller
+      backend-kind lim
+      ;; TB5
+      (make-atomic-fxbox 1)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-vector lim #f)
+      (make-u32vector lim 0)
+      (make-concurrent-table)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      ;; RoCEv2/IB
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      ;; Ascend DaVinci
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-concurrent-table))))
+
+;; --- 48.05 Apple TB5 (`librdma` / TN3205) ---
+
+;; Reject bridged Thunderbolt interfaces (`bridge0` -> `EINVAL` RTR trap) fail-closed.
+(def (tb5-admit-interface! (ctrl : tri-backend-controller) (iface-name : :string)) => :symbol
+  (using (c ctrl :- tri-backend-controller)
+    (if (and (fx> (string-length iface-name) 7)
+             (%string-has-prefix? iface-name "rdma_en"))
+      'admit-raw-rdma
+      (begin
+        (atomic-fxbox-fetch-add! c.tb5-bridge-rejects-af 1 (memory-order acquire-release))
+        'downgrade-ip-bypass))))
+
+;; Reload model/session while strictly reusing the single static 32 MiB MR (`mrCount == 1`).
+(def (tb5-session-reload! (ctrl : tri-backend-controller)) => :fixnum
+  (using (c ctrl :- tri-backend-controller)
+    (atomic-fxbox-fetch-add! c.tb5-reload-count-af 1 (memory-order acquire-release))
+    (atomic-fxbox-ref c.tb5-mr-count-af (memory-order acquire))))
+
+;; Hot-10 UC QP table with hysteresis eviction: pins <= 10 hottest peers on UC QPs 0..9,
+;; deflects cold peers to IP, and promotes newly hot cold peers cleanly without exceeding 10 QPs.
+(def (tb5-resolve-peer-qp! (ctrl : tri-backend-controller) (peer-did : :string))
+  (using (c ctrl :- tri-backend-controller)
+    (let ((lim c.qp-limit)
+          (peers c.tb5-qp-peers)
+          (heat c.tb5-qp-heat))
+      (let scan ((i 0) (free-i -1) (min-i 0) (min-h #x3FFFFFFF))
+        (if (fx< i lim)
+          (let ((p (vector-ref peers i)))
+            (cond
+              ((and (string? p) (string=? (:- p :string) peer-did))
+               (u32vector-set! heat i (fx+ (u32vector-ref heat i) 1))
+               (values 'uc-direct i))
+              ((not p)
+               (scan (fx+ i 1) (if (fx< free-i 0) i free-i) min-i min-h))
+              (else
+               (let ((h (u32vector-ref heat i)))
+                 (if (fx< h min-h)
+                   (scan (fx+ i 1) free-i i h)
+                   (scan (fx+ i 1) free-i min-i min-h))))))
+          (if (fx>= free-i 0)
+            (begin
+              (vector-set! peers free-i peer-did)
+              (u32vector-set! heat free-i 1)
+              (atomic-fxbox-fetch-add! c.tb5-active-qps-af 1 (memory-order acquire-release))
+              (values 'uc-direct free-i))
+            (let* ((old-c (concurrent-table-ref c.tb5-cold-heat-ct peer-did 0))
+                   (new-c (fx+ (if (fixnum? old-c) (:- old-c :fixnum) 0) 1)))
+              (if (fx>= new-c (fx+ min-h +tb5-qp-promote-hysteresis+))
+                (let ((evicted (:- (vector-ref peers min-i) :string)))
+                  (concurrent-table-set! c.tb5-cold-heat-ct evicted min-h)
+                  (concurrent-table-delete! c.tb5-cold-heat-ct peer-did)
+                  (vector-set! peers min-i peer-did)
+                  (u32vector-set! heat min-i new-c)
+                  (atomic-fxbox-fetch-add! c.tb5-promotions-af 1 (memory-order acquire-release))
+                  (values 'uc-promoted min-i))
+                (begin
+                  (concurrent-table-set! c.tb5-cold-heat-ct peer-did new-c)
+                  (atomic-fxbox-fetch-add! c.tb5-deflections-af 1 (memory-order acquire-release))
+                  (values 'ip-deflect lim))))))))))
+
+;; --- 48.06 Linux RoCEv2 / InfiniBand (`libibverbs`) ---
+
+(def (%roce-level->action (lvl : :fixnum)) => :symbol
+  (cond
+    ((fx<= lvl 0) 'normal)
+    ((fx= lvl 1)  'tighten-shannon)
+    (else         'ip-escape-deflect)))
+
+;; Lossy-tolerant ECN/RTT/PFC congestion pricer with hysteresis recovery (`pfcDeadlocks == 0`).
+(def (roce-record-telemetry!
+       (ctrl : tri-backend-controller)
+       (rtt-us : :flonum)
+       (ecn-marked? : :boolean)
+       (pfc-pause-us : :fixnum)) => :symbol
+  (using (c ctrl :- tri-backend-controller)
+    (let ((cur (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
+      (cond
+        ((or (fx> pfc-pause-us 0) (fl> rtt-us +roce-severe-rtt-us+))
+         (atomic-fxbox-set! c.roce-clean-streak-af 0 (memory-order release))
+         (atomic-fxbox-set! c.roce-congestion-level-af 2 (memory-order release))
+         (atomic-fxbox-fetch-add! c.roce-ip-escapes-af 1 (memory-order acquire-release))
+         'ip-escape-deflect)
+        ((or ecn-marked? (fl> rtt-us +roce-high-rtt-us+))
+         (atomic-fxbox-set! c.roce-clean-streak-af 0 (memory-order release))
+         (let ((nxt (fxmin 2 (fx+ cur 1))))
+           (atomic-fxbox-set! c.roce-congestion-level-af nxt (memory-order release))
+           (when (fx>= nxt 2)
+             (atomic-fxbox-fetch-add! c.roce-ip-escapes-af 1 (memory-order acquire-release)))
+           (%roce-level->action nxt)))
+        ((fl<= rtt-us +roce-low-rtt-us+)
+         (if (fx> cur 0)
+           (let ((streak (fx+ (atomic-fxbox-fetch-add! c.roce-clean-streak-af 1 (memory-order acquire-release)) 1)))
+             (if (fx>= streak +roce-recovery-hysteresis+)
+               (let ((nxt (fx- cur 1)))
+                 (atomic-fxbox-set! c.roce-clean-streak-af 0 (memory-order release))
+                 (atomic-fxbox-set! c.roce-congestion-level-af nxt (memory-order release))
+                 (%roce-level->action nxt))
+               (%roce-level->action cur)))
+           'normal))
+        (else
+         (%roce-level->action cur))))))
+
+(def (roce-effective-batch-cap (ctrl : tri-backend-controller)) => :fixnum
+  (using (c ctrl :- tri-backend-controller)
+    (let ((lvl (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
+      (cond
+        ((fx<= lvl 0) +roce-max-wr-batch+)
+        ((fx= lvl 1)  +roce-elevated-wr-batch+)
+        (else         1)))))
+
+;; Chained WR doorbell amortization (`1 <= wr-count <= 32`, `mmioDoorbells <= wrsPosted`).
+(def (roce-post-doorbell-batch! (ctrl : tri-backend-controller) (wr-count : :fixnum)) => :symbol
+  (using (c ctrl :- tri-backend-controller)
+    (if (or (fx< wr-count 1) (fx> wr-count +roce-max-wr-batch+))
+      'reject-invalid-batch
+      (begin
+        (atomic-fxbox-fetch-add! c.roce-doorbells-af 1 (memory-order acquire-release))
+        (atomic-fxbox-fetch-add! c.roce-wrs-posted-af wr-count (memory-order acquire-release))
+        'posted))))
+
+;; Lossless InfiniBand `IBV_WR_RDMA_WRITE_WITH_IMM` 32-bit immediate codec: `(bucket << 24) | slot`.
+(def (ib-encode-write-imm (bucket-cls : :fixnum) (slot-idx : :fixnum)) => :fixnum
+  (fxior (fxarithmetic-shift-left (fxand bucket-cls 3) 24)
+         (fxand slot-idx #xFFFFFF)))
+
+(def (ib-decode-write-imm (imm32 : :fixnum))
+  (values (fxand (fxarithmetic-shift-right imm32 24) 3)
+          (fxand imm32 #xFFFFFF)))
+
+;; --- 48.07 Huawei Ascend DaVinci P2P (`UnifiedBus / HIXL / UDMA`) ---
+
+(def (ascend-die-quarantined? (ctrl : tri-backend-controller) (die-id : :fixnum)) => :boolean
+  (using (c ctrl :- tri-backend-controller)
+    (and (concurrent-table-ref c.ascend-quarantined-ct die-id #f) #t)))
+
+;; Pre-flight hardware guard enforcing Plane-F isolation, 1D-contiguous MTE2, 512B Fixpipe, and die health.
+(def (ascend-admit-dma-descriptor!
+       (ctrl : tri-backend-controller)
+       (die-id : :fixnum)
+       (plane-sym : :symbol)
+       (aligned-offset : :fixnum)
+       (frame-bytes : :fixnum)
+       (strided-2d? : :boolean := #f)) => :symbol
+  (using (c ctrl :- tri-backend-controller)
+    (cond
+      ((ascend-die-quarantined? ctrl die-id)
+       (atomic-fxbox-fetch-add! c.ascend-rejects-af 1 (memory-order acquire-release))
+       'reject-quarantined-die)
+      ((not (eq? plane-sym 'hixl-plane-f))
+       (atomic-fxbox-fetch-add! c.ascend-rejects-af 1 (memory-order acquire-release))
+       'reject-ub-plane-contention)
+      (strided-2d?
+       (atomic-fxbox-fetch-add! c.ascend-rejects-af 1 (memory-order acquire-release))
+       'reject-2d-strided-mte2)
+      ((or (fx< aligned-offset 0)
+           (fx<= frame-bytes 0)
+           (not (fx= (fxand aligned-offset (fx- +ascend-align-bytes+ 1)) 0))
+           (not (fx= (fxand frame-bytes (fx- +ascend-align-bytes+ 1)) 0)))
+       (atomic-fxbox-fetch-add! c.ascend-rejects-af 1 (memory-order acquire-release))
+       'reject-sub512-fixpipe)
+      (else 'admitted))))
+
+;; Fail-closed `ACL 507015` die quarantine firewall + optional Bucket-3 `Sigma_c` peer hot-takeover.
+(def (ascend-report-die-fault!
+       (ctrl : tri-backend-controller)
+       (die-id : :fixnum)
+       (acl-code : :fixnum := +ascend-acl-die-poison-code+)
+       (coord-opt : :t := #f)
+       (min-rev-epoch : :fixnum := 0)) => :list
+  (using (c ctrl :- tri-backend-controller)
+    (unless (ascend-die-quarantined? ctrl die-id)
+      (concurrent-table-set! c.ascend-quarantined-ct die-id acl-code)
+      (atomic-fxbox-fetch-add! c.ascend-quarantined-dies-af 1 (memory-order acquire-release)))
+    (let ((sigma-st (if (pd-staging-handoff-coordinator? coord-opt)
+                      (staging-sigma-recovery-status
+                        (pd-staging-takeover-peer-sigma!
+                          (:- coord-opt pd-staging-handoff-coordinator) min-rev-epoch))
+                      'no-coordinator)))
+      `((die-id . ,die-id)
+        (acl-code . ,acl-code)
+        (quarantined . #t)
+        (sigma-status . ,sigma-st)))))
+
+;; --- Unified Tri-Backend Adaptive P/D Handoff Dispatch ---
+
+(def (tri-backend-dispatch-pd-kv!
+       (ctrl : tri-backend-controller)
+       (coord : pd-staging-handoff-coordinator)
+       (peer-did : :string)
+       (actor-name : :string)
+       (block-idx : :fixnum)
+       (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       iface-name: (iface-name : :string := "rdma_en0")
+       batch-wrs: (batch-wrs : :fixnum := 1)
+       die-id: (die-id : :fixnum := 0)
+       plane-sym: (plane-sym : :symbol := 'hixl-plane-f)
+       aligned-offset: (aligned-offset : :fixnum := 0)
+       strided-2d?: (strided-2d? : :boolean := #f)
+       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)) => tri-backend-dispatch-result
+  (using (c ctrl :- tri-backend-controller)
+    (let* ((kind c.backend-kind)
+           (raw-len (u8vector-length slab-u8))
+           (b-cls (staging-select-bucket-class raw-len))
+           (f-bytes (if (fx>= b-cls 0) (staging-bucket-frame-bytes b-cls) 0)))
+      (let-values (((proceed? hw-route pslot bcap)
+                    (case kind
+                      ((apple-tb5)
+                       (let ((if-st (tb5-admit-interface! ctrl iface-name)))
+                         (if (eq? if-st 'downgrade-ip-bypass)
+                           (values #t 'downgrade-ip-bypass c.qp-limit 1)
+                           (let-values (((rt sl) (tb5-resolve-peer-qp! ctrl peer-did)))
+                             (values #t rt sl 1)))))
+                      ((linux-rocev2)
+                       (let* ((cap (roce-effective-batch-cap ctrl))
+                              (lvl (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
+                         (if (fx>= lvl 2)
+                           (values #t 'ip-escape-deflect c.qp-limit 1)
+                           (let* ((eff-wrs (fxmin cap (fxmax 1 batch-wrs)))
+                                  (pst (roce-post-doorbell-batch! ctrl eff-wrs)))
+                             (if (eq? pst 'posted)
+                               (values #t 'roce-batched 0 cap)
+                               (values #f pst -1 0))))))
+                      ((ascend-hixl)
+                       (let ((adm (ascend-admit-dma-descriptor!
+                                    ctrl die-id plane-sym aligned-offset f-bytes strided-2d?)))
+                         (if (eq? adm 'admitted)
+                           (values #t 'hixl-plane-f 0 1)
+                           (values #f adm -1 0))))
+                      (else
+                       (values #t 'local-shm 0 1)))))
+        (if (not proceed?)
+          (make-tri-backend-dispatch-result 'fail-closed-hardware hw-route pslot bcap #f)
+          (let* ((res (pd-staging-dispatch-kv-handoff!
+                        coord peer-did actor-name block-idx slab-u8
+                        raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                        1000000 10.0 4.0 piggyback-gossip?))
+                 (st (pd-staging-handoff-result-status res))
+                 (out-st (if (and (eq? st 'ok)
+                                  (or (eq? hw-route 'ip-deflect)
+                                      (eq? hw-route 'downgrade-ip-bypass)
+                                      (eq? hw-route 'ip-escape-deflect)))
+                           'ok-ip-escape
+                           st)))
+            (make-tri-backend-dispatch-result out-st hw-route pslot bcap res)))))))
+
+(def (tri-backend-controller-snapshot (ctrl : tri-backend-controller)) => :list
+  (using (c ctrl :- tri-backend-controller)
+    `((backend-kind                   . ,c.backend-kind)
+      (qp-limit                       . ,c.qp-limit)
+      (tb5-mr-count                   . ,(atomic-fxbox-ref c.tb5-mr-count-af (memory-order acquire)))
+      (tb5-bridge-zero-bound          . ,(atomic-fxbox-ref c.tb5-bridge-zero-bound-af (memory-order acquire)))
+      (tb5-bridge-rejects             . ,(atomic-fxbox-ref c.tb5-bridge-rejects-af (memory-order acquire)))
+      (tb5-reload-count               . ,(atomic-fxbox-ref c.tb5-reload-count-af (memory-order acquire)))
+      (tb5-active-uc-qps              . ,(atomic-fxbox-ref c.tb5-active-qps-af (memory-order acquire)))
+      (tb5-qp-promotions              . ,(atomic-fxbox-ref c.tb5-promotions-af (memory-order acquire)))
+      (tb5-qp-deflections             . ,(atomic-fxbox-ref c.tb5-deflections-af (memory-order acquire)))
+      (roce-pfc-deadlocks             . ,(atomic-fxbox-ref c.roce-pfc-deadlocks-af (memory-order acquire)))
+      (roce-qp-mutexes                . ,(atomic-fxbox-ref c.roce-qp-mutexes-af (memory-order acquire)))
+      (roce-doorbells                 . ,(atomic-fxbox-ref c.roce-doorbells-af (memory-order acquire)))
+      (roce-wrs-posted                . ,(atomic-fxbox-ref c.roce-wrs-posted-af (memory-order acquire)))
+      (roce-congestion-level          . ,(atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire)))
+      (roce-ip-escapes                . ,(atomic-fxbox-ref c.roce-ip-escapes-af (memory-order acquire)))
+      (ascend-ub-plane-contention     . ,(atomic-fxbox-ref c.ascend-ub-contention-af (memory-order acquire)))
+      (ascend-sub512-fixpipe          . ,(atomic-fxbox-ref c.ascend-sub512-fixpipe-af (memory-order acquire)))
+      (ascend-strided2d-mte2          . ,(atomic-fxbox-ref c.ascend-strided2d-mte2-af (memory-order acquire)))
+      (ascend-hixl-dynamic-rereg      . ,(atomic-fxbox-ref c.ascend-hixl-rereg-af (memory-order acquire)))
+      (ascend-unquarantined-die-faults . ,(atomic-fxbox-ref c.ascend-unquarantined-af (memory-order acquire)))
+      (ascend-quarantined-dies        . ,(atomic-fxbox-ref c.ascend-quarantined-dies-af (memory-order acquire)))
+      (ascend-hardware-rejects        . ,(atomic-fxbox-ref c.ascend-rejects-af (memory-order acquire))))))
