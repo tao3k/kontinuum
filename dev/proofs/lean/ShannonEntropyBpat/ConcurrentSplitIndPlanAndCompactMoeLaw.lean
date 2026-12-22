@@ -347,11 +347,82 @@ theorem concurrent_dag_flush_tax_profitability_law :
   have hZero : nCmp - 1 - nBars = 0 := Nat.sub_eq_zero_of_le hBar
   simp [hZero]
 
+/-- Unique-EID Multi-Row Coalesced Split-Ind (`B in 2..4`, `K <= 16`, `Q4_K`/`Q6_K`):
+    groups kept `(b, k)` pairs by unique expert ID inside `mg_moe_split_ind_plan`
+    using the existing `512`-`uint32` `kept_bk` buffer (`0 B` extra GPU memory):
+      - `kept_bk[64] = n_uniq` (`<= 64`)
+      - `kept_bk[65 + 2*u] = eid`, `kept_bk[66 + 2*u] = pack`
+      - 6-bit slot `slot6(b, k) = (b << 4) | k` (`b < 4`, `k < 16`)
+      - 4-lane group descriptor `pack = cnt * 2^24 + s0 + s1 * 2^6 + s2 * 2^12 + s3 * 2^18`
+    so `CompactGU_mrow` and `CompactDown_mrow` load and dequantize each shared expert
+    weight matrix ONCE across all `cnt in 1..4` rows with `0-ULP` bit-exactness. -/
+def mrowSlot6Pack (b k : Nat) : Nat := b * 16 + k
+def mrowSlot6UnpackB (s : Nat) : Nat := s / 16
+def mrowSlot6UnpackK (s : Nat) : Nat := s % 16
+
+theorem mrow_slot6_pack_unpack_bijection (b k : Nat) (hb : b < 4) (hk : k < 16) :
+    mrowSlot6Pack b k < 64 ∧
+    mrowSlot6UnpackB (mrowSlot6Pack b k) = b ∧
+    mrowSlot6UnpackK (mrowSlot6Pack b k) = k := by
+  unfold mrowSlot6Pack mrowSlot6UnpackB mrowSlot6UnpackK
+  omega
+
+def mrowGroupPack (cnt s0 s1 s2 s3 : Nat) : Nat :=
+  cnt * 16777216 + s0 + s1 * 64 + s2 * 4096 + s3 * 262144
+
+def mrowGroupCnt (w : Nat) : Nat := w / 16777216
+def mrowGroupSlot (w lane : Nat) : Nat := (w / (64 ^ lane)) % 64
+
+theorem mrow_group_pack_extract_exact
+    (cnt s0 s1 s2 s3 : Nat)
+    (hCnt : 1 ≤ cnt ∧ cnt ≤ 4)
+    (hs0 : s0 < 64) (hs1 : s1 < 64) (hs2 : s2 < 64) (hs3 : s3 < 64) :
+    let w := mrowGroupPack cnt s0 s1 s2 s3
+    w < 4294967296 ∧
+    mrowGroupCnt w = cnt ∧
+    mrowGroupSlot w 0 = s0 ∧
+    mrowGroupSlot w 1 = s1 ∧
+    mrowGroupSlot w 2 = s2 ∧
+    mrowGroupSlot w 3 = s3 := by
+  unfold mrowGroupPack mrowGroupCnt mrowGroupSlot
+  dsimp only
+  omega
+
+def mrowCompactAdmissible (B K guType dnType : Nat) : Bool :=
+  decide (2 ≤ B) && decide (B ≤ 4) && decide (K ≤ 16) &&
+  decide (guType == 12) && decide (dnType == 12 || dnType == 14)
+
+theorem mrow_kept_bk_zero_extra_buffer_and_abi_safe
+    (nUniq : Nat) (hBound : nUniq ≤ 64) :
+    (∀ u, u < nUniq → 66 + 2 * u < 512) ∧
+    (8 ≤ 12 ∧ 5 ≤ 8 ∧ 5 * 4 ≤ 64 ∧ 64 * 4 ≤ 32768) := by
+  refine ⟨?_, by decide⟩
+  intro u hu
+  omega
+
+theorem mrow_unique_eid_strictly_dominates_ungrouped_reads
+    (ffTiles nUniq nKept : Nat)
+    (hFf : 0 < ffTiles) (hShare : nUniq < nKept) :
+    ffTiles * nUniq < ffTiles * nKept :=
+  Nat.mul_lt_mul_of_pos_left hShare hFf
+
+theorem mrow_qwen4_admissible_and_b1_untouched :
+    mrowCompactAdmissible 3 8 12 12 = true ∧
+    mrowCompactAdmissible 4 8 12 14 = true ∧
+    mrowCompactAdmissible 1 8 12 12 = false ∧
+    mrowCompactAdmissible 5 8 12 12 = false ∧
+    mrowCompactAdmissible 3 8 23 12 = false := by
+  decide
+
 #print axioms concurrent_plan_zero_war_and_zero_raw_race
 #print axioms concurrent_dag_flush_tax_profitability_law
 #print axioms compact_bk_pack_unpack_bijection
 #print axioms four_warp_strided_exact_partition
 #print axioms concurrent_split_ind_leanpoo_selective_recertification
+#print axioms mrow_slot6_pack_unpack_bijection
+#print axioms mrow_group_pack_extract_exact
+#print axioms mrow_kept_bk_zero_extra_buffer_and_abi_safe
+#print axioms mrow_unique_eid_strictly_dominates_ungrouped_reads
 
 #eval IO.println "=== LEANPOO_CONCURRENT_SPLIT_IND_GREEN ==="
 

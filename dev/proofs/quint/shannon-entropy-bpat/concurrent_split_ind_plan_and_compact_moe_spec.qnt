@@ -28,6 +28,9 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
   var suffixResumes: int
   var cleanWaves: int
   var missWaves: int
+  var mrowBufOverflow: bool
+  var mrowWeightReads: int
+  var mrowUngroupedReads: int
 
   pure def fourWarpCovers(cnt: int): bool =
     0.to(cnt - 1).forall(i =>
@@ -52,6 +55,9 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
     suffixResumes' = 0,
     cleanWaves' = 0,
     missWaves' = 0,
+    mrowBufOverflow' = false,
+    mrowWeightReads' = 0,
+    mrowUngroupedReads' = 0,
   }
 
   // Step 1: Execute layer `curLayer` inside concurrent superblock:
@@ -85,6 +91,46 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
         suffixResumes' = suffixResumes,
         cleanWaves' = if (curLayer + 1 == N_LAYERS) cleanWaves + 1 else cleanWaves,
         missWaves' = missWaves,
+        mrowBufOverflow' = mrowBufOverflow,
+        mrowWeightReads' = mrowWeightReads,
+        mrowUngroupedReads' = mrowUngroupedReads,
+      }
+    }
+  }
+
+  // Step 1b: Unique-EID Multi-Row Coalesced Hit (`B in 2..4`, `1 <= nUniq <= nKept <= 32`):
+  // packs unique groups into `kept_bk[64 .. 66 + 2*(nUniq-1)]` (`< 512`, 0 extra buffers)
+  // and reads each unique expert weight matrix ONCE across all sharing rows (`nUniq <= nKept`).
+  action stepLayerHitMrow = {
+    nondet bWidth = 2.to(4).oneOf()
+    nondet nKept = (bWidth * 2).to(bWidth * K_MAX).oneOf()
+    nondet nUniq = 1.to(nKept).oneOf()
+    all {
+      curLayer < N_LAYERS,
+      argsInitBarrierDone,
+      missFlag == 0,
+      argsLiveMask.get(curLayer),
+      val maxIdx = 66 + 2 * (nUniq - 1)
+      val covOk = fourWarpCovers(nUniq)
+      all {
+        curLayer' = curLayer + 1,
+        missFlag' = 0,
+        argsLiveMask' = argsLiveMask,
+        argsInitBarrierDone' = argsInitBarrierDone,
+        residualClobbered' = residualClobbered,
+        warRaceObserved' = warRaceObserved,
+        rawRaceObserved' = rawRaceObserved,
+        guTgsLaunched' = guTgsLaunched + FF_TILES * nUniq,
+        guTgsSerialRef' = guTgsSerialRef + FF_TILES * bWidth * K_MAX,
+        downKeptAccumCount' = downKeptAccumCount + nKept,
+        downExpectedKept' = downExpectedKept + nKept,
+        downMissingOrDup' = (downMissingOrDup or not(covOk)),
+        suffixResumes' = suffixResumes,
+        cleanWaves' = if (curLayer + 1 == N_LAYERS) cleanWaves + 1 else cleanWaves,
+        missWaves' = missWaves,
+        mrowBufOverflow' = (mrowBufOverflow or (maxIdx >= 512)),
+        mrowWeightReads' = mrowWeightReads + nUniq,
+        mrowUngroupedReads' = mrowUngroupedReads + nKept,
       }
     }
   }
@@ -113,6 +159,9 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
       suffixResumes' = suffixResumes,
       cleanWaves' = cleanWaves,
       missWaves' = missWaves + 1,
+      mrowBufOverflow' = mrowBufOverflow,
+      mrowWeightReads' = mrowWeightReads,
+      mrowUngroupedReads' = mrowUngroupedReads,
     }
   }
 
@@ -137,6 +186,9 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
       suffixResumes' = suffixResumes,
       cleanWaves' = cleanWaves,
       missWaves' = missWaves,
+      mrowBufOverflow' = mrowBufOverflow,
+      mrowWeightReads' = mrowWeightReads,
+      mrowUngroupedReads' = mrowUngroupedReads,
     }
   }
 
@@ -163,6 +215,9 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
       suffixResumes' = suffixResumes + 1,
       cleanWaves' = cleanWaves,
       missWaves' = missWaves,
+      mrowBufOverflow' = mrowBufOverflow,
+      mrowWeightReads' = mrowWeightReads,
+      mrowUngroupedReads' = mrowUngroupedReads,
     }
   }
 
@@ -186,11 +241,15 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
       suffixResumes' = suffixResumes,
       cleanWaves' = cleanWaves,
       missWaves' = missWaves,
+      mrowBufOverflow' = mrowBufOverflow,
+      mrowWeightReads' = mrowWeightReads,
+      mrowUngroupedReads' = mrowUngroupedReads,
     }
   }
 
   action step = any {
     stepLayerHit,
+    stepLayerHitMrow,
     stepLayerMiss,
     stepPostMissSkippedLayer,
     recoverAndSuffixResume,
@@ -206,6 +265,8 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
   val invCompactGuDominatesSerial = guTgsLaunched <= guTgsSerialRef
   val invFourWarpExactAccum = (downKeptAccumCount == downExpectedKept) and not(downMissingOrDup)
   val invArgsInitBarrierAlwaysActive = argsInitBarrierDone
+  val invMrowZeroOverflowAndDominatesReads =
+    not(mrowBufOverflow) and (mrowWeightReads <= mrowUngroupedReads)
 
   val invAll =
     invNoResidualClobber and
@@ -213,5 +274,6 @@ module concurrent_split_ind_plan_and_compact_moe_spec {
     invMissZeroesAllPostPlanLayers and
     invCompactGuDominatesSerial and
     invFourWarpExactAccum and
-    invArgsInitBarrierAlwaysActive
+    invArgsInitBarrierAlwaysActive and
+    invMrowZeroOverflowAndDominatesReads
 }

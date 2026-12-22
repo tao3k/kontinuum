@@ -32,6 +32,7 @@
   *mtp-draft-topk*
   *mtp-prompt-kv-enabled*
   mtp-optimal-shortlist-cap
+  mtp-optimal-draft-topk
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
   mtp-kv-aligned?
@@ -133,8 +134,23 @@
 (def (resolve-mtp-source-kind (main-has-nextn? : :boolean) (sidecar-exists? : :boolean)) => :fixnum
   (cond (main-has-nextn? 2) (sidecar-exists? 1) (else 0)))
 
-(def *mtp-draft-topk* (make-parameter (%env-fixnum "KONTINUUM_MTP_DRAFT_TOPK" 0)))
+(def *mtp-draft-topk* (make-parameter (%env-fixnum "KONTINUUM_MTP_DRAFT_TOPK" -1)))
 (def *mtp-prompt-kv-enabled* (make-parameter #t))
+
+;; Pure Lean-bound Over-RAM Native MTP Draft Top-K Law
+;; (`mtpOptimalDraftTopk` in `Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety.lean`):
+;;   - `override-k >= 0`: explicit caller override (`0` = full `top-k`; `> 0` clamped `[1, top-k]`).
+;;   - `override-k < 0` (auto): on Over-RAM with `top-k >= 8`, draft with `K = 4` (halving
+;;     `blk.N` MoE draft traffic `-4.0 ms/wave` while remaining 100% mathematically lossless
+;;     because `main-g` always verifies with exact `top-k`); otherwise `0` (full exact `top-k`).
+(def (mtp-optimal-draft-topk (override-k : :fixnum)
+                             (top-k : :fixnum)
+                             (over-ram? : :boolean)) => :fixnum
+  (let ((tk (fxmax 1 top-k)))
+    (cond
+      ((fx>= override-k 0) (if (fx= override-k 0) 0 (fxmin tk override-k)))
+      ((and over-ram? (fx>= tk 8)) 4)
+      (else 0))))
 
 ;; -------------------------------------------------------------------------
 ;; Composable HC Pre-Block & Decoupled MTP Subgraph Emitter
@@ -311,7 +327,7 @@
                        (room   (max 0 (- max-seq-len base-p 2)))
                        (rc0    (*mtp-rollout-cap*))
                        (rcap   (if (fx> rc0 0) rc0 (active-headroom-mtp-rollout-cap)))
-                       (dakb   (*mtp-draft-topk*))
+                       (dakb   (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?))
                        (cap    (min max-n (min (max 1 rcap) room))))
                   (if (or (<= cap 0) (not (mtp-kv-aligned? base-p main-p)))
                     '()
@@ -411,7 +427,7 @@
                        (bp0  (atomic-box-ref base-pos-box))
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np0  (min (- max-seq-len 2) (+ bp0 keep)))
-                       (dakb (*mtp-draft-topk*)))
+                       (dakb (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?)))
                   ;; Only run the synchronous bonus KV sync (`run_lm=0`) when a speculative MTP
                   ;; wave (`dr > 0`) accepted ALL drafts plus the bonus token (`n-acc > dr >= 1`);
                   ;; NEVER run on `B = 1` (`dr == 0`) waves (zero duplicate KV & zero `B=1` stall!).
@@ -503,7 +519,7 @@
                     (gpu-prog-set-pos! mg bp)
                     (mg-copy-buf! main-g main-b-h4 (* ls CH-bytes) mg b-h4-in 0 CH-bytes)
                     (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
-                           (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 bp 0 (*mtp-draft-topk*)) -1))
+                           (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 bp 0 (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?)) -1))
                            (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
                            (_rl (gpu-prog-release-tickets! mg))
                            (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))

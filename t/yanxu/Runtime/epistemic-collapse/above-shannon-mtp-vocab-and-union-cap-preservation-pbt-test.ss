@@ -45,6 +45,15 @@
   (assert-eq! "mtp-explicit-vocab-clamp" (mtp-optimal-shortlist-cap 500000 248320 #f) 248320)
   (assert-eq! "mtp-explicit-4096" (mtp-optimal-shortlist-cap 4096 248320 #t) 4096)
 
+  ;; 1b. Over-RAM Native MTP Draft Top-K Law (`mtpOptimalDraftTopk`)
+  (assert-eq! "mtp-draft-topk-default-auto" (*mtp-draft-topk*) -1)
+  (assert-eq! "mtp-draft-topk-overram-k8" (mtp-optimal-draft-topk -1 8 #t) 4)
+  (assert-eq! "mtp-draft-topk-overram-k4" (mtp-optimal-draft-topk -1 4 #t) 0)
+  (assert-eq! "mtp-draft-topk-inram-k8" (mtp-optimal-draft-topk -1 8 #f) 0)
+  (assert-eq! "mtp-draft-topk-explicit-0" (mtp-optimal-draft-topk 0 8 #t) 0)
+  (assert-eq! "mtp-draft-topk-explicit-2" (mtp-optimal-draft-topk 2 8 #t) 2)
+  (assert-eq! "mtp-draft-topk-explicit-clamp" (mtp-optimal-draft-topk 16 8 #t) 8)
+
   ;; 2. Mutual-Information-Preserving Batch-Scaled Wave-Union Cap (Theorems 8-14)
   (for-each
     (lambda (B)

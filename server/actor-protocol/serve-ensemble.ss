@@ -72,10 +72,7 @@
         reset-serve-ensemble-teardown-fault-count!)
 
 (def %serve-ensemble-teardown-faults-b (make-atomic-fxbox 0))
-(def %serve-ensemble-control-plane-ct (make-concurrent-table eq?))
-
-(def (serve-ensemble-handle-staging-control-plane (hdl : serve-ensemble-handle))
-  (concurrent-table-ref %serve-ensemble-control-plane-ct hdl #f))
+(def %serve-ensemble-control-plane-ct (make-concurrent-table 16 eq? eq?-hash))
 
 (def (serve-ensemble-teardown-fault-count) => :fixnum
   (:- (atomic-fxbox-ref %serve-ensemble-teardown-faults-b (memory-order acquire)) :fixnum))
@@ -106,6 +103,9 @@
    (gossip-actor      : :t)
    (staging-transport : :t))
   final: #t)
+
+(def (serve-ensemble-handle-staging-control-plane (hdl : serve-ensemble-handle))
+  (concurrent-table-ref %serve-ensemble-control-plane-ct hdl #f))
 
 (def (alist-get/se al k (defval 0))
   (let ((p (and (list? al) (assq k al))))

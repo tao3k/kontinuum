@@ -34,10 +34,12 @@
 
 (export
   *mtp-shortlist-cap*
+  *mtp-draft-topk*
   *mtp-rollout-cap*
   *mtp-force-compile-on-tight-uma*
   *mtp-shared-mmap-min-avail-mib*
   mtp-optimal-shortlist-cap
+  mtp-optimal-draft-topk
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
   mtp-kv-aligned?
