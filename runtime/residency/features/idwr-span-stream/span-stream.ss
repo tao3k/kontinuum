@@ -371,7 +371,11 @@
                                            (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                                              (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                                     ((or live-ex? gqa-rw?)
-                                     (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 0)
+                                     (let ((dred-evc (if (and (not has-rec?) eff-nom)
+                                                       (org-layer-evict-superseded-on-live-prefix!
+                                                         sk-pool t-env pids live-lcp)
+                                                       0)))
+                                       (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 dred-evc))
                                      (when gqa-rw?
                                        (gpu-prog-set-pos! prog live-lcp)
                                        (%frt-ack-super32-rewind! w live-lcp))

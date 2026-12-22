@@ -228,6 +228,20 @@
           (check (org-layer-evict-superseded-slabs! pool ttag l-p2 3 '(1 2 3 99 100 101) dkey) => 2)
           (check (length (structural-kv-pool-anchor-emkv2s pool)) => 2)
           (check (structural-kv-pool-host-anchor-bytes pool) => 32)
+          ;; Theorem 15: Live-GPU `mode-0-prefix` rewind wrapper (`org-layer-evict-superseded-on-live-prefix!`):
+          ;; (a) Monotone append (`live-lcp = 7 >= 5, 7`) triggers ZERO spurious evictions (`0`),
+          ;; (b) Rewind on P2 edit (`live-lcp = 3`) surgically evicts `e2, e3` (`2`), updates
+          ;;     `last-dred-inv = 2`, and preserves both `e1` and sibling operator `esib`!
+          (set! (structural-kv-pool-anchor-emkv2s pool) (list e1 e2 e3 esib))
+          (set! (structural-kv-pool-host-anchor-bytes pool) 64)
+          (check (org-layer-evict-superseded-on-live-prefix! pool env-orig '(1 2 3 4 5 6 7 8 9) 7) => 0)
+          (check (length (structural-kv-pool-anchor-emkv2s pool)) => 4)
+          (let ((evc (org-layer-evict-superseded-on-live-prefix! pool env-p2 '(1 2 3 99 100 101) 3)))
+            (check evc => 2)
+            (structural-kv-pool-record-hit-mode! pool 'mode-0-prefix 0.0 evc)
+            (check (structural-kv-pool-last-dred-inv pool) => 2)
+            (check (length (structural-kv-pool-anchor-emkv2s pool)) => 2)
+            (check (structural-kv-pool-host-anchor-bytes pool) => 32))
           (structural-kv-pool-close! pool #f))))
 
     (test-case "8. High-Complexity Coupled 8-Axis & 7-Axis Operator Specs + Multi-Turn Evolution POO C4 Object Layers"

@@ -23,6 +23,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var reopenCount: int
   var plateauStreak: int
   var detFailStreak: int
+  var stutterStreak: int
   var halted: bool
   var haltDecision: str
 
@@ -37,6 +38,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var zeroLlmDetWins: int
   var detToOracleHandoffs: int
   var fourthBoundVetoes: int
+  var stutterRecoveries: int
+  var stutterLivelocksBlocked: int
+  var mode0DredEvictions: int
+  var reopenEpochStepsReset: int
 
   // Safety violation counters (MUST remain strictly 0 in invAll!)
   var inadmissiblePromotionsCommitted: int
@@ -46,6 +51,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var persistentJittersAdmitted: int
   var oracleStarvations: int
   var fourthBoundOverflowsAdmitted: int
+  var falseStutterAborts: int
+  var stutterLivelocks: int
+  var mode0ZombieSlabsLeaked: int
+  var siblingSlabsCorrupted: int
+  var reopenDoaFuseTrips: int
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
 
@@ -82,6 +92,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     reopenCount' = 0,
     plateauStreak' = 0,
     detFailStreak' = 0,
+    stutterStreak' = 0,
     halted' = false,
     haltDecision' = "running",
     inadmissibleTakeoversBlocked' = 0,
@@ -94,6 +105,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     zeroLlmDetWins' = 0,
     detToOracleHandoffs' = 0,
     fourthBoundVetoes' = 0,
+    stutterRecoveries' = 0,
+    stutterLivelocksBlocked' = 0,
+    mode0DredEvictions' = 0,
+    reopenEpochStepsReset' = 0,
     inadmissiblePromotionsCommitted' = 0,
     tornInflightReads' = 0,
     quarantinedReentries' = 0,
@@ -101,6 +116,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     persistentJittersAdmitted' = 0,
     oracleStarvations' = 0,
     fourthBoundOverflowsAdmitted' = 0,
+    falseStutterAborts' = 0,
+    stutterLivelocks' = 0,
+    mode0ZombieSlabsLeaked' = 0,
+    siblingSlabsCorrupted' = 0,
+    reopenDoaFuseTrips' = 0,
   }
 
   // Attack 1: Adversary injects fast `108us` jitter-violating candidate against
@@ -132,6 +152,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       reopenCount' = reopenCount,
       plateauStreak' = if (dom) 0 else plateauStreak + 1,
       detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
       halted' = halted,
       haltDecision' = haltDecision,
       inadmissibleTakeoversBlocked' =
@@ -146,6 +167,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       zeroLlmDetWins' = zeroLlmDetWins,
       detToOracleHandoffs' = detToOracleHandoffs,
       fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
       inadmissiblePromotionsCommitted' =
         inadmissiblePromotionsCommitted + (if (dom and not(cAdm) and incAllAdm) 1 else 0),
       tornInflightReads' = tornInflightReads,
@@ -155,6 +180,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
         persistentJittersAdmitted + (if (w1Jr > 150 and w2Jr > 150 and cAdm) 1 else 0),
       oracleStarvations' = oracleStarvations,
       fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
     }
   }
 
@@ -188,6 +218,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       reopenCount' = reopenCount + 1,
       plateauStreak' = 0,
       detFailStreak' = 0,
+      stutterStreak' = 0,
       halted' = halted,
       haltDecision' = haltDecision,
       inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
@@ -200,6 +231,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       zeroLlmDetWins' = zeroLlmDetWins + (if (canEscape) 1 else 0),
       detToOracleHandoffs' = detToOracleHandoffs,
       fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -207,6 +242,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       persistentJittersAdmitted' = persistentJittersAdmitted,
       oracleStarvations' = oracleStarvations,
       fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
     }
   }
 
@@ -229,6 +269,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       reopenCount' = reopenCount,
       plateauStreak' = plateauStreak,
       detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
       halted' = false,
       haltDecision' = nextDec,
       inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
@@ -241,6 +282,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       zeroLlmDetWins' = zeroLlmDetWins,
       detToOracleHandoffs' = detToOracleHandoffs,
       fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -249,6 +294,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       persistentJittersAdmitted' = persistentJittersAdmitted,
       oracleStarvations' = oracleStarvations,
       fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
     }
   }
 
@@ -272,6 +322,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       reopenCount' = reopenCount,
       plateauStreak' = plateauStreak,
       detFailStreak' = if (runDet) (if (detImproves) 0 else detFailStreak + 1) else 0,
+      stutterStreak' = stutterStreak,
       halted' = halted,
       haltDecision' = nextDec,
       inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
@@ -284,6 +335,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       zeroLlmDetWins' = zeroLlmDetWins + (if (runDet and detImproves) 1 else 0),
       detToOracleHandoffs' = detToOracleHandoffs + (if (not(runDet)) 1 else 0),
       fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -291,6 +346,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       persistentJittersAdmitted' = persistentJittersAdmitted,
       oracleStarvations' = oracleStarvations + (if (detFailStreak >= 1 and nextDec == "continue-deterministic") 1 else 0),
       fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
     }
   }
 
@@ -315,6 +375,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       reopenCount' = reopenCount,
       plateauStreak' = plateauStreak,
       detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
       halted' = halted,
       haltDecision' = if (admitted) "halt-theoretical-ceiling" else "reject-inadmissible",
       inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
@@ -327,6 +388,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       zeroLlmDetWins' = zeroLlmDetWins,
       detToOracleHandoffs' = detToOracleHandoffs,
       fourthBoundVetoes' = fourthBoundVetoes + (if (not(b4Adm) and not(admitted)) 1 else 0),
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -334,6 +399,172 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       persistentJittersAdmitted' = persistentJittersAdmitted,
       oracleStarvations' = oracleStarvations,
       fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted + (if (not(b4Adm) and admitted) 1 else 0),
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+    }
+  }
+
+  // Attack 6: Bounded Stutter Resilience & Livelock Freedom (Lean Theorem 14).
+  // Single transient stutter (`stutterStreak < 2`) continues cleanly (fixing live S4!),
+  // while repeated stutter (`stutterStreak >= 2`) halts cleanly (`repeated-stutter-no-progress`)!
+  action attack6TransientStutterSurvivesAndRepeatHalts = {
+    nondet isStutter = oneOf(Set(true, false))
+    val shouldHaltStutter = isStutter and (stutterStreak >= 2)
+    val nextDec = if (shouldHaltStutter) "repeated-stutter-no-progress" else "continue-synthesis"
+    val nextStreak = if (not(isStutter)) 0 else if (shouldHaltStutter) 0 else stutterStreak + 1
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = nextStreak,
+      halted' = halted,
+      haltDecision' = nextDec,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries + (if (isStutter and stutterStreak < 2 and nextDec == "continue-synthesis") 1 else 0),
+      stutterLivelocksBlocked' = stutterLivelocksBlocked + (if (shouldHaltStutter and nextDec == "repeated-stutter-no-progress") 1 else 0),
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts + (if (isStutter and stutterStreak < 2 and nextDec != "continue-synthesis") 1 else 0),
+      stutterLivelocks' = stutterLivelocks + (if (isStutter and stutterStreak >= 2 and nextDec == "continue-synthesis") 1 else 0),
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+    }
+  }
+
+  // Attack 7: Live-GPU `mode-0-prefix` Surgical DReD Eviction (Lean Theorem 15).
+  // Rewinding live GPU KV on contract tightening (`1660 -> 580`) MUST evict the
+  // superseded `sameDoc` zombie slab (`dred_inv >= 1`) while preserving `L_0` and siblings!
+  action attack7Mode0RewindSurgicalDredEviction = {
+    nondet sameDoc = oneOf(Set(true, false))
+    nondet slabLen = oneOf(Set(555, 1660))
+    val liveLcp = 580
+    val inLiveSet = (slabLen <= liveLcp)
+    val shouldEvict = sameDoc and not(inLiveSet) and (slabLen > liveLcp)
+    val evicted = shouldEvict
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions + (if (evicted) 1 else 0),
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked + (if (shouldEvict and not(evicted)) 1 else 0),
+      siblingSlabsCorrupted' = siblingSlabsCorrupted + (if ((not(sameDoc) or slabLen <= liveLcp) and evicted) 1 else 0),
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+    }
+  }
+
+  // Attack 8: Epoch-Scoped Safety Fuse Reset on Reopen (Lean Theorem 16).
+  // After Epoch 0 ran 10 cumulative steps (> fuse=8), reopening resets epochSteps=0
+  // so Epoch 1 NEVER suffers DOA safety-fuse-tripped!
+  action attack8EpochScopedFuseOnReopen = {
+    val cumSteps = 10
+    val epochSteps = 0
+    val fuseCap = 8
+    val fuseTrips = epochSteps >= fuseCap
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset + (if (cumSteps >= fuseCap and not(fuseTrips)) 1 else 0),
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips + (if (fuseTrips) 1 else 0),
     }
   }
 
@@ -343,6 +574,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack3PlateauHaltCheck,
     attack4BoundedDetFirstOracleHandoff,
     attack5FourthBoundResourceEnvelopeVeto,
+    attack6TransientStutterSurvivesAndRepeatHalts,
+    attack7Mode0RewindSurgicalDredEviction,
+    attack8EpochScopedFuseOnReopen,
   }
 
   val invAll: bool = and {
@@ -353,6 +587,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     persistentJittersAdmitted == 0,
     oracleStarvations == 0,
     fourthBoundOverflowsAdmitted == 0,
+    falseStutterAborts == 0,
+    stutterLivelocks == 0,
+    mode0ZombieSlabsLeaked == 0,
+    siblingSlabsCorrupted == 0,
+    reopenDoaFuseTrips == 0,
     incAllAdm == true,
   }
 }

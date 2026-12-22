@@ -397,4 +397,50 @@
             (check (length (.@ snap bounds)) => 4)
             (check (and det-mv (eq? (causal-frontier-move-move-kind det-mv) 'quarantine-saddle-escape)) => #t)
             (check (pair? (.@ g det-tasks)) => #t)))))
+
+    (test-case "9. Bounded Stutter Survival on Transient Oracle Faults (Thm 14) & #f Proposal Safety"
+      ;; 9a. Reproduces exact live S4 single-turn invalid/HTTP-fault stutter:
+      ;;     Turn 1 returns #f (stutter 1 < max-stutter=2) -> MUST survive!
+      ;;     Turn 2 returns winning super-wave move -> MUST promote & discharge!
+      (let* ((spec STileJointDecoderArenaAscendSpec.)
+             (s9   (create-opt-session spec))
+             (step-n 0)
+             (flaky-proposer
+              (make-superwave-human-optimizer
+               callback-fn:
+               (lambda (_sess _diag)
+                 (let ((k step-n))
+                   (set! step-n (+ k 1))
+                   (cond
+                     ((= k 0) '()) ;; returns #f from HumanUserOptimizer! Tests #f guard + stutter #1!
+                     (else '((arena-mode . persistent-colored)
+                             (handoff-tier . l1-resident)
+                             (topology . tri-core)
+                             (quant-prologue . q2_lm64)
+                             (double-buffer . 2)
+                             (m-tile . 64)
+                             (n-tile . 128)))))))))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s9 flaky-proposer
+                        target-speedup: 25.0
+                        target-hbm-cut-pct: 50.0
+                        max-launches: 1
+                        max-stutter-steps: 2
+                        min-basin-steps: 0 plateau-window: 3 safety-fuse-cap: 8)))
+          (check (.@ rcpt halt-decision) => 'obligation-discharged)
+          (check (.@ rcpt oracle-steps) => 2)))
+      ;; 9b. Exhausted consecutive stutter (`#f` every turn) MUST halt at `max-stutter-steps=2` (0 livelock)!
+      (let* ((spec STileJointDecoderArenaAscendSpec.)
+             (s9b  (create-opt-session spec))
+             (dead-proposer (make-superwave-human-optimizer callback-fn: (lambda (_s _d) '()))))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s9b dead-proposer
+                        target-speedup: 25.0
+                        max-stutter-steps: 2
+                        min-basin-steps: 0 plateau-window: 5 safety-fuse-cap: 10)))
+          (check (.@ rcpt halt-decision) => 'cycle-oscillation-detected)
+          (check (.@ rcpt halt-reason) => 'repeated-stutter-no-progress)
+          (check (.@ rcpt oracle-steps) => 3))))
   ))

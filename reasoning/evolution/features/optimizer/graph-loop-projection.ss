@@ -400,6 +400,7 @@
        enable-ceiling-halt?: (enable-ceil? : :boolean := #f)
        safety-fuse-cap: (safety-fuse-cap : :fixnum := 32)
        max-det-non-improving: (max-det-non-improving : :fixnum := 1)
+       max-stutter-steps: (max-stutter-steps : :fixnum := 2)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12)
        cedar-grant-live?: (cedar-grant-live? : :boolean := #t)
@@ -413,7 +414,8 @@
                   ceiling-headroom-eps: ceiling-eps
                   enable-ceiling-halt?: enable-ceil?
                   safety-fuse-cap: safety-fuse-cap
-                  max-det-non-improving: max-det-non-improving))
+                  max-det-non-improving: max-det-non-improving
+                  max-stutter-steps: max-stutter-steps))
          (st0    (or explicit-state
                      (%glp-build-loop-state
                       sess target-speedup target-roofline-pct target-hbm-cut-pct
@@ -441,7 +443,8 @@
                     (let* ((pay  (.ref st 'payload))
                            (s    (car pay))
                            (prop (optimizer-propose-next proposer s)))
-                      (opt-step! s prop)
+                      (when (opt-proposal? prop)
+                        (opt-step! s prop))
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
                        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves

@@ -53,6 +53,7 @@
 
 (export
   org-layer-evict-superseded-slabs!
+  org-layer-evict-superseded-on-live-prefix!
   org-layer-capture-live-boundary!
   org-layer-capture-completed-top!
   org-layer-try-mount-longest-prefix!
@@ -128,6 +129,28 @@
           (set! p.anchor-emkv2s (reverse kept))
           (atomic-fxbox-fetch-add! p.dred-invalidations-b evicted (memory-order acquire-release)))
         evicted))))
+
+;; Live GPU `mode-0-prefix` Surgical DReD Eviction (Theorem 15):
+;; When a structural edit / bitemporal contract tightening rewinds live GPU KV
+;; (`live-lcp < old-slab-len`) on the same `doc-key`, immediately evicts all
+;; superseded Host-RAM `"EMKV2"` zombie slabs extending past `live-lcp` while
+;; preserving shared `L_0` (`elen <= live-lcp`) and all sibling operators!
+;; On monotone appends (`live-lcp >= elen`), returns `0` with ZERO spurious evictions.
+(def (org-layer-evict-superseded-on-live-prefix!
+       (pool : structural-kv-pool)
+       (env : :t)
+       (pids : :list)
+       (live-lcp : :fixnum)) => :fixnum
+  (if (or (not (structural-kv-pool? pool))
+          (not (ics-resolved-turn-envelope? env))
+          (not (ics-resolved-turn-envelope-has-org-c4-layers? env))
+          (fx<= live-lcp 0))
+    0
+    (let* ((top    (ics-resolved-turn-envelope-top-org-layer env))
+           (layers (org-layer-precedence-chain top))
+           (ttag   (ics-resolved-turn-envelope-tenant-tag env))
+           (dkey   (ics-resolved-turn-envelope-doc-key env)))
+      (org-layer-evict-superseded-slabs! pool ttag layers live-lcp pids dkey))))
 
 ;; Zero-extra-GEMM capture of the deepest completed `:clan/poo` C4 Object Layer
 ;; right at `live-lcp` during a `mode-0-prefix` multi-turn continuation (so that
@@ -211,16 +234,24 @@
           (when (and ok?
                      (ics-resolved-turn-envelope-has-org-structure? env)
                      (fx> (string-length dkey) 0))
-            ;; Supersede older shorter checkpoints of this SAME `doc-key` (`O(1)` Host-RAM per operator!)
-            (let ((kept '())
+            ;; Supersede any stale checkpoint of this SAME `doc-key` whose digest is
+            ;; neither `ldig` nor an active C4 prefix layer (zero zombie slabs even on shorter edits!).
+            (let ((live-set (make-hash-table))
+                  (kept '())
                   (freed 0))
               (for-each
+                (lambda (lay)
+                  (hash-put! live-set (:- (.@ lay layer-digest) :string) #t))
+                (org-layer-precedence-chain top))
+              (for-each
                 (lambda (e)
-                  (let ((en (:- e structural-anchor-emkv2-entry)))
+                  (let* ((en   (:- e structural-anchor-emkv2-entry))
+                         (edig (structural-anchor-emkv2-entry-anchor-digest en)))
                     (if (and (fx= (structural-anchor-emkv2-entry-tenant-tag en) ttag)
                              (string=? (structural-anchor-emkv2-entry-doc-key en) dkey)
-                             (not (string=? (structural-anchor-emkv2-entry-anchor-digest en) ldig))
-                             (fx< (structural-anchor-emkv2-entry-tok-len en) tot))
+                             (not (string=? edig ldig))
+                             (or (fx< (structural-anchor-emkv2-entry-tok-len en) tot)
+                                 (not (hash-key? live-set edig))))
                       (set! freed (+ freed (structural-anchor-emkv2-entry-byte-size en)))
                       (set! kept (cons en kept)))))
                 p.anchor-emkv2s)

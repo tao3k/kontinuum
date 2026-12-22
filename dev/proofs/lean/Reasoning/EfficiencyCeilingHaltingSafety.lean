@@ -670,4 +670,199 @@ theorem open_n_bound_extension_monotone_soundness
     exact ⟨fun b hM => hSat b (List.mem_append.mpr (Or.inl hM)),
            fun b hM => hSat b (List.mem_append.mpr (Or.inr hM))⟩
 
+-- =========================================================================
+-- Attacks 5a/5b & Theorem 14: Bounded Stutter Tolerance & Strict Cycle Guard
+-- (Directly Refutes Live 26B S4 Premature `cycle-oscillation-detected` at 1.17x!)
+-- =========================================================================
+
+inductive StutterCycleOutcome where
+  | continueSearch
+  | haltNonTrivialCycle
+  | haltRepeatedStutter
+  deriving DecidableEq, Repr
+
+structure StutterCycleState where
+  inPriorVisited : Bool
+  sameAsLast     : Bool
+  stutterStreak  : Nat
+  maxStutter     : Nat
+  deriving DecidableEq, Repr
+
+def naiveImmediateCycleHalt (st : StutterCycleState) : StutterCycleOutcome :=
+  if st.inPriorVisited || st.sameAsLast then .haltNonTrivialCycle else .continueSearch
+
+def naiveIgnoreStutterHalt (st : StutterCycleState) : StutterCycleOutcome :=
+  if st.inPriorVisited then .haltNonTrivialCycle else .continueSearch
+
+def boundedStutterCycleGuard (st : StutterCycleState) : StutterCycleOutcome :=
+  if st.inPriorVisited then .haltNonTrivialCycle
+  else if st.sameAsLast && decide (st.stutterStreak ≥ st.maxStutter) then .haltRepeatedStutter
+  else .continueSearch
+
+def s4SingleStutterWitness : StutterCycleState :=
+  { inPriorVisited := false, sameAsLast := true, stutterStreak := 0, maxStutter := 2 }
+
+def repeatedStutterLivelockWitness : StutterCycleState :=
+  { inPriorVisited := false, sameAsLast := true, stutterStreak := 2, maxStutter := 2 }
+
+/-- Attack 5a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive immediate-member cycle halts using the exact live S4 single
+    transient fault witness (`stutterStreak=0 < maxStutter=2`). -/
+theorem naive_stutter_as_cycle_aborts_on_single_transient_fault_refuted :
+    ¬ (∀ st : StutterCycleState,
+      (boundedStutterCycleGuard st == naiveImmediateCycleHalt st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [s4SingleStutterWitness]
+    boundedStutterCycleGuard
+    naiveImmediateCycleHalt
+    (fun _ a b => a == b)
+    s4SingleStutterWitness rfl
+
+/-- Attack 5b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive ignore-stutter cycle guards that admit infinite livelock. -/
+theorem naive_ignore_stutter_admits_livelock_refuted :
+    ¬ (∀ st : StutterCycleState,
+      (boundedStutterCycleGuard st == naiveIgnoreStutterHalt st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [repeatedStutterLivelockWitness]
+    boundedStutterCycleGuard
+    naiveIgnoreStutterHalt
+    (fun _ a b => a == b)
+    repeatedStutterLivelockWitness rfl
+
+/-- Theorem 14: Bounded Stutter Resilience & Livelock Freedom. -/
+theorem bounded_stutter_resilience_and_livelock_freedom
+    (st : StutterCycleState) :
+    (st.inPriorVisited = true → boundedStutterCycleGuard st = .haltNonTrivialCycle) ∧
+    (st.inPriorVisited = false → st.sameAsLast = true → st.stutterStreak < st.maxStutter →
+      boundedStutterCycleGuard st = .continueSearch) ∧
+    (st.inPriorVisited = false → st.sameAsLast = true → st.stutterStreak ≥ st.maxStutter →
+      boundedStutterCycleGuard st = .haltRepeatedStutter) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hP; unfold boundedStutterCycleGuard; simp [hP]
+  · intro hNP hS hLt
+    unfold boundedStutterCycleGuard
+    have hD : decide (st.stutterStreak ≥ st.maxStutter) = false := decide_eq_false (by omega)
+    simp [hNP, hS, hD]
+  · intro hNP hS hGe
+    unfold boundedStutterCycleGuard
+    have hD : decide (st.stutterStreak ≥ st.maxStutter) = true := decide_eq_true hGe
+    simp [hNP, hS, hD]
+
+-- =========================================================================
+-- Attack 6 & Theorem 15: Live-GPU `mode-0-prefix` Surgical DReD Zombie-Slab
+-- Eviction & Sibling/Anchor Preservation (`org-layer-slab-actuator.ss` x
+-- `span-stream.ss`, directly fixing live S6B `dred_inv=0` zombie slab leak!)
+-- =========================================================================
+
+structure Mode0SlabEntry where
+  sameDoc     : Bool
+  inLiveSet   : Bool
+  tokLen      : Nat
+  matchedLcp  : Nat
+  prefixMatch : Bool
+  deriving DecidableEq, Repr
+
+/-- Naive `mode-0-prefix` handler (old `span-stream.ss` line 374): NEVER evicts
+    superseded Host-RAM `"EMKV2"` slabs when GPU live KV rewinds (`live_lcp < tokLen`),
+    leaking retracted DraftRd slabs as ~300 MiB zombies (`dred_inv = 0`)! -/
+def naiveMode0EvictsSlab (_e : Mode0SlabEntry) : Bool := false
+
+/-- Surgical `mode-0-prefix` DReD eviction (`org-layer-evict-superseded-on-live-prefix!`):
+    evicts ONLY slabs belonging to the same `doc-key` extending past `matchedLcp`
+    whose digest is no longer in `liveSet` and whose `[0..matchedLcp]` prefix matches. -/
+def surgicalMode0DredEvictsSlab (e : Mode0SlabEntry) : Bool :=
+  e.sameDoc && !e.inLiveSet && decide (e.matchedLcp > 0) &&
+  decide (e.tokLen > e.matchedLcp) && e.prefixMatch
+
+def s6bContractTighteningZombieWitness : Mode0SlabEntry :=
+  { sameDoc     := true
+    inLiveSet   := false
+    tokLen      := 1660
+    matchedLcp  := 580
+    prefixMatch := true }
+
+/-- Attack 6 (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive `mode-0-prefix` DReD skipping using the exact live S6B
+    contract-tightening rewind (`tokLen=1660 -> matchedLcp=580`). -/
+theorem naive_mode0_rewind_leaks_zombie_slab_refuted :
+    ¬ (∀ e : Mode0SlabEntry,
+      (surgicalMode0DredEvictsSlab e == naiveMode0EvictsSlab e) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [s6bContractTighteningZombieWitness]
+    surgicalMode0DredEvictsSlab
+    naiveMode0EvictsSlab
+    (fun _ a b => a == b)
+    s6bContractTighteningZombieWitness rfl
+
+/-- Theorem 15: Live-GPU `mode-0-prefix` Surgical DReD Eviction Soundness:
+    (a) Every superseded zombie slab (`sameDoc`, `¬inLiveSet`, `0 < matchedLcp < tokLen`,
+        `prefixMatch`) is IMMEDIATELY evicted (`true`),
+    (b) Every sibling operator slab (`sameDoc = false`) is STRICTLY preserved (`false`),
+    (c) Every shared Stratum-0 anchor or monotone append (`tokLen ≤ matchedLcp`) is
+        STRICTLY preserved (`false`, ZERO spurious evictions!). -/
+theorem mode0_surgical_dred_eviction_zero_zombie_and_sibling_preservation
+    (e : Mode0SlabEntry) :
+    (e.sameDoc = true → e.inLiveSet = false → e.matchedLcp > 0 →
+      e.tokLen > e.matchedLcp → e.prefixMatch = true →
+      surgicalMode0DredEvictsSlab e = true) ∧
+    (e.sameDoc = false → surgicalMode0DredEvictsSlab e = false) ∧
+    (e.tokLen ≤ e.matchedLcp → surgicalMode0DredEvictsSlab e = false) ∧
+    (e.inLiveSet = true → surgicalMode0DredEvictsSlab e = false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hDoc hNotLive hPos hGt hPfx
+    unfold surgicalMode0DredEvictsSlab
+    have hD1 : decide (e.matchedLcp > 0) = true := decide_eq_true hPos
+    have hD2 : decide (e.tokLen > e.matchedLcp) = true := decide_eq_true hGt
+    simp [hDoc, hNotLive, hD1, hD2, hPfx]
+  · intro hNoDoc; unfold surgicalMode0DredEvictsSlab; simp [hNoDoc]
+  · intro hLe
+    unfold surgicalMode0DredEvictsSlab
+    have hD2 : decide (e.tokLen > e.matchedLcp) = false := decide_eq_false (by omega)
+    simp [hD2]
+  · intro hLive; unfold surgicalMode0DredEvictsSlab; simp [hLive]
+
+-- =========================================================================
+-- Attack 7 & Theorem 16: Epoch-Scoped Safety Fuse on Circuit-Breaker Reopen
+-- (Directly Refutes Live S7 DOA `safety-fuse-tripped` when Epoch 0 ran >= fuse!)
+-- =========================================================================
+
+structure ReopenEpochFuseState where
+  cumulativeSteps : Nat
+  epochSteps      : Nat
+  safetyFuseCap   : Nat
+  deriving DecidableEq, Repr
+
+def naiveCumulativeFuseTripped (st : ReopenEpochFuseState) : Bool :=
+  decide (st.cumulativeSteps ≥ st.safetyFuseCap)
+
+def epochScopedFuseTripped (st : ReopenEpochFuseState) : Bool :=
+  decide (st.epochSteps ≥ st.safetyFuseCap)
+
+def liveS7ReopenDoaWitness : ReopenEpochFuseState :=
+  { cumulativeSteps := 10, epochSteps := 0, safetyFuseCap := 8 }
+
+/-- Attack 7 (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves cumulative lifetime step fuses using the exact live S7 witness
+    (`cumulativeSteps = 10`, `epochSteps = 0`, `safetyFuseCap = 8`). -/
+theorem naive_cumulative_fuse_kills_reopened_epoch_refuted :
+    ¬ (∀ st : ReopenEpochFuseState,
+      (epochScopedFuseTripped st == naiveCumulativeFuseTripped st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS7ReopenDoaWitness]
+    epochScopedFuseTripped
+    naiveCumulativeFuseTripped
+    (fun _ a b => a == b)
+    liveS7ReopenDoaWitness rfl
+
+/-- Theorem 16: Epoch-Scoped Safety Fuse prevents DOA reopen starvation while
+    preserving finite-step runaway protection in every epoch. -/
+theorem epoch_scoped_fuse_prevents_reopen_doa_starvation
+    (st : ReopenEpochFuseState) :
+    (st.epochSteps = 0 → st.safetyFuseCap > 0 → epochScopedFuseTripped st = false) ∧
+    (st.epochSteps ≥ st.safetyFuseCap → epochScopedFuseTripped st = true) := by
+  refine ⟨?_, ?_⟩
+  · intro hZ hP; unfold epochScopedFuseTripped; exact decide_eq_false (by omega)
+  · intro hG; unfold epochScopedFuseTripped; exact decide_eq_true hG
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting
