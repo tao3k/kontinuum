@@ -24,6 +24,10 @@
   actor-staging-decouple-evict?
   actor-staging-direct-nocache-vm-map-free?
   actor-staging-3tensor-fanout
+  actor-staging-stripe-count
+  actor-staging-logical-actor-count
+  actor-staging-stripe-bounds
+  actor-staging-nonblocking-pinned-carriers
   staging-ring-hit-admissible?
   staging-ring-write-slot-safe?
   staging-ring-extra-wired-bytes)
@@ -142,3 +146,43 @@
 
 (def (staging-ring-extra-wired-bytes (ring-cap : :fixnum) (stage-cap : :fixnum)) => :fixnum
   (fxmax 0 (fx- ring-cap stage-cap)))
+
+;; True N:M decoupled logical Actor concurrency (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §9):
+;; splits each `tensor-bytes` Direct `F_NOCACHE` read into `256 KiB`-aligned NVMe stripes,
+;; yielding `N = miss-cnt * tensors * stripes` independent logical Actors strictly decoupled
+;; from Gambit SMP carrier count `M` (`host-procs`) with `0` pinned SMP carriers.
+(def (actor-staging-stripe-count
+       (tensor-bytes : :integer)
+       (stripe-bytes : :integer := 262144)) => :fixnum
+  (if (or (<= tensor-bytes 0) (<= stripe-bytes 0))
+    1
+    (fxmax 1 (:- (quotient (+ tensor-bytes (- stripe-bytes 1)) stripe-bytes) :fixnum))))
+
+(def (actor-staging-logical-actor-count
+       (miss-cnt : :fixnum)
+       (tensors-per-expert : :fixnum := 3)
+       (stripes-per-tensor : :fixnum := 1)
+       (evict-mutates-vm-map? : :boolean := #f)) => :fixnum
+  (cond
+    ((fx<= miss-cnt 0) 0)
+    (evict-mutates-vm-map? 1)
+    (else
+     (fx* miss-cnt (fx* (fxmax 1 tensors-per-expert) (fxmax 1 stripes-per-tensor))))))
+
+(def (actor-staging-stripe-bounds
+       (tensor-bytes : :integer)
+       (stripe-stride : :integer)
+       (stripe-idx : :fixnum))
+  (let* ((tb  (max 0 tensor-bytes))
+         (st  (max 1 stripe-stride))
+         (off (min tb (* (fxmax 0 stripe-idx) st)))
+         (hi  (min tb (* (fx+ (fxmax 0 stripe-idx) 1) st))))
+    (values off (- hi off))))
+
+(def (actor-staging-nonblocking-pinned-carriers
+       (inflight-ops : :fixnum)
+       (host-procs : :fixnum)
+       (nonblocking-bridge? : :boolean := #t)) => :fixnum
+  (if nonblocking-bridge?
+    0
+    (fxmin (fxmax 0 inflight-ops) (fxmax 0 host-procs))))

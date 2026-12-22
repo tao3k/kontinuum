@@ -73,6 +73,12 @@
          (p-dn-v  (expert-slab-split-ind-table-pso-dn-ind-v tbl))
          (p-guc-v (expert-slab-split-ind-table-pso-gu-cmp-v tbl))
          (p-dnc-v (expert-slab-split-ind-table-pso-dn-cmp-v tbl))
+         (p-gum-v (expert-slab-split-ind-table-pso-gu-mrow-v tbl))
+         (p-dnm-v (expert-slab-split-ind-table-pso-dn-mrow-v tbl))
+         ;; Apple Silicon occupancy gate: 4-row MROW registers (~96 regs/thread) + 1-row Down grid
+         ;; spill on M2 Pro (`B=4`: `72.57 ms` vs `61.77 ms` for `CompactGU+CompactDown`). Keep
+         ;; zero-spill `CompactGU+CompactDown` active on `B in 2..4` unless explicitly opted in.
+         (mrow-en-b? #f)
          (p-plan  (expert-slab-split-ind-table-pso-plan tbl))
          (p-ag    (expert-slab-split-ind-table-pso-args-gate tbl))
          (lay0    (vector-ref lvec s))
@@ -259,21 +265,35 @@
                       (set! cur (fx+ cur 4))))
                    (use-cmp?
                     ;; 1-TG Fused Plan/Gate + Compact Indirect GU + 4-Warp Compact Down
-                    (let ((bk-pack (fxior (fxand B #xFFFF) (fxarithmetic-shift-left (fxand K #xFFFF) 16)))
-                          (et-pack (fxior (fxand E #xFFFF) (fxarithmetic-shift-left (fxand (%cdiv ff-e 4) #xFFFF) 16))))
+                    ;; On `2 <= B <= 4 && K <= 16` with `Q4_K`/`Q6_K`, engage Unique-EID Multi-Row
+                    ;; Coalesced Split-Ind (`ConcurrentSplitIndPlanAndCompactMoeLaw.lean`).
+                    (let* ((use-mrow? (and mrow-en-b? (fx<= K 16)
+                                           (fx>= (s32vector-ref p-gum-v li) 0)
+                                           (fx>= (s32vector-ref p-dnm-v li) 0)))
+                           (bk-pack (fxior (fxand B #xFFFF)
+                                           (fxior (fxarithmetic-shift-left (fxand K #x3FFF) 16)
+                                                  (if use-mrow? #x40000000 0))))
+                           (et-pack (fxior (fxand E #xFFFF) (fxarithmetic-shift-left (fxand (%cdiv ff-e 4) #xFFFF) 16)))
+                           (gu-pso  (if use-mrow? (s32vector-ref p-gum-v li) (s32vector-ref p-guc-v li)))
+                           (dn-pso  (if use-mrow? (s32vector-ref p-dnm-v li) (s32vector-ref p-dnc-v li))))
                       (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ p-plan 1 1 1 256 1 1
                         (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-ids) (list 3 h-tw)
                               (list 4 h-ew) (list 5 h-mf) (list 6 h-kbk) (list 7 h-rkr) (list 8 h-alive))
                         (list (list 9 bk-pack) (list 10 et-pack) (list 11 0) (list 12 0)
                               (list 13 fl-root-q16) (list 14 fl-spec-q16) (list 15 mpk)))
-                      (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-guc-v li) (%cdiv ff-e 4) (fx* B K) 1 64 1 1
+                      (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ gu-pso (%cdiv ff-e 4) (fx* B K) 1 64 1 1
                         (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-ids) (list 3 h-hm)
                               (list 4 h-ma) (list 5 h-kbk) (list 6 h-mf))
                         (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 K) (list 11 act)))
-                      (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-tg+ (s32vector-ref p-dnc-v li) (%cdiv H 4) B 1 128 1 1
-                        (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 h-ew)
-                              (list 4 h-ym) (list 5 h-mf) (list 6 h-kbk) (list 7 h-rkr))
-                        (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K)))
+                      (if use-mrow?
+                        (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-tg+ dn-pso (%cdiv H 4) 1 1 128 1 1
+                          (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 h-ew)
+                                (list 4 h-ym) (list 5 h-mf) (list 6 h-kbk) (list 7 h-rkr))
+                          (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K) (list 12 B)))
+                        (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-tg+ dn-pso (%cdiv H 4) B 1 128 1 1
+                          (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 h-ew)
+                                (list 4 h-ym) (list 5 h-mf) (list 6 h-kbk) (list 7 h-rkr))
+                          (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K))))
                       (when dnodes
                         (vector-set! dnodes cur
                           (make-dag-node
@@ -429,7 +449,8 @@
                          (in-g?
                           (when (and (pair? p-ents)
                                      (fx< (vector-ref (car p-ents) 2) 0)
-                                     (%pso-in-s32v? pso p-guc-v))
+                                     (or (%pso-in-s32v? pso p-guc-v)
+                                         (%pso-in-s32v? pso p-gum-v)))
                             (vector-set! (car p-ents) 2 (fx* ind-i 3)))
                           (conv! r))))
                       (else

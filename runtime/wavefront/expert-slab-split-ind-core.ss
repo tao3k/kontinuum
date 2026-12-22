@@ -92,9 +92,10 @@
    ;; Hardware-Indirect Zero-Waste Single-Encoder Superblock
    (ind-gate-ready? : :boolean) (pso-args-init : :fixnum) (pso-args-gate : :fixnum)
    (args-src-buf : :fixnum) (args-live-buf : :fixnum) (ind-gate-waves : :fixnum)
-   ;; Concurrent DAG Superblock + Fused 1-TG Plan + Compact 4-Warp MoE
+   ;; Concurrent DAG Superblock + Fused 1-TG Plan + Compact 4-Warp MoE + Multi-Row Coalesced (`B in 2..4`)
    (compact-plan-ready? : :boolean) (pso-plan : :fixnum)
    (pso-gu-cmp-v : :s32vector) (pso-dn-cmp-v : :s32vector)
+   (mrow-ready? : :boolean) (pso-gu-mrow-v : :s32vector) (pso-dn-mrow-v : :s32vector)
    (kept-bk-buf : :fixnum) (row-kept-buf : :fixnum)
    (compact-plan-waves : :fixnum) (conc-dag-tapes : :fixnum) (conc-dag-bars-saved : :fixnum)
    (in-place-plan-resumes : :fixnum)
@@ -219,6 +220,26 @@
               (set! ok? #f))))
         (values ok? pp gv dv)))))
 
+(def (%resolve-split-ind-mrow-psos prog (nl : :fixnum) (lays : :vector) gu-type-fn dn-type-fn)
+  (let ((gv (make-s32vector nl -1))
+        (dv (make-s32vector nl -1))
+        (any-ok? #f))
+    (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+      (let* ((ly (vector-ref lays l))
+             (gt (:- (gu-type-fn ly) :fixnum))
+             (dt (:- (dn-type-fn ly) :fixnum))
+             (gn (if (fx= gt 12) "mg_moe_gu_split_ind_compact_mrow_q4_k" #f))
+             (dn (cond ((fx= dt 12) "mg_moe_down_ind_compact_mrow_q4_k")
+                       ((fx= dt 14) "mg_moe_down_ind_compact_mrow_q6_k")
+                       (else #f)))
+             (pg (if gn (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
+             (pd (if dn (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1)))
+        (when (and (fx>= pg 0) (fx>= pd 0))
+          (s32vector-set! gv l pg)
+          (s32vector-set! dv l pd)
+          (set! any-ok? #t))))
+    (values any-ok? gv dv)))
+
 (def (%resolve-split-gg-1cb-psos prog (nl : :fixnum) (lays : :vector) gu-type-fn dn-type-fn)
   (let ((pc (gpu-prog-resolve-pso! prog 1 "mg_moe_coalesce_res_1cb" -1 0 0 0 0))
         (pr (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_renorm_f32" -1 0 0 0 0))
@@ -327,7 +348,9 @@
                 (when (fx>= (s32vector-ref wbufs l) 0) (gpu-prog-free-buf! prog (s32vector-ref wbufs l))))
               #f)
             (let-values (((cmp-pso-ok? p-plan p-guc-v p-dnc-v)
-                          (%resolve-split-ind-compact-psos prog nl lays lay-gu-type-fn lay-dn-type-fn)))
+                          (%resolve-split-ind-compact-psos prog nl lays lay-gu-type-fn lay-dn-type-fn))
+                         ((mrow-pso-ok? p-gum-v p-dnm-v)
+                          (%resolve-split-ind-mrow-psos prog nl lays lay-gu-type-fn lay-dn-type-fn)))
               (let* ((gg-bkv (if gg-pso-ok? (gpu-prog-alloc-raw-buf! prog (fx* +split-ind-max-batch+ (fx* (fxmax 8 K) 4)) 0) -1))
                      (gg-ws  (if (and gg-pso-ok? (fx>= gg-bkv 0)) (gpu-prog-alloc-raw-buf! prog (fx* (fxmax 512 E) 4) 0) -1))
                      (gg-ok? (and gg-pso-ok? (fx>= gg-bkv 0) (fx>= gg-ws 0)))
@@ -366,7 +389,7 @@
                   gg-ok? p-coal1 p-redr p-gug-v p-dng-v gg-bkv gg-ws
                   0 0 0
                   ig-ok? p-ai p-ag asrc alive 0
-                  cmp-ok? p-plan p-guc-v p-dnc-v kbk rkr 0 0 0 0
+                  cmp-ok? p-plan p-guc-v p-dnc-v (and cmp-ok? mrow-pso-ok?) p-gum-v p-dnm-v kbk rkr 0 0 0 0
                   #f)))))))))
 
 (def (%read-dev-buf-gpu-addr64 prog (scratch-e2 : :fixnum) (dev-bid : :fixnum) (tmp2 : :u32vector)) => :integer

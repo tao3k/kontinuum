@@ -307,7 +307,7 @@
 ;; and lifts `hot0` up to `min(cap - 16, hot0 + max-per-layer)` so Split-Ind `1-CB`
 ;; + native `B = 2` MTP activate cleanly on Turn 1 Wave 1!).
 (def (epistemic-session-premount-hydrated-topic-slots!
-       prog (max-per-layer : :fixnum := 52)) => :fixnum
+       prog (max-per-layer : :fixnum := 88)) => :fixnum
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (if (or (not (pre-wired-expert-slab-driver? pdrv))
             (pre-wired-expert-slab-driver-inram-strided? pdrv)

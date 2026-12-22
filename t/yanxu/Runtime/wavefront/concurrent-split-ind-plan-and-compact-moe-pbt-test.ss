@@ -14,7 +14,9 @@
                  dag-compile-concurrent-blocks-with-marks!
                  dag-tape-concurrent?)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
-                 emit-per-expert-sliced-moe-split-ind-tiles-ast))
+                 emit-per-expert-sliced-moe-split-ind-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles
+                 emit-per-expert-sliced-moe-split-ind-mrow-tiles-ast))
 
 (export concurrent-split-ind-plan-and-compact-moe-pbt-test)
 
@@ -124,7 +126,27 @@
         (check (%kernel-name-in-ast? asts 'mg_moe_down_ind_compact_q6_k) => #t)
         (check (%kernel-name-in-ast? asts 'mg_moe_down_ind_compact_iq4xs) => #t)
         (check (%kernel-name-in-ast? asts 'mg_moe_down_ind_compact_q8_0) => #t)
-        (check (%kernel-name-in-ast? asts 'mg_moe_down_ind_compact_q4_0) => #t)))
+        (check (%kernel-name-in-ast? asts 'mg_moe_down_ind_compact_q4_0) => #t))
+      (let ((masts (emit-per-expert-sliced-moe-split-ind-mrow-tiles-ast)))
+        (check (%kernel-name-in-ast? masts 'mg_moe_gu_split_ind_compact_mrow_q4_k) => #t)
+        (check (%kernel-name-in-ast? masts 'mg_moe_down_ind_compact_mrow_q4_k) => #t)
+        (check (%kernel-name-in-ast? masts 'mg_moe_down_ind_compact_mrow_q6_k) => #t)
+        ;; Structural uniform-barrier invariant: `tg-barrier` MUST be a direct top-level
+        ;; statement of both MROW Down kernels (NEVER nested inside the divergent `for (u=sg; ...)` loop!).
+        (for-each
+          (lambda (kname)
+            (let ((kform (let lp ((xs masts))
+                           (cond ((null? xs) #f)
+                                 ((and (pair? (car xs)) (eq? (caar xs) 'kernel)
+                                       (pair? (cdar xs)) (eq? (cadar xs) kname))
+                                  (car xs))
+                                 (else (lp (cdr xs)))))))
+              (check (pair? kform) => #t)
+              (let ((body (cdddr kform)))
+                (check (and (member '(tg-barrier) body) #t) => #t))))
+          '(mg_moe_gu_split_ind_compact_mrow_q4_k
+            mg_moe_down_ind_compact_mrow_q4_k
+            mg_moe_down_ind_compact_mrow_q6_k))))
 
     (test-case "4-warp strided partition covers arbitrary kept expert counts without drop or duplicate"
       (for-each

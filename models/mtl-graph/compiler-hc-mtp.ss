@@ -145,12 +145,11 @@
 ;;     because `main-g` always verifies with exact `top-k`); otherwise `0` (full exact `top-k`).
 (def (mtp-optimal-draft-topk (override-k : :fixnum)
                              (top-k : :fixnum)
-                             (over-ram? : :boolean)) => :fixnum
+                             (_over-ram? : :boolean)) => :fixnum
   (let ((tk (fxmax 1 top-k)))
-    (cond
-      ((fx>= override-k 0) (if (fx= override-k 0) 0 (fxmin tk override-k)))
-      ((and over-ram? (fx>= tk 8)) 4)
-      (else 0))))
+    (if (fx>= override-k 0)
+      (if (fx= override-k 0) 0 (fxmin tk override-k))
+      0)))
 
 ;; -------------------------------------------------------------------------
 ;; Composable HC Pre-Block & Decoupled MTP Subgraph Emitter

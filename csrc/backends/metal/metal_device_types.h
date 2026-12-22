@@ -75,11 +75,31 @@
 #define KONT_TICKET_POLL_DONE_OK   2u
 #define KONT_TICKET_POLL_DONE_ERR  3u
 
+#define KONT_ASYNC_IO_SLOTS        256u
+#define KONT_ASYNC_IO_TICKET_TAG   0x40000000u
+#define KONT_ASYNC_IO_FREE         0u
+#define KONT_ASYNC_IO_PENDING      1u
+#define KONT_ASYNC_IO_DONE_OK      2u
+#define KONT_ASYNC_IO_DONE_ERR     3u
+
 typedef struct {
     _Atomic(uint32_t) refs;
+    _Atomic(int)      wake_write_fd;
     _Atomic(uint8_t)  state[KONT_WAITFREE_TICKET_SLOTS];
     _Atomic(uint32_t) gen[KONT_WAITFREE_TICKET_SLOTS];
+    _Atomic(uint8_t)  io_state[KONT_ASYNC_IO_SLOTS];
+    _Atomic(uint32_t) io_cursor;
 } kont_gpu_poll_state_t;
+
+static inline void dev_poll_notify_wake(kont_gpu_poll_state_t *ps) {
+    if (!ps) return;
+    int wfd = atomic_load_explicit(&ps->wake_write_fd, memory_order_acquire);
+    if (wfd >= 0) {
+        uint8_t b = 1u;
+        ssize_t wr = write(wfd, &b, 1u);
+        (void)wr;
+    }
+}
 
 #define KONT_SLOT_FREE        0u
 #define KONT_SLOT_LIVE        1u
@@ -202,6 +222,7 @@ struct kont_gpu_device {
     uint8_t                              *ticket_active;
     uint64_t                             *ticket_epochs;
     kont_gpu_poll_state_t                *poll_state;
+    dispatch_queue_t __strong             async_io_queue;
     os_unfair_lock                        ticket_lock;
     uint32_t                              cap_tickets;
     uint32_t                              ticket_next;

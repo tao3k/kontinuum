@@ -23,6 +23,12 @@
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  active-execution-platform)
+        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
+                 host-wake-pipe-open host-wake-pipe-drain!
+                 host-wake-pipe-wait-input! host-wake-pipe-close!
+                 host-device-foreign-handle?)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-yield!)
         "gguf-mmap-store.ss"
         "ple-host-gather.ss"
         "unified-wave-compiler.ss"
@@ -52,7 +58,7 @@
   +default-lean-batch-cap+
   gpu-prog-free-buf!
   gpu-prog-bind-weight! gpu-prog-bind-file-slice! gpu-prog-bind-file-shared-slice! gpu-prog-unbind-weight-slice!
-  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
+  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -262,6 +268,7 @@
       (set! (gpu-program-moe-tmp-bytes p) +lean-moe-tmp-bytes+)
       (set! (gpu-program-oopp-state-buf p) oopp-b)
       (set! (gpu-program-oopp-state-buf-alt p) oopp-b1)
+      (%attach-gpu-prog-wake-pipe! p)
       p)))
 
 (def (gpu-prog-shared-encoder-cell prog) (gpu-program-shared-enc-cell prog))
@@ -269,6 +276,34 @@
   (shared-encoder-cell-get-or-bind! (gpu-program-shared-enc-cell prog) create-fn))
 
 (def +gpu-prog-mtp-warm-table+ (make-concurrent-table 16 eq? eq?-hash))
+(def +gpu-prog-wake-table+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%attach-gpu-prog-wake-pipe! prog) => :void
+  (with-catch
+    (lambda (_e) (void))
+    (lambda ()
+      (let-values (((idev ofd) (host-wake-pipe-open)))
+        (if (and (host-device-foreign-handle? idev) (fixnum? ofd) (fx>= ofd 0))
+          (let ((rc (blind-gpu-dev-bind-file-range!
+                      (gpu-program-dev prog) "" ofd (bitwise-ior #x0200000000000000 1))))
+            (if (and (fixnum? rc) (fx= rc 0))
+              (concurrent-table-set! +gpu-prog-wake-table+ prog (vector idev (make-u8vector 64 0)))
+              (host-wake-pipe-close! idev)))
+          (host-wake-pipe-close! idev)))))
+  (void))
+
+(def (%detach-gpu-prog-wake-pipe! prog) => :void
+  (let ((wp (concurrent-table-ref +gpu-prog-wake-table+ prog #f)))
+    (when wp
+      (concurrent-table-delete! +gpu-prog-wake-table+ prog)
+      (with-catch
+        (lambda (_e) (void))
+        (lambda ()
+          ;; Bit 57 + bit 1: atomically detach wake_write_fd = -1 and close write fd in C.
+          (blind-gpu-dev-bind-file-range!
+            (gpu-program-dev prog) "" #xFFFFFFFF (bitwise-ior #x0200000000000000 3))
+          (host-wake-pipe-close! (vector-ref wp 0))))))
+  (void))
 
 (def (gpu-prog-mtp-warm? prog) => :boolean
   (and prog (concurrent-table-ref +gpu-prog-mtp-warm-table+ prog #f) #t))
@@ -283,6 +318,7 @@
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
     (concurrent-table-delete! +gpu-prog-mtp-warm-table+ prog)
+    (%detach-gpu-prog-wake-pipe! prog)
     (ple-host-binding-close! (gpu-program-ple prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
     (hash-clear! (gpu-program-recur-tape-cache prog))
@@ -413,6 +449,49 @@
 (def (gpu-prog-write-handle-gpu-addr! prog dst-buf-id slot-idx src-handle) (if (and prog (>= dst-buf-id 0) (>= slot-idx 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" (bitwise-ior (arithmetic-shift dst-buf-id 32) (bitwise-and slot-idx #xFFFFFFFF)) (bitwise-ior #x0800000000000000 (bitwise-and src-handle #xFFFFFFFF))) -1))
 (def (gpu-prog-bind-mmap-handle! prog file-path) (if (and prog (string? file-path)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path 0 #x1000000000000000) -1))
 (def (gpu-prog-copy-mmap-to-buf! prog mmap-idx src-off dst-buf dst-off nb (evict-cold? #f)) (if (and prog (>= mmap-idx 0) (>= dst-buf 0)) (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior (if evict-cold? #xC0000000 #x80000000) mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb) -1))
+;; Non-blocking async Direct `F_NOCACHE` `pread` submit (`bit 31 | bit 30 | bit 29`):
+;; returns `(0x40000000 | slot)` immediately with ZERO Gambit SMP carrier pinning.
+(def (gpu-prog-copy-mmap-to-buf-async! prog mmap-idx src-off dst-buf dst-off nb)
+  (if (and prog (>= mmap-idx 0) (>= dst-buf 0) (> nb 0))
+    (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior #xE0000000 mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb)
+    -1))
+;; Cooperatively await an arbitrary vector of `N` pending async `F_NOCACHE` I/O tickets
+;; without pinning Gambit SMP carriers (`check -> drain -> re-check -> wait-input!`).
+(def (gpu-prog-await-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
+  (if (or (not prog) (fx<= n 0))
+    0
+    (let ((dev (gpu-program-dev prog))
+          (wp  (concurrent-table-ref +gpu-prog-wake-table+ prog #f))
+          (err 0)
+          (rem n))
+      (let ((poll-pass!
+              (lambda ()
+                (do ((i 0 (fx+ i 1))) ((fx>= i n))
+                  (let ((tk (s32vector-ref tickets i)))
+                    (when (fx>= tk 0)
+                      (let ((st (blind-gpu-dev-poll-ticket dev tk)))
+                        (cond
+                          ((fx= st 1)
+                           (s32vector-set! tickets i -1)
+                           (set! rem (fx- rem 1)))
+                          ((fx< st 0)
+                           (s32vector-set! tickets i -1)
+                           (set! rem (fx- rem 1))
+                           (when (fx= err 0) (set! err st)))))))))))
+        (let lp ()
+          (poll-pass!)
+          (if (fx<= rem 0)
+            err
+            (begin
+              (if wp
+                (let ((idev (vector-ref wp 0))
+                      (dbuf (vector-ref wp 1)))
+                  (host-wake-pipe-drain! idev dbuf)
+                  (poll-pass!)
+                  (when (fx> rem 0)
+                    (host-wake-pipe-wait-input! idev 0.002)))
+                (host-thread-yield!))
+              (lp))))))))
 
 (def (gpu-prog-bind-ple! prog tensor-name target-buf n-heads head-dim eos-id params-u64)
   (let ((binding (make-ple-host-binding
@@ -504,7 +583,27 @@
     tk))
 
 (def (gpu-prog-poll-ticket prog tk) (blind-gpu-dev-poll-ticket (gpu-program-dev prog) tk))
-(def (gpu-prog-wait-ticket! prog tk) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk))
+;; Non-blocking N:M Actor GPU wait: parks only the calling green thread on
+;; `HostWakePipeCap.` (`device-wait-input!`) with 0 Gambit SMP carrier pinning,
+;; then retires the completed ticket instantly via `blind-gpu-dev-wait-ticket!`.
+(def (gpu-prog-wait-ticket! prog tk)
+  (let ((dev (gpu-program-dev prog))
+        (wp  (concurrent-table-ref +gpu-prog-wake-table+ prog #f)))
+    (if (and wp (fixnum? tk) (fx>= tk 0))
+      (let ((idev (vector-ref wp 0))
+            (dbuf (vector-ref wp 1)))
+        (let lp ()
+          (let ((st (blind-gpu-dev-poll-ticket dev tk)))
+            (if (not (fx= st 0))
+              (blind-gpu-dev-wait-ticket! dev tk)
+              (begin
+                (host-wake-pipe-drain! idev dbuf)
+                (if (not (fx= (blind-gpu-dev-poll-ticket dev tk) 0))
+                  (blind-gpu-dev-wait-ticket! dev tk)
+                  (begin
+                    (host-wake-pipe-wait-input! idev 0.002)
+                    (lp))))))))
+      (blind-gpu-dev-wait-ticket! dev tk))))
 (def (gpu-prog-release-tickets! prog) (blind-gpu-dev-release-tickets! (gpu-program-dev prog)))
 
 ;; -------------------------------------------------------------------------

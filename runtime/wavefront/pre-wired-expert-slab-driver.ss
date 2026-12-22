@@ -161,12 +161,12 @@
             (if (and (fixnum? ind-tk) (fx>= ind-tk 0))
               (begin
                 (if (fx= B 1)
-                  (begin
-                    (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
-                    (when (and (fx= op-end (gpu-prog-op-count prog))
-                               (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)))
-                      (%split-ind-harvest-b1-wave! drv lvec)))
+                  (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
                   (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1)))
+                (when (and (fx<= B 8)
+                           (fx= op-end (gpu-prog-op-count prog))
+                           (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)))
+                  (%split-ind-harvest-b1-wave! drv lvec B))
                 ind-tk)
               (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
 

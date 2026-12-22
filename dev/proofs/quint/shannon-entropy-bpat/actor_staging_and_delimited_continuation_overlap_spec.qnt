@@ -33,8 +33,14 @@ module actor_staging_and_delimited_continuation_overlap_spec {
   var duplicateTokensEmitted: int
   var overlapWavesCompleted: int
 
+  // True N:M non-blocking async I/O & wake-pipe state (decoupled from M carriers)
+  var logicalActors: int
+  var asyncIoInflight: int
+  var pinnedSmpCarriers: int
+
   pure def minInt(a: int, b: int): int = if (a <= b) a else b
   pure def maxInt(a: int, b: int): int = if (a >= b) a else b
+  pure def maxAsyncIoSlots: int = 256
 
   pure def actorWorkerFanout(cLen: int, hProcs: int, stripes: int, evictVm: bool): int =
     if (cLen <= 0) 0
@@ -68,6 +74,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = 1,
     duplicateTokensEmitted' = 0,
     overlapWavesCompleted' = 0,
+    logicalActors' = 0,
+    asyncIoInflight' = 0,
+    pinnedSmpCarriers' = 0,
   }
 
   // Host topology & slab capacity adapt dynamically (zero hardcoded machine assumptions)
@@ -98,6 +107,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       parkedActorEpoch' = parkedActorEpoch,
       duplicateTokensEmitted' = duplicateTokensEmitted,
       overlapWavesCompleted' = overlapWavesCompleted,
+      logicalActors' = logicalActors,
+      asyncIoInflight' = asyncIoInflight,
+      pinnedSmpCarriers' = pinnedSmpCarriers,
     }
   }
 
@@ -128,6 +140,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       parkedActorEpoch' = parkedActorEpoch,
       duplicateTokensEmitted' = duplicateTokensEmitted,
       overlapWavesCompleted' = overlapWavesCompleted,
+      logicalActors' = logicalActors,
+      asyncIoInflight' = asyncIoInflight,
+      pinnedSmpCarriers' = pinnedSmpCarriers,
     }
   }
 
@@ -158,6 +173,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       parkedActorEpoch' = parkedActorEpoch,
       duplicateTokensEmitted' = duplicateTokensEmitted,
       overlapWavesCompleted' = overlapWavesCompleted,
+      logicalActors' = logicalActors,
+      asyncIoInflight' = asyncIoInflight,
+      pinnedSmpCarriers' = pinnedSmpCarriers,
     }
   }
 
@@ -186,6 +204,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = parkedActorEpoch,
     duplicateTokensEmitted' = duplicateTokensEmitted,
     overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
   }
 
   // Metal GPU finishes command buffer, advancing `completedGpuEp`.
@@ -211,6 +232,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = parkedActorEpoch,
     duplicateTokensEmitted' = duplicateTokensEmitted,
     overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
   }
 
   // Toggle `with-commit-barrier` around SSE emission boundaries.
@@ -236,6 +260,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = parkedActorEpoch,
     duplicateTokensEmitted' = duplicateTokensEmitted,
     overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
   }
 
   // Native `:std/control` `shift-one-shot-to-control-prompt`: park Actor A while
@@ -263,6 +290,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = stagedEpoch + 1,
     duplicateTokensEmitted' = duplicateTokensEmitted,
     overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
   }
 
   // One-shot resume via atomic 60-bit header CAS (`pending -> resumed`, `inv = 1`).
@@ -290,6 +320,9 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = parkedActorEpoch,
     duplicateTokensEmitted' = duplicateTokensEmitted,
     overlapWavesCompleted' = overlapWavesCompleted + 1,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
   }
 
   // Deterministic abort (`pending -> aborted`, affine resources drained).
@@ -315,6 +348,73 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     parkedActorEpoch' = parkedActorEpoch,
     duplicateTokensEmitted' = duplicateTokensEmitted,
     overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
+  }
+
+  // True N:M non-blocking async F_NOCACHE submission: N >> M logical Actors
+  // submit disjoint sub-tensor stripes without pinning any Gambit SMP carrier.
+  action stepSubmitAsyncNmActorBatch = {
+    nondet nAct = oneOf(Set(3, 9, 18, 36, 72, 128))
+    all {
+      asyncIoInflight + nAct <= maxAsyncIoSlots,
+      stageCap' = stageCap,
+      hostProcs' = hostProcs,
+      innerStripes' = innerStripes,
+      evictMutatesVmMap' = evictMutatesVmMap,
+      chunkLen' = chunkLen,
+      activeWorkers' = activeWorkers,
+      remainingTensors' = remainingTensors,
+      workerReleasePublished' = workerReleasePublished,
+      joinAcquireFenced' = joinAcquireFenced,
+      stagedEpoch' = stagedEpoch,
+      lastStageGpuEp' = lastStageGpuEp,
+      completedGpuEp' = completedGpuEp,
+      gpuReadsTornBytes' = gpuReadsTornBytes,
+      warAliasingDetected' = warAliasingDetected,
+      contState' = contState,
+      contInvocations' = contInvocations,
+      commitBarrierActive' = commitBarrierActive,
+      parkedActorEpoch' = parkedActorEpoch,
+      duplicateTokensEmitted' = duplicateTokensEmitted,
+      overlapWavesCompleted' = overlapWavesCompleted,
+      logicalActors' = logicalActors + nAct,
+      asyncIoInflight' = asyncIoInflight + nAct,
+      pinnedSmpCarriers' = 0,
+    }
+  }
+
+  // Non-blocking completion handler retires async NVMe DMA slots & wakes parked Actors.
+  action stepCompleteAsyncNmIo = {
+    nondet done = oneOf(Set(1, 3, 9, 18, 36, 64))
+    val retired = minInt(asyncIoInflight, done)
+    all {
+      asyncIoInflight > 0,
+      stageCap' = stageCap,
+      hostProcs' = hostProcs,
+      innerStripes' = innerStripes,
+      evictMutatesVmMap' = evictMutatesVmMap,
+      chunkLen' = chunkLen,
+      activeWorkers' = activeWorkers,
+      remainingTensors' = remainingTensors,
+      workerReleasePublished' = workerReleasePublished,
+      joinAcquireFenced' = joinAcquireFenced,
+      stagedEpoch' = stagedEpoch,
+      lastStageGpuEp' = lastStageGpuEp,
+      completedGpuEp' = completedGpuEp,
+      gpuReadsTornBytes' = gpuReadsTornBytes,
+      warAliasingDetected' = warAliasingDetected,
+      contState' = contState,
+      contInvocations' = contInvocations,
+      commitBarrierActive' = commitBarrierActive,
+      parkedActorEpoch' = parkedActorEpoch,
+      duplicateTokensEmitted' = duplicateTokensEmitted,
+      overlapWavesCompleted' = overlapWavesCompleted,
+      logicalActors' = logicalActors - retired,
+      asyncIoInflight' = asyncIoInflight - retired,
+      pinnedSmpCarriers' = 0,
+    }
   }
 
   action step = any {
@@ -327,6 +427,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     stepDelimitedShiftYield,
     stepDelimitedOneShotResume,
     stepDelimitedAbort,
+    stepSubmitAsyncNmActorBatch,
+    stepCompleteAsyncNmIo,
   }
 
   val invAdaptiveWorkerBounds =
@@ -355,9 +457,17 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     (contState == 3 implies contInvocations == 0) and
     duplicateTokensEmitted == 0
 
+  val invTrueNmZeroCarrierPinning =
+    pinnedSmpCarriers == 0 and
+    logicalActors >= 0 and
+    asyncIoInflight >= 0 and
+    asyncIoInflight <= maxAsyncIoSlots and
+    logicalActors == asyncIoInflight
+
   val invAll =
     invAdaptiveWorkerBounds and
     invAtomicBarrierVisibility and
     invQsbrWarSafety and
-    invDelimitedOneShotLinearity
+    invDelimitedOneShotLinearity and
+    invTrueNmZeroCarrierPinning
 }

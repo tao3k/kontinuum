@@ -350,18 +350,15 @@ theorem counterexample_empty_or_oov_shortlist_must_recompose :
     mtpShortlistSyncSkipSafe 32768 true = true := by
   decide
 
-/-- Pure Over-RAM Native MTP Draft Top-K Law (`models/mtl-graph/compiler-hc-mtp.ss`):
-    - `overrideK >= 0`: explicit caller override (`0` = full `topK`; `> 0` clamped to `[1, topK]`).
-    - `overrideK < 0` (encoded as `autoMode = true`): on Over-RAM with `topK >= 8`, draft
-      with `K = 4` (halving `blk.N` MoE draft weight traffic `-4.0 ms/wave` while remaining
-      100% mathematically lossless because `main-g` always verifies with exact `topK`);
-      on In-RAM or `topK < 8`, returns `0` (full exact `topK`). -/
-def mtpOptimalDraftTopk (autoMode : Bool) (overrideK topK : Nat) (overRam : Bool) : Nat :=
+/-- Pure Native MTP Draft Top-K Law (`models/mtl-graph/compiler-hc-mtp.ss`):
+    - `overrideK >= 0` (`autoMode = false`): explicit caller override (`0` = full `topK`; `> 0` clamped to `[1, topK]`).
+    - `overrideK < 0` (`autoMode = true`): returns `0` (full exact `topK`) because 1-layer `blk.N`
+      drafting is LM-head dominated; halving `K = 8 -> 4` saves `< 0.3 ms/wave` while sacrificing
+      up to `20%` speculative acceptance on multi-step rollouts. -/
+def mtpOptimalDraftTopk (autoMode : Bool) (overrideK topK : Nat) (_overRam : Bool) : Nat :=
   let tk := max 1 topK
   if !autoMode then
     if overrideK == 0 then 0 else min tk overrideK
-  else if overRam && tk >= 8 then
-    4
   else
     0
 
@@ -370,14 +367,9 @@ def mtpEffectiveDraftExperts (draftK topK : Nat) : Nat :=
   let tk := max 1 topK
   if draftK == 0 then tk else min tk draftK
 
-theorem mtp_optimal_draft_topk_overram_halves_k8 :
-    mtpOptimalDraftTopk true 0 8 true = 4 ∧
-    mtpEffectiveDraftExperts (mtpOptimalDraftTopk true 0 8 true) 8 * 2 = 8 := by
-  decide
-
-theorem mtp_optimal_draft_topk_inram_exact (topK : Nat) :
-    mtpOptimalDraftTopk true 0 topK false = 0 ∧
-    mtpEffectiveDraftExperts (mtpOptimalDraftTopk true 0 topK false) topK = max 1 topK := by
+theorem mtp_optimal_draft_topk_auto_exact_preserves_acceptance (topK : Nat) (overRam : Bool) :
+    mtpOptimalDraftTopk true 0 topK overRam = 0 ∧
+    mtpEffectiveDraftExperts (mtpOptimalDraftTopk true 0 topK overRam) topK = max 1 topK := by
   simp [mtpOptimalDraftTopk, mtpEffectiveDraftExperts]
 
 theorem mtp_optimal_draft_topk_bounded

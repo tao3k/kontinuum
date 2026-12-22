@@ -85,6 +85,20 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
     const uint64_t mmap_only_flag = (1ULL << 60);
     const uint64_t gpu_addr_flag  = (1ULL << 59);
     const uint64_t dontneed_flag  = (1ULL << 58);
+    const uint64_t wake_fd_flag   = (1ULL << 57);
+    /* Register or detach non-blocking wake-pipe write fd (`bit 57`) so Metal
+     * completion handlers and async `F_NOCACHE` I/O wake Gambit green-thread
+     * Actors via `device-wait-input!` with ZERO SMP carrier pinning. */
+    if ((byte_len & wake_fd_flag) != 0ULL) {
+        if (!d->poll_state) return -1;
+        uint32_t raw_fd = (uint32_t)(byte_off & 0xFFFFFFFFULL);
+        int next_fd = (raw_fd == 0xFFFFFFFFu) ? -1 : (int)raw_fd;
+        int prev_fd = atomic_exchange_explicit(&d->poll_state->wake_write_fd, next_fd, memory_order_acq_rel);
+        if (next_fd < 0 && prev_fd >= 0 && (byte_len & 2ULL) != 0ULL) {
+            close(prev_fd);
+        }
+        return 0;
+    }
     /* Write resolved 64-bit GPU virtual address into a UMA table slot (`bit 59`).
      * Wait-free path (`DeviceActuatorLifecycleSafety.lean` Section 8): avoids `wrlock`
      * and redundant `[weight_res_sets[0] commit]` once a static `DEVICE` buffer is in `res0`. */
@@ -419,7 +433,8 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
      * `MADV_DONTNEED` after copy so over-RAM streaming never triggers swapouts). */
     if ((sb & 0x80000000u) != 0u) {
         uint32_t evict_cold = ((sb & 0x40000000u) != 0u) ? 1u : 0u;
-        uint32_t mi = sb & 0x3FFFFFFFu;
+        uint32_t async_io   = ((sb & 0x20000000u) != 0u) ? 1u : 0u;
+        uint32_t mi = sb & 0x1FFFFFFFu;
         const uint8_t *mbase = NULL;
         uint64_t mlen = 0ULL;
         int direct_fd = -1;
@@ -440,6 +455,49 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
         if (!mbase || !bsnap || db >= bsnap->n_bufs || !bsnap->entries[db].live) return -2;
         if (so > mlen || nb > mlen - so || doff > dlen || nb > dlen - doff) return -3;
         if (!dp) return -4;
+        /* Non-blocking N:M async Direct `F_NOCACHE` `pread` submission (`bit 29`):
+         * claims a lock-free slot in `poll_state->io_state[0..255]`, enqueues the
+         * DMA read onto `async_io_queue`, and returns `(KONT_ASYNC_IO_TICKET_TAG | slot)`
+         * immediately so Gambit SMP carriers are NEVER pinned during NVMe DMA. */
+        if (async_io && evict_cold && direct_fd >= 0 && nb > 0ULL && sd->poll_state && sd->async_io_queue) {
+            kont_gpu_poll_state_t *ps = sd->poll_state;
+            uint32_t start = atomic_fetch_add_explicit(&ps->io_cursor, 1u, memory_order_relaxed) & (KONT_ASYNC_IO_SLOTS - 1u);
+            int32_t claimed = -1;
+            for (uint32_t probe = 0u; probe < KONT_ASYNC_IO_SLOTS; ++probe) {
+                uint32_t slot = (start + probe) & (KONT_ASYNC_IO_SLOTS - 1u);
+                uint8_t expected = KONT_ASYNC_IO_FREE;
+                if (atomic_compare_exchange_strong_explicit(
+                        &ps->io_state[slot], &expected, KONT_ASYNC_IO_PENDING,
+                        memory_order_acq_rel, memory_order_relaxed)) {
+                    claimed = (int32_t)slot;
+                    break;
+                }
+            }
+            if (claimed < 0) return -10;
+            uint32_t uslot = (uint32_t)claimed;
+            uint8_t *dst_ptr = dp + doff;
+            int fd_cap = direct_fd;
+            uint64_t so_cap = so;
+            uint64_t nb_cap = nb;
+            atomic_fetch_add_explicit(&ps->refs, 1u, memory_order_relaxed);
+            dispatch_async(sd->async_io_queue, ^{
+                uint64_t done = 0ULL;
+                int ok_pread = 1;
+                while (done < nb_cap) {
+                    ssize_t r = pread(fd_cap, dst_ptr + done, (size_t)(nb_cap - done), (off_t)(so_cap + done));
+                    if (r <= 0) { ok_pread = 0; break; }
+                    done += (uint64_t)r;
+                }
+                atomic_store_explicit(&ps->io_state[uslot],
+                    ok_pread ? KONT_ASYNC_IO_DONE_OK : KONT_ASYNC_IO_DONE_ERR,
+                    memory_order_release);
+                dev_poll_notify_wake(ps);
+                if (atomic_fetch_sub_explicit(&ps->refs, 1u, memory_order_acq_rel) == 1u) {
+                    free(ps);
+                }
+            });
+            return (int32_t)(KONT_ASYNC_IO_TICKET_TAG | uslot);
+        }
         /* Direct `F_NOCACHE` `pread` on Deep Over-RAM cold copies (`DeviceActuatorLifecycleSafety.lean` §8):
          * ZERO `vm_fault` traps, ZERO `vm_map_lock` mutations, ZERO `MADV_DONTNEED`, ZERO page-cache growth! */
         if (evict_cold && direct_fd >= 0 && nb > 0ULL) {

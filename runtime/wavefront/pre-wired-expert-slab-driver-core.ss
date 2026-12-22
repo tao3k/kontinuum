@@ -674,9 +674,9 @@
                         (lp (cdr xs) niss na))))))))))))
   (void))
 
-;; Closed-loop post-wave `B=1` UMA Tier-1 hit refresh & corouter harvest (`< 15 us`, `0` GPU syncs!):
+;; Closed-loop post-wave (`B in 1..8`) UMA Tier-1 hit refresh & corouter harvest (`< 20 us`, `0` GPU syncs!):
 (def (%split-ind-harvest-b1-wave!
-       (drv : pre-wired-expert-slab-driver) (lvec : :vector)) => :void
+       (drv : pre-wired-expert-slab-driver) (lvec : :vector) (B : :fixnum := 1)) => :void
   (let ((stg-raw (pre-wired-expert-slab-driver-staging drv))
         (pool-raw (pre-wired-expert-slab-driver-pool drv)))
     (when (and (pre-wired-transient-staging? stg-raw)
@@ -685,7 +685,7 @@
              (pool (:- pool-raw pre-wired-pool-state))
              (prog (pre-wired-expert-slab-driver-prog drv))
              (m    (vector-length lvec))
-             (ids  (pre-wired-expert-slab-driver-tmp-ids-u32 drv))
+             (effB (fxmax 1 (fxmin 8 B)))
              (dtvv (pre-wired-transient-staging-decode-touch-vec stg))
              (tk   (fx+ (pre-wired-pool-state-tick-counter pool) 1)))
         (set! (pre-wired-pool-state-tick-counter pool) tk)
@@ -697,16 +697,22 @@
                    (li    (pre-wired-slab-layer-layer-idx lay))
                    (K     (pre-wired-slab-layer-top-k lay))
                    (E     (pre-wired-slab-layer-n-experts lay))
+                   (need  (fx* effB K))
+                   (ids   (if (fx<= need (u32vector-length (pre-wired-expert-slab-driver-tmp-ids-u32 drv)))
+                            (pre-wired-expert-slab-driver-tmp-ids-u32 drv)
+                            (let ((nv (make-u32vector need 0)))
+                              (set! (pre-wired-expert-slab-driver-tmp-ids-u32 drv) nv) nv)))
                    (e2s   (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
                    (slots (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
                    (dtv-l (:- (vector-ref dtvv li) :s32vector)))
-              (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids K)
+              (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
               (let ((eids '()) (top1 -1))
-                (do ((k (fx- K 1) (fx- k 1))) ((fx< k 0))
-                  (let ((e (u32vector-ref ids k)))
+                (do ((i (fx- need 1) (fx- i 1))) ((fx< i 0))
+                  (let ((e (u32vector-ref ids i)))
                     (when (and (fx>= e 0) (fx< e E))
-                      (set! eids (cons e eids))
-                      (when (fx= k 0) (set! top1 e))
+                      (when (fx< i K)
+                        (set! eids (cons e eids))
+                        (when (fx= i 0) (set! top1 e)))
                       (let ((s (s32vector-ref e2s e)))
                         (when (fx>= s 0)
                           (let ((sl (:- (vector-ref slots s) pre-wired-pool-slot)))

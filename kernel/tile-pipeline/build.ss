@@ -103,6 +103,7 @@
         "features/decode-ssm-ast/fused-ext-ast"
         "features/graph-ast/compact-hc-amx-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-ind-tiles"
+        "features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles"
         "features/graph-ast/graph-hc-ssm-algebra"
         "features/graph-ast/graph-moe-algebra"
         "features/graph-ast/sxhalf-quant-tiles"

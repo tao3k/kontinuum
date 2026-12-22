@@ -47,7 +47,7 @@
 
   ;; 1b. Over-RAM Native MTP Draft Top-K Law (`mtpOptimalDraftTopk`)
   (assert-eq! "mtp-draft-topk-default-auto" (*mtp-draft-topk*) -1)
-  (assert-eq! "mtp-draft-topk-overram-k8" (mtp-optimal-draft-topk -1 8 #t) 4)
+  (assert-eq! "mtp-draft-topk-overram-k8" (mtp-optimal-draft-topk -1 8 #t) 0)
   (assert-eq! "mtp-draft-topk-overram-k4" (mtp-optimal-draft-topk -1 4 #t) 0)
   (assert-eq! "mtp-draft-topk-inram-k8" (mtp-optimal-draft-topk -1 8 #f) 0)
   (assert-eq! "mtp-draft-topk-explicit-0" (mtp-optimal-draft-topk 0 8 #t) 0)

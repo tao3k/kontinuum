@@ -28,11 +28,17 @@ kont_gpu_device_t *kont_gpu_dev_create(void) {
         d->poll_state = (kont_gpu_poll_state_t *)calloc(1u, sizeof(*d->poll_state));
         if (d->poll_state) {
             atomic_init(&d->poll_state->refs, 1u);
+            atomic_init(&d->poll_state->wake_write_fd, -1);
+            atomic_init(&d->poll_state->io_cursor, 0u);
             for (uint32_t pi = 0u; pi < KONT_WAITFREE_TICKET_SLOTS; ++pi) {
                 atomic_init(&d->poll_state->state[pi], KONT_TICKET_POLL_INVALID);
                 atomic_init(&d->poll_state->gen[pi], 1u);
             }
+            for (uint32_t ii = 0u; ii < KONT_ASYNC_IO_SLOTS; ++ii) {
+                atomic_init(&d->poll_state->io_state[ii], KONT_ASYNC_IO_FREE);
+            }
         }
+        d->async_io_queue = dispatch_queue_create("kont.nvme.async.io", DISPATCH_QUEUE_CONCURRENT);
         d->ticket_lock = OS_UNFAIR_LOCK_INIT;
         atomic_init(&d->n_active_tickets, 0u);
         atomic_init(&d->n_quarantined_slots, 0u);
@@ -90,6 +96,13 @@ kont_gpu_device_t *kont_gpu_dev_create(void) {
 void kont_gpu_dev_close(kont_gpu_device_t *d) {
     if (!d) return;
     @autoreleasepool {
+        if (d->poll_state) {
+            atomic_store_explicit(&d->poll_state->wake_write_fd, -1, memory_order_release);
+        }
+        if (d->async_io_queue) {
+            dispatch_barrier_sync(d->async_io_queue, ^{});
+            d->async_io_queue = nil;
+        }
         kont_gpu_dev_release_tickets(d);
         pthread_rwlock_wrlock(&d->lock);
         if (d->weight_res_enabled) {
@@ -417,6 +430,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                             atomic_compare_exchange_strong_explicit(
                                 &ps->state[uslot], &expected, next_st,
                                 memory_order_release, memory_order_relaxed);
+                            dev_poll_notify_wake(ps);
                         }
                         if (atomic_fetch_sub_explicit(&ps->refs, 1u, memory_order_acq_rel) == 1u) {
                             free(ps);
@@ -458,6 +472,28 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
 int32_t kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t ticket) {
     if (!d || ticket < 0) return -1;
     uint32_t ut = (uint32_t)ticket;
+    /* Wait-free async `F_NOCACHE` I/O ticket poll & atomic slot retire (`0` locks!). */
+    if ((ut & KONT_ASYNC_IO_TICKET_TAG) != 0u) {
+        if (!d->poll_state) return -1;
+        uint32_t islot = ut & (KONT_ASYNC_IO_SLOTS - 1u);
+        uint8_t ist = atomic_load_explicit(&d->poll_state->io_state[islot], memory_order_acquire);
+        if (ist == KONT_ASYNC_IO_PENDING) return 0;
+        if (ist == KONT_ASYNC_IO_DONE_OK) {
+            uint8_t ex = KONT_ASYNC_IO_DONE_OK;
+            atomic_compare_exchange_strong_explicit(
+                &d->poll_state->io_state[islot], &ex, KONT_ASYNC_IO_FREE,
+                memory_order_acq_rel, memory_order_relaxed);
+            return 1;
+        }
+        if (ist == KONT_ASYNC_IO_DONE_ERR) {
+            uint8_t ex = KONT_ASYNC_IO_DONE_ERR;
+            atomic_compare_exchange_strong_explicit(
+                &d->poll_state->io_state[islot], &ex, KONT_ASYNC_IO_FREE,
+                memory_order_acq_rel, memory_order_relaxed);
+            return -3;
+        }
+        return -1;
+    }
     if (d->poll_state && ut < KONT_WAITFREE_TICKET_SLOTS) {
         uint8_t ps = atomic_load_explicit(&d->poll_state->state[ut], memory_order_acquire);
         if (ps == KONT_TICKET_POLL_DONE_OK)  return 1;
@@ -497,8 +533,8 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
             dev_poll_retire_slot(d, (uint32_t)ticket);
             atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
             os_unfair_lock_unlock(&d->ticket_lock);
-            if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
-                pthread_rwlock_wrlock(&d->lock);
+            if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u &&
+                pthread_rwlock_trywrlock(&d->lock) == 0) {
                 dev_advance_epoch_and_drain_locked(d);
                 pthread_rwlock_unlock(&d->lock);
             }
@@ -520,8 +556,8 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
             atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
         }
         os_unfair_lock_unlock(&d->ticket_lock);
-        if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
-            pthread_rwlock_wrlock(&d->lock);
+        if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u &&
+            pthread_rwlock_trywrlock(&d->lock) == 0) {
             dev_advance_epoch_and_drain_locked(d);
             pthread_rwlock_unlock(&d->lock);
         }

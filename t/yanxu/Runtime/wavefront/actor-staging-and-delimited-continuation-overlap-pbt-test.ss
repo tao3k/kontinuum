@@ -144,4 +144,27 @@
                 (check st-cb => 'done)
                 (check (fx>= w-cb 1) => #t)
                 (check (vector-ref cb-slots 3) => 7))))
-          (actor-exec-continuation-scheduler-close! sched))))))
+          (actor-exec-continuation-scheduler-close! sched))))
+
+    (test-case "True N:M decoupled logical Actor concurrency & zero SMP carrier pinning"
+      ;; Logical Actors scale independently of host SMP carrier count M (4 or 12).
+      (check (actor-staging-stripe-count 786432 262144) => 3)
+      (check (actor-staging-stripe-count 589824 262144) => 3)
+      (check (actor-staging-logical-actor-count 0 3 3 #f) => 0)
+      (check (actor-staging-logical-actor-count 8 3 3 #f) => 72)
+      (check (actor-staging-logical-actor-count 8 3 3 #t) => 1)
+      ;; Disjoint byte-stripe bounds cover `[0, tensorBytes)` without overlap or gap.
+      (let-values (((o0 l0) (actor-staging-stripe-bounds 589824 262144 0))
+                   ((o1 l1) (actor-staging-stripe-bounds 589824 262144 1))
+                   ((o2 l2) (actor-staging-stripe-bounds 589824 262144 2)))
+        (check o0 => 0)
+        (check l0 => 262144)
+        (check o1 => 262144)
+        (check l1 => 262144)
+        (check o2 => 524288)
+        (check l2 => 65536)
+        (check (+ l0 l1 l2) => 589824))
+      ;; Non-blocking hardware bridge pins 0 SMP carriers for any N (even N = 1,000,000).
+      (check (actor-staging-nonblocking-pinned-carriers 1000000 4 #t) => 0)
+      (check (actor-staging-nonblocking-pinned-carriers 72 12 #t) => 0)
+      (check (actor-staging-nonblocking-pinned-carriers 72 4 #f) => 4))))

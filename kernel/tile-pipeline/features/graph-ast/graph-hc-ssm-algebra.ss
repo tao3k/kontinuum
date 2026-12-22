@@ -6,7 +6,8 @@
 (import :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-ser
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles)
 
 (export emit-graph-hc-ssm-ast)
 
@@ -15,4 +16,5 @@
           (if (string=? gdn-mode "chunkwise-wy")
             (emit-hc-ssm-gdn-wy-ast)
             (emit-hc-ssm-gdn-ser-ast))
-          (emit-per-expert-sliced-moe-split-ind-tiles-ast)))
+          (emit-per-expert-sliced-moe-split-ind-tiles-ast)
+          (emit-per-expert-sliced-moe-split-ind-mrow-tiles-ast)))
