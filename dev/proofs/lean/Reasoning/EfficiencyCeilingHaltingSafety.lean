@@ -222,4 +222,37 @@ theorem three_theory_roofline_shannon_tail_composition_sound
     exact ((composable_bounds_forbid_premature_ceiling_halt
             [roofline, shannon, tail] hAllAdm).2 tail (by simp) hOpen).1
 
+/-- Theorem 7: Bitemporal Contract-Tightening Non-Monotonic Re-Opening Soundness.
+    Suppose an epistemic state previously halted on theoretical ceiling saturation
+    (`evaluateComposableCeilings bsBefore = .haltTheoreticalCeiling`), and a
+    bitemporal contract tightening (e.g., tightening Rate-Distortion budget or
+    Tail-Stability jitter SLA) produces updated bound readings `bsAfter`.
+    If ANY tightened bound `b' ∈ bsAfter` becomes inadmissible (`b'.admissible = false`)
+    OR exposes positive headroom (`b'.headroomMilli > b'.epsMilli`), then the
+    ceiling halt is strictly invalidated (`evaluateComposableCeilings bsAfter ≠ .haltTheoreticalCeiling`),
+    transitioning fail-closed to `.rejectInadmissible` or `.continueOptimizeBound`! -/
+theorem bitemporal_contract_tightening_invalidates_ceiling_sound
+    (bsBefore bsAfter : List BoundReading)
+    (_hPrevHalted : evaluateComposableCeilings bsBefore = .haltTheoreticalCeiling)
+    (b' : BoundReading)
+    (hMem : b' ∈ bsAfter)
+    (hBreachOrOpen : b'.admissible = false ∨ b'.headroomMilli > b'.epsMilli) :
+    evaluateComposableCeilings bsAfter ≠ .haltTheoreticalCeiling ∧
+    (b'.admissible = false → evaluateComposableCeilings bsAfter = .rejectInadmissible) ∧
+    (allBoundsAdmissible bsAfter = true → b'.headroomMilli > b'.epsMilli →
+      evaluateComposableCeilings bsAfter = .continueOptimizeBound) := by
+  refine ⟨?_, ?_, ?_⟩
+  · rcases hBreachOrOpen with hBad | hOpen
+    · exact (inadmissible_bound_vetoes_ceiling_halt bsAfter b' hMem hBad).2
+    · cases hAdm : allBoundsAdmissible bsAfter with
+      | false =>
+        unfold evaluateComposableCeilings
+        simp [hAdm]
+      | true =>
+        exact ((composable_bounds_forbid_premature_ceiling_halt bsAfter hAdm).2 b' hMem hOpen).2
+  · intro hBad
+    exact (inadmissible_bound_vetoes_ceiling_halt bsAfter b' hMem hBad).1
+  · intro hAdm hOpen
+    exact ((composable_bounds_forbid_premature_ceiling_halt bsAfter hAdm).2 b' hMem hOpen).1
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

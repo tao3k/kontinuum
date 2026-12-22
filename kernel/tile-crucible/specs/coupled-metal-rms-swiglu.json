@@ -1,0 +1,60 @@
+{
+  "backend": "apple-metal",
+  "max-abs-err-budget": 2.5e-4,
+  "min-non-regression-ratio": 0.96,
+  "min-improvement-ratio": 1.03,
+  "peak-bandwidth-gb-s": 150.0,
+  "peak-tflops": 10.0,
+  "baseline-config": {
+    "fusion-mode": "unfused",
+    "silu-mode": "exp",
+    "vec-width": 1,
+    "tg-size": 64,
+    "weight-cache": "global-w",
+    "reduce-mode": "smem-tree"
+  },
+  "factor-axes": [
+    {
+      "name": "fusion-mode",
+      "domain": ["unfused", "fused-twopass", "fused-regcache"],
+      "default": "unfused",
+      "kind": "fusion",
+      "description": "unfused=3 launches (117MB UMA); fused-twopass=1 launch L1 re-read (67MB); fused-regcache=1 launch zv[] reg cache (couples with tg-size!)"
+    },
+    {
+      "name": "silu-mode",
+      "domain": ["exp", "exp2-clamped"],
+      "default": "exp",
+      "kind": "transcendental",
+      "description": "SiLU exponential: standard metal::exp vs fast clamped base-2 exp2(-g*log2e)"
+    },
+    {
+      "name": "vec-width",
+      "domain": [1, 2, 4],
+      "default": 1,
+      "kind": "vectorization",
+      "description": "Contiguous vector width per thread (1=scalar stride, 2=float2-chunk, 4=float4-chunk; couples with tg-size register pressure)"
+    },
+    {
+      "name": "tg-size",
+      "domain": [64, 128, 256, 512],
+      "default": 64,
+      "kind": "occupancy",
+      "description": "Threadgroup threads per 2048-element row (64=32 elems/thr heavy reg pressure; 256/512=8/4 elems/thr high occupancy)"
+    },
+    {
+      "name": "weight-cache",
+      "domain": ["global-w", "smem-w"],
+      "default": "global-w",
+      "kind": "memory-caching",
+      "description": "RMSNorm weight W[2048] caching: direct L1 global-w vs 8KiB threadgroup smem-w preload"
+    },
+    {
+      "name": "reduce-mode",
+      "domain": ["warp-smem", "smem-tree"],
+      "default": "smem-tree",
+      "kind": "pipeline-sync",
+      "description": "Row sum-of-squares reduction: 1-barrier simd_sum warp-smem vs multi-barrier smem-tree"
+    }
+  ]
+}

@@ -203,5 +203,48 @@
                              launch-count: 1 sfu-op-count: 0 reg-reread-count: 0)))
               (check (eq? (classify-operator-ceiling-regime sspec noisy-r) 'tail-jitter-violation) => #t)
               (check (eq? (classify-operator-ceiling-regime sspec clean-r) 'theoretical-ceiling-saturated) => #t))
+            ;; 5d. Live Metal 3 `q4-block32` (`4.5 b/e`, `G_shannon=12.4x`) + Bitemporal
+            ;;     Contract-Tightening Re-Opening (`STileShannonMetalDraftRdSpec.` -> `STileShannonMetalStrictRdSpec.`):
+            ;;     Draft RD (`0.75`) admits `q4-block32` (`> 6x` Super-Roofline, 0 NaN/Inf);
+            ;;     tightening RD `0.75 -> 0.02` via `opt-reopen-on-contract-tightening!` rejects
+            ;;     `q4-block32` & `int8-affine` and autonomously re-converges to `fp16-packed` (`err <= 0.02`)!
+            (let* ((d-sess (create-opt-session STileShannonMetalDraftRdSpec.))
+                   (q4-r   (evaluate-operator-candidate
+                             STileShannonMetalDraftRdSpec.
+                             '((arena-mode . persistent-reg-arena) (coding-mode . q4-block32)
+                               (silu-mode . exp2-clamped) (vec-width . 4) (tg-size . 128) (reduce-mode . warp-smem)))))
+              (check (OperatorEvalReport-compile-ok? q4-r) => #t)
+              (check (OperatorEvalReport-parity-ok? q4-r) => #t)
+              (check (fx= (OperatorEvalReport-nan-inf-count q4-r) 0) => #t)
+              (check (OperatorEvalReport-parity-ok?
+                       (evaluate-operator-candidate
+                         STileShannonMetalStrictRdSpec. (OperatorEvalReport-config-alist q4-r)))
+                     => #f)
+              (let-values (((_s1 r1 _sum1)
+                            (opt-run-epistemic-graph-loop!
+                              d-sess KernelFactorGuidedOptimizer.
+                              target-speedup: 6.0 target-super-roofline-mult: 5.0
+                              max-launches: 1 deterministic-first?: #t safety-fuse-cap: 16)))
+                (check (.@ r1 converged?) => #t)
+                (let-values (((reop? st-tight _cone)
+                              (opt-reopen-on-contract-tightening!
+                                r1 d-sess STileShannonMetalStrictRdSpec. 10 20
+                                constraint-label: "rd-tighten-0.75-to-0.02"
+                                target-speedup: 3.0 target-super-roofline-mult: 2.5
+                                max-launches: 1 deterministic-first?: #t)))
+                  (check reop? => #t)
+                  (check (fx= (.@ st-tight reopen-count) 1) => #t)
+                  (let-values (((_s2 r2 _sum2)
+                                (opt-run-epistemic-graph-loop!
+                                  d-sess KernelFactorGuidedOptimizer.
+                                  target-speedup: 3.0 target-super-roofline-mult: 2.5
+                                  max-launches: 1 deterministic-first?: #t
+                                  safety-fuse-cap: 16 initial-state: st-tight)))
+                    (let ((final-rep (opt-session-incumbent-report d-sess))
+                          (final-cfg (opt-session-incumbent-config d-sess)))
+                      (check (.@ r2 converged?) => #t)
+                      (check (eq? (operator-config-ref final-cfg 'coding-mode 'fp32-raw) 'fp16-packed) => #t)
+                      (check (OperatorEvalReport-parity-ok? final-rep) => #t)
+                      (check (fl<= (OperatorEvalReport-max-abs-err final-rep) 0.02) => #t))))))
             (release-shannon-metal-arena-gpu-fixtures!)))))))
   )

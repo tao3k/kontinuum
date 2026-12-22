@@ -1,0 +1,78 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-tflops": 400.0,
+  "ub-cap-bytes": 180224,
+  "sku": "ascend-910c",
+  "baseline-config": {
+    "topology": "fused",
+    "double-buffer": 1,
+    "quant-prologue": "fp16",
+    "epilogue": "silu",
+    "m-tile": 16,
+    "n-tile": 16,
+    "k-tile": 32,
+    "sram-lifetime": "naive-flat"
+  },
+  "factor-axes": [
+    {
+      "name": "topology",
+      "domain": ["fused", "dual-core", "tri-core"],
+      "default": "fused",
+      "kind": "fusion",
+      "description": "Core topology: fused vs dual-core disagg vs tri-core 1 AIC:2 AIV ring (essential to hide low-bit unpack)"
+    },
+    {
+      "name": "double-buffer",
+      "domain": [1, 2],
+      "default": 1,
+      "kind": "pipeline-sync",
+      "description": "Software pipeline stages (1=single-buffer stalls vs 2=ping-pong WaitFlag hide, doubles UB/L1/L0 pressure)"
+    },
+    {
+      "name": "quant-prologue",
+      "domain": ["fp16", "q4_0", "q2_lm64"],
+      "default": "fp16",
+      "kind": "memory-caching",
+      "description": "Weight format prologue (FP16 vs Q4_0 4x HBM cut vs Q2_LM64 8x HBM cut; couples with tri-core & UB)"
+    },
+    {
+      "name": "epilogue",
+      "domain": ["silu", "silu-vrec-nr", "exp2-poly"],
+      "default": "silu",
+      "kind": "transcendental",
+      "description": "Activation epilogue (SFU silu stall vs 0-ULP vector silu-vrec-nr / exp2-poly)"
+    },
+    {
+      "name": "m-tile",
+      "domain": [16, 32, 64, 128],
+      "default": 16,
+      "kind": "tiling",
+      "description": "Fractal M tile on M=1000 non-16 prefill (larger tiles improve Cube efficiency but pressure UB/L0A/L0C)"
+    },
+    {
+      "name": "n-tile",
+      "domain": [16, 32, 64, 128],
+      "default": 16,
+      "kind": "tiling",
+      "description": "Fractal N tile on N=2048 (n-tile=128 aligns 512B Fixpipe L2 write line eliminating RMW stall, requires interval-graph UB!)"
+    },
+    {
+      "name": "k-tile",
+      "domain": [32, 64, 128],
+      "default": 32,
+      "kind": "tiling",
+      "description": "Fractal K step on K=2048 (amortizes K-loop sync overhead vs L1/L0A/L0B capacity)"
+    },
+    {
+      "name": "sram-lifetime",
+      "domain": ["naive-flat", "interval-graph"],
+      "default": "naive-flat",
+      "kind": "memory-caching",
+      "description": "UB allocator: naive-flat overlaps prologue/epilogue [0,5] causing 176KiB UB overflow on large tiles; interval-graph reuses disjoint [0,1]/[4,5]"
+    }
+  ]
+}

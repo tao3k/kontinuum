@@ -33,15 +33,17 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import (only-in :clan/poo/object .@ .call .has? .mix .o force-object object?)
+(import (only-in :clan/poo/object .def .@ .call .has? .mix .o force-object object?)
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/s-tile-lang/objects
-        "hardware-timing.ss")
+        "hardware-timing.ss"
+        "operator-spec-proto.ss")
 
 (export
   STileJointDecoderArenaAscendSpec.
+  STileJointDecoderArenaAscendUb64kSpec.
   make-joint-decoder-arena-ascend-spec
   STileJointMetalTwoStageArenaSpec.
   release-joint-metal-arena-gpu-fixtures!
@@ -228,64 +230,26 @@
       pipe-bubble-pct: bub-pct
       diagnostics: diag)))
 
-(define-operator-spec STileJointDecoderArenaAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-cache-bandwidth-gb-s: 6400.0
-  peak-tflops: 400.0
-  workload-flops: 4294967296
-  logical-unfused-bytes: 18874368
-  entropy-floor-bytes: 7340032
-  logical-bits-per-elem: 16.0
-  .config-bits-per-elem:
-    (lambda (cfg)
-      (exact->inexact (quant-dtype->bits (operator-config-ref cfg 'quant-prologue 'fp16))))
-  baseline-config: '((arena-mode . unfused-hbm-roundtrip)
-                     (handoff-tier . hbm-flush)
-                     (topology . fused)
-                     (double-buffer . 1)
-                     (quant-prologue . fp16)
-                     (epilogue . silu)
-                     (m-tile . 16)
-                     (n-tile . 32))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'arena-mode '(unfused-hbm-roundtrip persistent-flat persistent-colored) 'unfused-hbm-roundtrip 'fusion
-        "2-stage arena: unfused (2 launches + HBM flush) vs persistent-flat (UB cliff on wide tiles) vs persistent-colored (disjoint [0,1]/[3,5] reuse)")
-      (make-operator-factor-axis
-        'handoff-tier '(hbm-flush l1-resident) 'hbm-flush 'memory-caching
-        "Inter-stage Stage0->Stage1 activation handoff: HBM 2x round-trip vs on-chip L1 resident (couples with persistent arena)")
-      (make-operator-factor-axis
-        'topology '(fused dual-core tri-core) 'fused 'fusion
-        "Core topology (fused vs dual-core vs tri-core 1 AIC:2 AIV ring hiding low-bit unpack)")
-      (make-operator-factor-axis
-        'double-buffer '(1 2) 1 'pipeline-sync
-        "Ping-pong stages (1 vs 2; doubles UB/L1 pressure, unlocks MTE/Cube overlap)")
-      (make-operator-factor-axis
-        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'shannon-coding
-        "Stage 1 Shannon source-coding weight quantization (FP16 vs Q4_0 vs Q2_LM64 8x coding gain)")
-      (make-operator-factor-axis
-        'epilogue '(silu silu-vrec-nr exp2-poly) 'silu 'transcendental
-        "Stage 1 vector epilogue (SFU silu vs 0-ULP silu-vrec-nr / exp2-poly)")
-      (make-operator-factor-axis
-        'm-tile '(16 32 64) 16 'tiling
-        "Fractal M tile shared across Stage 0 Norm and Stage 1 Cube")
-      (make-operator-factor-axis
-        'n-tile '(32 64 128) 32 'tiling
-        "Fractal N tile (128 aligns 512B Fixpipe L2 line; requires persistent-colored UB to pass 176KiB cap!)"))
-  .emit-kernel-source: (lambda (cfg) (%ja-emit-ascend-source cfg 'ascend-910c))
-  .evaluate-candidate: (lambda (cfg) (%ja-eval-ascend-arena cfg 180224 'ascend-910c)))
+(def JointDecoderArenaAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/joint-decoder-arena-ascend.json"))
+(def JointDecoderArenaAscendUb64kJson
+  (json-proto OperatorSpecProtoContract "./specs/joint-decoder-arena-ascend-ub64k.json"))
+
+(.def (STileJointDecoderArenaAscendSpec. self [JointDecoderArenaAscendJson OperatorVerificationSpec.])
+  operator-name: 'STileJointDecoderArenaAscendSpec.
+  .config-bits-per-elem: (lambda (cfg) (operator-spec-proto-bits-per-elem self cfg))
+  .emit-kernel-source:   (lambda (cfg) (%ja-emit-ascend-source cfg (.@ self sku)))
+  .evaluate-candidate:   (lambda (cfg) (%ja-eval-ascend-arena cfg (.@ self ub-cap-bytes) (.@ self sku))))
+
+(.def (STileJointDecoderArenaAscendUb64kSpec. @ [JointDecoderArenaAscendUb64kJson STileJointDecoderArenaAscendSpec.]))
 
 (def (make-joint-decoder-arena-ascend-spec
        ub-cap-bytes: (ub-cap : :fixnum := 180224)
-       sku: (sku : :symbol := 'ascend-910c))
-  (.mix (.o .emit-kernel-source: (lambda (cfg) (%ja-emit-ascend-source cfg sku))
-            .evaluate-candidate: (lambda (cfg) (%ja-eval-ascend-arena cfg ub-cap sku)))
-        STileJointDecoderArenaAscendSpec.))
+       sku: (sku-sym : :symbol := 'ascend-910c))
+  (force-object
+    (.o (:: @ [STileJointDecoderArenaAscendSpec.])
+        ub-cap-bytes: ub-cap
+        sku: sku-sym)))
 
 ;; ============================================================================
 ;; 2. Live Apple Silicon Metal 3 2-Stage Coupled Persistent Arena Spec
@@ -722,50 +686,18 @@
                  reg-reread-count: (if (eq? amode 'persistent-reg-arena) 0 1)
                  diagnostics: (string-append "live-apple-metal-3-joint-1launch-" (symbol->string amode)))))))))))
 
-(define-operator-spec STileJointMetalTwoStageArenaSpec. [OperatorVerificationSpec.]
-  backend: 'apple-metal
-  max-abs-err-budget: 3.0e-4
-  min-non-regression-ratio: 0.96
-  min-improvement-ratio: 1.03
-  peak-bandwidth-gb-s: 150.0
-  peak-cache-bandwidth-gb-s: 450.0
-  peak-tflops: 10.0
-  workload-flops: 58720256
-  logical-unfused-bytes: 117456896
-  entropy-floor-bytes: 67125248
-  logical-bits-per-elem: 32.0
-  .config-bits-per-elem: (lambda (_cfg) 32.0)
-  baseline-config: '((arena-mode . unfused-uma-roundtrip)
-                     (silu-mode . exp)
-                     (vec-width . 1)
-                     (tg-size . 64)
-                     (weight-cache . global-w)
-                     (reduce-mode . smem-tree))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'arena-mode '(unfused-uma-roundtrip persistent-tg-arena persistent-reg-arena) 'unfused-uma-roundtrip 'fusion
-        "2-stage arena: unfused (2 launches, 117MB UMA H round-trip) vs persistent-tg-arena (8KiB TG SRAM handoff) vs persistent-reg-arena (0-copy register arena, 67MB UMA!)")
-      (make-operator-factor-axis
-        'silu-mode '(exp exp2-clamped) 'exp 'transcendental
-        "Stage 1 SiLU transcendental: metal::exp vs fast clamped exp2(-h*log2e)")
-      (make-operator-factor-axis
-        'vec-width '(1 2 4) 1 'vectorization
-        "Contiguous vector chunk width (1/2/4; couples with tg-size register pressure)")
-      (make-operator-factor-axis
-        'tg-size '(64 128 256 512) 64 'occupancy
-        "Threadgroup occupancy per 2048-element row (couples with persistent-reg-arena zv[]/xv_c[] register footprint!)")
-      (make-operator-factor-axis
-        'weight-cache '(global-w smem-w) 'global-w 'memory-caching
-        "Dual weight caching (W1+W2 direct L1 vs 16KiB TG smem preload)")
-      (make-operator-factor-axis
-        'reduce-mode '(warp-smem smem-tree) 'smem-tree 'pipeline-sync
-        "Stage 0 RMSNorm reduction: 1-barrier simd_sum warp-smem vs multi-barrier smem-tree"))
-  .emit-kernel-source: %jm-emit-source
-  .prepare-candidate: %jm-prepare
-  .measure-candidate: %jm-measure)
+(def JointMetalTwoStageArenaJson
+  (json-proto OperatorSpecProtoContract "./specs/joint-metal-two-stage-arena.json"))
 
-(for-each force-object (list STileJointDecoderArenaAscendSpec. STileJointMetalTwoStageArenaSpec.))
+(define-operator-spec STileJointMetalTwoStageArenaSpec. [JointMetalTwoStageArenaJson OperatorVerificationSpec.]
+  .config-bits-per-elem: (lambda (_cfg) 32.0)
+  .emit-kernel-source:   %jm-emit-source
+  .prepare-candidate:    %jm-prepare
+  .measure-candidate:    %jm-measure)
+
+(for-each force-object
+          (list JointDecoderArenaAscendJson JointDecoderArenaAscendUb64kJson JointMetalTwoStageArenaJson
+                STileJointDecoderArenaAscendSpec. STileJointDecoderArenaAscendUb64kSpec. STileJointMetalTwoStageArenaSpec.))
 
 (def (s-tile-lang-joint-arena-spec-sealed?) => :boolean
   (if (and (object? STileJointDecoderArenaAscendSpec.)

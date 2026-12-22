@@ -19,7 +19,8 @@
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/s-tile-lang/objects
-        "hardware-timing.ss")
+        "hardware-timing.ss"
+        "operator-spec-proto.ss")
 
 (export
   STileCoupledMetalRmsSwiGluSpec.
@@ -451,44 +452,15 @@
               (cons 'audit-pipe-ok? #t)
               (cons 'audit-sram-ok? #t))))))
 
-(define-operator-spec STileCoupledMetalRmsSwiGluSpec. [OperatorVerificationSpec.]
-  backend: 'apple-metal
-  max-abs-err-budget: 2.5e-4
-  min-non-regression-ratio: 0.96
-  min-improvement-ratio: 1.03
-  peak-bandwidth-gb-s: 150.0
-  peak-tflops: 10.0
-  baseline-config: '((fusion-mode . unfused)
-                     (silu-mode . exp)
-                     (vec-width . 1)
-                     (tg-size . 64)
-                     (weight-cache . global-w)
-                     (reduce-mode . smem-tree))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'fusion-mode '(unfused fused-twopass fused-regcache) 'unfused 'fusion
-        "unfused=3 launches (117MB UMA); fused-twopass=1 launch L1 re-read (67MB); fused-regcache=1 launch zv[] reg cache (couples with tg-size!)")
-      (make-operator-factor-axis
-        'silu-mode '(exp exp2-clamped) 'exp 'transcendental
-        "SiLU exponential: standard metal::exp vs fast clamped base-2 exp2(-g*log2e)")
-      (make-operator-factor-axis
-        'vec-width '(1 2 4) 1 'vectorization
-        "Contiguous vector width per thread (1=scalar stride, 2=float2-chunk, 4=float4-chunk; couples with tg-size register pressure)")
-      (make-operator-factor-axis
-        'tg-size '(64 128 256 512) 64 'occupancy
-        "Threadgroup threads per 2048-element row (64=32 elems/thr heavy reg pressure; 256/512=8/4 elems/thr high occupancy)")
-      (make-operator-factor-axis
-        'weight-cache '(global-w smem-w) 'global-w 'memory-caching
-        "RMSNorm weight W[2048] caching: direct L1 global-w vs 8KiB threadgroup smem-w preload")
-      (make-operator-factor-axis
-        'reduce-mode '(warp-smem smem-tree) 'smem-tree 'pipeline-sync
-        "Row sum-of-squares reduction: 1-barrier simd_sum warp-smem vs multi-barrier smem-tree"))
-  .emit-kernel-source: %emit-coupled-metal-rms-source
-  .prepare-candidate: %prepare-coupled-metal-rms
-  .measure-candidate: %measure-coupled-metal-rms)
+(def CoupledMetalRmsSwiGluJson
+  (json-proto OperatorSpecProtoContract "./specs/coupled-metal-rms-swiglu.json"))
 
-(force-object STileCoupledMetalRmsSwiGluSpec.)
+(define-operator-spec STileCoupledMetalRmsSwiGluSpec. [CoupledMetalRmsSwiGluJson OperatorVerificationSpec.]
+  .emit-kernel-source: %emit-coupled-metal-rms-source
+  .prepare-candidate:  %prepare-coupled-metal-rms
+  .measure-candidate:  %measure-coupled-metal-rms)
+
+(for-each force-object (list CoupledMetalRmsSwiGluJson STileCoupledMetalRmsSwiGluSpec.))
 
 (def (s-tile-lang-metal-coupled-spec-sealed?) => :boolean
   (if (object? STileCoupledMetalRmsSwiGluSpec.) #t #f))

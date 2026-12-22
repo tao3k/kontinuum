@@ -446,12 +446,6 @@
     :profiles (assurance.formal-bounded)
     :test-dir "./t"
 
-  ;; ── External Yuanxu Modules (Official JSON Schema Normalization & Validation) ──
-  :load-modules (from: :tao3k/yuanxu/init ModulesSource)
-    mode: explicit
-    mount: YuanxuModules
-    (json-schema)
-
   ;; ── External Agentic-AI-Lab Libraries (TemporalCausality + Context System + GraphEngine) ──
   :load-modules (from: :tao3k/agentic-ai-lab/init ModulesSource)
     mode: explicit

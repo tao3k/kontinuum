@@ -1,0 +1,89 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-cache-bandwidth-gb-s": 6400.0,
+  "peak-tflops": 400.0,
+  "workload-flops": 4294967296,
+  "logical-unfused-bytes": 18874368,
+  "entropy-floor-bytes": 7340032,
+  "logical-bits-per-elem": 16.0,
+  "coding-axis-name": "quant-prologue",
+  "coding-bits-map": {
+    "fp16": 16.0,
+    "q4_0": 4.0,
+    "q2_lm64": 2.0
+  },
+  "ub-cap-bytes": 180224,
+  "sku": "ascend-910c",
+  "baseline-config": {
+    "arena-mode": "unfused-hbm-roundtrip",
+    "handoff-tier": "hbm-flush",
+    "topology": "fused",
+    "double-buffer": 1,
+    "quant-prologue": "fp16",
+    "epilogue": "silu",
+    "m-tile": 16,
+    "n-tile": 32
+  },
+  "factor-axes": [
+    {
+      "name": "arena-mode",
+      "domain": ["unfused-hbm-roundtrip", "persistent-flat", "persistent-colored"],
+      "default": "unfused-hbm-roundtrip",
+      "kind": "fusion",
+      "description": "2-stage arena: unfused (2 launches + HBM flush) vs persistent-flat (UB cliff on wide tiles) vs persistent-colored (disjoint [0,1]/[3,5] reuse)"
+    },
+    {
+      "name": "handoff-tier",
+      "domain": ["hbm-flush", "l1-resident"],
+      "default": "hbm-flush",
+      "kind": "memory-caching",
+      "description": "Inter-stage Stage0->Stage1 activation handoff: HBM 2x round-trip vs on-chip L1 resident (couples with persistent arena)"
+    },
+    {
+      "name": "topology",
+      "domain": ["fused", "dual-core", "tri-core"],
+      "default": "fused",
+      "kind": "fusion",
+      "description": "Core topology (fused vs dual-core vs tri-core 1 AIC:2 AIV ring hiding low-bit unpack)"
+    },
+    {
+      "name": "double-buffer",
+      "domain": [1, 2],
+      "default": 1,
+      "kind": "pipeline-sync",
+      "description": "Ping-pong stages (1 vs 2; doubles UB/L1 pressure, unlocks MTE/Cube overlap)"
+    },
+    {
+      "name": "quant-prologue",
+      "domain": ["fp16", "q4_0", "q2_lm64"],
+      "default": "fp16",
+      "kind": "shannon-coding",
+      "description": "Stage 1 Shannon source-coding weight quantization (FP16 vs Q4_0 vs Q2_LM64 8x coding gain)"
+    },
+    {
+      "name": "epilogue",
+      "domain": ["silu", "silu-vrec-nr", "exp2-poly"],
+      "default": "silu",
+      "kind": "transcendental",
+      "description": "Stage 1 vector epilogue (SFU silu vs 0-ULP silu-vrec-nr / exp2-poly)"
+    },
+    {
+      "name": "m-tile",
+      "domain": [16, 32, 64],
+      "default": 16,
+      "kind": "tiling",
+      "description": "Fractal M tile shared across Stage 0 Norm and Stage 1 Cube"
+    },
+    {
+      "name": "n-tile",
+      "domain": [32, 64, 128],
+      "default": 32,
+      "kind": "tiling",
+      "description": "Fractal N tile (128 aligns 512B Fixpipe L2 line; requires persistent-colored UB to pass 176KiB cap!)"
+    }
+  ]
+}

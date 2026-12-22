@@ -22,7 +22,8 @@
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/s-tile-lang/objects
-        "hardware-timing.ss")
+        "hardware-timing.ss"
+        "operator-spec-proto.ss")
 
 (export
   STileSoftmaxMetalSpec.
@@ -377,29 +378,10 @@
              reg-reread-count: (if (fx= unroll 1) 2 0)
              diagnostics: "live-apple-metal-3-exclusive-gpu")))))))
 
-(define-operator-spec STileSoftmaxMetalSpec. [OperatorVerificationSpec.]
-  backend: 'apple-metal
-  max-abs-err-budget: 1.0e-4
-  min-non-regression-ratio: 0.96
-  min-improvement-ratio: 1.03
-  peak-bandwidth-gb-s: 150.0
-  peak-cache-bandwidth-gb-s: 450.0
-  peak-tflops: 10.0
-  workload-flops: 5242880
-  logical-unfused-bytes: 8388608
-  entropy-floor-bytes: 8388608
-  baseline-config: '((exp-mode . exp) (tg-size . 256) (unroll . 1))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'exp-mode '(exp exp2-clamped) 'exp 'transcendental
-        "Transcendental lowering: metal::exp vs clamped base-2 exp2(dx*log2e) fast SFU path")
-      (make-operator-factor-axis
-        'tg-size '(64 128 256) 256 'occupancy
-        "Threadgroup width per row (threads per 512-element row; changes warp reduction & register footprint)")
-      (make-operator-factor-axis
-        'unroll '(1 2) 1 'memory-caching
-        "1=multi-pass global/L1 re-read of X and Y; 2=thread-private register cache xv[] single-pass"))
+(def SoftmaxMetalJson
+  (json-proto OperatorSpecProtoContract "./specs/softmax-metal.json"))
+
+(define-operator-spec STileSoftmaxMetalSpec. [SoftmaxMetalJson OperatorVerificationSpec.]
   .prepare-candidate: %prepare-stl-softmax-metal
   .measure-candidate: %measure-stl-softmax-metal)
 
@@ -609,28 +591,10 @@
                  reg-reread-count: (if (eq? fmode 'fused-regcache) 0 1)
                  diagnostics: "live-apple-metal-3-fused-exclusive-gpu")))))))))
 
-(define-operator-spec STileRmsNormSwiGluMetalSpec. [OperatorVerificationSpec.]
-  backend: 'apple-metal
-  max-abs-err-budget: 2.0e-4
-  min-non-regression-ratio: 0.96
-  min-improvement-ratio: 1.03
-  peak-bandwidth-gb-s: 150.0
-  peak-tflops: 10.0
-  baseline-config: '((fusion-mode . unfused) (silu-mode . exp) (vec-width . 1) (tg-size . 256))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'fusion-mode '(unfused fused-twopass fused-regcache) 'unfused 'fusion
-        "unfused=2 kernels (67.1MB UMA); fused-twopass=1 kernel L1 re-read (50.3MB); fused-regcache=1 kernel thread-private xv[] register cache (zero X re-read)")
-      (make-operator-factor-axis
-        'silu-mode '(exp exp2-clamped) 'exp 'transcendental
-        "SiLU denominator exponential: standard metal::exp vs fast clamped base-2 exp2(-g*log2e)")
-      (make-operator-factor-axis
-        'vec-width '(1 4) 1 'vectorization
-        "Vector width per thread (1=scalar coalesced stride; 4=contiguous 4-wide unrolled float4 chunk — watch for Apple Silicon register/SFU pressure)")
-      (make-operator-factor-axis
-        'tg-size '(128 256) 256 'occupancy
-        "Threadgroup threads per 2048-element row (128=16 elems/thread; 256=8 elems/thread)"))
+(def RmsNormSwiGluMetalJson
+  (json-proto OperatorSpecProtoContract "./specs/rmsnorm-swiglu-metal.json"))
+
+(define-operator-spec STileRmsNormSwiGluMetalSpec. [RmsNormSwiGluMetalJson OperatorVerificationSpec.]
   .prepare-candidate: %prepare-stl-rmsswiglu-metal
   .measure-candidate: %measure-stl-rmsswiglu-metal)
 
@@ -667,26 +631,13 @@
       pipe-bubble-pct: bub-pct
       diagnostics: "ascend-910b-bare-cce-cst-certified")))
 
-(define-operator-spec STileRmsNormSwiGluAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-4
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.03
-  peak-bandwidth-gb-s: 1200.0
-  peak-tflops: 320.0
-  baseline-config: '((fusion-mode . unfused) (trans-mode . vexp) (double-buffer . 1))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'fusion-mode '(unfused fused) 'unfused 'fusion
-        "unfused=4 CCE launches / 851KB HBM; fused=2 CCE launches / 589KB HBM (eliminates intermediate UB->GM spill)")
-      (make-operator-factor-axis
-        'trans-mode '(vexp exp2-poly) 'vexp 'transcendental
-        "vexp=full SFU transcendental vs exp2-poly=S-Tile-Lang 2^k Horner polynomial + Newton-Raphson vrec")
-      (make-operator-factor-axis
-        'double-buffer '(1 2) 1 'pipeline-sync
-        "1=single-buffer serialized DMA; 2=ping-pong double-buffer SetFlag/WaitFlag overlap"))
+(def RmsNormSwiGluAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/rmsnorm-swiglu-ascend.json"))
+
+(define-operator-spec STileRmsNormSwiGluAscendSpec. [RmsNormSwiGluAscendJson OperatorVerificationSpec.]
   .evaluate-candidate: %eval-stl-rmsswiglu-ascend)
+
+(for-each force-object (list SoftmaxMetalJson RmsNormSwiGluMetalJson RmsNormSwiGluAscendJson))
 
 (def s-tile-lang-operator-specs-catalog
   (list STileSoftmaxMetalSpec.

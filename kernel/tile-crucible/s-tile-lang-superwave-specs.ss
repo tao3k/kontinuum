@@ -18,9 +18,10 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import (only-in :clan/poo/object .@ .call .has? .mix .o force-object object?)
+(import (only-in :clan/poo/object .def .@ .call .has? .mix .o force-object object?)
         :tao3k/kontinuum/std/testing/syntax
-        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        "operator-spec-proto.ss")
 
 (export
   STileGdnChunkWyAscendSpec.
@@ -89,28 +90,10 @@
                    "ascend-bare-cce-tri-core-gdn-chunk-wy-certified"
                    "ascend-unfused-aiv-token-step-baseline")))
 
-(define-operator-spec STileGdnChunkWyAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-tflops: 400.0
-  baseline-config: '((sku . ascend-910c) (fusion-mode . unfused) (chunk-size . 32) (head-dim . 64))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'sku '(ascend-910b ascend-910c) 'ascend-910c 'pipeline-sync
-        "Huawei Ascend NPU target physics (910B vs 910C)")
-      (make-operator-factor-axis
-        'fusion-mode '(unfused fused) 'unfused 'fusion
-        "unfused=token-by-token AIV recurrence vs fused=1 AIC : 2 AIV Chunked-WY Cube super-wave")
-      (make-operator-factor-axis
-        'chunk-size '(16 32) 32 'tiling
-        "Fractal Cube WY chunk length C (16 or 32; seq_len=64 -> 4 or 2 chunks)")
-      (make-operator-factor-axis
-        'head-dim '(64) 64 'tiling
-        "GDN recurrent head state dimension D (16-aligned fractal Cube)"))
+(def GdnChunkWyAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/gdn-chunk-wy-ascend.json"))
+
+(define-operator-spec STileGdnChunkWyAscendSpec. [GdnChunkWyAscendJson OperatorVerificationSpec.]
   .evaluate-candidate: %eval-gdn-chunk-wy-ascend)
 
 ;; ── 2. MLA Weight-Absorbed Latent Flash Super-Wave (`Std.Testing` Spec) ─────
@@ -128,28 +111,10 @@
                    "ascend-bare-cce-tri-core-mla-absorbed-exp2poly-certified"
                    "ascend-unfused-mla-kv-expansion-baseline")))
 
-(define-operator-spec STileMlaAbsorbedAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-tflops: 400.0
-  baseline-config: '((sku . ascend-910c) (fusion-mode . unfused) (q-tile . 32) (d-full-kv . 256))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'sku '(ascend-910b ascend-910c) 'ascend-910c 'pipeline-sync
-        "Huawei Ascend NPU target physics (910B vs 910C)")
-      (make-operator-factor-axis
-        'fusion-mode '(unfused fused) 'unfused 'fusion
-        "unfused=expand C_kv->K_full in HBM (6 launches) vs fused=bilinear weight-absorbed latent 1 AIC:2 AIV super-wave (1 launch)")
-      (make-operator-factor-axis
-        'q-tile '(16 32) 32 'tiling
-        "Query tile height M on AIC Cube (16 or 32, fractal 16-aligned)")
-      (make-operator-factor-axis
-        'd-full-kv '(128 256) 256 'memory-caching
-        "Expanded full-KV head width compared against d_latent=64 (2x or 4x latent compression)"))
+(def MlaAbsorbedAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/mla-absorbed-ascend.json"))
+
+(define-operator-spec STileMlaAbsorbedAscendSpec. [MlaAbsorbedAscendJson OperatorVerificationSpec.]
   .evaluate-candidate: %eval-mla-absorbed-ascend)
 
 ;; ── 3. Sparse MoE Grouped 16x16 Cube Super-Wave (`Std.Testing` Spec) ────────
@@ -166,28 +131,10 @@
                    "ascend-bare-cce-tri-core-moe-grouped-vrec-nr-certified"
                    "ascend-unfused-moe-per-expert-baseline")))
 
-(define-operator-spec STileMoeGroupedAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-tflops: 400.0
-  baseline-config: '((sku . ascend-910c) (fusion-mode . unfused) (n-experts . 8) (m-tile . 32))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'sku '(ascend-910b ascend-910c) 'ascend-910c 'pipeline-sync
-        "Huawei Ascend NPU target physics (910B vs 910C)")
-      (make-operator-factor-axis
-        'fusion-mode '(unfused fused) 'unfused 'fusion
-        "unfused=2*E separate launches + Mid_gm flush vs fused=single bare-CCE 1 AIC:2 AIV grouped Cube + vrec+NR SwiGLU")
-      (make-operator-factor-axis
-        'n-experts '(4 8) 8 'occupancy
-        "Active routed experts per MoE wave (4 or 8)")
-      (make-operator-factor-axis
-        'm-tile '(16 32) 32 'tiling
-        "Token batch tile M per expert group (16 or 32, fractal 16-aligned)"))
+(def MoeGroupedAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/moe-grouped-ascend.json"))
+
+(define-operator-spec STileMoeGroupedAscendSpec. [MoeGroupedAscendJson OperatorVerificationSpec.]
   .evaluate-candidate: %eval-moe-grouped-ascend)
 
 ;; ── 4. Cross-Layer Persistent Super-Wave (`Std.Testing` Spec, 31.09) ────────
@@ -234,35 +181,10 @@
                      "certified-3stage-persistent-superwave-shared-sram-arena"
                      "unfused-3launch-per-op-layer-baseline"))))
 
-(define-operator-spec STilePersistentLayerSuperwaveSpec. [OperatorVerificationSpec.]
-  backend: 'multi-sku-npu-gpu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-tflops: 400.0
-  baseline-config: '((layer-arch . hybrid-gdn-moe)
-                     (sku . ascend-910c)
-                     (quant-dtype . fp16)
-                     (execution-mode . unfused-per-op)
-                     (m-dim . 128))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'layer-arch '(hybrid-gdn-moe deepseek-mla-moe dense-gqa-swiglu) 'hybrid-gdn-moe 'fusion
-        "Decoder layer blueprint (Hybrid GDN+MoE, DeepSeek MLA+MoE, Dense GQA+SwiGLU)")
-      (make-operator-factor-axis
-        'sku '(ascend-910b ascend-910c tpu-v5e xdna2) 'ascend-910c 'pipeline-sync
-        "Target NPU SKU physics profile (910B, 910C, TPU v5e, XDNA2)")
-      (make-operator-factor-axis
-        'quant-dtype '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
-        "Weight quantization prologue (FP16 vs Q4_0 vs Q2_LM64)")
-      (make-operator-factor-axis
-        'execution-mode '(unfused-per-op persistent-superwave) 'unfused-per-op 'fusion
-        "unfused-per-op (3 launches + 4x inter-stage HBM flushes) vs persistent-superwave (1 launch + shared SRAM arena)")
-      (make-operator-factor-axis
-        'm-dim '(1 37 128 1000) 128 'tiling
-        "Batch/sequence length M (non-16 decode M=1, MoE bucket M=37, aligned 128, non-16 prefill S=1000)"))
+(def PersistentLayerSuperwaveJson
+  (json-proto OperatorSpecProtoContract "./specs/persistent-layer-superwave.json"))
+
+(define-operator-spec STilePersistentLayerSuperwaveSpec. [PersistentLayerSuperwaveJson OperatorVerificationSpec.]
   .evaluate-candidate: %eval-persistent-layer-superwave)
 
 ;; ── 5 & 6. High-Complexity Coupled Multi-Axis Bare-CCE Super-Wave Specs ─────
@@ -442,73 +364,37 @@
     (operator-config-ref cfg 'sram-lifetime 'naive-flat)
     'ascend-910c))
 
-(define-operator-spec STileCoupledQuantRingGemmAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-tflops: 400.0
-  baseline-config: '((topology . fused)
-                     (double-buffer . 1)
-                     (quant-prologue . fp16)
-                     (epilogue . silu)
-                     (m-tile . 16)
-                     (n-tile . 16)
-                     (k-tile . 32)
-                     (sram-lifetime . naive-flat))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'topology '(fused dual-core tri-core) 'fused 'fusion
-        "Core topology: fused vs dual-core disagg vs tri-core 1 AIC:2 AIV ring (essential to hide low-bit unpack)")
-      (make-operator-factor-axis
-        'double-buffer '(1 2) 1 'pipeline-sync
-        "Software pipeline stages (1=single-buffer stalls vs 2=ping-pong WaitFlag hide, doubles UB/L1/L0 pressure)")
-      (make-operator-factor-axis
-        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
-        "Weight format prologue (FP16 vs Q4_0 4x HBM cut vs Q2_LM64 8x HBM cut; couples with tri-core & UB)")
-      (make-operator-factor-axis
-        'epilogue '(silu silu-vrec-nr exp2-poly) 'silu 'transcendental
-        "Activation epilogue (SFU silu stall vs 0-ULP vector silu-vrec-nr / exp2-poly)")
-      (make-operator-factor-axis
-        'm-tile '(16 32 64 128) 16 'tiling
-        "Fractal M tile on M=1000 non-16 prefill (larger tiles improve Cube efficiency but pressure UB/L0A/L0C)")
-      (make-operator-factor-axis
-        'n-tile '(16 32 64 128) 16 'tiling
-        "Fractal N tile on N=2048 (n-tile=128 aligns 512B Fixpipe L2 write line eliminating RMW stall, requires interval-graph UB!)")
-      (make-operator-factor-axis
-        'k-tile '(32 64 128) 32 'tiling
-        "Fractal K step on K=2048 (amortizes K-loop sync overhead vs L1/L0A/L0B capacity)")
-      (make-operator-factor-axis
-        'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
-        "UB allocator: naive-flat overlaps prologue/epilogue [0,5] causing 176KiB UB overflow on large tiles; interval-graph reuses disjoint [0,1]/[4,5]"))
-  .emit-kernel-source: (lambda (cfg) (%emit-coupled-quant-ring-gemm-source cfg 'ascend-910c))
-  .evaluate-candidate: %eval-coupled-quant-ring-gemm)
+(def CoupledQuantRingGemmAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/coupled-quant-ring-gemm-ascend.json"))
 
-;; Live Hardware Constraint Revision constructor (e.g. tightening UB budget from
+(.def (STileCoupledQuantRingGemmAscendSpec. self [CoupledQuantRingGemmAscendJson OperatorVerificationSpec.])
+  operator-name: 'STileCoupledQuantRingGemmAscendSpec.
+  .emit-kernel-source: (lambda (cfg) (%emit-coupled-quant-ring-gemm-source cfg (.@ self sku)))
+  .evaluate-candidate:
+    (lambda (cfg)
+      (%eval-coupled-superwave-cst
+        's-tile-coupled-quant-ring-gemm-ascend cfg
+        1000 2048 2048
+        (operator-config-ref cfg 'm-tile 16)
+        (operator-config-ref cfg 'n-tile 16)
+        (operator-config-ref cfg 'k-tile 32)
+        (operator-config-ref cfg 'double-buffer 1)
+        (operator-config-ref cfg 'topology 'fused)
+        (operator-config-ref cfg 'quant-prologue 'fp16)
+        (operator-config-ref cfg 'epilogue 'silu)
+        (operator-config-ref cfg 'sram-lifetime 'naive-flat)
+        (.@ self sku)
+        ub-cap-bytes: (.@ self ub-cap-bytes))))
+
+;; Live Hardware Constraint Revision overlay (e.g. tightening UB budget from
 ;; 176 KiB -> 64 KiB or switching target SKU `ascend-910c -> ascend-910b` mid-Evolution!).
 (def (make-coupled-quant-ring-gemm-ascend-spec
        ub-cap-bytes: (ub-cap : :fixnum := 180224)
-       sku: (sku : :symbol := 'ascend-910c))
-  (.mix (.o .emit-kernel-source:
-            (lambda (cfg) (%emit-coupled-quant-ring-gemm-source cfg sku))
-            .evaluate-candidate:
-            (lambda (cfg)
-              (%eval-coupled-superwave-cst
-                's-tile-coupled-quant-ring-gemm-ascend cfg
-                1000 2048 2048
-                (operator-config-ref cfg 'm-tile 16)
-                (operator-config-ref cfg 'n-tile 16)
-                (operator-config-ref cfg 'k-tile 32)
-                (operator-config-ref cfg 'double-buffer 1)
-                (operator-config-ref cfg 'topology 'fused)
-                (operator-config-ref cfg 'quant-prologue 'fp16)
-                (operator-config-ref cfg 'epilogue 'silu)
-                (operator-config-ref cfg 'sram-lifetime 'naive-flat)
-                sku
-                ub-cap-bytes: ub-cap)))
-        STileCoupledQuantRingGemmAscendSpec.))
+       sku: (sku-sym : :symbol := 'ascend-910c))
+  (force-object
+    (.o (:: @ [STileCoupledQuantRingGemmAscendSpec.])
+        ub-cap-bytes: ub-cap
+        sku: sku-sym)))
 
 ;; 6. 7-Axis Coupled DeepSeek-MLA / SWA Latent Flash Super-Wave (864 coupled schedules!)
 (def (%eval-coupled-mla-swa-flash cfg)
@@ -525,43 +411,10 @@
     (operator-config-ref cfg 'sram-lifetime 'naive-flat)
     'ascend-910c))
 
-(define-operator-spec STileCoupledMlaSwaFlashAscendSpec. [OperatorVerificationSpec.]
-  backend: 'ascend-npu
-  max-abs-err-budget: 1.0e-5
-  min-non-regression-ratio: 0.98
-  min-improvement-ratio: 1.05
-  peak-bandwidth-gb-s: 1600.0
-  peak-tflops: 400.0
-  baseline-config: '((topology . fused)
-                     (double-buffer . 1)
-                     (quant-prologue . fp16)
-                     (epilogue . exp)
-                     (q-tile . 16)
-                     (kv-tile . 32)
-                     (sram-lifetime . naive-flat))
-  factor-axes:
-    (list
-      (make-operator-factor-axis
-        'topology '(fused dual-core tri-core) 'fused 'fusion
-        "MLA/SWA core ring topology (fused vs dual-core vs tri-core 1 AIC:2 AIV)")
-      (make-operator-factor-axis
-        'double-buffer '(1 2) 1 'pipeline-sync
-        "KV-block ping-pong stages (1 vs 2; doubles SRAM usage, hides MTE2/Fixpipe latency)")
-      (make-operator-factor-axis
-        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
-        "Latent KV weight/cache quantization prologue (FP16 vs Q4_0 vs Q2_LM64)")
-      (make-operator-factor-axis
-        'epilogue '(exp exp2-poly) 'exp 'transcendental
-        "Online softmax transcendental lowering (SFU exp stall vs 0-ULP exp2-poly vector polynomial)")
-      (make-operator-factor-axis
-        'q-tile '(16 32 64 128) 16 'tiling
-        "Query tile height M on non-16 MoE/decode bucket M=37 (balances uFlag tail efficiency vs UB/L0A/L0C)")
-      (make-operator-factor-axis
-        'kv-tile '(32 64 128) 32 'tiling
-        "KV tile width N on N=1024 (kv-tile=128 achieves 512B Fixpipe L2 write-line alignment, needs interval-graph UB!)")
-      (make-operator-factor-axis
-        'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
-        "UB allocator: naive-flat causes 176KiB UB overflow on wide tiles; interval-graph reuses disjoint prologue/softmax UB"))
+(def CoupledMlaSwaFlashAscendJson
+  (json-proto OperatorSpecProtoContract "./specs/coupled-mla-swa-flash-ascend.json"))
+
+(define-operator-spec STileCoupledMlaSwaFlashAscendSpec. [CoupledMlaSwaFlashAscendJson OperatorVerificationSpec.]
   .emit-kernel-source:
     (lambda (cfg)
       (%emit-coupled-superwave-source
@@ -575,6 +428,10 @@
         (operator-config-ref cfg 'epilogue 'exp)
         'ascend-910c))
   .evaluate-candidate: %eval-coupled-mla-swa-flash)
+
+(for-each force-object
+          (list GdnChunkWyAscendJson MlaAbsorbedAscendJson MoeGroupedAscendJson
+                PersistentLayerSuperwaveJson CoupledQuantRingGemmAscendJson CoupledMlaSwaFlashAscendJson))
 
 (def s-tile-lang-superwave-specs-catalog
   (list STileGdnChunkWyAscendSpec.

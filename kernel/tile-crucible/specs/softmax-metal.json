@@ -1,0 +1,40 @@
+{
+  "backend": "apple-metal",
+  "max-abs-err-budget": 1e-4,
+  "min-non-regression-ratio": 0.96,
+  "min-improvement-ratio": 1.03,
+  "peak-bandwidth-gb-s": 150.0,
+  "peak-cache-bandwidth-gb-s": 450.0,
+  "peak-tflops": 10.0,
+  "workload-flops": 5242880,
+  "logical-unfused-bytes": 8388608,
+  "entropy-floor-bytes": 8388608,
+  "baseline-config": {
+    "exp-mode": "exp",
+    "tg-size": 256,
+    "unroll": 1
+  },
+  "factor-axes": [
+    {
+      "name": "exp-mode",
+      "domain": ["exp", "exp2-clamped"],
+      "default": "exp",
+      "kind": "transcendental",
+      "description": "Transcendental lowering: metal::exp vs clamped base-2 exp2(dx*log2e) fast SFU path"
+    },
+    {
+      "name": "tg-size",
+      "domain": [64, 128, 256],
+      "default": 256,
+      "kind": "occupancy",
+      "description": "Threadgroup width per row (threads per 512-element row; changes warp reduction & register footprint)"
+    },
+    {
+      "name": "unroll",
+      "domain": [1, 2],
+      "default": 1,
+      "kind": "memory-caching",
+      "description": "1=multi-pass global/L1 re-read of X and Y; 2=thread-private register cache xv[] single-pass"
+    }
+  ]
+}

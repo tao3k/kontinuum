@@ -32,6 +32,7 @@
   opt-evaluate-metric-matrix
   opt-run-epistemic-graph-loop!
   opt-reopen-graph-loop-on-perturbation!
+  opt-reopen-on-contract-tightening!
   opt-reopen-graph-loop-on-circuit-breaker!
   graph-loop-projection-sealed?)
 
@@ -75,6 +76,7 @@
     "ob-hbm-compression"
     "ob-roofline-sla"
     "ob-shannon-super-roofline"
+    "ob-tail-stability-sla"
     "ob-apex-release"))
 
 (def (%glp-report->metric-snapshot spec (rep : OperatorEvalReport) (baseline-rep : OperatorEvalReport)
@@ -179,9 +181,9 @@
                       (lp (cdr xs) (fx+ s (OperatorEvalReport-nan-inf-count (car xs))))))))
     (%glp-report->metric-snapshot spec rep0 baseline-rep p50 p95 p99 max-err bad-n disch-n total-n)))
 
-;; Project live `opt-session` state into `agentic-ai-lab`'s 6-Obligation Dependency
+;; Project live `opt-session` state into `agentic-ai-lab`'s 7-Obligation Dependency
 ;; DAG (`ob-correctness-0ulp`, `ob-sram-pipe-envelope`, `ob-hbm-compression`,
-;; `ob-roofline-sla`, `ob-shannon-super-roofline` -> `ob-apex-release`).
+;; `ob-roofline-sla`, `ob-shannon-super-roofline`, `ob-tail-stability-sla` -> `ob-apex-release`).
 (def (opt-session->obligation-graph
        (sess : opt-session)
        target-speedup: (target-speedup : :t := #f)
@@ -189,6 +191,7 @@
        target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
        target-super-roofline-mult: (target-super-rf : :t := #f)
        target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        max-pipe-bubble-pct: (max-pipe-bubble-pct : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
@@ -206,10 +209,11 @@
          (snap     (%glp-report->metric-snapshot
                     spec inc-rep base-rep inc-us inc-tail inc-tail
                     (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))
-                    (OperatorEvalReport-nan-inf-count inc-rep) 0 6))
+                    (OperatorEvalReport-nan-inf-count inc-rep) 0 7))
          (hier-pct (exact->inexact (.ref snap 'hierarchical-roofline-pct)))
          (sigma    (exact->inexact (.ref snap 'shannon-super-roofline-mult)))
          (g-shan   (exact->inexact (.ref snap 'shannon-compression-gain)))
+         (tail-jr  (exact->inexact (.ref snap 'tail-jitter-ratio)))
          (corr-ok? (and (%glp-correctness-clean? inc-rep)
                         (.ref snap 'rate-distortion-admissible?)))
          (sram-ok? (and corr-ok?
@@ -240,7 +244,12 @@
                         (if (real? target-shan-gain)
                           (fl>= g-shan (exact->inexact target-shan-gain))
                           #t)))
-         (apex-ok? (and clean? sram-ok? hbm-ok? sla-ok? shan-ok?))
+         (tail-ok? (and clean?
+                        (cond
+                          ((real? max-tail-jr) (fl<= tail-jr (exact->inexact max-tail-jr)))
+                          ((eq? max-tail-jr #t) (.ref snap 'tail-stability-admissible?))
+                          (else #t))))
+         (apex-ok? (and clean? sram-ok? hbm-ok? sla-ok? shan-ok? tail-ok?))
          (attrs    (diagnose-operator-factors spec inc-rep (opt-session-eval-reports-rev sess)))
          (max-hr   (%glp-max-headroom attrs))
          (front    (causal-optimizer-action-frontier sess max-moves: max-moves))
@@ -260,7 +269,8 @@
                      (when hbm-ok?  (set! acc (cons (mk-ev "ev-hbm-compressed" (list (cons 'hbm-cut hbm-cut) (cons 'launches (OperatorEvalReport-launch-count inc-rep)))) acc)))
                      (when sla-ok?  (set! acc (cons (mk-ev "ev-roofline-sla" (list (cons 'speedup sp) (cons 'hier-pct hier-pct))) acc)))
                      (when shan-ok? (set! acc (cons (mk-ev "ev-shannon-super-roofline" (list (cons 'sigma sigma) (cons 'g-shannon g-shan))) acc)))
-                     (when apex-ok? (set! acc (cons (mk-ev "ev-goal-certified" (list (cons 'speedup sp) (cons 'hbm-cut hbm-cut) (cons 'sigma sigma))) acc)))
+                     (when tail-ok? (set! acc (cons (mk-ev "ev-tail-stability-sla" (list (cons 'tail-jitter-ratio tail-jr))) acc)))
+                     (when apex-ok? (set! acc (cons (mk-ev "ev-goal-certified" (list (cons 'speedup sp) (cons 'hbm-cut hbm-cut) (cons 'sigma sigma) (cons 'tail-jr tail-jr))) acc)))
                      acc))
          (det-ts   (if (and det-mv (not apex-ok?))
                      (list (ge.make-deterministic-task-node
@@ -298,10 +308,14 @@
                             title: "Shannon compression gain & Super-Roofline multiplier"
                             required-evidence-ids: '("ev-shannon-super-roofline")
                             depends-on: '("ob-correctness-0ulp" "ob-sram-pipe-envelope"))
+                          (ge.make-obligation "ob-tail-stability-sla"
+                            title: "Tail-latency stability SLA (p99/p50 jitter envelope)"
+                            required-evidence-ids: '("ev-tail-stability-sla")
+                            depends-on: '("ob-correctness-0ulp" "ob-sram-pipe-envelope"))
                           (ge.make-obligation "ob-apex-release"
                             title: "All production release obligations satisfied"
                             required-evidence-ids: '("ev-goal-certified")
-                            depends-on: '("ob-hbm-compression" "ob-roofline-sla" "ob-shannon-super-roofline")))
+                            depends-on: '("ob-hbm-compression" "ob-roofline-sla" "ob-shannon-super-roofline" "ob-tail-stability-sla")))
                     evidence: evs
                     det-tasks: det-ts
                     synthesis-holes: holes
@@ -311,7 +325,7 @@
 (def (%glp-build-loop-state
        (sess : opt-session)
        target-speedup target-roofline-pct target-hbm-cut-pct
-       target-super-rf target-shan-gain max-launches det-first? max-moves
+       target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
        (prev-epoch : :fixnum := 0) (prev-reopens : :fixnum := 0))
   (let-values (((g hr fcnt lyap det-mv snap)
                 (opt-session->obligation-graph
@@ -321,6 +335,7 @@
                  target-hbm-cut-pct: target-hbm-cut-pct
                  target-super-roofline-mult: target-super-rf
                  target-shannon-gain: target-shan-gain
+                 max-tail-jitter-ratio: max-tail-jr
                  max-launches: max-launches
                  deterministic-first?: det-first?
                  max-frontier-moves: max-moves)))
@@ -352,6 +367,7 @@
        target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
        target-super-roofline-mult: (target-super-rf : :t := #f)
        target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        headroom-epsilon: (headroom-epsilon : :real := 0.02)
        gain-epsilon: (gain-epsilon : :real := 0.005)
@@ -376,7 +392,7 @@
          (st0    (or explicit-state
                      (%glp-build-loop-state
                       sess target-speedup target-roofline-pct target-hbm-cut-pct
-                      target-super-rf target-shan-gain max-launches det-first? max-moves)))
+                      target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves)))
          (rcpt   (ge.run-epistemic-graph-loop!
                   st0 policy
                   state-digest-fn: %glp-session-state-digest
@@ -393,7 +409,7 @@
                                       "deterministic-first-attribution-composite" "" #t)))
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
-                       target-super-rf target-shan-gain max-launches det-first? max-moves
+                       target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
                        (.ref st 'perturbation-epoch) (.ref st 'reopen-count))))
                   synth-step-fn:
                   (lambda (st _frontier)
@@ -403,7 +419,7 @@
                       (opt-step! s prop)
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
-                       target-super-rf target-shan-gain max-launches det-first? max-moves
+                       target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
                        (.ref st 'perturbation-epoch) (.ref st 'reopen-count)))))))
     (values sess rcpt (opt-session-summary sess))))
 
@@ -416,6 +432,7 @@
        target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
        target-super-roofline-mult: (target-super-rf : :t := #f)
        target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f))
   (let* ((spec     (opt-session-spec sess))
          (op-s     (symbol->string (.@ spec operator-name)))
@@ -437,8 +454,11 @@
                       ("ob-shannon-super-roofline" "Shannon Compression & Super-Roofline" "ev-shannon-super-roofline"
                        ("ob-correctness-0ulp" "ob-sram-pipe-envelope")
                        "Achieve Shannon compression gain and Super-Roofline effective bandwidth.")
+                      ("ob-tail-stability-sla" "Tail-Latency Stability SLA" "ev-tail-stability-sla"
+                       ("ob-correctness-0ulp" "ob-sram-pipe-envelope")
+                       "Keep p99/p50 tail-latency jitter within composable TailStabilityContractMixin envelope.")
                       ("ob-apex-release" "Certified Production Release" "ev-goal-certified"
-                       ("ob-hbm-compression" "ob-roofline-sla" "ob-shannon-super-roofline")
+                       ("ob-hbm-compression" "ob-roofline-sla" "ob-shannon-super-roofline" "ob-tail-stability-sla")
                        "All coupled release obligations simultaneously satisfied."))
                     project-id: "kontinuum")))
     (let-values (((g _hr _fcnt _lyap _det _snap)
@@ -449,6 +469,7 @@
                    target-hbm-cut-pct: target-hbm-cut-pct
                    target-super-roofline-mult: target-super-rf
                    target-shannon-gain: target-shan-gain
+                   max-tail-jitter-ratio: max-tail-jr
                    max-launches: max-launches)))
       (ge.make-epistemic-context-turn-packet
        (string-append op-s ".org")
@@ -472,6 +493,9 @@
        target-speedup: (target-speedup : :t := #f)
        target-roofline-pct: (target-roofline-pct : :t := #f)
        target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       target-super-roofline-mult: (target-super-rf : :t := #f)
+       target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12))
@@ -494,12 +518,15 @@
         (values #f prev-st cone)
         (begin
           (opt-session-revise-constraint! sess new-spec constraint-label: label)
-          (let-values (((g hr fcnt lyap det-mv _snap)
+          (let-values (((g hr fcnt lyap det-mv snap)
                         (opt-session->obligation-graph
                          sess
                          target-speedup: target-speedup
                          target-roofline-pct: target-roofline-pct
                          target-hbm-cut-pct: target-hbm-cut-pct
+                         target-super-roofline-mult: target-super-rf
+                         target-shannon-gain: target-shan-gain
+                         max-tail-jitter-ratio: max-tail-jr
                          max-launches: max-launches
                          deterministic-first?: det-first?
                          max-frontier-moves: max-moves)))
@@ -512,8 +539,50 @@
                            new-graph: g
                            new-headroom: hr
                            new-frontier-count: fcnt
-                           new-lyapunov: lyap)))
+                           new-lyapunov: lyap
+                           new-metric-snapshot: snap)))
               (values reop? next-st cone2))))))))
+
+;; Bitemporal Contract-Tightening Re-Opening (`EfficiencyCeilingHaltingSafety.lean` Thm 7):
+;; When a Rate-Distortion or Tail-Stability contract overlay tightens mid-session
+;; (e.g. `STileShannonMetalDraftRdSpec.` -> `STileShannonMetalStrictRdSpec.`),
+;; selectively invalidates only breached obligations and carries the tightened
+;; 3-bound `EpistemicMetricSnapshot.` into the reopened loop state while preserving
+;; Zone-1 KV prefix stability!
+(def (opt-reopen-on-contract-tightening!
+       prev-receipt
+       (sess : opt-session)
+       tightened-spec
+       (sealed-vt : :fixnum)
+       (query-vt : :fixnum)
+       contract-subject: (contract-subject : :string := "rate-distortion-contract")
+       constraint-label: (label : :string := "contract-tightened")
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       target-super-roofline-mult: (target-super-rf : :t := #f)
+       target-shannon-gain: (target-shan-gain : :t := #f)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
+       max-launches: (max-launches : :t := #f)
+       deterministic-first?: (det-first? : :boolean := #f)
+       max-frontier-moves: (max-moves : :fixnum := 12))
+  (let ((subs (if (member contract-subject '("rate-distortion-contract" "tail-stability-contract"))
+                '("rate-distortion-contract" "tail-stability-contract")
+                (cons contract-subject '("rate-distortion-contract" "tail-stability-contract")))))
+    (opt-reopen-graph-loop-on-perturbation!
+      prev-receipt sess tightened-spec
+      subs
+      contract-subject sealed-vt query-vt
+      constraint-label: label
+      target-speedup: target-speedup
+      target-roofline-pct: target-roofline-pct
+      target-hbm-cut-pct: target-hbm-cut-pct
+      target-super-roofline-mult: target-super-rf
+      target-shannon-gain: target-shan-gain
+      max-tail-jitter-ratio: max-tail-jr
+      max-launches: max-launches
+      deterministic-first?: det-first?
+      max-frontier-moves: max-moves)))
 
 ;; Autonomous Self-Healing on Runtime Telemetry Circuit-Breaker Trip:
 ;; When `STileQuiescentDispatcher.` quarantines a faulty champion mid-serving:

@@ -1,0 +1,65 @@
+{
+  "backend": "apple-metal",
+  "max-abs-err-budget": 3e-4,
+  "min-non-regression-ratio": 0.96,
+  "min-improvement-ratio": 1.03,
+  "peak-bandwidth-gb-s": 150.0,
+  "peak-cache-bandwidth-gb-s": 450.0,
+  "peak-tflops": 10.0,
+  "workload-flops": 58720256,
+  "logical-unfused-bytes": 117456896,
+  "entropy-floor-bytes": 67125248,
+  "logical-bits-per-elem": 32.0,
+  "baseline-config": {
+    "arena-mode": "unfused-uma-roundtrip",
+    "silu-mode": "exp",
+    "vec-width": 1,
+    "tg-size": 64,
+    "weight-cache": "global-w",
+    "reduce-mode": "smem-tree"
+  },
+  "factor-axes": [
+    {
+      "name": "arena-mode",
+      "domain": ["unfused-uma-roundtrip", "persistent-tg-arena", "persistent-reg-arena"],
+      "default": "unfused-uma-roundtrip",
+      "kind": "fusion",
+      "description": "2-stage arena: unfused (2 launches, 117MB UMA H round-trip) vs persistent-tg-arena (8KiB TG SRAM handoff) vs persistent-reg-arena (0-copy register arena, 67MB UMA!)"
+    },
+    {
+      "name": "silu-mode",
+      "domain": ["exp", "exp2-clamped"],
+      "default": "exp",
+      "kind": "transcendental",
+      "description": "Stage 1 SiLU transcendental: metal::exp vs fast clamped exp2(-h*log2e)"
+    },
+    {
+      "name": "vec-width",
+      "domain": [1, 2, 4],
+      "default": 1,
+      "kind": "vectorization",
+      "description": "Contiguous vector chunk width (1/2/4; couples with tg-size register pressure)"
+    },
+    {
+      "name": "tg-size",
+      "domain": [64, 128, 256, 512],
+      "default": 64,
+      "kind": "occupancy",
+      "description": "Threadgroup occupancy per 2048-element row (couples with persistent-reg-arena zv[]/xv_c[] register footprint!)"
+    },
+    {
+      "name": "weight-cache",
+      "domain": ["global-w", "smem-w"],
+      "default": "global-w",
+      "kind": "memory-caching",
+      "description": "Dual weight caching (W1+W2 direct L1 vs 16KiB TG smem preload)"
+    },
+    {
+      "name": "reduce-mode",
+      "domain": ["warp-smem", "smem-tree"],
+      "default": "smem-tree",
+      "kind": "pipeline-sync",
+      "description": "Stage 0 RMSNorm reduction: 1-barrier simd_sum warp-smem vs multi-barrier smem-tree"
+    }
+  ]
+}

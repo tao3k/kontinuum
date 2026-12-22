@@ -25,7 +25,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import (only-in :clan/poo/object .@)
+(import (only-in :clan/poo/object .@ .slot? .ref)
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
@@ -144,10 +144,12 @@
          (old-ok?   (%cr-report-admissible? old-reval))
          (best-cfg  (if old-ok? old-inc base-cfg))
          (best-rep  (if old-ok? old-reval base-rep))
+         (bad-revs  (if old-ok? '() (list (cons old-inc old-reval))))
          (seen-cfgs (make-hash-table)))
     (hash-put! seen-cfgs (%cr-sexpr->str base-cfg) #t)
     (hash-put! seen-cfgs (%cr-sexpr->str old-inc) #t)
-    ;; Recover fastest historical schedule that STILL satisfies `new-spec`!
+    ;; Recover fastest historical schedule that STILL satisfies `new-spec`
+    ;; while retaining proven inadmissible witnesses under the tightened contract.
     (for-each
       (lambda (hrep)
         (let* ((hcfg (operator-config-merge axes (OperatorEvalReport-config-alist hrep) '()))
@@ -155,12 +157,13 @@
           (unless (hash-key? seen-cfgs hk)
             (hash-put! seen-cfgs hk #t)
             (let ((r (evaluate-operator-candidate new-spec hcfg)))
-              (when (and (%cr-report-admissible? r)
-                         (or (not (%cr-report-admissible? best-rep))
-                             (fl< (OperatorEvalReport-latency-us r)
-                                  (OperatorEvalReport-latency-us best-rep))))
-                (set! best-cfg hcfg)
-                (set! best-rep r))))))
+              (if (%cr-report-admissible? r)
+                (when (or (not (%cr-report-admissible? best-rep))
+                          (fl< (OperatorEvalReport-latency-us r)
+                               (OperatorEvalReport-latency-us best-rep)))
+                  (set! best-cfg hcfg)
+                  (set! best-rep r))
+                (set! bad-revs (cons (cons hcfg r) bad-revs)))))))
       (opt-session-eval-reports-rev sess))
     ;; Seal Rank-3 Evidence & Lineage step for the constraint-revised incumbent
     (%cr-seal-evidence! lsess iter next-rev spec-id best-cfg best-rep)
@@ -205,32 +208,70 @@
                          idx1 n-inc
                          (list (%cr-make-edge cid new-inc-id 'depends-on iter)
                                (%cr-make-edge new-inc-id old-id 'supersedes iter))))
-           (dred       (epistemic-memory-compute-dred-revision idx2 (causal-opt-mvcc-ctx iter)))
-           (tried-ht   (make-hash-table)))
+           (cax        (if (.slot? new-spec 'coding-axis-name) (.ref new-spec 'coding-axis-name) #f))
+           (idx3       idx2)
+           (tried-ht   (make-hash-table))
+           (tht        (opt-session-taboo-ht sess)))
       (hash-put! tried-ht (%cr-sexpr->str base-cfg) #t)
       (hash-put! tried-ht (%cr-sexpr->str best-cfg) #t)
-      (set! (opt-session-spec sess) new-spec)
-      (set! (opt-session-baseline-report sess) base-rep)
-      (set! (opt-session-incumbent-report sess) best-rep)
-      (set! (opt-session-incumbent-config sess) best-cfg)
-      (set! (opt-session-iteration sess) iter)
-      (set! (opt-session-tried-configs-ht sess) tried-ht)
-      (hash-clear! (opt-session-taboo-ht sess))
-      (set! (opt-session-causal-index sess) idx2)
-      (set! (opt-session-dred-receipt sess) dred)
-      (set! (opt-session-incumbent-node-id sess) new-inc-id)
-      ;; Refresh L_1 Spec while keeping Stratum-0 L_0 Domain Anchor bit-identical!
-      (set! (opt-session-stratum0-anchor-text sess) #f)
-      (set! (opt-session-turn-transcript-rev sess) '())
-      (list (cons 'constraint-rev next-rev)
-            (cons 'constraint-label label)
-            (cons 'old-incumbent-id old-id)
-            (cons 'old-incumbent-admitted? old-ok?)
-            (cons 'new-incumbent-id new-inc-id)
-            (cons 'new-incumbent-config best-cfg)
-            (cons 'new-incumbent-lat-us (OperatorEvalReport-latency-us best-rep))
-            (cons 'retracted-incumbents (causal-opt-retracted-incumbents sess))
-            (cons 'retracted-taboos (causal-opt-retracted-taboos sess))))))
+      (hash-clear! tht)
+      ;; Preserve proven negative witnesses from re-evaluation under tightened `new-spec`:
+      ;; ban each newly inadmissible config under `next-rev`, and record a Pillar-1
+      ;; `opt_taboo` node attached to `cid` for coding values breaching Rate-Distortion parity!
+      (for-each
+        (lambda (pr)
+          (let ((bcfg (car pr)) (brep (cdr pr)))
+            (hash-put! tried-ht (%cr-sexpr->str bcfg) #t)
+            (causal-lineage-ban-fingerprint!
+              lsess (causal-opt-cfg-fp60 bcfg next-rev) "constraint-revision-inadmissible")
+            (when (and cax (not (OperatorEvalReport-parity-ok? brep)))
+              (let ((cv (operator-config-ref bcfg cax #f)))
+                (when cv
+                  (let* ((tkey (causal-opt-taboo-key cax cv))
+                         (tid  (causal-opt-taboo-node-id cax cv cid)))
+                    (hash-put! tht tkey 'rate-distortion-violation)
+                    (unless (hash-key? (epistemic-org-graph-index-id->rank idx3) tid)
+                      (set! idx3
+                            (epistemic-index-append-node!
+                              idx3
+                              (%cr-make-node
+                                tid spec-id spec-id
+                                (string-append "Taboo " tkey " |" cid " (rate-distortion-violation)")
+                                '("opt_taboo")
+                                (list (cons "ID" tid)
+                                      (cons "EMUU_STRATUM" "1")
+                                      (cons "CONDITION_INCUMBENT" cid)
+                                      (cons "TABOO_KEY" tkey)
+                                      (cons "TABOO_AXIS" (symbol->string cax))
+                                      (cons "TABOO_VAL" (%cr-sexpr->str cv))
+                                      (cons "REASON" "rate-distortion-violation")
+                                      (cons "WITNESS_DIGEST" (causal-opt-cfg-digest bcfg)))
+                                iter
+                                (list (list 'taboo cax cv cid)))
+                              (list (%cr-make-edge cid tid 'depends-on iter)))))))))))
+        bad-revs)
+      (let ((dred (epistemic-memory-compute-dred-revision idx3 (causal-opt-mvcc-ctx iter))))
+        (set! (opt-session-spec sess) new-spec)
+        (set! (opt-session-baseline-report sess) base-rep)
+        (set! (opt-session-incumbent-report sess) best-rep)
+        (set! (opt-session-incumbent-config sess) best-cfg)
+        (set! (opt-session-iteration sess) iter)
+        (set! (opt-session-tried-configs-ht sess) tried-ht)
+        (set! (opt-session-causal-index sess) idx3)
+        (set! (opt-session-dred-receipt sess) dred)
+        (set! (opt-session-incumbent-node-id sess) new-inc-id)
+        ;; Refresh L_1 Spec while keeping Stratum-0 L_0 Domain Anchor bit-identical!
+        (set! (opt-session-stratum0-anchor-text sess) #f)
+        (set! (opt-session-turn-transcript-rev sess) '())
+        (list (cons 'constraint-rev next-rev)
+              (cons 'constraint-label label)
+              (cons 'old-incumbent-id old-id)
+              (cons 'old-incumbent-admitted? old-ok?)
+              (cons 'new-incumbent-id new-inc-id)
+              (cons 'new-incumbent-config best-cfg)
+              (cons 'new-incumbent-lat-us (OperatorEvalReport-latency-us best-rep))
+              (cons 'retracted-incumbents (causal-opt-retracted-incumbents sess))
+              (cons 'retracted-taboos (causal-opt-retracted-taboos sess)))))))
 
 ;; -------------------------------------------------------------------------
 ;; Physics-Coupled Saddle-Escape 2-Factor Frontier (Lean Theorems 1 & 2)

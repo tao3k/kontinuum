@@ -4,31 +4,17 @@
 ;;;
 ;;; General Reasoning-Driven Closed-Loop Optimization Superclass &
 ;;; POO Domain Specializations (`reasoning/evolution/features/optimizer/objects.ss`).
-;;;
-;;; Architecture (`(evolution +optimizer)`):
-;;;   - **General Optimization Layer** (domain-agnostic):
-;;;       `OptimizerProposerBase.` -> `HumanUserOptimizer.`
-;;;                                -> `FactorGuidedOptimizer.`
-;;;                                -> `OpenAiAgentOptimizer.`
-;;;       CLOS-MOP generics: `optimizer-propose-next`, `optimizer-build-prompt`,
-;;;       `optimizer-format-feedback`.
-;;;       Monotone non-regression session (`make-opt-session`, `opt-step!`,
-;;;       `opt-run-loop!`, `opt-session-summary`) with ceteris-paribus causal
-;;;       taboo isolation and ranked factor-headroom attribution.
-;;;   - **POO Subclass Extension for Kernel / Operator Optimization**:
-;;;       `KernelOptimizationMixin.` mixed via `:clan/poo` into
-;;;       `KernelHumanUserOptimizer.`, `KernelFactorGuidedOptimizer.`, and
-;;;       `KernelOpenAiAgentOptimizer.` (any future domain — KV residency,
-;;;       MoE budgets, speculative trees — extends the same superclass via POO!).
-;;;
-;;; Pure Gerbil Scheme: ZERO C/FFI, ZERO `Any`, ZERO raw mutexes, ZERO `kernel/`
-;;; or `runtime/` upward dependencies.
+;;; General layer: `OptimizerProposerBase.` -> `HumanUserOptimizer.` /
+;;; `FactorGuidedOptimizer.` / `OpenAiAgentOptimizer.` with monotone non-regression,
+;;; ceteris-paribus + rate-distortion causal taboo isolation, and factor attribution.
+;;; POO domain extension: `KernelOptimizationMixin.` mixed into Kernel proposers.
+;;; Pure Gerbil Scheme: ZERO C/FFI, ZERO `Any`, ZERO raw mutexes.
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call .mix object? force-object)
+        (only-in :clan/poo/object .def .o .@ .call .mix .slot? .ref object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/testing/operator-bench
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
@@ -198,14 +184,20 @@
                       (not (OperatorEvalReport-audit-ok? cand-rep))
                       (not (OperatorEvalReport-parity-ok? cand-rep))
                       (fl< (OperatorNonRegressionVerdict-speedup-vs-incumbent ver) 0.95)))
-         (let ((reason (if (pair? (OperatorNonRegressionVerdict-failed-gates ver))
-                         (car (OperatorNonRegressionVerdict-failed-gates ver))
-                         'incumbent-regression)))
-           (when (fx= (length changed) 1)
-             (let ((p (car changed)))
-               (hash-put! (opt-session-taboo-ht sess) (%taboo-key (car p) (cdr p)) reason)
-               (set! new-taboo (list p))
-               (set! taboo-rsn reason)))))))
+         (let* ((reason (if (pair? (OperatorNonRegressionVerdict-failed-gates ver))
+                          (car (OperatorNonRegressionVerdict-failed-gates ver))
+                          'incumbent-regression))
+                (rd-pair (and (not (OperatorEvalReport-parity-ok? cand-rep))
+                              (.slot? spec 'coding-axis-name)
+                              (assq (.ref spec 'coding-axis-name) changed)))
+                (tp      (cond ((fx= (length changed) 1) (car changed))
+                               (rd-pair rd-pair)
+                               (else #f)))
+                (trsn    (if (and rd-pair (not (fx= (length changed) 1))) 'rate-distortion-violation reason)))
+           (when tp
+             (hash-put! (opt-session-taboo-ht sess) (%taboo-key (car tp) (cdr tp)) trsn)
+             (set! new-taboo (list tp))
+             (set! taboo-rsn trsn))))))
     (let-values (((next-idx next-dred next-inc-id)
                   (causal-opt-record-step!
                     (opt-session-causal-index sess)

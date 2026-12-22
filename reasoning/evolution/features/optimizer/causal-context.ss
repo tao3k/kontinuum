@@ -706,6 +706,15 @@
             ("shannon_channel_eff_pct" (.call spec shannon-channel-efficiency-pct h-min inc-b))
             ("tail_jitter_ratio" (.call spec tail-jitter-ratio inc-us inc-tl))
             ("tail_stability_pct" (.call spec tail-stability-pct inc-us inc-tl))
+            ("max_abs_err_budget" (.@ spec max-abs-err-budget))
+            ("max_tail_jitter_ratio" (.@ spec max-tail-jitter-ratio))
+            ("binding_bound_id"
+             (let ((reg (classify-operator-ceiling-regime spec inc-rep)))
+               (case reg
+                 ((rate-distortion-violation dram-wall-shannon-headroom) "shannon-channel")
+                 ((tail-jitter-violation tail-stability-headroom) "tail-stability")
+                 ((theoretical-ceiling-saturated) "none")
+                 (else "roofline"))))
             ("retracted_incumbents" (causal-opt-retracted-incumbents sess))
             ("dred_retracted_taboos" (causal-opt-retracted-taboos sess))
             ("lineage_immortal_bans" (if (causal-lineage-session? lsess) (hash-length (causal-lineage-session-immortal-bans lsess)) 0))
