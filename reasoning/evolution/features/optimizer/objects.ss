@@ -24,12 +24,14 @@
         "types.ss"
         "pareto-frontier.ss"
         "causal-context.ss"
+        "causal-frontier.ss"
         "halt-target-envelope.ss")
 
 (export
   (import: "types.ss")
   (import: "pareto-frontier.ss")
   (import: "causal-context.ss")
+  (import: "causal-frontier.ss")
   ;; CLOS-MOP General Optimization Protocol (open for cross-module POO extensions)
   optimizer-propose-next         optimizer-propose-next$clos-generic
   optimizer-propose-batch        optimizer-propose-batch$clos-generic

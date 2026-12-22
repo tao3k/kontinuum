@@ -30,6 +30,7 @@
         "features/optimizer/types"
         "features/optimizer/pareto-frontier"
         "features/optimizer/causal-context"
+        "features/optimizer/causal-frontier"
         "features/optimizer/halt-target-envelope"
         "features/optimizer/silicon-law-transfer"
         "features/optimizer/constraint-revision"

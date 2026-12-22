@@ -1429,4 +1429,89 @@
             (check (operator-config-ref (opt-session-incumbent-config s-zero) 'coding-mode #f) => 'int8-affine)
             (check (= (.@ rcpt oracle-steps) 0) => #t)
             (check (<= (.@ rcpt deterministic-steps) 2) => #t)))))
+
+    (test-case "27. Monotone Shannon Selection, Conservation-Stratified Frontier & Ghost-Free Cone (Thms 34-36)"
+      (let* ((spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'StratifiedFrontierMock.
+                   backend: 'apple-metal
+                   coding-axis-name: 'coding-mode
+                   max-abs-err-budget: 0.12
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.01
+                   peak-bandwidth-gb-s: 180.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 4194304
+                   peak-tflops: 10.0
+                   workload-flops: 58720256
+                   logical-unfused-bytes: 117456896
+                   entropy-floor-bytes: 16793600
+                   logical-bits-per-elem: 32.0
+                   baseline-config: '((arena-mode . unfused) (coding-mode . fp32-raw) (silu-mode . exp) (tg-size . 64))
+                   factor-axes:
+                   (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                         (make-operator-factor-axis 'coding-mode '(fp32-raw fp16-packed int8-affine q4-block32) 'fp32-raw 'shannon-coding "coding")
+                         (make-operator-factor-axis 'silu-mode '(exp exp2-clamped) 'exp 'transcendental "silu")
+                         (make-operator-factor-axis 'tg-size '(64 128 256 512) 64 'occupancy "tg"))
+                   .config-bits-per-elem:
+                   (lambda (cfg)
+                     (case (operator-config-ref cfg 'coding-mode 'fp32-raw)
+                       ((fp16-packed) 16.0) ((int8-affine) 8.0) ((q4-block32) 4.0) (else 32.0)))
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let* ((am  (operator-config-ref cfg 'arena-mode 'unfused))
+                            (cm  (operator-config-ref cfg 'coding-mode 'fp32-raw))
+                            (sm  (operator-config-ref cfg 'silu-mode 'exp))
+                            (tg  (operator-config-ref cfg 'tg-size 64))
+                            (mem (case cm
+                                   ((fp16-packed) (if (eq? am 'persistent) 33587200 58728448))
+                                   ((int8-affine) (if (eq? am 'persistent) 16793600 29364224))
+                                   ((q4-block32)  8396800)
+                                   (else (if (eq? am 'persistent) 67174400 117456896))))
+                            (lat (case cm
+                                   ((int8-affine) (if (eq? sm 'exp2-clamped) (if (= tg 512) 95.0 110.0) 150.0))
+                                   ((fp16-packed) 210.0)
+                                   ((q4-block32)  75.0)
+                                   (else (if (eq? am 'persistent) 440.0 800.0))))
+                            (err (case cm ((q4-block32) 0.54) ((int8-affine) 0.05) ((fp16-packed) 0.01) (else 0.0))))
+                       (make-operator-eval-report 'StratifiedFrontierMock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: (<= err 0.12)
+                         max-abs-err: err nan-inf-count: 0
+                         latency-us: lat tail-latency-us: (+ lat 4.0)
+                         achieved-gb-s: (/ (exact->inexact mem) (* lat 1000.0))
+                         memory-bytes: mem launch-count: (if (eq? am 'persistent) 1 2))))))
+             (sess (create-opt-session spec)))
+        ;; Promote admissible `int8-affine + persistent + exp2-clamped + tg=256`, taboo `q4-block32`
+        (opt-step! sess (make-opt-proposal 's '((arena-mode . persistent) (coding-mode . int8-affine) (silu-mode . exp2-clamped) (tg-size . 256)) "int8" "" #t))
+        (opt-step! sess (make-opt-proposal 's '((coding-mode . q4-block32)) "q4-rd-cut" "" #t))
+        ;; 27a. Conservation-Law Stratified Frontier (Thms 34 & 35):
+        ;; MUST prune `arena-mode=unfused`, `coding-mode=fp32-raw`, `coding-mode=fp16-packed`,
+        ;; AND rank primary non-default `tg-size=512` strictly ahead of fallback `silu-mode=exp`!
+        (let* ((front (causal-optimizer-action-frontier sess))
+               (ovs-list (map causal-frontier-move-overrides front))
+               (has-move? (lambda (pair)
+                            (let lp ((xs ovs-list))
+                              (cond ((null? xs) #f)
+                                    ((member pair (car xs)) #t)
+                                    (else (lp (cdr xs)))))))
+               (pos-of (lambda (pair)
+                         (let lp ((xs ovs-list) (i 0))
+                           (cond ((null? xs) 999)
+                                 ((member pair (car xs)) i)
+                                 (else (lp (cdr xs) (+ i 1))))))))
+          (check (causal-frontier-sealed?) => #t)
+          (check (has-move? '(arena-mode . unfused)) => #f)
+          (check (has-move? '(coding-mode . fp32-raw)) => #f)
+          (check (has-move? '(coding-mode . fp16-packed)) => #f)
+          (check (< (pos-of '(tg-size . 512)) (pos-of '(silu-mode . exp))) => #t))
+        ;; 27b. Baseline-Ghost-Free Causal Factor Cone (Thm 36):
+        ;; Exhausted binary structural axis `silu-mode=exp2-clamped` contributes exact 1.0x
+        ;; (NOT 1.30x!), so remaining-non-shannon-mult is strictly 1.30x (`tg-size` only)!
+        (let-values (((_g _hr _fc _ly _dm snap)
+                      (opt-session->obligation-graph sess target-speedup: 20.0 deterministic-first?: #t)))
+          (let ((cone (opt-assess-causal-factor-cone-infeasibility spec sess snap target-speedup: 20.0)))
+            (check (< (abs (- (.@ cone non-shannon-remaining-mult) 1.30)) 1e-6) => #t)
+            (check (.@ cone infeasible?) => #t)))))
   ))

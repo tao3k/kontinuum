@@ -23,6 +23,7 @@
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         "types.ss"
         "causal-context.ss"
+        "causal-frontier.ss"
         "silicon-law-transfer.ss"
         "constraint-revision.ss"
         "halt-target-envelope.ss"
@@ -301,7 +302,10 @@
                (raw-front (causal-optimizer-action-frontier sess max-moves: max-moves))
                (front     (silicon-law-augment-frontier law-reg sess raw-front max-moves))
                (f-cnt     (length front))
-               (det-mv   (and det-first? (opt-select-det-move spec front snap)))
+               (det-mv   (and det-first?
+                              (opt-select-det-move spec front snap
+                                inc-cfg: (opt-session-incumbent-config sess)
+                                inc-admissible?: clean?)))
                (iter     (opt-session-iteration sess))
                (mk-ev    (lambda (id pay)
                            (ge.make-evidence-fact id pay cut: (+ iter 1)

@@ -202,43 +202,54 @@
           (let ((sc (%pf-attr-headroom attrs (OperatorFactorAxis-name (car xs)))))
             (if (fl> sc bsc) (pick (cdr xs) (car xs) sc) (pick (cdr xs) b bsc))))))))
 
+(def (%pf-domain-index dom val)
+  (let lp ((xs dom) (i 0))
+    (cond ((null? xs) -1)
+          ((equal? (car xs) val) i)
+          (else (lp (cdr xs) (fx+ i 1))))))
+
 ;; Select highest-leverage untried non-taboo value for an axis WITHOUT
 ;; downgrading axes that have ALREADY moved off baseline to an empirically
-;; winning value (fixes naive `(reverse domain)` regression trap!).
-(def (%pf-smart-axis-val ax inc-cfg attrs taboo-fn)
+;; winning value (`BaselineAndFactorCone.lean` Theorem 34: strict monotone
+;; index ordering `vi > cidx` for admissible `shannon-coding` incumbents,
+;; while permitting `vi < cidx` recovery backoff when `not inc-adm?`!).
+(def (%pf-smart-axis-val ax inc-cfg attrs taboo-fn (inc-adm? : :boolean := #t))
   (let* ((nm     (OperatorFactorAxis-name ax))
+         (kind   (OperatorFactorAxis-kind ax))
          (dom    (OperatorFactorAxis-domain ax))
          (defv   (OperatorFactorAxis-default-value ax))
          (cur    (operator-config-ref inc-cfg nm defv))
+         (cidx   (%pf-domain-index dom cur))
          (attr   (%pf-attr-by-name attrs nm))
          (atabs  (if attr (OperatorFactorAttribution-taboo-values attr) '()))
          (bad?   (lambda (v)
                    (or (taboo-fn nm v)
                        (and (member v atabs) #t))))
          (best-v (and attr (OperatorFactorAttribution-best-value attr)))
-         (verd   (and attr (OperatorFactorAttribution-verdict attr))))
+         (verd   (and attr (OperatorFactorAttribution-verdict attr)))
+         (sh-ok? (lambda (v)
+                   (let ((vi (%pf-domain-index dom v)))
+                     (if inc-adm? (fx> vi cidx) (fx< vi cidx))))))
     (cond
+      ;; 0. Shannon coding axis: strictly index-monotone (advance if admissible, backoff if inadmissible)
+      ((eq? kind 'shannon-coding)
+       (let lp ((vs (reverse dom)))
+         (cond ((null? vs) #f)
+               ((or (equal? (car vs) cur)
+                    (bad? (car vs))
+                    (not (sh-ok? (car vs))))
+                (lp (cdr vs)))
+               (else (car vs)))))
       ;; 1. Empirical winner from prior trials that strictly beats/differs from `cur`
       ((and best-v (not (equal? best-v cur)) (member best-v dom) (not (bad? best-v))
             (not (eq? verd 'taboo-regression)))
        best-v)
-      ;; 2. Already moved off baseline & empirically proven/best:
-      ;;    - Multi-step `'shannon-coding` axes advance ONLY to a non-default,
-      ;;      non-taboo higher-compression rung (e.g. `fp16-packed -> int8-affine`),
-      ;;      NEVER downgrading back to `defv`!
-      ;;    - All other active winning axes stay anchored (`#f`, never downgraded).
+      ;; 2. Already moved off baseline & empirically proven/best -> stay anchored (`#f`)
       ((and (not (equal? cur defv))
             (or (not attr)
                 (eq? verd 'proven-gain)
                 (equal? best-v cur)))
-       (and (eq? (OperatorFactorAxis-kind ax) 'shannon-coding)
-            (let lp ((vs (reverse dom)))
-              (cond ((null? vs) #f)
-                    ((or (equal? (car vs) cur)
-                         (equal? (car vs) defv)
-                         (bad? (car vs)))
-                     (lp (cdr vs)))
-                    (else (car vs))))))
+       #f)
       ;; 3. Axis explored and neutral/regressing at non-default -> leave anchored
       ((and (equal? cur defv) (eq? verd 'taboo-regression))
        #f)
@@ -408,9 +419,11 @@
        (inc-rep : OperatorEvalReport) (peak-bw : :real) (reports : :list)
        tried-fn taboo-fn seen-cfg
        (start-cnt : :fixnum) (max-moves : :fixnum))
-  (let* ((ranked (%pf-rank-axes-by-headroom axes attrs))
-         (rev-ax (reverse axes))
-         (cnt    start-cnt)
+  (let* ((ranked   (%pf-rank-axes-by-headroom axes attrs))
+         (rev-ax   (reverse axes))
+         (inc-adm? (%pf-report-valid? inc-rep))
+         (smart-v  (lambda (ax) (%pf-smart-axis-val ax inc-cfg attrs taboo-fn inc-adm?)))
+         (cnt      start-cnt)
          (out    '())
          (emit!  (lambda (ovs score kind cap)
                    (when (and (fx< cnt cap) (pair? ovs) (pair? (cdr ovs)))
@@ -438,7 +451,10 @@
                    (atab (if attr (OperatorFactorAttribution-taboo-values attr) '())))
               (when (and bv (not (equal? bv cur)) (member bv dom)
                          (not (taboo-fn nm bv)) (not (member bv atab))
-                         (not (eq? (OperatorFactorAttribution-verdict attr) 'taboo-regression)))
+                         (not (eq? (OperatorFactorAttribution-verdict attr) 'taboo-regression))
+                         (or (not (eq? (OperatorFactorAxis-kind ax) 'shannon-coding))
+                             (not inc-adm?)
+                             (fx> (%pf-domain-index dom bv) (%pf-domain-index dom cur))))
                 (set! best-ovs (cons (cons nm bv) best-ovs)))))
           axes)
         (emit! (reverse best-ovs) 1.40 'attribution-synthesized comp-cap))
@@ -455,7 +471,7 @@
                                   (cur  (operator-config-ref inc-cfg nm defv))
                                   (v    (and (or (equal? cur defv)
                                                  (eq? (OperatorFactorAxis-kind ax) 'shannon-coding))
-                                             (%pf-smart-axis-val ax inc-cfg attrs taboo-fn))))
+                                             (smart-v ax))))
                              (if v
                                (lp (cdr xs) (cons (cons nm v) acc) (fx+ n 1))
                                (lp (cdr xs) acc n)))))))
@@ -467,7 +483,7 @@
                            (reverse acc)
                            (let* ((ax (car xs))
                                   (nm (OperatorFactorAxis-name ax))
-                                  (v  (%pf-smart-axis-val ax inc-cfg attrs taboo-fn)))
+                                  (v  (smart-v ax)))
                              (if v
                                (lp (cdr xs) (cons (cons nm v) acc) (fx+ n 1))
                                (lp (cdr xs) acc n)))))))
@@ -498,20 +514,20 @@
               (for-each
                 (lambda (ax1)
                   (when (and (fx< cnt tri-cap) (eq? (OperatorFactorAxis-kind ax1) k1))
-                    (let ((v1 (%pf-smart-axis-val ax1 inc-cfg attrs taboo-fn)))
+                    (let ((v1 (smart-v ax1)))
                       (when v1
                         (for-each
                           (lambda (ax2)
                             (when (and (fx< cnt tri-cap) (eq? (OperatorFactorAxis-kind ax2) k2)
                                        (not (eq? (OperatorFactorAxis-name ax1) (OperatorFactorAxis-name ax2))))
-                              (let ((v2 (%pf-smart-axis-val ax2 inc-cfg attrs taboo-fn)))
+                              (let ((v2 (smart-v ax2)))
                                 (when v2
                                   (for-each
                                     (lambda (ax3)
                                       (when (and (fx< cnt tri-cap) (eq? (OperatorFactorAxis-kind ax3) k3)
                                                  (not (eq? (OperatorFactorAxis-name ax3) (OperatorFactorAxis-name ax1)))
                                                  (not (eq? (OperatorFactorAxis-name ax3) (OperatorFactorAxis-name ax2))))
-                                        (let ((v3 (%pf-smart-axis-val ax3 inc-cfg attrs taboo-fn)))
+                                        (let ((v3 (smart-v ax3)))
                                           (when v3
                                             (emit! (list (cons (OperatorFactorAxis-name ax1) v1)
                                                          (cons (OperatorFactorAxis-name ax2) v2)
@@ -528,13 +544,13 @@
           (for-each
             (lambda (ax1)
               (when (and (fx< cnt max-moves) (eq? (OperatorFactorAxis-kind ax1) (car kp)))
-                (let ((v1 (%pf-smart-axis-val ax1 inc-cfg attrs taboo-fn)))
+                (let ((v1 (smart-v ax1)))
                   (when v1
                     (for-each
                       (lambda (ax2)
                         (when (and (fx< cnt max-moves) (eq? (OperatorFactorAxis-kind ax2) (cdr kp))
                                    (not (eq? (OperatorFactorAxis-name ax1) (OperatorFactorAxis-name ax2))))
-                          (let ((v2 (%pf-smart-axis-val ax2 inc-cfg attrs taboo-fn)))
+                          (let ((v2 (smart-v ax2)))
                             (when v2
                               (emit! (list (cons (OperatorFactorAxis-name ax1) v1)
                                            (cons (OperatorFactorAxis-name ax2) v2))
@@ -547,12 +563,12 @@
       (let lp-i ((xs ranked))
         (when (and (pair? xs) (fx< cnt max-moves))
           (let* ((ax1 (car xs))
-                 (v1  (%pf-smart-axis-val ax1 inc-cfg attrs taboo-fn)))
+                 (v1  (smart-v ax1)))
             (when v1
               (let lp-j ((ys (cdr xs)))
                 (when (and (pair? ys) (fx< cnt max-moves))
                   (let* ((ax2 (car ys))
-                         (v2  (%pf-smart-axis-val ax2 inc-cfg attrs taboo-fn)))
+                         (v2  (smart-v ax2)))
                     (when v2
                       (emit! (list (cons (OperatorFactorAxis-name ax1) v1)
                                    (cons (OperatorFactorAxis-name ax2) v2))

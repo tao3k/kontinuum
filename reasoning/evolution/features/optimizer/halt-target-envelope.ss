@@ -144,12 +144,14 @@
     ((tiling memory-caching)        2.0)
     (else                           1.5)))
 
-;;; Dynamic Shannon-Guarded Causal Factor-Cone Infeasibility Assessor
-;;; (`FactorConeAndBudget.lean` Attack 15 & Theorem 19):
+;;; Dynamic Baseline-Ghost-Free Causal Factor-Cone Infeasibility Assessor
+;;; (`FactorConeAndBudget.lean` Thm 19 & `BaselineAndFactorCone.lean` Thms 32, 36):
 ;;; Computes `U_causal = sp_inc * (100 / eta_shan) * prod_{open non-Shannon a} M_rem(a) * boost`.
-;;; Exhausted axes contribute 1.0; already-activated axes contribute conservative
-;;; refinement factor 1.35 (avoiding double-counting); Shannon/fusion axes are
-;;; bounded EXACTLY by `100 / eta_shan` so synergistic Shannon leaps are NEVER pruned!
+;;; Exhausted structural axes (`transcendental`/`pipeline-sync` with all non-default
+;;; values active/tried/tabooed on an admissible incumbent) contribute exact 1.0
+;;; (zero baseline-reversion ghost inflation!), while non-structural tuning axes
+;;; (`occupancy`, `memory-caching`, `vectorization`, `tiling`) retain conservative
+;;; 1.15x when only `defv` remains untried (preserving interior-default optima!).
 (def (opt-assess-causal-factor-cone-infeasibility
        spec
        (sess : opt-session)
@@ -157,16 +159,18 @@
        target-speedup: (target-speedup : :t := #f)
        target-roofline-pct: (target-roofline-pct : :t := #f)
        boost-factor: (boost-factor : :real := 1.08))
-  (let* ((axes    (.@ spec factor-axes))
-         (inc-cfg (opt-session-incumbent-config sess))
-         (sp-inc  (exact->inexact (.ref snap 'speedup-vs-base)))
-         (eta-pct (exact->inexact (.ref snap 'shannon-channel-efficiency-pct))))
+  (let* ((axes     (.@ spec factor-axes))
+         (inc-cfg  (opt-session-incumbent-config sess))
+         (inc-rep  (opt-session-incumbent-report sess))
+         (inc-adm? (and (OperatorEvalReport-compile-ok? inc-rep)
+                        (OperatorEvalReport-audit-ok? inc-rep)
+                        (OperatorEvalReport-parity-ok? inc-rep)
+                        (fx= (OperatorEvalReport-nan-inf-count inc-rep) 0)))
+         (sp-inc   (exact->inexact (.ref snap 'speedup-vs-base)))
+         (eta-pct  (exact->inexact (.ref snap 'shannon-channel-efficiency-pct))))
     (let lp ((as axes) (prod 1.0) (unprobed-structural? #f))
       (if (null? as)
         (if unprobed-structural?
-          ;; Never certify early causal-cone infeasibility while a major structural
-          ;; axis (`transcendental`, `pipeline-sync`, `fusion`, `shannon-coding`)
-          ;; still has untried values and has NEVER been probed off baseline!
           (ge.assess-causal-factor-cone-infeasibility
            incumbent-speedup: sp-inc
            shannon-efficiency-pct: eta-pct
@@ -181,34 +185,53 @@
            boost-factor: boost-factor
            target-speedup: target-speedup
            target-roofline-pct: target-roofline-pct))
-        (let* ((ax   (car as))
-               (nm   (OperatorFactorAxis-name ax))
-               (kind (OperatorFactorAxis-kind ax))
-               (defv (OperatorFactorAxis-default-value ax))
-               (cur  (operator-config-ref inc-cfg nm defv))
-               (dom  (OperatorFactorAxis-domain ax))
-               (struct? (memq kind '(transcendental pipeline-sync fusion shannon-coding))))
-          (let loop-dom ((vs dom) (has-untried? #f) (probed-non-def? (not (equal? cur defv))))
+        (let* ((ax      (car as))
+               (nm      (OperatorFactorAxis-name ax))
+               (kind    (OperatorFactorAxis-kind ax))
+               (defv    (OperatorFactorAxis-default-value ax))
+               (cur     (operator-config-ref inc-cfg nm defv))
+               (dom     (OperatorFactorAxis-domain ax))
+               (struct-ns? (memq kind '(transcendental pipeline-sync)))
+               (struct?    (or struct-ns? (memq kind '(fusion shannon-coding)))))
+          (let loop-dom ((vs dom)
+                         (has-untried-nd? #f)
+                         (has-untried-def? #f)
+                         (probed-non-def? (not (equal? cur defv))))
             (if (null? vs)
-              (let ((unp? (or unprobed-structural? (and struct? has-untried? (not probed-non-def?)))))
+              (let ((unp? (or unprobed-structural? (and struct? has-untried-nd? (not probed-non-def?)))))
                 (cond
                  ((or (eq? kind 'shannon-coding) (eq? kind 'fusion))
                   (lp (cdr as) prod unp?))
-                 ((not has-untried?)
-                  (lp (cdr as) prod unp?))
-                 (else
+                 (has-untried-nd?
                   (let ((m (if probed-non-def? 1.30 (%hte-axis-prior-mult kind))))
-                    (lp (cdr as) (fl* prod m) unp?)))))
+                    (lp (cdr as) (fl* prod m) unp?)))
+                 (has-untried-def?
+                  (let ((m (if (and inc-adm? struct-ns?) 1.0 1.15)))
+                    (lp (cdr as) (fl* prod m) unp?)))
+                 (else
+                  (lp (cdr as) prod unp?))))
               (let* ((v (car vs))
+                     (is-def? (equal? v defv))
                      (tried-v? (or (equal? v cur)
                                    (causal-opt-axis-taboo? sess nm v)
                                    (causal-opt-config-tried?
                                     sess (operator-config-merge axes inc-cfg (list (cons nm v)))))))
                 (loop-dom (cdr vs)
-                          (or has-untried? (not tried-v?))
-                          (or probed-non-def? (and tried-v? (not (equal? v defv)))))))))))))
+                          (or has-untried-nd? (and (not tried-v?) (not is-def?)))
+                          (or has-untried-def? (and (not tried-v?) is-def?))
+                          (or probed-non-def? (and tried-v? (not is-def?))))))))))))
 
-(def (%hte-move-touches-shannon? spec mv) => :boolean
+(def (%hte-dom-index dom val)
+  (let lp ((xs dom) (i 0))
+    (cond ((null? xs) -1)
+          ((equal? (car xs) val) i)
+          (else (lp (cdr xs) (fx+ i 1))))))
+
+;; Strict index-monotone Shannon advance detector (`BaselineAndFactorCone.lean` Thm 34):
+;; When `inc-adm?` is `#t`, ONLY strictly higher compression rungs (`vi > cidx`) count as
+;; Shannon advances (`int8 -> fp16` downgrades return `#f`!); when `not inc-adm?`, lower
+;; rungs (`vi < cidx`) count as Shannon feasibility-recovery moves.
+(def (%hte-move-touches-shannon? spec mv (inc-cfg : :list := '()) (inc-adm? : :boolean := #t)) => :boolean
   (let ((axes (.@ spec factor-axes))
         (ovs  (causal-frontier-move-overrides mv)))
     (if (let lp ((xs ovs) (adv? #f) (downgrade? #f))
@@ -220,18 +243,35 @@
                          (cond ((null? as) #f)
                                ((eq? (OperatorFactorAxis-name (car as)) nm) (car as))
                                (else (find-ax (cdr as)))))))
-              (if (and ax (memq (OperatorFactorAxis-kind ax) '(shannon-coding fusion)))
+              (cond
+               ((and ax (eq? (OperatorFactorAxis-kind ax) 'shannon-coding))
+                (let* ((dom  (OperatorFactorAxis-domain ax))
+                       (defv (OperatorFactorAxis-default-value ax))
+                       (cur  (if (pair? inc-cfg) (operator-config-ref inc-cfg nm defv) defv))
+                       (cidx (%hte-dom-index dom cur))
+                       (vi   (%hte-dom-index dom v)))
+                  (if inc-adm?
+                    (if (fx> vi cidx)
+                      (lp (cdr xs) #t downgrade?)
+                      (lp (cdr xs) adv? #t))
+                    (if (fx< vi cidx)
+                      (lp (cdr xs) #t downgrade?)
+                      (lp (cdr xs) adv? downgrade?)))))
+               ((and ax (eq? (OperatorFactorAxis-kind ax) 'fusion))
                 (if (equal? v (OperatorFactorAxis-default-value ax))
                   (lp (cdr xs) adv? #t)
-                  (lp (cdr xs) #t downgrade?))
-                (lp (cdr xs) adv? downgrade?)))))
+                  (lp (cdr xs) #t downgrade?)))
+               (else
+                (lp (cdr xs) adv? downgrade?))))))
       #t #f)))
 
-;;; Binding-Bound-Aligned Deterministic Move Selector (Theorem 30):
+;;; Binding-Bound-Aligned Deterministic Move Selector (Theorems 30 & 34):
 ;;; Priority: 1. Quarantine saddle-escape -> 2. Silicon-law transfer ->
 ;;; 3. Binding Shannon/fusion attribution move (when `binding = shannon-channel`
 ;;; and `shannon-headroom > 0.15`) -> 4. First attribution-synthesized move.
-(def (opt-select-det-move spec (frontier : :list) snap)
+(def (opt-select-det-move spec (frontier : :list) snap
+                          inc-cfg: (inc-cfg : :list := '())
+                          inc-admissible?: (inc-adm? : :boolean := #t))
   (let* ((bind-id (and snap (.ref snap 'binding-bound-id)))
          (shan-hr (if snap (exact->inexact (.ref snap 'shannon-headroom)) 0.0))
          (prefer-shan? (and (eq? bind-id 'shannon-channel) (fl> shan-hr 0.15))))
@@ -247,13 +287,13 @@
              (let lp ((ms frontier))
                (cond ((null? ms) #f)
                      ((and (eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized)
-                           (%hte-move-touches-shannon? spec (car ms)))
+                           (%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?))
                       (car ms))
                      (else (lp (cdr ms))))))
         (and prefer-shan?
              (let lp ((ms frontier))
                (cond ((null? ms) #f)
-                     ((%hte-move-touches-shannon? spec (car ms)) (car ms))
+                     ((%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?) (car ms))
                      (else (lp (cdr ms))))))
         (let lp ((ms frontier))
           (cond ((null? ms) #f)

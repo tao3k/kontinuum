@@ -451,4 +451,313 @@ theorem non_downgrading_quarantine_seed_sound :
       rw [decide_eq_false_iff_not]; omega
     simp [hSh, hGt]
 
+-- =========================================================================
+-- Attack 25 & Theorem 34:
+-- Strict Monotone Shannon-Rung Selection & Advance Classification
+-- (`pareto-frontier.ss`, `halt-target-envelope.ss`)
+-- =========================================================================
+
+structure ShannonRungSelectProbe where
+  incAdmissible : Bool -- Incumbent passes compile, audit, RD parity, 0 NaN/Inf
+  curIdx        : Nat  -- Incumbent domain index (`0=fp32, 1=fp16, 2=int8, 3=q4`)
+  candIdx       : Nat  -- Candidate domain index under consideration
+  candIsDefault : Bool -- Candidate equals baseline default (`fp32-raw`)
+  candTaboo     : Bool -- Candidate is currently RD-taboo
+  deriving DecidableEq, Repr
+
+/-- Default-only Shannon rung admission: rejects only `cand == cur` and `cand == defv`,
+    so when `cur = int8 (2)` and `q4 (3)` is RD-taboo, it illegally selects `fp16 (1)`
+    and misclassifies `int8 -> fp16` as a Shannon advance! -/
+def defaultOnlyShannonAdvance (p : ShannonRungSelectProbe) : Bool :=
+  !p.candTaboo && !p.candIsDefault && (p.candIdx != p.curIdx)
+
+/-- Index-monotone admissibility-gated Shannon rung admission:
+    - When `incAdmissible = true`, admits ONLY strictly higher compression rungs (`candIdx > curIdx`);
+    - When `incAdmissible = false` (e.g., mid-session RD contract tightening S6B), permits
+      lower-compression backoff (`candIdx < curIdx`) to recover feasibility! -/
+def monotoneShannonRungAdmitted (p : ShannonRungSelectProbe) : Bool :=
+  !p.candTaboo &&
+  (if p.incAdmissible then decide (p.candIdx > p.curIdx)
+   else decide (p.candIdx < p.curIdx))
+
+/-- Live Metal 3 witness: admissible `int8-affine` (`curIdx=2`) evaluating `fp16-packed`
+    (`candIdx=1`, non-default, non-taboo) when `q4-block32` is RD-taboo -> MUST be rejected! -/
+def liveS1Int8ToFp16DowngradeWitness : ShannonRungSelectProbe :=
+  { incAdmissible := true, curIdx := 2, candIdx := 1, candIsDefault := false, candTaboo := false }
+
+/-- Live S6B contract-tightening witness: inadmissible `q4-block32` (`curIdx=3`) backing off
+    to `fp16-packed` (`candIdx=1`) after RD tightening `0.75 -> 0.02` -> MUST be admitted! -/
+def liveS6bInadmissibleBackoffWitness : ShannonRungSelectProbe :=
+  { incAdmissible := false, curIdx := 3, candIdx := 1, candIsDefault := false, candTaboo := false }
+
+/-- Attack 25 (Constructive Kernel Refutation via `refuteBeq`):
+    A default-only Shannon guard admits `int8-affine -> fp16-packed` downgrades on an
+    admissible incumbent once `q4-block32` is RD-taboo. -/
+theorem non_monotone_shannon_selector_downgrades_refuted :
+    ¬ (∀ p : ShannonRungSelectProbe,
+        p.incAdmissible = true → p.candIdx ≤ p.curIdx →
+        defaultOnlyShannonAdvance p = false) := by
+  intro hAll
+  have hRef := refuteBeq liveS1Int8ToFp16DowngradeWitness
+    (fun p => if p.incAdmissible && decide (p.candIdx ≤ p.curIdx)
+              then false else defaultOnlyShannonAdvance p)
+    defaultOnlyShannonAdvance (by decide)
+  apply hRef; intro p
+  by_cases h1 : p.incAdmissible = true
+  · by_cases h2 : p.candIdx ≤ p.curIdx
+    · have hEq := hAll p h1 h2
+      simp [h1, h2, hEq]
+    · simp [h1, h2]
+  · simp [h1]
+
+/-- Theorem 34 (Strict Monotone Shannon-Rung Selection & Recovery Soundness):
+    (a) For any admissible incumbent, `monotoneShannonRungAdmitted` NEVER admits a
+        same-or-lower compression rung (`candIdx ≤ curIdx`);
+    (b) For any inadmissible incumbent with a non-taboo lower rung (`candIdx < curIdx`),
+        `monotoneShannonRungAdmitted` strictly permits feasibility-recovery backoff;
+    (c) Confirmed on both live witnesses (`false` for S1 downgrade, `true` for S6B recovery). -/
+theorem shannon_rung_index_monotone_sound :
+    (∀ p : ShannonRungSelectProbe,
+      p.incAdmissible = true → p.candIdx ≤ p.curIdx →
+      monotoneShannonRungAdmitted p = false) ∧
+    (∀ p : ShannonRungSelectProbe,
+      p.incAdmissible = false → p.candTaboo = false → p.candIdx < p.curIdx →
+      monotoneShannonRungAdmitted p = true) ∧
+    monotoneShannonRungAdmitted liveS1Int8ToFp16DowngradeWitness = false ∧
+    monotoneShannonRungAdmitted liveS6bInadmissibleBackoffWitness = true := by
+  refine ⟨?_, ?_, by decide, by decide⟩
+  · intro p hAdm hLe
+    unfold monotoneShannonRungAdmitted
+    have hGt : decide (p.candIdx > p.curIdx) = false := by
+      rw [decide_eq_false_iff_not]; omega
+    simp [hAdm, hGt]
+  · intro p hInadm hTab hLt
+    unfold monotoneShannonRungAdmitted
+    have hLtB : decide (p.candIdx < p.curIdx) = true := decide_eq_true hLt
+    simp [hInadm, hTab, hLtB]
+
+-- =========================================================================
+-- Attack 26 & Theorem 35:
+-- Conservation-Law Admissibility-Gated Stratified Causal Frontier
+-- (`causal-frontier.ss`)
+-- =========================================================================
+
+inductive FrontierTier where
+  | pruned
+  | primaryNonDefault
+  | demotedBaselineFallback
+  deriving DecidableEq, Repr
+
+structure FrontierCandidateProbe where
+  incAdmissible     : Bool -- Incumbent passes compile, audit, parity, 0 NaN/Inf
+  singleLaunchFused : Bool -- Incumbent already reached `launch-count == 1`
+  isFusionAxis      : Bool -- Axis kind is `fusion`
+  isShannonAxis     : Bool -- Axis kind is `shannon-coding`
+  curIsDefault      : Bool -- Current incumbent value is baseline default
+  candIsDefault     : Bool -- Candidate value is baseline default
+  candIdx           : Nat  -- Candidate domain index
+  curIdx            : Nat  -- Incumbent domain index
+  deriving DecidableEq, Repr
+
+def frontierTierRank : FrontierTier → Nat
+  | FrontierTier.primaryNonDefault       => 1
+  | FrontierTier.demotedBaselineFallback => 3
+  | FrontierTier.pruned                  => 9
+
+/-- Unstratified frontier classifier: emits every untried value (including baseline
+    reversions `unfused`, `fp32-raw`, `fp16-packed`, `smem-tree`) at Tier 1 ahead of
+    genuine non-default improvements (`tg-size=512`, `vec-width=2`). -/
+def unstratifiedFrontierTier (_p : FrontierCandidateProbe) : FrontierTier :=
+  FrontierTier.primaryNonDefault
+
+/-- Admissibility-gated conservation-law stratified frontier classifier:
+    - When `incAdmissible = true`, hard-prunes conservation-violating reversions
+      (`fusion -> defv` from single-launch fused incumbent, `shannon-coding` `candIdx < curIdx`);
+    - Places all other non-default candidates in `primaryNonDefault` (Tier 1);
+    - Demotes non-conservation baseline reversions (`candIsDefault = true`) to
+      `demotedBaselineFallback` (Tier 3) strictly below all Tier-1 and multi-factor moves;
+    - When `incAdmissible = false`, preserves Shannon backoff in `primaryNonDefault`! -/
+def stratifiedConservationFrontierTier (p : FrontierCandidateProbe) : FrontierTier :=
+  if p.incAdmissible &&
+     ((p.isFusionAxis && !p.curIsDefault && p.singleLaunchFused && p.candIsDefault) ||
+      (p.isShannonAxis && decide (p.candIdx < p.curIdx)))
+  then FrontierTier.pruned
+  else if p.candIsDefault && !p.curIsDefault && !( !p.incAdmissible && p.isShannonAxis )
+  then FrontierTier.demotedBaselineFallback
+  else FrontierTier.primaryNonDefault
+
+def liveS1UnfusedReversionProbe : FrontierCandidateProbe :=
+  { incAdmissible := true, singleLaunchFused := true, isFusionAxis := true,
+    isShannonAxis := false, curIsDefault := false, candIsDefault := true,
+    candIdx := 0, curIdx := 1 }
+
+def liveS1SmemTreeFallbackProbe : FrontierCandidateProbe :=
+  { incAdmissible := true, singleLaunchFused := true, isFusionAxis := false,
+    isShannonAxis := false, curIsDefault := false, candIsDefault := true,
+    candIdx := 0, curIdx := 1 }
+
+def liveS1Tg512PrimaryProbe : FrontierCandidateProbe :=
+  { incAdmissible := true, singleLaunchFused := true, isFusionAxis := false,
+    isShannonAxis := false, curIsDefault := false, candIsDefault := false,
+    candIdx := 3, curIdx := 2 }
+
+def liveS6bFp32RecoveryProbe : FrontierCandidateProbe :=
+  { incAdmissible := false, singleLaunchFused := true, isFusionAxis := false,
+    isShannonAxis := true, curIsDefault := false, candIsDefault := true,
+    candIdx := 0, curIdx := 3 }
+
+/-- Attack 26 (Constructive Kernel Refutation via `refuteBeq`):
+    An unstratified causal frontier admits conservation-violating `unfused` reversions
+    at Tier 1 alongside genuine improvements. -/
+theorem unstratified_frontier_floods_baseline_reversions_refuted :
+    ¬ (∀ p : FrontierCandidateProbe,
+        p.incAdmissible = true → p.isFusionAxis = true → p.singleLaunchFused = true →
+        p.curIsDefault = false → p.candIsDefault = true →
+        unstratifiedFrontierTier p = FrontierTier.pruned) := by
+  intro hAll
+  have hRef := refuteBeq liveS1UnfusedReversionProbe
+    (fun p => if p.incAdmissible && p.isFusionAxis && p.singleLaunchFused &&
+                 !p.curIsDefault && p.candIsDefault
+              then FrontierTier.pruned else unstratifiedFrontierTier p)
+    unstratifiedFrontierTier (by decide)
+  apply hRef; intro p
+  by_cases h1 : p.incAdmissible = true
+  · by_cases h2 : p.isFusionAxis = true
+    · by_cases h3 : p.singleLaunchFused = true
+      · by_cases h4 : p.curIsDefault = false
+        · by_cases h5 : p.candIsDefault = true
+          · have hEq := hAll p h1 h2 h3 h4 h5
+            simp [h1, h2, h3, h4, h5, hEq]
+          · simp [h1, h2, h3, h4, h5]
+        · simp [h1, h2, h3, h4]
+      · simp [h1, h2, h3]
+    · simp [h1, h2]
+  · simp [h1]
+
+/-- Theorem 35 (Conservation-Law Stratified Causal Frontier Soundness):
+    (a) When `incAdmissible = true`, conservation-violating `fusion` reversions and
+        `shannon-coding` downgrades (`candIdx < curIdx`) are strictly pruned;
+    (b) Every primary non-default move strictly outranks every demoted baseline fallback;
+    (c) When `incAdmissible = false`, Shannon feasibility-recovery backoff is NEVER pruned. -/
+theorem stratified_conservation_frontier_sound :
+    (∀ p : FrontierCandidateProbe,
+      p.incAdmissible = true →
+      ((p.isFusionAxis = true ∧ p.curIsDefault = false ∧ p.singleLaunchFused = true ∧ p.candIsDefault = true) ∨
+       (p.isShannonAxis = true ∧ p.candIdx < p.curIdx)) →
+      stratifiedConservationFrontierTier p = FrontierTier.pruned) ∧
+    (∀ p : FrontierCandidateProbe,
+      p.incAdmissible = false → p.isShannonAxis = true →
+      stratifiedConservationFrontierTier p = FrontierTier.primaryNonDefault) ∧
+    frontierTierRank (stratifiedConservationFrontierTier liveS1Tg512PrimaryProbe) <
+      frontierTierRank (stratifiedConservationFrontierTier liveS1SmemTreeFallbackProbe) ∧
+    stratifiedConservationFrontierTier liveS1UnfusedReversionProbe = FrontierTier.pruned ∧
+    stratifiedConservationFrontierTier liveS6bFp32RecoveryProbe = FrontierTier.primaryNonDefault := by
+  refine ⟨?_, ?_, by decide, by decide, by decide⟩
+  · intro p hAdm hCons
+    unfold stratifiedConservationFrontierTier
+    rcases hCons with ⟨hF, hCd, hSl, hD⟩ | ⟨hSh, hLt⟩
+    · simp [hAdm, hF, hCd, hSl, hD]
+    · have hLtB : decide (p.candIdx < p.curIdx) = true := decide_eq_true hLt
+      simp [hAdm, hSh, hLtB]
+  · intro p hInadm hSh
+    unfold stratifiedConservationFrontierTier
+    simp [hInadm, hSh]
+
+-- =========================================================================
+-- Attack 27 & Theorem 36:
+-- Baseline-Ghost-Free Dynamic Causal Factor-Cone Multiplier Soundness
+-- (`halt-target-envelope.ss`)
+-- =========================================================================
+
+structure AxisConeMultProbe where
+  incAdmissible       : Bool -- Incumbent is admissible
+  isStructuralNonShan : Bool -- Axis is `transcendental` or `pipeline-sync`
+  probedNonDefault    : Bool -- At least one non-default value already active/tried
+  hasUntriedNonDef    : Bool -- At least one non-default value remains untried & non-taboo
+  hasUntriedDefault   : Bool -- Baseline default `defv` remains untried as a 1-factor reversion
+  priorMultMilli      : Nat  -- Axis prior multiplier in milli-units (e.g. 3500 / 2000 / 1500)
+  deriving DecidableEq, Repr
+
+/-- Ghost-inflated axis multiplier: charges `1300` (1.30x) whenever `hasUntriedDefault`
+    is true even on an exhausted binary structural axis (`exp-mode=exp2-clamped`),
+    inflating `U_causal` by `1.30^k` across `k` exhausted binary axes. -/
+def ghostInflatedAxisMultMilli (p : AxisConeMultProbe) : Nat :=
+  if p.hasUntriedNonDef || p.hasUntriedDefault then
+    if p.probedNonDefault then 1300 else p.priorMultMilli
+  else 1000
+
+/-- Baseline-ghost-free axis multiplier:
+    - Exhausted structural axes (`transcendental`/`pipeline-sync` with `hasUntriedNonDef = false`
+      and `incAdmissible = true`) contribute exact `1000` (1.00x, zero baseline-ghost inflation);
+    - Untried non-default values preserve full `1300` / `priorMultMilli`;
+    - Non-structural tuning axes (`occupancy`, `memory-caching`, `vectorization`, `tiling`)
+      with only `defv` untried preserve conservative `1150` (1.15x) so spill-recovery and
+      interior-default optima (like S2 `tg-size=256`) are never falsely pruned! -/
+def ghostFreeAxisMultMilli (p : AxisConeMultProbe) : Nat :=
+  if p.hasUntriedNonDef then
+    if p.probedNonDefault then 1300 else p.priorMultMilli
+  else if p.hasUntriedDefault then
+    if p.incAdmissible && p.isStructuralNonShan then 1000 else 1150
+  else 1000
+
+/-- Live S2 Softmax witness: `exp-mode = exp2-clamped` active (`probedNonDefault=true`,
+    `hasUntriedNonDef=false`), only baseline `exp` untried (`hasUntriedDefault=true`). -/
+def liveS2ExhaustedExpModeWitness : AxisConeMultProbe :=
+  { incAdmissible := true, isStructuralNonShan := true, probedNonDefault := true,
+    hasUntriedNonDef := false, hasUntriedDefault := true, priorMultMilli := 3500 }
+
+/-- Live S2 Softmax `tg-size` witness: `tg-size = 128` active, `defv = 256` untried
+    (non-structural occupancy axis -> retains conservative 1.15x headroom). -/
+def liveS2InteriorDefaultTgWitness : AxisConeMultProbe :=
+  { incAdmissible := true, isStructuralNonShan := false, probedNonDefault := true,
+    hasUntriedNonDef := false, hasUntriedDefault := true, priorMultMilli := 1500 }
+
+/-- Attack 27 (Constructive Kernel Refutation via `refuteBeq`):
+    Ghost-inflated factor-cone accounting charges `1300` (1.30x) on exhausted binary
+    structural axes (`exp-mode=exp2-clamped`) purely from untried baseline reversions. -/
+theorem baseline_ghost_inflates_causal_cone_refuted :
+    ¬ (∀ p : AxisConeMultProbe,
+        p.incAdmissible = true → p.isStructuralNonShan = true →
+        p.hasUntriedNonDef = false → ghostInflatedAxisMultMilli p = 1000) := by
+  intro hAll
+  have hRef := refuteBeq liveS2ExhaustedExpModeWitness
+    (fun p => if p.incAdmissible && p.isStructuralNonShan && !p.hasUntriedNonDef
+              then 1000 else ghostInflatedAxisMultMilli p)
+    ghostInflatedAxisMultMilli (by decide)
+  apply hRef; intro p
+  by_cases h1 : p.incAdmissible = true
+  · by_cases h2 : p.isStructuralNonShan = true
+    · by_cases h3 : p.hasUntriedNonDef = false
+      · have hEq := hAll p h1 h2 h3
+        simp [h1, h2, h3, hEq]
+      · simp [h1, h2, h3]
+    · simp [h1, h2]
+  · simp [h1]
+
+/-- Theorem 36 (Baseline-Ghost-Free Dynamic Causal Factor-Cone Multiplier Soundness):
+    (a) Exhausted structural axes (`transcendental`, `pipeline-sync`) on an admissible
+        incumbent contribute exact `1000` (1.00x — zero baseline-reversion ghost inflation);
+    (b) Whenever `priorMultMilli ≥ 1150`, `ghostFreeAxisMultMilli p ≤ ghostInflatedAxisMultMilli p`
+        universally (strictly tighter upper bound) while always remaining `≥ 1000`;
+    (c) Non-structural interior-default tuning axes (`tg-size=256`) retain `1150` (1.15x)
+        so spill-recovery / interior-default optima are never pruned. -/
+theorem baseline_ghost_free_factor_cone_sound :
+    (∀ p : AxisConeMultProbe,
+      p.incAdmissible = true → p.isStructuralNonShan = true → p.hasUntriedNonDef = false →
+      ghostFreeAxisMultMilli p = 1000) ∧
+    (∀ p : AxisConeMultProbe,
+      p.priorMultMilli ≥ 1150 →
+      1000 ≤ ghostFreeAxisMultMilli p ∧ ghostFreeAxisMultMilli p ≤ ghostInflatedAxisMultMilli p) ∧
+    ghostFreeAxisMultMilli liveS2ExhaustedExpModeWitness = 1000 ∧
+    ghostFreeAxisMultMilli liveS2InteriorDefaultTgWitness = 1150 := by
+  refine ⟨?_, ?_, by decide, by decide⟩
+  · intro p hAdm hStr hNoNd
+    unfold ghostFreeAxisMultMilli
+    cases hDef : p.hasUntriedDefault <;> simp [hAdm, hStr, hNoNd]
+  · intro p hPrior
+    unfold ghostFreeAxisMultMilli ghostInflatedAxisMultMilli
+    cases hNd : p.hasUntriedNonDef <;> cases hDef : p.hasUntriedDefault <;>
+    cases hPr : p.probedNonDefault <;> cases hAdm : p.incAdmissible <;>
+    cases hStr : p.isStructuralNonShan <;> simp <;> omega
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

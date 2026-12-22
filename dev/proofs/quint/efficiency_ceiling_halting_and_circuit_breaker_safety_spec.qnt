@@ -557,6 +557,77 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     }
   }
 
+  // Attack 30: Informative Boundary-Cut Plateau Preservation (Lab Thm 21)
+  action attack30BoundaryCutPlateauPreservation = {
+    val streakAfterCut = boundaryCutNextPlateauStreak(1, false, true, true)
+    val streakAfterStall = boundaryCutNextPlateauStreak(1, false, true, false)
+    val ok = (streakAfterCut == 1) and (streakAfterStall == 2)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        boundaryCutPlateauPreserved: tel.boundaryCutPlateauPreserved + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        boundaryCutFalsePlateauHalts: saf.boundaryCutFalsePlateauHalts + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 31: Strict Monotone Admissibility-Gated Shannon Rung Selection (Kontinuum Thm 34)
+  action attack31MonotoneShannonRungSelection = {
+    val downgradeBlocked = not(shannonRungMonotoneAdmitted(true, 2, 1, false))
+    val recoveryAllowed = shannonRungMonotoneAdmitted(false, 3, 1, false)
+    val ok = downgradeBlocked and recoveryAllowed
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        monotoneShannonDowngradesBlocked: tel.monotoneShannonDowngradesBlocked + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        nonMonotoneShannonDowngradesAdmitted: saf.nonMonotoneShannonDowngradesAdmitted + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 32: Conservation-Law Stratified Causal Action Frontier (Kontinuum Thm 35)
+  action attack32StratifiedConservationFrontier = {
+    val unfusedPruned = stratifiedFrontierRank(true, true, true, false, false, true, 0, 1) == 9
+    val shanDownPruned = stratifiedFrontierRank(true, true, false, true, false, false, 1, 2) == 9
+    val primaryBeforeFallback = stratifiedFrontierRank(true, true, false, false, false, false, 3, 2) <
+                                stratifiedFrontierRank(true, true, false, false, false, true, 0, 1)
+    val recoveryPreserved = stratifiedFrontierRank(false, true, false, true, false, true, 0, 3) == 1
+    val ok = unfusedPruned and shanDownPruned and primaryBeforeFallback and recoveryPreserved
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        conservationFrontierPrunes: tel.conservationFrontierPrunes + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        conservationFrontierDowngradesAdmitted: saf.conservationFrontierDowngradesAdmitted + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 33: Baseline-Ghost-Free Dynamic Causal Factor-Cone Multiplier (Kontinuum Thm 36)
+  action attack33BaselineGhostFreeFactorCone = {
+    val structExactOne = ghostFreeAxisMultMilli(true, true, true, false, true, 3500) == 1000
+    val interiorDefaultKept = ghostFreeAxisMultMilli(true, false, true, false, true, 1500) == 1150
+    val ok = structExactOne and interiorDefaultKept
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        baselineGhostConeShrinkages: tel.baselineGhostConeShrinkages + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        baselineGhostConeInflations: saf.baselineGhostConeInflations + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion,
     attack2CircuitBreakerQuarantineAndSaddleEscape,
@@ -587,6 +658,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack27InformativeRdBoundaryCut,
     attack28UnprobedStructuralAxisConeGuard,
     attack29NonDowngradingQuarantineEscape,
+    attack30BoundaryCutPlateauPreservation,
+    attack31MonotoneShannonRungSelection,
+    attack32StratifiedConservationFrontier,
+    attack33BaselineGhostFreeFactorCone,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

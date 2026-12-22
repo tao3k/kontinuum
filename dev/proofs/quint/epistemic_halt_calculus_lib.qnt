@@ -78,6 +78,10 @@ module epistemic_halt_calculus_lib {
     informativeRdCutZeroLlmBackoffs: int,
     unprobedStructuralConeDeferrals: int,
     baselineDowngradeEscapesBlocked: int,
+    boundaryCutPlateauPreserved: int,
+    monotoneShannonDowngradesBlocked: int,
+    conservationFrontierPrunes: int,
+    baselineGhostConeShrinkages: int,
   }
 
   type SafetyViolations = {
@@ -117,6 +121,10 @@ module epistemic_halt_calculus_lib {
     staleRdTabooSurvivedConstraintRev: int,
     prematureUnprobedStructuralConeHalts: int,
     baselineDowngradeHijackedEscape: int,
+    boundaryCutFalsePlateauHalts: int,
+    nonMonotoneShannonDowngradesAdmitted: int,
+    conservationFrontierDowngradesAdmitted: int,
+    baselineGhostConeInflations: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -204,6 +212,39 @@ module epistemic_halt_calculus_lib {
   ): bool =
     alreadyTried and not(isDefault) and (not(isShannon) or (targetIdx > curIdx))
 
+  // Informative Boundary-Cut Plateau Preservation (Lab Thm 21)
+  pure def boundaryCutNextPlateauStreak(
+    curStreak: int, improved: bool, isDet: bool, boundaryCut: bool
+  ): int =
+    if (improved) 0
+    else if (isDet and boundaryCut) curStreak
+    else curStreak + 1
+
+  // Strict Monotone Admissibility-Gated Shannon Rung Selection (Kontinuum Thm 34)
+  pure def shannonRungMonotoneAdmitted(
+    incAdm: bool, curIdx: int, candIdx: int, candTaboo: bool
+  ): bool =
+    not(candTaboo) and (if (incAdm) (candIdx > curIdx) else (candIdx < curIdx))
+
+  // Conservation-Law Stratified Frontier Tier (Kontinuum Thm 35): 1=primary, 3=fallback, 9=pruned
+  pure def stratifiedFrontierRank(
+    incAdm: bool, singleLaunch: bool, isFusion: bool, isShannon: bool,
+    curIsDef: bool, candIsDef: bool, candIdx: int, curIdx: int
+  ): int =
+    if (incAdm and ((isFusion and not(curIsDef) and singleLaunch and candIsDef)
+                    or (isShannon and (candIdx < curIdx)))) 9
+    else if (candIsDef and not(curIsDef) and not(not(incAdm) and isShannon)) 3
+    else 1
+
+  // Baseline-Ghost-Free Causal Factor-Cone Multiplier (Kontinuum Thm 36)
+  pure def ghostFreeAxisMultMilli(
+    incAdm: bool, isStructNonShan: bool, probedNonDef: bool,
+    hasUntriedNonDef: bool, hasUntriedDef: bool, priorMilli: int
+  ): int =
+    if (hasUntriedNonDef) (if (probedNonDef) 1300 else priorMilli)
+    else if (hasUntriedDef) (if (incAdm and isStructNonShan) 1000 else 1150)
+    else 1000
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -232,6 +273,8 @@ module epistemic_halt_calculus_lib {
     unsaturatedAxisAdvances: 0, rdTabooPreservedOnPromotion: 0,
     rdTabooRetractedOnConstraintRev: 0, informativeRdCutZeroLlmBackoffs: 0,
     unprobedStructuralConeDeferrals: 0, baselineDowngradeEscapesBlocked: 0,
+    boundaryCutPlateauPreserved: 0, monotoneShannonDowngradesBlocked: 0,
+    conservationFrontierPrunes: 0, baselineGhostConeShrinkages: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -248,7 +291,9 @@ module epistemic_halt_calculus_lib {
     baselineSpikeCorruptedInfeasibility: 0, synergyBlindFalseFactorConeRefutations: 0,
     detSubBasinOracleStarvations: 0, rdTabooLostOnPromotion: 0,
     staleRdTabooSurvivedConstraintRev: 0, prematureUnprobedStructuralConeHalts: 0,
-    baselineDowngradeHijackedEscape: 0,
+    baselineDowngradeHijackedEscape: 0, boundaryCutFalsePlateauHalts: 0,
+    nonMonotoneShannonDowngradesAdmitted: 0, conservationFrontierDowngradesAdmitted: 0,
+    baselineGhostConeInflations: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -270,5 +315,7 @@ module epistemic_halt_calculus_lib {
     s.synergyBlindFalseFactorConeRefutations == 0, s.detSubBasinOracleStarvations == 0,
     s.rdTabooLostOnPromotion == 0, s.staleRdTabooSurvivedConstraintRev == 0,
     s.prematureUnprobedStructuralConeHalts == 0, s.baselineDowngradeHijackedEscape == 0,
+    s.boundaryCutFalsePlateauHalts == 0, s.nonMonotoneShannonDowngradesAdmitted == 0,
+    s.conservationFrontierDowngradesAdmitted == 0, s.baselineGhostConeInflations == 0,
   }
 }
