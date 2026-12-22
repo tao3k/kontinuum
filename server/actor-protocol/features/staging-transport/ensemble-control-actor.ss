@@ -1,0 +1,289 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Encrypted mTLS Staging Control-Plane Actor & Wire Codec
+;;; (`server/actor-protocol/features/staging-transport/ensemble-control-actor.ss`,
+;;;  `48.04`, `48.05`, `48.06`, `48.07`).
+;;;
+;;; Replaces `librdmacm` / unauthenticated TCP sidebands completely with
+;;; Kontinuum's native Ed25519/UCAN mTLS `:std/ensemble/network` raw-slab
+;;; event-burst actor (`spawn-event-burst-actor!`, zero polling sleeps):
+;;;   - `"staging-offer-v1"`:  Canonical JSON handshake offer decoded fail-closed
+;;;     and admitted through `federation-admit-peer-offer!`.
+;;;   - `"staging-revoke-v1"`: Canonical JSON revocation/failover trigger decoded
+;;;     fail-closed and executed via `federation-failover-and-revoke-cascade!`.
+;;;   - Malformed JSON, invalid backend/plane enums, non-4-element offsets,
+;;;     non-positive epochs, or unknown slab tags are dropped fail-closed with
+;;;     zero mutation to the 32 MiB Universal Staging Ring.
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, `final: #t` structs.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/encoding/json
+        :std/sync/atomic
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
+        "./control-plane-handshake.ss"
+        "./federation-session.ss")
+
+(export
+  +staging-control-actor-default-name+
+  +staging-offer-wire-tag+
+  +staging-revoke-wire-tag+
+  (struct-out staging-revoke-notice)
+  (struct-out staging-control-actor)
+  staging-offer->json-bytes
+  json-bytes->staging-offer
+  staging-revoke->json-bytes
+  json-bytes->staging-revoke
+  ensemble-publish-staging-offer!
+  ensemble-publish-staging-revoke!
+  spawn-staging-control-actor!
+  stop-staging-control-actor!
+  staging-control-actor-snapshot)
+
+(def +staging-control-actor-default-name+ "staging-control-plane")
+(def +staging-offer-wire-tag+             "staging-offer-v1")
+(def +staging-revoke-wire-tag+            "staging-revoke-v1")
+
+(def %staging-ctrl-json-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(defstruct staging-revoke-notice
+  ((failed-peer-did : :string)
+   (new-epoch       : :fixnum)
+   (acl-code        : :t)       ; fixnum or `#f`
+   (die-id          : :t))      ; fixnum or `#f`
+  id: tao3k/kontinuum#staging-revoke-notice
+  final: #t)
+
+(defstruct staging-control-actor
+  ((actor-name         : :string)
+   (federation-session : staging-federation-session)
+   (burst-actor        : event-burst-actor)
+   (stopped-af         : AtomicFxBox)
+   (offers-rx-af       : AtomicFxBox)
+   (offers-admit-af    : AtomicFxBox)
+   (offers-reject-af   : AtomicFxBox)
+   (revokes-applied-af : AtomicFxBox)
+   (malformed-af       : AtomicFxBox)
+   (unknown-tag-af     : AtomicFxBox))
+  id: tao3k/kontinuum#staging-control-actor
+  final: #t)
+
+(def (%parse-backend-sym s)
+  (and (string? s)
+       (cond
+         ((string=? s "apple-tb5")    'apple-tb5)
+         ((string=? s "linux-rocev2") 'linux-rocev2)
+         ((string=? s "ascend-hixl")  'ascend-hixl)
+         ((string=? s "local-shm")    'local-shm)
+         (else #f))))
+
+(def (%parse-plane-sym s)
+  (and (string? s)
+       (cond
+         ((string=? s "hixl-plane-f") 'hixl-plane-f)
+         ((string=? s "ub-moe")       'ub-moe)
+         ((string=? s "none")         'none)
+         (else #f))))
+
+(def (%list->offset-vec xs)
+  (and (list? xs)
+       (fx= (length xs) 4)
+       (let ((v0 (car xs))
+             (v1 (cadr xs))
+             (v2 (caddr xs))
+             (v3 (cadddr xs)))
+         (and (fixnum? v0) (fixnum? v1) (fixnum? v2) (fixnum? v3)
+              (vector v0 v1 v2 v3)))))
+
+(def (%json-bytes->hash (raw : :u8vector))
+  (with-catch
+    (lambda (_e) #f)
+    (lambda ()
+      (let* ((s  (bytes->string raw))
+             (ip (open-input-string s))
+             (h  (read-json ip %staging-ctrl-json-opts)))
+        (and (hash-table? h) h)))))
+
+(def (staging-offer->json-bytes (offer : staging-handshake-offer)) => :u8vector
+  (using (o offer :- staging-handshake-offer)
+    (let ((sp (open-output-string)))
+      (write-json sp
+        (hash ("peer_did"       o.peer-did)
+              ("backend_kind"   (symbol->string o.backend-kind))
+              ("iface_name"     o.iface-name)
+              ("qpn"            o.qpn)
+              ("gid_index"      o.gid-index)
+              ("bucket_offsets" (vector->list o.bucket-offsets))
+              ("ucan_cap_slot"  o.ucan-cap-slot)
+              ("mr_count"       o.mr-count)
+              ("session_epoch"  o.session-epoch)
+              ("plane_sym"      (symbol->string o.plane-sym))
+              ("die_id"         o.die-id)
+              ("ib_imm_capable" o.ib-imm-capable?)))
+      (string->bytes (get-output-string sp)))))
+
+(def (json-bytes->staging-offer (raw : :u8vector))
+  (let ((h (%json-bytes->hash raw)))
+    (and h
+         (let* ((peer-did  (hash-get h "peer_did"))
+                (bk        (%parse-backend-sym (hash-get h "backend_kind")))
+                (iface     (hash-get h "iface_name"))
+                (qpn       (hash-get h "qpn"))
+                (gid       (hash-get h "gid_index"))
+                (offs      (%list->offset-vec (hash-get h "bucket_offsets")))
+                (uslot     (hash-get h "ucan_cap_slot"))
+                (mrc       (hash-get h "mr_count"))
+                (ep        (hash-get h "session_epoch"))
+                (psym      (%parse-plane-sym (hash-get h "plane_sym")))
+                (die       (hash-get h "die_id"))
+                (ib-imm?   (hash-get h "ib_imm_capable")))
+           (and (string? peer-did) (fx> (string-length peer-did) 0)
+                bk
+                (string? iface)
+                (fixnum? qpn)
+                (fixnum? gid)
+                offs
+                (fixnum? uslot)
+                (fixnum? mrc)
+                (fixnum? ep)
+                psym
+                (fixnum? die)
+                (boolean? ib-imm?)
+                (make-staging-handshake-offer
+                  peer-did bk iface qpn gid offs uslot mrc ep psym die ib-imm?))))))
+
+(def (staging-revoke->json-bytes
+       (failed-peer-did : :string)
+       (new-epoch : :fixnum)
+       acl-code: (acl-code : :t := #f)
+       die-id: (die-id : :t := #f)) => :u8vector
+  (let ((sp (open-output-string))
+        (h  (hash ("failed_peer_did" failed-peer-did)
+                  ("new_epoch"       new-epoch))))
+    (when (fixnum? acl-code)
+      (hash-put! h "acl_code" acl-code))
+    (when (fixnum? die-id)
+      (hash-put! h "die_id" die-id))
+    (write-json sp h)
+    (string->bytes (get-output-string sp))))
+
+(def (json-bytes->staging-revoke (raw : :u8vector))
+  (let ((h (%json-bytes->hash raw)))
+    (and h
+         (let ((peer-did (hash-get h "failed_peer_did"))
+               (ep       (hash-get h "new_epoch"))
+               (acl      (hash-get h "acl_code"))
+               (die      (hash-get h "die_id")))
+           (and (string? peer-did) (fx> (string-length peer-did) 0)
+                (fixnum? ep) (fx> ep 0)
+                (or (not acl) (fixnum? acl))
+                (or (not die) (fixnum? die))
+                (make-staging-revoke-notice peer-did ep acl die))))))
+
+(def (ensemble-publish-staging-offer!
+       (ehost : ensemble-actor-host)
+       (peer-dids : :list)
+       (offer : staging-handshake-offer)
+       actor-name: (actor-name : :string := +staging-control-actor-default-name+)) => :fixnum
+  (let ((raw  (staging-offer->json-bytes offer))
+        (sent 0))
+    (for-each
+      (lambda (pdid)
+        (when (and (string? pdid) (fx> (string-length pdid) 0))
+          (ensemble-host-send-raw-slab! ehost pdid actor-name +staging-offer-wire-tag+ 0 0 raw)
+          (set! sent (fx+ sent 1))))
+      peer-dids)
+    sent))
+
+(def (ensemble-publish-staging-revoke!
+       (ehost : ensemble-actor-host)
+       (peer-dids : :list)
+       (failed-peer-did : :string)
+       (new-epoch : :fixnum)
+       acl-code: (acl-code : :t := #f)
+       die-id: (die-id : :t := #f)
+       actor-name: (actor-name : :string := +staging-control-actor-default-name+)) => :fixnum
+  (let ((raw  (staging-revoke->json-bytes
+                failed-peer-did new-epoch acl-code: acl-code die-id: die-id))
+        (sent 0))
+    (for-each
+      (lambda (pdid)
+        (when (and (string? pdid) (fx> (string-length pdid) 0))
+          (ensemble-host-send-raw-slab! ehost pdid actor-name +staging-revoke-wire-tag+ 0 0 raw)
+          (set! sent (fx+ sent 1))))
+      peer-dids)
+    sent))
+
+(def (spawn-staging-control-actor!
+       (ehost : ensemble-actor-host)
+       (fsess : staging-federation-session)
+       actor-name: (actor-name : :string := +staging-control-actor-default-name+)
+       on-event!: (on-event! : :t := #f)) => staging-control-actor
+  (let* ((ah          (ensemble-host-actor-host ehost))
+         (stopped-af  (make-atomic-fxbox 0))
+         (offers-rx   (make-atomic-fxbox 0))
+         (offers-ok   (make-atomic-fxbox 0))
+         (offers-rej  (make-atomic-fxbox 0))
+         (revokes-ok  (make-atomic-fxbox 0))
+         (malformed   (make-atomic-fxbox 0))
+         (unknown-tag (make-atomic-fxbox 0))
+         (bact
+          (spawn-event-burst-actor!
+            'kont-staging-control-plane
+            (lambda (msg)
+              (when (and msg (raw-slab-message? msg))
+                (let ((tag (raw-slab-tag msg))
+                      (raw (raw-slab-bytes msg)))
+                  (cond
+                    ((string=? tag +staging-offer-wire-tag+)
+                     (atomic-fxbox-fetch-add! offers-rx 1 (memory-order acquire-release))
+                     (let ((offer (json-bytes->staging-offer raw)))
+                       (if (not (staging-handshake-offer? offer))
+                         (atomic-fxbox-fetch-add! malformed 1 (memory-order acquire-release))
+                         (let-values (((st sess) (federation-admit-peer-offer! fsess offer)))
+                           (if (staging-peer-session? sess)
+                             (atomic-fxbox-fetch-add! offers-ok 1 (memory-order acquire-release))
+                             (atomic-fxbox-fetch-add! offers-rej 1 (memory-order acquire-release)))
+                           (when (procedure? on-event!)
+                             (on-event! 'offer (cons st sess)))))))
+                    ((string=? tag +staging-revoke-wire-tag+)
+                     (let ((notice (json-bytes->staging-revoke raw)))
+                       (if (not (staging-revoke-notice? notice))
+                         (atomic-fxbox-fetch-add! malformed 1 (memory-order acquire-release))
+                         (using (n notice :- staging-revoke-notice)
+                           (let ((rep (federation-failover-and-revoke-cascade!
+                                        fsess n.failed-peer-did n.new-epoch '()
+                                        acl-code: n.acl-code
+                                        die-id-override: n.die-id)))
+                             (atomic-fxbox-fetch-add! revokes-ok 1 (memory-order acquire-release))
+                             (when (procedure? on-event!)
+                               (on-event! 'revoke rep)))))))
+                    (else
+                     (atomic-fxbox-fetch-add! unknown-tag 1 (memory-order acquire-release)))))))
+            actor-host: ah
+            register-name: actor-name)))
+    (make-staging-control-actor
+      actor-name fsess bact stopped-af
+      offers-rx offers-ok offers-rej revokes-ok malformed unknown-tag)))
+
+(def (stop-staging-control-actor! (ctrl : staging-control-actor)) => :void
+  (using (c ctrl :- staging-control-actor)
+    (when (fx= (atomic-fxbox-compare-and-swap! c.stopped-af 0 1 (memory-order acquire-release)) 0)
+      (stop-event-burst-actor! c.burst-actor)))
+  (void))
+
+(def (staging-control-actor-snapshot (ctrl : staging-control-actor)) => :list
+  (using (c ctrl :- staging-control-actor)
+    `((actor-name          . ,c.actor-name)
+      (stopped             . ,(fx= (atomic-fxbox-ref c.stopped-af (memory-order acquire)) 1))
+      (offers-received     . ,(atomic-fxbox-ref c.offers-rx-af (memory-order acquire)))
+      (offers-admitted     . ,(atomic-fxbox-ref c.offers-admit-af (memory-order acquire)))
+      (offers-rejected     . ,(atomic-fxbox-ref c.offers-reject-af (memory-order acquire)))
+      (revokes-applied     . ,(atomic-fxbox-ref c.revokes-applied-af (memory-order acquire)))
+      (malformed-rejected  . ,(atomic-fxbox-ref c.malformed-af (memory-order acquire)))
+      (unknown-tag-ignored . ,(atomic-fxbox-ref c.unknown-tag-af (memory-order acquire))))))

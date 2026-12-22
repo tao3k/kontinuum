@@ -46,11 +46,21 @@
                  close-staging-ensemble-wire-transport!
                  staging-wire-transport-stats)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
-                 open-staging-transport-from-env)
+                 open-staging-transport-from-env
+                 create-pd-staging-handoff-coordinator)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
                  staging-control-plane-registry?
                  create-staging-control-plane-for-transport
                  staging-control-plane-snapshot)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
+                 staging-federation-session?
+                 create-staging-federation-session
+                 federation-session-snapshot)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
+                 staging-control-actor?
+                 spawn-staging-control-actor!
+                 stop-staging-control-actor!
+                 staging-control-actor-snapshot)
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
@@ -64,6 +74,8 @@
         serve-ensemble-handle-strategy-inbox
         serve-ensemble-handle-staging-transport
         serve-ensemble-handle-staging-control-plane
+        serve-ensemble-handle-staging-federation-session
+        serve-ensemble-handle-staging-control-actor
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
@@ -72,7 +84,9 @@
         reset-serve-ensemble-teardown-fault-count!)
 
 (def %serve-ensemble-teardown-faults-b (make-atomic-fxbox 0))
-(def %serve-ensemble-control-plane-ct (make-concurrent-table 16 eq? eq?-hash))
+(def %serve-ensemble-control-plane-ct (make-concurrent-table 32 eq? eq?-hash))
+(def %serve-ensemble-federation-session-ct (make-concurrent-table 32 eq? eq?-hash))
+(def %serve-ensemble-control-actor-ct (make-concurrent-table 32 eq? eq?-hash))
 
 (def (serve-ensemble-teardown-fault-count) => :fixnum
   (:- (atomic-fxbox-ref %serve-ensemble-teardown-faults-b (memory-order acquire)) :fixnum))
@@ -107,6 +121,11 @@
 (def (serve-ensemble-handle-staging-control-plane (hdl : serve-ensemble-handle))
   (concurrent-table-ref %serve-ensemble-control-plane-ct hdl #f))
 
+(def (serve-ensemble-handle-staging-federation-session (hdl : serve-ensemble-handle))
+  (concurrent-table-ref %serve-ensemble-federation-session-ct hdl #f))
+
+(def (serve-ensemble-handle-staging-control-actor (hdl : serve-ensemble-handle))
+  (concurrent-table-ref %serve-ensemble-control-actor-ct hdl #f))
 (def (alist-get/se al k (defval 0))
   (let ((p (and (list? al) (assq k al))))
     (if p (cdr p) defval)))
@@ -156,9 +175,21 @@
                (st-tr  (open-staging-transport-from-env did fallback-host: ehost))
                (st-cp  (and (staging-ensemble-wire-transport? st-tr)
                             (create-staging-control-plane-for-transport st-tr)))
+               (st-fs  (and (staging-ensemble-wire-transport? st-tr)
+                            (staging-control-plane-registry? st-cp)
+                            (create-staging-federation-session
+                              did
+                              (create-pd-staging-handoff-coordinator st-tr)
+                              st-cp)))
+               (st-ca  (and (staging-federation-session? st-fs)
+                            (spawn-staging-control-actor! ehost st-fs)))
                (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact st-tr)))
           (when (staging-control-plane-registry? st-cp)
             (concurrent-table-set! %serve-ensemble-control-plane-ct hdl st-cp))
+          (when (staging-federation-session? st-fs)
+            (concurrent-table-set! %serve-ensemble-federation-session-ct hdl st-fs))
+          (when (staging-control-actor? st-ca)
+            (concurrent-table-set! %serve-ensemble-control-actor-ct hdl st-ca))
           (when (and sinbox (current-cadence-orchestrator))
             (.call (current-cadence-orchestrator) .register-stage!
                    (.mix (.o name: 'federated-inbox-observer
@@ -180,11 +211,17 @@
                       ("federated_strategy_inbox" (if sinbox (inbox-stats sinbox) #f))
                       ("staging_transport"
                        (if (staging-ensemble-wire-transport? st-tr)
-                         (let ((base-st (staging-wire-transport-stats st-tr)))
+                         (append
+                           (staging-wire-transport-stats st-tr)
                            (if (staging-control-plane-registry? st-cp)
-                             (append base-st
-                                     `((control-plane . ,(staging-control-plane-snapshot st-cp))))
-                             base-st))
+                             `((control-plane . ,(staging-control-plane-snapshot st-cp)))
+                             '())
+                           (if (staging-federation-session? st-fs)
+                             `((federation-session . ,(federation-session-snapshot st-fs)))
+                             '())
+                           (if (staging-control-actor? st-ca)
+                             `((control-actor . ,(staging-control-actor-snapshot st-ca)))
+                             '()))
                          #f))))))
           hdl)))))
 
@@ -208,6 +245,12 @@
         (%ensemble-teardown-step! "join-engine-actor"
           (lambda ()
             (host-thread-join! (LocalActor-thread h.engine-peer) 2.0))))
+      (let ((st-ca (concurrent-table-ref %serve-ensemble-control-actor-ct hdl #f)))
+        (when (staging-control-actor? st-ca)
+          (%ensemble-teardown-step! "stop-staging-control-actor"
+            (lambda () (stop-staging-control-actor! st-ca)))))
+      (concurrent-table-delete! %serve-ensemble-control-actor-ct hdl)
+      (concurrent-table-delete! %serve-ensemble-federation-session-ct hdl)
       (concurrent-table-delete! %serve-ensemble-control-plane-ct hdl)
       (when (staging-ensemble-wire-transport? h.staging-transport)
         (%ensemble-teardown-step! "close-staging-transport"

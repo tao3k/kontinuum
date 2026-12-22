@@ -32,6 +32,10 @@
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
                  staging-sigma-recovery-status)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
+                 tri-backend-dispatch-result?
+                 tri-backend-dispatch-result-handoff-result)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)
 
 (export (import: :tao3k/kontinuum/runtime/residency/features/offheap-session/pd-delta-stream)
@@ -53,6 +57,8 @@
         cluster-peer-offheap-session
         cluster-register-staging-coordinator!
         cluster-staging-coordinator
+        cluster-register-staging-federation-session!
+        cluster-staging-federation-session
         open-pd-delta-stream!
         dispatch-pd-pipelined-handoff!
         dispatch-pd-handoff!
@@ -96,6 +102,7 @@
 (def %cluster-pd-ct (new-eq-concurrent-table 32))
 (def %cluster-oh-ct (new-eq-concurrent-table 32))
 (def %cluster-staging-ct (new-eq-concurrent-table 32))
+(def %cluster-staging-fed-ct (new-eq-concurrent-table 32))
 
 ;; Opt-in zero-shackle sidecar attaching a `pd-staging-handoff-coordinator`
 ;; to `cluster-state` (`make-cluster-state` ABI unchanged; zero overhead when unset).
@@ -108,6 +115,18 @@
 (def (cluster-staging-coordinator (cs : cluster-state))
   (let ((c (concurrent-table-ref %cluster-staging-ct cs #f)))
     (and (pd-staging-handoff-coordinator? c) (:- c pd-staging-handoff-coordinator))))
+
+;; Opt-in zero-shackle sidecar attaching an authenticated `staging-federation-session`
+;; to `cluster-state` (`make-cluster-state` ABI unchanged; zero overhead when unset).
+(def (cluster-register-staging-federation-session! (cs : cluster-state) fsess) => :void
+  (if (staging-federation-session? fsess)
+    (concurrent-table-set! %cluster-staging-fed-ct cs fsess)
+    (concurrent-table-delete! %cluster-staging-fed-ct cs))
+  (void))
+
+(def (cluster-staging-federation-session (cs : cluster-state))
+  (let ((f (concurrent-table-ref %cluster-staging-fed-ct cs #f)))
+    (and (staging-federation-session? f) (:- f staging-federation-session))))
 
 (def (cluster-register-peer-offheap-session! (cs : cluster-state) (peer-did : :string) sess) => :void
   (let ((t (:- (eq-ct-get-or-create! %cluster-oh-ct cs (lambda () (make-concurrent-table 32 equal? equal?-hash))) :object)))
@@ -207,7 +226,7 @@
     => :fixnum
     (if (null? xs)
       (fxand acc #x1FFFFFFFFFFFFF)
-      (lp (cdr xs) (fxand (fx* (fxxor acc (equal?-hash (car xs))) +fnv32-prime+) #x1FFFFFFFFFFFFF)))))
+      (lp (cdr xs) (fxand (fx* (fxand (fxxor acc (equal?-hash (car xs))) #x7FFFFFFF) +fnv32-prime+) #x1FFFFFFFFFFFFF)))))
 
 (def (%insert-scored entry sorted) => :list
   (if (null? sorted)
@@ -324,19 +343,33 @@
             (%pd-fx-add! pd stat-takeover-recs (length claimed))
             (when (pair? claimed)
               (struct-atomic-set! cluster-pd-state pd stat-last-takeovers claimed release))
-            (let* ((scoord (cluster-staging-coordinator cs))
-                   (sigma-st (if scoord
-                               (staging-sigma-recovery-status
-                                 (pd-staging-takeover-peer-sigma! scoord (fx+ ce 1)))
-                               'not-attached)))
-              `((dead-node . ,dead-node-id)
-                (cluster-epoch . ,ce)
-                (surviving-workers . ,sn)
-                (claimed-count . ,(length claimed))
-                (skipped-count . ,skipped)
-                (purged-raw-slabs . ,purged-slabs)
-                (staging-sigma-status . ,sigma-st)
-                (claimed . ,claimed)))))))))
+            (let* ((fsess  (cluster-staging-federation-session cs))
+                   (scoord (cluster-staging-coordinator cs))
+                   (eff-dead-did (or dead-did dead-node-id))
+                   (fed-rep (and fsess
+                                 (federation-failover-and-revoke-cascade!
+                                   fsess eff-dead-did (fx+ ce 1) '())))
+                   (sigma-st (cond
+                               (fed-rep
+                                (staging-sigma-recovery-status
+                                  (staging-failover-cascade-report-sigma-recovery fed-rep)))
+                               (scoord
+                                (staging-sigma-recovery-status
+                                  (pd-staging-takeover-peer-sigma! scoord (fx+ ce 1))))
+                               (else 'not-attached))))
+              (append
+                `((dead-node . ,dead-node-id)
+                  (cluster-epoch . ,ce)
+                  (surviving-workers . ,sn)
+                  (claimed-count . ,(length claimed))
+                  (skipped-count . ,skipped)
+                  (purged-raw-slabs . ,purged-slabs)
+                  (staging-sigma-status . ,sigma-st)
+                  (claimed . ,claimed))
+                (if fed-rep
+                  `((staging-failover-epoch . ,(staging-failover-cascade-report-effective-epoch fed-rep))
+                    (staging-revoked-sessions . ,(staging-failover-cascade-report-revoked-sessions fed-rep)))
+                  '())))))))))
 
 (def (cluster-install-takeover-hook! (cs : cluster-state)) => :void
   (cluster-set-worker-down-hook! cs (lambda (st dead-id _new-ep) (takeover-disconnected-node! st dead-id))))
@@ -445,9 +478,11 @@
                                                   (cp (and (list? pr) (assq 'portable-desc pr))))
                                              (if (and cp (list? (cdr cp))) (cons cp pdesc) pdesc)))
                                (eff-ehost (or ehost-opt s.ehost))
+                               (fsess  (cluster-staging-federation-session cs))
                                (scoord (cluster-staging-coordinator cs))
                                (dpeer (cluster-worker-peer dw))
-                               (raw-sid 0) (raw-cnt 0) (raw-bytes 0) (staging-saved 0) (d-stage-id #f))
+                               (raw-sid 0) (raw-cnt 0) (raw-bytes 0) (staging-saved 0)
+                               (staging-auth-reject #f) (staging-hw-route #f) (d-stage-id #f))
                           (set! hib-all (append hib-all dhibs))
                           (flight-register! tr dfid dnode dce base-ddesc)
                           (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) 1 (memory-order acquire-release))
@@ -462,6 +497,44 @@
                                      (lambda ()
                                        (let ((ddesc
                                               (cond
+                                                ((and fsess (pair? miss) (pair? delta-slabs))
+                                                 (let ((resolved (%resolve-delta-slabs miss delta-slabs)))
+                                                   (if (null? resolved)
+                                                     base-ddesc
+                                                     (let* ((d-did (or (cluster-worker-did dw) dnode))
+                                                            (kv-aname (string-append dnode "/kv"))
+                                                            (sid (%pd-fx-add! pd next-stream-id 1)))
+                                                       (set! raw-sid sid)
+                                                       (let lp-slabs ((rest resolved))
+                                                         (when (and (pair? rest) (not staging-auth-reject))
+                                                           (let* ((bp   (car rest))
+                                                                  (bidx (:- (car bp) :fixnum))
+                                                                  (u8   (:- (cdr bp) :u8vector))
+                                                                  (fres (federation-authenticated-pd-dispatch!
+                                                                          fsess d-did kv-aname bidx u8
+                                                                          (if eff-0ulp? 65536 32768) #t 400 500 10))
+                                                                  (fst  (staging-federation-dispatch-result-status fres)))
+                                                             (if (or (eq? fst 'ok) (eq? fst 'ok-ip-escape))
+                                                               (let* ((bres (staging-federation-dispatch-result-backend-result fres))
+                                                                      (hres (and (tri-backend-dispatch-result? bres)
+                                                                                 (tri-backend-dispatch-result-handoff-result bres))))
+                                                                 (set! raw-cnt (fx+ raw-cnt 1))
+                                                                 (set! raw-bytes (fx+ raw-bytes (u8vector-length u8)))
+                                                                 (set! staging-hw-route
+                                                                   (staging-federation-dispatch-result-hardware-route fres))
+                                                                 (when (pd-staging-handoff-result? hres)
+                                                                   (set! staging-saved
+                                                                     (fx+ staging-saved
+                                                                          (pd-staging-handoff-result-shannon-bytes-saved hres))))
+                                                                 (lp-slabs (cdr rest)))
+                                                               (set! staging-auth-reject fst)))))
+                                                       (append `((delta-stream-id . ,sid)
+                                                                 (delta-slab-count . ,raw-cnt)
+                                                                 (staging-transport . #t)
+                                                                 (staging-authenticated . ,(not staging-auth-reject))
+                                                                 (staging-hardware-route . ,staging-hw-route)
+                                                                 (staging-bytes-saved . ,staging-saved))
+                                                               base-ddesc)))))
                                                 ((and scoord (pair? miss) (pair? delta-slabs))
                                                  (let ((resolved (%resolve-delta-slabs miss delta-slabs)))
                                                    (if (null? resolved)
@@ -515,27 +588,37 @@
                                                                  (delta-slab-count . ,raw-cnt))
                                                                base-ddesc)))))
                                                 (else base-ddesc))))
-                                         (let ((r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
-                                           (if (flight-try-complete! tr dfid dnode)
-                                             (begin
-                                               (atomic-fxbox-fetch-add! (cluster-worker-served-b dw) 1 (memory-order relaxed))
-                                               (%merge-warm-blocks! pd dnode miss)
-                                               (affinity-put! (cluster-affinity-directory cs)
-                                                              req-id dnode dce (length prompt-hashes) "")
-                                               (cons 'ok r))
-                                             (begin
-                                               (when (and d-stage-id (fx> raw-sid 0))
-                                                 (pd-slab-stage-purge-stream! d-stage-id raw-sid))
-                                               (cons 'err "taken-over-before-decode-complete")))))))
+                                         (if staging-auth-reject
+                                           (begin
+                                             (flight-try-complete! tr dfid dnode)
+                                             (cons 'fail-closed staging-auth-reject))
+                                           (let ((r (%call-engine cs dw ['pd-decode req-id ddesc miss max-toks] timeout-s)))
+                                             (if (flight-try-complete! tr dfid dnode)
+                                               (begin
+                                                 (atomic-fxbox-fetch-add! (cluster-worker-served-b dw) 1 (memory-order relaxed))
+                                                 (%merge-warm-blocks! pd dnode miss)
+                                                 (affinity-put! (cluster-affinity-directory cs)
+                                                                req-id dnode dce (length prompt-hashes) "")
+                                                 (cons 'ok r))
+                                               (begin
+                                                 (when (and d-stage-id (fx> raw-sid 0))
+                                                   (pd-slab-stage-purge-stream! d-stage-id raw-sid))
+                                                 (cons 'err "taken-over-before-decode-complete"))))))))
                                    (begin
                                      (atomic-fxbox-fetch-add! (cluster-worker-inflight-b dw) -1 (memory-order acquire-release))
                                      (when dls (credit-lease-release! ledger dls))))))
-                            (if (not (eq? (car dout) 'ok))
-                              (if (fx< dtry 1)
-                                (begin (set! recovered? #t) (set! failed-from dnode) (decode-try (fx+ dtry 1)))
-                                `((error . decode-rpc-failed) (prefill-node . ,pnode) (decode-node . ,dnode)
-                                  (detail . ,(cdr dout)) (all-conserved . ,(credit-ledger-all-conserved? ledger))))
-                              (begin
+                            (cond
+                              ((eq? (car dout) 'fail-closed)
+                               `((status . fail-closed) (reason . ,(cdr dout))
+                                 (req-id . ,req-id) (prefill-node . ,pnode) (decode-node . ,dnode)
+                                 (staging-authenticated . #f)
+                                 (all-conserved . ,(credit-ledger-all-conserved? ledger))))
+                              ((not (eq? (car dout) 'ok))
+                               (if (fx< dtry 1)
+                                 (begin (set! recovered? #t) (set! failed-from dnode) (decode-try (fx+ dtry 1)))
+                                 `((error . decode-rpc-failed) (prefill-node . ,pnode) (decode-node . ,dnode)
+                                   (detail . ,(cdr dout)) (all-conserved . ,(credit-ledger-all-conserved? ledger)))))
+                              (else
                                 (%pd-fx-add! pd stat-handoffs 1)
                                 (%pd-fx-add! pd stat-delta-saved (delta-kv-plan-bytes-saved plan))
                                 (%pd-fx-add! pd stat-delta-sent (delta-kv-plan-bytes-to-stream plan))
@@ -553,6 +636,8 @@
                                   (delta-kv . ,(delta-kv-plan->alist plan))
                                   (raw-slabs-streamed . ,raw-cnt) (raw-slab-bytes-streamed . ,raw-bytes)
                                   (staging-bytes-saved . ,staging-saved)
+                                  (staging-authenticated . ,(and fsess (not staging-auth-reject)))
+                                  (staging-hardware-route . ,staging-hw-route)
                                   (cold-expert-misses . ,dcold) (hibernated-tickets . ,hib-all)
                                   (recovered-takeover . ,recovered?) (failed-over-from . ,failed-from)
                                   (all-conserved . ,(credit-ledger-all-conserved? ledger))
@@ -643,6 +728,7 @@
 
 (def (cluster-pd-stats (cs : cluster-state)) => :list
   (let ((pd (%get-pd cs))
+        (fsess  (cluster-staging-federation-session cs))
         (scoord (cluster-staging-coordinator cs)))
     (append
       `((pd-handoffs . ,(%pd-fx-ref pd stat-handoffs))
@@ -660,4 +746,7 @@
         (takeover-tracker . ,(takeover-tracker-stats (cluster-pd-state-tracker pd))))
       (if scoord
         `((staging-coordinator . ,(pd-staging-coordinator-stats scoord)))
+        '())
+      (if fsess
+        `((staging-federation . ,(federation-session-snapshot fsess)))
         '()))))
