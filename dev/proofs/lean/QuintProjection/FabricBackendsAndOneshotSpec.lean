@@ -1,0 +1,115 @@
+import LeanPoo.Quint.Spec
+import LeanPoo.Quint.Emit
+import QuintProjection.FabricMixinBase
+
+/-!
+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+POO-Unified `LeanPoo.Quint` Specification for Layer-4 Backend Hardware Envelopes
+and SRFI-226 One-Shot / SRFI-230 Atomics / Zero-GC Staging (`FabricBackendsAndOneshotSpec.lean`).
+
+Assembles Axes E-H from `FabricMixinBase` via `QntSpec.stack`:
+  - Axis E (`48.03`): SRFI-226 One-Shot x SRFI-230 CAS x Zero-GC Immortal Staging
+  - Axis F (`48.05`): macOS TB5 `librdma` Single-MR & Raw `rdma_enX` Envelope
+  - Axis G (`48.06`): Linux RoCEv2 & InfiniBand Zero-PFC & Doorbell Batching
+  - Axis H (`48.07`): Huawei Ascend DaVinci P2P Plane Isolation & 512B Alignment
+and derives 4 kernel-checked oracle-preserving red-team delta mutants sharing `deltaBase`.
+-/
+
+namespace Kontinuum.QuintProjection.FabricBackendsAndOneshot
+
+open LeanPoo.Quint
+open Kontinuum.QuintProjection.FabricMixinBase
+
+def positiveRuns : List QntRun :=
+  [ { name := "positiveBackendsAndOneshotLifecycleTest",
+      steps :=
+        [ .call "resumeOneshotTicketCas" [],
+          .call "resumeOneshotTicketCas" [],
+          .call "rejectLinearDmaClone" [],
+          .call "tbFiveReloadSessionStaticMr" [],
+          .call "postBatchedDoorbell" [.int 16],
+          .call "quarantineFaultedAscendDie" [],
+          .expect (.conj
+            [ v "invAll",
+              QntExpr.eq (v "ticketResumeWins") (.int 1),
+              QntExpr.eq (v "linearCloneBlocked") (.int 1),
+              QntExpr.eq (v "tbFiveMrCount") (.int 1),
+              QntExpr.eq (v "roceDoorbells") (.int 1),
+              QntExpr.eq (v "roceWrsPosted") (.int 16),
+              QntExpr.eq (v "ascendQuarantinedDies") (.int 1) ]) ] } ]
+
+def positiveSpec : QntSpec :=
+  QntSpec.stack
+    [ oneshotSrfiGcMixin,
+      tbFiveRdmaMixin,
+      roceIbFabricMixin,
+      ascendPtpFabricMixin,
+      QntSpec.addRuns positiveRuns ]
+    (QntSpec.empty "fabric_backends_and_oneshot_positive")
+
+/-! ## 4 Kernel-Checked Oracle-Preserving Red-Team Delta Mutants -/
+
+def mutantOneshotStwGcOrDoubleResume : QntSpec :=
+  mkOracleMutant positiveSpec "neg_oneshot_stw_gc_or_double_resume"
+    (QntSpec.replaceActionUpdate "resumeOneshotTicketCas"
+      "ticketResumeWins" (QntExpr.add (v "ticketResumeWins") (.int 1)))
+
+def mutantTbFiveMrExhaustionLeak : QntSpec :=
+  mkOracleMutant positiveSpec "neg_tb_five_mr_exhaustion_leak"
+    (QntSpec.replaceActionUpdate "tbFiveReloadSessionStaticMr"
+      "tbFiveMrCount" (QntExpr.add (v "tbFiveMrCount") (.int 1)))
+
+def mutantRocePfcPauseStormDeadlock : QntSpec :=
+  mkOracleMutant positiveSpec "neg_roce_pfc_pause_storm_deadlock"
+    (QntSpec.injectAction
+      { name := "bugTriggerRocePfcDeadlock",
+        updates := [("rocePfcDeadlocks", QntExpr.add (v "rocePfcDeadlocks") (.int 1))] })
+
+def mutantAscendSubFiveTwelveOrUbContention : QntSpec :=
+  mkOracleMutant positiveSpec "neg_ascend_sub512_or_ub_contention"
+    (QntSpec.injectAction
+      { name := "bugAscendSub512AndUbCollision",
+        updates :=
+          [ ("ascendUbPlaneContention", .int 1),
+            ("ascendSub512Fixpipe", .int 1) ] })
+
+theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
+    mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
+    mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantTbFiveMrExhaustionLeak_preserves_oracle :
+    mutantTbFiveMrExhaustionLeak.vars = positiveSpec.vars ∧
+    mutantTbFiveMrExhaustionLeak.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantRocePfcPauseStormDeadlock_preserves_oracle :
+    mutantRocePfcPauseStormDeadlock.vars = positiveSpec.vars ∧
+    mutantRocePfcPauseStormDeadlock.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
+theorem mutantAscendSubFiveTwelveOrUbContention_preserves_oracle :
+    mutantAscendSubFiveTwelveOrUbContention.vars = positiveSpec.vars ∧
+    mutantAscendSubFiveTwelveOrUbContention.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
+def artifact : QntArtifact where
+  relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
+  header :=
+    "// SPDX-FileCopyrightText: 2026 tao3k team and Contributors\n" ++
+    "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
+    "//\n" ++
+    "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
+    "// POO-unified Axes E-H: SRFI-226 One-Shot / SRFI-230 / Zero-GC, macOS TB5 librdma,\n" ++
+    "// Linux RoCEv2/IB libibverbs, and Huawei Ascend DaVinci P2P + 4 red-team delta mutants."
+  positive := positiveSpec
+  mutants :=
+    [ mutantOneshotStwGcOrDoubleResume,
+      mutantTbFiveMrExhaustionLeak,
+      mutantRocePfcPauseStormDeadlock,
+      mutantAscendSubFiveTwelveOrUbContention ]
+  deltaBase := some "fabric_backends_and_oneshot_base"
+
+end Kontinuum.QuintProjection.FabricBackendsAndOneshot

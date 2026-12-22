@@ -48,7 +48,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 9 consolidated architectural views (=31.01..31.09=) |
-| =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 14 settled subsystem specs (=41.01..48.01=, 271 SysML =REQ-*=s) |
+| =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 20 settled subsystem specs (=41.01..48.07=, 279 SysML =REQ-*=s) |
 | =50-59= | =docs/50-59-decisions/= | =kontinuum.adr-strict.v1= / =kontinuum.sdd.adr.v1= | 8 binding domain decision records (=51.01..58.01=) |
 
 ** 00.00.20 User Deployment & Topology Plane (10-19)
@@ -117,6 +117,12 @@ Consolidated from all 159 historical design drafts with 100% formal conservation
 - [[file:40-49-specs/47.02-causal-ir-frontier-and-adaptive-depth-exit.org][47.02 Causal-IR Serving Bridge, Counterfactual Refutation & Margin-Certified Depth Exit]]
 - [[file:40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org][47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations]]
 - [[file:40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01 Distributed Ensemble Federation, Cluster EPP Routing & Proof-Carrying Cartridge Mesh]]
+- [[file:40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org][48.02 Layer-4 Universal Staging Ring, Shannon First Law x Roofline Compression & Thin C ABI]]
+- [[file:40-49-specs/48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org][48.03 SRFI-226 One-Shot Delimited Continuations, SRFI-230 Atomic Memory Orders & Zero-GC Immortal Staging Theory]]
+- [[file:40-49-specs/48.04-bucket-zero-byzantine-crdt-gossip-fabric.org][48.04 Bucket-0 Super-Byzantine CRDT Gossip, Merkle Bloom Discovery & Law-3 Staging Firewall]]
+- [[file:40-49-specs/48.05-macos-tb5-librdma-staging-fabric.org][48.05 macOS Thunderbolt 5 RDMA (librdma / AppleThunderboltRDMA) Universal Staging Fabric]]
+- [[file:40-49-specs/48.06-linux-rocev2-infiniband-libibverbs-fabric.org][48.06 Linux RoCEv2 & InfiniBand (libibverbs) Lossy-Tolerant UC, Doorbell Batching & RDMA_WRITE_WITH_IMM Fabric]]
+- [[file:40-49-specs/48.07-huawei-ascend-davinci-p2p-hixl-fabric.org][48.07 Huawei Ascend DaVinci P2P (UnifiedBus / HIXL / UDMA) Contiguous Staging Fabric]]
 
 ** 00.00.60 Binding Domain Architectural Decisions Plane (50-59)
 :PROPERTIES:

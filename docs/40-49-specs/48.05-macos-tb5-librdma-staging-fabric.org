@@ -1,0 +1,133 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 48.05 macOS Thunderbolt 5 RDMA (librdma / AppleThunderboltRDMA) Universal Staging Fabric
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 48.05 macOS Thunderbolt 5 RDMA (librdma / AppleThunderboltRDMA) Universal Staging Fabric :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-48-05-macos-tb5-librdma-staging-fabric
+:CUSTOM_ID: jd-48-05
+:JD_AREA: 40-49
+:JD_ID: 48.05
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumMacosThunderboltRdmaFabric
+:IMPL_INTERFACE: runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host
+:SETTLEMENT_FIXTURE: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
+:QUINT_SPEC: dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_SPEC :: [[file:48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 32 MiB Staging Ring & Shannon-Roofline ABI]]
+- PEER_SPEC :: [[file:48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 SRFI-226 One-Shot & Zero-GC Staging Theory]]
+- PEER_SPEC :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
+- PEER_SPEC :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host][ensemble-actor-host]]
+- CODE_CONTRACT :: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][RooflineContractMixin.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
+:END:
+
+Dedicated hardware-physics and systems specification for running Kontinuum's Layer-4 Universal Staging Ring over *Apple macOS 26.2+ Thunderbolt 5 RDMA* (=librdma= / =AppleThunderboltRDMA=, Apple Technical Note TN3205), systematically refuting the real failure modes observed in MLX JACCL and EXO Mac Studio clusters.
+
+** 48.05.10 Architecture, Apple TN3205 Silicon/Driver Envelope & Why Naive MLX/EXO/Mooncake Fails on TB5
+:PROPERTIES:
+:CUSTOM_ID: jd-48-05-10
+:END:
+
+#+begin_invariant
+On macOS Thunderbolt 5 (librdma), every Kontinuum process MUST register strictly ONE static 32 MiB Memory Region (mrCount == 1) and ONE Protection Domain (pdCount == 1) for its full lifetime (zero dynamic per-tensor ibv_reg_mr, zero EMUU KV UMA pinning), bind raw rdma_enX interfaces bypassing macOS bridge0, enforce activeUcQps <= 10, outstandingWrs <= 4095, and single-frame bytes <= 8 MiB < 16,773,120 B with strict per-bucket TX_len == RX_len matching, and detect UC wire drops exclusively via remote Plane-B Fast-NACK/timeout with identical epoch_seq IP escape over :std/ensemble.
+#+end_invariant
+
+Apple Technical Note *TN3205* (macOS 26.2+ RDMA over Thunderbolt 5, enabled via Recovery OS =rdma_ctl enable=) and empirical stress testing across MLX (=JACCL= backend) and EXO Mac Studio clusters expose six non-negotiable hardware/driver laws that break conventional GPU RDMA engines:
+
+1. *Kernel MR/PD Exhaustion Cliff (~100 MR Ceiling -> Reboot-Required =errno 60=)*:
+   - Conventional engines (Mooncake TransferEngine, NIXL, dynamic MLX/EXO scripts) dynamically register/deregister Memory Regions per KV block or per model reload.
+   - Empirical =libibverbs= stress tests against =AppleThunderboltRDMA= hit a hard ceiling near *~100 Memory Regions per device*, and repeated PD/MR churn leaks kernel-tracked driver handles until =errno 60 (ETIMEDOUT)= wedges the RDMA stack, requiring a full macOS reboot to recover.
+   - *Kontinuum Refutation*: Register *strictly 1 static 32 MiB staging MR* (=IBV_ACCESS_LOCAL_WRITE=) and *1 PD* at process boot; never register or pin =EMUU KV= slabs (also preserving Apple IOGPU + WindowServer UMA headroom under Law 29).
+
+2. *UC-Only Transport & 10-QP Hard Hardware Ceiling*:
+   - =AppleThunderboltRDMA= supports *exclusively Unreliable Connection (=IBV_QPT_UC=)*—no RC and no UD—with a hard ceiling of *10 UC QPs per interface* and *4,095 outstanding Work Requests*.
+   - *Kontinuum Solution*: Maintain a topology/affinity hot-set of at most 10 direct neighbor UC QPs (each owned by a single-writer native Gerbil =actor-thread= with WR doorbell batching); peers with =peer_slot >= 10= return =K_ERR_QP_CAP_EVICT= in O(1) and deflect transparently onto =:std/ensemble= IP/kqueue lanes carrying the identical 64B =k_capsule_hdr_t=.
+
+3. *Raw =rdma_enX= Binding vs. =bridge0= =EINVAL (errno 22)= RTR Trap*:
+   - macOS automatically aggregates Thunderbolt ports into a logical Thunderbolt Bridge (=bridge0=). Passing a bridged interface to =ibv_modify_qp(INIT -> RTR)= fails with =errno 22 (EINVAL)=.
+   - *Kontinuum Solution*: =:std/ensemble= control-plane handshake enumerates raw =rdma_enX= verbs devices, verifies non-bridged GID indices before QP transition, and exchanges =(QPN, GID, bucket_offsets, UCAN_cap_slots)= over authenticated TLS/DID control streams without any external =librdmacm= daemon.
+
+4. *Strict =TX_len == RX_len= Matching & 16,773,120 B Message Cap*:
+   - TB5 RDMA requires exact send/receive length agreement and rejects messages > 16,773,120 B (~16 MiB).
+   - *Kontinuum Solution*: Every bucket class has a compile-time-fixed frame length (=4 KiB / 64 KiB / 1 MiB / 8 MiB=, strictly < 16,773,120 B) paired with dedicated fixed-size RX queues replenished by E-cores, making length mismatch structurally impossible (=txRxLenMismatch == 0=).
+
+5. *Why Local =tx_cq= Completion Cannot Detect UC Drops*:
+   - Under =IBV_QPT_UC=, =ibv_poll_cq(tx_cq)= reports =IBV_WC_SUCCESS= as soon as local DMA finishes reading the send slot—even if the TB5 cable drops the frame in transit.
+   - *Kontinuum Solution*: =tx_cq= exclusively releases the sender's per-bucket free-slot bitmap; remote drop recovery triggers via Plane-B Fast-NACK or micro-quantum timeout, re-sending the exact =epoch_seq= capsule over the parallel =:std/ensemble= IP escape ring with receiver-side O(1) idempotent deduplication.
+
+6. *Roofline × Shannon First Law Over 80 Gbps TB5*:
+   - Raw 80 Gbps (~10 GB/s) TB5 saturates immediately if shipping uncompressed 8-64 MiB KV caches per turn. By transmitting Shannon-source-coded 5x-19x PD collapse capsules (Bucket 2) and <= 2 KiB CRDT/Bloom pulses (Bucket 0), Kontinuum lifts effective semantic transfer bandwidth to *50-190 GB/s equivalent* across desktop Mac Studios with < 150 ns P-core quantum harvest.
+
+** 48.05.20 TB5 Hardware Envelope & Budget Table
+:PROPERTIES:
+:CUSTOM_ID: jd-48-05-20
+:END:
+
+| Apple TN3205 Hardware Limit | Raw Hardware Value | Kontinuum Enforced Invariant | Overflow / Escape Behavior |
+|-----------------------------+--------------------+------------------------------+----------------------------|
+| Transport Service Type | =IBV_QPT_UC= only | Dual-plane UC fast lane + =:std/ensemble= IP escape | Remote Fast-NACK / timeout -> IP retry with same =epoch_seq= |
+| Max Active Queue Pairs | 10 UC QPs / iface | =activeUcQps <= 10= (=peer_slot in 0..9=) | =peer_slot >= 10= -> =K_ERR_QP_CAP_EVICT= -> IP mux |
+| Max Outstanding WRs | 4,095 WRs | Bounded per-QP ring (=<= 256= slots × <= 10 QPs = 2,560 <= 4,095) | Backpressure -> =K_ERR_RING_FULL= -> IP escape |
+| Max Single Message Size | 16,773,120 B | Bucket 3 fixed 8,388,608 B (=8 MiB=, 50% headroom) | Fail-closed pre-send rejection if payload > 8,388,544 B |
+| Driver MR / PD Ceiling | ~100 MRs (leak -> reboot) | Strictly 1 static 32 MiB MR + 1 PD per process (=mrCount == 1=) | Zero dynamic =ibv_reg_mr=; 0 EMUU KV page pinning |
+| Interface Topology | Raw =rdma_enX= only | Reject =bridge0= before =INIT -> RTR= transition | Fail-closed downgrade to =K_PROV_IP_BYPASS= |
+
+** 48.05.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-48-05-30
+:END:
+
+*** Requirement: REQ-USRF-7 — Apple TN3205 Single-MR, 10-QP & Raw =rdma_enX= Compliance
+:PROPERTIES:
+:ID: kont-design-48-05-req-usrf-7
+:SYSML_REQ: REQ-USRF-7
+:REQ_MODALITY: MUST
+:END:
+macOS TB5 =librdma= endpoints MUST maintain =mrCount == 1=, =activeUcQps <= 10=, =outstandingWrs <= 4095=, =maxFrameBytes <= 8388608=, =bridgeZeroBound == 0=, =txRxLenMismatch == 0=, and =silentUcDrops == 0=.
+
+**** Scenario: 16-Node Mac Studio Mesh Under Continuous Model Reloads & Cable Glitch
+- WHEN a node runs 1,000 sessions across 16 peers over TB5 with 12.5% transient UC drop injection
+- THEN =mrCount= remains strictly 1 (0 driver leaks), peers 0..9 use direct UC QPs, peers 10..15 deflect cleanly to IP, and dropped UC capsules recover idempotently via Fast-NACK with 0 duplicate commits.
+
+** 48.05.40 Failure Modes, Empirical Refutations & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-48-05-40
+:END:
+
+| Adversarial Mutant / Field Failure | Empirical Cause (TN3205 / MLX / EXO) | Fail-Closed Formal & Runtime Refutation |
+|------------------------------------+--------------------------------------+-----------------------------------------|
+| =neg_tb_five_mr_exhaustion_leak= | Dynamic per-tensor =ibv_reg_mr= exceeds ~100 MR cap -> =errno 60= reboot | Refuted by =naive_tb_five_dynamic_mr_exhaustion_bound_refuted= (=mrCount == 1=) |
+| =neg_ten_qp_overflow_without_ip_deflection= | Opening 11th UC QP fails hardware limit | Refuted by =invTenQpAndUcIdempotentEscape= (=activeUcQps <= 10=) |
+| =bridge0= RTR =EINVAL (errno 22)= | Binding bridged Thunderbolt interface fails QP state machine | Rejected pre-RTR; raw =rdma_enX= probe + IP bypass fallback |
+| =neg_txcq_only_uc_drop_silently_loses_frame= | Treating local =tx_cq= success as remote UC delivery drops frames silently | Refuted by =naive_txcq_only_uc_drop_detection_law_refuted= + Fast-NACK escape |
+
+** 48.05.50 Verification, Settlement Gate & References
+:PROPERTIES:
+:CUSTOM_ID: jd-48-05-50
+:END:
+
+- Implementation Contract: [[file:../../runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host][runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/macos-tb-five-librdma-fabric.sysml][macos-tb-five-librdma-fabric.sysml]]
+- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
+- Emitted Quint Spec: [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]]
+- Primary References:
+  1. Apple Developer Documentation, *Technical Note TN3205: RDMA over Thunderbolt 5 on macOS 26.2+* (=librdma=, =rdma_ctl=, 10 UC QP / 4,095 WR / 16,773,120 B envelope).
+  2. Apple MLX Distributed =JACCL= Backend & EXO Mac Studio TB5 RDMA stress studies (=AppleThunderboltRDMA= ~100 MR ceiling, =bridge0= =EINVAL=, PD/MR exhaustion =errno 60=).

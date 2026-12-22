@@ -5,6 +5,8 @@ import QuintProjection.EmmuFederatedFabricSpec
 import QuintProjection.EmmuSlabArenaCowSsmSpec
 import QuintProjection.ActorOffheapLanePipelineSpec
 import QuintProjection.ActorTransportWireDirectReplySpec
+import QuintProjection.UniversalStagingRingFabricSpec
+import QuintProjection.FabricBackendsAndOneshotSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -48,6 +50,14 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/actor_transport_wire_direct_reply_adversarial.qnt"
       "actor_transport_wire_direct_reply_adversarial"
-      (fun _ => ActorTransportWireDirectReply.artifact) ]
+      (fun _ => ActorTransportWireDirectReply.artifact),
+    mkTarget
+      "dev/proofs/quint/universal_staging_ring_fabric_spec.qnt"
+      "universal_staging_ring_fabric_positive"
+      (fun _ => UniversalStagingRingFabric.artifact),
+    mkTarget
+      "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
+      "fabric_backends_and_oneshot_positive"
+      (fun _ => FabricBackendsAndOneshot.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 48.04 Bucket-0 Super-Byzantine CRDT Gossip, Merkle Bloom Discovery & Law-3 Staging Firewall
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 48.04 Bucket-0 Super-Byzantine CRDT Gossip, Merkle Bloom Discovery & Law-3 Staging Firewall :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-48-04-bucket-zero-byzantine-crdt-gossip-fabric
+:CUSTOM_ID: jd-48-04
+:JD_AREA: 40-49
+:JD_ID: 48.04
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumBucketZeroByzantineCrdtGossipFabric
+:IMPL_INTERFACE: std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract
+:SETTLEMENT_FIXTURE: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
+:QUINT_SPEC: dev/proofs/quint/universal_staging_ring_fabric_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_SECTION :: [[file:48.01-distributed-federation-epp-and-cartridge-mesh.org::#jd-48-01-10][48.01.10 Distributed Federation & EPP]]
+- PEER_SECTION :: [[file:48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 32 MiB Staging Ring & Shannon-Roofline ABI]]
+- PEER_SECTION :: [[file:48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 SRFI-226 One-Shot & Zero-GC Staging Theory]]
+- PEER_SECTION :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
+- PEER_SECTION :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
+- PEER_SECTION :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
+- CODE_CONTRACT :: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][ByzantinePcmPacketContract]]
+- CODE_CONTRACT :: [[file:../../std/algorithms/epistemic-fabric-governor.ss::EpistemicFabricGovernorContract][EpistemicFabricGovernorContract]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
+- QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
+:END:
+
+Modular transport-edge Byzantine security specification fusing Bucket 0 (4 KiB fixed frames) directly with Kontinuum's Zero-Authority Super-Byzantine CRDT Bitset, 256-bit Merkle Prefix Bloom inventory, and Law-3 conformal risk firewall.
+
+** 48.04.10 Architecture, Bucket-0 Frame Geometry & Join-Semilattice Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-48-04-10
+:END:
+
+#+begin_invariant
+Every Bucket-0 (4096 B) gossip pulse MUST encapsulate the 64B idempotent capsule header, 2048B L1 Super-Byzantine CRDT bitset delta, 64B 256-bit Merkle Prefix Bloom seal, and <= 256B revocation-epoch/lease summary inside a single hardware frame; CRDT merges MUST form an associative, commutative, idempotent join-semilattice over lossy UC/UD links with zero consensus rounds; and E-core staging validation MUST reject any risk_lcb_mnats > 105, bit-tamper, or stale revocation_epoch within <= 500 us/frame before touching Plane A.
+#+end_invariant
+
+Because the combined CRDT + Bloom + revocation payload totals 2,432 bytes (strictly <= 4,096 B), Bucket 0 turns raw lossy RDMA UC/UD pulses into self-verifying epidemic convergence ticks that ignore untrusted peer vote counts and survive up to N-1 Byzantine peers without Plane-A poisoning or 120Hz frame drops.
+
+| Bucket-0 Component | Byte Size | Algebraic / Security Property | Authoritative Pure-Scheme Engine |
+|--------------------+-----------+-------------------------------+----------------------------------|
+| =k_capsule_hdr_t= | 64 B | 16B SIMD aligned, =epoch_seq=, =ucan_cap_slot=, =risk_lcb_mnats <= 105= | =std/algorithms/fabric-staging-ring.ss= |
+| Super-Byzantine CRDT Bitset | 2,048 B | 512 x u32 join-semilattice (bitwise-OR: comm, assoc, idem) | =std/algorithms/byzantine-epistemic-mesh.ss= |
+| Merkle Prefix Bloom + SHA-256 Seal | 64 B | Zero-false-negative prefix discovery across cluster nodes | =runtime/emmu-kv/federated-bloom-inventory.ss= |
+| Burn-Lease & Revocation Epoch | <= 256 B | Monotonic revocation fence blocking stale replay | =std/algorithms/epistemic-fabric-governor.ss= |
+| Reserve / Alignment Slack | 1,664 B | Future proof-carrying lemma digest extensions | Strictly <= 4,096 B single hardware frame |
+
+** 48.04.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-48-04-20
+:END:
+
+*** Requirement: REQ-USRF-5 — Bucket-0 Lossy UC/UD Super-Byzantine CRDT Join-Semilattice Convergence
+:PROPERTIES:
+:ID: kont-design-48-04-req-usrf-5
+:SYSML_REQ: REQ-USRF-5
+:REQ_MODALITY: MUST
+:END:
+Bucket-0 gossip frames MUST merge via associative, commutative, idempotent CRDT join-semilattice operations over lossy UC/UD links without consensus rounds or peer-vote trust.
+
+**** Scenario: Epidemic Convergence Under Out-Of-Order Lossy UC Pulses
+- WHEN Bucket-0 frames arrive duplicated, reordered, or partially dropped over TB5/RoCEv2 UC
+- THEN local CRDT bitsets converge deterministically with zero retransmission stalls and zero Plane-A locks.
+
+*** Requirement: REQ-USRF-6 — Law-3 Conformal Risk & E-Core Anti-DoS Staging Firewall
+:PROPERTIES:
+:ID: kont-design-48-04-req-usrf-6
+:SYSML_REQ: REQ-USRF-6
+:REQ_MODALITY: MUST
+:END:
+E-core staging verification MUST reject any capsule with =risk_lcb_mnats > 105=, FNV-1a/CRC32C mismatch, or stale =revocation_epoch= inside the 32 MiB staging ring within =<= 500 us/frame=, keeping Plane-A poison strictly 0.
+
+**** Scenario: Byzantine Flood & Conformal Risk Redline Attack (106 milli-nats)
+- WHEN a malicious peer floods Bucket-0 frames or injects a capsule with =risk_lcb_mnats = 106= or 1-bit payload corruption
+- THEN the staging ring returns =K_ERR_INTEGRITY= fail-closed, excess flood frames are shed past the 500 us E-core clamp, and 0 bytes of Plane-A state are mutated.
+
+** 48.04.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-48-04-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| =neg_byzantine_high_risk_poisons_plane_a= | Admitting =risk_lcb_mnats = 106= (> 105 redline) corrupts Plane-A serving state | Refuted by =naive_unverified_conformal_risk_plane_a_bound_refuted= and =invByzantineLawThreeZeroPoison= |
+| E-Core Anti-DoS Budget Breach | Unbounded verification starves 120Hz VSync headroom under line-rate flood | Clamped at =<= 500 us/frame= in =byzantineBucketZeroGossipMixin= and =fabricRingProtocol= |
+
+** 48.04.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-48-04-40
+:END:
+
+- Implementation Contract: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/bucket-zero-byzantine-crdt-gossip-fabric.sysml][bucket-zero-byzantine-crdt-gossip-fabric.sysml]]
+- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]
+- Emitted Quint Specification: [[file:../../dev/proofs/quint/universal_staging_ring_fabric_spec.qnt][universal_staging_ring_fabric_spec.qnt]]
+- Primary Literature:
+  1. M. Shapiro, N. Preguiça, C. Baquero, M. Zawirski, *"Conflict-Free Replicated Data Types"*, SSS 2011.
+  2. H. Sanjuán, S. Poyhtari, P. Teixeira, I. Psaras, *"Merkle-CRDTs: Merkle-DAGs meet CRDTs"*, arXiv:2004.00107 (2020).
+  3. M. Kleppmann, *"Making CRDTs Byzantine Fault Tolerant"*, PaPoC 2022 (EuroSys Workshop).

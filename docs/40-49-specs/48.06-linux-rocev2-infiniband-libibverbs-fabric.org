@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 48.06 Linux RoCEv2 & InfiniBand (libibverbs) Lossy-Tolerant UC, Doorbell Batching & RDMA_WRITE_WITH_IMM Fabric
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 48.06 Linux RoCEv2 & InfiniBand (libibverbs) Lossy-Tolerant UC, Doorbell Batching & RDMA_WRITE_WITH_IMM Fabric :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-48-06-linux-rocev2-infiniband-libibverbs-fabric
+:CUSTOM_ID: jd-48-06
+:JD_AREA: 40-49
+:JD_ID: 48.06
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumLinuxRoceInfinibandFabric
+:IMPL_INTERFACE: runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel
+:SETTLEMENT_FIXTURE: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
+:QUINT_SPEC: dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_SPEC :: [[file:48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 32 MiB Staging Ring & Shannon-Roofline ABI]]
+- PEER_SPEC :: [[file:48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 SRFI-226 One-Shot & Zero-GC Staging Theory]]
+- PEER_SPEC :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
+- PEER_SPEC :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel][peer-channel]]
+- CODE_CONTRACT :: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][RooflineContractMixin.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
+:END:
+
+Dedicated systems and networking specification for Kontinuum's Layer-4 Universal Staging Ring over *Linux RoCEv2 (commodity Ethernet) and lossless InfiniBand* (=libibverbs= / ConnectX-7/8), synthesizing the frontier RDMA systems literature (*Kalia et al. ATC 2016*, *eRPC NSDI 2019*, *DCQCN SIGCOMM 2015*, *HPCC SIGCOMM 2019*, *AWS SRD IEEE Micro 2020*, *Mooncake FAST 2025*, *DeepEP/IBGDA 2025*) with Shannon First Law compression.
+
+** 48.06.10 Architecture, Frontier RDMA Physics & Refuting Naive RC+PFC Datacenter Fabrics
+:PROPERTIES:
+:CUSTOM_ID: jd-48-06-10
+:END:
+
+#+begin_invariant
+On Linux RoCEv2, Kontinuum MUST run lossy-tolerant UC (and Bucket-0 UD/UC gossip) with ECN/INT/RTT congestion pricing and :std/ensemble multi-path IP escape—eliminating IEEE 802.1Qbb PFC pause storms and cyclic PFC deadlocks (pfcDeadlockCount == 0); every QP MUST bind to a single-writer Gerbil actor-thread under ibv_alloc_td (IBV_THREAD_DOMAIN, qpMutexCount == 0) using chained WR doorbell batching (1 MMIO write per <= 32 WRs); and lossless InfiniBand lanes MAY upgrade to one-sided IBV_WR_RDMA_WRITE_WITH_IMM encoding (bucket_cls << 24) | slot_idx while preserving the 64B k_capsule_hdr_t boundary and Shannon First Law compression.
+#+end_invariant
+
+Mainstream disaggregated LLM serving stacks (Mooncake TransferEngine, NIXL, vLLM-RDMA) inherit three structural pathologies from classical RC-over-RoCEv2 designs that Kontinuum refutes from first principles:
+
+1. *Refuting IEEE 802.1Qbb PFC Deadlock & Pause Storms (DCQCN SIGCOMM 2015; HPCC SIGCOMM 2019; AWS SRD IEEE Micro 2020)*:
+   - Reliable Connection (=RC=) over RoCEv2 collapses on single packet drops (go-back-N hardware retransmission timeouts), forcing operators to enable link-layer PFC pause frames. Under disaggregated Prefill-to-Decode KV bursts and MoE all-to-all microbursts, PFC propagates XOFF backward across Clos switches, triggering *pause storms* and *cyclic PFC deadlocks* that freeze unrelated tenants.
+   - *eRPC* (Kalia et al., NSDI 2019) and *AWS SRD* (IEEE Micro 2020) proved that *lossy-tolerant datagram/unreliable transports + lightweight software recovery + multi-path spraying* beat RC+PFC on tail latency (P99.9) at 10M RPCs/sec/core.
+   - *Kontinuum Synthesis*: Run RoCEv2 buckets on *lossy-tolerant UC* (with *UD* optional for Bucket-0 epidemic CRDT gossip—zero retransmit needed!). When ECN/INT/RTT telemetry signals switch queue buildup (HPCC-style), Kontinuum's Scheme congestion pricer dynamically trims speculative lookahead depth and deflects latency-sensitive control capsules onto =:std/ensemble= multi-path =io_uring=/IP lanes—achieving *zero PFC deadlocks* even on lossy commodity Ethernet.
+
+2. *Refuting NIC QPC Cache Thrashing & PCIe MMIO Doorbell Saturation (Kalia et al., USENIX ATC 2016)*:
+   - Kalia et al. (ATC 2016) exposed two dominant hardware cliffs on ConnectX RNICs:
+     - (a) Posting 1 WR per =ibv_post_send= wastes PCIe Gen4/5 MMIO transactions on per-packet doorbell writes. *Doorbell batching* (chaining =16-32= WRs via =wr.next= into one =ibv_post_send=) amortizes PCIe overhead by up to 32x.
+     - (b) Opening hundreds of RC QPs overflows the RNIC's on-chip SRAM QP Context (=QPC=) cache, causing PCIe cache-miss stalls on every packet.
+     - (c) Concurrent threads calling =ibv_post_send= on a shared QP trigger internal =libibverbs= =pthread_mutex= contention.
+   - *Kontinuum Solution*: Bound active direct QPs to the compact hot-set (=<= 10= by default, tunable strictly below RNIC QPC SRAM capacity), bind each QP to a *single-writer native Gerbil =actor-thread=* using =ibv_alloc_td= (=IBV_THREAD_DOMAIN=, stripping all internal Verbs mutexes!), and batch up to 32 capsules from =LFQueue= per MMIO doorbell.
+
+3. *Lossless InfiniBand Fast-Path (=RDMA_WRITE_WITH_IMM=) & Competing with Mooncake (FAST 2025) / DeepEP IBGDA (2025)*:
+   - *Mooncake* (USENIX FAST 2025) and *DeepSeek DeepEP / IBGDA* (2025) achieve ultra-low latency by eliminating CPU bounce copies on lossless InfiniBand fabrics—yet still ship raw gigabytes of uncompressed KV tensors across pinned GPU HBM pools.
+   - On lossless InfiniBand, Kontinuum's exact same 32 MiB 4-bucket arena switches its thin actuator opcode to =IBV_WR_RDMA_WRITE_WITH_IMM=, writing directly into the peer's remote staging slot and embedding =(bucket_cls << 24) | slot_idx= in the 32-bit Immediate CQE (=IBV_WC_RECV_RDMA_WITH_IMM=). Combined with 5x-19x Shannon First Law capsule compression, a single 400 Gbps NDR InfiniBand port delivers *250-950 GB/s effective semantic transfer bandwidth* without pinning a single byte of main =EMUU KV= memory.
+
+** 48.06.20 RoCEv2 vs. InfiniBand Transport Profile Matrix
+:PROPERTIES:
+:CUSTOM_ID: jd-48-06-20
+:END:
+
+| Fabric Dimension | RoCEv2 (Lossy Commodity Ethernet) | InfiniBand (Lossless HDR/NDR) | Kontinuum Invariant |
+|------------------+-----------------------------------+-------------------------------+---------------------|
+| Data Bucket Opcode | =IBV_WR_SEND= over =IBV_QPT_UC= | =IBV_WR_RDMA_WRITE_WITH_IMM= (32-bit slot imm) | Identical 64B =k_capsule_hdr_t= & 32 MiB MR |
+| Bucket-0 Gossip | =IBV_QPT_UC= or =IBV_QPT_UD= (0 retransmit) | =IBV_QPT_UD= / multicast CRDT join | Associative/commutative/idempotent join |
+| Congestion / Loss | ECN/INT/RTT pricing + =:std/ensemble= IP escape | Credit-based IB link layer + Fast-NACK fallback | =pfcDeadlockCount == 0= |
+| Concurrency Binding | =ibv_alloc_td= + single-writer QP Actor | =ibv_alloc_td= + single-writer QP Actor | =qpMutexCount == 0=, =1-32= WR/doorbell |
+| Effective Roofline | 100-400 Gbps × 5-19x Shannon compression | 400 Gbps NDR × 5-19x Shannon compression | Semantic AI exceeds NIC ridge point |
+
+** 48.06.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-48-06-30
+:END:
+
+*** Requirement: REQ-USRF-8 — Zero-PFC-Deadlock RoCEv2 UC, Doorbell Batching & IB Immediate Delivery
+:PROPERTIES:
+:ID: kont-design-48-06-req-usrf-8
+:SYSML_REQ: REQ-USRF-8
+:REQ_MODALITY: MUST
+:END:
+Linux =libibverbs= lanes MUST maintain =pfcDeadlockCount == 0=, =qpMutexCount == 0=, =1 <= wrBatchSize <= 32=, =mmioDoorbells <= wrPosted=, and =qpcCacheThrash == 0=.
+
+**** Scenario: RoCEv2 Microburst Under Lossy Ethernet Without PFC
+- WHEN 8 P-cores emit 10,000 Bucket-0/1/2 capsules across a lossy RoCEv2 switch with PFC disabled and 12.5% synthetic drop/ECN marking
+- THEN the single-writer =ibv_thread_domain= actor chains <= 32 WRs per MMIO doorbell, Bucket-0 CRDT converges without retransmission, and dropped Bucket-2 capsules recover idempotently via =:std/ensemble= IP bypass with 0 PFC pause storms.
+
+** 48.06.40 Failure Modes, Literature Refutations & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-48-06-40
+:END:
+
+| Adversarial Mutant / Mainstream Anti-Pattern | Literature Root Cause | Fail-Closed Formal & Runtime Refutation |
+|----------------------------------------------+-----------------------+-----------------------------------------|
+| =neg_roce_pfc_pause_storm_deadlock= | RC + IEEE 802.1Qbb PFC cyclic pause deadlock (DCQCN/HPCC/SRD) | Refuted by =naive_roce_pfc_deadlock_bound_refuted= and lossy-tolerant UC + IP escape |
+| Unbatched 1-WR-per-doorbell posting | PCIe MMIO saturation limits packet rate (Kalia et al. ATC 2016) | Refuted by =naive_unbatched_doorbell_opt_refuted= (chained WR batching <= 32) |
+| Multi-threaded shared-QP mutex locking | Internal =libibverbs= lock destroys multicore scaling | Refuted by =ibv_alloc_td= + single-writer Gerbil =actor-thread= (=qpMutexCount == 0=) |
+
+** 48.06.50 Verification, Settlement Gate & Literature References
+:PROPERTIES:
+:CUSTOM_ID: jd-48-06-50
+:END:
+
+- Implementation Contract: [[file:../../runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel][runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/linux-roce-infiniband-fabric.sysml][linux-roce-infiniband-fabric.sysml]]
+- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
+- Emitted Quint Spec: [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]]
+- Primary Literature:
+  1. A. Kalia, M. Kaminsky, D. G. Andersen, *"Design Guidelines for High Performance RDMA Systems"*, USENIX ATC 2016.
+  2. A. Kalia, M. Kaminsky, D. G. Andersen, *"Datacenter RPCs can be General and Fast"* (eRPC), USENIX NSDI 2019.
+  3. Y. Zhu et al., *"Congestion Control for Large-Scale RDMA Deployments"* (DCQCN), ACM SIGCOMM 2015.
+  4. Y. Li et al., *"HPCC: High Precision Congestion Control"*, ACM SIGCOMM 2019.
+  5. L. Shalev et al., *"A Cloud-Optimized Transport Protocol for Elastic and Scalable HPC"* (AWS SRD), IEEE Micro 2020.
+  6. R. Qin et al., *"Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving"*, USENIX FAST 2025 (Best Paper); DeepSeek *DeepEP / IBGDA* (2025).

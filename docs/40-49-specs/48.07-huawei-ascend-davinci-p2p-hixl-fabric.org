@@ -1,0 +1,125 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 48.07 Huawei Ascend DaVinci P2P (UnifiedBus / HIXL / UDMA) Contiguous Staging Fabric
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 48.07 Huawei Ascend DaVinci P2P (UnifiedBus / HIXL / UDMA) Contiguous Staging Fabric :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-48-07-huawei-ascend-davinci-p2p-hixl-fabric
+:CUSTOM_ID: jd-48-07
+:JD_AREA: 40-49
+:JD_ID: 48.07
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumHuaweiAscendPtpHixlFabric
+:IMPL_INTERFACE: profiles/platforms/ascend-cube.ss::AscendCubeMachine.
+:SETTLEMENT_FIXTURE: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
+:QUINT_SPEC: dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_ARCHITECTURE :: [[file:../30-39-architecture/31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org::#jd-31-07-10][31.07.10 Ascend NPU Structural Walls & Moat]]
+- PEER_SPEC :: [[file:48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 32 MiB Staging Ring & Shannon-Roofline ABI]]
+- PEER_SPEC :: [[file:48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 SRFI-226 One-Shot & Zero-GC Staging Theory]]
+- PEER_SPEC :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
+- PEER_SPEC :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
+- CODE_CONTRACT :: [[file:../../profiles/platforms/ascend-cube.ss::AscendCubeMachine.][AscendCubeMachine.]]
+- CODE_CONTRACT :: [[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
+:END:
+
+Dedicated hardware-physics and systems specification for Kontinuum's Layer-4 Universal Staging Ring over *Huawei Ascend 910B/910C DaVinci P2P* (=UnifiedBus= / =HIXL= / =UDMA= / CANN), grounded in *CloudMatrix384* (Huawei & SiliconFlow, arXiv:2506.12708, 2025), *Layer-First Prefix KV Cache Loading for CloudMatrix* (2025), and *iKernel* (Harbin Institute of Technology, Shenzhen, 2026).
+
+** 48.07.10 Architecture, CloudMatrix384 / iKernel NPU Fabric Physics & Structural Refutations
+:PROPERTIES:
+:CUSTOM_ID: jd-48-07-10
+:END:
+
+#+begin_invariant
+On Huawei Ascend 910B/910C (dav-2201), Layer-4 cross-NPU KV and capsule staging MUST run on an isolated HIXL/RDMA staging plane disjoint from UnifiedBus (UB) MoE dispatch/combine waves (planeContentionCount == 0); every bucket transfer (4 KiB / 64 KiB / 1 MiB / 8 MiB) MUST be strictly 1D-contiguous and >= 512B-aligned (strided2dMte2Count == 0, sub512FixpipeCount == 0) over pre-registered reusable HIXL HBM staging buffers (hixlDynamicReregCount == 0); and any ACL 507015 die fault MUST quarantine the poisoned die fail-closed (unquarantinedDieFaults == 0).
+#+end_invariant
+
+Empirical findings from *CloudMatrix384* (arXiv:2506.12708, 384 Ascend 910C dual-die NPUs + 192 Kunpeng CPUs over flat all-to-all UnifiedBus) and *iKernel* (253 hardware failure records across 58 Ascend 910C operators under CANN 9.2) prove that *78.7% of NPU performance and reliability failures stem from physical data movement and pipeline synchronization*—exposing four cliffs that GPU-born =vllm-ascend= and =sglang-ascend= hit head-on:
+
+1. *UnifiedBus (UB) MoE vs. KV-Transfer Plane Contention (CloudMatrix384, arXiv:2506.12708)*:
+   - Mixing heavy Prefill-to-Decode KV-cache bulk transfers onto the same UnifiedBus plane carrying synchronous MoE all-to-all expert dispatch/combine induces tail-latency amplification across all 384 NPUs.
+   - *Kontinuum Solution*: Strictly decouple *Plane M* (UB flat all-to-all MoE dispatch/combine) from *Plane F* (dedicated 32 MiB 4-bucket =HIXL=/=UDMA= / RoCEv2 staging ring for Shannon-compressed PD capsules, Bucket-0 Byzantine CRDT gossip, and Bucket-3 $\Sigma_c$ hot takeover).
+
+2. *Refuting the 5.9–13.3x 2D-Strided =DataCopyPad= MTE2 Cliff & 1.667x Sub-512B Fixpipe RMW Cliff (iKernel 2026)*:
+   - On Ascend 910C (=dav-2201=), 2D-strided =DataCopyPad= collapses MTE2 throughput from *34.0 GB/s to 9.6 GB/s per AIV* (5.9–13.3x cliff; up to 29x across 27–32 AIVs), and sub-512B Fixpipe output rows trigger *1.667x L2 read-modify-write traffic* (+62.7% latency).
+   - *Kontinuum Solution*: Every single Layer-4 staging bucket (=4096 B / 65536 B / 1048576 B / 8388608 B=) is *1D-contiguous* and an *exact integer multiple of 512 B* (8×, 128×, 2048×, 16384× 512B), feeding 1D contiguous DMA directly into the =AIV0 -> AIC -> AIV1= 3-stage ring (=31.07=) with zero 2D striding and zero sub-512B RMW!
+
+3. *Layer-First Shannon Capsule Streaming vs. Bulk Token-First SDMA (CloudMatrix Follow-Up, 2025)*:
+   - Bulk token-first SDMA KV transfer forces Decode nodes to stall until the entire multi-layer KV blob lands before Layer 0 can start, inflating TTFT.
+   - *Kontinuum Solution*: Pair *Layer-First* streaming with *Shannon First Law* compression—streaming per-layer minimal sufficient statistics inside Bucket 1 (64 KiB) / Bucket 2 (1 MiB) capsules so AIV vector engines ingest Layer $l$ directly into L1/UB while Layer $l+1$ is still in flight on the isolated HIXL plane, overlapping network latency behind =1 AIC : 2 AIV= spatial compute.
+
+4. *Pre-Registered Reusable HIXL HBM Staging & =ACL 507015= Die-Quarantine Firewall*:
+   - Dynamically registering/deregistering HBM buffers per request via CANN/=HIXL= adds control-plane jitter and triggers =ACL 507015= memory faults that silently corrupt a dual-die MIX dispatch path even while simple allocations continue succeeding (=31.07.10=).
+   - *Kontinuum Solution*: Pre-register the static 32 MiB 4-bucket HBM staging ring ONCE per NPU die (=hixlDynamicReregCount == 0=), poll completion events non-blockingly via =fabric-harvest-quantum!= from Kunpeng P-cores, and isolate any =ACL 507015= fault immediately via fail-closed shadow die quarantine + Bucket-3 Ping-Pong $\Sigma_c$ migration onto a healthy peer die.
+
+** 48.07.20 Ascend 910B/910C P2P Hardware Alignment & Budget Table
+:PROPERTIES:
+:CUSTOM_ID: jd-48-07-20
+:END:
+
+| Ascend 910C Physical Constraint | Empirical Cliff (iKernel / CloudMatrix384) | Kontinuum Enforced Invariant |
+|---------------------------------+--------------------------------------------+------------------------------|
+| UnifiedBus vs. KV Plane | Mixing KV transfer into UB stalls MoE all-to-all | Dedicated HIXL/RDMA Plane F disjoint from UB Plane M (=planeContentionCount == 0=) |
+| MTE2 DMA Geometry | 2D strided =DataCopyPad= loses 5.9–13.3x BW | Strictly 1D-contiguous bucket payloads (=strided2dMte2Count == 0=) |
+| Fixpipe Row Alignment | Sub-512B rows trigger 1.667x L2 RMW (+62.7% lat) | All 4 buckets are exact multiples of 512 B (=4K / 64K / 1M / 8M=) |
+| HIXL Buffer Lifecycle | Dynamic per-request HBM registration stalls | Static pre-registered 32 MiB reusable staging ring (=hixlDynamicReregCount == 0=) |
+| Dual-Die Fault Isolation | =ACL 507015= silently poisons MIX dispatch path | Immediate fail-closed die quarantine + Bucket-3 Ping-Pong $\Sigma_c$ failover |
+
+** 48.07.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-48-07-30
+:END:
+
+*** Requirement: REQ-USRF-9 — Ascend P2P Plane Isolation, 512B 1D Alignment & Die Quarantine
+:PROPERTIES:
+:ID: kont-design-48-07-req-usrf-9
+:SYSML_REQ: REQ-USRF-9
+:REQ_MODALITY: MUST
+:END:
+Huawei Ascend DaVinci P2P lanes MUST maintain =planeContentionCount == 0=, =sub512FixpipeCount == 0=, =strided2dMte2Count == 0=, =hixlDynamicReregCount == 0=, and =unquarantinedDieFaults == 0=.
+
+**** Scenario: Layer-First Disaggregated Decode & Die Fault Failover on CloudMatrix384
+- WHEN a Prefill Ascend 910C node streams Layer-First 512B-aligned Bucket-2 Shannon capsules over isolated HIXL while an adjacent die raises =ACL 507015=
+- THEN UB MoE traffic experiences zero contention, MTE2 sustains contiguous 1D line rate, the faulted die is quarantined fail-closed, and the healthy peer resumes from the Bucket-3 Ping-Pong $\Sigma_c$ slot.
+
+** 48.07.40 Failure Modes, Literature Refutations & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-48-07-40
+:END:
+
+| Adversarial Mutant / Field Failure | Empirical Root Cause (CloudMatrix384 / iKernel) | Fail-Closed Formal & Runtime Refutation |
+|------------------------------------+-------------------------------------------------+-----------------------------------------|
+| =neg_ascend_sub512_or_ub_contention= | Sub-512B Fixpipe RMW (+62.7% lat) or UB/KV plane collision | Refuted by =naive_ascend_sub512_alignment_law_refuted= and 512B-aligned isolated Plane F |
+| 2D-strided token-first SDMA transfer | 5.9–13.3x MTE2 cliff + TTFT serialization stall | Refuted by contiguous 1D Layer-First Shannon capsule buckets |
+| Continuing dispatch after =ACL 507015= | Silent MIX pipeline corruption on dual-die 910C | Rejected fail-closed by shadow die quarantine + Ping-Pong $\Sigma_c$ handover |
+
+** 48.07.50 Verification, Settlement Gate & Literature References
+:PROPERTIES:
+:CUSTOM_ID: jd-48-07-50
+:END:
+
+- Implementation Contract: [[file:../../profiles/platforms/ascend-cube.ss::AscendCubeMachine.][profiles/platforms/ascend-cube.ss::AscendCubeMachine.]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/huawei-ascend-ptp-hixl-fabric.sysml][huawei-ascend-ptp-hixl-fabric.sysml]]
+- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
+- Emitted Quint Spec: [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]]
+- Primary Literature:
+  1. Huawei & SiliconFlow, *"Serving Large Language Models on Huawei CloudMatrix384"*, arXiv:2506.12708 (2025) (UnifiedBus 384-NPU P2P supernode & plane isolation).
+  2. *"Layer-First Prefix KV Cache Loading for Huawei CloudMatrix"* (2025) (layer-first AIV streaming vs. bulk token-first SDMA).
+  3. *iKernel* (Harbin Institute of Technology, Shenzhen, 2026) — 58-operator Ascend 910C (=dav-2201=, CANN 9.2) empirical silicon cliff taxonomy (MTE2 2D cliff, sub-512B Fixpipe RMW, =ACL 507015= die poisoning).

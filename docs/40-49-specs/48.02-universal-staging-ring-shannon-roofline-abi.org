@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 48.02 Layer-4 Universal Staging Ring, Shannon First Law x Roofline Compression & Thin C ABI
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 48.02 Layer-4 Universal Staging Ring, Shannon First Law x Roofline Compression & Thin C ABI :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-48-02-universal-staging-ring-shannon-roofline-abi
+:CUSTOM_ID: jd-48-02
+:JD_AREA: 40-49
+:JD_ID: 48.02
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumUniversalStagingRingShannonRoofline
+:IMPL_INTERFACE: std/contracts/roofline.ss::RooflineContractMixin.
+:SETTLEMENT_FIXTURE: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
+:QUINT_SPEC: dev/proofs/quint/universal_staging_ring_fabric_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_SECTION :: [[file:48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 SRFI-226 One-Shot & Zero-GC Staging Theory]]
+- PEER_SECTION :: [[file:48.04-bucket-zero-byzantine-crdt-gossip-fabric.org::#jd-48-04-10][48.04.10 Bucket-0 Byzantine CRDT Gossip]]
+- PEER_SECTION :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
+- PEER_SECTION :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
+- PEER_SECTION :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
+- CODE_CONTRACT :: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][RooflineContractMixin.]]
+- CODE_CONTRACT :: [[file:../../std/contracts/rate-distortion.ss::RateDistortionContractMixin.][RateDistortionContractMixin.]]
+- CODE_CONTRACT :: [[file:../../compiler/abi/gvm-c-inline.ss::define-gvm-c-ast-primitives][define-gvm-c-ast-primitives]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
+- QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]
+:END:
+
+Modular Layer-4 Universal Staging Ring specification unifying Roofline physics with Shannon's First Law (Source Coding Theorem) over a fixed 32 MiB zero-pinning staging arena, pure-Scheme high-performance protocol substrate, and a strictly thin compile-time CST C ABI.
+
+** 48.02.10 Architecture, Roofline x Shannon First Law & 32 MiB Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-48-02-10
+:END:
+
+#+begin_invariant
+Every Layer-4 fabric transfer MUST transmit Shannon-source-coded minimal sufficient statistics (wireBits >= H(X), wireBytes <= rawBytes) inside a static 32 MiB (0x2000000 B) 4-bucket arena with zero EMUU KV page pinning, zero raw virtual pointers in MAP_SHARED control blocks, per-bucket free-slot bitmaps, Bucket-3 double-buffered Ping-Pong (2 x 8 MiB) crash-atomicity, and thin blind C actuator confinement (6-8 syscalls max; all protocol logic in pure Scheme).
+#+end_invariant
+
+Physical interconnect bandwidth (80 Gbps TB5, 100-400 Gbps RoCEv2/IB, Ascend P2P) forms a hard Roofline bandwidth ceiling whenever engines ship raw uncompressed KV tensors. By composing =RooflineContractMixin.= with =RateDistortionContractMixin.=, Kontinuum compresses every cross-boundary transfer toward its Shannon First Law entropy floor (5x-19x PD collapse capsules, <= 2 KiB CRDT/Bloom pulses, minimal Sigma_c cuts), multiplying effective semantic arithmetic intensity across the NIC Roofline ridge while keeping the physical RDMA MR pinned strictly to 32 MiB.
+
+| Arena Offset Range | Partition / Bucket Class | Capacity & Slot Discipline | Byte Budget | Minimal Sufficient Statistic Payload |
+|--------------------+--------------------------+----------------------------+-------------+--------------------------------------|
+| =0x0000000..0x0100000= | Control Block & SQ/CQ Rings | 128B cache-line isolated, relative offsets only | 1 MiB | Atomic cursors, 4-bucket free-slot bitmaps, Bucket-3 Ping-Pong index |
+| =0x0100000..0x0200000= | Bucket 0 (4 KiB fixed) | 128 TX + 128 RX (bitmap allocated) | 1 MiB | Bucket-0 Super-Byzantine CRDT + Bloom gossip, Fast-NACK, Tree-Race cancel |
+| =0x0200000..0x0A00000= | Bucket 1 (64 KiB fixed) | 64 TX + 64 RX (bitmap allocated) | 8 MiB | ClosedSetShortlist, ExFold cold experts, Proof-Carrying Skill Cartridges |
+| =0x0A00000..0x1000000= | Bucket 2 (1 MiB fixed) | 3 TX + 3 RX (bitmap allocated, zero mod-alias) | 6 MiB | 5x-19x PD collapse capsules, Split-Merkle dirty subtrees |
+| =0x1000000..0x2000000= | Bucket 3 (8 MiB fixed) | 2 x 8 MiB Ping-Pong (committed + staging) | 16 MiB | Tier-3 complete ternary cut Sigma_c crash-atomic hot takeover |
+
+| Module / Yuanxu Plane | Settled Architectural Role | Max Budget |
+|-----------------------+----------------------------+------------|
+| =std/contracts/fabric-staging-port-capability.ss= | Tier-1 POO CLOS-MOP blind actuator port + pure-Scheme hermetic provider | 260L |
+| =std/algorithms/fabric-staging-ring.ss= | Pure-Scheme (declare (not safe) (block)) 4-bucket bitmap, 64B header, Law-3 & routing kernel | 550L |
+| =compiler/abi/gvm-c-inline.ss= | Single-source-of-truth C11 ABI struct offsets, _Static_asserts & zero-CFUN inline codegen | 400L |
+| =csrc/= + =runtime/substrate-bridge/= | Sole thin blind actuator edge (6-8 OS/NIC syscalls: shm/mmap/atomics/verbs/p2p; zero policy) | 220L |
+
+** 48.02.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-48-02-20
+:END:
+
+*** Requirement: REQ-USRF-1 — Shannon First Law x Roofline Staging & Relative-Offset Thin ABI
+:PROPERTIES:
+:ID: kont-design-48-02-req-usrf-1
+:SYSML_REQ: REQ-USRF-1
+:REQ_MODALITY: MUST
+:END:
+All Layer-4 staging capsules MUST obey the Shannon First Law compression bound (wireBits >= H(X), wireBytes <= rawBytes <= 8388544), fit inside the static 32 MiB 4-bucket arena with zero raw virtual pointers inside MAP_SHARED control memory, and confine C code exclusively to thin blind hardware actuator syscalls generated via =compiler/abi/=.
+
+**** Scenario: Shannon-Coded PD Capsule Over Relocated Cross-Process SHM
+- WHEN Process A writes a 1 MiB PD collapse capsule representing an 8 MiB raw KV state into Bucket 2 and Process B maps the same POSIX shm object at a distinct virtual address base
+- THEN Process B resolves the exact relative offset with zero pointer corruption and achieves >= 8x effective NIC Roofline amplification.
+
+*** Requirement: REQ-USRF-2 — Per-Bucket Free-Slot Bitmaps & Bucket-3 Ping-Pong SIGKILL Atomicity
+:PROPERTIES:
+:ID: kont-design-48-02-req-usrf-2
+:SYSML_REQ: REQ-USRF-2
+:REQ_MODALITY: MUST
+:END:
+Every bucket class MUST allocate slots via an independent free-slot bitmap (zero =sq_tail mod K= aliasing), and Bucket 3 MUST publish Sigma_c cuts through double-buffered Ping-Pong (2 x 8 MiB) atomic slot flip.
+
+**** Scenario: Mid-Write SIGKILL During Bucket-3 Sigma_c Checkpoint
+- WHEN Process A is terminated with =SIGKILL= halfway through writing generation N+1 into the staging 8 MiB slot
+- THEN Process B reads the untouched committed Ping-Pong slot for generation N with intact FNV-1a/CRC32C digest and resumes generation with zero torn frames.
+
+** 48.02.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-48-02-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| =neg_raw_kv_breaks_shannon_roofline_cap= | Shipping raw uncompressed KV tensors exceeds 8 MiB bucket cap and collapses NIC Roofline | Refuted by =naive_raw_kv_roofline_wall_opt_refuted= and =invShannonRooflineSourceBound= |
+| =neg_naive_mod_slot_overwrites_inflight_dma= | Indexing Bucket 2 via =tail % 3= overwrites live in-flight DMA buffers | Refuted by =naive_ring_modulo_dma_overwrite_law_refuted= and per-bucket bitmap conservation |
+| =neg_single_slot_bucket_three_sigkill_corrupts_sigma= | Single-slot Bucket 3 mid-write =SIGKILL= destroys the last valid Sigma_c cut | Refuted by =naive_single_slot_sigkill_corrupts_sigma_law_refuted= and Ping-Pong disjointness |
+
+** 48.02.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-48-02-40
+:END:
+
+- Implementation Contract: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][std/contracts/roofline.ss::RooflineContractMixin.]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/universal-staging-ring-shannon-roofline.sysml][universal-staging-ring-shannon-roofline.sysml]]
+- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]
+- Emitted Quint Specification: [[file:../../dev/proofs/quint/universal_staging_ring_fabric_spec.qnt][universal_staging_ring_fabric_spec.qnt]]
+- Primary Literature:
+  1. C. E. Shannon, *"A Mathematical Theory of Communication"* (Source Coding Theorem / First Law), Bell System Technical Journal 1948; T. Berger, *Rate Distortion Theory*, 1971.
+  2. S. Williams, A. Waterman, D. Patterson, *"Roofline: An Insightful Visual Performance Model for Multicore Architectures"*, CACM 2009.
+  3. Y. Zhong et al., *"DistServe"* (OSDI 2024); P. Patel et al., *"Splitwise"* (ISCA 2024); R. Qin et al., *"Mooncake"* (USENIX FAST 2025 Best Paper).
