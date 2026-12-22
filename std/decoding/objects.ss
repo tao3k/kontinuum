@@ -36,6 +36,9 @@
   moe-aware-max-forks
   moe-aware-max-forks/cfg
   moe-aware-max-forks/meta
+  telescoping-calibrated-el-milli
+  telescoping-calibrated-el-milli/cfg
+  telescoping-calibrated-el-milli/meta
   prefetch-h-cap-mbits
   prefetch-h-cap-mbits/cfg
   prefetch-h-cap-mbits/meta
@@ -574,6 +577,7 @@
   pack-id:  'dflash
   laws:     (predraft-h-cap-mbits/meta effective-predraft-tau-milli/meta
              moe-aware-fork-prob-floor-milli/meta moe-aware-max-forks/meta
+             telescoping-calibrated-el-milli/meta
              prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta
              tile-cliff-verify-cap/meta aux-verify-width-cliff-cap/meta)
   gates:    (prefetch-launch-admissible?/meta roi-observe-admissible?/meta

@@ -43,6 +43,9 @@
   silence-warm-oopp-psos-prewarmed?
   silence-warm-effective-inram-prime-batch
   silence-warm-grouped-gemm-prime-batch
+  silence-warm-linear-plan-prewarm-admissible?
+  silence-warm-shortlist-prewarm-widths
+  silence-warm-shortlist-prewarm-positions
   silence-warm-coherent-prime-token-id
   silence-warm-bg-advise-layer-admissible?
   silence-warm-execute-phases!
@@ -200,6 +203,19 @@
   (if (and inram-strided? (fx= pressure-lvl 0) (fx>= gg-cap 20))
     20
     (silence-warm-effective-inram-prime-batch plan-pb pressure-lvl oopp-psos-prewarmed? 8)))
+
+;; Pure Lean-bound Linear-Plan & Shortlist Tape Prewarm Closure Laws
+;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 2):
+;; covers all linear-chain decode/verify widths `1 <= bw <= 8` and all odd/even
+;; shortlist verify widths `2..8` across short/mid/long KV horizons `(0 256 1088)`.
+(def (silence-warm-linear-plan-prewarm-admissible? (bw : :fixnum)) => :boolean
+  (and (fx>= bw 1) (fx<= bw 8)))
+
+(def (silence-warm-shortlist-prewarm-widths) => :list
+  '(2 3 4 5 6 7 8))
+
+(def (silence-warm-shortlist-prewarm-positions) => :list
+  '(0 256 1088))
 
 ;; Pure Lean-bound Coherent Localized In-RAM Prime Token Cycle (`CE-SW-2` in
 ;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):

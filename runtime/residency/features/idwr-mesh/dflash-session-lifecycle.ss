@@ -30,9 +30,13 @@
                  model-session-vocab-size
                  model-session-eos-ids)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos)
+                 gpu-prog-pos
+                 gpu-program-last-plan-linear?
+                 gpu-program-last-plan-linear?-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-                 graph-tape-encoder? graph-tape-set-shortlist! graph-tape-clear-shortlist!)
+                 graph-tape-encoder? graph-tape-set-shortlist! graph-tape-clear-shortlist!
+                 graph-tape-encoder-cache-hits graph-tape-encoder-cache-hits-set!
+                 graph-tape-encoder-cache-misses graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
@@ -196,19 +200,51 @@
                      (with-catch
                        (lambda (_e) (void))
                        (lambda ()
-                         (dynamic-wind
-                           (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
-                           (lambda ()
-                             (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                               pdrv tenc '(2 4 6 8) '(64 256)))
-                           (lambda () (graph-tape-clear-shortlist! tenc))))))
+                         ;; Complete odd/even shortlist prewarm across `(2..8) x (0 256 1088) x (#f #t)`
+                         ;; with cooperative yield and strict telemetry save/restore
+                         ;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 2).
+                         (let ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
+                               (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
+                               (saved-lin?   (and (gpu-program-last-plan-linear? prog) #t))
+                               (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
+                               (sl-pos       ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions))))
+                           (dynamic-wind
+                             (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
+                             (lambda ()
+                               (for-each
+                                 (lambda (pos-h)
+                                   (unless (yielded?)
+                                     (for-each
+                                       (lambda (bw)
+                                         (unless (yielded?)
+                                           (for-each
+                                             (lambda (lin?)
+                                               (unless (yielded?)
+                                                 (set! (gpu-program-last-plan-linear? prog) lin?)
+                                                 (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                   pdrv tenc (list bw) (list pos-h))))
+                                             '(#f #t))))
+                                       sl-widths)))
+                                 sl-pos))
+                             (lambda ()
+                               (graph-tape-clear-shortlist! tenc)
+                               (set! (gpu-program-last-plan-linear? prog) saved-lin?)
+                               (set! (graph-tape-encoder-cache-hits tenc) saved-hits)
+                               (set! (graph-tape-encoder-cache-misses tenc) saved-misses)))))))
                    (when (and ir? (not (yielded?)))
                      (with-catch
                        (lambda (_e) (void))
                        (lambda ()
-                         (let ((pw-fn (.@ (.@ FullRtWorkerFeatures. idwr-nodecode-collapse) prewarm-shortlist-tapes!)))
+                         (let ((pw-fn        (.@ (.@ FullRtWorkerFeatures. idwr-nodecode-collapse) prewarm-shortlist-tapes!))
+                               (saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
+                               (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum)))
                            (when (procedure? pw-fn)
-                             (pw-fn prog tenc vsz)))))))))
+                             (dynamic-wind
+                               void
+                               (lambda () (pw-fn prog tenc vsz))
+                               (lambda ()
+                                 (set! (graph-tape-encoder-cache-hits tenc) saved-hits)
+                                 (set! (graph-tape-encoder-cache-misses tenc) saved-misses)))))))))))
              df)
            (begin
              (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)

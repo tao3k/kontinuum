@@ -480,7 +480,10 @@
                                                    (slot-super32-with-prewarm-mode! cs32 tenc #t lin? bw pos-h body)
                                                    (body))))))
                                        (compile-one! #f)
-                                       (when (fx= bw 1) (compile-one! #t))))
+                                       ;; Cover all linear-chain verify widths `1 <= bw <= 8`
+                                       ;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 2).
+                                       (when (and (fx>= bw 1) (fx<= bw 8))
+                                         (compile-one! #t))))
                                    bws))
                                pos-list))))
                     (prewarm-ind-band! ind-pos ind-bws)

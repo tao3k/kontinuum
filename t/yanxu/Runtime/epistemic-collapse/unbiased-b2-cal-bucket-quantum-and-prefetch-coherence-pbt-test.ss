@@ -58,7 +58,8 @@
       (check (dflash-update-decoupled-b2-cal-q16 75366 4 1.55 8)
              => (unbiased-b2-cal-q16 75366 4 550 8))
       ;; Live tree-builder witness: at flat silicon tau(2)=1.08, tau(4)=1.72, tau(8)=1.72,
-      ;; honest cal-b2 <= 1.45x selects B=8 over B=2 whereas legacy 2.25x traps at B=2!
+      ;; telescoping stochastic-dominance calibration clamps cal-b2 <= 1.45x AND applies it
+      ;; consistently across all widths k >= 2 so even an out-of-range 2.25x input selects B=8!
       (let* ((bd 8)
              (ht (make-u32vector (* bd 2) 10))
              (hm (make-f32vector (* bd 4) 0.0))
@@ -73,11 +74,11 @@
                       (dflash-build-entropy-tree! 42 ht hm bd ot op 8 2.2 22.0
                         (lambda (B) (cond ((fx<= B 2) 1.08) ((fx<= B 4) 1.72) (else 1.72)))
                         #f #f 0.02 0.60 1.0 72090 #f #t #f 0.67 +dflash-cal-b2-q16-max+))
-                     ((vn-legacy _br2 _el2)
+                     ((vn-clamped _br2 _el2)
                       (dflash-build-entropy-tree! 42 ht hm bd ot op 8 2.2 22.0
                         (lambda (B) (cond ((fx<= B 2) 1.08) ((fx<= B 4) 1.72) (else 1.72)))
                         #f #f 0.02 0.60 1.0 72090 #f #t #f 0.67 147456)))
-          (check vn-legacy => 2)
+          (check vn-clamped => 8)
           (check vn-honest => 8))))
 
     (test-case "Part B: Complete bucket-4 -> bucket-8 adaptive quantum fill (3->8 and 4->8)"

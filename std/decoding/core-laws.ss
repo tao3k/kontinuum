@@ -795,3 +795,39 @@
       ((fx>= p0-1-milli hi-p0)  0)
       ((fx>= p0-1-milli mid-p0) moe-mid-forks)
       (else                     moe-lo-forks)))
+
+;; Monotone telescoping stochastic-dominance calibrated expected length (milli-tokens)
+;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 1):
+;; applies slot-1 Bernoulli calibration `cal-b2-q16` consistently across all `k >= 2`
+;; and Fréchet tail calibration `cal-fr-q16` strictly to the marginal tail `(el-k - el-2)`,
+;; guaranteeing `E[L(k2)] >= E[L(k1)]` for all `2 <= k1 <= k2` and failing closed when `p1 < 300`.
+(decoding-law telescoping-calibrated-el-milli
+  stage:      calibrate
+  law:        'TelescopingCalibrationAndLinearTapePrewarmLaw.telescopingCalibratedElMilli
+  invariants: '(b1-identity b2-exact-identity first-order-stochastic-dominance low-p1-fail-closed lossless-0ulp)
+  sealed:     ((q16-min 65536)
+               (cal-b2-max 95027)
+               (cal-fr-max 88474)
+               (p1-floor-milli 300))
+  tunable:    ()
+  inputs:     ((raw-el2-milli : :fixnum)
+               (raw-el-k-milli : :fixnum)
+               (p1-milli : :fixnum)
+               (k : :fixnum)
+               (cal-b2-q16 : :fixnum)
+               (cal-fr-q16 : :fixnum))
+  output:     :fixnum
+  body:
+    (if (fx<= k 1)
+      1000
+      (let* ((el2    (clamp-fx raw-el2-milli 1000 2000))
+             (cap-m  (fx* k 1000))
+             (el-k   (clamp-fx raw-el-k-milli el2 cap-m))
+             (d1     (fx- el2 1000))
+             (d-tail (fx- el-k el2))
+             (c-b2   (if (fx< p1-milli p1-floor-milli) q16-min (clamp-fx cal-b2-q16 q16-min cal-b2-max)))
+             (c-fr   (if (fx< p1-milli p1-floor-milli) q16-min (clamp-fx cal-fr-q16 q16-min cal-fr-max)))
+             (sc     (fx+ 1000
+                          (fx+ (quotient (* d1 c-b2) q16-min)
+                               (quotient (* d-tail c-fr) q16-min)))))
+        (fxmin cap-m sc))))

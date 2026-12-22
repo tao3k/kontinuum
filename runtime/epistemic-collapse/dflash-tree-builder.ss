@@ -35,6 +35,7 @@
   dflash-sunk-cost-width-admissible?
   dflash-single-authority-admissible?
   dflash-calibrated-diffusion-el
+  dflash-telescoping-calibrated-el
   dflash-update-diffusion-cal-q16
   dflash-update-right-censored-cal-q16
   dflash-cert-stratified-tau-select
@@ -98,6 +99,7 @@
 (def dflash-width-admissible?                       dft.width-admissible?)
 (def dflash-sunk-cost-width-admissible?             dft.sunk-cost-width-admissible?)
 (def dflash-single-authority-admissible?            dft.single-authority-admissible?)
+(def dflash-telescoping-calibrated-el               dft.telescoping-calibrated-el)
 (def +dflash-frechet-cal-q16-max+                   dft.+frechet-cal-q16-max+)
 (def +dflash-cal-b2-q16-init+                       dft.+cal-b2-q16-init+)
 (def +dflash-cal-b2-q16-max+                        dft.+cal-b2-q16-max+)

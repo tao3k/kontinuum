@@ -29,6 +29,7 @@
   sunk-cost-width-admissible?
   single-authority-admissible?
   calibrated-diffusion-el
+  telescoping-calibrated-el
   update-diffusion-cal-q16
   update-right-censored-cal-q16
   cert-stratified-tau-select
@@ -262,6 +263,32 @@
                 (fxmax +cal-q16-min+ (fxmin hi cal-q16))))
          (cf  (fl/ (exact->inexact cq) 65536.0)))
     (flmin w (fl+ 1.0 (fl* (fl- rel 1.0) cf)))))
+
+;; Monotone telescoping stochastic-dominance calibrated expected length
+;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 1):
+;; preserves exact `B = 2` Bernoulli calibration across all `k >= 2` while
+;; applying Fréchet tail calibration strictly to `(raw-el-k - raw-el-2)`,
+;; eliminating the non-monotone `k = 2 -> k = 3` cliff when `cal-b2 > cal-fr`.
+(def (telescoping-calibrated-el (raw-el2 : :flonum) (raw-el-k : :flonum)
+                                (p1 : :flonum) (width : :fixnum) (emp-p : :flonum)
+                                (cal-b2-q16 : :fixnum) (cal-fr-q16 : :fixnum)) => :flonum
+  (cond
+    ((fx<= width 1) 1.0)
+    ((fl<= emp-p 0.0)
+     (calibrated-diffusion-el raw-el-k p1 width cal-b2-q16 +rc-cal-q16-max+))
+    (else
+     (let* ((w      (exact->inexact width))
+            (el2    (flmax 1.0 (flmin 2.0 raw-el2)))
+            (el-k   (flmax el2 (flmin w raw-el-k)))
+            (d1     (fl- el2 1.0))
+            (d-tail (fl- el-k el2))
+            (c-b2   (if (fl< p1 +cal-p1-floor+)
+                      1.0
+                      (fl/ (exact->inexact (fxmax +cal-q16-min+ (fxmin +cal-b2-q16-max+ cal-b2-q16))) 65536.0)))
+            (c-fr   (if (fl< p1 +cal-p1-floor+)
+                      1.0
+                      (fl/ (exact->inexact (fxmax +cal-q16-min+ (fxmin +frechet-cal-q16-max+ cal-fr-q16))) 65536.0))))
+       (flmin w (fl+ 1.0 (fl+ (fl* d1 c-b2) (fl* d-tail c-fr))))))))
 
 (def (update-diffusion-cal-q16 (prev-q16 : :fixnum) (real-acc : :fixnum)
                                (raw-el : :flonum)) => :fixnum
@@ -578,22 +605,21 @@
                         (if force-unthrottled?
                           (values added (s32vector-ref node-br (fx- added 1))
                                   (f64vector-ref node-el (fx- added 1)))
-                          (let* ((min-g (if sunk-cost-post-diff?
-                                          (fl/ (fl+ 1.0 eps) (fl+ 1.0 (flmax 0.0 c-obs)))
-                                          (fl+ 1.0 eps))))
+                          (let* ((min-g   (if sunk-cost-post-diff?
+                                            (fl/ (fl+ 1.0 eps) (fl+ 1.0 (flmax 0.0 c-obs)))
+                                            (fl+ 1.0 eps)))
+                                 (el2-lin (if (fx>= added 2)
+                                            (linear-cal-el (f64vector-ref node-el 1) cal-scale)
+                                            1.0)))
                             (let lp ((ks '(2 3 4 5 6 7 8 10 12 16))
                                      (best-k 1) (best-g min-g) (best-el 1.0) (best-br 0))
                               (if (null? ks)
                                 (let ((q-ceil (quantum-ceiling best-k added)))
                                   (if (and (fx>= best-k 3) (fx> q-ceil best-k) (fx<= q-ceil added))
                                     (let* ((p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
-                                           (cal-b  (width-aware-cal-q16-cap best-k emp-p))
-                                           (cal-c  (width-aware-cal-q16-cap q-ceil emp-p))
-                                           (cq-b   (decoupled-cal-select best-k emp-p eff-b2-cal diff-cal-q16))
-                                           (cq-c   (decoupled-cal-select q-ceil emp-p eff-b2-cal diff-cal-q16))
-                                           (el-b   (calibrated-diffusion-el (linear-cal-el best-el cal-scale) p1-m best-k cq-b cal-b))
+                                           (el-b   (telescoping-calibrated-el el2-lin (linear-cal-el best-el cal-scale) p1-m best-k emp-p eff-b2-cal diff-cal-q16))
                                            (el-cr  (f64vector-ref node-el (fx- q-ceil 1)))
-                                           (el-c   (calibrated-diffusion-el (linear-cal-el el-cr cal-scale) p1-m q-ceil cq-c cal-c))
+                                           (el-c   (telescoping-calibrated-el el2-lin (linear-cal-el el-cr cal-scale) p1-m q-ceil emp-p eff-b2-cal diff-cal-q16))
                                            (tau-b  (flmax 1.0 (:- (tau-fn best-k) :flonum)))
                                            (tau-c  (flmax 1.0 (:- (tau-fn q-ceil) :flonum)))
                                            (rbps   (adaptive-quantum-ratio-bps-v2 best-k q-ceil))
@@ -609,10 +635,8 @@
                                         (values q-ceil (s32vector-ref node-br (fx- q-ceil 1)) el-cr)
                                         (let ((eq-ceil (exact-tile-quantum-ceiling best-k added)))
                                           (if (and (fx> eq-ceil best-k) (fx< eq-ceil q-ceil) (fx<= eq-ceil added))
-                                            (let* ((cal-e (width-aware-cal-q16-cap eq-ceil emp-p))
-                                                   (cq-e  (decoupled-cal-select eq-ceil emp-p eff-b2-cal diff-cal-q16))
-                                                   (el-er (f64vector-ref node-el (fx- eq-ceil 1)))
-                                                   (el-e  (calibrated-diffusion-el (linear-cal-el el-er cal-scale) p1-m eq-ceil cq-e cal-e))
+                                            (let* ((el-er (f64vector-ref node-el (fx- eq-ceil 1)))
+                                                   (el-e  (telescoping-calibrated-el el2-lin (linear-cal-el el-er cal-scale) p1-m eq-ceil emp-p eff-b2-cal diff-cal-q16))
                                                    (tau-e (flmax 1.0 (:- (tau-fn eq-ceil) :flonum))))
                                               (if (and (fl<= tau-e (fl* tau-b 1.08))
                                                        (fl> (fl* el-e (fl+ tau-b (flmax 0.0 c-obs)))
@@ -627,9 +651,7 @@
                                     (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
                                            (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
                                            (el-lin (linear-cal-el el-raw cal-scale))
-                                           (cal-hi (width-aware-cal-q16-cap k emp-p))
-                                           (cq-k   (decoupled-cal-select k emp-p eff-b2-cal diff-cal-q16))
-                                           (el-k   (calibrated-diffusion-el el-lin p1-m k cq-k cal-hi))
+                                           (el-k   (telescoping-calibrated-el el2-lin el-lin p1-m k emp-p eff-b2-cal diff-cal-q16))
                                            (br-k   (s32vector-ref node-br (fx- k 1)))
                                            (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
                                            (gain   (fl/ el-k (fl+ tau-b c-obs)))
