@@ -220,9 +220,7 @@
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
                                 (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
                                 (sl-pos-raw   ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions)))
-                                (sl-pos       (if cs32
-                                                sl-pos-raw
-                                                (filter (lambda (p) (not (fx= p 256))) sl-pos-raw))))
+                                (sl-pos       sl-pos-raw))
                            (dynamic-wind
                              (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()
@@ -249,7 +247,7 @@
                                                            body
                                                            (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))
                                                        (body))))))
-                                             '(#f #t))))
+                                             (if (fx= bw 1) '(#f #t) '(#f)))))
                                        sl-widths)))
                                  sl-pos))
                              (lambda ()

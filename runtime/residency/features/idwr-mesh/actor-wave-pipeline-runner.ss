@@ -84,6 +84,8 @@
                  governance-mailbox-periodic-alert?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 pipeline-overshoot-rollback-pos)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
@@ -682,12 +684,16 @@
              (s3-ms     (:- (atomic-box-ref s3-ms-box (memory-order acquire)) :flonum))
              (tot-ms    (flmax 0.01 (fl- (%now-ms) t0)))
              (poll-ms   (:- (unbox e.poll-ms-box) :flonum)))
-        ;; Keep non-recurrent KV position strictly aligned with emitted tokens if
-        ;; Stage 2 armed a stop-fence while 1+ in-flight waves were already produced.
-        (when (and s2-stop? (not has-rec?) (fx> produced-toks actual-em))
-          (let ((overshoot (fx- produced-toks actual-em))
-                (cur-p     (:- (gpu-prog-pos e.prog) :fixnum)))
-            (gpu-prog-set-pos! e.prog (fxmax pos-start (fx- cur-p overshoot)))))
+        ;; Keep BOTH non-recurrent KV position AND DFlash context strictly aligned with emitted
+        ;; tokens if Stage 2 armed a stop-fence while 1+ in-flight waves were already produced
+        ;; (`MultiturnDflashHorizonDyadicPrefillAndForceCloseLaw.lean` Section 3).
+        (let ((rpos (pipeline-overshoot-rollback-pos
+                      s2-stop? has-rec? produced-toks actual-em
+                      pos-start (:- (gpu-prog-pos e.prog) :fixnum))))
+          (when (fx>= rpos 0)
+            (gpu-prog-set-pos! e.prog rpos)
+            (when e.df-ok?
+              ((.@ jl dflash-rollback-ctx!) e.df rpos))))
         (fls! e.ws)
         (when ((.@ jl trace-jit?) e.tjb-opt)
           ((.@ jl trace-jit-flush-tail!) e.tjb-opt))

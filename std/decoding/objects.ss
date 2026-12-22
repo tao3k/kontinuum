@@ -20,6 +20,14 @@
   decoding-ratio-bps
   dyadic-splitk-floor
   resolve-tau-observation-cert-rank
+  dyadic-floor-pow2
+  dyadic-prefill-decompose
+  inram-prefill-splitk-prewarm-positions
+  dflash-kv-mib
+  dflash-effective-max-ctx
+  force-close-cert-authority
+  force-close-notify-bridge?
+  pipeline-overshoot-rollback-pos
   decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal-q16
   hw-tau-bucket

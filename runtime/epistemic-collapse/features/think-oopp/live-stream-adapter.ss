@@ -345,11 +345,14 @@
                (values 'reasoning #f piece)))))))))
 
 ;; Execute ONE coalesced `R1` forced `</think>` close span (`gpu-prog-sync-forced-span!`),
-;; snap `pdrv` atomically to `caller-rank`, and return `(values closed-last-tok n-emitted)`.
+;; synchronize `pdrv` only when `skip-pdrv-sync?` is `#f` (preserving single certificate
+;; authority when `EntropyCertificateBridge.` owns `pdrv`), and return
+;; `(values closed-last-tok n-emitted)`.
 (def (ect-stream-force-close!
        (g : ect-live-stream-guard)
        tenc
-       (on-token-fn : :procedure))
+       (on-token-fn : :procedure)
+       skip-pdrv-sync?: (skip-pdrv-sync? : :boolean := #f))
   (using (s g :- ect-live-stream-guard)
     (let ((clen (length s.close-toks)))
       (if (or (not s.think-enabled?) s.closed? (fx<= clen 0) (fx< s.last-tok 0))
@@ -365,7 +368,8 @@
           (set! s.force-close-req? #f)
           (set! s.trim-post-nl? #t)
           (for-each on-token-fn s.close-toks)
-          (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))
+          (unless skip-pdrv-sync?
+            (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?)))
           (let ((last-cl (:- (list-ref s.close-toks (fx- clen 1)) :fixnum)))
             (set! s.last-tok last-cl)
             (values last-cl clen)))))))

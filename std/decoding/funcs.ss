@@ -30,6 +30,14 @@
   bucket-ceil-pow2-fx
   dyadic-splitk-floor
   resolve-tau-observation-cert-rank
+  dyadic-floor-pow2
+  dyadic-prefill-decompose
+  inram-prefill-splitk-prewarm-positions
+  dflash-kv-mib
+  dflash-effective-max-ctx
+  force-close-cert-authority
+  force-close-notify-bridge?
+  pipeline-overshoot-rollback-pos
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -338,3 +346,89 @@
        (exec-rank-opt : :fixnum)
        (live-rank     : :fixnum)) => :fixnum
   (if (fx>= exec-rank-opt 0) exec-rank-opt live-rank))
+
+;; Pure Lean-bound Complete Power-of-Two Dyadic Prefill Decomposition & Split-K Horizon Closure
+;; (`MultiturnDflashHorizonDyadicPrefillAndForceCloseLaw.lean` Section 1):
+;; decomposes ANY positive in-RAM prefill delta `n` into strictly power-of-two widths
+;; `c in {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048}` bounded by `cap` whose sum
+;; equals `n`, eliminating arbitrary non-dyadic `gg 50 / 79 / 268 / 467` cache keys.
+(def (dyadic-floor-pow2 (x : :fixnum)) => :fixnum
+  (cond
+    ((fx>= x 2048) 2048)
+    ((fx>= x 1024) 1024)
+    ((fx>= x 512)  512)
+    ((fx>= x 256)  256)
+    ((fx>= x 128)  128)
+    ((fx>= x 64)   64)
+    ((fx>= x 32)   32)
+    ((fx>= x 16)   16)
+    ((fx>= x 8)    8)
+    ((fx>= x 4)    4)
+    ((fx>= x 2)    2)
+    ((fx>= x 1)    1)
+    (else          0)))
+
+(def (dyadic-prefill-decompose
+       (inram? : :boolean)
+       (n      : :fixnum)
+       (cap    : :fixnum)) => :list
+  (cond
+    ((fx<= n 0) '())
+    ((not inram?) (list n))
+    (else
+     (let ((eff-cap (dyadic-floor-pow2 (fxmax 1 (fxmin cap 2048)))))
+       (let lp ((rem n) (acc '()))
+         (if (fx<= rem 0)
+           (reverse acc)
+           (let ((c (dyadic-floor-pow2 (fxmin rem eff-cap))))
+             (lp (fx- rem c) (cons c acc)))))))))
+
+(def (inram-prefill-splitk-prewarm-positions (cs32? : :boolean)) => :list
+  (if cs32? '(0 256 520 1088 2048) '(0 256 520 1088 2048)))
+
+;; Pure Lean-bound Budget-Preserving Multi-Turn DFlash Context Horizon
+;; (`MultiturnDflashHorizonDyadicPrefillAndForceCloseLaw.lean` Section 2):
+;; upgrades `max-ctx` up to `4096` (or `2048`) strictly when weights + expanded KV + full
+;; shortlist reservation fit inside `ram-lim-mb` (zero shortlist shrinkage, zero overrun).
+(def (dflash-kv-mib (ctx : :fixnum) (kv-bytes-per-tok : :integer)) => :fixnum
+  (if (or (fx<= ctx 0) (<= kv-bytes-per-tok 0))
+    0
+    (quotient (+ (* ctx kv-bytes-per-tok) 1048575) 1048576)))
+
+(def (dflash-effective-max-ctx
+       (req-max-ctx      : :fixnum)
+       (ram-lim-mb       : :fixnum)
+       (base-no-kv-mb    : :fixnum)
+       (kv-bytes-per-tok : :integer)
+       (fr-target-mb     : :fixnum)) => :fixnum
+  (let ((base (fxmax 64 (fxmin 4096 req-max-ctx))))
+    (cond
+      ((<= kv-bytes-per-tok 0) base)
+      ((<= (+ base-no-kv-mb (dflash-kv-mib 4096 kv-bytes-per-tok) fr-target-mb) ram-lim-mb)
+       (fxmax base 4096))
+      ((<= (+ base-no-kv-mb (dflash-kv-mib 2048 kv-bytes-per-tok) fr-target-mb) ram-lim-mb)
+       (fxmax base 2048))
+      (else base))))
+
+;; Pure Lean-bound Single-Authority Force-Close Certificate Tri-Parity & Zero-Overshoot Rollback
+;; (`MultiturnDflashHorizonDyadicPrefillAndForceCloseLaw.lean` Section 3):
+(def (force-close-cert-authority
+       (cb-attached?      : :boolean)
+       (pdrv-cb-attached? : :boolean)) => :symbol
+  (if (and cb-attached? pdrv-cb-attached?) 'bridge 'direct-pdrv))
+
+(def (force-close-notify-bridge?
+       (closed-before? : :boolean)
+       (forced-emitted : :fixnum)) => :boolean
+  (and (not closed-before?) (fx> forced-emitted 0)))
+
+(def (pipeline-overshoot-rollback-pos
+       (s2-stop?  : :boolean)
+       (has-rec?  : :boolean)
+       (produced  : :fixnum)
+       (actual-em : :fixnum)
+       (pos-start : :fixnum)
+       (cur-pos   : :fixnum)) => :fixnum
+  (if (and s2-stop? (not has-rec?) (fx> produced actual-em))
+    (fxmax pos-start (fx- cur-pos (fx- produced actual-em)))
+    -1))

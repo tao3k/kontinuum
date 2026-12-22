@@ -47,7 +47,9 @@
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-has-recurrent? gpu-program-weight-dtypes gpu-program-n-weights
                  gpu-prog-advise-file-range!)
         (only-in :tao3k/kontinuum/std/decoding/objects
-                 kv-sync-aligned-pos)
+                 kv-sync-aligned-pos
+                 force-close-cert-authority
+                 force-close-notify-bridge?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -97,7 +99,9 @@
                  c4-rewriter-stack-active-certified-super32 c4-rewriter-stack-active-holographic-moe-corouter
                  c4-rewriter-stack-q4gpu-arena c4-rewriter-stack-free-owned!)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
-                 create-entropy-certificate-bridge entropy-certificate-bridge-reset!)
+                 create-entropy-certificate-bridge entropy-certificate-bridge-reset!
+                 entropy-certificate-bridge-set-protected-span!
+                 entropy-certificate-bridge-drain-deferred!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
@@ -853,16 +857,30 @@
                                  (lambda () (or (can-trigger-b?) (%feat think-oopp force-close-ready? tg)))))
                  (em0 (vector-ref v0 0)) (w0 (vector-ref v0 1)) (dp0 (vector-ref v0 2)) (da0 (vector-ref v0 3)) (ms0 (vector-ref v0 4))
                  (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (broken?-fn)) (fx> (fx- max-toks em0) 2))
-                         (let-values (((cl-tok cl-n) (%feat think-oopp force-close! tg tenc emit-token!)))
-                           (flush-wave!)
-                           (if (and (fx>= cl-tok 0) (fx> cl-n 0))
-                             (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))
-                                    (_arm (atomic-box-set! tb-box (%feat idwr-natural-fork make-trigger-b-state prog turns-str rem2 temp #f strat-nm)))
-                                    (v2   (run-pass! cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 (+ seed 1000)
-                                                     (lambda () (can-trigger-b?)))))
-                               (vector (fx+ em0 (fx+ cl-n (vector-ref v2 0))) (fx+ w0 (fx+ 1 (vector-ref v2 1)))
-                                       (fx+ dp0 (vector-ref v2 2)) (fx+ da0 (vector-ref v2 3)) (fl+ ms0 (vector-ref v2 4))))
-                             #f))
+                         (let* ((was-cl? (not (%feat think-oopp in-think-phase? tg)))
+                                (fc-auth (force-close-cert-authority (and cb #t) (and pdrv-cb #t))))
+                           (let-values (((cl-tok cl-n)
+                                         (%feat think-oopp force-close! tg tenc emit-token!
+                                                skip-pdrv-sync?: (eq? fc-auth 'bridge))))
+                             ;; Single-authority force-close bridge transition
+                             ;; (`MultiturnDflashHorizonDyadicPrefillAndForceCloseLaw.lean` Section 3):
+                             ;; clears `in-protected-span?` and syncs `(cs32, holo, pdrv)` in strict tri-parity.
+                             (when (force-close-notify-bridge? was-cl? cl-n)
+                               (if (procedure? on-think-close!-opt)
+                                 (on-think-close!-opt)
+                                 (when cb
+                                   (entropy-certificate-bridge-set-protected-span! cb #f)))
+                               (when cb
+                                 (entropy-certificate-bridge-drain-deferred! cb)))
+                             (flush-wave!)
+                             (if (and (fx>= cl-tok 0) (fx> cl-n 0))
+                               (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))
+                                      (_arm (atomic-box-set! tb-box (%feat idwr-natural-fork make-trigger-b-state prog turns-str rem2 temp #f strat-nm)))
+                                      (v2   (run-pass! cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 (+ seed 1000)
+                                                       (lambda () (can-trigger-b?)))))
+                                 (vector (fx+ em0 (fx+ cl-n (vector-ref v2 0))) (fx+ w0 (fx+ 1 (vector-ref v2 1)))
+                                         (fx+ dp0 (vector-ref v2 2)) (fx+ da0 (vector-ref v2 3)) (fl+ ms0 (vector-ref v2 4))))
+                               #f)))
                          #f))
                  (em-f (if tel2 (vector-ref tel2 0) em0)) (w-f (if tel2 (vector-ref tel2 1) w0))
                  (dp-f (if tel2 (vector-ref tel2 2) dp0)) (da-f (if tel2 (vector-ref tel2 3) da0)) (ms-f (if tel2 (vector-ref tel2 4) ms0))

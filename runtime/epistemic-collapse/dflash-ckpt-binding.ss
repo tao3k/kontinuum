@@ -8,6 +8,7 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/std/ops/control-ops current-commit-barrier-depth)
+        (only-in :tao3k/kontinuum/std/decoding/objects dflash-effective-max-ctx)
         (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
                  ws-async-handle? default-ws-pool-submit-async! ws-pool-await-async!)
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -94,13 +95,22 @@
                    (base-w-bytes (+ (* H (eagle-qrow-bytes fc-c +eagle-dt-q4-0+)) kv-extra
                                     (* n-lay (+ (* qkv-d (eagle-qrow-bytes H +eagle-dt-q4-0+)) (* H (eagle-qrow-bytes qdim +eagle-dt-q4-0+))
                                                 (* 2 Id (eagle-qrow-bytes H +eagle-dt-q4-0+)) (* H (eagle-qrow-bytes Id +eagle-dt-q4-0+))))))
-                   (kv-bytes (if real? (* n-lay 2 e.max-ctx kvdim 2) (* 2 e.max-ctx kvdim 4)))
-                   (tap-ex (if real? (* +dflash-tap-buf-rows+ fc-c 2) 0))
-                   (base-mb (fxmax 1 (%cdiv (+ base-w-bytes kv-bytes tap-ex (* 6 1048576)) 1048576)))
-                   (ram-lim (if real? (fxmax +dflash-max-ram-mb+ e.max-ram-mb) 128))
-                   (eff-kfr (if can-fr-q4?
-                              (dflash-adaptive-frspec-k (eagle-hidden-taps-vocab-size tp) e.K-fr ram-lim base-mb H)
-                              e.K-fr))
+                   (kv-bpt   (if real? (* n-lay 2 kvdim 2) (* 2 kvdim 4)))
+                   (tap-ex   (if real? (* +dflash-tap-buf-rows+ fc-c 2) 0))
+                   (ram-lim  (if real? (fxmax +dflash-max-ram-mb+ e.max-ram-mb) 128))
+                   (base-nokv-mb (fxmax 1 (%cdiv (+ base-w-bytes tap-ex (* 6 1048576)) 1048576)))
+                   (fr-req-mb (if can-fr-q4?
+                                (%cdiv (* (%cdiv e.K-fr 32) (fxquotient H 64) +dflash-q4gpu-tile-bytes+) 1048576)
+                                0))
+                   (eff-mctx (if real?
+                               (dflash-effective-max-ctx e.max-ctx ram-lim base-nokv-mb kv-bpt fr-req-mb)
+                               e.max-ctx))
+                   (_sync-mctx (set! e.max-ctx eff-mctx))
+                   (kv-bytes (* e.max-ctx kv-bpt))
+                   (base-mb  (fxmax 1 (%cdiv (+ base-w-bytes kv-bytes tap-ex (* 6 1048576)) 1048576)))
+                   (eff-kfr  (if can-fr-q4?
+                               (dflash-adaptive-frspec-k (eagle-hidden-taps-vocab-size tp) e.K-fr ram-lim base-mb H)
+                               e.K-fr))
                    (_sync-kfr (begin
                                 (set! e.block-size eff-blk)
                                 (set! e.max-block-size eff-blk)
