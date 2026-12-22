@@ -210,16 +210,26 @@
         (glp-confirm-incumbent-matrix! sess confirm-ht)
         snap))))
 
+(def (%glp-tail-admissible? (rep : OperatorEvalReport) max-jr) => :boolean
+  (if (not (and (real? max-jr) (fl> (exact->inexact max-jr) 1.0)))
+    #t
+    (let* ((p50  (exact->inexact (OperatorEvalReport-latency-us rep)))
+           (t-in (exact->inexact (OperatorEvalReport-tail-latency-us rep)))
+           (p99  (if (fl> t-in 0.0) (flmax p50 t-in) p50))
+           (jr   (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
+      (fl<= jr (exact->inexact max-jr)))))
+
 ;; Multi-Epoch Admissible & Quarantine-Disjoint Historical Fallback
-;; (`MultiEpochAndQuarantineSafety.lean` Theorem 44):
+;; (`MultiEpochAndQuarantineSafety.lean` Theorems 44 & 49):
 ;; Excludes latest quarantined config, ALL prior hardware-quarantined or
 ;; current-epoch banned configs, active-taboo configs, and prior-epoch
-;; configs exceeding the current spec's Rate-Distortion error budget.
+;; configs exceeding the current spec's Rate-Distortion or tail-jitter budget.
 (def (glp-select-safe-historical-report (sess : opt-session) (quarantined-cfg : :list))
   (let* ((base-rep  (opt-session-baseline-report sess))
          (spec      (opt-session-spec sess))
          (axes      (.@ spec factor-axes))
          (rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
+         (max-jr    (and (.slot? spec 'max-tail-jitter-ratio) (.@ spec max-tail-jitter-ratio)))
          (q-canon   (operator-config-merge axes quarantined-cfg '()))
          (lsess     (opt-session-lineage-session sess))
          (bans      (and (causal-lineage-session? lsess)
@@ -251,6 +261,7 @@
                    (not ban?)
                    (not tab?)
                    (fl<= r-err rd-budget)
+                   (%glp-tail-admissible? r max-jr)
                    (fl< lat best-us))
             (lp (cdr rs) r lat)
             (lp (cdr rs) best best-us)))))))

@@ -12,7 +12,7 @@
 ;;;     e.g. `http://127.0.0.1:18442` with `KONTINUUM_SCENARIO_LIVE_MODEL`):
 ;;;     uses `make-ics-structural-context-superwave-optimizer` against live serving.
 ;;;
-;;; Scenario Coverage (`S1`–`S12`):
+;;; Scenario Coverage (`S1`–`S15`):
 ;;;   S1:  LIVE Metal 3 Shannon Source-Coding Arena (Super-Roofline > 5.5x)
 ;;;   S2:  LIVE Metal 3 Softmax under unreachable 10x SLA (L2 Tier + Scientific Halt)
 ;;;   S3:  Ascend 910C 8-Axis 6-Obligation DAG (Compute-Ridge + Q2_LM64 8x)
@@ -25,6 +25,9 @@
 ;;;   S10: 4-Class Poisoned Cross-Operator Transfer Contamination Gate
 ;;;   S11: Multi-Operator Interleaved ICS Causal-KV Residency & Surgical Mode-0 DReD Eviction
 ;;;   S12: Unified Multi-Metric Borderline Ambiguity Stress (Window-2 Rejection & Fallback)
+;;;   S13: Cross-Operator Quarantine Law Revocation & Provenance Isolation (Thm 48)
+;;;   S14: Live Tail-Jitter Budget Tightening Revision & Calm Recovery (Thm 49)
+;;;   S15: Exhausted-Primary-Anchor Multi-Quarantine Cascade Escape (Thm 50)
 
 (import :std/test
         (only-in :clan/poo/object .@ .o .call)
@@ -594,6 +597,170 @@
             (check (fx>= (.@ rcpt total-steps) 2) => #t)
             (check (eq? (operator-config-ref cfg 'stable-mode #f) 'on) => #t)
             (check (.@ m tail-stability-admissible?) => #t)))))
+
+    (test-case "S13: LIVE Metal 3 Quarantine Law Revocation & Cross-Operator Provenance Isolation"
+      (let* ((agent (%sc-make-proposer))
+             (reg13 (create-silicon-law-registry))
+             (s13   (create-opt-session STileShannonMetalArenaSpec.)))
+        (let-values (((_s0 rcpt0 _sum0)
+                      (opt-run-epistemic-graph-loop!
+                        s13 agent target-speedup: 7.0 target-super-roofline-mult: 5.5 max-launches: 1
+                        deterministic-first?: #t max-det-non-improving: 1
+                        silicon-law-registry: reg13
+                        gain-epsilon: 0.01 min-basin-steps: 1 plateau-window: 2 safety-fuse-cap: 8)))
+          (let* ((qcfg (opt-session-incumbent-config s13))
+                 (qdig (causal-opt-cfg-digest qcfg))
+                 (h0   (silicon-law-registry-harvest-session! reg13 s13)))
+            (check (> h0 0) => #t)
+            ;; Inject independent clean sibling witness & foreign-backend witness with distinct provenance
+            (check (silicon-law-registry-add!
+                     reg13 (make-silicon-law-record "S13:CLEAN-SIB" 'SiblingOp 'apple-metal 'arena-mode 'fusion
+                                                    'persistent-reg-arena 2.8 0.0 1.04 3 "sha256-s13-sib" "s13-clean-sib-dig"))
+                   => #t)
+            (check (silicon-law-registry-add!
+                     reg13 (make-silicon-law-record "S13:FOREIGN-BK" 'AscendOp 'ascend-910c 'arena-mode 'fusion
+                                                    'persistent-reg-arena 2.8 0.0 1.04 3 "sha256-s13-asc" qdig))
+                   => #t)
+            ;; Circuit breaker trips on `qcfg` with `silicon-law-registry: reg13` -> MUST auto-revoke `qcfg` laws!
+            (let-values (((reop? _st _imp _cone)
+                          (opt-reopen-graph-loop-on-circuit-breaker!
+                            rcpt0 s13 qcfg 10 20
+                            quarantine-reason: "s13-live-runtime-tail-jitter-breach"
+                            target-speedup: 6.5 target-super-roofline-mult: 5.0 max-launches: 1
+                            deterministic-first?: #t silicon-law-registry: reg13)))
+              (let* ((tel  (silicon-law-registry-telemetry reg13))
+                     (laws (silicon-law-registry-laws reg13))
+                     (leaked-q?
+                       (let lp ((xs laws))
+                         (and (pair? xs)
+                              (or (and (eq? (silicon-law-record-backend (car xs)) 'apple-metal)
+                                       (string=? (silicon-law-record-source-config-digest (car xs)) qdig))
+                                  (lp (cdr xs)))))))
+                (displayln "[S13-LAW-REVOCATION] telemetry=" tel " remaining_laws=" (length laws))
+                (check reop? => #t)
+                (check (silicon-law-registry-source-revoked? reg13 'apple-metal qcfg) => #t)
+                (check (> (cdr (assq 'revoked-count tel)) 0) => #t)
+                (check leaked-q? => #f)
+                ;; Re-harvesting quarantined `qcfg` MUST NOT re-inject its revoked provenance!
+                (check (silicon-law-registry-add!
+                         reg13 (make-silicon-law-record "S13:REINJECT" 'STileShannonMetalArenaSpec. 'apple-metal
+                                                        'tg-size 'occupancy 512 9.0 0.0 1.02 3 "sha256-reinj" qdig))
+                       => #f)
+                ;; Clean sibling & foreign-backend witnesses MUST survive revocation intact!
+                (check (let lp ((xs laws))
+                         (and (pair? xs)
+                              (or (string=? (silicon-law-record-law-id (car xs)) "S13:CLEAN-SIB") (lp (cdr xs)))))
+                       => #t)
+                (check (let lp ((xs laws))
+                         (and (pair? xs)
+                              (or (string=? (silicon-law-record-law-id (car xs)) "S13:FOREIGN-BK") (lp (cdr xs)))))
+                       => #t)
+                (%sc-check-ics-clean! "S13" s13)))))))
+
+    (test-case "S14: Live Tail-Jitter Budget Tightening Revision & Calm Incumbent Recovery"
+      (let* ((axes  (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                          (make-operator-factor-axis 'tg-size '(128 256 512) 128 'occupancy "tg")))
+             (ev-fn (lambda (cfg)
+                      (let ((am (operator-config-ref cfg 'arena-mode 'unfused))
+                            (tg (operator-config-ref cfg 'tg-size 128)))
+                        (make-operator-eval-report 'S14TightTailSpec. 'apple-metal cfg
+                          compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                          latency-us: (if (eq? am 'persistent) (if (= tg 512) 100.0 (if (= tg 256) 110.0 130.0)) 300.0)
+                          tail-latency-us: (if (and (eq? am 'persistent) (= tg 512)) 140.0
+                                             (if (and (eq? am 'persistent) (= tg 256)) 115.5 315.0))
+                          achieved-gb-s: (if (eq? am 'persistent) 160.0 90.0)
+                          memory-bytes: (if (eq? am 'persistent) 16000000 32000000)
+                          launch-count: (if (eq? am 'persistent) 1 2) pipe-bubble-pct: 2.0))))
+             (sp-loose (.o (:: @ [OperatorVerificationSpec.])
+                           (operator-name 'S14TightTailSpec.) (backend 'apple-metal)
+                           (factor-axes axes) (baseline-config '((arena-mode . unfused) (tg-size . 128)))
+                           (peak-bandwidth-gb-s 180.0) (peak-cache-bandwidth-gb-s 400.0) (peak-tflops 12.0)
+                           (workload-flops 10000000) (logical-unfused-bytes 32000000) (entropy-floor-bytes 16000000)
+                           (logical-bits-per-elem 32.0) (max-abs-err-budget 0.10)
+                           (max-tail-jitter-ratio 1.50) (target-tail-jitter-ratio 1.15)
+                           (.config-bits-per-elem := (lambda (_c) 16.0))
+                           (.evaluate-candidate := ev-fn)))
+             (sp-tight (.o (:: @ [sp-loose]) (max-tail-jitter-ratio 1.15)))
+             (sess     (create-opt-session sp-loose))
+             (prop     (make-kernel-human-optimizer
+                         scripted-overrides: '(((arena-mode . persistent) (tg-size . 512))))))
+        ;; Epoch 0 (`max-tail-jitter-ratio = 1.50`): explores calm `tg=256` (jr=1.05) then jittery `tg=512` (jr=1.40)
+        (opt-step! sess (make-opt-proposal 's14-0 '((arena-mode . persistent) (tg-size . 256)) "calm-256" "" #t))
+        (let-values (((_s0 rcpt0 _sum0)
+                      (opt-run-epistemic-graph-loop!
+                        sess prop target-speedup: 2.8 max-tail-jitter-ratio: 1.50 max-launches: 1
+                        deterministic-first?: #f gain-epsilon: 0.01 min-basin-steps: 1 plateau-window: 2 safety-fuse-cap: 4)))
+          (check (operator-config-ref (opt-session-incumbent-config sess) 'tg-size 0) => 512)
+          ;; Epoch 1: Tighten tail-jitter SLA `1.50 -> 1.15`! MUST demote `tg=512` (jr=1.40) and recover `tg=256` (jr=1.05)!
+          (let-values (((reop? st1 _cone1)
+                        (opt-reopen-on-contract-tightening!
+                          rcpt0 sess sp-tight 10 20
+                          contract-subject: "tail-jitter-sla-tightening"
+                          constraint-label: "s14-tighten-tail-1.50-to-1.15"
+                          target-speedup: 2.5 max-tail-jitter-ratio: 1.15 max-launches: 1
+                          deterministic-first?: #t)))
+            (let* ((cfg1 (opt-session-incumbent-config sess))
+                   (m14  (opt-evaluate-metric-matrix sp-tight cfg1 (opt-session-baseline-report sess) samples: 2 discharged-obligations: 7 total-obligations: 7)))
+              (%sc-print-row "S14-TAIL-TIGHTEN-1.15" rcpt0 m14 #t)
+              (%sc-check-ics-clean! "S14" sess)
+              (check reop? => #t)
+              (check (operator-config-ref cfg1 'tg-size 0) => 256)
+              (check (.@ m14 tail-stability-admissible?) => #t)
+              (check (fl<= (.@ m14 tail-jitter-ratio) 1.15) => #t))))))
+
+    (test-case "S15: Exhausted-Primary-Anchor Multi-Quarantine Cascade Escape"
+      (let* ((axes3 (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                          (make-operator-factor-axis 'coding-mode '(fp32 fp16 int8) 'fp32 'shannon-coding "coding")
+                          (make-operator-factor-axis 'tg-size '(128 256) 128 'occupancy "tg")))
+             (ev3   (lambda (cfg)
+                      (let ((a (operator-config-ref cfg 'arena-mode 'unfused))
+                            (c (operator-config-ref cfg 'coding-mode 'fp32))
+                            (t (operator-config-ref cfg 'tg-size 128)))
+                        (make-operator-eval-report 'S15CascadeSpec. 'apple-metal cfg
+                          compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                          latency-us: (cond ((and (eq? a 'persistent) (eq? c 'int8) (= t 256)) 80.0)
+                                            ((and (eq? a 'persistent) (eq? c 'int8) (= t 128)) 85.0)
+                                            ((and (eq? a 'persistent) (eq? c 'fp16) (= t 256)) 100.0)
+                                            ((and (eq? a 'persistent) (eq? c 'fp16) (= t 128)) 110.0)
+                                            (else 260.0))
+                          tail-latency-us: 115.0 achieved-gb-s: 150.0
+                          memory-bytes: (if (eq? a 'persistent) 16000000 32000000)
+                          launch-count: (if (eq? a 'persistent) 1 2) pipe-bubble-pct: 2.0))))
+             (sp3   (.o (:: @ [OperatorVerificationSpec.])
+                        (operator-name 'S15CascadeSpec.) (backend 'apple-metal)
+                        (factor-axes axes3) (baseline-config '((arena-mode . unfused) (coding-mode . fp32) (tg-size . 128)))
+                        (peak-bandwidth-gb-s 180.0) (peak-cache-bandwidth-gb-s 400.0) (peak-tflops 12.0)
+                        (workload-flops 10000000) (logical-unfused-bytes 32000000) (entropy-floor-bytes 16000000)
+                        (logical-bits-per-elem 32.0) (max-abs-err-budget 0.10)
+                        (max-tail-jitter-ratio 1.50) (target-tail-jitter-ratio 1.20)
+                        (.config-bits-per-elem := (lambda (_c) 16.0))
+                        (.evaluate-candidate := ev3)))
+             (s15   (create-opt-session sp3)))
+        (opt-step! s15 (make-opt-proposal 'e1 '((arena-mode . persistent) (coding-mode . fp16) (tg-size . 256)) "fp16-256" "" #t))
+        (opt-step! s15 (make-opt-proposal 'e2 '((arena-mode . persistent) (coding-mode . int8) (tg-size . 128)) "int8-128" "" #t))
+        (opt-step! s15 (make-opt-proposal 'e3 '((arena-mode . persistent) (coding-mode . int8) (tg-size . 256)) "int8-256" "" #t))
+        ;; Dense multi-quarantine wall exhausts primary `int8/256` neighborhood + quarantines `fp16/256`
+        (causal-opt-mark-hw-quarantine! s15 '((arena-mode . persistent) (coding-mode . int8) (tg-size . 256)) "s15-q0")
+        (causal-opt-mark-hw-quarantine! s15 '((arena-mode . persistent) (coding-mode . int8) (tg-size . 128)) "s15-q0-nbr")
+        (causal-opt-mark-hw-quarantine! s15 '((arena-mode . persistent) (coding-mode . fp16) (tg-size . 256)) "s15-q1")
+        (set! (opt-session-incumbent-config s15) '((arena-mode . unfused) (coding-mode . fp32) (tg-size . 128)))
+        (set! (opt-session-incumbent-report s15) (opt-session-baseline-report s15))
+        (let* ((fr (causal-optimizer-action-frontier s15 max-moves: 6))
+               (m1 (car fr)))
+          (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
+          (check (causal-frontier-move-target-config m1) => '((arena-mode . persistent) (coding-mode . fp16) (tg-size . 128)))
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop!
+                          s15 (%sc-make-frontier-proposer)
+                          target-speedup: 2.2 max-launches: 1
+                          deterministic-first?: #t max-det-non-improving: 1
+                          gain-epsilon: 0.01 min-basin-steps: 1 plateau-window: 2 safety-fuse-cap: 6)))
+            (let* ((cfg (opt-session-incumbent-config s15))
+                   (m15 (opt-evaluate-metric-matrix sp3 cfg (opt-session-baseline-report s15) samples: 2 discharged-obligations: 7 total-obligations: 7)))
+              (%sc-print-row "S15-CASCADE-ANCHOR-ESCAPE" rcpt m15 #t)
+              (%sc-check-ics-clean! "S15" s15)
+              (check (.@ rcpt halt-decision) => 'obligation-discharged)
+              (check cfg => '((arena-mode . persistent) (coding-mode . fp16) (tg-size . 128))))))))
 
     (test-case "Cleanup Live Metal 3 GPU Fixtures"
       (release-shannon-metal-arena-gpu-fixtures!)

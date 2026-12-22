@@ -27,11 +27,11 @@
   ],
   "adversarialGoals": [
     {
-      "name": "live-s1-s12-adversarial-corners",
+      "name": "live-s1-s15-adversarial-corners",
       "predicate": "allCornersReached",
       "mode": "reach",
       "maxSamples": 4000,
-      "maxSteps": 420
+      "maxSteps": 450
     },
     {
       "name": "efficiency-ceiling-halting-master-safety",

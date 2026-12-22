@@ -39,6 +39,8 @@
   (struct-out silicon-law-registry)
   create-silicon-law-registry
   silicon-law-registry-add!
+  silicon-law-registry-revoke-source-config!
+  silicon-law-registry-source-revoked?
   silicon-law-registry-laws
   silicon-law-registry-harvest-session!
   silicon-law-admissible-for-target?
@@ -66,9 +68,11 @@
 
 (defstruct silicon-law-registry
   ((laws-ht             :~ hash-table?) ;; "backend|axis|val" -> silicon-law-record
+   (revoked-sources-ht  :~ hash-table?) ;; "backend|source-cfg-digest" -> #t
    (mx                  :- :object)
    (harvested-count     : :fixnum)
    (admitted-count      : :fixnum)
+   (revoked-count       : :fixnum)
    (vetoed-rank-count   : :fixnum)
    (vetoed-backend-count : :fixnum)
    (vetoed-rd-count     : :fixnum)
@@ -85,6 +89,9 @@
   (string-append (symbol->string backend) "|"
                  (symbol->string axis-name) "|"
                  (%sl-sexpr->str axis-val)))
+
+(def (%sl-source-rev-key (backend : :symbol) (cdig : :string)) => :string
+  (string-append (symbol->string backend) "|" cdig))
 
 (def (%sl-find-axis (axes : :list) (nm : :symbol))
   (let lp ((xs axes))
@@ -136,8 +143,9 @@
 (def (create-silicon-law-registry) => silicon-law-registry
   (make-silicon-law-registry
     (make-hash-table)
+    (make-hash-table)
     (make-completion-fifo-gate 'kont-silicon-law-registry)
-    0 0 0 0 0 0 0))
+    0 0 0 0 0 0 0 0))
 
 ;; Evidence-Rank Monotone 4D Pareto Dominance for Multi-Witness Silicon Law Buckets
 ;; (`EfficiencyCeilingHaltingSafety.lean` Thm 25 & `MultiEpochAndQuarantineSafety.lean` Thm 47):
@@ -170,26 +178,74 @@
 (def (silicon-law-registry-add! (reg : silicon-law-registry) (law : silicon-law-record)) => :boolean
   (using (r reg :- silicon-law-registry)
     (with-completion-fifo-gate r.mx
-      (let* ((k      (%sl-law-key (silicon-law-record-backend law)
-                                  (silicon-law-record-axis-name law)
-                                  (silicon-law-record-axis-value law)))
-             (bucket (or (hash-get r.laws-ht k) '()))
-             (dom?   (let lp ((xs bucket))
-                       (and (pair? xs)
-                            (or (%sl-law-pareto-dominates? (car xs) law)
-                                (lp (cdr xs)))))))
-        (if dom?
+      (let ((rk (%sl-source-rev-key (silicon-law-record-backend law)
+                                    (silicon-law-record-source-config-digest law))))
+        (if (hash-key? r.revoked-sources-ht rk)
           #f
-          (let ((kept (let lp ((xs bucket) (acc '()))
-                        (if (null? xs)
-                          (reverse acc)
-                          (lp (cdr xs)
-                              (if (%sl-law-pareto-dominates? law (car xs))
-                                acc
-                                (cons (car xs) acc)))))))
-            (hash-put! r.laws-ht k (cons law kept))
-            (set! r.harvested-count (fx+ r.harvested-count 1))
-            #t))))))
+          (let* ((k      (%sl-law-key (silicon-law-record-backend law)
+                                      (silicon-law-record-axis-name law)
+                                      (silicon-law-record-axis-value law)))
+                 (bucket (or (hash-get r.laws-ht k) '()))
+                 (dom?   (let lp ((xs bucket))
+                           (and (pair? xs)
+                                (or (%sl-law-pareto-dominates? (car xs) law)
+                                    (lp (cdr xs)))))))
+            (if dom?
+              #f
+              (let ((kept (let lp ((xs bucket) (acc '()))
+                            (if (null? xs)
+                              (reverse acc)
+                              (lp (cdr xs)
+                                  (if (%sl-law-pareto-dominates? law (car xs))
+                                    acc
+                                    (cons (car xs) acc)))))))
+                (hash-put! r.laws-ht k (cons law kept))
+                (set! r.harvested-count (fx+ r.harvested-count 1))
+                #t))))))))
+
+;; Provenance-Isolated Monotonic Quarantine Law Revocation
+;; (`MultiEpochAndQuarantineSafety.lean` Theorem 48):
+;; Permanently revokes `(backend, source-config-digest)` and prunes ONLY
+;; matching witnesses while preserving independent clean-config / foreign-backend laws.
+(def (silicon-law-registry-revoke-source-config!
+       (reg : silicon-law-registry)
+       (backend : :symbol)
+       (cfg : :list)) => :fixnum
+  (let* ((cdig (causal-opt-cfg-digest cfg))
+         (rk   (%sl-source-rev-key backend cdig)))
+    (using (r reg :- silicon-law-registry)
+      (with-completion-fifo-gate r.mx
+        (hash-put! r.revoked-sources-ht rk #t)
+        (let ((pruned 0)
+              (keys   (hash-keys r.laws-ht)))
+          (for-each
+            (lambda (k)
+              (let* ((bucket (or (hash-get r.laws-ht k) '()))
+                     (kept   (let lp ((xs bucket) (acc '()))
+                               (if (null? xs)
+                                 (reverse acc)
+                                 (let ((w (car xs)))
+                                   (if (and (eq? (silicon-law-record-backend w) backend)
+                                            (string=? (silicon-law-record-source-config-digest w) cdig))
+                                     (begin
+                                       (set! pruned (fx+ pruned 1))
+                                       (lp (cdr xs) acc))
+                                     (lp (cdr xs) (cons w acc))))))))
+                (if (null? kept)
+                  (hash-remove! r.laws-ht k)
+                  (hash-put! r.laws-ht k kept))))
+            keys)
+          (set! r.revoked-count (fx+ r.revoked-count pruned))
+          pruned)))))
+
+(def (silicon-law-registry-source-revoked?
+       (reg : silicon-law-registry)
+       (backend : :symbol)
+       (cfg : :list)) => :boolean
+  (let ((rk (%sl-source-rev-key backend (causal-opt-cfg-digest cfg))))
+    (using (r reg :- silicon-law-registry)
+      (with-completion-fifo-gate r.mx
+        (if (hash-key? r.revoked-sources-ht rk) #t #f)))))
 
 (def (silicon-law-registry-laws (reg : silicon-law-registry)) => :list
   (using (r reg :- silicon-law-registry)
@@ -235,8 +291,9 @@
               (let* ((r-us (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us r))))
                      (gain (fl/ base-us r-us)))
                 (when (fl> gain 1.01)
-                  (let* ((rcfg     (OperatorEvalReport-config-alist r))
-                         (seal-dig (%sl-extract-seal-digest es rcfg)))
+                  (let* ((rcfg     (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
+                         (seal-dig (and (not (causal-opt-hw-quarantined? sess rcfg))
+                                        (%sl-extract-seal-digest es rcfg))))
                     (when (and (string? seal-dig) (fx> (string-length seal-dig) 0))
                       (let ((cdig    (causal-opt-cfg-digest rcfg))
                             (obs-err (exact->inexact (OperatorEvalReport-max-abs-err r)))
@@ -442,6 +499,7 @@
         (list (cons 'law-count wcnt)
               (cons 'harvested-count r.harvested-count)
               (cons 'admitted-count r.admitted-count)
+              (cons 'revoked-count r.revoked-count)
               (cons 'vetoed-rank-count r.vetoed-rank-count)
               (cons 'vetoed-backend-count r.vetoed-backend-count)
               (cons 'vetoed-rd-count r.vetoed-rd-count)

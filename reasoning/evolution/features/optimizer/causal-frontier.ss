@@ -72,16 +72,26 @@
            (fx= (OperatorEvalReport-nan-inf-count rep) 0))
     #t #f))
 
-;; Cleanliness-Stratified Lexicographic Quarantined-Anchor Selection
-;; (`MultiEpochAndQuarantineSafety.lean` Theorem 45):
+;; Ranked Cleanliness-Stratified Multi-Anchor Quarantine Cascade Selection
+;; (`MultiEpochAndQuarantineSafety.lean` Theorems 45 & 50):
 ;;   - Tier 0 (clean runtime-quarantined champion: 0 active taboos, RD-admissible
 ;;     under current spec, hardware/runtime quarantine) STRICTLY dominates
 ;;   - Tier 1 (single-tabooed contract-demoted anchor for Shannon backoff repair),
-;;   - breaking ties by lowest latency within each tier; multi-taboo (`>= 2`) excluded.
-(def (%cf-find-quarantined-anchor (sess : opt-session) (axes : :list) (inc-cfg : :list) (inc-rep : OperatorEvalReport))
+;;   - ordered lexicographically by `(tier ASC, lat ASC)` and deduplicated so
+;;     an exhausted primary anchor cascades seamlessly to secondary clean anchors!
+(def (%cf-insert-ranked-anchor (entry : :pair) (ranked : :list)) => :list
+  (let ((t (car entry)) (l (cadr entry)))
+    (let lp ((xs ranked))
+      (cond ((null? xs) (list entry))
+            ((let ((xt (caar xs)) (xl (cadar xs)))
+               (or (fx< t xt) (and (fx= t xt) (fl< l xl))))
+             (cons entry xs))
+            (else (cons (car xs) (lp (cdr xs))))))))
+
+(def (%cf-find-quarantined-anchors (sess : opt-session) (axes : :list) (inc-cfg : :list) (inc-rep : OperatorEvalReport)) => :list
   (let ((lsess (opt-session-lineage-session sess)))
     (if (not (causal-lineage-session? lsess))
-      #f
+      '()
       (let* ((bans      (causal-lineage-session-immortal-bans lsess))
              (idx       (opt-session-causal-index sess))
              (iter      (opt-session-iteration sess))
@@ -91,13 +101,11 @@
                           (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
                           0))
              (inc-canon (operator-config-merge axes inc-cfg '()))
-             (inc-lat   (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
-        (let lp ((rs (opt-session-eval-reports-rev sess))
-                 (best-cfg #f) (best-tier 9) (best-lat inc-lat))
-          (if (null? rs)
-            best-cfg
-            (let* ((r    (car rs))
-                   (lat  (exact->inexact (OperatorEvalReport-latency-us r)))
+             (inc-lat   (exact->inexact (OperatorEvalReport-latency-us inc-rep)))
+             (best-ht   (make-hash-table)))
+        (for-each
+          (lambda (r)
+            (let* ((lat  (exact->inexact (OperatorEvalReport-latency-us r)))
                    (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
                    (br   (hash-get bans (causal-opt-cfg-fp60 rcfg crev)))
                    (hwq? (causal-opt-hw-quarantined? sess rcfg))
@@ -109,10 +117,10 @@
                               (not (string=? br "observed-baseline"))
                               (not (string=? br "revised-baseline"))
                               (not (string=? br "revised-incumbent"))))))
-              (if (and (%cf-report-admissible? r)
-                       (fl< lat inc-lat)
-                       (not (equal? rcfg inc-canon))
-                       qual-ban?)
+              (when (and (%cf-report-admissible? r)
+                         (fl< lat inc-lat)
+                         (not (equal? rcfg inc-canon))
+                         qual-ban?)
                 (let* ((tcnt  (let lp-a ((xs axes) (n 0))
                                 (if (null? xs) n
                                   (let* ((ax (car xs))
@@ -126,12 +134,17 @@
                        (tier   (cond ((and (fx= tcnt 0) rd-ok? rt-q?) 0)
                                      ((fx= tcnt 1) 1)
                                      (else 2))))
-                  (if (and (fx< tier 2)
-                           (or (fx< tier best-tier)
-                               (and (fx= tier best-tier) (fl< lat best-lat))))
-                    (lp (cdr rs) rcfg tier lat)
-                    (lp (cdr rs) best-cfg best-tier best-lat)))
-                (lp (cdr rs) best-cfg best-tier best-lat)))))))))
+                  (when (fx< tier 2)
+                    (let* ((ck   (%cf-sexpr->str rcfg))
+                           (prev (hash-get best-ht ck)))
+                      (when (or (not prev)
+                                (fx< tier (car prev))
+                                (and (fx= tier (car prev)) (fl< lat (cadr prev))))
+                        (hash-put! best-ht ck (list tier lat rcfg)))))))))
+          (opt-session-eval-reports-rev sess))
+        (let ((ranked '()))
+          (hash-for-each (lambda (_k entry) (set! ranked (%cf-insert-ranked-anchor entry ranked))) best-ht)
+          (map caddr ranked))))))
 
 ;; -------------------------------------------------------------------------
 ;; 1. Conservation-Law Admissibility-Gated Stratified Causal Action Frontier
@@ -165,7 +178,7 @@
          (unlocked-ht (let ((h (make-hash-table)))
                         (for-each (lambda (tk) (hash-put! h tk #t)) (causal-opt-retracted-taboos sess))
                         h))
-         (q-anchor (%cf-find-quarantined-anchor sess axes inc-cfg inc-rep))
+         (q-anchors (%cf-find-quarantined-anchors sess axes inc-cfg inc-rep))
          (blocked-1f '())
          (shannon-recov '())
          (fallback-queues '())
@@ -239,15 +252,19 @@
          (mf-list  '())
          (seen-esc (make-hash-table))
          (seen-mf  (make-hash-table)))
-    ;; Priority 1a: Quarantine-Punctured Orthogonal Neighborhood Escape (Lean Thm 37)
-    (when (and include-two-factor? q-anchor)
-      (let-values (((aesc-rev _acnt)
-                    (pareto-generate-quarantine-anchor-escapes
-                      axes ordered-axes inc-cfg q-anchor
-                      (lambda (c) (causal-opt-config-tried? sess c))
-                      (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
-                      seen-esc 0 max-moves)))
-        (set! esc-list (append esc-list (reverse aesc-rev)))))
+    ;; Priority 1a: Ranked Multi-Anchor Quarantine-Punctured Orthogonal Escape (Lean Thms 37, 45 & 50)
+    (when (and include-two-factor? (pair? q-anchors))
+      (let lp-a ((as q-anchors))
+        (when (and (pair? as) (null? esc-list) (fx< (length esc-list) max-moves))
+          (let-values (((aesc-rev _acnt)
+                        (pareto-generate-quarantine-anchor-escapes
+                          axes ordered-axes inc-cfg (car as)
+                          (lambda (c) (causal-opt-config-tried? sess c))
+                          (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
+                          seen-esc 0 max-moves)))
+            (if (pair? aesc-rev)
+              (set! esc-list (append esc-list (reverse aesc-rev)))
+              (lp-a (cdr as)))))))
     ;; Priority 1b: 1-Factor Blocked-Seed Quarantine Saddle-Escape (Lean Thms 10 & 33)
     (when (and include-two-factor? (pair? blocked-1f) (fx< (length esc-list) max-moves))
       (let-values (((besc-rev _bcnt)

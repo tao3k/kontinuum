@@ -1847,4 +1847,99 @@
                  => #t)
           (let ((tel (silicon-law-registry-telemetry reg)))
             (check (cdr (assq 'law-count tel)) => 2)))))
+
+    (test-case "31. Quarantine Law Revocation, Tail-Jitter Revision & Multi-Anchor Cascade (Thms 48-50)"
+      ;; 31a. Theorem 48: Provenance-isolated monotonic quarantine law revocation
+      (let* ((axes (list (make-operator-factor-axis 'mode '(base fast) 'base 'fusion "m")
+                         (make-operator-factor-axis 'tg '(128 256 512) 128 'occupancy "t")))
+             (ev   (lambda (cfg)
+                     (let ((m (operator-config-ref cfg 'mode 'base))
+                           (t (operator-config-ref cfg 'tg 128)))
+                       (make-operator-eval-report 'Thm48Mock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                         max-abs-err: 0.0 nan-inf-count: 0
+                         latency-us: (if (eq? m 'fast) (if (= t 512) 100.0 (if (= t 256) 110.0 130.0)) 300.0)
+                         tail-latency-us: (if (and (eq? m 'fast) (= t 512)) 140.0 115.0)
+                         achieved-gb-s: 120.0 memory-bytes: 1024 launch-count: (if (eq? m 'fast) 1 2)))))
+             (sp-loose (.o (:: @ [OperatorVerificationSpec.])
+                           (operator-name 'Thm48Mock.) (backend 'apple-metal)
+                           (factor-axes axes) (baseline-config '((mode . base) (tg . 128)))
+                           (peak-bandwidth-gb-s 180.0) (max-abs-err-budget 0.1) (max-tail-jitter-ratio 1.50)
+                           (.evaluate-candidate := ev)))
+             (sp-tight (.o (:: @ [sp-loose]) (max-tail-jitter-ratio 1.15)))
+             (sess     (create-opt-session sp-loose))
+             (reg      (create-silicon-law-registry)))
+        (opt-step! sess (make-opt-proposal 'p1 '((mode . fast) (tg . 512)) "fast-512" "" #t))
+        (let ((qcfg (opt-session-incumbent-config sess))
+              (qdig (causal-opt-cfg-digest (opt-session-incumbent-config sess))))
+          (check (> (silicon-law-registry-harvest-session! reg sess) 0) => #t)
+          ;; Add an independent clean sibling witness & foreign-backend witness
+          (check (silicon-law-registry-add!
+                   reg (make-silicon-law-record "CLEAN:SIB" 'SibOp 'apple-metal 'mode 'fusion 'fast 2.2 0.0 1.04 3 "sha256-sib" "other-cfg-dig"))
+                 => #t)
+          (check (silicon-law-registry-add!
+                   reg (make-silicon-law-record "CLEAN:ASC" 'AscOp 'ascend-910c 'mode 'fusion 'fast 2.2 0.0 1.04 3 "sha256-asc" qdig))
+                 => #t)
+          ;; Revoke `qcfg` on `'apple-metal` and mark hardware-quarantined on `sess`
+          (let ((pruned (silicon-law-registry-revoke-source-config! reg 'apple-metal qcfg)))
+            (check (>= pruned 2) => #t)
+            (check (silicon-law-registry-source-revoked? reg 'apple-metal qcfg) => #t)
+            ;; Re-inserting revoked provenance MUST fail (monotonicity)
+            (check (silicon-law-registry-add!
+                     reg (make-silicon-law-record "REINJ" 'Thm48Mock. 'apple-metal 'tg 'occupancy 512 3.0 0.0 1.05 3 "sha256-reinj" qdig))
+                   => #f)
+            ;; Clean sibling & foreign-backend witnesses MUST survive!
+            (check (length (silicon-law-registry-laws reg)) => 2)
+            ;; Re-harvesting quarantined session into a fresh registry MUST harvest 0 laws from `qcfg`
+            (causal-opt-mark-hw-quarantine! sess qcfg "rt-jitter")
+            (let ((fresh-reg (create-silicon-law-registry)))
+              (check (silicon-law-registry-harvest-session! fresh-reg sess) => 0))))
+
+        ;; 31b. Theorem 49: Joint RD & Tail-Jitter Contract Revision & Fallback Soundness
+        (let ((s2 (create-opt-session sp-loose)))
+          (opt-step! s2 (make-opt-proposal 'c1 '((mode . fast) (tg . 256)) "calm-256" "" #t))
+          (opt-step! s2 (make-opt-proposal 'c2 '((mode . fast) (tg . 512)) "jitter-512" "" #t))
+          (let ((rev (opt-session-revise-constraint! s2 sp-tight constraint-label: "tight-tail-1.15")))
+            (check (cdr (assq 'old-incumbent-admitted? rev)) => #f)
+            (check (cdr (assq 'new-incumbent-config rev)) => '((mode . fast) (tg . 256))))
+          ;; Circuit-breaker fallback under `sp-tight` MUST ALSO exclude jittery `tg=512` (`jr=1.40 > 1.15`)!
+          (let ((fb (glp-select-safe-historical-report s2 '((mode . fast) (tg . 256)))))
+            (check (not (equal? (OperatorEvalReport-config-alist fb) '((mode . fast) (tg . 512)))) => #t)))
+
+        ;; 31c. Theorem 50: Ranked Multi-Anchor Quarantine Cascade Liveness
+        (let* ((axes3 (list (make-operator-factor-axis 'arena '(unfused fused) 'unfused 'fusion "a")
+                            (make-operator-factor-axis 'coding '(fp32 fp16 int8) 'fp32 'shannon-coding "c")
+                            (make-operator-factor-axis 'tg '(128 256) 128 'occupancy "t")))
+               (ev3   (lambda (cfg)
+                        (let ((a (operator-config-ref cfg 'arena 'unfused))
+                              (c (operator-config-ref cfg 'coding 'fp32))
+                              (t (operator-config-ref cfg 'tg 128)))
+                          (make-operator-eval-report 'Thm50Mock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: (cond ((and (eq? a 'fused) (eq? c 'int8) (= t 256)) 80.0)
+                                              ((and (eq? a 'fused) (eq? c 'int8) (= t 128)) 85.0)
+                                              ((and (eq? a 'fused) (eq? c 'fp16) (= t 256)) 100.0)
+                                              ((and (eq? a 'fused) (eq? c 'fp16) (= t 128)) 110.0)
+                                              (else 240.0))
+                            tail-latency-us: 90.0 achieved-gb-s: 120.0 memory-bytes: 1024
+                            launch-count: (if (eq? a 'fused) 1 2)))))
+               (sp3   (.o (:: @ [OperatorVerificationSpec.])
+                          (operator-name 'Thm50Mock.) (backend 'apple-metal)
+                          (factor-axes axes3) (baseline-config '((arena . unfused) (coding . fp32) (tg . 128)))
+                          (peak-bandwidth-gb-s 180.0) (max-abs-err-budget 0.1) (max-tail-jitter-ratio 1.50)
+                          (.evaluate-candidate := ev3)))
+               (s3    (create-opt-session sp3)))
+          (opt-step! s3 (make-opt-proposal 'a1 '((arena . fused) (coding . fp16) (tg . 256)) "fp16-256" "" #t))
+          (opt-step! s3 (make-opt-proposal 'a2 '((arena . fused) (coding . int8) (tg . 128)) "int8-128" "" #t))
+          (opt-step! s3 (make-opt-proposal 'a3 '((arena . fused) (coding . int8) (tg . 256)) "int8-256" "" #t))
+          ;; Quarantine primary anchor `int8/256` AND its sole orthogonal neighbor `int8/128`, plus secondary `fp16/256`!
+          (causal-opt-mark-hw-quarantine! s3 '((arena . fused) (coding . int8) (tg . 256)) "q0")
+          (causal-opt-mark-hw-quarantine! s3 '((arena . fused) (coding . int8) (tg . 128)) "q0-nbr")
+          (causal-opt-mark-hw-quarantine! s3 '((arena . fused) (coding . fp16) (tg . 256)) "q1")
+          (set! (opt-session-incumbent-config s3) '((arena . unfused) (coding . fp32) (tg . 128)))
+          (set! (opt-session-incumbent-report s3) (opt-session-baseline-report s3))
+          (let* ((fr (causal-optimizer-action-frontier s3 max-moves: 6))
+                 (m1 (car fr)))
+            (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
+            (check (causal-frontier-move-target-config m1) => '((arena . fused) (coding . fp16) (tg . 128)))))))
   ))

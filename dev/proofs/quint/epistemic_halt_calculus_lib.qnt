@@ -94,6 +94,9 @@ module epistemic_halt_calculus_lib {
     cleanAnchorDominanceWins: int,
     hwQuarantineSurvivalsAndRdUnlocks: int,
     evidenceRankMonotoneLawProtections: int,
+    quarantineLawRevocationsIsolated: int,
+    jointRdTailRevDemotions: int,
+    multiAnchorCascadeLivenessWins: int,
   }
 
   type SafetyViolations = {
@@ -149,6 +152,9 @@ module epistemic_halt_calculus_lib {
     tabooAnchorShadowingViolations: int,
     hwQuarantineResurrectionsOnRelax: int,
     unsealedPoisonLawErasures: int,
+    revokedQuarantineLawLeaks: int,
+    jitteryIncumbentRevBypasses: int,
+    exhaustedPrimaryAnchorStarvations: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -378,6 +384,29 @@ module epistemic_halt_calculus_lib {
     (not(sealedB) or sealedA) and (rankA >= rankB) and
     (errA <= errB) and (jrA <= jrB) and (gainA >= gainB)
 
+  // Provenance-Isolated Monotonic Silicon-Law Quarantine Revocation (Kontinuum Thm 48)
+  pure def soundLawSurvivesRevocation(qBackend: int, qCfg: int, lawBackend: int, lawCfg: int): bool =
+    not(lawBackend == qBackend and lawCfg == qCfg)
+
+  pure def soundCanAdmitOrHarvestLaw(isSourceRevoked: bool, isHwQuarantined: bool): bool =
+    not(isSourceRevoked) and not(isHwQuarantined)
+
+  // Joint RD & Tail-Jitter Contract Revision Admissibility (Kontinuum Thm 49)
+  pure def soundContractRevAdmissible(
+    rdBudgetMilli: int, maxJrMilli: int,
+    compileOk: bool, auditOk: bool, parityOk: bool,
+    obsErrMilli: int, obsJrMilli: int
+  ): bool =
+    compileOk and auditOk and parityOk and (obsErrMilli <= rdBudgetMilli) and
+    ((maxJrMilli <= 1000) or (obsJrMilli <= maxJrMilli))
+
+  // Ranked Multi-Anchor Quarantine Cascade Liveness & Priority (Kontinuum Thm 50)
+  pure def cascadeAnchorEscapeCount(n1: int, n2: int): int =
+    if (n1 > 0) n1 else n2
+
+  pure def cascadeSelectedAnchor(n1: int, n2: int): int =
+    if (n1 > 0) 1 else if (n2 > 0) 2 else 0
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -414,6 +443,8 @@ module epistemic_halt_calculus_lib {
     bottleneckAlignedTransferWins: 0, empiricalFactorConeAdjustments: 0,
     safeMultiEpochFallbacks: 0, cleanAnchorDominanceWins: 0,
     hwQuarantineSurvivalsAndRdUnlocks: 0, evidenceRankMonotoneLawProtections: 0,
+    quarantineLawRevocationsIsolated: 0, jointRdTailRevDemotions: 0,
+    multiAnchorCascadeLivenessWins: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -439,6 +470,8 @@ module epistemic_halt_calculus_lib {
     nonShannonTransferPreemptions: 0, empiricalConeSensitivityViolations: 0,
     unsafeFallbackResurrections: 0, tabooAnchorShadowingViolations: 0,
     hwQuarantineResurrectionsOnRelax: 0, unsealedPoisonLawErasures: 0,
+    revokedQuarantineLawLeaks: 0, jitteryIncumbentRevBypasses: 0,
+    exhaustedPrimaryAnchorStarvations: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -468,6 +501,8 @@ module epistemic_halt_calculus_lib {
     s.nonShannonTransferPreemptions == 0, s.empiricalConeSensitivityViolations == 0,
     s.unsafeFallbackResurrections == 0, s.tabooAnchorShadowingViolations == 0,
     s.hwQuarantineResurrectionsOnRelax == 0, s.unsealedPoisonLawErasures == 0,
+    s.revokedQuarantineLawLeaks == 0, s.jitteryIncumbentRevBypasses == 0,
+    s.exhaustedPrimaryAnchorStarvations == 0,
   }
 
   pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
@@ -504,5 +539,7 @@ module epistemic_halt_calculus_lib {
     t.bottleneckAlignedTransferWins >= 1, t.empiricalFactorConeAdjustments >= 1,
     t.safeMultiEpochFallbacks >= 1, t.cleanAnchorDominanceWins >= 1,
     t.hwQuarantineSurvivalsAndRdUnlocks >= 1, t.evidenceRankMonotoneLawProtections >= 1,
+    t.quarantineLawRevocationsIsolated >= 1, t.jointRdTailRevDemotions >= 1,
+    t.multiAnchorCascadeLivenessWins >= 1,
   }
 }

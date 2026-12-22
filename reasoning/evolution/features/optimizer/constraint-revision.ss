@@ -95,18 +95,37 @@
               (%cr-node-prop nd "CONSTRAINT_LABEL" last-id)
               last-id)))))))
 
-(def (%cr-report-admissible? (rep : OperatorEvalReport)) => :boolean
-  (and (OperatorEvalReport-compile-ok? rep)
-       (OperatorEvalReport-audit-ok? rep)
-       (OperatorEvalReport-parity-ok? rep)))
+(def (%cr-tail-admissible? (rep : OperatorEvalReport) spec) => :boolean
+  (let ((max-jr (and spec (.slot? spec 'max-tail-jitter-ratio)
+                     (.@ spec max-tail-jitter-ratio))))
+    (if (not (and (real? max-jr) (fl> (exact->inexact max-jr) 1.0)))
+      #t
+      (let* ((p50  (exact->inexact (OperatorEvalReport-latency-us rep)))
+             (t-in (exact->inexact (OperatorEvalReport-tail-latency-us rep)))
+             (p99  (if (fl> t-in 0.0) (flmax p50 t-in) p50))
+             (jr   (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
+        (fl<= jr (exact->inexact max-jr))))))
+
+;; Joint Rate-Distortion & Tail-Jitter Contract Admissibility
+;; (`MultiEpochAndQuarantineSafety.lean` Theorem 49).
+(def (%cr-report-admissible? (rep : OperatorEvalReport) (spec : :t := #f)) => :boolean
+  (if (and (OperatorEvalReport-compile-ok? rep)
+           (OperatorEvalReport-audit-ok? rep)
+           (OperatorEvalReport-parity-ok? rep)
+           (fx= (OperatorEvalReport-nan-inf-count rep) 0)
+           (or (not spec)
+               (and (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep))
+                          (exact->inexact (.@ spec max-abs-err-budget)))
+                    (%cr-tail-admissible? rep spec))))
+    #t #f))
 
 (def (%cr-seal-evidence! (lsess : causal-lineage-session)
                          (iter : :fixnum) (rev : :fixnum) (spec-id : :string)
-                         (cfg : :list) (rep : OperatorEvalReport)) => :void
+                         spec (cfg : :list) (rep : OperatorEvalReport)) => :void
   (let* ((es   (causal-lineage-session-estore lsess))
          (qdig (causal-opt-cfg-fp60 cfg rev))
          (prod (make-producer-digest 1 0 1 1))
-         (ok?  (%cr-report-admissible? rep)))
+         (ok?  (%cr-report-admissible? rep spec)))
     (evidence-store-seal!
       es qdig prod iter iter (list spec-id) ok? ok? #t 1
       (list (cons 'iteration iter) (cons 'constraint-rev rev)
@@ -144,7 +163,7 @@
          ;; (Lean Thm 46); purely contract-scoped RD configs unlock on relaxation!
          (old-hwq?  (causal-opt-hw-quarantined? sess old-inc))
          (old-reval (evaluate-operator-candidate new-spec old-inc))
-         (old-ok?   (and (not old-hwq?) (%cr-report-admissible? old-reval)))
+         (old-ok?   (and (not old-hwq?) (%cr-report-admissible? old-reval new-spec)))
          (best-cfg  (if old-ok? old-inc base-cfg))
          (best-rep  (if old-ok? old-reval base-rep))
          (bad-revs  (if (or old-ok? old-hwq?) '() (list (cons old-inc old-reval))))
@@ -162,8 +181,8 @@
             (if (causal-opt-hw-quarantined? sess hcfg)
               (set! hwq-cfgs (cons hcfg hwq-cfgs))
               (let ((r (evaluate-operator-candidate new-spec hcfg)))
-                (if (%cr-report-admissible? r)
-                  (when (or (not (%cr-report-admissible? best-rep))
+                (if (%cr-report-admissible? r new-spec)
+                  (when (or (not (%cr-report-admissible? best-rep new-spec))
                             (fl< (OperatorEvalReport-latency-us r)
                                  (OperatorEvalReport-latency-us best-rep)))
                     (set! best-cfg hcfg)
@@ -171,7 +190,7 @@
                   (set! bad-revs (cons (cons hcfg r) bad-revs))))))))
       (opt-session-eval-reports-rev sess))
     ;; Seal Rank-3 Evidence & Lineage step for the constraint-revised incumbent
-    (%cr-seal-evidence! lsess iter next-rev spec-id best-cfg best-rep)
+    (%cr-seal-evidence! lsess iter next-rev spec-id new-spec best-cfg best-rep)
     (causal-lineage-step-and-seal! lsess 0 iter #f)
     (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 base-cfg next-rev) "revised-baseline")
     (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 best-cfg next-rev) "revised-incumbent")

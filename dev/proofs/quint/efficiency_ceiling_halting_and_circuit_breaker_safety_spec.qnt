@@ -386,175 +386,101 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
 
   // Attack 21: Telescoping Monotone-Envelope Lyapunov Window Stopping (Lab Thm 16 / Thm 28)
   action attack21TelescopingLyapunovNoisyBasin = {
-    nondet scenario = oneOf(Set(0, 1, 2))
-    val effHist = if (scenario == 2) 1 else 5
-    val startLat = if (scenario == 2) 1368 else 1850
-    val endLat = if (scenario == 0) 1830 else if (scenario == 1) 1700 else 1776
-    val teleHalts = (effHist > 4) and (10000 * endLat > (10000 - 200) * startLat)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        telescopingBasinHalts: tel.telescopingBasinHalts + (if (scenario == 0 and teleHalts) 1 else 0),
-        compoundClimbsPreserved: tel.compoundClimbsPreserved + (if (scenario == 1 and not(teleHalts)) 1 else 0),
-      },
-      saf' = { ...saf,
-        noisyBasinFuseLivelocks: saf.noisyBasinFuseLivelocks +
-          (if (scenario == 0 and not(teleHalts)) 1 else 0) +
-          (if ((scenario == 1 or scenario == 2) and teleHalts) 1 else 0),
-      },
-    }
+    nondet s = oneOf(Set(0, 1, 2))
+    val effHist = if (s == 2) 1 else 5
+    val startLat = if (s == 2) 1368 else 1850
+    val endLat = if (s == 0) 1830 else if (s == 1) 1700 else 1776
+    val h = (effHist > 4) and (10000 * endLat > 9800 * startLat)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, telescopingBasinHalts: tel.telescopingBasinHalts + (if (s == 0 and h) 1 else 0),
+        compoundClimbsPreserved: tel.compoundClimbsPreserved + (if (s == 1 and not(h)) 1 else 0) },
+      saf' = { ...saf, noisyBasinFuseLivelocks: saf.noisyBasinFuseLivelocks + (if (s == 0 and not(h)) 1 else 0) + (if (s != 0 and h) 1 else 0) } }
   }
 
   // Attack 22: Total Halt-Decision Priority Lattice & Cost-Aware VOI Dominance (Lab Thm 17)
   action attack22HaltPriorityLatticeAndVoiDominance = {
-    nondet scenario = oneOf(Set(0, 1))
-    val detReady = (scenario == 0)
-    val dec = if (detReady) "continue-deterministic" else "voi-frontier-dominated"
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        zeroCostDetPreservedOverVoi: tel.zeroCostDetPreservedOverVoi + (if (scenario == 0 and dec == "continue-deterministic") 1 else 0),
-        voiDominatedHalts: tel.voiDominatedHalts + (if (scenario == 1 and dec == "voi-frontier-dominated") 1 else 0),
-      },
-      saf' = { ...saf, zeroCostDetBlockedByVoi: saf.zeroCostDetBlockedByVoi + (if (scenario == 0 and dec != "continue-deterministic") 1 else 0) },
-    }
+    nondet s = oneOf(Set(0, 1))
+    val dec = if (s == 0) "continue-deterministic" else "voi-frontier-dominated"
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, zeroCostDetPreservedOverVoi: tel.zeroCostDetPreservedOverVoi + (if (s == 0 and dec == "continue-deterministic") 1 else 0),
+        voiDominatedHalts: tel.voiDominatedHalts + (if (s == 1 and dec == "voi-frontier-dominated") 1 else 0) },
+      saf' = { ...saf, zeroCostDetBlockedByVoi: saf.zeroCostDetBlockedByVoi + (if (s == 0 and dec != "continue-deterministic") 1 else 0) } }
   }
 
   // Attack 23: Median-of-3 Baseline Calibration Immunity to Single Cold/Thermal Spike (Kontinuum Thm 29)
   action attack23Median3BaselineCalibration = {
-    nondet scenario = oneOf(Set(0, 1))
-    val baseMed = if (scenario == 0) median3(180, 166, 167) else median3(951, 738, 742)
+    nondet s = oneOf(Set(0, 1))
+    val baseMed = if (s == 0) median3(180, 166, 167) else median3(951, 738, 742)
     val s2Inf = entropyFloorSpeedupInfeasible(baseMed, 11468800, 16777216, 150, 600, 108, 10000)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        median3BaselineSpikeFiltered: tel.median3BaselineSpikeFiltered +
-          (if ((scenario == 0 and baseMed == 167 and s2Inf) or (scenario == 1 and baseMed == 742)) 1 else 0),
-      },
-      saf' = { ...saf,
-        baselineSpikeCorruptedInfeasibility: saf.baselineSpikeCorruptedInfeasibility +
-          (if (scenario == 0 and not(s2Inf)) 1 else 0) +
-          (if (scenario == 1 and baseMed > 750) 1 else 0),
-      },
-    }
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, median3BaselineSpikeFiltered: tel.median3BaselineSpikeFiltered + (if ((s == 0 and baseMed == 167 and s2Inf) or (s == 1 and baseMed == 742)) 1 else 0) },
+      saf' = { ...saf, baselineSpikeCorruptedInfeasibility: saf.baselineSpikeCorruptedInfeasibility + (if (s == 0 and not(s2Inf)) 1 else 0) + (if (s == 1 and baseMed > 750) 1 else 0) } }
   }
 
   // Attack 24: Dynamic Shannon-Guarded Causal Factor-Cone Refutation (Lab Thm 19)
   action attack24CausalFactorConeRefute = {
-    nondet scenario = oneOf(Set(0, 1))
+    nondet s = oneOf(Set(0, 1))
     val s1Inf = causalFactorConeInfeasible(4640, 500, 1350, 108, 7000, false)
     val s2Inf = causalFactorConeInfeasible(3460, 1000, 1820, 108, 10000, false)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        causalFactorConeInfeasibleHalts: tel.causalFactorConeInfeasibleHalts + (if (scenario == 0 and s2Inf) 1 else 0),
-        causalFactorConeShannonLeapsPreserved: tel.causalFactorConeShannonLeapsPreserved + (if (scenario == 1 and not(s1Inf)) 1 else 0),
-      },
-      saf' = { ...saf,
-        synergyBlindFalseFactorConeRefutations: saf.synergyBlindFalseFactorConeRefutations +
-          (if (s1Inf or not(s2Inf)) 1 else 0),
-      },
-    }
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, causalFactorConeInfeasibleHalts: tel.causalFactorConeInfeasibleHalts + (if (s == 0 and s2Inf) 1 else 0),
+        causalFactorConeShannonLeapsPreserved: tel.causalFactorConeShannonLeapsPreserved + (if (s == 1 and not(s1Inf)) 1 else 0) },
+      saf' = { ...saf, synergyBlindFalseFactorConeRefutations: saf.synergyBlindFalseFactorConeRefutations + (if (s1Inf or not(s2Inf)) 1 else 0) } }
   }
 
   // Attack 25: Bounded Consecutive Det Yield & Unsaturated-Axis Advance (Lab Thm 18 / Kontinuum Thm 30)
   action attack25DetSubBasinYieldAndUnsatAdvance = {
-    nondet scenario = oneOf(Set(0, 1))
-    val detAllowedAt3 = (3 < 3) // hasHoles = true, detConsecutive = 3, maxDetConsecutive = 3
-    val unsatAdvances = (500 > 150) // S1 fp16-packed headroom 500m > freeze eps 150m
-    val satFrozen = not(0 > 150)    // saturated winning axis stays frozen
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        detSubBasinConsecutiveYields: tel.detSubBasinConsecutiveYields + (if (scenario == 0 and not(detAllowedAt3)) 1 else 0),
-        unsaturatedAxisAdvances: tel.unsaturatedAxisAdvances + (if (scenario == 1 and unsatAdvances and satFrozen) 1 else 0),
-      },
-      saf' = { ...saf,
-        detSubBasinOracleStarvations: saf.detSubBasinOracleStarvations +
-          (if (detAllowedAt3 or not(unsatAdvances) or not(satFrozen)) 1 else 0),
-      },
-    }
+    nondet s = oneOf(Set(0, 1))
+    val ok = not(3 < 3) and (500 > 150) and not(0 > 150)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, detSubBasinConsecutiveYields: tel.detSubBasinConsecutiveYields + (if (s == 0 and ok) 1 else 0),
+        unsaturatedAxisAdvances: tel.unsaturatedAxisAdvances + (if (s == 1 and ok) 1 else 0) },
+      saf' = { ...saf, detSubBasinOracleStarvations: saf.detSubBasinOracleStarvations + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 26: Bitemporal Causal Taboo Stratification (Kontinuum Thm 31)
   action attack26BitemporalTabooStratification = {
-    nondet scenario = oneOf(Set(0, 1))
-    val rdOnProm = stratifiedBitemporalTabooActive(true, true, false)
-    val perfOnProm = stratifiedBitemporalTabooActive(false, true, false)
-    val rdOnRev = stratifiedBitemporalTabooActive(true, false, true)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        rdTabooPreservedOnPromotion: tel.rdTabooPreservedOnPromotion + (if (scenario == 0 and rdOnProm and not(perfOnProm)) 1 else 0),
-        rdTabooRetractedOnConstraintRev: tel.rdTabooRetractedOnConstraintRev + (if (scenario == 1 and not(rdOnRev)) 1 else 0),
-      },
-      saf' = { ...saf,
-        rdTabooLostOnPromotion: saf.rdTabooLostOnPromotion + (if (not(rdOnProm) or perfOnProm) 1 else 0),
-        staleRdTabooSurvivedConstraintRev: saf.staleRdTabooSurvivedConstraintRev + (if (rdOnRev) 1 else 0),
-      },
-    }
+    nondet s = oneOf(Set(0, 1))
+    val rdP = stratifiedBitemporalTabooActive(true, true, false)
+    val pfP = stratifiedBitemporalTabooActive(false, true, false)
+    val rdR = stratifiedBitemporalTabooActive(true, false, true)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, rdTabooPreservedOnPromotion: tel.rdTabooPreservedOnPromotion + (if (s == 0 and rdP and not(pfP)) 1 else 0),
+        rdTabooRetractedOnConstraintRev: tel.rdTabooRetractedOnConstraintRev + (if (s == 1 and not(rdR)) 1 else 0) },
+      saf' = { ...saf, rdTabooLostOnPromotion: saf.rdTabooLostOnPromotion + (if (not(rdP) or pfP) 1 else 0),
+        staleRdTabooSurvivedConstraintRev: saf.staleRdTabooSurvivedConstraintRev + (if (rdR) 1 else 0) } }
   }
 
   // Attack 27: Informative RD Boundary-Cut Exemption & Anti-Starvation (Lab Thm 20)
   action attack27InformativeRdBoundaryCut = {
-    nondet scenario = oneOf(Set(0, 1))
-    val nextFail = boundaryCutNextDetFail(true, false, true, 0)
-    val step2BackoffOk = (nextFail < 1) and (1 < 3)
-    val step3Yields = not(3 < 3)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        informativeRdCutZeroLlmBackoffs: tel.informativeRdCutZeroLlmBackoffs + (if (scenario == 0 and step2BackoffOk and step3Yields) 1 else 0),
-        detSubBasinConsecutiveYields: tel.detSubBasinConsecutiveYields + (if (scenario == 1 and step3Yields) 1 else 0),
-      },
-      saf' = { ...saf,
-        detSubBasinOracleStarvations: saf.detSubBasinOracleStarvations + (if (not(step2BackoffOk) or not(step3Yields)) 1 else 0),
-      },
-    }
+    nondet s = oneOf(Set(0, 1))
+    val ok = (boundaryCutNextDetFail(true, false, true, 0) < 1) and (1 < 3) and not(3 < 3)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, informativeRdCutZeroLlmBackoffs: tel.informativeRdCutZeroLlmBackoffs + (if (s == 0 and ok) 1 else 0),
+        detSubBasinConsecutiveYields: tel.detSubBasinConsecutiveYields + (if (s == 1 and ok) 1 else 0) },
+      saf' = { ...saf, detSubBasinOracleStarvations: saf.detSubBasinOracleStarvations + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 28: Unprobed-Structural-Axis Exploration Guard (Kontinuum Thm 32)
   action attack28UnprobedStructuralAxisConeGuard = {
-    nondet scenario = oneOf(Set(0, 1))
-    val unprobedInf = structurallyGuardedConeInfeasible(true, 870, 1000, 8000, 108, 10000, false)
-    val probedInf = structurallyGuardedConeInfeasible(false, 2520, 1000, 1820, 108, 10000, false)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        unprobedStructuralConeDeferrals: tel.unprobedStructuralConeDeferrals + (if (scenario == 0 and not(unprobedInf)) 1 else 0),
-        causalFactorConeInfeasibleHalts: tel.causalFactorConeInfeasibleHalts + (if (scenario == 1 and probedInf) 1 else 0),
-      },
-      saf' = { ...saf,
-        prematureUnprobedStructuralConeHalts: saf.prematureUnprobedStructuralConeHalts + (if (unprobedInf or not(probedInf)) 1 else 0),
-      },
-    }
+    nondet s = oneOf(Set(0, 1))
+    val uInf = structurallyGuardedConeInfeasible(true, 870, 1000, 8000, 108, 10000, false)
+    val pInf = structurallyGuardedConeInfeasible(false, 2520, 1000, 1820, 108, 10000, false)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, unprobedStructuralConeDeferrals: tel.unprobedStructuralConeDeferrals + (if (s == 0 and not(uInf)) 1 else 0),
+        causalFactorConeInfeasibleHalts: tel.causalFactorConeInfeasibleHalts + (if (s == 1 and pInf) 1 else 0) },
+      saf' = { ...saf, prematureUnprobedStructuralConeHalts: saf.prematureUnprobedStructuralConeHalts + (if (uInf or not(pInf)) 1 else 0) } }
   }
 
   // Attack 29: Non-Downgrading Quarantine Saddle-Escape Admission (Kontinuum Thm 33)
   action attack29NonDowngradingQuarantineEscape = {
-    nondet scenario = oneOf(Set(0, 1))
-    val hijackBlocked = not(nonDowngradingQuarantineSeed(true, true, true, 0, 1))
-    val s7EscapeAdmitted = nonDowngradingQuarantineSeed(true, false, true, 2, 1)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        baselineDowngradeEscapesBlocked: tel.baselineDowngradeEscapesBlocked + (if (scenario == 0 and hijackBlocked) 1 else 0),
-        saddleEscapeWins: tel.saddleEscapeWins + (if (scenario == 1 and s7EscapeAdmitted) 1 else 0),
-      },
-      saf' = { ...saf,
-        baselineDowngradeHijackedEscape: saf.baselineDowngradeHijackedEscape +
-          (if (not(hijackBlocked) or not(s7EscapeAdmitted)) 1 else 0),
-      },
-    }
+    nondet s = oneOf(Set(0, 1))
+    val blk = not(nonDowngradingQuarantineSeed(true, true, true, 0, 1))
+    val adm = nonDowngradingQuarantineSeed(true, false, true, 2, 1)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, baselineDowngradeEscapesBlocked: tel.baselineDowngradeEscapesBlocked + (if (s == 0 and blk) 1 else 0),
+        saddleEscapeWins: tel.saddleEscapeWins + (if (s == 1 and adm) 1 else 0) },
+      saf' = { ...saf, baselineDowngradeHijackedEscape: saf.baselineDowngradeHijackedEscape + (if (not(blk) or not(adm)) 1 else 0) } }
   }
 
   // Attack 30: Informative Boundary-Cut Plateau Preservation (Lab Thm 21)
@@ -708,6 +634,37 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       saf' = { ...saf, unsealedPoisonLawErasures: saf.unsealedPoisonLawErasures + (if (not(ok)) 1 else 0) } }
   }
 
+  // Attack 46: Provenance-Isolated Monotonic Quarantine Law Revocation (Kontinuum Thm 48)
+  action attack46QuarantineLawRevocationIsolated = {
+    val ok = not(soundLawSurvivesRevocation(1, 7, 1, 7)) and
+             soundLawSurvivesRevocation(1, 7, 1, 9) and
+             soundLawSurvivesRevocation(1, 7, 2, 7) and
+             not(soundCanAdmitOrHarvestLaw(true, false)) and
+             not(soundCanAdmitOrHarvestLaw(false, true))
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, quarantineLawRevocationsIsolated: tel.quarantineLawRevocationsIsolated + (if (ok) 1 else 0) },
+      saf' = { ...saf, revokedQuarantineLawLeaks: saf.revokedQuarantineLawLeaks + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 47: Joint RD & Tail-Jitter Contract Revision Soundness (Kontinuum Thm 49)
+  action attack47JointRdTailContractRevision = {
+    val ok = not(soundContractRevAdmissible(100, 1150, true, true, true, 0, 1400)) and
+             soundContractRevAdmissible(100, 1150, true, true, true, 0, 1045)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, jointRdTailRevDemotions: tel.jointRdTailRevDemotions + (if (ok) 1 else 0) },
+      saf' = { ...saf, jitteryIncumbentRevBypasses: saf.jitteryIncumbentRevBypasses + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 48: Ranked Multi-Anchor Quarantine Cascade Liveness & Priority (Kontinuum Thm 50)
+  action attack48MultiAnchorCascadeLiveness = {
+    val ok = (cascadeAnchorEscapeCount(0, 1) == 1) and
+             (cascadeSelectedAnchor(0, 1) == 2) and
+             (cascadeSelectedAnchor(2, 1) == 1)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, multiAnchorCascadeLivenessWins: tel.multiAnchorCascadeLivenessWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, exhaustedPrimaryAnchorStarvations: saf.exhaustedPrimaryAnchorStarvations + (if (not(ok)) 1 else 0) } }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion,
     attack2CircuitBreakerQuarantineAndSaddleEscape,
@@ -754,6 +711,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack43CleanlinessStratifiedAnchorSelection,
     attack44HwQuarantineSurvivalAcrossRelaxation,
     attack45EvidenceRankMonotoneLawDominance,
+    attack46QuarantineLawRevocationIsolated,
+    attack47JointRdTailContractRevision,
+    attack48MultiAnchorCascadeLiveness,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

@@ -576,6 +576,8 @@
          (q-canon (operator-config-merge axes quarantined-cfg '()))
          (prev-st (.ref prev-receipt 'final-state))
          (_mark!  (causal-opt-mark-hw-quarantine! sess q-canon q-reason))
+         (_rev!   (when (silicon-law-registry? law-reg)
+                    (silicon-law-registry-revoke-source-config! law-reg (.@ spec backend) q-canon)))
          (fb-rep  (or fallback-rep (glp-select-safe-historical-report sess q-canon)))
          (fb-cfg  (OperatorEvalReport-config-alist fb-rep))
          (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
