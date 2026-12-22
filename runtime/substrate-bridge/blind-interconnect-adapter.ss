@@ -59,12 +59,21 @@
    (path        : :t)            ; backing path string or #f
    (sq-head-af  : AtomicFxBox)
    (sq-tail-af  : AtomicFxBox)
+   (sq-seqs     : :vector)       ; Vyukov lock-free MPMC per-slot sequence numbers
    (sq-tickets  : :u32vector)
    (sq-offsets  : :u32vector)
    (sq-lengths  : :u32vector)
    (sq-peers    : :u32vector)
    (fault-hook  : :t))
   final: #t)
+
+(def (%make-vyukov-seqs (cap : :fixnum)) => :vector
+  (let ((v (make-vector cap #f)))
+    (let lp ((i 0))
+      (when (fx< i cap)
+        (vector-set! v i (make-atomic-fxbox i))
+        (lp (fx+ i 1))))
+    v))
 
 (def (%read-exact! dev (off : :fixnum) (dst : :u8vector) (dst-off : :fixnum) (nbytes : :fixnum)) => :fixnum
   (host-block-device-seek dev off 'set)
@@ -148,17 +157,30 @@
                                 (or (fx< frame-bytes 512) (not (fx= (fxand off 511) 0)))))
                      +interconnect-status-integrity+
                      (using (st (:- e.handle %adapter-ring-state) :- %adapter-ring-state)
-                       (let* ((tail (atomic-fxbox-ref st.sq-tail-af (memory-order relaxed)))
-                              (head (atomic-fxbox-ref st.sq-head-af (memory-order acquire))))
-                         (if (fx>= (fx- tail head) +adapter-ring-cap+)
-                           +interconnect-status-ring-full+
-                           (let ((slot (fxand tail +adapter-ring-mask+)))
-                             (u32vector-set! st.sq-tickets slot ticket)
-                             (u32vector-set! st.sq-offsets slot off)
-                             (u32vector-set! st.sq-lengths slot frame-bytes)
-                             (u32vector-set! st.sq-peers   slot peer-slot)
-                             (atomic-fxbox-set! st.sq-tail-af (fx+ tail 1) (memory-order release))
-                             +interconnect-status-ok+))))))))))
+                       ;; Vyukov lock-free bounded MPMC enqueue (true N:M multi-core safe, 0 mutexes).
+                       (let lp ()
+                         (let* ((pos  (atomic-fxbox-ref st.sq-tail-af (memory-order relaxed)))
+                                (slot (fxand pos +adapter-ring-mask+))
+                                (sbox (:- (vector-ref st.sq-seqs slot) AtomicFxBox))
+                                (seq  (atomic-fxbox-ref sbox (memory-order acquire)))
+                                (diff (fx- seq pos)))
+                           (cond
+                             ((fx= diff 0)
+                              (if (fx= (atomic-fxbox-compare-and-swap! st.sq-tail-af pos (fx+ pos 1)
+                                         (memory-order acquire-release))
+                                       pos)
+                                (begin
+                                  (u32vector-set! st.sq-tickets slot ticket)
+                                  (u32vector-set! st.sq-offsets slot off)
+                                  (u32vector-set! st.sq-lengths slot frame-bytes)
+                                  (u32vector-set! st.sq-peers   slot peer-slot)
+                                  (atomic-fxbox-set! sbox (fx+ pos 1) (memory-order release))
+                                  +interconnect-status-ok+)
+                                (lp)))
+                             ((fx< diff 0)
+                              +interconnect-status-ring-full+)
+                             (else
+                              (lp))))))))))))
          (%harvest!
            (lambda (ep budget out-tickets out-statuses)
              (using (e ep :- blind-interconnect-endpoint)
@@ -170,27 +192,36 @@
                                    (fxmin (u32vector-length out-tickets)
                                           (u32vector-length out-statuses)))))
                    (using (st (:- e.handle %adapter-ring-state) :- %adapter-ring-state)
-                     (let ((sq-t (atomic-fxbox-ref st.sq-tail-af (memory-order acquire)))
-                           (hook st.fault-hook))
-                       (let lp ((sq-h (atomic-fxbox-ref st.sq-head-af (memory-order relaxed)))
-                                (cnt 0))
-                         (if (and (fx< sq-h sq-t) (fx< cnt lim))
-                           (let* ((slot (fxand sq-h +adapter-ring-mask+))
-                                  (tkt  (u32vector-ref st.sq-tickets slot))
-                                  (off  (u32vector-ref st.sq-offsets slot))
-                                  (flen (u32vector-ref st.sq-lengths slot))
-                                  (peer (u32vector-ref st.sq-peers   slot))
-                                  (rc   (if (procedure? hook)
-                                          (let ((r (hook peer off flen tkt)))
-                                            (if (fixnum? r) r +interconnect-status-ok+))
-                                          +interconnect-status-ok+)))
-                             (u32vector-set! out-tickets  cnt tkt)
-                             (u32vector-set! out-statuses cnt rc)
-                             (lp (fx+ sq-h 1) (fx+ cnt 1)))
-                           (begin
-                             (when (fx> cnt 0)
-                               (atomic-fxbox-set! st.sq-head-af sq-h (memory-order release)))
-                             cnt))))))))))
+                     (let ((hook st.fault-hook))
+                       ;; Vyukov lock-free bounded MPMC dequeue (0 duplicate harvests, 0 lost SQEs).
+                       (let lp ((cnt 0))
+                         (if (fx>= cnt lim)
+                           cnt
+                           (let* ((pos  (atomic-fxbox-ref st.sq-head-af (memory-order relaxed)))
+                                  (slot (fxand pos +adapter-ring-mask+))
+                                  (sbox (:- (vector-ref st.sq-seqs slot) AtomicFxBox))
+                                  (seq  (atomic-fxbox-ref sbox (memory-order acquire)))
+                                  (diff (fx- seq (fx+ pos 1))))
+                             (cond
+                               ((fx= diff 0)
+                                (if (fx= (atomic-fxbox-compare-and-swap! st.sq-head-af pos (fx+ pos 1)
+                                           (memory-order acquire-release))
+                                         pos)
+                                  (let* ((tkt  (u32vector-ref st.sq-tickets slot))
+                                         (off  (u32vector-ref st.sq-offsets slot))
+                                         (flen (u32vector-ref st.sq-lengths slot))
+                                         (peer (u32vector-ref st.sq-peers   slot)))
+                                    (atomic-fxbox-set! sbox (fx+ pos +adapter-ring-cap+) (memory-order release))
+                                    (let ((rc (if (procedure? hook)
+                                                (let ((r (hook peer off flen tkt)))
+                                                  (if (fixnum? r) r +interconnect-status-ok+))
+                                                +interconnect-status-ok+)))
+                                      (u32vector-set! out-tickets  cnt tkt)
+                                      (u32vector-set! out-statuses cnt rc)
+                                      (lp (fx+ cnt 1))))
+                                  (lp cnt)))
+                               ((fx< diff 0) cnt)
+                               (else (lp cnt)))))))))))))
          (%close!
            (lambda (ep)
              (using (e ep :- blind-interconnect-endpoint)
@@ -213,6 +244,7 @@
                          (st  (make-%adapter-ring-state
                                 'file-shm dev path
                                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                                (%make-vyukov-seqs +adapter-ring-cap+)
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
@@ -224,17 +256,21 @@
                       (make-atomic-fxbox 0))))
                  ;; Direct zero-copy `##still-copy` 32 MiB loopback / IP-escape / software-verified backend.
                  (else
-                  (let* ((buf (##still-copy (make-u8vector +interconnect-arena-total-bytes+ 0)))
+                  (let* ((eff-prov (if (fixnum? prov-kind) prov-kind +interconnect-prov-still-loopback+))
+                         ;; Reliable IP escape channel never injects unreliable UC fast-ring wire faults.
+                         (eff-hook (if (fx= eff-prov +interconnect-prov-ip-escape+) #f fault-hook))
+                         (buf (##still-copy (make-u8vector +interconnect-arena-total-bytes+ 0)))
                          (st  (make-%adapter-ring-state
                                 'still #f #f
                                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                                (%make-vyukov-seqs +adapter-ring-cap+)
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
-                                fault-hook)))
+                                eff-hook)))
                     (make-blind-interconnect-endpoint
-                      (if (fixnum? prov-kind) prov-kind +interconnect-prov-still-loopback+)
+                      eff-prov
                       qpl +interconnect-arena-total-bytes+ buf st
                       %post! %harvest! %write! %read! %close!
                       (make-atomic-fxbox 0)))))))))

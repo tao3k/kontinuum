@@ -19,9 +19,20 @@
                  +interconnect-prov-ascend-p2p+
                  +interconnect-status-ok+
                  +interconnect-status-uc-dropped+
+                 +interconnect-status-integrity+
+                 interconnect-open-endpoint!
+                 interconnect-ep-post-doorbell!
+                 interconnect-ep-close!
                  with-blind-interconnect-port-capability)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
-                 staging-bucket-frame-bytes)
+                 +staging-b0-base+
+                 +staging-b1-base+
+                 staging-bucket-frame-bytes
+                 staging-offset-valid?
+                 create-staging-arena-geometry
+                 staging-arena-acquire-tx-offset!
+                 staging-arena-release-tx-offset!
+                 staging-arena-inflight-count)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
                  make-native-blind-interconnect-port-capability
                  dock-blind-interconnect-port-capability!)
@@ -240,7 +251,27 @@
                 (check (pair? (%alist-ref st 'bucket-zero-gossip #f)) => #t)
                 (check (%alist-ref bare-st 'bucket-zero-gossip #f) => #f))
 
-              (close-pd-staging-handoff-coordinator! coord)))))
+              (close-pd-staging-handoff-coordinator! coord)
+              ;; Verify arena offset bounds, Bucket-1 2-slot bitmap leasing, and Ascend 512 B alignment.
+              (let ((g (create-staging-arena-geometry)))
+                (check (staging-offset-valid? 0 +staging-b0-base+) => #t)
+                (check (staging-offset-valid? 0 0) => #f)
+                (let* ((b0-0 (staging-arena-acquire-tx-offset! g 0))
+                       (b1-0 (staging-arena-acquire-tx-offset! g 1))
+                       (b1-1 (staging-arena-acquire-tx-offset! g 1)))
+                  (check (fx>= b0-0 +staging-b0-base+) => #t)
+                  (check (staging-arena-inflight-count g 0) => 1)
+                  (check (staging-arena-release-tx-offset! g 0 b0-0) => #t)
+                  (check (staging-arena-inflight-count g 0) => 0)
+                  (check (and (fx>= b1-0 +staging-b1-base+) (fx>= b1-1 +staging-b1-base+) (not (fx= b1-0 b1-1))) => #t)
+                  (check (staging-arena-inflight-count g 1) => 2)
+                  (check (staging-arena-release-tx-offset! g 1 b1-0) => #t)
+                  (check (staging-arena-release-tx-offset! g 1 b1-1) => #t)
+                  (check (staging-arena-inflight-count g 1) => 0)))
+              (let ((aep (interconnect-open-endpoint! +interconnect-prov-ascend-p2p+ #f 10)))
+                (check (interconnect-ep-post-doorbell! aep 0 0 +staging-b0-base+ 4096 1) => +interconnect-status-ok+)
+                (check (interconnect-ep-post-doorbell! aep 0 0 +staging-b0-base+ 256 2) => +interconnect-status-integrity+)
+                (interconnect-ep-close! aep))))))
       (##gc))
 
     ;; ------------------------------------------------------------------------

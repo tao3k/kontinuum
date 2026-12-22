@@ -64,6 +64,10 @@
   staging-verify-capsule-frame
   create-staging-arena-geometry
   staging-arena-acquire-tx-offset!
+  staging-arena-release-tx-offset!
+  staging-arena-inflight-count
+  staging-arena-bucket3-try-acquire-write!
+  staging-arena-bucket3-release-write!
   staging-arena-bucket3-next-write-slot
   staging-arena-bucket3-commit-slot!
   ;; Feature exports
@@ -119,11 +123,16 @@
   id: tao3k/kontinuum#staging-capsule-hdr
   final: #t)
 
-;; Lock-free per-bucket slot allocation cursors + Bucket-3 Ping-Pong commit state.
+;; Lock-free per-bucket slot occupancy bitmaps + Bucket-3 Ping-Pong commit state.
+;; Eliminates naive `sq_tail % 3` in-flight DMA slot aliasing under N:M SMP.
 (defstruct staging-arena-geometry
-  ((b0-tx-cursor-af  : AtomicFxBox)
-   (b1-tx-cursor-af  : AtomicFxBox)
-   (b2-tx-cursor-af  : AtomicFxBox)
+  ((b0-tx-cursor-af   : AtomicFxBox)
+   (b1-tx-cursor-af   : AtomicFxBox)
+   (b2-tx-cursor-af   : AtomicFxBox)
+   (b0-inuse-masks    : :vector)      ; 4 x 32-bit AtomicFxBox (128 TX slots)
+   (b1-inuse-masks    : :vector)      ; 2 x 32-bit AtomicFxBox (64 TX slots)
+   (b2-inuse-mask-af  : AtomicFxBox)  ; 3-bit AtomicFxBox (3 TX slots)
+   (b3-write-busy-af  : AtomicFxBox)  ; 0/1 lock-free single-writer Ping-Pong guard
    (b3-active-slot-af : AtomicFxBox)  ; 0 or 1 (last committed Ping-Pong slot)
    (b3-commit-gen-af  : AtomicFxBox)) ; monotonic commit generation
   id: tao3k/kontinuum#staging-arena-geometry
@@ -262,27 +271,160 @@
             ((not (= h.fnv1a-64 (staging-compute-payload-fnv64 buf pay-off h.payload-bytes))) 'bad-fnv64)
             (else 'ok)))))))
 
+(def (%make-mask-vector (nwords : :fixnum)) => :vector
+  (let ((v (make-vector nwords #f)))
+    (let lp ((i 0))
+      (when (fx< i nwords)
+        (vector-set! v i (make-atomic-fxbox 0))
+        (lp (fx+ i 1))))
+    v))
+
+(def (%try-claim-bit! (box : AtomicFxBox) (bit : :fixnum)) => :boolean
+  (let lp ()
+    (let ((cur (atomic-fxbox-ref box (memory-order acquire))))
+      (if (not (fx= (fxand cur bit) 0))
+        #f
+        (if (fx= (atomic-fxbox-compare-and-swap! box cur (fxior cur bit)
+                   (memory-order acquire-release))
+                 cur)
+          #t
+          (lp))))))
+
+(def (%clear-bit! (box : AtomicFxBox) (bit : :fixnum)) => :boolean
+  (let lp ()
+    (let ((cur (atomic-fxbox-ref box (memory-order acquire))))
+      (if (fx= (fxand cur bit) 0)
+        #f
+        (if (fx= (atomic-fxbox-compare-and-swap! box cur (fxand cur (fxnot bit))
+                   (memory-order acquire-release))
+                 cur)
+          #t
+          (lp))))))
+
+(def (%popcount-u32 (w : :fixnum)) => :fixnum
+  (let lp ((x (fxand w #xFFFFFFFF)) (c 0))
+    (if (fx= x 0)
+      c
+      (lp (fxand x (fx- x 1)) (fx+ c 1)))))
+
 (def (create-staging-arena-geometry) => staging-arena-geometry
   (make-staging-arena-geometry
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
+    (%make-mask-vector 4)
+    (%make-mask-vector 2)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)))
 
+(def (%acquire-pow2-bitmap-slot!
+       (masks : :vector) (cap : :fixnum) (mask : :fixnum) (cursor-af : AtomicFxBox)) => :fixnum
+  (let ((start (atomic-fxbox-fetch-add! cursor-af 1 (memory-order relaxed))))
+    (let lp ((probe 0))
+      (if (fx>= probe cap)
+        -1
+        (let* ((slot (fxand (fx+ start probe) mask))
+               (widx (fxarithmetic-shift-right slot 5))
+               (bit  (fxarithmetic-shift-left 1 (fxand slot 31)))
+               (box  (:- (vector-ref masks widx) AtomicFxBox)))
+          (if (%try-claim-bit! box bit)
+            slot
+            (lp (fx+ probe 1))))))))
+
+;; Lock-free bitmap-leased TX offset acquisition (returns `-1` when all slots for
+;; `bucket-cls` are live in-flight, preventing DMA overwrite under N:M SMP).
 (def (staging-arena-acquire-tx-offset! (geom : staging-arena-geometry) (bucket-cls : :fixnum)) => :fixnum
   (using (g geom :- staging-arena-geometry)
     (cond
       ((fx= bucket-cls 0)
-       (staging-bucket-tx-offset 0 (atomic-fxbox-fetch-add! g.b0-tx-cursor-af 1 (memory-order relaxed))))
+       (let ((slot (%acquire-pow2-bitmap-slot! g.b0-inuse-masks 128 127 g.b0-tx-cursor-af)))
+         (if (fx< slot 0) -1 (staging-bucket-tx-offset 0 slot))))
       ((fx= bucket-cls 1)
-       (staging-bucket-tx-offset 1 (atomic-fxbox-fetch-add! g.b1-tx-cursor-af 1 (memory-order relaxed))))
+       (let ((slot (%acquire-pow2-bitmap-slot! g.b1-inuse-masks 64 63 g.b1-tx-cursor-af)))
+         (if (fx< slot 0) -1 (staging-bucket-tx-offset 1 slot))))
       ((fx= bucket-cls 2)
-       (staging-bucket-tx-offset 2 (atomic-fxbox-fetch-add! g.b2-tx-cursor-af 1 (memory-order relaxed))))
+       (let ((start (fxmodulo (fxand (atomic-fxbox-fetch-add! g.b2-tx-cursor-af 1 (memory-order relaxed))
+                                     #x7FFFFFFF)
+                              3)))
+         (let lp ((probe 0))
+           (if (fx>= probe 3)
+             -1
+             (let* ((slot (fxmodulo (fx+ start probe) 3))
+                    (bit  (fxarithmetic-shift-left 1 slot)))
+               (if (%try-claim-bit! g.b2-inuse-mask-af bit)
+                 (staging-bucket-tx-offset 2 slot)
+                 (lp (fx+ probe 1))))))))
       ((fx= bucket-cls 3)
        ;; Always write to the INACTIVE Ping-Pong slot so SIGKILL never corrupts active slot.
        (staging-bucket3-pingpong-offset (fxxor (atomic-fxbox-ref g.b3-active-slot-af (memory-order acquire)) 1)))
       (else -1))))
+
+;; Release a previously acquired TX slot back to the per-bucket occupancy bitmap.
+(def (staging-arena-release-tx-offset!
+       (geom : staging-arena-geometry) (bucket-cls : :fixnum) (arena-off : :fixnum)) => :boolean
+  (using (g geom :- staging-arena-geometry)
+    (cond
+      ((fx= bucket-cls 0)
+       (let ((delta (fx- arena-off +staging-b0-base+)))
+         (if (or (fx< delta 0) (not (fx= (fxand delta 4095) 0)))
+           #f
+           (let ((slot (fxarithmetic-shift-right delta 12)))
+             (if (fx>= slot 128)
+               #f
+               (%clear-bit! (:- (vector-ref g.b0-inuse-masks (fxarithmetic-shift-right slot 5)) AtomicFxBox)
+                            (fxarithmetic-shift-left 1 (fxand slot 31))))))))
+      ((fx= bucket-cls 1)
+       (let ((delta (fx- arena-off +staging-b1-base+)))
+         (if (or (fx< delta 0) (not (fx= (fxand delta 65535) 0)))
+           #f
+           (let ((slot (fxarithmetic-shift-right delta 16)))
+             (if (fx>= slot 64)
+               #f
+               (%clear-bit! (:- (vector-ref g.b1-inuse-masks (fxarithmetic-shift-right slot 5)) AtomicFxBox)
+                            (fxarithmetic-shift-left 1 (fxand slot 31))))))))
+      ((fx= bucket-cls 2)
+       (let ((delta (fx- arena-off +staging-b2-base+)))
+         (if (or (fx< delta 0) (not (fx= (fxand delta 1048575) 0)))
+           #f
+           (let ((slot (fxarithmetic-shift-right delta 20)))
+             (if (fx>= slot 3)
+               #f
+               (%clear-bit! g.b2-inuse-mask-af (fxarithmetic-shift-left 1 slot)))))))
+      (else #f))))
+
+(def (staging-arena-inflight-count (geom : staging-arena-geometry) (bucket-cls : :fixnum)) => :fixnum
+  (using (g geom :- staging-arena-geometry)
+    (cond
+      ((fx= bucket-cls 0)
+       (let lp ((i 0) (acc 0))
+         (if (fx>= i 4) acc
+           (lp (fx+ i 1)
+               (fx+ acc (%popcount-u32 (atomic-fxbox-ref (:- (vector-ref g.b0-inuse-masks i) AtomicFxBox)
+                                                         (memory-order acquire))))))))
+      ((fx= bucket-cls 1)
+       (fx+ (%popcount-u32 (atomic-fxbox-ref (:- (vector-ref g.b1-inuse-masks 0) AtomicFxBox)
+                                             (memory-order acquire)))
+            (%popcount-u32 (atomic-fxbox-ref (:- (vector-ref g.b1-inuse-masks 1) AtomicFxBox)
+                                             (memory-order acquire)))))
+      ((fx= bucket-cls 2)
+       (%popcount-u32 (atomic-fxbox-ref g.b2-inuse-mask-af (memory-order acquire))))
+      ((fx= bucket-cls 3)
+       (atomic-fxbox-ref g.b3-write-busy-af (memory-order acquire)))
+      (else 0))))
+
+;; Lock-free single-writer CAS claim for the inactive Bucket-3 Ping-Pong 8 MiB slot.
+(def (staging-arena-bucket3-try-acquire-write! (geom : staging-arena-geometry)) => :fixnum
+  (using (g geom :- staging-arena-geometry)
+    (if (fx= (atomic-fxbox-compare-and-swap! g.b3-write-busy-af 0 1 (memory-order acquire-release)) 0)
+      (fxxor (atomic-fxbox-ref g.b3-active-slot-af (memory-order acquire)) 1)
+      -1)))
+
+(def (staging-arena-bucket3-release-write! (geom : staging-arena-geometry)) => :void
+  (using (g geom :- staging-arena-geometry)
+    (atomic-fxbox-set! g.b3-write-busy-af 0 (memory-order release)))
+  (void))
 
 (def (staging-arena-bucket3-next-write-slot (geom : staging-arena-geometry)) => :fixnum
   (using (g geom :- staging-arena-geometry)

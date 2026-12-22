@@ -2,20 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Yuanxu Feature Objects for `(actor-protocol +staging-transport)`
-;;; (`48.02`, `48.05`, `48.06`, `48.07`).
-;;;
-;;; Strictly in `server/actor-protocol/`:
-;;;   - Composes:
-;;;       * `std/contracts/blind-interconnect-port-capability` (zero-shackle fast path)
-;;;       * `kernel/ring-buffer/features/staging-arena` (32 MiB 4-bucket + Ping-Pong)
-;;;       * `runtime/concurrency/features/oneshot-io-ticket` (SRFI-226/230 linear tickets)
-;;;   - Implements:
-;;;       1. Apple TB5 10-QP hardware ceiling automatic zero-error deflection to IP escape
-;;;       2. UC silent-drop idempotent retransmit over IP escape preserving `epoch_seq`
-;;;       3. Law-3 Fail-Closed firewall (`risk_lcb_mnats <= 105`, FNV-1a-64) isolating Plane A
-;;;       4. Bucket-3 8 MiB Ping-Pong crash-safe `SIGKILL` hot-takeover (`memcmp == 0`)
-;;;       5. 120Hz VSync bounded `<= 32` CQE zero-alloc harvest quantum
+;;; Yuanxu Feature Objects for `(actor-protocol +staging-transport)` (`48.02`, `48.05`-`48.07`).
+;;; Composes `blind-interconnect-port-capability` + `staging-arena` + `oneshot-io-ticket`:
+;;; 10-QP IP deflection, UC silent-drop idempotent escape, Law-3 Fail-Closed isolation,
+;;; Bucket-3 Ping-Pong SIGKILL hot-takeover, and 120Hz VSync <=32 CQE harvest quantum.
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -61,15 +51,20 @@
                  staging-arena-geometry
                  create-staging-arena-geometry
                  staging-arena-acquire-tx-offset!
-                 staging-arena-bucket3-next-write-slot
+                 staging-arena-release-tx-offset!
+                 staging-arena-inflight-count
+                 staging-arena-bucket3-try-acquire-write!
+                 staging-arena-bucket3-release-write!
                  staging-arena-bucket3-commit-slot!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
                  oneshot-io-ticket-bank
+                 oneshot-ticket-slot
                  create-oneshot-io-ticket-bank
                  oneshot-ticket-acquire!
                  oneshot-ticket-consume-status!
                  oneshot-ticket-release!
-                 oneshot-ticket-harvest-batch!))
+                 oneshot-ticket-harvest-batch!
+                 oneshot-ticket-inflight-count))
 
 (export
   (struct-out staging-transport-endpoint)
@@ -86,18 +81,21 @@
   StagingTransportExports
   EnableStagingTransport)
 
-;; Fixed-size power-of-two idempotent `epoch_seq` deduplication ring (0 GC).
-(def +dedup-ring-cap+  1024)
-(def +dedup-ring-mask+ 1023)
+;; Fixed-size power-of-two idempotent `epoch_seq` deduplication ring (lock-free CAS).
+(def +dedup-ring-cap+     1024)
+(def +dedup-ring-mask+    1023)
+(def +ticket-bank-cap+     256)
+(def +nm-coop-max-yields+ 65536)
 
 (defstruct staging-transport-endpoint
   ((fast-ep            : blind-interconnect-endpoint)
    (ip-escape-ep       : blind-interconnect-endpoint)
-   (geometry           : staging-arena-geometry)
+   (fast-geometry      : staging-arena-geometry)
+   (ip-geometry        : staging-arena-geometry)
    (ticket-bank        : oneshot-io-ticket-bank)
-   (scratch-hdr        : :u8vector)    ; pre-allocated 64B `##still-copy` header scratch
-   (dedup-ring         : :u64vector)   ; `##still-copy` 1024-entry idempotent `epoch_seq` set
-   (dedup-valid        : :u8vector)    ; `##still-copy` occupancy markers
+   (hdr-scratch-bank   : :u8vector)    ; `##still-copy` 256 x 64B ticket-indexed headers (16 KiB)
+   (sigma-hdr-scratch  : :u8vector)    ; `##still-copy` 64B header guarded by b3-write-busy CAS
+   (dedup-cells        : :vector)      ; 1024 x AtomicBox lock-free idempotent `epoch_seq` CAS cells
    (plane-a-bytes-af   : AtomicFxBox)
    (fast-tx-af         : AtomicFxBox)
    (ip-deflect-qp-af   : AtomicFxBox)
@@ -129,6 +127,14 @@
   id: tao3k/kontinuum#staging-sigma-recovery
   final: #t)
 
+(def (%make-dedup-cells (cap : :fixnum)) => :vector
+  (let ((v (make-vector cap #f)))
+    (let lp ((i 0))
+      (when (fx< i cap)
+        (vector-set! v i (make-atomic-box #f))
+        (lp (fx+ i 1))))
+    v))
+
 (def (create-staging-transport-endpoint
        (fast-prov : :fixnum := +interconnect-prov-still-loopback+)
        (path : :t := #f)
@@ -140,22 +146,15 @@
                  (blind-interconnect-endpoint? ip-ep))
       (error "create-staging-transport-endpoint: blind interconnect port unregistered" fast-prov))
     (make-staging-transport-endpoint
-      fast-ep
-      ip-ep
-      (create-staging-arena-geometry)
-      (create-oneshot-io-ticket-bank 256)
+      fast-ep ip-ep
+      (create-staging-arena-geometry) (create-staging-arena-geometry)
+      (create-oneshot-io-ticket-bank +ticket-bank-cap+)
+      (##still-copy (make-u8vector (fx* +ticket-bank-cap+ +staging-envelope-bytes+) 0))
       (##still-copy (make-u8vector +staging-envelope-bytes+ 0))
-      (##still-copy (make-u64vector +dedup-ring-cap+ 0))
-      (##still-copy (make-u8vector +dedup-ring-cap+ 0))
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      (%make-dedup-cells +dedup-ring-cap+)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (close-staging-transport-endpoint! (ep : staging-transport-endpoint)) => :void
   (using (e ep :- staging-transport-endpoint)
@@ -164,17 +163,17 @@
   (void))
 
 ;; Write 64B header + payload directly into `target-ep` at `arena-off` (0-copy when `still-buf`).
+;; `fnv` is pre-computed outside any slot/Ping-Pong critical section so all N:M cores hash in parallel.
 (def (%write-capsule-into-endpoint!
        (target-ep : blind-interconnect-endpoint)
-       (hdr-scratch : :u8vector)
+       (hdr-bank : :u8vector) (hdr-base : :fixnum)
        (arena-off : :fixnum)
        (bucket-cls : :fixnum) (kind : :fixnum) (peer-slot : :fixnum)
        (ucan-slot : :fixnum) (epoch-seq : :integer) (risk-mnats : :integer)
-       (payload-u8 : :u8vector) (payload-len : :fixnum)
+       (payload-u8 : :u8vector) (payload-len : :fixnum) (fnv : :integer)
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
        (commit-gen : :integer)) => :boolean
-  (let* ((fnv (staging-compute-payload-fnv64 payload-u8 0 payload-len))
-         (sbuf (blind-interconnect-endpoint-still-buf target-ep)))
+  (let ((sbuf (blind-interconnect-endpoint-still-buf target-ep)))
     (if (u8vector? sbuf)
       ;; Zero-copy direct write into `##still-copy` arena backing!
       (begin
@@ -190,53 +189,75 @@
                                                   payload-u8 0 payload-len)
                     0))
            (staging-pack-capsule-header!
-             hdr-scratch 0 bucket-cls kind peer-slot payload-len
+             hdr-bank hdr-base bucket-cls kind peer-slot payload-len
              ucan-slot epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo fnv commit-gen)
-           (fx= (interconnect-ep-write-slice! target-ep arena-off hdr-scratch 0 +staging-envelope-bytes+)
+           (fx= (interconnect-ep-write-slice! target-ep arena-off hdr-bank hdr-base +staging-envelope-bytes+)
                 0)))))
+
+(def (%retry-cooperative (max-yields : :fixnum) (thunk : :procedure)) => :fixnum
+  (let lp ((attempt 0))
+    (let ((v (:- (thunk) :fixnum)))
+      (if (or (fx>= v 0) (fx>= attempt max-yields)) v (begin (thread-yield!) (lp (fx+ attempt 1)))))))
+
+;; Cooperative N:M completion waiter (0 OS mutexes, 0 `thread-sleep!`):
+;; helps drain the shared MPMC ring and yields cleanly until our ticket is completed.
+(def (%await-ticket-completion!
+       (bank : oneshot-io-ticket-bank) (target-ep : blind-interconnect-endpoint) (tkt : :fixnum)) => :fixnum
+  (let lp ((attempt 0))
+    (let ((st1 (oneshot-ticket-consume-status! bank tkt)))
+      (if (fx>= st1 0)
+        st1
+        (begin
+          (oneshot-ticket-harvest-batch!
+            bank
+            (lambda (lim tkts sts) (interconnect-ep-harvest! target-ep lim tkts sts))
+            +interconnect-max-harvest-budget+)
+          (let ((st2 (oneshot-ticket-consume-status! bank tkt)))
+            (cond
+              ((fx>= st2 0) st2)
+              ((fx>= attempt +nm-coop-max-yields+) -1)
+              (else (thread-yield!) (lp (fx+ attempt 1))))))))))
 
 (def (%send-via-ip-escape!
        (e : staging-transport-endpoint)
        (bucket-cls : :fixnum) (kind : :fixnum) (peer-slot : :fixnum)
        (ucan-slot : :fixnum) (epoch-seq : :integer) (risk-mnats : :integer)
-       (payload-u8 : :u8vector) (payload-len : :fixnum)
+       (payload-u8 : :u8vector) (payload-len : :fixnum) (fnv : :integer)
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
        (reason-status : :symbol)) => staging-tx-receipt
   (using (ep e :- staging-transport-endpoint)
-    (let* ((off  (staging-arena-acquire-tx-offset! ep.geometry bucket-cls))
+    (let* ((off  (%retry-cooperative +nm-coop-max-yields+
+                   (lambda () (staging-arena-acquire-tx-offset! ep.ip-geometry bucket-cls))))
            (flen (staging-bucket-frame-bytes bucket-cls)))
       (if (fx< off 0)
         (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
-        (let ((tkt (oneshot-ticket-acquire! ep.ticket-bank)))
-          (if (fx< tkt 0)
-            (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
-            (if (not (%write-capsule-into-endpoint!
-                       ep.ip-escape-ep ep.scratch-hdr off bucket-cls kind peer-slot
-                       ucan-slot epoch-seq risk-mnats payload-u8 payload-len
-                       merkle-spine-lo merkle-dirty-lo 0))
-              (begin
-                (oneshot-ticket-release! ep.ticket-bank tkt)
-                (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq))
-              (let ((rc (interconnect-ep-post-doorbell! ep.ip-escape-ep bucket-cls peer-slot off flen tkt)))
-                (if (not (fx= rc +interconnect-status-ok+))
-                  (begin
-                    (oneshot-ticket-release! ep.ticket-bank tkt)
-                    (make-staging-tx-receipt 'fail-closed-ip-ring 'rejected bucket-cls off flen epoch-seq))
-                  (begin
-                    ;; Drain IP escape completion linearly via ticket bank.
-                    (oneshot-ticket-harvest-batch!
-                      ep.ticket-bank
-                      (lambda (lim tkts sts) (interconnect-ep-harvest! ep.ip-escape-ep lim tkts sts))
-                      +interconnect-max-harvest-budget+)
-                    (let ((cqe (oneshot-ticket-consume-status! ep.ticket-bank tkt)))
-                      (if (fx= cqe +interconnect-status-ok+)
-                        (make-staging-tx-receipt reason-status 'ip-escape bucket-cls off flen epoch-seq)
-                        (begin
-                          (oneshot-ticket-release! ep.ticket-bank tkt)
-                          (make-staging-tx-receipt 'fail-closed-ip-cqe 'rejected bucket-cls off flen epoch-seq))))))))))))))
+        (try
+          (let ((tkt (%retry-cooperative +nm-coop-max-yields+
+                       (lambda () (oneshot-ticket-acquire! ep.ticket-bank)))))
+            (if (fx< tkt 0)
+              (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
+              (let ((hdr-base (fxarithmetic-shift-left (oneshot-ticket-slot tkt) 6)))
+                (if (not (%write-capsule-into-endpoint!
+                           ep.ip-escape-ep ep.hdr-scratch-bank hdr-base off bucket-cls kind peer-slot
+                           ucan-slot epoch-seq risk-mnats payload-u8 payload-len fnv
+                           merkle-spine-lo merkle-dirty-lo 0))
+                  (begin (oneshot-ticket-release! ep.ticket-bank tkt)
+                         (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq))
+                  (let ((rc (interconnect-ep-post-doorbell! ep.ip-escape-ep bucket-cls peer-slot off flen tkt)))
+                    (if (not (fx= rc +interconnect-status-ok+))
+                      (begin (oneshot-ticket-release! ep.ticket-bank tkt)
+                             (make-staging-tx-receipt 'fail-closed-ip-ring 'rejected bucket-cls off flen epoch-seq))
+                      (let ((cqe (%await-ticket-completion! ep.ticket-bank ep.ip-escape-ep tkt)))
+                        (if (fx= cqe +interconnect-status-ok+)
+                          (make-staging-tx-receipt reason-status 'ip-escape bucket-cls off flen epoch-seq)
+                          (begin (oneshot-ticket-release! ep.ticket-bank tkt)
+                                 (make-staging-tx-receipt 'fail-closed-ip-cqe 'rejected bucket-cls off flen epoch-seq))))))))))
+          (finally
+            (staging-arena-release-tx-offset! ep.ip-geometry bucket-cls off)))))))
 
 ;; Top-level Ensemble capsule TX fusing:
-;;   Law-3 pre-gate + 10-QP overflow deflection + UC silent-drop idempotent escape.
+;;   Law-3 pre-gate + 10-QP overflow deflection + UC silent-drop idempotent escape +
+;;   lock-free bitmap slot leasing (0 in-flight DMA aliasing under true N:M SMP).
 (def (staging-transport-send-capsule!
        (ep : staging-transport-endpoint)
        (kind : :fixnum) (peer-slot : :fixnum) (ucan-slot : :fixnum)
@@ -254,62 +275,69 @@
          (atomic-fxbox-fetch-add! e.law3-reject-af 1 (memory-order relaxed))
          (make-staging-tx-receipt 'fail-closed-law3 'rejected b-cls -1 (staging-bucket-frame-bytes b-cls) epoch-seq))
         (else
-         (let* ((flen (staging-bucket-frame-bytes b-cls))
-                (off  (staging-arena-acquire-tx-offset! e.geometry b-cls)))
+         ;; Pre-compute FNV-1a-64 outside TX slot lease so all N:M cores hash in parallel.
+         (let* ((fnv  (staging-compute-payload-fnv64 payload-u8 0 payload-len))
+                (flen (staging-bucket-frame-bytes b-cls))
+                (off  (staging-arena-acquire-tx-offset! e.fast-geometry b-cls)))
            (if (fx< off 0)
              (begin
                (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
                (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
-                                     payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
+                                     payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
                                      'ok-ip-deflected))
              (let ((tkt (oneshot-ticket-acquire! e.ticket-bank)))
                (if (fx< tkt 0)
                  (begin
+                   (staging-arena-release-tx-offset! e.fast-geometry b-cls off)
                    (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
                    (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
-                                         payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
+                                         payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
                                          'ok-ip-deflected))
-                 (begin
-                   (%write-capsule-into-endpoint!
-                     e.fast-ep e.scratch-hdr off b-cls kind peer-slot
-                     ucan-slot epoch-seq risk-mnats payload-u8 payload-len
-                     merkle-spine-lo merkle-dirty-lo 0)
-                   (let ((rc (interconnect-ep-post-doorbell! e.fast-ep b-cls peer-slot off flen tkt)))
-                     (cond
-                       ((fx= rc +interconnect-status-ok+)
-                        (oneshot-ticket-harvest-batch!
-                          e.ticket-bank
-                          (lambda (lim tkts sts) (interconnect-ep-harvest! e.fast-ep lim tkts sts))
-                          +interconnect-max-harvest-budget+)
-                        (let ((cqe (oneshot-ticket-consume-status! e.ticket-bank tkt)))
-                          (cond
-                            ((fx= cqe +interconnect-status-ok+)
-                             (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
-                             (make-staging-tx-receipt 'ok-fast 'fast-ring b-cls off flen epoch-seq))
-                            ;; UC silent frame drop -> idempotent instant escape preserving `epoch_seq`.
-                            ((fx= cqe +interconnect-status-uc-dropped+)
-                             (atomic-fxbox-fetch-add! e.ip-escape-uc-af 1 (memory-order relaxed))
-                             (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
-                                                   payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
-                                                   'ok-ip-escaped))
-                            (else
-                             (oneshot-ticket-release! e.ticket-bank tkt)
-                             (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
-                             (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq)))))
-                       ;; Apple TB5 10-QP overflow (`peer-slot >= 10`) or ring full -> zero-error IP deflection.
-                       ((or (fx= rc +interconnect-status-qp-cap-evict+)
-                            (fx= rc +interconnect-status-ring-full+))
-                        (oneshot-ticket-release! e.ticket-bank tkt)
-                        (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
-                        (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
-                                              payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
-                                              'ok-ip-deflected))
-                       (else
-                        (oneshot-ticket-release! e.ticket-bank tkt)
-                        (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
-                        (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq))))))))))))))
+                 (let ((hdr-base (fxarithmetic-shift-left (oneshot-ticket-slot tkt) 6))
+                       (deflect-status #f))
+                   (let ((fast-rcpt
+                           (try
+                             (%write-capsule-into-endpoint!
+                               e.fast-ep e.hdr-scratch-bank hdr-base off b-cls kind peer-slot
+                               ucan-slot epoch-seq risk-mnats payload-u8 payload-len fnv
+                               merkle-spine-lo merkle-dirty-lo 0)
+                             (let ((rc (interconnect-ep-post-doorbell! e.fast-ep b-cls peer-slot off flen tkt)))
+                               (cond
+                                 ((fx= rc +interconnect-status-ok+)
+                                  (let ((cqe (%await-ticket-completion! e.ticket-bank e.fast-ep tkt)))
+                                    (cond
+                                      ((fx= cqe +interconnect-status-ok+)
+                                       (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
+                                       (make-staging-tx-receipt 'ok-fast 'fast-ring b-cls off flen epoch-seq))
+                                      ;; UC silent frame drop -> idempotent instant escape preserving `epoch_seq`.
+                                      ((fx= cqe +interconnect-status-uc-dropped+)
+                                       (atomic-fxbox-fetch-add! e.ip-escape-uc-af 1 (memory-order relaxed))
+                                       (set! deflect-status 'ok-ip-escaped)
+                                       #f)
+                                      (else
+                                       (oneshot-ticket-release! e.ticket-bank tkt)
+                                       (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
+                                       (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq)))))
+                                 ;; Apple TB5 10-QP overflow (`peer-slot >= 10`) or ring full -> zero-error IP deflection.
+                                 ((or (fx= rc +interconnect-status-qp-cap-evict+)
+                                      (fx= rc +interconnect-status-ring-full+))
+                                  (oneshot-ticket-release! e.ticket-bank tkt)
+                                  (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
+                                  (set! deflect-status 'ok-ip-deflected)
+                                  #f)
+                                 (else
+                                  (oneshot-ticket-release! e.ticket-bank tkt)
+                                  (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
+                                  (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq))))
+                             (finally
+                               (staging-arena-release-tx-offset! e.fast-geometry b-cls off)))))
+                     (if (staging-tx-receipt? fast-rcpt)
+                       (:- fast-rcpt staging-tx-receipt)
+                       (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+                                             payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
+                                             (:- deflect-status :symbol))))))))))))))
 
-;; Idempotent RX ingress admission with Law-3 Fail-Closed isolation of Plane A.
+;; Linearizable lock-free idempotent RX admission with Law-3 Fail-Closed isolation of Plane A.
 (def (staging-transport-admit-rx-frame!
        (ep : staging-transport-endpoint)
        (frame-u8 : :u8vector) (base : :fixnum)) => :symbol
@@ -323,23 +351,25 @@
          (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
          vrc)
         (else
-         (let* ((hdr (staging-unpack-capsule-header frame-u8 base))
+         (let* ((hdr  (staging-unpack-capsule-header frame-u8 base))
                 (eseq (staging-capsule-hdr-epoch-seq hdr))
                 (plen (staging-capsule-hdr-payload-bytes hdr))
-                (idx  (fxand (bitwise-and eseq #xFFFF) +dedup-ring-mask+)))
-           (if (and (fx= (u8vector-ref e.dedup-valid idx) 1)
-                    (= (u64vector-ref e.dedup-ring idx) eseq))
-             (begin
-               (atomic-fxbox-fetch-add! e.dedup-hit-af 1 (memory-order relaxed))
-               'duplicate-deduped)
-             (begin
-               (u64vector-set! e.dedup-ring idx eseq)
-               (u8vector-set! e.dedup-valid idx 1)
-               (atomic-fxbox-fetch-add! e.plane-a-bytes-af plen (memory-order release))
-               (atomic-fxbox-fetch-add! e.admitted-af 1 (memory-order release))
-               'admitted))))))))
+                (idx  (fxand (bitwise-and eseq #xFFFF) +dedup-ring-mask+))
+                (cell (:- (vector-ref e.dedup-cells idx) AtomicBox)))
+           (let cas-lp ()
+             (let ((prev (atomic-box-ref cell (memory-order acquire))))
+               (if (and (integer? prev) (= prev eseq))
+                 (begin
+                   (atomic-fxbox-fetch-add! e.dedup-hit-af 1 (memory-order relaxed))
+                   'duplicate-deduped)
+                 (if (eq? (atomic-box-compare-and-swap! cell prev eseq (memory-order acquire-release)) prev)
+                   (begin
+                     (atomic-fxbox-fetch-add! e.plane-a-bytes-af plen (memory-order release))
+                     (atomic-fxbox-fetch-add! e.admitted-af 1 (memory-order release))
+                     'admitted)
+                   (cas-lp)))))))))))
 
-;; Bucket-3 8 MiB Ping-Pong crash-safe Sigma_c publish (write inactive slot, commit header last).
+;; Bucket-3 8 MiB Ping-Pong crash-safe Sigma_c publish (lock-free single-writer CAS guard).
 (def (staging-transport-publish-sigma-cut!
        (ep : staging-transport-endpoint)
        (peer-slot : :fixnum) (ucan-slot : :fixnum)
@@ -351,18 +381,26 @@
             (not (fx= (staging-select-bucket-class sigma-len) 3))
             (fx> sigma-len (u8vector-length sigma-u8)))
       -1
-      (let* ((slot-bit (staging-arena-bucket3-next-write-slot e.geometry))
-             (off      (staging-bucket3-pingpong-offset slot-bit))
-             (gen      (fx+ (atomic-fxbox-ref e.sigma-commit-af (memory-order acquire)) 1)))
-        (if (%write-capsule-into-endpoint!
-              e.fast-ep e.scratch-hdr off 3 +staging-kind-sigma-cut+ peer-slot
-              ucan-slot epoch-seq risk-mnats sigma-u8 sigma-len
-              merkle-spine-lo merkle-dirty-lo gen)
-          (begin
-            (staging-arena-bucket3-commit-slot! e.geometry slot-bit)
-            (atomic-fxbox-set! e.sigma-commit-af gen (memory-order release))
-            gen)
-          -1)))))
+      ;; Compute 2..8 MiB FNV-1a-64 outside Bucket-3 writer CAS so N:M cores hash in parallel!
+      (let* ((fnv      (staging-compute-payload-fnv64 sigma-u8 0 sigma-len))
+             (slot-bit (%retry-cooperative +nm-coop-max-yields+
+                         (lambda () (staging-arena-bucket3-try-acquire-write! e.fast-geometry)))))
+        (if (fx< slot-bit 0)
+          -1
+          (try
+            (let* ((off (staging-bucket3-pingpong-offset slot-bit))
+                   (gen (fx+ (atomic-fxbox-ref e.sigma-commit-af (memory-order acquire)) 1)))
+              (if (%write-capsule-into-endpoint!
+                    e.fast-ep e.sigma-hdr-scratch 0 off 3 +staging-kind-sigma-cut+ peer-slot
+                    ucan-slot epoch-seq risk-mnats sigma-u8 sigma-len fnv
+                    merkle-spine-lo merkle-dirty-lo gen)
+                (begin
+                  (staging-arena-bucket3-commit-slot! e.fast-geometry slot-bit)
+                  (atomic-fxbox-set! e.sigma-commit-af gen (memory-order release))
+                  gen)
+                -1))
+            (finally
+              (staging-arena-bucket3-release-write! e.fast-geometry))))))))
 
 ;; Crash-safe Bucket-3 Ping-Pong recovery (Process B after Process A `kill -9`):
 ;; inspects BOTH 8 MiB Ping-Pong slots, validates magic + FNV-1a-64 + Law-3, and
@@ -419,15 +457,25 @@
 
 (def (staging-transport-stats (ep : staging-transport-endpoint)) => :list
   (using (e ep :- staging-transport-endpoint)
-    `((fast-tx . ,(atomic-fxbox-ref e.fast-tx-af (memory-order acquire)))
-      (ip-deflected-qp . ,(atomic-fxbox-ref e.ip-deflect-qp-af (memory-order acquire)))
-      (ip-escaped-uc . ,(atomic-fxbox-ref e.ip-escape-uc-af (memory-order acquire)))
-      (law3-rejected . ,(atomic-fxbox-ref e.law3-reject-af (memory-order acquire)))
-      (integrity-rejected . ,(atomic-fxbox-ref e.integrity-rej-af (memory-order acquire)))
-      (deduped . ,(atomic-fxbox-ref e.dedup-hit-af (memory-order acquire)))
-      (admitted . ,(atomic-fxbox-ref e.admitted-af (memory-order acquire)))
-      (plane-a-bytes . ,(atomic-fxbox-ref e.plane-a-bytes-af (memory-order acquire)))
-      (sigma-commits . ,(atomic-fxbox-ref e.sigma-commit-af (memory-order acquire))))))
+    (let ((inflight-slots
+            (fx+ (staging-arena-inflight-count e.fast-geometry 0)
+                 (staging-arena-inflight-count e.fast-geometry 1)
+                 (staging-arena-inflight-count e.fast-geometry 2)
+                 (staging-arena-inflight-count e.fast-geometry 3)
+                 (staging-arena-inflight-count e.ip-geometry 0)
+                 (staging-arena-inflight-count e.ip-geometry 1)
+                 (staging-arena-inflight-count e.ip-geometry 2))))
+      `((fast-tx . ,(atomic-fxbox-ref e.fast-tx-af (memory-order acquire)))
+        (ip-deflected-qp . ,(atomic-fxbox-ref e.ip-deflect-qp-af (memory-order acquire)))
+        (ip-escaped-uc . ,(atomic-fxbox-ref e.ip-escape-uc-af (memory-order acquire)))
+        (law3-rejected . ,(atomic-fxbox-ref e.law3-reject-af (memory-order acquire)))
+        (integrity-rejected . ,(atomic-fxbox-ref e.integrity-rej-af (memory-order acquire)))
+        (deduped . ,(atomic-fxbox-ref e.dedup-hit-af (memory-order acquire)))
+        (admitted . ,(atomic-fxbox-ref e.admitted-af (memory-order acquire)))
+        (plane-a-bytes . ,(atomic-fxbox-ref e.plane-a-bytes-af (memory-order acquire)))
+        (sigma-commits . ,(atomic-fxbox-ref e.sigma-commit-af (memory-order acquire)))
+        (inflight-tickets . ,(oneshot-ticket-inflight-count e.ticket-bank))
+        (inflight-arena-slots . ,inflight-slots)))))
 
 (def StagingTransportExports
   (.o (feature := 'staging-transport)
@@ -441,11 +489,7 @@
       (staging-transport-recover-sigma-cut := staging-transport-recover-sigma-cut)
       (staging-transport-harvest-quantum! := staging-transport-harvest-quantum!)
       (staging-transport-stats := staging-transport-stats)))
-
 (force-object StagingTransportExports)
-
 (def (EnableStagingTransport (inherited :~ object?))
-  (let ((obj (.o (:: self inherited)
-                 (staging-transport := StagingTransportExports))))
-    (force-object obj)
-    obj))
+  (let ((obj (.o (:: self inherited) (staging-transport := StagingTransportExports))))
+    (force-object obj) obj))

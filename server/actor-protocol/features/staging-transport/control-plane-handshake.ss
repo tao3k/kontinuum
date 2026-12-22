@@ -429,28 +429,32 @@
                              (memory-order acquire))
                            0))
                (min-ep   (fxmax reg-ep sg-ep))
-               (scratch  sc.gossip-scratch-u8)
-               (_packed  (bucket-zero-pack-mesh-bitset-frame!
-                           scratch 0 smesh pslot uslot epoch-seq risk-mnats min-ep))
                (sent     0)
                (admitted 0)
                (rejected 0))
-          (for-each
-            (lambda (rcoord)
-              (let ((rc (pd-staging-admit-gossip-frame! rcoord scratch 0 min-ep)))
-                (set! sent (fx+ sent 1))
-                (if (eq? rc 'admitted)
-                  (set! admitted (fx+ admitted 1))
-                  (set! rejected (fx+ rejected 1))))
+          (let-values (((scratch pooled?) (pd-staging-acquire-gossip-scratch! sender-coord)))
+            (try
+              (bucket-zero-pack-mesh-bitset-frame!
+                scratch 0 smesh pslot uslot epoch-seq risk-mnats min-ep)
               (for-each
-                (lambda (adv-frame)
-                  (let ((arc (pd-staging-admit-gossip-frame! rcoord adv-frame 0 min-ep)))
+                (lambda (rcoord)
+                  (let ((rc (pd-staging-admit-gossip-frame! rcoord scratch 0 min-ep)))
                     (set! sent (fx+ sent 1))
-                    (if (eq? arc 'admitted)
+                    (if (eq? rc 'admitted)
                       (set! admitted (fx+ admitted 1))
-                      (set! rejected (fx+ rejected 1)))))
-                adversary-frames))
-            receiver-coords)
+                      (set! rejected (fx+ rejected 1))))
+                  (for-each
+                    (lambda (adv-frame)
+                      (let ((arc (pd-staging-admit-gossip-frame! rcoord adv-frame 0 min-ep)))
+                        (set! sent (fx+ sent 1))
+                        (if (eq? arc 'admitted)
+                          (set! admitted (fx+ admitted 1))
+                          (set! rejected (fx+ rejected 1)))))
+                    adversary-frames))
+                receiver-coords)
+              (finally
+                (when pooled?
+                  (pd-staging-release-gossip-scratch! sender-coord scratch)))))
           (atomic-fxbox-fetch-add! r.gossip-rounds-af 1 (memory-order acquire-release))
           (when (fx> admitted 0)
             (atomic-fxbox-fetch-add! r.gossip-frames-admit-af admitted (memory-order acquire-release)))

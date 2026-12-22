@@ -82,19 +82,26 @@
                     (check (staging-tx-receipt-status rcpt) => 'ok-ip-deflected)
                     (check (staging-tx-receipt-route rcpt) => 'ip-escape)))))
             (lp (fx+ i 1))))
-        ;; Verify zero-alloc scratch reuse (`tx-scratch-u8` holds last small-slab prefix,
-        ;; distinct FNV32 tag hash, and exact payload bytes copied after 16B header) AND
-        ;; oversize >64 KiB Bucket-2 raw-slab send (`70000 B` -> dynamically framed into Bucket 2).
-        (let* ((scr (staging-ensemble-wire-transport-tx-scratch-u8 tr))
-               (tag-h1 (list (u8vector-ref scr 8) (u8vector-ref scr 9)
-                             (u8vector-ref scr 10) (u8vector-ref scr 11)))
+        ;; Verify exact wire framing landed in the 32 MiB `still-buf` staging arena
+        ;; (16B prefix + distinct FNV32 tag hash for equal-length 7B tags + exact payload bytes)
+        ;; AND oversize >64 KiB Bucket-2 raw-slab send (`70000 B` -> Bucket 2) + 0 leaked TX slabs.
+        (let* ((fbuf (blind-interconnect-endpoint-still-buf
+                       (staging-transport-endpoint-fast-ep
+                         (staging-ensemble-wire-transport-staging-ep tr))))
+               (r1   (staging-wire-transport-send-raw-slab-receipt!
+                       tr "did:key:peer-0" "kontinuum-engine" "kv-slab" 7 0 small-slab))
+               (p1   (fx+ (staging-tx-receipt-arena-offset r1) +staging-envelope-bytes+))
+               (tag-h1 (list (u8vector-ref fbuf (fx+ p1 8)) (u8vector-ref fbuf (fx+ p1 9))
+                             (u8vector-ref fbuf (fx+ p1 10)) (u8vector-ref fbuf (fx+ p1 11))))
                (big-slab (make-u8vector 70000 #x4B)))
-          (check (u8vector-ref scr 0) => 7) ; stream-id = 7 written in-place into scratch
-          (check (u8vector-ref scr 16) => (u8vector-ref small-slab 0))
-          (check (u8vector-ref scr 31) => (u8vector-ref small-slab 15))
-          (EnsembleWireTransport-send-raw-slab! tx "did:key:peer-0" "kontinuum-engine" "kv-alt1" 7 0 small-slab)
-          (let ((tag-h2 (list (u8vector-ref scr 8) (u8vector-ref scr 9)
-                              (u8vector-ref scr 10) (u8vector-ref scr 11))))
+          (check (u8vector-ref fbuf p1) => 7) ; stream-id = 7 written into arena payload prefix
+          (check (u8vector-ref fbuf (fx+ p1 16)) => (u8vector-ref small-slab 0))
+          (check (u8vector-ref fbuf (fx+ p1 31)) => (u8vector-ref small-slab 15))
+          (let* ((r2 (staging-wire-transport-send-raw-slab-receipt!
+                       tr "did:key:peer-0" "kontinuum-engine" "kv-alt1" 7 0 small-slab))
+                 (p2 (fx+ (staging-tx-receipt-arena-offset r2) +staging-envelope-bytes+))
+                 (tag-h2 (list (u8vector-ref fbuf (fx+ p2 8)) (u8vector-ref fbuf (fx+ p2 9))
+                               (u8vector-ref fbuf (fx+ p2 10)) (u8vector-ref fbuf (fx+ p2 11)))))
             (check (not (equal? tag-h1 tag-h2)) => #t))
           (EnsembleWireTransport-send-raw-slab! tx "did:key:peer-0" "kontinuum-engine" "kv-b2" 9 3 big-slab)
           (let ((r-b2 (staging-wire-transport-last-receipt tr)))
@@ -105,10 +112,12 @@
         ;; Verify stats & disconnect hook.
         (let ((st (staging-wire-transport-stats tr)))
           (check (alist-ref/0 st 'assigned-peers) => 16)
-          (check (alist-ref/0 st 'raw-slabs-sent) => 18)
+          (check (alist-ref/0 st 'raw-slabs-sent) => 19)
           (check (alist-ref/0 st 'rx-slabs-recycled) => 1)
-          (check (alist-ref/0 st 'fast-tx) => 12)
-          (check (alist-ref/0 st 'ip-deflected-qp) => 6))
+          (check (alist-ref/0 st 'fast-tx) => 13)
+          (check (alist-ref/0 st 'ip-deflected-qp) => 6)
+          (check (alist-ref/0 st 'inflight-tickets) => 0)
+          (check (alist-ref/0 st 'inflight-arena-slots) => 0))
         (EnsembleWireTransport-disconnect-peer! tx "did:key:peer-15")
         (check disconnected => '("did:key:peer-15"))
         (check (alist-ref/0 (staging-wire-transport-stats tr) 'assigned-peers) => 15)

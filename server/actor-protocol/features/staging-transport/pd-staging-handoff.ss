@@ -38,6 +38,12 @@
                  byzantine-epistemic-mesh?
                  byzantine-mesh-revocation-epoch
                  byzantine-mesh-revoke-epoch!)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
+                 slab-buffer-pool
+                 make-slab-pool
+                 slab-pool-acquire!
+                 slab-pool-release!
+                 slab-pool-stats)
         :tao3k/kontinuum/reasoning/evolution/transport-interface
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state
@@ -60,6 +66,8 @@
   open-staging-transport-from-env
   create-pd-staging-handoff-coordinator
   close-pd-staging-handoff-coordinator!
+  pd-staging-acquire-gossip-scratch!
+  pd-staging-release-gossip-scratch!
   pd-staging-dispatch-kv-handoff!
   pd-staging-checkpoint-sigma!
   pd-staging-takeover-peer-sigma!
@@ -92,7 +100,7 @@
    (epistemic-mesh      : :t)       ; optional `byzantine-epistemic-mesh` or `#f`
    (telemetry-sink      : :t)       ; optional 128B `still-telemetry-sink` or `#f`
    (vsync-guard         : :t)       ; optional `vsync-pre-wave-guard` or `#f`
-   (gossip-scratch-u8   : :u8vector); pre-allocated 4 KiB `##still-copy` Bucket-0 scratch
+   (gossip-scratch-pool : slab-buffer-pool) ; lock-free N:M 4 KiB Bucket-0 scratch pool
    (stream-id-af        : AtomicFxBox)
    (handoffs-ok-af      : AtomicFxBox)
    (law3-rejects-af     : AtomicFxBox)
@@ -180,7 +188,7 @@
     epistemic-mesh
     telemetry-sink
     vsync-guard
-    (##still-copy (make-u8vector (staging-bucket-frame-bytes 0) 0))
+    (make-slab-pool (staging-bucket-frame-bytes 0) 32 prewarm: 4)
     (make-atomic-fxbox 1)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -193,6 +201,16 @@
   (using (c coord :- pd-staging-handoff-coordinator)
     (close-staging-ensemble-wire-transport! c.transport))
   (void))
+
+;; Lock-free per-fiber 4 KiB Bucket-0 gossip scratch lease (0 cross-core tearing under N:M SMP).
+(def (pd-staging-acquire-gossip-scratch! (coord : pd-staging-handoff-coordinator))
+  (using (c coord :- pd-staging-handoff-coordinator)
+    (slab-pool-acquire! c.gossip-scratch-pool (staging-bucket-frame-bytes 0))))
+
+(def (pd-staging-release-gossip-scratch!
+       (coord : pd-staging-handoff-coordinator) (buf : :u8vector)) => :boolean
+  (using (c coord :- pd-staging-handoff-coordinator)
+    (slab-pool-release! c.gossip-scratch-pool buf)))
 
 ;; Prefill -> Decode Shannon-Roofline KV slab handoff over live `EnsembleWireTransport`.
 (def (pd-staging-dispatch-kv-handoff!
@@ -229,12 +247,12 @@
                            (subu8vector slab-u8 0 eff-len)
                            slab-u8))
                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
-                (_sent   (EnsembleWireTransport-send-raw-slab!
-                           c.wire-tx peer-did actor-name "pd-delta-kv" sid block-idx wire-u8))
-                (rcpt    (staging-wire-transport-last-receipt tr))
+                (rcpt    (staging-wire-transport-send-raw-slab-receipt!
+                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8))
                 (saved   (fxmax 0 (fx- raw-len eff-len)))
                 (gossip? #f))
-           ;; Optional Bucket-0 4 KiB Byzantine CRDT gossip piggyback onto same peer slot.
+           ;; Optional Bucket-0 4 KiB Byzantine CRDT gossip piggyback onto same peer slot
+           ;; using an exclusively leased slab from `gossip-scratch-pool`.
            (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
              (let* ((mesh    (:- c.epistemic-mesh byzantine-epistemic-mesh))
                     (pslot   (staging-wire-transport-peer-slot tr peer-did))
@@ -247,14 +265,19 @@
                                    (:- c.gossip-state bucket-zero-gossip-state))
                                  (memory-order acquire))
                                0)))
-               (bucket-zero-pack-mesh-bitset-frame!
-                 c.gossip-scratch-u8 0 mesh pslot 1 eseq risk-mnats min-ep)
-               (staging-transport-send-capsule!
-                 (staging-ensemble-wire-transport-staging-ep tr)
-                 +staging-kind-probe-256b+ pslot 1 eseq risk-mnats
-                 c.gossip-scratch-u8 256 0 0)
-               (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
-               (set! gossip? #t)))
+               (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
+                 (try
+                   (bucket-zero-pack-mesh-bitset-frame!
+                     gbuf 0 mesh pslot 1 eseq risk-mnats min-ep)
+                   (staging-transport-send-capsule!
+                     (staging-ensemble-wire-transport-staging-ep tr)
+                     +staging-kind-probe-256b+ pslot 1 eseq risk-mnats
+                     gbuf 256 0 0)
+                   (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
+                   (set! gossip? #t)
+                   (finally
+                     (when gpooled?
+                       (pd-staging-release-gossip-scratch! coord gbuf)))))))
            (let ((harv (staging-vsync-harvest-quantum!
                          (staging-ensemble-wire-transport-staging-ep tr) c.vsync-guard)))
              (atomic-fxbox-fetch-add! c.handoffs-ok-af 1 (memory-order acquire-release))
@@ -330,7 +353,8 @@
         (gossip-piggybacks    . ,(atomic-fxbox-ref c.gossip-piggyback-af (memory-order acquire)))
         (sigma-checkpoints    . ,(atomic-fxbox-ref c.sigma-ckpts-af (memory-order acquire)))
         (sigma-takeovers      . ,(atomic-fxbox-ref c.sigma-takeovers-af (memory-order acquire))))
-      `((wire-transport . ,(staging-wire-transport-stats c.transport)))
+      `((wire-transport . ,(staging-wire-transport-stats c.transport))
+        (gossip-scratch-pool . ,(slab-pool-stats c.gossip-scratch-pool)))
       (if (bucket-zero-gossip-state? c.gossip-state)
         `((bucket-zero-gossip . ,(bucket-zero-mesh-bridge-snapshot
                                    (:- c.gossip-state bucket-zero-gossip-state)
