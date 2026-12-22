@@ -159,7 +159,9 @@
          (raw      (opt-proposal-raw-response prop))
          (changed  (%diff-changed-pairs inc-cfg cand-cfg))
          (ver      (check-operator-non-regression spec base-rep inc-rep cand-rep))
-         (prom?    (let-values (((p? _pm) (pareto-dominates-report? cand-rep inc-rep ver))) p?))
+         (max-tjr  (and (.slot? spec 'max-tail-jitter-ratio) (.@ spec max-tail-jitter-ratio)))
+         (prom?    (let-values (((p? _pm) (pareto-dominates-report? cand-rep inc-rep ver
+                                            max-tail-jitter-ratio: max-tjr))) p?))
          (new-taboo '())
          (taboo-rsn 'none))
     (set! (opt-session-iteration sess) iter)

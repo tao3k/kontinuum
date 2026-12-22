@@ -31,6 +31,7 @@
   pareto-point-dominates?
   pareto-compute-frontier-archive
   pareto-session-frontier-summary
+  pareto-generate-quarantine-escape-moves
   pareto-generate-attribution-frontier-moves
   pareto-frontier-sealed?)
 
@@ -47,36 +48,57 @@
              (fl> (exact->inexact lat) 0.0))
       #t #f)))
 
-;; Strict Multi-Objective Pareto Promotion Gate (Lean Theorem 4):
+(def (%pf-tail-admissible? (rep : OperatorEvalReport) max-tail-jr) => :boolean
+  (if (not (and (real? max-tail-jr) (fl> (exact->inexact max-tail-jr) 1.0)))
+    #t
+    (let* ((p50  (exact->inexact (OperatorEvalReport-latency-us rep)))
+           (t-in (exact->inexact (OperatorEvalReport-tail-latency-us rep)))
+           (p99  (if (fl> t-in 0.0) (flmax p50 t-in) p50))
+           (jr   (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
+      (fl<= jr (exact->inexact max-tail-jr)))))
+
+;; Feasibility-First Multi-Objective Pareto Promotion Gate (Lean Theorems 4 & 9):
 ;; Returns `(values promoted? mode-sym)` where `mode-sym` is:
-;;   - `'latency-speedup`           when scalar latency beats `min-improvement-ratio`,
-;;   - `'pareto-structural-collapse` when latency does NOT regress (`cand <= inc`) AND
-;;                                  BOTH `memory-bytes` AND `launch-count` strictly drop,
+;;   - `'feasibility-recovery`      when cand restores N-bound tail admissibility over an inadmissible incumbent,
+;;   - `'tail-jitter-inadmissible`  when cand breaches `max-tail-jitter-ratio` against an admissible incumbent,
+;;   - `'latency-speedup`           when both admissible and scalar latency beats `min-improvement-ratio`,
+;;   - `'pareto-structural-collapse` when both admissible, `cand <= inc`, and memory/launches strictly drop,
 ;;   - `'not-dominated`             otherwise.
 (def (pareto-dominates-report?
        (cand-rep : OperatorEvalReport)
        (inc-rep : OperatorEvalReport)
-       (ver : OperatorNonRegressionVerdict))
+       (ver : OperatorNonRegressionVerdict)
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f))
   (cond
     ((not (and (OperatorNonRegressionVerdict-passed? ver)
                (%pf-report-valid? cand-rep)
                (%pf-report-valid? inc-rep)))
      (values #f 'gate-failed))
-    ((OperatorNonRegressionVerdict-beats-incumbent? ver)
-     (values #t 'latency-speedup))
     (else
-     (let ((c-lat (exact->inexact (OperatorEvalReport-latency-us cand-rep)))
-           (i-lat (exact->inexact (OperatorEvalReport-latency-us inc-rep)))
-           (c-mem (OperatorEvalReport-memory-bytes cand-rep))
-           (i-mem (OperatorEvalReport-memory-bytes inc-rep))
-           (c-lch (OperatorEvalReport-launch-count cand-rep))
-           (i-lch (OperatorEvalReport-launch-count inc-rep)))
-       (if (and (fl<= c-lat i-lat)
-                (<= c-mem i-mem)
-                (<= c-lch i-lch)
-                (or (< c-mem i-mem) (< c-lch i-lch)))
-         (values #t 'pareto-structural-collapse)
-         (values #f 'not-dominated))))))
+     (let ((c-tail-ok? (%pf-tail-admissible? cand-rep max-tail-jr))
+           (i-tail-ok? (%pf-tail-admissible? inc-rep  max-tail-jr)))
+       (cond
+         ;; Theorem 9(b): Admissible candidate ALWAYS escapes an inadmissible incumbent!
+         ((and c-tail-ok? (not i-tail-ok?))
+          (values #t 'feasibility-recovery))
+         ;; Theorem 9(a): Inadmissible candidate can NEVER poison an admissible incumbent!
+         ((and i-tail-ok? (not c-tail-ok?))
+          (values #f 'tail-jitter-inadmissible))
+         ((OperatorNonRegressionVerdict-beats-incumbent? ver)
+          (values #t 'latency-speedup))
+         (else
+          (let ((c-lat (exact->inexact (OperatorEvalReport-latency-us cand-rep)))
+                (i-lat (exact->inexact (OperatorEvalReport-latency-us inc-rep)))
+                (c-mem (OperatorEvalReport-memory-bytes cand-rep))
+                (i-mem (OperatorEvalReport-memory-bytes inc-rep))
+                (c-lch (OperatorEvalReport-launch-count cand-rep))
+                (i-lch (OperatorEvalReport-launch-count inc-rep)))
+            (if (and (fl<= c-lat i-lat)
+                     (<= c-mem i-mem)
+                     (<= c-lch i-lch)
+                     (or (< c-mem i-mem) (< c-lch i-lch)))
+              (values #t 'pareto-structural-collapse)
+              (values #f 'not-dominated)))))))))
 
 ;; Standard weak-Pareto dominance between two valid reports minimizing `(lat, mem, launches)`:
 ;; Returns `#t` iff `a` is <= `b` in all 3 objectives and strictly < in at least one.
@@ -301,6 +323,63 @@
          (fusion . occupancy)
          (pipeline-sync . tiling)
          (occupancy . vectorization))))))
+
+;; Quarantine-Aware 2-Factor Saddle-Escape Synthesis (Lean Theorem 10):
+;; Whenever a non-taboo 1-factor target `(nm1 . v1)` collides with a quarantined/tried
+;; fingerprint wall (e.g., S7 banning `(coding-mode=int8-affine, tg-size=512)`), pair
+;; `(nm1 . v1)` with non-taboo orthogonal tuning axes (`occupancy`, `vectorization`,
+;; `tiling`, `memory-caching`, `transcendental`, `pipeline-sync` first — never
+;; downgrading a fused `fusion` axis back to its unfused baseline default!) so the
+;; search escapes 2-factor quarantine saddles in 1 step!
+(def (pareto-generate-quarantine-escape-moves
+       (axes : :list) (ordered-axes : :list) (inc-cfg : :list)
+       (blocked-1f : :list) tried-fn taboo-fn seen-cfg
+       (start-cnt : :fixnum) (max-moves : :fixnum))
+  (let* ((cnt     start-cnt)
+         (out     '())
+         (esc-cap (fxmin max-moves (fx+ start-cnt 4)))
+         ;; Prefer non-fusion tuning axes (occupancy/vectorization/tiling/...) first
+         (non-fus (let lp ((xs ordered-axes) (acc '()))
+                    (cond ((null? xs) (reverse acc))
+                          ((eq? (OperatorFactorAxis-kind (car xs)) 'fusion) (lp (cdr xs) acc))
+                          (else (lp (cdr xs) (cons (car xs) acc))))))
+         (fus-ax  (let lp ((xs ordered-axes) (acc '()))
+                    (cond ((null? xs) (reverse acc))
+                          ((eq? (OperatorFactorAxis-kind (car xs)) 'fusion) (lp (cdr xs) (cons (car xs) acc)))
+                          (else (lp (cdr xs) acc)))))
+         (esc-axes (append non-fus fus-ax)))
+    (for-each
+      (lambda (blk)
+        (let ((nm1 (car blk)) (v1 (cdr blk)))
+          (for-each
+            (lambda (ax2)
+              (let* ((nm2  (OperatorFactorAxis-name ax2))
+                     (k2   (OperatorFactorAxis-kind ax2))
+                     (def2 (OperatorFactorAxis-default-value ax2))
+                     (cur2 (operator-config-ref inc-cfg nm2 def2)))
+                (when (and (fx< cnt esc-cap) (not (eq? nm2 nm1)))
+                  (for-each
+                    (lambda (v2)
+                      (when (and (fx< cnt esc-cap)
+                                 (not (equal? v2 cur2))
+                                 ;; Never downgrade an active fused arena back to unfused default
+                                 (not (and (eq? k2 'fusion) (not (equal? cur2 def2)) (equal? v2 def2)))
+                                 (not (taboo-fn nm2 v2)))
+                        (let* ((ovs   (list (cons nm1 v1) (cons nm2 v2)))
+                               (cand2 (operator-config-merge axes inc-cfg ovs))
+                               (ckey2 (%pf-sexpr->str cand2)))
+                          (unless (or (hash-key? seen-cfg ckey2) (tried-fn cand2))
+                            (hash-put! seen-cfg ckey2 #t)
+                            (set! cnt (fx+ cnt 1))
+                            (set! out
+                                  (cons (make-causal-frontier-move
+                                          (string-append "M" (number->string cnt))
+                                          ovs cand2 1.45 'quarantine-saddle-escape)
+                                        out))))))
+                    (reverse (OperatorFactorAxis-domain ax2))))))
+            esc-axes)))
+      blocked-1f)
+    (values out cnt)))
 
 ;; Single Unified Attribution-Guided & Bottleneck-Conditioned Multi-Factor
 ;; Frontier Synthesizer (Lean Theorems 1, 2, 4 & 5 — ZERO legacy blind loops!):

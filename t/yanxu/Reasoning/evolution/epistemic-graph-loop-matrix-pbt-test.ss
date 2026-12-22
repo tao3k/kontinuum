@@ -309,5 +309,67 @@
                         (check (string=? (.@ (dispatcher-active-champion disp (.@ sspec operator-name) (.@ sspec backend))
                                              kernel-source-digest)
                                          dig1) => #t)))))))
-            (release-shannon-metal-arena-gpu-fixtures!)))))))
+            (release-shannon-metal-arena-gpu-fixtures!))))))
+    (test-case "S1 Inadmissible-Incumbent Trap & S7 Quarantine 2-Factor Saddle Escape (Thms 9-10)"
+      (let* ((spec  STileShannonMetalArenaSpec.)
+             (axes  (.@ spec factor-axes))
+             (base  (make-operator-eval-report 's-tile-shannon-metal-arena 'apple-metal
+                     (.@ spec baseline-config)
+                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                     max-abs-err: 0.0 nan-inf-count: 0
+                     latency-us: 720.0 tail-latency-us: 740.0
+                     achieved-gb-s: 150.0 memory-bytes: 117440512 launch-count: 2))
+             (inc   (make-operator-eval-report 's-tile-shannon-metal-arena 'apple-metal
+                     (operator-config-merge axes (.@ spec baseline-config)
+                       '((arena-mode . persistent-reg-arena) (coding-mode . fp16-packed) (tg-size . 512)))
+                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                     max-abs-err: 0.01 nan-inf-count: 0
+                     latency-us: 188.0 tail-latency-us: 220.0
+                     achieved-gb-s: 178.0 memory-bytes: 33554432 launch-count: 1))
+             (bad   (make-operator-eval-report 's-tile-shannon-metal-arena 'apple-metal
+                     (operator-config-merge axes (.@ spec baseline-config)
+                       '((arena-mode . persistent-reg-arena) (coding-mode . int8-affine) (tg-size . 512)))
+                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                     max-abs-err: 0.06 nan-inf-count: 0
+                     latency-us: 108.5 tail-latency-us: 210.7
+                     achieved-gb-s: 155.0 memory-bytes: 16777216 launch-count: 1))
+             (good  (make-operator-eval-report 's-tile-shannon-metal-arena 'apple-metal
+                     (operator-config-merge axes (.@ spec baseline-config)
+                       '((arena-mode . persistent-reg-arena) (coding-mode . int8-affine) (tg-size . 256)))
+                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                     max-abs-err: 0.06 nan-inf-count: 0
+                     latency-us: 115.0 tail-latency-us: 121.0
+                     achieved-gb-s: 146.0 memory-bytes: 16777216 launch-count: 1)))
+        ;; S1 Attack 1 refuted: fast jitter-violating spike (`108.5us, jr=1.94x`) is VETOED!
+        (let* ((ver1 (check-operator-non-regression spec base inc bad)))
+          (let-values (((p1? m1) (pareto-dominates-report? bad inc ver1 max-tail-jitter-ratio: 1.50)))
+            (check p1? => #f)
+            (check m1 => 'tail-jitter-inadmissible)))
+        ;; Theorem 9(b): admissible `115.0us` IMMEDIATELY escapes inadmissible `108.5us` incumbent!
+        (let* ((ver2 (check-operator-non-regression spec base bad good)))
+          (let-values (((p2? m2) (pareto-dominates-report? good bad ver2 max-tail-jitter-ratio: 1.50)))
+            (check p2? => #t)
+            (check m2 => 'feasibility-recovery)))
+        ;; S7 Attack 2 refuted & Theorem 10: quarantining `(int8-affine, tg-size=512)` from fallback
+        ;; `(fp16-packed, tg-size=512)` immediately synthesizes `'quarantine-saddle-escape` moves
+        ;; pairing `(coding-mode . int8-affine)` with orthogonal tuning axes (`tg-size=256`, etc.)!
+        (let* ((fb-cfg (operator-config-merge axes (.@ spec baseline-config)
+                         '((arena-mode . persistent-reg-arena) (coding-mode . fp16-packed)
+                           (silu-mode . exp2-clamped) (vec-width . 1) (tg-size . 512) (reduce-mode . warp-smem))))
+               (q-cfg  (operator-config-merge axes fb-cfg '((coding-mode . int8-affine))))
+               (tried? (lambda (c) (equal? c q-cfg)))
+               (taboo? (lambda (_nm _v) #f))
+               (seen   (make-hash-table)))
+          (let-values (((esc-rev cnt)
+                        (pareto-generate-quarantine-escape-moves
+                          axes axes fb-cfg '((coding-mode . int8-affine)) tried? taboo? seen 0 8)))
+            (check (> cnt 0) => #t)
+            (check (every (lambda (m)
+                            (and (eq? (causal-frontier-move-move-kind m) 'quarantine-saddle-escape)
+                                 (eq? (operator-config-ref (causal-frontier-move-target-config m) 'arena-mode #f)
+                                      'persistent-reg-arena)
+                                 (eq? (operator-config-ref (causal-frontier-move-target-config m) 'coding-mode #f)
+                                      'int8-affine)
+                                 (not (equal? (causal-frontier-move-target-config m) q-cfg))))
+                          esc-rev) => #t))))))
   )
