@@ -15,6 +15,7 @@
         "tail-stability"
         "capability-mop"
         "blind-gpu-device-capability"
+        "blind-interconnect-port-capability"
         "host-thread-port-capability"
         "host-io-clock-port-capability"
         "host-os-port-capability"

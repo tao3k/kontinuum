@@ -48,4 +48,5 @@
               actor-continuation-lane
               actor-executor
               event-latch
+              oneshot-io-ticket
               topic-directory))

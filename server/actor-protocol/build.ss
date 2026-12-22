@@ -22,6 +22,9 @@
         "cluster-race-quorum-dispatch"
         "pd-handoff"
         "cluster-router"
+        "features/staging-transport/types"
+        "features/staging-transport/objects"
+        "features/staging-transport/interface"
         "types"
         "objects"
         "interface")))

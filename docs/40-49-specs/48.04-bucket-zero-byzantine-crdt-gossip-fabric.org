@@ -19,7 +19,7 @@
 :SDD_VIEWPOINT: protocol
 :SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
 :SYSML_PACKAGE: KontinuumBucketZeroByzantineCrdtGossipFabric
-:IMPL_INTERFACE: std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract
+:IMPL_INTERFACE: server/epistemic-plane/features/bucket-zero-gossip/objects.ss::BucketZeroGossipExports
 :SETTLEMENT_FIXTURE: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
 :FORMAL_SCOPE: hybrid-disjoint
 :LEAN_PROOF: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
@@ -34,8 +34,8 @@
 - PEER_SECTION :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
 - PEER_SECTION :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
 - PEER_SECTION :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
-- CODE_CONTRACT :: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][ByzantinePcmPacketContract]]
-- CODE_CONTRACT :: [[file:../../std/algorithms/epistemic-fabric-governor.ss::EpistemicFabricGovernorContract][EpistemicFabricGovernorContract]]
+- CODE_CONTRACT :: [[file:../../server/epistemic-plane/features/bucket-zero-gossip/objects.ss::BucketZeroGossipExports][BucketZeroGossipExports]]
+- CODE_CONTRACT :: [[file:../../server/epistemic-plane/byzantine-gossip-plane.ss::admit-server-gossip-capsule!][admit-server-gossip-capsule!]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
 - QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
 :END:

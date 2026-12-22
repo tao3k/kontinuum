@@ -19,7 +19,7 @@
 :SDD_VIEWPOINT: protocol
 :SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
 :SYSML_PACKAGE: KontinuumUniversalStagingRingShannonRoofline
-:IMPL_INTERFACE: std/contracts/roofline.ss::RooflineContractMixin.
+:IMPL_INTERFACE: kernel/ring-buffer/features/staging-arena/objects.ss::StagingArenaExports
 :SETTLEMENT_FIXTURE: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
 :FORMAL_SCOPE: hybrid-disjoint
 :LEAN_PROOF: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
@@ -33,9 +33,11 @@
 - PEER_SECTION :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
 - PEER_SECTION :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
 - PEER_SECTION :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
+- CODE_CONTRACT :: [[file:../../std/contracts/blind-interconnect-port-capability.ss::BlindInterconnectPortCap.][BlindInterconnectPortCap.]]
+- CODE_CONTRACT :: [[file:../../kernel/ring-buffer/features/staging-arena/objects.ss::StagingArenaExports][StagingArenaExports]]
+- CODE_CONTRACT :: [[file:../../runtime/substrate-bridge/blind-interconnect-adapter.ss::DefaultBlindInterconnectPortCap.][DefaultBlindInterconnectPortCap.]]
 - CODE_CONTRACT :: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][RooflineContractMixin.]]
 - CODE_CONTRACT :: [[file:../../std/contracts/rate-distortion.ss::RateDistortionContractMixin.][RateDistortionContractMixin.]]
-- CODE_CONTRACT :: [[file:../../compiler/abi/gvm-c-inline.ss::define-gvm-c-ast-primitives][define-gvm-c-ast-primitives]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
 - QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]
 :END:

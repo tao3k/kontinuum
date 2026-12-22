@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("blind-gpu-device-adapter"
+        "blind-interconnect-adapter"
         "interface"
         "objects"
         "types")))

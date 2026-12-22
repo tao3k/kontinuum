@@ -10,4 +10,7 @@
   (.o spec:
       '("types"
         "interface"
-        "objects")))
+        "objects"
+        "features/staging-arena/types"
+        "features/staging-arena/objects"
+        "features/staging-arena/interface")))

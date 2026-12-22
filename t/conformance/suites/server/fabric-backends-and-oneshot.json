@@ -1,0 +1,23 @@
+{
+  "name": "fabric-backends-and-oneshot",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 25,
+  "sources": [
+    "std/contracts/blind-interconnect-port-capability.ss",
+    "runtime/concurrency/features/oneshot-io-ticket/objects.ss",
+    "runtime/substrate-bridge/blind-interconnect-adapter.ss",
+    "server/actor-protocol/features/staging-transport/objects.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-transport-and-bucket-zero-gossip-test.ss"
+  ],
+  "fault": {
+    "anchor": "ticketResumeWins' = (if ((ticketState == 0)) (ticketResumeWins + 1) else ticketResumeWins),",
+    "mutant": "ticketResumeWins' = (ticketResumeWins + 1),"
+  }
+}

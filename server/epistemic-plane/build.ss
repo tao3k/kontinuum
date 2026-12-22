@@ -13,6 +13,9 @@
         "substrate-wave-actuator"
         "thought-graph-transducer-plane"
         "byzantine-gossip-plane"
+        "features/bucket-zero-gossip/types"
+        "features/bucket-zero-gossip/objects"
+        "features/bucket-zero-gossip/interface"
         "types"
         "objects"
         "interface")))

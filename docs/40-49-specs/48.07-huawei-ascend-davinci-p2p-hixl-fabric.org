@@ -19,7 +19,7 @@
 :SDD_VIEWPOINT: protocol
 :SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
 :SYSML_PACKAGE: KontinuumHuaweiAscendPtpHixlFabric
-:IMPL_INTERFACE: profiles/platforms/ascend-cube.ss::AscendCubeMachine.
+:IMPL_INTERFACE: runtime/substrate-bridge/blind-interconnect-adapter.ss::make-native-blind-interconnect-port-capability
 :SETTLEMENT_FIXTURE: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
 :FORMAL_SCOPE: hybrid-disjoint
 :LEAN_PROOF: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
@@ -33,6 +33,8 @@
 - PEER_SPEC :: [[file:48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 SRFI-226 One-Shot & Zero-GC Staging Theory]]
 - PEER_SPEC :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
 - PEER_SPEC :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
+- CODE_CONTRACT :: [[file:../../runtime/substrate-bridge/blind-interconnect-adapter.ss::make-native-blind-interconnect-port-capability][make-native-blind-interconnect-port-capability]]
+- CODE_CONTRACT :: [[file:../../server/actor-protocol/features/staging-transport/objects.ss::StagingTransportExports][StagingTransportExports]]
 - CODE_CONTRACT :: [[file:../../profiles/platforms/ascend-cube.ss::AscendCubeMachine.][AscendCubeMachine.]]
 - CODE_CONTRACT :: [[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]

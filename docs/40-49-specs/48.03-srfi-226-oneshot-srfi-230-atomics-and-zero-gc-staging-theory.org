@@ -19,7 +19,7 @@
 :SDD_VIEWPOINT: runtime
 :SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
 :SYSML_PACKAGE: KontinuumSrfiOneshotAtomicsZeroGcStaging
-:IMPL_INTERFACE: std/ops/control-ops.ss::shift-one-shot-to-control-prompt
+:IMPL_INTERFACE: runtime/concurrency/features/oneshot-io-ticket/objects.ss::OneshotIoTicketExports
 :SETTLEMENT_FIXTURE: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
 :FORMAL_SCOPE: hybrid-disjoint
 :LEAN_PROOF: dev/proofs/lean/FabricBackendsAndOneshotSafety.lean
@@ -33,6 +33,7 @@
 - PEER_SPEC :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Staging Fabric]]
 - PEER_SPEC :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand libibverbs Fabric]]
 - PEER_SPEC :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P HIXL Fabric]]
+- CODE_CONTRACT :: [[file:../../runtime/concurrency/features/oneshot-io-ticket/objects.ss::OneshotIoTicketExports][OneshotIoTicketExports]]
 - CODE_CONTRACT :: [[file:../../std/ops/control-ops.ss::shift-one-shot-to-control-prompt][shift-one-shot-to-control-prompt]]
 - CODE_CONTRACT :: [[file:../../runtime/concurrency/continuation-core.ss::with-continuation-resource][with-continuation-resource]]
 - CODE_CONTRACT :: [[file:../../std/algorithms/still-ring-slab.ss::StillByteRingSlab.][StillByteRingSlab.]]

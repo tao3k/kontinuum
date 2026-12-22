@@ -25,4 +25,4 @@
         ring-epoch-fence!
         ring-current-epoch
         benchmark-ring-throughput))
-  features: (.o))
+  features: '(staging-arena))
