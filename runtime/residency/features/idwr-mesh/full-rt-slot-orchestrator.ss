@@ -693,7 +693,7 @@
                             (let* ((rt0   (full-rt-worker-ctx-rt st))
                                    (prog0 (model-session-graph rt0)))
                               (step-fn "warm-dflash" (lambda ()
-                                (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname should-yield?: %should-yield?)
+                                (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname should-yield?: %should-yield? c4-opt: (full-rt-worker-ctx-c4-stack st))
                                 (when (and (not (%should-yield?)) (fx= (full-rt-worker-ctx-live-kv-len st) 0))
                                   (dynamic-wind void
                                     (lambda () (full-rt-wave-session-warm-prime-dflash! prog0 4))
@@ -905,7 +905,8 @@
                 (eq? (idwr-plan-aux-drafter-kind qplan) 'dflash-speculation)
                 (and qdfp #t))
           (full-rt-wave-session-ensure-dflash!
-            prog (make-metal-tape-encoder prog) qdfp rt slot-pid))))))
+            prog (make-metal-tape-encoder prog) qdfp rt slot-pid #f
+            c4-opt: (full-rt-worker-ctx-c4-stack st)))))))
   (let-values (((swp prs) (full-rt-live-swap-pressure)))
     (let ((af (full-rt-live-arena-floor-mb)))
       (%feat idwr-span-stream upgrade-arena-locked! st 0 (full-rt-live-avail-ram-mb) af swp prs (full-rt-slot-skip-certified-super32? prog))

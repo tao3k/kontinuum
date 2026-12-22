@@ -529,7 +529,10 @@
         0))
     0))
 (def (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv enc
-                                                            (widths : :list) (pos-list : :list)) => :fixnum
+                                                            (widths : :list) (pos-list : :list)
+                                                            lm?: (lm? : :boolean := #t)
+                                                            op-end-opt: (op-end-opt #f)
+                                                            certs-opt: (certs-opt #f)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv))
           (not (graph-tape-encoder? enc))
           (pre-wired-expert-slab-driver-closed? drv))
@@ -539,19 +542,21 @@
            (foc  (pre-wired-expert-slab-driver-residency-stratum drv))
            (irx  (and (pre-wired-residency-stratum-ctx? foc)
                       (pre-wired-residency-stratum-ctx-inram-strided (:- foc pre-wired-residency-stratum-ctx))))
-           (lays (pre-wired-expert-slab-driver-layers drv)))
+           (lays (pre-wired-expert-slab-driver-layers drv))
+           (oend (if (and (fixnum? op-end-opt) (fx> op-end-opt 0)) op-end-opt (gpu-prog-op-count prog))))
       (if (or (not (pre-wired-inram-strided-ctx? irx))
               (not (pre-wired-transient-staging? stg))
               (not (vector? lays))
               (fx<= (vector-length lays) 0))
         0
         (pre-wired-inram-strided-prewarm-ind-cache!
-          irx prog enc stg lays 0 (gpu-prog-op-count prog) widths pos-list 0
+          irx prog enc stg lays 0 oend widths pos-list 0
           pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo
           pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w
           pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym
           pre-wired-slab-layer-H pre-wired-slab-layer-ff-e
-          pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)))))
+          pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind
+          lm?: lm? certs-opt: certs-opt)))))
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'quiescent-promote #f))) (if hk (hk drv max-per-layer) 0))))

@@ -882,3 +882,57 @@
     ((or (not inram-strided?) (fx>= n 32)) (list n))
     ((fx<= n 16) (%prewarm-small-sub16 n))
     (else (cons 16 (%prewarm-small-sub16 (fx- n 16))))))
+
+;; Strictly dyadic In-RAM small-delta prefill partition
+;; (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Section 1):
+;; decomposes every small delta `1 <= n <= 31` on In-RAM Strided into descending
+;; powers of two `{16, 8, 4, 2, 1}` so every chunk hits the dyadic prefill prewarm
+;; closure (`pf-bws` + `ind-cache` `lm? = #f`) with zero cold recompilations.
+(def (dyadic-small-delta-prefill-chunks
+       (inram-strided? : :boolean)
+       (n : :fixnum)) => :list
+  (cond
+    ((fx<= n 0) '())
+    ((or (not inram-strided?) (fx>= n 32)) (list n))
+    (else
+     (let* ((r16 (if (fx>= n 16) (fx- n 16) n))
+            (r8  (if (fx>= r16 8) (fx- r16 8) r16))
+            (r4  (if (fx>= r8 4) (fx- r8 4) r8))
+            (r2  (if (fx>= r4 2) (fx- r4 2) r4))
+            (out (if (fx>= r2 1) '(1) '()))
+            (out (if (fx>= r4 2) (cons 2 out) out))
+            (out (if (fx>= r8 4) (cons 4 out) out))
+            (out (if (fx>= r16 8) (cons 8 out) out)))
+       (if (fx>= n 16) (cons 16 out) out)))))
+
+;; Pure Lean-bound In-RAM indirect-cache prefill & single-token pruner body-only
+;; prewarm admission predicates (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Sections 2-3).
+(def (inram-ind-cache-prefill-width?
+       (inram-strided? : :boolean)
+       (w : :fixnum)) => :boolean
+  (and inram-strided?
+       (or (fx= w 1) (fx= w 2) (fx= w 4) (fx= w 8) (fx= w 16))))
+
+(def (inram-ind-cache-b1-pruner-admissible?
+       (inram-strided? : :boolean)
+       (nops : :fixnum)) => :boolean
+  (and inram-strided? (fx> nops 1)))
+
+(def (shortlist-prewarm-mode-tag-required?
+       (cs32-active? : :boolean)
+       (pos : :fixnum)) => :boolean
+  (and cs32-active? (fx>= pos 128)))
+
+;; Pure Lean-bound In-RAM prompt prefill certificate purity law
+;; (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Section 4):
+;; prompt prefill (`lm? = #f` with full graph `op-end = nops`) ALWAYS enforces
+;; `ZeroUlpExact` (`rank = 2`), never inheriting stale `BoundedKl` from a prior turn,
+;; while pruner body-only decode (`op-end < nops`) preserves the caller's `raw-rank`.
+(def (inram-prefill-effective-cert-rank
+       (lm? : :boolean)
+       (op-end : :fixnum)
+       (nops : :fixnum)
+       (raw-rank : :fixnum)) => :fixnum
+  (if (and (not lm?) (fx= op-end nops))
+    2
+    raw-rank))

@@ -43,6 +43,12 @@
                  pre-wired-expert-slab-driver-prewarm-inram-ind-cache!)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  oopp-prefill-enabled?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+                 certified-super32-bank?)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 shortlist-prewarm-mode-tag-required?)
         "./full-rt-feature-assembly.ss")
 
 (export
@@ -142,7 +148,8 @@
 ;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
 (def (full-rt-wave-session-ensure-dflash!
        prog tenc dflash-path-opt (rt-opt #f) (profile-id-opt #f) (ws-opt #f)
-       should-yield?: (should-yield?-fn #f))
+       should-yield?: (should-yield?-fn #f)
+       c4-opt: (c4-opt #f))
   (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (df?  (.@ jl dflash-engine?))
          (cur  (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
@@ -201,13 +208,17 @@
                        (lambda (_e) (void))
                        (lambda ()
                          ;; Complete odd/even shortlist prewarm across `(2..8) x (0 256 1088) x (#f #t)`
-                         ;; with cooperative yield and strict telemetry save/restore
-                         ;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 2).
-                         (let ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
-                               (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
-                               (saved-lin?   (and (gpu-program-last-plan-linear? prog) #t))
-                               (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
-                               (sl-pos       ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions))))
+                         ;; wrapped in Super32/Split-K mode-tag alignment whenever `cs32` is active
+                         ;; (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Section 3).
+                         (let* ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
+                                (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
+                                (saved-lin?   (and (gpu-program-last-plan-linear? prog) #t))
+                                (cs32-raw     (and (c4-rewriter-stack? c4-opt)
+                                                   (c4-rewriter-stack-active-certified-super32 c4-opt)))
+                                (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
+                                (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
+                                (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
+                                (sl-pos       ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions))))
                            (dynamic-wind
                              (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()
@@ -220,9 +231,14 @@
                                            (for-each
                                              (lambda (lin?)
                                                (unless (yielded?)
-                                                 (set! (gpu-program-last-plan-linear? prog) lin?)
-                                                 (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                                                   pdrv tenc (list bw) (list pos-h))))
+                                                 (let ((body (lambda ()
+                                                               (set! (gpu-program-last-plan-linear? prog) lin?)
+                                                               (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                 pdrv tenc (list bw) (list pos-h)))))
+                                                   (if (and cs32 (procedure? with-mode!)
+                                                            (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
+                                                     (with-mode! cs32 tenc #t lin? bw pos-h body)
+                                                     (body)))))
                                              '(#f #t))))
                                        sl-widths)))
                                  sl-pos))

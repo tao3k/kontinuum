@@ -264,7 +264,8 @@
                         (when (and (idle?) (not (full-rt-wave-session-dflash-stats prog)))
                           (full-rt-wave-session-ensure-dflash!
                             prog (make-metal-tape-encoder prog) qdfp rt slot-pid #f
-                            should-yield?: yielded?)))))))))
+                            should-yield?: yielded?
+                            c4-opt: (full-rt-worker-ctx-c4-stack st))))))))))
             ;; 2. Preemptible chunked post-turn thought-KV excision (zero Turn N+1 stall!).
             (when (idle?)
               (step-fn "quiescent-think-excision" (lambda ()

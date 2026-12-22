@@ -161,6 +161,11 @@
   aux-preempt-prefetch-aware?/explain
   aux-preempt-prefetch-aware?/meta
   dead-token-horizon-cap
+  dyadic-small-delta-prefill-chunks
+  inram-ind-cache-prefill-width?
+  inram-ind-cache-b1-pruner-admissible?
+  shortlist-prewarm-mode-tag-required?
+  inram-prefill-effective-cert-rank
   BpatGovernorRulePack.
   DflashRulePack.
   Eagle3RulePack.

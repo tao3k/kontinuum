@@ -45,6 +45,8 @@
                  bounded-kl-b1-effective-floor-q16
                  single-cb-row-floor-q16)
         (only-in "wavefront-residency-algebra.ss" ect-moe-shannon-k-min)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 inram-prefill-effective-cert-rank)
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
                  make-dag-access make-dag-node
                  dag-extract-conservative-node
@@ -659,7 +661,9 @@
        (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
-       (lay-K-fn : :procedure) (lay-act-fn : :procedure)) => :fixnum
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure)
+       lm?: (lm? : :boolean := #t)
+       certs-opt: (certs-opt #f)) => :fixnum
   (if (or (not (pre-wired-inram-strided-ctx? ctx))
           (pre-wired-inram-strided-ctx-closed? (:- ctx pre-wired-inram-strided-ctx))
           (fx<= (vector-length lvec) 0))
@@ -680,7 +684,10 @@
               (when (and (fx>= B 1) (fx<= B 16))
                 (let* ((coal? (and (not sp?) tf
                                    (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-                       (certs (if (fx= B 1) '(zero-ulp-exact) '(zero-ulp-exact argmax-invariant bounded-kl))))
+                       (certs (cond
+                                ((pair? certs-opt) certs-opt)
+                                ((or (not lm?) (fx= B 1)) '(zero-ulp-exact))
+                                (else '(zero-ulp-exact argmax-invariant bounded-kl)))))
                   (for-each
                     (lambda (ck)
                       (let-values (((fl-root fl-spec wu?)
@@ -704,7 +711,7 @@
                           (for-each
                             (lambda (u-cap)
                               (%compile-or-lookup-indirect-1cb!
-                                c prog enc s lvec op-start op-end B pos0 #t akb
+                                c prog enc s lvec op-start op-end B pos0 lm? akb
                                 fl-root fl-spec kmin
                                 lay-idx-fn lay-gu-op-fn lay-merge-lo-fn
                                 lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn
@@ -793,8 +800,13 @@
            (E0     (:- (lay-E-fn lay0) :fixnum))
            (K      (:- (lay-K-fn lay0) :fixnum))
            (need-b (* B K H 4))
-           (ck     (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact)
-                         ((fx>= res-floor-q16 52429) 'argmax-invariant)
+           (raw-rk (cond ((fx>= res-floor-q16 65536) 2)
+                         ((fx>= res-floor-q16 52429) 1)
+                         (else 0)))
+           (eff-rk (inram-prefill-effective-cert-rank lm? op-end (gpu-prog-op-count prog) raw-rk))
+           (eff-fl (if (fx>= eff-rk 2) +ir-q16-exact+ res-floor-q16))
+           (ck     (cond ((fx>= eff-rk 2) 'zero-ulp-exact)
+                         ((fx= eff-rk 1)  'argmax-invariant)
                          (else 'bounded-kl)))
            (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
            (coal?  (and (not sp?) tf
@@ -805,7 +817,7 @@
       ;; `1..B-1` under `BoundedKl` (`fl-spec = 39322`, `wu? = #t`), while enforcing `65536/65536`
       ;; across all rows under `ZeroUlpExact` (margin snaps & protected spans).
       (let-values (((fl-root fl-spec wu?)
-                    (wavefront-inram-asymmetric-row-floors #t ck B res-floor-q16)))
+                    (wavefront-inram-asymmetric-row-floors #t ck B eff-fl)))
         (let* ((kmin   (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
                (ck-rk  (cond ((eq? ck 'zero-ulp-exact) 2) ((eq? ck 'argmax-invariant) 1) (else 0)))
                (ad-pct (wavefront-inram-mi-preserving-union-cap-pct

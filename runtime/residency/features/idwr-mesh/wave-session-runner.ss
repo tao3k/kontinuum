@@ -140,7 +140,7 @@
        (on-think-close!-opt #f))
   (let* ((jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
-         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt ws))
+         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt ws c4-opt: c4-opt))
          (egov  ((.@ jl pb-entropy-gov) ws))
          (sens  (and (c4-rewriter-stack? c4-opt)
                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))

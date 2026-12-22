@@ -84,6 +84,9 @@
                  pre-wired-slab-layer-moe-gu-op
                  pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
                  pre-wired-slab-layer-merge-lo)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 inram-ind-cache-prefill-width?
+                 inram-ind-cache-b1-pruner-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port))
 
@@ -411,8 +414,10 @@
                     (for-each
                       (lambda (pb)
                         (when (fx<= pb gg-cap)
+                          (compile-inram-spec! pb #t #f 0)
                           (compile-inram-spec! pb #f #f 0)
                           (when (and (not fast-warm?) (fx<= pb 64))
+                            (compile-inram-spec! pb #t #f 256)
                             (compile-inram-spec! pb #f #f 256))
                           (when (and (fx>= pb 16) (fx<= pb 1024))
                             (compile-inram-spec! pb #f #t 0)
@@ -489,6 +494,43 @@
                     (prewarm-ind-band! ind-pos ind-bws)
                     (when (pair? sk-ind-pos)
                       (prewarm-ind-band! sk-ind-pos sk-bws))
+                    ;; Dyadic small-delta prefill `ind-cache` closure (`lm? = #f`, `ZeroUlpExact`)
+                    ;; + single-token exact-pruner body-only `ind-cache` closure (`op-end = nops - 1`, `lm? = #f`)
+                    ;; (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Sections 2-3).
+                    (for-each
+                      (lambda (pos-h)
+                        (for-each
+                          (lambda (bw)
+                            (when (inram-ind-cache-prefill-width? #t bw)
+                              (let ((body (lambda ()
+                                            (set! (gpu-program-last-plan-linear? prog) #t)
+                                            (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                   drv tenc (list bw) (list pos-h)
+                                                                   lm?: #f certs-opt: '(zero-ulp-exact)))))))
+                                (if cs32
+                                  (slot-super32-with-prewarm-mode! cs32 tenc #f #t bw pos-h body)
+                                  (body)))))
+                          '(1 2 4 8 16)))
+                      '(0 256))
+                    (when (inram-ind-cache-b1-pruner-admissible? #t nops)
+                      (for-each
+                        (lambda (pos-h)
+                          (for-each
+                            (lambda (lin?)
+                              (for-each
+                                (lambda (rlm?)
+                                  (let ((body (lambda ()
+                                                (set! (gpu-program-last-plan-linear? prog) lin?)
+                                                (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                       drv tenc '(1) (list pos-h)
+                                                                       lm?: #f op-end-opt: (fx- nops 1)
+                                                                       certs-opt: '(zero-ulp-exact)))))))
+                                    (if cs32
+                                      (slot-super32-with-prewarm-mode! cs32 tenc rlm? lin? 1 pos-h body)
+                                      (body))))
+                                '(#f #t)))
+                            '(#f #t)))
+                        ind-pos))
                     (when (and (not fast-warm?) (oopp-prefill-enabled?))
                       (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
                         (dynamic-wind
