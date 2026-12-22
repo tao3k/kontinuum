@@ -28,6 +28,10 @@ def positiveRuns : List QntRun :=
         [ .call "resumeOneshotTicketCas" [],
           .call "resumeOneshotTicketCas" [],
           .call "rejectLinearDmaClone" [],
+          .call "parkAsyncStagingFiber" [],
+          .call "parkAsyncStagingFiber" [],
+          .call "cancelTreeRaceTicket" [],
+          .call "harvestVsyncQuantumResume" [.int 1],
           .call "tbFiveReloadSessionStaticMr" [],
           .call "postBatchedDoorbell" [.int 16],
           .call "quarantineFaultedAscendDie" [],
@@ -35,6 +39,10 @@ def positiveRuns : List QntRun :=
             [ v "invAll",
               QntExpr.eq (v "ticketResumeWins") (.int 1),
               QntExpr.eq (v "linearCloneBlocked") (.int 1),
+              QntExpr.eq (v "parkedFibers") (.int 0),
+              QntExpr.eq (v "leasedArenaSlots") (.int 0),
+              QntExpr.eq (v "pinnedCarriers") (.int 0),
+              QntExpr.eq (v "cancelledTickets") (.int 1),
               QntExpr.eq (v "tbFiveMrCount") (.int 1),
               QntExpr.eq (v "roceDoorbells") (.int 1),
               QntExpr.eq (v "roceWrsPosted") (.int 16),
@@ -49,7 +57,7 @@ def positiveSpec : QntSpec :=
       QntSpec.addRuns positiveRuns ]
     (QntSpec.empty "fabric_backends_and_oneshot_positive")
 
-/-! ## 4 Kernel-Checked Oracle-Preserving Red-Team Delta Mutants -/
+/-! ## 6 Kernel-Checked Oracle-Preserving Red-Team Delta Mutants -/
 
 def mutantOneshotStwGcOrDoubleResume : QntSpec :=
   mkOracleMutant positiveSpec "neg_oneshot_stw_gc_or_double_resume"
@@ -75,6 +83,17 @@ def mutantAscendSubFiveTwelveOrUbContention : QntSpec :=
           [ ("ascendUbPlaneContention", .int 1),
             ("ascendSub512Fixpipe", .int 1) ] })
 
+def mutantCancelLeaksArenaSlot : QntSpec :=
+  mkOracleMutant positiveSpec "neg_cancel_leaks_arena_slot"
+    (QntSpec.replaceActionUpdate "cancelTreeRaceTicket"
+      "leasedArenaSlots" (v "leasedArenaSlots"))
+
+def mutantBlockingCarrierPinsCore : QntSpec :=
+  mkOracleMutant positiveSpec "neg_blocking_carrier_pins_core"
+    (QntSpec.injectAction
+      { name := "bugPinCarrierDuringAsyncIo",
+        updates := [("pinnedCarriers", .int 1)] })
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -95,6 +114,16 @@ theorem mutantAscendSubFiveTwelveOrUbContention_preserves_oracle :
     mutantAscendSubFiveTwelveOrUbContention.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
 
+theorem mutantCancelLeaksArenaSlot_preserves_oracle :
+    mutantCancelLeaksArenaSlot.vars = positiveSpec.vars ∧
+    mutantCancelLeaksArenaSlot.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantBlockingCarrierPinsCore_preserves_oracle :
+    mutantBlockingCarrierPinsCore.vars = positiveSpec.vars ∧
+    mutantBlockingCarrierPinsCore.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -102,14 +131,16 @@ def artifact : QntArtifact where
     "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
-    "// POO-unified Axes E-H: SRFI-226 One-Shot / SRFI-230 / Zero-GC, macOS TB5 librdma,\n" ++
-    "// Linux RoCEv2/IB libibverbs, and Huawei Ascend DaVinci P2P + 4 red-team delta mutants."
+    "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / SRFI-230 / Zero-GC,\n" ++
+    "// macOS TB5 librdma, Linux RoCEv2/IB libibverbs, and Huawei Ascend DaVinci P2P + 6 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
       mutantTbFiveMrExhaustionLeak,
       mutantRocePfcPauseStormDeadlock,
-      mutantAscendSubFiveTwelveOrUbContention ]
+      mutantAscendSubFiveTwelveOrUbContention,
+      mutantCancelLeaksArenaSlot,
+      mutantBlockingCarrierPinsCore ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

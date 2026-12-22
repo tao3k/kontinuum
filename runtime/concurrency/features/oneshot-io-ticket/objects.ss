@@ -22,6 +22,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .o object? force-object)
         (only-in :tao3k/kontinuum/std/ops/control-ops
+                 with-cleanup-fast
                  make-prompt-token
                  call-with-control-prompt
                  shift-one-shot-to-control-prompt))
@@ -391,16 +392,15 @@
                                 (:- (vector-ref b.harvest-lanes-sts lane) :u32vector)))
                       (values (make-u32vector +oneshot-max-harvest-budget+ 0)
                               (make-u32vector +oneshot-max-harvest-budget+ 0)))))
-        (try
+        (with-cleanup-fast
+          (%release-harvest-lane! b.harvest-lane-mask lane)
           (let ((n (:- (harvest-fn lim tkts sts) :fixnum)))
             (when (fx> n 0)
               (let lp ((i 0))
                 (when (fx< i n)
                   (oneshot-ticket-complete! bank (u32vector-ref tkts i) (u32vector-ref sts i))
                   (lp (fx+ i 1)))))
-            (if (fx> n 0) n 0))
-          (finally
-            (%release-harvest-lane! b.harvest-lane-mask lane)))))))
+            (if (fx> n 0) n 0)))))))
 
 (def (oneshot-ticket-inflight-count (bank : oneshot-io-ticket-bank)) => :fixnum
   (using (b bank :- oneshot-io-ticket-bank)

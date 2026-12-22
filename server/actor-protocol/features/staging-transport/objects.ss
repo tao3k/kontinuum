@@ -78,6 +78,7 @@
   staging-transport-recover-sigma-cut
   staging-transport-harvest-quantum!
   staging-transport-stats
+  staging-write-capsule-into-endpoint!
   StagingTransportExports
   EnableStagingTransport)
 
@@ -164,7 +165,7 @@
 
 ;; Write 64B header + payload directly into `target-ep` at `arena-off` (0-copy when `still-buf`).
 ;; `fnv` is pre-computed outside any slot/Ping-Pong critical section so all N:M cores hash in parallel.
-(def (%write-capsule-into-endpoint!
+(def (staging-write-capsule-into-endpoint!
        (target-ep : blind-interconnect-endpoint)
        (hdr-bank : :u8vector) (hdr-base : :fixnum)
        (arena-off : :fixnum)
@@ -237,7 +238,7 @@
             (if (fx< tkt 0)
               (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
               (let ((hdr-base (fxarithmetic-shift-left (oneshot-ticket-slot tkt) 6)))
-                (if (not (%write-capsule-into-endpoint!
+                (if (not (staging-write-capsule-into-endpoint!
                            ep.ip-escape-ep ep.hdr-scratch-bank hdr-base off bucket-cls kind peer-slot
                            ucan-slot epoch-seq risk-mnats payload-u8 payload-len fnv
                            merkle-spine-lo merkle-dirty-lo 0))
@@ -297,7 +298,7 @@
                        (deflect-status #f))
                    (let ((fast-rcpt
                            (try
-                             (%write-capsule-into-endpoint!
+                             (staging-write-capsule-into-endpoint!
                                e.fast-ep e.hdr-scratch-bank hdr-base off b-cls kind peer-slot
                                ucan-slot epoch-seq risk-mnats payload-u8 payload-len fnv
                                merkle-spine-lo merkle-dirty-lo 0)
@@ -390,7 +391,7 @@
           (try
             (let* ((off (staging-bucket3-pingpong-offset slot-bit))
                    (gen (fx+ (atomic-fxbox-ref e.sigma-commit-af (memory-order acquire)) 1)))
-              (if (%write-capsule-into-endpoint!
+              (if (staging-write-capsule-into-endpoint!
                     e.fast-ep e.sigma-hdr-scratch 0 off 3 +staging-kind-sigma-cut+ peer-slot
                     ucan-slot epoch-seq risk-mnats sigma-u8 sigma-len fnv
                     merkle-spine-lo merkle-dirty-lo gen)

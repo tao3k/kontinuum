@@ -210,7 +210,7 @@ def byzantineBucketZeroGossipMixin : QntSpec.Mixin :=
                 QntExpr.le (v "frameVerifyUs") (.int 500),
                 QntExpr.ge (v "revocationEpoch") (.int 1) ] } ] ]
 
-/-! ## 6. Axis E: SRFI-226 One-Shot x SRFI-230 CAS x Zero-GC Immortal Staging Mixin -/
+/-! ## 6. Axis E: SRFI-226 One-Shot x SRFI-230 CAS x Zero-GC N:M Async Staging Mixin -/
 
 def oneshotSrfiGcMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -219,7 +219,12 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
           { name := "ticketResumeWins", ty := .int, init := .int 0 },
           { name := "stwGcTriggered", ty := .int, init := .int 0 },
           { name := "movableDmaPtrs", ty := .int, init := .int 0 },
-          { name := "linearCloneBlocked", ty := .int, init := .int 0 } ],
+          { name := "linearCloneBlocked", ty := .int, init := .int 0 },
+          { name := "parkedFibers", ty := .int, init := .int 0 },
+          { name := "pinnedCarriers", ty := .int, init := .int 0 },
+          { name := "leasedArenaSlots", ty := .int, init := .int 0 },
+          { name := "cancelledTickets", ty := .int, init := .int 0 },
+          { name := "vsyncQuantumHarvested", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "resumeOneshotTicketCas",
             updates :=
@@ -235,12 +240,38 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
             guards := [QntExpr.eq (v "ticketState") (.int 1)],
             updates :=
               [ ("ticketState", .int 0),
-                ("ticketResumeWins", .int 0) ] } ],
+                ("ticketResumeWins", .int 0) ] },
+          { name := "parkAsyncStagingFiber",
+            guards := [QntExpr.lt (v "parkedFibers") (.int 64)],
+            updates :=
+              [ ("parkedFibers", QntExpr.add (v "parkedFibers") (.int 1)),
+                ("leasedArenaSlots", QntExpr.add (v "leasedArenaSlots") (.int 1)),
+                ("pinnedCarriers", .int 0) ] },
+          { name := "harvestVsyncQuantumResume",
+            params := [{ name := "batchN", ty := .int, domain := .setLit [.int 1, .int 8, .int 32] }],
+            guards :=
+              [ QntExpr.ge (v "batchN") (.int 1),
+                QntExpr.le (v "batchN") (.int 32),
+                QntExpr.le (v "batchN") (v "parkedFibers") ],
+            updates :=
+              [ ("parkedFibers", QntExpr.sub (v "parkedFibers") (v "batchN")),
+                ("leasedArenaSlots", QntExpr.sub (v "leasedArenaSlots") (v "batchN")),
+                ("vsyncQuantumHarvested", v "batchN") ] },
+          { name := "cancelTreeRaceTicket",
+            guards := [QntExpr.gt (v "parkedFibers") (.int 0)],
+            updates :=
+              [ ("parkedFibers", QntExpr.sub (v "parkedFibers") (.int 1)),
+                ("leasedArenaSlots", QntExpr.sub (v "leasedArenaSlots") (.int 1)),
+                ("cancelledTickets", QntExpr.add (v "cancelledTickets") (.int 1)) ] } ],
       QntSpec.addInvariants
         [ { name := "invOneshotSrfiZeroGc",
             expr := .conj
               [ QntExpr.eq (v "stwGcTriggered") (.int 0),
                 QntExpr.eq (v "movableDmaPtrs") (.int 0),
+                QntExpr.eq (v "pinnedCarriers") (.int 0),
+                QntExpr.ge (v "parkedFibers") (.int 0),
+                QntExpr.eq (v "leasedArenaSlots") (v "parkedFibers"),
+                QntExpr.le (v "vsyncQuantumHarvested") (.int 32),
                 QntExpr.le (v "ticketResumeWins") (.int 1),
                 QntExpr.implies (QntExpr.eq (v "ticketState") (.int 1))
                   (QntExpr.eq (v "ticketResumeWins") (.int 1)) ] } ] ]

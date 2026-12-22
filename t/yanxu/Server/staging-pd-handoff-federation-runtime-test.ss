@@ -388,7 +388,15 @@
 
                   ;; Live mTLS disconnect fires wired disconnect failover hook automatically on serve-ensemble!
                   (ensemble-host-disconnect-peer! (serve-ensemble-handle-ehost hdl) did-peer)
-                  (check (%wait-until (lambda () (not (federation-peer-authenticated? fs did-peer)))) => #t)
+                  (check (%wait-until
+                           (lambda ()
+                             (let* ((h  (current-ensemble-health-payload))
+                                    (st (and (hash-table? h) (hash-get h "staging_transport")))
+                                    (ca (and (list? st) (%alist-ref st 'control-actor))))
+                               (and (not (federation-peer-authenticated? fs did-peer))
+                                    (list? ca)
+                                    (fx>= (%alist-ref ca 'disconnect-failovers) 1)))))
+                         => #t)
                   (let* ((health2 (current-ensemble-health-payload))
                          (st-al2  (and (hash-table? health2) (hash-get health2 "staging_transport")))
                          (ca-al2  (%alist-ref st-al2 'control-actor)))

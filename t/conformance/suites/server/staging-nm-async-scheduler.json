@@ -1,0 +1,22 @@
+{
+  "name": "staging-nm-async-scheduler",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 20,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/nm-async-scheduler.ss",
+    "server/actor-protocol/features/staging-transport/objects.ss",
+    "runtime/concurrency/features/oneshot-io-ticket/objects.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-nm-async-scheduler-test.ss"
+  ],
+  "fault": {
+    "anchor": "(leasedArenaSlots == parkedFibers),",
+    "mutant": "(leasedArenaSlots >= 0),"
+  }
+}

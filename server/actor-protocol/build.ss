@@ -20,6 +20,7 @@
         "features/staging-transport/types"
         "features/staging-transport/objects"
         "features/staging-transport/shannon-roofline-policy"
+        "features/staging-transport/nm-async-scheduler"
         "features/staging-transport/ensemble-wire-adapter"
         "features/staging-transport/pd-staging-handoff"
         "features/staging-transport/tri-backend-controller"
