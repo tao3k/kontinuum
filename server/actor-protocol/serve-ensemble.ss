@@ -41,6 +41,12 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
+                 staging-ensemble-wire-transport?
+                 close-staging-ensemble-wire-transport!
+                 staging-wire-transport-stats)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+                 open-staging-transport-from-env)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
@@ -51,6 +57,7 @@
         serve-ensemble-handle-listen-addr
         serve-ensemble-handle-ehost
         serve-ensemble-handle-strategy-inbox
+        serve-ensemble-handle-staging-transport
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
@@ -85,8 +92,9 @@
    (cap-ctx        : :t)
    (ehost          : ensemble-actor-host)
    (engine-peer    : Peer)
-   (strategy-inbox : :t)
-   (gossip-actor   : :t))
+   (strategy-inbox    : :t)
+   (gossip-actor      : :t)
+   (staging-transport : :t))
   final: #t)
 
 (def (alist-get/se al k (defval 0))
@@ -135,7 +143,8 @@
                (gact   (and sinbox
                             (spawn-federated-strategy-gossip-actor!
                               ehost "fed-strategy-gossip" sinbox)))
-               (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact)))
+               (st-tr  (open-staging-transport-from-env did fallback-host: ehost))
+               (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact st-tr)))
           (when (and sinbox (current-cadence-orchestrator))
             (.call (current-cadence-orchestrator) .register-stage!
                    (.mix (.o name: 'federated-inbox-observer
@@ -154,7 +163,11 @@
                       ("frames_sent" (alist-get/se est 'frames-sent 0))
                       ("frames_recv" (alist-get/se est 'frames-recv 0))
                       ("disconnect_wakeups" (alist-get/se est 'disconnect-wakeups 0))
-                      ("federated_strategy_inbox" (if sinbox (inbox-stats sinbox) #f))))))
+                      ("federated_strategy_inbox" (if sinbox (inbox-stats sinbox) #f))
+                      ("staging_transport"
+                       (if (staging-ensemble-wire-transport? st-tr)
+                         (staging-wire-transport-stats st-tr)
+                         #f))))))
           hdl)))))
 
 ;; Strict `SIGTERM` teardown ordering (`ProductionServeEnsembleDualPlane.lean` Thm 4):
@@ -177,6 +190,9 @@
         (%ensemble-teardown-step! "join-engine-actor"
           (lambda ()
             (host-thread-join! (LocalActor-thread h.engine-peer) 2.0))))
+      (when (staging-ensemble-wire-transport? h.staging-transport)
+        (%ensemble-teardown-step! "close-staging-transport"
+          (lambda () (close-staging-ensemble-wire-transport! h.staging-transport))))
       (%ensemble-teardown-step! "close-ensemble-host"
         (lambda () (ensemble-host-close! h.ehost)))
       (%ensemble-teardown-step! "close-capability-context"

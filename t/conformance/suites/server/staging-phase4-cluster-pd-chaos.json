@@ -1,0 +1,19 @@
+{
+  "$extends": "../_base.json",
+  "suite": "staging-phase4-cluster-pd-chaos",
+  "owner": "server/actor-protocol/features/staging-transport",
+  "qntSpec": "dev/proofs/quint/universal_staging_ring_fabric_spec.qnt",
+  "targetFiles": [
+    "server/actor-protocol/features/staging-transport/pd-staging-handoff.ss",
+    "server/actor-protocol/serve-ensemble.ss"
+  ],
+  "runner": {
+    "kind": "native-gxtest",
+    "testFile": "t/yanxu/Server/staging-phase4-cluster-pd-chaos-test.ss",
+    "suiteSymbol": "staging-phase4-cluster-pd-chaos-test"
+  },
+  "mutationPolicy": {
+    "mutantsPerFile": 3,
+    "strict": true
+  }
+}
