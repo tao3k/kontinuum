@@ -47,6 +47,11 @@
                  staging-wire-transport-stats)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
                  open-staging-transport-from-env)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
+                 staging-control-plane-registry?
+                 create-staging-control-plane-for-transport
+                 staging-control-plane-snapshot)
+        :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
@@ -58,6 +63,7 @@
         serve-ensemble-handle-ehost
         serve-ensemble-handle-strategy-inbox
         serve-ensemble-handle-staging-transport
+        serve-ensemble-handle-staging-control-plane
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
@@ -66,6 +72,10 @@
         reset-serve-ensemble-teardown-fault-count!)
 
 (def %serve-ensemble-teardown-faults-b (make-atomic-fxbox 0))
+(def %serve-ensemble-control-plane-ct (make-concurrent-table eq?))
+
+(def (serve-ensemble-handle-staging-control-plane (hdl : serve-ensemble-handle))
+  (concurrent-table-ref %serve-ensemble-control-plane-ct hdl #f))
 
 (def (serve-ensemble-teardown-fault-count) => :fixnum
   (:- (atomic-fxbox-ref %serve-ensemble-teardown-faults-b (memory-order acquire)) :fixnum))
@@ -144,7 +154,11 @@
                             (spawn-federated-strategy-gossip-actor!
                               ehost "fed-strategy-gossip" sinbox)))
                (st-tr  (open-staging-transport-from-env did fallback-host: ehost))
+               (st-cp  (and (staging-ensemble-wire-transport? st-tr)
+                            (create-staging-control-plane-for-transport st-tr)))
                (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact st-tr)))
+          (when (staging-control-plane-registry? st-cp)
+            (concurrent-table-set! %serve-ensemble-control-plane-ct hdl st-cp))
           (when (and sinbox (current-cadence-orchestrator))
             (.call (current-cadence-orchestrator) .register-stage!
                    (.mix (.o name: 'federated-inbox-observer
@@ -166,7 +180,11 @@
                       ("federated_strategy_inbox" (if sinbox (inbox-stats sinbox) #f))
                       ("staging_transport"
                        (if (staging-ensemble-wire-transport? st-tr)
-                         (staging-wire-transport-stats st-tr)
+                         (let ((base-st (staging-wire-transport-stats st-tr)))
+                           (if (staging-control-plane-registry? st-cp)
+                             (append base-st
+                                     `((control-plane . ,(staging-control-plane-snapshot st-cp))))
+                             base-st))
                          #f))))))
           hdl)))))
 
@@ -190,6 +208,7 @@
         (%ensemble-teardown-step! "join-engine-actor"
           (lambda ()
             (host-thread-join! (LocalActor-thread h.engine-peer) 2.0))))
+      (concurrent-table-delete! %serve-ensemble-control-plane-ct hdl)
       (when (staging-ensemble-wire-transport? h.staging-transport)
         (%ensemble-teardown-step! "close-staging-transport"
           (lambda () (close-staging-ensemble-wire-transport! h.staging-transport))))

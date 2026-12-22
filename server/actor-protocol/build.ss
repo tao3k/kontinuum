@@ -23,6 +23,7 @@
         "features/staging-transport/ensemble-wire-adapter"
         "features/staging-transport/pd-staging-handoff"
         "features/staging-transport/tri-backend-controller"
+        "features/staging-transport/control-plane-handshake"
         "features/staging-transport/interface"
         "serve-ensemble"
         "cluster-placement"
