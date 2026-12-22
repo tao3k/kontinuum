@@ -331,4 +331,23 @@ theorem mtp_fused_eos_prefix_preserves_kv_alignment
     mtpKvAligned (mtpNextBasePos basePos nAcc effDr) (mainPos + nAcc) = true :=
   mtp_kv_aligned_preserved_by_spec_wave basePos mainPos nAcc effDr hAlign hDrLo hAccLo hAccHi
 
+/-- Incremental O(1) shortlist sync skip predicate (`models/mtl-graph/compiler-hc-mtp.ss`):
+    skipping `emmu-shortlist-compose!` and GPU upload is admissible IFF the active shortlist
+    is non-empty (`packedLen > 0`) AND every newly accepted token is already contained. -/
+def mtpShortlistSyncSkipSafe (packedLen : Nat) (allExtraInShortlist : Bool) : Bool :=
+  (packedLen > 0) && allExtraInShortlist
+
+theorem mtp_shortlist_sync_skip_preserves_coverage
+    (packedLen : Nat) (allExtraInShortlist : Bool)
+    (hSkip : mtpShortlistSyncSkipSafe packedLen allExtraInShortlist = true) :
+    packedLen > 0 ∧ allExtraInShortlist = true := by
+  simp only [mtpShortlistSyncSkipSafe, Bool.and_eq_true, decide_eq_true_eq] at hSkip
+  exact hSkip
+
+theorem counterexample_empty_or_oov_shortlist_must_recompose :
+    mtpShortlistSyncSkipSafe 0 true = false ∧
+    mtpShortlistSyncSkipSafe 32768 false = false ∧
+    mtpShortlistSyncSkipSafe 32768 true = true := by
+  decide
+
 end Kontinuum.Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety

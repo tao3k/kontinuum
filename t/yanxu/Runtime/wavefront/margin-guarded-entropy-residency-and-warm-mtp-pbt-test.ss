@@ -85,7 +85,14 @@
       ;; Tight UMA budget fails closed to min-sc without exceeding budget-mib
       (let ((sc-tight (pre-wired-select-adaptive-stage-cap 3200 10700 40 100 1940000 min-sc: 16)))
         (check (fx<= sc-tight 64) => #t)
-        (check (fx>= sc-tight 16) => #t)))
+        (check (fx>= sc-tight 16) => #t))
+      ;; Elastic Over-RAM GPU-resident L2 ring separates mean `t1-slice-bytes` from max `stg-slice-bytes`
+      ;; to expand 40-layer heterogeneous Qwen4 to 160 slots (`<= 384 MiB`), degrading cleanly on tight UMA / In-RAM.
+      (let ((sc-l2 (pre-wired-select-overram-l2-stage-cap 3150 9225 40 84 256 8 1856000 2250000 min-sc: 48)))
+        (check sc-l2 => 160)
+        (check (<= (* sc-l2 2250000) (* 384 1048576)) => #t))
+      (check (pre-wired-select-overram-l2-stage-cap 3500 5200 40 32 256 8 1856000 2250000 min-sc: 48) => 48)
+      (check (fx<= (pre-wired-select-overram-l2-stage-cap 3500 28000 40 256 256 8 1856000 2250000 min-sc: 48) 64) => #t))
 
     (test-case "P3-5: Pressure-gated Near-RAM clean page-cache preservation vs Deep Over-RAM fail-closed"
       ;; Calm Near-RAM (22.15 GiB on 32 GiB Mac = 69.2% < 90%, press=0, swp=0, avail=12 GiB): preserve clean cache!

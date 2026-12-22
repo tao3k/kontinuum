@@ -382,7 +382,7 @@
                (sc-min  (pre-wired-ndb1-min-stage-cap stg-sb))
                (sm-min  (:- (pre-wired-pool-ceil-mib (* sc-min stg-sb)) :fixnum))
                (sc-req  (let-values (((ec eb) (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib sm-min um2a-fl (current-per-expert-sliced-cap-per-layer))))
-                          (pre-wired-select-adaptive-stage-cap dkvmib eb nl ec stg-sb min-sc: sc-min)))
+                          (pre-wired-select-overram-l2-stage-cap dkvmib eb nl ec E K sbyte stg-sb min-sc: sc-min)))
                (stg     (pre-wired-transient-staging-create! prog gpath nl E gu-st dn-st sc-req))
                (stg-up  (pre-wired-split-up-staging-create! prog nl sc-req up-st))
                (smib    (fx+ (pre-wired-transient-staging-staging-mib stg) (if stg-up (pre-wired-split-up-staging-staging-mib stg-up) 0))))

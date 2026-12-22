@@ -43,9 +43,16 @@
   %mtp-slice-isolated-bind-hook
   %compile-hc-mtp-graph!)
 
+(def (%env-fixnum (name : :string) (fallback : :fixnum)) => :fixnum
+  (let ((s (getenv name #f)))
+    (if (string? s)
+      (let ((n (string->number s)))
+        (if (fixnum? n) (:- n :fixnum) fallback))
+      fallback)))
+
 (def *mtp-concat-order* (make-parameter 0))
-(def *mtp-shortlist-cap* (make-parameter -1))
-(def *mtp-rollout-cap* (make-parameter 0))
+(def *mtp-shortlist-cap* (make-parameter (%env-fixnum "KONTINUUM_MTP_SHORTLIST_CAP" -1)))
+(def *mtp-rollout-cap* (make-parameter (%env-fixnum "KONTINUUM_MTP_ROLLOUT_CAP" 0)))
 
 ;; Pure Lean-bound Above-Shannon Native MTP Optimal Vocabulary Law
 ;; (`mtpOptimalShortlistCap` in `AboveShannonMtpVocabAndUnionCapPreservationLaw.lean`):
@@ -126,7 +133,7 @@
 (def (resolve-mtp-source-kind (main-has-nextn? : :boolean) (sidecar-exists? : :boolean)) => :fixnum
   (cond (main-has-nextn? 2) (sidecar-exists? 1) (else 0)))
 
-(def *mtp-draft-topk* (make-parameter 0))
+(def *mtp-draft-topk* (make-parameter (%env-fixnum "KONTINUUM_MTP_DRAFT_TOPK" 0)))
 (def *mtp-prompt-kv-enabled* (make-parameter #t))
 
 ;; -------------------------------------------------------------------------
@@ -280,11 +287,20 @@
                  (sync-sl!
                    (lambda (extra-toks)
                      (when (and sl-st (>= sl-buf 0) (atomic-box-ref sl-ready-box))
-                       (let ((n (emmu-shortlist-compose! sl-st extra-toks '())))
-                         (when (> n 0)
-                           (gpu-prog-write-u32! mg sl-buf 0
-                             (emmu-kv-shortlist-state-packed-ids sl-st) n)
-                           (graph-tape-set-shortlist! mg-tenc sl-buf n)))))))
+                       (let* ((plen (emmu-kv-shortlist-state-packed-len sl-st))
+                              (all-in?
+                                (and (fx> plen 0)
+                                     (let lp ((xs extra-toks))
+                                       (cond
+                                         ((null? xs) #t)
+                                         ((emmu-shortlist-contains? sl-st (car xs)) (lp (cdr xs)))
+                                         (else #f))))))
+                         (unless all-in?
+                           (let ((n (emmu-shortlist-compose! sl-st extra-toks '())))
+                             (when (fx> n 0)
+                               (gpu-prog-write-u32! mg sl-buf 0
+                                 (emmu-kv-shortlist-state-packed-ids sl-st) n)
+                               (graph-tape-set-shortlist! mg-tenc sl-buf n)))))))))
             (mg-register-graph-mtp!
               main-g
               ;; 0. draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens

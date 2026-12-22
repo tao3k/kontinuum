@@ -56,6 +56,7 @@
   split-dn-dtype-supported?
   pre-wired-ndb1-min-stage-cap
   pre-wired-select-adaptive-stage-cap
+  pre-wired-select-overram-l2-stage-cap
   (struct-out pre-wired-split-up-staging)
   pre-wired-split-up-staging-create!
   pre-wired-split-up-staging-close!
@@ -147,6 +148,43 @@
       ((fits? hi) hi)
       ((fits? (fxquotient (fx+ lo hi) 2)) (fxquotient (fx+ lo hi) 2))
       (else lo))))
+
+;; Elastic GPU-Resident L2 Staging Ring Capacity for Deep Over-RAM Multi-Layer MoE
+;; (`MtpGroupedSplitMoeAndNdb1Safety.lean` `elasticL2StageCap`):
+;; Sizes the shared `e2addr` GPU-addressable Tier-2 victim ring to `min(256, 4 * n-layers)`
+;; within `l2-mib-cap <= min(384, max(128, (budget - dkv) / 16))` while trading at most
+;; `<= 4` static Tier-1 slots/layer (`>= top-k`), eliminating 2.5-wave ring thrash on
+;; 40-layer models while degrading cleanly to `base-sc` on In-RAM or tight UMA budgets.
+(def (pre-wired-select-overram-l2-stage-cap
+       (dkv-mib : :fixnum) (budget-mib : :fixnum)
+       (n-layers : :fixnum) (est-cap : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
+       (t1-slice-bytes : :integer) (stg-slice-bytes : :integer)
+       min-sc: (min-sc : :fixnum := 16)) => :fixnum
+  (let* ((base-sc (pre-wired-select-adaptive-stage-cap
+                    dkv-mib budget-mib n-layers est-cap stg-slice-bytes min-sc: min-sc))
+         (slack   (fx- budget-mib dkv-mib)))
+    (if (or (fx>= est-cap n-experts)
+            (fx< n-layers 16)
+            (<= t1-slice-bytes 0)
+            (<= stg-slice-bytes 0)
+            (fx< slack 2048)
+            (fx<= est-cap (fx+ top-k 6)))
+      base-sc
+      (let* ((l2-mib-cap (fxmin 384 (fxmax 128 (fxquotient slack 16))))
+             (max-by-mib (:- (quotient (* l2-mib-cap 1048576) stg-slice-bytes) :fixnum))
+             (target-sc  (fxmin 256 (fxmax base-sc (fxmin (fx* n-layers 4) max-by-mib))))
+             (t1-floor   (fxmax top-k (fx- est-cap 6)))
+             (t1-min-mib (:- (pre-wired-pool-ceil-mib (* n-layers t1-floor t1-slice-bytes)) :fixnum))
+             (fits?      (lambda (sc)
+                           (let ((sm (:- (pre-wired-pool-ceil-mib (* sc stg-slice-bytes)) :fixnum)))
+                             (and (fx>= sc base-sc)
+                                  (fx<= sm l2-mib-cap)
+                                  (fx<= (fx+ dkv-mib (fx+ t1-min-mib sm)) budget-mib))))))
+        (cond
+          ((fits? target-sc) target-sc)
+          ((fits? (fxquotient (fx+ base-sc target-sc) 2))
+           (fxquotient (fx+ base-sc target-sc) 2))
+          (else base-sc))))))
 
 (defstruct pre-wired-split-up-staging
   (prog
