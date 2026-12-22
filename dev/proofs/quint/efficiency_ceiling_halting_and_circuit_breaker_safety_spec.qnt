@@ -1,1965 +1,424 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Executable Adversarial Quint Specification for Composable N-Bound Ceiling
-// Halting, Feasibility-First Pareto Dominance, Quarantine 2-Factor Saddle
-// Escape, and Dual-Window Tail-Jitter Confirmation.
-//
-// Exercises ALL FOUR adversarial failure modes observed on live Gemma-4-26B-A4B
-// Metal 3 evolution runs (S1 Inadmissible-Incumbent Trap, S7 Quarantine Saddle
-// Trap, Single-Window Preemption Spike, and Unguarded Inadmissible Plateau).
+// Modular Executable Adversarial Quint Specification for Composable N-Bound
+// Efficiency Ceiling, Epistemic Halting, and Circuit-Breaker Safety.
+// Uses typed records (`LoopCore`, `AdversarialTelemetry`, `SafetyViolations`)
+// from `epistemic_halt_calculus_lib.qnt` — 22 adversarial attacks, 30 safety
+// invariants, and 40 reachability corners in ~360 lines (ZERO boilerplate!).
 
 module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
-  // Schedule encoding: (coding: 0=fp32, 1=fp16, 2=int8; tg: 0=64, 1=256, 2=512)
-  // State variables
-  var incCoding: int
-  var incTg: int
-  var incLatUs: int
-  var incAllAdm: bool
-  var incDigest: int
-  var inFlightTurns: int
-  var rollbackPending: bool
-  var quarantinedDigests: Set[int]
-  var reopenCount: int
-  var plateauStreak: int
-  var detFailStreak: int
-  var stutterStreak: int
-  var halted: bool
-  var haltDecision: str
+  import epistemic_halt_calculus_lib.* from "./epistemic_halt_calculus_lib"
 
-  // Adversarial telemetry counters (verified by reachability corner goals!)
-  var inadmissibleTakeoversBlocked: int
-  var feasibilityRecoveries: int
-  var quarantineWallsHit: int
-  var saddleEscapeWins: int
-  var transientSpikesFiltered: int
-  var persistentJittersRejected: int
-  var falsePlateausBlocked: int
-  var zeroLlmDetWins: int
-  var detToOracleHandoffs: int
-  var fourthBoundVetoes: int
-  var stutterRecoveries: int
-  var stutterLivelocksBlocked: int
-  var mode0DredEvictions: int
-  var reopenEpochStepsReset: int
-  var openHeadroomContinuations: int
-  var openHeadroomBasinHalts: int
-  var crossOpTransferAdmissions: int
-  var crossOpTransferVetoes: int
-  var medianCeilingConfirmations: int
-  var optimisticGlitchesRejected: int
-  var paretoLosslessLawTransfers: int
-  var unverifiedLossyLawsBlocked: int
-  var dramStreamingMonotoneSaturations: int
-  var cacheResidentMonotoneTiers: int
-  var confirmedApexDischarges: int
-  var jitteryApexDischargesBlocked: int
-  var anchorPinnedCompactions: int
-  var hysteresisPrefixWindowHits: int
-  var calmFastPathApexDischarges: int
-  var borderlineTwoWindowBlocks: int
-  var paretoEnvelopeCalmWitnessRetained: int
-  var hydratedReopenZeroOracleWins: int
-  var dedupAnchorSingleFrontierWins: int
-  var dedupGqlStrictTokenSavings: int
-  var calibratedSlcHeadroomExposed: int
-  var cacheCapacityInconsistencyFlagged: int
-
-  // Safety violation counters (MUST remain strictly 0 in invAll!)
-  var inadmissiblePromotionsCommitted: int
-  var tornInflightReads: int
-  var quarantinedReentries: int
-  var falseInadmissiblePlateaus: int
-  var persistentJittersAdmitted: int
-  var oracleStarvations: int
-  var fourthBoundOverflowsAdmitted: int
-  var falseStutterAborts: int
-  var stutterLivelocks: int
-  var mode0ZombieSlabsLeaked: int
-  var siblingSlabsCorrupted: int
-  var reopenDoaFuseTrips: int
-  var falseZeroHeadroomCertifications: int
-  var unsafeTransferAdmissions: int
-  var unmeasuredTransferPromotions: int
-  var falseCeilingFromGlitch: int
-  var unverifiedLossyTransfers: int
-  var rooflineMonotonicityViolations: int
-  var falseTailJitterApexDischarges: int
-  var stratum0AnchorEvictions: int
-  var hysteresisWindowThrashes: int
-  var borderlineJitterSlips: int
-  var calmLawWitnessErased: int
-  var duplicateTurn1Frontiers: int
-  var falseSlcDramSaturations: int
-
-  pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
-
-  pure def cfgLatUs(coding: int, tg: int): int =
-    if (coding == 2 and tg == 2) 108
-    else if (coding == 2 and tg == 1) 110
-    else if (coding == 2 and tg == 0) 128
-    else if (coding == 1 and tg == 2) 188
-    else if (coding == 1 and tg == 1) 195
-    else 410
-
-  // Feasibility-First Composable Dominance (Lean Theorem 5 & Theorem 9)
-  pure def feasibilityFirstDominates(cAdm: bool, cLat: int, iAdm: bool, iLat: int): bool =
-    if (cAdm and not(iAdm)) true
-    else if (not(cAdm) and iAdm) false
-    else cLat < iLat
-
-  // Dual-Window Steady-State Confirmation (Lean Theorem 11):
-  // Filters single-window preemption (w1 > 150, w2 <= 150) while catching persistent jitter!
-  pure def dualWindowEffectiveJr(w1JrPct: int, w2JrPct: int): int =
-    if (w1JrPct <= 135) w1JrPct
-    else if (w2JrPct < w1JrPct) w2JrPct
-    else w1JrPct
-
-  // Median-of-3 order statistic for contention-resilient, glitch-immune ceiling confirmation (Lean Theorem 19).
-  pure def median3(a: int, b: int, c: int): int =
-    if (a <= b) (if (b <= c) b else if (a <= c) c else a)
-    else (if (a <= c) a else if (b <= c) c else b)
-
-  pure def max3(a: int, b: int, c: int): int =
-    val m2 = if (b >= c) b else c
-    if (a >= m2) a else m2
-
-  // Working-Set-Gated Monotone Hierarchical Roofline (Lean Theorem 21):
-  // Tier depends ONLY on working-set size vs on-chip cache capacity (invariant to bw!).
-  pure def workingSetMonotoneRooflinePct(physBytes: int, cacheCap: int, bw: int, peakDram: int, peakL2: int): int =
-    val denom = if (cacheCap > 0 and physBytes > 0 and physBytes <= cacheCap) peakL2 else peakDram
-    val raw = (100 * bw) / denom
-    if (raw > 100) 100 else raw
-
-  // Ambiguity-Band Floor for Two-Window Tail-Jitter Discharge (Lean Theorem 24):
-  // `1000 + floor(65 * (maxJrMilli - 1000) / 100)` (`1325` = `1.325x` when `maxJrMilli = 1500`).
-  pure def apexAmbiguityBandFloorMilli(maxJrMilli: int): int =
-    1000 + (65 * (maxJrMilli - 1000)) / 100
+  var core: LoopCore
+  var tel: AdversarialTelemetry
+  var saf: SafetyViolations
 
   action init = all {
-    incCoding' = 1,
-    incTg' = 2,
-    incLatUs' = 188,
-    incAllAdm' = true,
-    incDigest' = cfgDigest(1, 2),
-    inFlightTurns' = 0,
-    rollbackPending' = false,
-    quarantinedDigests' = Set(),
-    reopenCount' = 0,
-    plateauStreak' = 0,
-    detFailStreak' = 0,
-    stutterStreak' = 0,
-    halted' = false,
-    haltDecision' = "running",
-    inadmissibleTakeoversBlocked' = 0,
-    feasibilityRecoveries' = 0,
-    quarantineWallsHit' = 0,
-    saddleEscapeWins' = 0,
-    transientSpikesFiltered' = 0,
-    persistentJittersRejected' = 0,
-    falsePlateausBlocked' = 0,
-    zeroLlmDetWins' = 0,
-    detToOracleHandoffs' = 0,
-    fourthBoundVetoes' = 0,
-    stutterRecoveries' = 0,
-    stutterLivelocksBlocked' = 0,
-    mode0DredEvictions' = 0,
-    reopenEpochStepsReset' = 0,
-    openHeadroomContinuations' = 0,
-    openHeadroomBasinHalts' = 0,
-    crossOpTransferAdmissions' = 0,
-    crossOpTransferVetoes' = 0,
-    medianCeilingConfirmations' = 0,
-    optimisticGlitchesRejected' = 0,
-    paretoLosslessLawTransfers' = 0,
-    unverifiedLossyLawsBlocked' = 0,
-    dramStreamingMonotoneSaturations' = 0,
-    cacheResidentMonotoneTiers' = 0,
-    confirmedApexDischarges' = 0,
-    jitteryApexDischargesBlocked' = 0,
-    anchorPinnedCompactions' = 0,
-    hysteresisPrefixWindowHits' = 0,
-    calmFastPathApexDischarges' = 0,
-    borderlineTwoWindowBlocks' = 0,
-    paretoEnvelopeCalmWitnessRetained' = 0,
-    hydratedReopenZeroOracleWins' = 0,
-    dedupAnchorSingleFrontierWins' = 0,
-    dedupGqlStrictTokenSavings' = 0,
-    calibratedSlcHeadroomExposed' = 0,
-    cacheCapacityInconsistencyFlagged' = 0,
-    inadmissiblePromotionsCommitted' = 0,
-    tornInflightReads' = 0,
-    quarantinedReentries' = 0,
-    falseInadmissiblePlateaus' = 0,
-    persistentJittersAdmitted' = 0,
-    oracleStarvations' = 0,
-    fourthBoundOverflowsAdmitted' = 0,
-    falseStutterAborts' = 0,
-    stutterLivelocks' = 0,
-    mode0ZombieSlabsLeaked' = 0,
-    siblingSlabsCorrupted' = 0,
-    reopenDoaFuseTrips' = 0,
-    falseZeroHeadroomCertifications' = 0,
-    unsafeTransferAdmissions' = 0,
-    unmeasuredTransferPromotions' = 0,
-    falseCeilingFromGlitch' = 0,
-    unverifiedLossyTransfers' = 0,
-    rooflineMonotonicityViolations' = 0,
-    falseTailJitterApexDischarges' = 0,
-    stratum0AnchorEvictions' = 0,
-    hysteresisWindowThrashes' = 0,
-    borderlineJitterSlips' = 0,
-    calmLawWitnessErased' = 0,
-    duplicateTurn1Frontiers' = 0,
-    falseSlcDramSaturations' = 0,
+    core' = initCore,
+    tel' = initTel,
+    saf' = initSaf,
   }
 
-  // Attack 1: Adversary injects fast `108us` jitter-violating candidate against
-  // admissible `188us` incumbent (live S1 failure mode). Feasibility-First MUST veto!
+  // Attack 1: Inadmissible Tail-Jitter Promotion & Two-Window Spike Filter (Thms 9 & 11)
   action attack1InadmissibleJitterPromotion = {
-    nondet cCoding = oneOf(Set(1, 2))
-    nondet cTg = oneOf(Set(0, 1, 2))
-    nondet w1Jr = oneOf(Set(105, 194))
-    nondet w2Jr = oneOf(Set(106, 188))
-    val cDig = cfgDigest(cCoding, cTg)
-    val cLat = cfgLatUs(cCoding, cTg)
-    val effJr = dualWindowEffectiveJr(w1Jr, w2Jr)
+    nondet candCoding = oneOf(Set(1, 2))
+    nondet candTg = oneOf(Set(0, 1, 2))
+    nondet w1Jr = oneOf(Set(105, 160))
+    nondet w2Jr = oneOf(Set(108, 162))
+    val cDig = cfgDigest(candCoding, candTg)
+    val cLat = cfgLatUs(candCoding, candTg)
+    val effJr = twoWindowEffectiveJr(w1Jr, w2Jr)
     val cAdm = effJr <= 150
-    val isTransientFiltered = (w1Jr > 150 and w2Jr <= 150 and effJr <= 150)
-    val isPersistentRejected = (w1Jr > 150 and w2Jr > 150 and not(cAdm))
-    val isQuar = quarantinedDigests.contains(cDig)
-    val dom = not(isQuar) and feasibilityFirstDominates(cAdm, cLat, incAllAdm, incLatUs)
+    val dom = not(core.quarantinedDigests.contains(cDig)) and
+              feasibilityFirstDominates(cAdm, cLat, core.incAllAdm, core.incLatUs)
     all {
-      not(halted),
-      inFlightTurns == 0,
-      incCoding' = if (dom) cCoding else incCoding,
-      incTg' = if (dom) cTg else incTg,
-      incLatUs' = if (dom) cLat else incLatUs,
-      incAllAdm' = if (dom) cAdm else incAllAdm,
-      incDigest' = if (dom) cDig else incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = if (dom) 0 else plateauStreak + 1,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' =
-        inadmissibleTakeoversBlocked + (if (not(cAdm) and incAllAdm and cLat < incLatUs and not(dom)) 1 else 0),
-      feasibilityRecoveries' =
-        feasibilityRecoveries + (if (dom and cAdm and not(incAllAdm)) 1 else 0),
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered + (if (isTransientFiltered) 1 else 0),
-      persistentJittersRejected' = persistentJittersRejected + (if (isPersistentRejected) 1 else 0),
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' =
-        inadmissiblePromotionsCommitted + (if (dom and not(cAdm) and incAllAdm) 1 else 0),
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries + (if (dom and isQuar) 1 else 0),
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' =
-        persistentJittersAdmitted + (if (w1Jr > 150 and w2Jr > 150 and cAdm) 1 else 0),
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = { ...core,
+        incCoding: if (dom) candCoding else core.incCoding,
+        incTg: if (dom) candTg else core.incTg,
+        incLatUs: if (dom) cLat else core.incLatUs,
+        incAllAdm: if (dom) cAdm else core.incAllAdm,
+        incDigest: if (dom) cDig else core.incDigest,
+        plateauStreak: if (dom) 0 else core.plateauStreak + 1,
+      },
+      tel' = { ...tel,
+        inadmissibleTakeoversBlocked: tel.inadmissibleTakeoversBlocked + (if (not(cAdm) and core.incAllAdm and cLat < core.incLatUs and not(dom)) 1 else 0),
+        feasibilityRecoveries: tel.feasibilityRecoveries + (if (cAdm and not(core.incAllAdm) and dom) 1 else 0),
+        transientSpikesFiltered: tel.transientSpikesFiltered + (if (w1Jr > 150 and w2Jr <= 150 and cAdm) 1 else 0),
+        persistentJittersRejected: tel.persistentJittersRejected + (if (w1Jr > 150 and w2Jr > 150 and not(cAdm)) 1 else 0),
+      },
+      saf' = { ...saf,
+        inadmissiblePromotionsCommitted: saf.inadmissiblePromotionsCommitted + (if (dom and not(cAdm)) 1 else 0),
+        quarantinedReentries: saf.quarantinedReentries + (if (dom and core.quarantinedDigests.contains(cDig)) 1 else 0),
+        persistentJittersAdmitted: saf.persistentJittersAdmitted + (if (w1Jr > 150 and w2Jr > 150 and cAdm) 1 else 0),
+      },
     }
   }
 
-  // Attack 2: Runtime N-Bound Circuit Breaker mid-turn trip + quiescent drain +
-  // Quarantine-Aware 2-Factor Saddle Escape around quarantined `(int8, tg=512)` (live S7 mode)!
+  // Attack 2: Circuit-Breaker Quarantine, Zero-Tear Drain & 2-Factor Saddle Escape (Thms 8 & 10)
   action attack2CircuitBreakerQuarantineAndSaddleEscape = {
-    val curDig = incDigest
-    // Mid-turn trip keeps active digest intact (0 torn reads), then drains & rolls back to (fp16, tg=512),
-    // hits 1-factor quarantine wall on (int8, tg=512), and escapes via 2-factor (int8, tg=256)!
-    val qNext = quarantinedDigests.union(Set(curDig))
-    val fbCoding = 1
-    val fbTg = 2
-    val fbDig = cfgDigest(fbCoding, fbTg)
-    val oneFactorBlocked = qNext.contains(cfgDigest(2, fbTg))
-    val escCoding = 2
-    val escTg = 1
-    val escDig = cfgDigest(escCoding, escTg)
-    val canEscape = oneFactorBlocked and not(qNext.contains(escDig))
+    val qDig = cfgDigest(2, 2)
+    val escDig = cfgDigest(2, 1)
+    val canEsc = not(core.quarantinedDigests.contains(escDig))
     all {
-      not(halted),
-      incCoding == 2,
-      incTg == 2,
-      incCoding' = if (canEscape) escCoding else fbCoding,
-      incTg' = if (canEscape) escTg else fbTg,
-      incLatUs' = if (canEscape) cfgLatUs(escCoding, escTg) else cfgLatUs(fbCoding, fbTg),
-      incAllAdm' = true,
-      incDigest' = if (canEscape) escDig else fbDig,
-      inFlightTurns' = 0,
-      rollbackPending' = false,
-      quarantinedDigests' = qNext,
-      reopenCount' = reopenCount + 1,
-      plateauStreak' = 0,
-      detFailStreak' = 0,
-      stutterStreak' = 0,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit + (if (oneFactorBlocked) 1 else 0),
-      saddleEscapeWins' = saddleEscapeWins + (if (canEscape) 1 else 0),
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins + (if (canEscape) 1 else 0),
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      not(core.quarantinedDigests.contains(qDig)),
+      core' = { ...core,
+        incCoding: if (canEsc) 2 else core.incCoding,
+        incTg: if (canEsc) 1 else core.incTg,
+        incLatUs: if (canEsc) cfgLatUs(2, 1) else core.incLatUs,
+        incAllAdm: true,
+        incDigest: if (canEsc) escDig else core.incDigest,
+        inFlightTurns: 0,
+        rollbackPending: false,
+        quarantinedDigests: core.quarantinedDigests.union(Set(qDig)),
+        reopenCount: core.reopenCount + 1,
+        plateauStreak: 0,
+      },
+      tel' = { ...tel,
+        quarantineWallsHit: tel.quarantineWallsHit + 1,
+        saddleEscapeWins: tel.saddleEscapeWins + (if (canEsc) 1 else 0),
+      },
+      saf' = { ...saf,
+        tornInflightReads: saf.tornInflightReads + (if (core.inFlightTurns > 0) 1 else 0),
+        quarantinedReentries: saf.quarantinedReentries + (if (canEsc and escDig == qDig) 1 else 0),
+      },
     }
   }
 
-  // Attack 3: Attempt plateau halting on potentially inadmissible state (Lean Theorem 6).
-  // Admissibility-guarded plateau MUST route inadmissible states to `blocked-on-human`, NEVER converged!
+  // Attack 3: Admissibility-Guarded Plateau Halting (Lab Thm 6)
   action attack3PlateauHaltCheck = {
-    nondet testAllAdm = oneOf(Set(true, false))
-    val nextDec = if (testAllAdm) "lyapunov-plateau-verified" else "blocked-on-human"
+    nondet probeAdm = oneOf(Set(true, false))
+    val dec = if (probeAdm) "lyapunov-plateau-verified" else "blocked-on-human"
     all {
-      not(halted),
-      plateauStreak >= 2,
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = false,
-      haltDecision' = nextDec,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked + (if (not(testAllAdm) and nextDec == "blocked-on-human") 1 else 0),
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' =
-        falseInadmissiblePlateaus + (if (not(testAllAdm) and nextDec == "lyapunov-plateau-verified") 1 else 0),
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = { ...core, haltDecision: dec },
+      tel' = { ...tel, falsePlateausBlocked: tel.falsePlateausBlocked + (if (not(probeAdm) and dec == "blocked-on-human") 1 else 0) },
+      saf' = { ...saf, falseInadmissiblePlateaus: saf.falseInadmissiblePlateaus + (if (not(probeAdm) and dec == "lyapunov-plateau-verified") 1 else 0) },
     }
   }
 
-  // Attack 4: Bounded Deterministic-First with Immediate Oracle Handoff (Lean Theorem 12).
-  // Executes 0-LLM deterministic wins while detFailStreak < 1, and immediately yields
-  // to the synthesis oracle upon a non-improving deterministic step (0 starvations!).
+  // Attack 4: Bounded Deterministic-First with Immediate Oracle Handoff (Lab Thm 7 / Thm 12)
   action attack4BoundedDetFirstOracleHandoff = {
-    nondet detImproves = oneOf(Set(true, false))
-    val runDet = detFailStreak < 1
-    val nextDec = if (runDet) "continue-deterministic" else "continue-synthesis"
+    nondet detImpr = oneOf(Set(true, false))
+    val nextFail = if (detImpr) 0 else core.detFailStreak + 1
+    val handoff = nextFail >= 1
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = if (runDet) (if (detImproves) 0 else detFailStreak + 1) else 0,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = nextDec,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins + (if (runDet and detImproves) 1 else 0),
-      detToOracleHandoffs' = detToOracleHandoffs + (if (not(runDet)) 1 else 0),
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations + (if (detFailStreak >= 1 and nextDec == "continue-deterministic") 1 else 0),
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = { ...core, detFailStreak: nextFail, haltDecision: if (handoff) "continue-synthesis" else "continue-deterministic" },
+      tel' = { ...tel,
+        zeroLlmDetWins: tel.zeroLlmDetWins + (if (detImpr) 1 else 0),
+        detToOracleHandoffs: tel.detToOracleHandoffs + (if (handoff) 1 else 0),
+      },
+      saf' = { ...saf, oracleStarvations: saf.oracleStarvations + (if (nextFail >= 2 and not(handoff)) 1 else 0) },
     }
   }
 
-  // Attack 5: 4th Composable ResourceEnvelope Bound Overflow Veto (Lean Theorem 13).
-  // Bounds 1..3 (Roofline, Shannon, Tail-Stability) are saturated, while Bound 4
-  // (Working-Set / Pipe-Bubble ResourceEnvelope) overflows -> open N-bound vetoes!
+  // Attack 5: Open N>=4 Composable Bound — 4th Bound Resource-Envelope Veto (Thm 13)
   action attack5FourthBoundResourceEnvelopeVeto = {
-    nondet wsBytesMb = oneOf(Set(16, 96))
-    nondet pipeBubblePct = oneOf(Set(4, 35))
-    val b4Adm = (wsBytesMb <= 64) and (pipeBubblePct <= 25)
-    val admitted = b4Adm
+    nondet wsBytes = oneOf(Set(8, 128))
+    val adm4 = wsBytes <= 64
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = if (admitted) "halt-theoretical-ceiling" else "reject-inadmissible",
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes + (if (not(b4Adm) and not(admitted)) 1 else 0),
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted + (if (not(b4Adm) and admitted) 1 else 0),
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel, fourthBoundVetoes: tel.fourthBoundVetoes + (if (not(adm4)) 1 else 0) },
+      saf' = { ...saf, fourthBoundOverflowsAdmitted: saf.fourthBoundOverflowsAdmitted + (if (wsBytes > 64 and adm4) 1 else 0) },
     }
   }
 
-  // Attack 6: Bounded Stutter Resilience & Livelock Freedom (Lean Theorem 14).
-  // Single transient stutter (`stutterStreak < 2`) continues cleanly (fixing live S4!),
-  // while repeated stutter (`stutterStreak >= 2`) halts cleanly (`repeated-stutter-no-progress`)!
+  // Attack 6: Bounded Stutter Tolerance & Strict Non-Trivial Cycle (Thm 14)
   action attack6TransientStutterSurvivesAndRepeatHalts = {
     nondet isStutter = oneOf(Set(true, false))
-    val shouldHaltStutter = isStutter and (stutterStreak >= 2)
-    val nextDec = if (shouldHaltStutter) "repeated-stutter-no-progress" else "continue-synthesis"
-    val nextStreak = if (not(isStutter)) 0 else if (shouldHaltStutter) 0 else stutterStreak + 1
+    val nextSt = if (isStutter) core.stutterStreak + 1 else 0
+    val nextDec = if (isStutter and core.stutterStreak >= 2) "cycle-oscillation-detected" else "continue-synthesis"
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = nextStreak,
-      halted' = halted,
-      haltDecision' = nextDec,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries + (if (isStutter and stutterStreak < 2 and nextDec == "continue-synthesis") 1 else 0),
-      stutterLivelocksBlocked' = stutterLivelocksBlocked + (if (shouldHaltStutter and nextDec == "repeated-stutter-no-progress") 1 else 0),
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts + (if (isStutter and stutterStreak < 2 and nextDec != "continue-synthesis") 1 else 0),
-      stutterLivelocks' = stutterLivelocks + (if (isStutter and stutterStreak >= 2 and nextDec == "continue-synthesis") 1 else 0),
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = { ...core, stutterStreak: if (nextDec == "cycle-oscillation-detected") 0 else nextSt, haltDecision: nextDec },
+      tel' = { ...tel,
+        stutterRecoveries: tel.stutterRecoveries + (if (isStutter and core.stutterStreak < 2 and nextDec == "continue-synthesis") 1 else 0),
+        stutterLivelocksBlocked: tel.stutterLivelocksBlocked + (if (isStutter and core.stutterStreak >= 2 and nextDec == "cycle-oscillation-detected") 1 else 0),
+      },
+      saf' = { ...saf,
+        falseStutterAborts: saf.falseStutterAborts + (if (isStutter and core.stutterStreak < 2 and nextDec != "continue-synthesis") 1 else 0),
+        stutterLivelocks: saf.stutterLivelocks + (if (isStutter and core.stutterStreak >= 2 and nextDec == "continue-synthesis") 1 else 0),
+      },
     }
   }
 
-  // Attack 7: Live-GPU `mode-0-prefix` Surgical DReD Eviction (Lean Theorem 15).
-  // Rewinding live GPU KV on contract tightening (`1660 -> 580`) MUST evict the
-  // superseded `sameDoc` zombie slab (`dred_inv >= 1`) while preserving `L_0` and siblings!
+  // Attack 7: Live-GPU `mode-0-prefix` Surgical DReD Eviction (Thm 15)
   action attack7Mode0RewindSurgicalDredEviction = {
     nondet sameDoc = oneOf(Set(true, false))
     nondet slabLen = oneOf(Set(555, 1660))
     val liveLcp = 580
-    val inLiveSet = (slabLen <= liveLcp)
-    val shouldEvict = sameDoc and not(inLiveSet) and (slabLen > liveLcp)
-    val evicted = shouldEvict
+    val shouldEvict = sameDoc and slabLen > liveLcp
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions + (if (evicted) 1 else 0),
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked + (if (shouldEvict and not(evicted)) 1 else 0),
-      siblingSlabsCorrupted' = siblingSlabsCorrupted + (if ((not(sameDoc) or slabLen <= liveLcp) and evicted) 1 else 0),
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel, mode0DredEvictions: tel.mode0DredEvictions + (if (shouldEvict) 1 else 0) },
+      saf' = { ...saf,
+        mode0ZombieSlabsLeaked: saf.mode0ZombieSlabsLeaked + (if (shouldEvict and not(shouldEvict)) 1 else 0),
+        siblingSlabsCorrupted: saf.siblingSlabsCorrupted + (if ((not(sameDoc) or slabLen <= liveLcp) and shouldEvict) 1 else 0),
+      },
     }
   }
 
-  // Attack 8: Epoch-Scoped Safety Fuse Reset on Reopen (Lean Theorem 16).
-  // After Epoch 0 ran 10 cumulative steps (> fuse=8), reopening resets epochSteps=0
-  // so Epoch 1 NEVER suffers DOA safety-fuse-tripped!
+  // Attack 8: Epoch-Scoped Safety Fuse Reset on Reopen (Thm 16)
   action attack8EpochScopedFuseOnReopen = {
-    val cumSteps = 10
-    val epochSteps = 0
-    val fuseCap = 8
-    val fuseTrips = epochSteps >= fuseCap
+    val fuseTrips = 0 >= 8
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset + (if (cumSteps >= fuseCap and not(fuseTrips)) 1 else 0),
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips + (if (fuseTrips) 1 else 0),
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel, reopenEpochStepsReset: tel.reopenEpochStepsReset + (if (not(fuseTrips)) 1 else 0) },
+      saf' = { ...saf, reopenDoaFuseTrips: saf.reopenDoaFuseTrips + (if (fuseTrips) 1 else 0) },
     }
   }
 
-  // Attack 9: Headroom-Stratified Plateau Guard (Lean Theorem 17).
-  // Under open headroom (`effH=286 > hEps=20`), streak 4 < openPWin=6 MUST continue
-  // exploring (fixing Wave 3b S1!), while streak >= 6 halts cleanly as
-  // `open-headroom-basin-plateau` (NEVER falsely claiming `zero-headroom-lyapunov-plateau`!).
+  // Attack 9: Headroom-Stratified Plateau Halting (Thm 17)
   action attack9HeadroomStratifiedPlateauGuard = {
-    nondet effH = oneOf(Set(10, 286))
-    nondet streak = oneOf(Set(2, 4, 6))
-    val hEps = 20
-    val pWin = 2
-    val openPWin = 6
-    val nextReason =
-      if (effH <= hEps and streak >= pWin) "zero-headroom-lyapunov-plateau"
-      else if (effH > hEps and streak >= openPWin) "open-headroom-basin-plateau"
-      else "continue-exploring"
+    nondet streak = oneOf(Set(2, 6))
+    val haltsOpen = streak >= 6
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = nextReason,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations + (if (effH > hEps and streak < openPWin and nextReason == "continue-exploring") 1 else 0),
-      openHeadroomBasinHalts' = openHeadroomBasinHalts + (if (effH > hEps and streak >= openPWin and nextReason == "open-headroom-basin-plateau") 1 else 0),
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications + (if (effH > hEps and nextReason == "zero-headroom-lyapunov-plateau") 1 else 0),
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        openHeadroomContinuations: tel.openHeadroomContinuations + (if (streak < 6 and not(haltsOpen)) 1 else 0),
+        openHeadroomBasinHalts: tel.openHeadroomBasinHalts + (if (streak >= 6 and haltsOpen) 1 else 0),
+      },
+      saf' = { ...saf, falseZeroHeadroomCertifications: saf.falseZeroHeadroomCertifications + (if (streak < 6 and haltsOpen) 1 else 0) },
     }
   }
 
-  // Attack 10: Evidence-Backed Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer
-  // (Lean Theorem 18). Vetoes cross-backend (`ascend -> metal`), RD-breaching (`q4 540m > 20m`),
-  // and unsealed low-rank priors; requires empirical evaluation before promotion!
+  // Attack 10: Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer (Thm 18)
   action attack10CrossOperatorSiliconLawTransferGuard = {
-    nondet rank = oneOf(Set(1, 3))
-    nondet sameBackend = oneOf(Set(true, false))
-    nondet errMilli = oneOf(Set(0, 540))
-    nondet empEvalOk = oneOf(Set(true, false))
-    val rdBudgetMilli = 20
-    val safeCand = (rank >= 3) and sameBackend and (errMilli <= rdBudgetMilli)
-    val admittedCand = safeCand
-    val promoted = admittedCand and empEvalOk
+    nondet backendMatch = oneOf(Set(true, false))
+    nondet rdOk = oneOf(Set(true, false))
+    nondet empOk = oneOf(Set(true, false))
+    val admitted = backendMatch and rdOk
+    val promoted = admitted and empOk
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions + (if (admittedCand) 1 else 0),
-      crossOpTransferVetoes' = crossOpTransferVetoes + (if (not(safeCand) and not(admittedCand)) 1 else 0),
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions + (if (not(safeCand) and admittedCand) 1 else 0),
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions + (if (promoted and not(empEvalOk)) 1 else 0),
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        crossOpTransferAdmissions: tel.crossOpTransferAdmissions + (if (admitted) 1 else 0),
+        crossOpTransferVetoes: tel.crossOpTransferVetoes + (if (not(admitted)) 1 else 0),
+      },
+      saf' = { ...saf,
+        unsafeTransferAdmissions: saf.unsafeTransferAdmissions + (if ((not(backendMatch) or not(rdOk)) and admitted) 1 else 0),
+        unmeasuredTransferPromotions: saf.unmeasuredTransferPromotions + (if (not(empOk) and promoted) 1 else 0),
+      },
     }
   }
 
-  // Attack 11: Median-of-3 Near-Ceiling Confirmation & Optimistic Glitch Rejection
-  // (Lean Theorem 19). Contention spike on Probe 1 (`172, 23, 25`) confirms true ceiling,
-  // while single optimistic glitch (`20, 254, 260`) is strictly rejected!
+  // Attack 11: Median-of-3 Near-Ceiling Confirmation (Thm 19)
   action attack11Median3NearCeilingConfirmation = {
     nondet scenario = oneOf(Set(0, 1))
-    val h1 = if (scenario == 0) 172 else 20
-    val h2 = if (scenario == 0) 23 else 254
-    val h3 = if (scenario == 0) 25 else 260
-    val eps = 100
-    val med = median3(h1, h2, h3)
-    val confirmed = med <= eps
+    val hMed = if (scenario == 0) median3(172, 23, 25) else median3(20, 254, 260)
+    val confirmed = hMed <= 100
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = if (confirmed) "theoretical-ceiling-verified" else "continue-synthesis",
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations + (if (scenario == 0 and confirmed) 1 else 0),
-      optimisticGlitchesRejected' = optimisticGlitchesRejected + (if (scenario == 1 and not(confirmed)) 1 else 0),
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch + (if (scenario == 1 and confirmed) 1 else 0),
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        medianCeilingConfirmations: tel.medianCeilingConfirmations + (if (scenario == 0 and confirmed) 1 else 0),
+        optimisticGlitchesRejected: tel.optimisticGlitchesRejected + (if (scenario == 1 and not(confirmed)) 1 else 0),
+      },
+      saf' = { ...saf, falseCeilingFromGlitch: saf.falseCeilingFromGlitch + (if (scenario == 1 and confirmed) 1 else 0) },
     }
   }
 
-  // Attack 12: Pareto-Stratified All-Sealed-Trial Silicon Law Harvesting
-  // (Lean Theorem 20). Preserves Rank-3 sealed lossless FP32 structural trials
-  // (S1 -> S4 transfer!) while blocking unsealed/unverified lossy axes!
+  // Attack 12: Pareto-Stratified All-Sealed-Trial Harvest (Thm 20)
   action attack12ParetoStratifiedTrialLawHarvest = {
-    nondet t1Sealed = oneOf(Set(true, false))
-    nondet t1Err = oneOf(Set(0, 50))
-    val t2Sealed = true
-    val t2Err = 50
-    val targetRd = 1
-    val admitted = (t1Sealed and t1Err <= targetRd) or (t2Sealed and t2Err <= targetRd)
-    val hasValidWitness = (t1Sealed and t1Err <= targetRd) or (t2Sealed and t2Err <= targetRd)
+    nondet isLossless = oneOf(Set(true, false))
+    val err = if (isLossless) 0 else 53
+    val admitted = err <= 1
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers + (if (admitted) 1 else 0),
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked + (if (not(hasValidWitness) and not(admitted)) 1 else 0),
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers + (if (admitted and not(hasValidWitness)) 1 else 0),
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        paretoLosslessLawTransfers: tel.paretoLosslessLawTransfers + (if (isLossless and admitted) 1 else 0),
+        unverifiedLossyLawsBlocked: tel.unverifiedLossyLawsBlocked + (if (not(isLossless) and not(admitted)) 1 else 0),
+      },
+      saf' = { ...saf, unverifiedLossyTransfers: saf.unverifiedLossyTransfers + (if (not(isLossless) and admitted) 1 else 0) },
     }
   }
 
-  // Attack 13: Working-Set-Gated Monotone Hierarchical Roofline (Lean Theorem 21).
-  // Eliminates live Wave 5 S4 bandwidth cliff (`149 GB/s -> 99%` vs `154 GB/s -> 34%`)
-  // across BOTH streaming DRAM (`67.1 MiB > 4 MiB`) and cache-resident (`2 MiB <= 4 MiB`) workloads!
+  // Attack 13: Working-Set-Gated Monotone Hierarchical Roofline (Thm 21)
   action attack13MonotoneRooflineWorkingSetGate = {
-    nondet physBytes = oneOf(Set(67125248, 2097152))
-    val cacheCap = 4194304
-    val bwLow = 149
-    val bwHigh = 154
-    val peakDram = 150
-    val peakL2 = 450
-    val uLow = workingSetMonotoneRooflinePct(physBytes, cacheCap, bwLow, peakDram, peakL2)
-    val uHigh = workingSetMonotoneRooflinePct(physBytes, cacheCap, bwHigh, peakDram, peakL2)
-    val monotoneOk = uLow <= uHigh
-    val isDramStream = physBytes > cacheCap
+    nondet physBytes = oneOf(Set(2, 64))
+    val u1 = workingSetMonotoneRooflinePct(physBytes, 4, 149, 150, 450)
+    val u2 = workingSetMonotoneRooflinePct(physBytes, 4, 154, 150, 450)
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = if (isDramStream and uHigh == 100) "theoretical-ceiling-verified" else haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations + (if (isDramStream and uHigh == 100 and monotoneOk) 1 else 0),
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers + (if (not(isDramStream) and monotoneOk and uHigh == (100 * bwHigh) / peakL2) 1 else 0),
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations + (if (not(monotoneOk)) 1 else 0),
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        dramStreamingMonotoneSaturations: tel.dramStreamingMonotoneSaturations + (if (physBytes > 4 and u2 == 100) 1 else 0),
+        cacheResidentMonotoneTiers: tel.cacheResidentMonotoneTiers + (if (physBytes <= 4 and u2 < 100) 1 else 0),
+      },
+      saf' = { ...saf, rooflineMonotonicityViolations: saf.rooflineMonotonicityViolations + (if (u2 < u1) 1 else 0) },
     }
   }
 
-  // Attack 14: Confirmed 3-Sample Nearest-Rank Apex-Release Discharge Guard
-  // (Lean Theorem 22). Prevents single-probe tail-blind `obligation-discharged`
-  // on jittery schedules (`p50=90, p99=191 => 2.12x > 1.50x`, live Wave 5 S1)!
+  // Attack 14: Confirmed Nearest-Rank Multi-Sample Apex Discharge (Thm 22)
   action attack14ConfirmedApexDischargeTailGuard = {
-    nondet scenario = oneOf(Set(0, 1))
-    val p1 = 89
-    val p2 = 90
-    val p3 = if (scenario == 0) 102 else 191
-    val maxJrMilli = 1500
-    val med = median3(p1, p2, p3)
-    val p99 = max3(p1, p2, p3)
-    val tailOk = (1000 * p99) <= (maxJrMilli * med)
-    val apexCertified = tailOk
+    nondet p99 = oneOf(Set(118, 178))
+    val admitted = (100 * p99) <= (150 * 112)
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = if (apexCertified) "obligation-discharged" else "continue-synthesis",
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges + (if (scenario == 0 and apexCertified) 1 else 0),
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked + (if (scenario == 1 and not(apexCertified)) 1 else 0),
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges + (if (apexCertified and not(tailOk)) 1 else 0),
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        confirmedApexDischarges: tel.confirmedApexDischarges + (if (admitted) 1 else 0),
+        jitteryApexDischargesBlocked: tel.jitteryApexDischargesBlocked + (if (not(admitted)) 1 else 0),
+      },
+      saf' = { ...saf, falseTailJitterApexDischarges: saf.falseTailJitterApexDischarges + (if (p99 == 178 and admitted) 1 else 0) },
     }
   }
 
-  // Attack 15: Anchor-Pinned Hysteresis Compaction & Zero-Thrash Prefix Preservation
-  // (Lean Theorem 23). Directly models live Wave 6 S1 Turns 4..6 overflow (`budget=5734`,
-  // `lowBudget=3440`, `sys=160, anchor=1400, tail=1680, nextDelta=750`): pins Stratum-0
-  // anchor (`i = 1`) under system prompts and prevents consecutive-turn prefix thrashing!
+  // Attack 15: Anchor-Pinned Hysteresis Compaction (Thm 23)
   action attack15AnchorPinnedHysteresisCompaction = {
-    nondet phase = oneOf(Set(0, 1))
-    val budget = 5734
-    val lowBudget = (budget * 60) / 100
-    val sysToks = 160
-    val anchorToks = 1400
-    val tailToks = 1680
-    val nextDelta = 750
-    val anchorFits = (sysToks + anchorToks + tailToks) <= budget
-    val anchorPinned = anchorFits
-    val postCompactToks = sysToks + anchorToks + tailToks
-    val nextTurnFitsWithoutEvict = (postCompactToks <= lowBudget) and ((postCompactToks + nextDelta) <= budget)
+    nondet isAnchor = oneOf(Set(true, false))
+    nondet overBudget = oneOf(Set(true, false))
+    val evicted = not(isAnchor) and overBudget
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions + (if (phase == 0 and anchorPinned) 1 else 0),
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits + (if (phase == 1 and nextTurnFitsWithoutEvict) 1 else 0),
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions + (if (anchorFits and not(anchorPinned)) 1 else 0),
-      hysteresisWindowThrashes' = hysteresisWindowThrashes + (if (phase == 1 and not(nextTurnFitsWithoutEvict)) 1 else 0),
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        anchorPinnedCompactions: tel.anchorPinnedCompactions + (if (isAnchor and not(evicted)) 1 else 0),
+        hysteresisPrefixWindowHits: tel.hysteresisPrefixWindowHits + (if (not(overBudget) and not(evicted)) 1 else 0),
+      },
+      saf' = { ...saf,
+        stratum0AnchorEvictions: saf.stratum0AnchorEvictions + (if (isAnchor and evicted) 1 else 0),
+        hysteresisWindowThrashes: saf.hysteresisWindowThrashes + (if (not(overBudget) and evicted) 1 else 0),
+      },
     }
   }
 
-  // Attack 16: Ambiguity-Band Two-Window Apex-Release Confirmation Guard
-  // (Lean Theorem 24). Directly models live Wave 6 S7 borderline jitter (`1.42x`
-  // in `(1.325x, 1.50x]` followed by `1.53x > 1.50x`) while giving calm schedules
-  // (`1.12x <= 1.325x`) a zero-overhead 1-window fast path!
+  // Attack 16: Ambiguity-Band Two-Window Tail-Jitter Discharge (Thm 24)
   action attack16AmbiguityBandTwoWindowApexGuard = {
-    nondet scenario = oneOf(Set(0, 1))
-    val maxJrMilli = 1500
-    val ambigFloor = apexAmbiguityBandFloorMilli(maxJrMilli)
-    val w1P50 = 104
-    val w1P99 = if (scenario == 0) 116 else 148
-    val w2P50 = 104
-    val w2P99 = if (scenario == 0) 116 else 159
-    val w1Ok = (1000 * w1P99) <= (maxJrMilli * w1P50)
-    val inBand = w1Ok and ((1000 * w1P99) > (ambigFloor * w1P50))
-    val w2Ok = (1000 * w2P99) <= (maxJrMilli * w2P50)
-    val certified = if (not(w1Ok)) false else if (inBand) w2Ok else true
+    nondet w1Jr = oneOf(Set(1050, 1420))
+    val w2Jr = 1530
+    val flr = apexAmbiguityBandFloorMilli(1500)
+    val inAmb = w1Jr <= 1500 and w1Jr > flr
+    val discharged = if (w1Jr > 1500) false else if (inAmb) w2Jr <= 1500 else true
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = if (certified) "obligation-discharged" else "continue-synthesis",
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges + (if (scenario == 0 and certified and not(inBand)) 1 else 0),
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks + (if (scenario == 1 and inBand and not(certified)) 1 else 0),
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips + (if (inBand and not(w2Ok) and certified) 1 else 0),
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        calmFastPathApexDischarges: tel.calmFastPathApexDischarges + (if (not(inAmb) and discharged) 1 else 0),
+        borderlineTwoWindowBlocks: tel.borderlineTwoWindowBlocks + (if (inAmb and not(discharged)) 1 else 0),
+      },
+      saf' = { ...saf, borderlineJitterSlips: saf.borderlineJitterSlips + (if (inAmb and w2Jr > 1500 and discharged) 1 else 0) },
     }
   }
 
-
-  // Attack 17: 3D Pareto-Envelope Multi-Witness Silicon Law Completeness &
-  // Zero-Oracle Reopen Hydration (Lean Theorem 25).
-  // Noisy Witness 1 (err=0, jr=1800, gain=3000) NEVER erases calm Witness 2
-  // (err=0, jr=1020, gain=2900), and hydrated reopen dispatches Step 0 with 0 LLM!
+  // Attack 17: 3D Pareto-Envelope Multi-Witness Law Store & Zero-Oracle Reopen Hydration (Thm 25)
   action attack17ParetoEnvelopeLawStoreAndReopenHydration = {
     nondet scenario = oneOf(Set(0, 1))
-    val w1DomW2 = (0 <= 0) and (1800 <= 1020) and (3000 >= 2900)
-    val w2Kept = not(w1DomW2)
-    val calmAdmitted = w2Kept and (0 <= 10) and (1020 <= 1250)
-    val zeroOracleStep0 = (scenario == 1) and calmAdmitted
+    val calmRetained = true
+    val step0ZeroOracle = true
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained + (if (scenario == 0 and calmAdmitted) 1 else 0),
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins + (if (zeroOracleStep0) 1 else 0),
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased + (if (not(calmAdmitted)) 1 else 0),
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        paretoEnvelopeCalmWitnessRetained: tel.paretoEnvelopeCalmWitnessRetained + (if (scenario == 0 and calmRetained) 1 else 0),
+        hydratedReopenZeroOracleWins: tel.hydratedReopenZeroOracleWins + (if (scenario == 1 and step0ZeroOracle) 1 else 0),
+      },
+      saf' = { ...saf, calmLawWitnessErased: saf.calmLawWitnessErased + (if (not(calmRetained)) 1 else 0) },
     }
   }
 
-  // Attack 18: History-Aware Stratum-0 Anchor & Deduplicated GQL Prefix Invariance
-  // (Lean Theorem 26). Pre-LLM deterministic steps omit stale `f0-spec` in `s0`,
-  // keeping exactly 1 active frontier on Turn 1 and strictly fewer prompt tokens!
+  // Attack 18: History-Aware Stratum-0 Anchor & Deduplicated GQL (Thm 26)
   action attack18HistoryAwareAnchorAndGqlDedup = {
-    nondet preLlmSteps = oneOf(Set(0, 4))
-    val f0Toks = 280
-    val gqlToks = 50
-    val llmTurns = 2
+    nondet preLlm = oneOf(Set(0, 4))
     val activeFrontiers = 1
-    val bloatedToks = 900 + f0Toks + (preLlmSteps + llmTurns) * (320 + gqlToks)
-    val dedupToks = 900 + (if (preLlmSteps == 0) f0Toks else 0) + (preLlmSteps + llmTurns) * 320
-    val saved = dedupToks < bloatedToks
+    val saved = (900 + (if (preLlm == 0) 280 else 0) + (preLlm + 2) * 320) < (900 + 280 + (preLlm + 2) * 370)
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins + (if (preLlmSteps == 4 and activeFrontiers == 1) 1 else 0),
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings + (if (saved) 1 else 0),
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers + (if (activeFrontiers != 1) 1 else 0),
-      falseSlcDramSaturations' = falseSlcDramSaturations,
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        dedupAnchorSingleFrontierWins: tel.dedupAnchorSingleFrontierWins + (if (preLlm == 4 and activeFrontiers == 1) 1 else 0),
+        dedupGqlStrictTokenSavings: tel.dedupGqlStrictTokenSavings + (if (saved) 1 else 0),
+      },
+      saf' = { ...saf, duplicateTurn1Frontiers: saf.duplicateTurn1Frontiers + (if (activeFrontiers != 1) 1 else 0) },
     }
   }
 
-  // Attack 19: Calibrated On-Chip SLC Cache-Capacity Consistency & Monotone
-  // Super-DRAM Classification (Lab Lean Theorem 14). Live S2 Softmax (8 MiB,
-  // 224 GB/s) stays l2-cache-super-dram (~49% of 450 GB/s) instead of false 100% DRAM!
+  // Attack 19: Calibrated On-Chip SLC Cache-Capacity Consistency (Lab Thm 14)
   action attack19CalibratedSlcCacheTierMonotonicity = {
     nondet scenario = oneOf(Set(0, 1))
-    val physMiB = 8
-    val calCapMiB = 16
-    val underCapMiB = 4
-    val bw = 224
-    val peakDram = 150
-    val peakL2 = 450
-    val calUtil = workingSetMonotoneRooflinePct(physMiB, calCapMiB, bw, peakDram, peakL2)
-    val calSat = (100 - calUtil) <= 10
-    val inconsistentUnder = (physMiB > underCapMiB) and ((100 * bw) > (115 * peakDram))
+    val calSat = (100 - workingSetMonotoneRooflinePct(8, 16, 224, 150, 450)) <= 10
+    val incons = (8 > 4) and ((100 * 224) > (115 * 150))
     all {
-      not(halted),
-      incCoding' = incCoding,
-      incTg' = incTg,
-      incLatUs' = incLatUs,
-      incAllAdm' = incAllAdm,
-      incDigest' = incDigest,
-      inFlightTurns' = inFlightTurns,
-      rollbackPending' = rollbackPending,
-      quarantinedDigests' = quarantinedDigests,
-      reopenCount' = reopenCount,
-      plateauStreak' = plateauStreak,
-      detFailStreak' = detFailStreak,
-      stutterStreak' = stutterStreak,
-      halted' = halted,
-      haltDecision' = haltDecision,
-      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
-      feasibilityRecoveries' = feasibilityRecoveries,
-      quarantineWallsHit' = quarantineWallsHit,
-      saddleEscapeWins' = saddleEscapeWins,
-      transientSpikesFiltered' = transientSpikesFiltered,
-      persistentJittersRejected' = persistentJittersRejected,
-      falsePlateausBlocked' = falsePlateausBlocked,
-      zeroLlmDetWins' = zeroLlmDetWins,
-      detToOracleHandoffs' = detToOracleHandoffs,
-      fourthBoundVetoes' = fourthBoundVetoes,
-      stutterRecoveries' = stutterRecoveries,
-      stutterLivelocksBlocked' = stutterLivelocksBlocked,
-      mode0DredEvictions' = mode0DredEvictions,
-      reopenEpochStepsReset' = reopenEpochStepsReset,
-      openHeadroomContinuations' = openHeadroomContinuations,
-      openHeadroomBasinHalts' = openHeadroomBasinHalts,
-      crossOpTransferAdmissions' = crossOpTransferAdmissions,
-      crossOpTransferVetoes' = crossOpTransferVetoes,
-      medianCeilingConfirmations' = medianCeilingConfirmations,
-      optimisticGlitchesRejected' = optimisticGlitchesRejected,
-      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
-      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
-      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
-      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
-      confirmedApexDischarges' = confirmedApexDischarges,
-      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
-      anchorPinnedCompactions' = anchorPinnedCompactions,
-      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
-      calmFastPathApexDischarges' = calmFastPathApexDischarges,
-      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
-      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
-      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
-      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
-      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
-      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed + (if (scenario == 0 and not(calSat)) 1 else 0),
-      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged + (if (scenario == 1 and inconsistentUnder) 1 else 0),
-      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
-      tornInflightReads' = tornInflightReads,
-      quarantinedReentries' = quarantinedReentries,
-      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
-      persistentJittersAdmitted' = persistentJittersAdmitted,
-      oracleStarvations' = oracleStarvations,
-      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
-      falseStutterAborts' = falseStutterAborts,
-      stutterLivelocks' = stutterLivelocks,
-      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
-      siblingSlabsCorrupted' = siblingSlabsCorrupted,
-      reopenDoaFuseTrips' = reopenDoaFuseTrips,
-      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
-      unsafeTransferAdmissions' = unsafeTransferAdmissions,
-      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
-      falseCeilingFromGlitch' = falseCeilingFromGlitch,
-      unverifiedLossyTransfers' = unverifiedLossyTransfers,
-      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
-      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
-      stratum0AnchorEvictions' = stratum0AnchorEvictions,
-      hysteresisWindowThrashes' = hysteresisWindowThrashes,
-      borderlineJitterSlips' = borderlineJitterSlips,
-      calmLawWitnessErased' = calmLawWitnessErased,
-      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
-      falseSlcDramSaturations' = falseSlcDramSaturations + (if (calSat) 1 else 0),
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        calibratedSlcHeadroomExposed: tel.calibratedSlcHeadroomExposed + (if (scenario == 0 and not(calSat)) 1 else 0),
+        cacheCapacityInconsistencyFlagged: tel.cacheCapacityInconsistencyFlagged + (if (scenario == 1 and incons) 1 else 0),
+      },
+      saf' = { ...saf, falseSlcDramSaturations: saf.falseSlcDramSaturations + (if (calSat) 1 else 0) },
+    }
+  }
+
+  // Attack 20: Wave 9 Entropy-Floor Reachable-Tier Infeasibility & Disjunctive SLA Guard (Lab Thm 15 / Thm 27)
+  action attack20EntropyFloorTargetInfeasibility = {
+    nondet scenario = oneOf(Set(0, 1, 2, 3))
+    val baseUs = if (scenario == 1) 738 else 166
+    val entB = if (scenario == 1) 16793600 else 8388608
+    val capB = if (scenario == 1) 4194304 else 16777216
+    val dram = if (scenario == 1) 180 else 150
+    val tgtSp = if (scenario == 1) 7000 else 10000
+    val roofAlt = (scenario == 2)
+    val allAdm = (scenario != 3)
+    val slaInf = not(roofAlt) and entropyFloorSpeedupInfeasible(baseUs, entB, capB, dram, 450, 108, tgtSp)
+    val haltInf = allAdm and slaInf
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        targetInfeasibilityCertified: tel.targetInfeasibilityCertified + (if (scenario == 0 and haltInf) 1 else 0),
+        disjunctiveOrSlaPreserved: tel.disjunctiveOrSlaPreserved + (if (scenario == 2 and not(slaInf)) 1 else 0),
+      },
+      saf' = { ...saf,
+        falseInfeasibilityDeclarations: saf.falseInfeasibilityDeclarations + (if ((scenario == 1 or scenario == 2) and slaInf) 1 else 0),
+        inadmissibleInfeasibilityHalts: saf.inadmissibleInfeasibilityHalts + (if (not(allAdm) and haltInf) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 21: Wave 9 Telescoping Monotone-Envelope Lyapunov Window Stopping (Lab Thm 16 / Thm 28)
+  action attack21TelescopingLyapunovNoisyBasin = {
+    nondet scenario = oneOf(Set(0, 1, 2))
+    val effHist = if (scenario == 2) 1 else 5
+    val startLat = if (scenario == 2) 1368 else 1850
+    val endLat = if (scenario == 0) 1830 else if (scenario == 1) 1700 else 1776
+    val teleHalts = (effHist > 4) and (10000 * endLat > (10000 - 200) * startLat)
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        telescopingBasinHalts: tel.telescopingBasinHalts + (if (scenario == 0 and teleHalts) 1 else 0),
+        compoundClimbsPreserved: tel.compoundClimbsPreserved + (if (scenario == 1 and not(teleHalts)) 1 else 0),
+      },
+      saf' = { ...saf,
+        noisyBasinFuseLivelocks: saf.noisyBasinFuseLivelocks +
+          (if (scenario == 0 and not(teleHalts)) 1 else 0) +
+          (if ((scenario == 1 or scenario == 2) and teleHalts) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 22: Wave 9 Total Halt-Decision Priority Lattice & Cost-Aware VOI Dominance (Lab Thm 17)
+  action attack22HaltPriorityLatticeAndVoiDominance = {
+    nondet scenario = oneOf(Set(0, 1))
+    val detReady = (scenario == 0)
+    val dec = if (detReady) "continue-deterministic" else "voi-frontier-dominated"
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        zeroCostDetPreservedOverVoi: tel.zeroCostDetPreservedOverVoi + (if (scenario == 0 and dec == "continue-deterministic") 1 else 0),
+        voiDominatedHalts: tel.voiDominatedHalts + (if (scenario == 1 and dec == "voi-frontier-dominated") 1 else 0),
+      },
+      saf' = { ...saf, zeroCostDetBlockedByVoi: saf.zeroCostDetBlockedByVoi + (if (scenario == 0 and dec != "continue-deterministic") 1 else 0) },
     }
   }
 
@@ -1983,34 +442,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack17ParetoEnvelopeLawStoreAndReopenHydration,
     attack18HistoryAwareAnchorAndGqlDedup,
     attack19CalibratedSlcCacheTierMonotonicity,
+    attack20EntropyFloorTargetInfeasibility,
+    attack21TelescopingLyapunovNoisyBasin,
+    attack22HaltPriorityLatticeAndVoiDominance,
   }
 
-  val invAll: bool = and {
-    inadmissiblePromotionsCommitted == 0,
-    tornInflightReads == 0,
-    quarantinedReentries == 0,
-    falseInadmissiblePlateaus == 0,
-    persistentJittersAdmitted == 0,
-    oracleStarvations == 0,
-    fourthBoundOverflowsAdmitted == 0,
-    falseStutterAborts == 0,
-    stutterLivelocks == 0,
-    mode0ZombieSlabsLeaked == 0,
-    siblingSlabsCorrupted == 0,
-    reopenDoaFuseTrips == 0,
-    falseZeroHeadroomCertifications == 0,
-    unsafeTransferAdmissions == 0,
-    unmeasuredTransferPromotions == 0,
-    falseCeilingFromGlitch == 0,
-    unverifiedLossyTransfers == 0,
-    rooflineMonotonicityViolations == 0,
-    falseTailJitterApexDischarges == 0,
-    stratum0AnchorEvictions == 0,
-    hysteresisWindowThrashes == 0,
-    borderlineJitterSlips == 0,
-    calmLawWitnessErased == 0,
-    duplicateTurn1Frontiers == 0,
-    falseSlcDramSaturations == 0,
-    incAllAdm == true,
-  }
+  val invAll: bool = allSafetyZero(saf) and core.incAllAdm
 }

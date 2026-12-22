@@ -458,6 +458,7 @@
                         min-basin-steps: 1
                         plateau-window: 2
                         open-headroom-plateau-window: 5
+                        infeasibility-mode: 'disabled
                         safety-fuse-cap: 15)))
           (check (eq? (.@ rcpt halt-reason) 'zero-headroom-lyapunov-plateau) => #f)
           (check (and (member (.@ rcpt halt-decision)
@@ -1038,4 +1039,131 @@
         (check (.@ sm-spec cache-capacity-bytes) => 16777216)
         (check tier => 'l2-cache-super-dram)
         (check (fl< hpct 55.0) => #t)))
+
+    (test-case "21. Wave 9 Entropy-Floor Physical Infeasibility & Disjunctive SLA Guard (Thm 27)"
+      ;; 21a. Live S2 Softmax spec (`target-speedup: 10.0`, no roofline OR-branch) -> INFEASIBLE!
+      ;; 21b. Disjunctive OR-SLA (`target-speedup: 10.0` OR `target-roofline-pct: 85.0`) -> FEASIBLE!
+      ;; 21c. Immediate SLA admission mode halts in 0 oracle steps with `'target-infeasible-verified`!
+      (let* ((s2-mock
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave9S2InfeasibleMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 1e-4
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 150.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 16777216
+                   peak-tflops: 10.0
+                   workload-flops: 5242880
+                   logical-unfused-bytes: 8388608
+                   entropy-floor-bytes: 8388608
+                   baseline-config: '((unroll . 1) (tg-size . 256))
+                   factor-axes: (list (make-operator-factor-axis 'unroll '(1 2) 1 'memory-caching "u")
+                                      (make-operator-factor-axis 'tg-size '(64 128 256) 256 'occupancy "tg"))
+                   .config-bits-per-elem: (lambda (_c) 32.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let* ((u  (operator-config-ref cfg 'unroll 1))
+                            (tg (operator-config-ref cfg 'tg-size 256))
+                            (lat (cond ((and (= u 2) (= tg 256)) 48.4)
+                                       ((and (= u 2) (= tg 128)) 48.2)
+                                       ((and (= u 2) (= tg 64))  48.6)
+                                       (else 166.0))))
+                       (make-operator-eval-report 'Wave9S2InfeasibleMock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                         max-abs-err: 0.0 nan-inf-count: 0
+                         latency-us: lat tail-latency-us: (fl+ lat 1.0)
+                         achieved-gb-s: (fl/ 8388608.0 (fl* lat 1000.0))
+                         memory-bytes: 8388608 launch-count: 1)))))
+             (sess0 (create-opt-session s2-mock))
+             (base0 (opt-session-baseline-report sess0))
+             (cert-inf (opt-assess-target-infeasibility s2-mock base0 target-speedup: 10.0))
+             (cert-or  (opt-assess-target-infeasibility s2-mock base0 target-speedup: 10.0 target-roofline-pct: 85.0)))
+        (check (.@ cert-inf infeasible?) => #t)
+        (check (.@ cert-inf reachable-tier) => 'l2-cache-super-dram)
+        (check (.@ cert-or infeasible?) => #f)
+        ;; Immediate infeasibility admission mode: 0 oracle steps!
+        (let-values (((_s rcpt-imm _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess0 KernelFactorGuidedOptimizer.
+                        target-speedup: 10.0
+                        infeasibility-mode: 'immediate
+                        safety-fuse-cap: 10)))
+          (check (.@ rcpt-imm converged?) => #t)
+          (check (.@ rcpt-imm halt-decision) => 'target-infeasible-verified)
+          (check (.@ rcpt-imm oracle-steps) => 0))
+        ;; Default `'after-basin` mode: optimizes to `48.2us` AND halts early (`target-infeasible-verified`)
+        ;; without exhausting all remaining permutations or hitting safety-fuse!
+        (let ((sess1 (create-opt-session s2-mock)))
+          (let-values (((_s rcpt-b _sum)
+                        (opt-run-epistemic-graph-loop!
+                          sess1 KernelFactorGuidedOptimizer.
+                          target-speedup: 10.0
+                          gain-epsilon: 0.01
+                          min-basin-steps: 2
+                          plateau-window: 2
+                          safety-fuse-cap: 10)))
+            (check (.@ rcpt-b converged?) => #t)
+            (check (.@ rcpt-b halt-decision) => 'target-infeasible-verified)
+            (check (fl< (OperatorEvalReport-latency-us (opt-session-incumbent-report sess1)) 55.0) => #t)
+            (check (<= (.@ rcpt-b oracle-steps) 5) => #t)))))
+
+    (test-case "22. Wave 9 Telescoping Lyapunov Noise-Immunity vs Safety-Fuse Livelock (Thm 28)"
+      ;; Schedule has 6 configs oscillating with tiny 0.6%-1.1% micro-jitter in a flat converged basin
+      ;; (`185 -> 183 -> 182.9 -> 182.8 -> 181.0 -> 180.9`), which would keep resetting single-step
+      ;; `plateau-streak` on 1% blips! Telescoping window halts cleanly with `lyapunov-plateau-verified`
+      ;; BEFORE hitting `safety-fuse-tripped`!
+      (let* ((noisy-spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave9NoisyBasinMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 0.10
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.005
+                   peak-bandwidth-gb-s: 180.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 4194304
+                   peak-tflops: 10.0
+                   workload-flops: 58720256
+                   logical-unfused-bytes: 117456896
+                   entropy-floor-bytes: 16793600
+                   baseline-config: '((slot . 0))
+                   factor-axes: (list (make-operator-factor-axis 'slot '(0 1 2 3 4 5 6 7) 0 'occupancy "slot"))
+                   .config-bits-per-elem: (lambda (_c) 8.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let* ((k (operator-config-ref cfg 'slot 0))
+                            (lat (case k
+                                   ((0) 500.0)
+                                   ((1) 185.0)
+                                   ((2) 184.5)
+                                   ((3) 182.6)
+                                   ((4) 182.5)
+                                   ((5) 180.6)
+                                   ((6) 180.5)
+                                   (else 180.4))))
+                       (make-operator-eval-report 'Wave9NoisyBasinMock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                         max-abs-err: 0.01 nan-inf-count: 0
+                         latency-us: lat tail-latency-us: (fl+ lat 4.0)
+                         achieved-gb-s: 90.0 memory-bytes: 16793600 launch-count: 1)))))
+             (sess (create-opt-session noisy-spec)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 4.5
+                        gain-epsilon: 0.01
+                        min-basin-steps: 2
+                        plateau-window: 2
+                        open-headroom-plateau-window: 4
+                        telescoping-min-window-gain: 0.03
+                        safety-fuse-cap: 7)))
+          (check (.@ rcpt converged?) => #t)
+          (check (.@ rcpt halt-decision) => 'lyapunov-plateau-verified)
+          (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t))))
   ))

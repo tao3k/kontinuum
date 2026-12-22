@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// Reusable Pure Math & Typed Record Library for Composable N-Bound Efficiency
+// Ceiling, Epistemic Halting, and Circuit-Breaker Safety (`epistemic_halt_calculus_lib.qnt`).
+// Eliminates copy-paste boilerplate across adversarial Quint actions via typed
+// records (`LoopCore`, `AdversarialTelemetry`, `SafetyViolations`) and shared
+// pure functions aligned 1-to-1 with Lean 4 Theorems 1-28.
+
+module epistemic_halt_calculus_lib {
+  type LoopCore = {
+    incCoding: int,
+    incTg: int,
+    incLatUs: int,
+    incAllAdm: bool,
+    incDigest: int,
+    inFlightTurns: int,
+    rollbackPending: bool,
+    quarantinedDigests: Set[int],
+    reopenCount: int,
+    plateauStreak: int,
+    detFailStreak: int,
+    stutterStreak: int,
+    halted: bool,
+    haltDecision: str,
+  }
+
+  type AdversarialTelemetry = {
+    inadmissibleTakeoversBlocked: int,
+    feasibilityRecoveries: int,
+    quarantineWallsHit: int,
+    saddleEscapeWins: int,
+    transientSpikesFiltered: int,
+    persistentJittersRejected: int,
+    falsePlateausBlocked: int,
+    zeroLlmDetWins: int,
+    detToOracleHandoffs: int,
+    fourthBoundVetoes: int,
+    stutterRecoveries: int,
+    stutterLivelocksBlocked: int,
+    mode0DredEvictions: int,
+    reopenEpochStepsReset: int,
+    openHeadroomContinuations: int,
+    openHeadroomBasinHalts: int,
+    crossOpTransferAdmissions: int,
+    crossOpTransferVetoes: int,
+    medianCeilingConfirmations: int,
+    optimisticGlitchesRejected: int,
+    paretoLosslessLawTransfers: int,
+    unverifiedLossyLawsBlocked: int,
+    dramStreamingMonotoneSaturations: int,
+    cacheResidentMonotoneTiers: int,
+    confirmedApexDischarges: int,
+    jitteryApexDischargesBlocked: int,
+    anchorPinnedCompactions: int,
+    hysteresisPrefixWindowHits: int,
+    calmFastPathApexDischarges: int,
+    borderlineTwoWindowBlocks: int,
+    paretoEnvelopeCalmWitnessRetained: int,
+    hydratedReopenZeroOracleWins: int,
+    dedupAnchorSingleFrontierWins: int,
+    dedupGqlStrictTokenSavings: int,
+    calibratedSlcHeadroomExposed: int,
+    cacheCapacityInconsistencyFlagged: int,
+    targetInfeasibilityCertified: int,
+    disjunctiveOrSlaPreserved: int,
+    telescopingBasinHalts: int,
+    compoundClimbsPreserved: int,
+    zeroCostDetPreservedOverVoi: int,
+    voiDominatedHalts: int,
+  }
+
+  type SafetyViolations = {
+    inadmissiblePromotionsCommitted: int,
+    tornInflightReads: int,
+    quarantinedReentries: int,
+    falseInadmissiblePlateaus: int,
+    persistentJittersAdmitted: int,
+    oracleStarvations: int,
+    fourthBoundOverflowsAdmitted: int,
+    falseStutterAborts: int,
+    stutterLivelocks: int,
+    mode0ZombieSlabsLeaked: int,
+    siblingSlabsCorrupted: int,
+    reopenDoaFuseTrips: int,
+    falseZeroHeadroomCertifications: int,
+    unsafeTransferAdmissions: int,
+    unmeasuredTransferPromotions: int,
+    falseCeilingFromGlitch: int,
+    unverifiedLossyTransfers: int,
+    rooflineMonotonicityViolations: int,
+    falseTailJitterApexDischarges: int,
+    stratum0AnchorEvictions: int,
+    hysteresisWindowThrashes: int,
+    borderlineJitterSlips: int,
+    calmLawWitnessErased: int,
+    duplicateTurn1Frontiers: int,
+    falseSlcDramSaturations: int,
+    falseInfeasibilityDeclarations: int,
+    inadmissibleInfeasibilityHalts: int,
+    noisyBasinFuseLivelocks: int,
+    zeroCostDetBlockedByVoi: int,
+  }
+
+  pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
+
+  pure def cfgLatUs(coding: int, tg: int): int =
+    if (coding == 2 and tg == 2) 108
+    else if (coding == 2 and tg == 1) 110
+    else if (coding == 2 and tg == 0) 128
+    else if (coding == 1 and tg == 2) 188
+    else if (coding == 1 and tg == 1) 195
+    else 410
+
+  // Feasibility-First Composable Dominance (Lean Theorem 5 & Theorem 9)
+  pure def feasibilityFirstDominates(cAdm: bool, cLat: int, iAdm: bool, iLat: int): bool =
+    if (cAdm and not(iAdm)) true
+    else if (not(cAdm) and iAdm) false
+    else cLat < iLat
+
+  // Two-Window Steady-State Confirmation (Lean Theorem 11)
+  pure def twoWindowEffectiveJr(w1JrPct: int, w2JrPct: int): int =
+    if (w1JrPct <= 135) w1JrPct
+    else if (w2JrPct < w1JrPct) w2JrPct
+    else w1JrPct
+
+  // Median-of-3 / Max-of-3 order statistics (Lean Theorem 19)
+  pure def median3(a: int, b: int, c: int): int =
+    if (a <= b) (if (b <= c) b else if (a <= c) c else a)
+    else (if (a <= c) a else if (b <= c) c else b)
+
+  pure def max3(a: int, b: int, c: int): int =
+    val m2 = if (b >= c) b else c
+    if (a >= m2) a else m2
+
+  // Working-Set-Gated Monotone Hierarchical Roofline (Lean Theorem 21)
+  pure def workingSetMonotoneRooflinePct(physBytes: int, cacheCap: int, bw: int, peakDram: int, peakL2: int): int =
+    val denom = if (cacheCap > 0 and physBytes > 0 and physBytes <= cacheCap) peakL2 else peakDram
+    val raw = (100 * bw) / denom
+    if (raw > 100) 100 else raw
+
+  // Ambiguity-Band Floor for Two-Window Tail-Jitter Discharge (Lean Theorem 24)
+  pure def apexAmbiguityBandFloorMilli(maxJrMilli: int): int =
+    1000 + (65 * (maxJrMilli - 1000)) / 100
+
+  // Wave 9 Entropy-Floor Reachable-Tier Physical Infeasibility (Lab Thm 15 / Kontinuum Thm 27)
+  pure def reachableTierBw(bytes: int, cacheCap: int, peakDram: int, peakL2: int): int =
+    if (cacheCap > 0 and bytes > 0 and bytes <= cacheCap) peakL2 else peakDram
+
+  pure def entropyFloorSpeedupInfeasible(
+    baseUs: int, entBytes: int, cacheCap: int, peakDram: int, peakL2: int,
+    boostPct: int, targetSpMilli: int
+  ): bool =
+    val bw = reachableTierBw(entBytes, cacheCap, peakDram, peakL2)
+    (targetSpMilli > 0) and (entBytes > 0) and (bw > 0) and (boostPct >= 100) and
+    (10000 * baseUs * bw * boostPct < targetSpMilli * entBytes)
+
+  pure val initCore: LoopCore = {
+    incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
+    inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
+    reopenCount: 0, plateauStreak: 0, detFailStreak: 0, stutterStreak: 0,
+    halted: false, haltDecision: "running",
+  }
+
+  pure val initTel: AdversarialTelemetry = {
+    inadmissibleTakeoversBlocked: 0, feasibilityRecoveries: 0, quarantineWallsHit: 0,
+    saddleEscapeWins: 0, transientSpikesFiltered: 0, persistentJittersRejected: 0,
+    falsePlateausBlocked: 0, zeroLlmDetWins: 0, detToOracleHandoffs: 0,
+    fourthBoundVetoes: 0, stutterRecoveries: 0, stutterLivelocksBlocked: 0,
+    mode0DredEvictions: 0, reopenEpochStepsReset: 0, openHeadroomContinuations: 0,
+    openHeadroomBasinHalts: 0, crossOpTransferAdmissions: 0, crossOpTransferVetoes: 0,
+    medianCeilingConfirmations: 0, optimisticGlitchesRejected: 0, paretoLosslessLawTransfers: 0,
+    unverifiedLossyLawsBlocked: 0, dramStreamingMonotoneSaturations: 0, cacheResidentMonotoneTiers: 0,
+    confirmedApexDischarges: 0, jitteryApexDischargesBlocked: 0, anchorPinnedCompactions: 0,
+    hysteresisPrefixWindowHits: 0, calmFastPathApexDischarges: 0, borderlineTwoWindowBlocks: 0,
+    paretoEnvelopeCalmWitnessRetained: 0, hydratedReopenZeroOracleWins: 0,
+    dedupAnchorSingleFrontierWins: 0, dedupGqlStrictTokenSavings: 0,
+    calibratedSlcHeadroomExposed: 0, cacheCapacityInconsistencyFlagged: 0,
+    targetInfeasibilityCertified: 0, disjunctiveOrSlaPreserved: 0, telescopingBasinHalts: 0,
+    compoundClimbsPreserved: 0, zeroCostDetPreservedOverVoi: 0, voiDominatedHalts: 0,
+  }
+
+  pure val initSaf: SafetyViolations = {
+    inadmissiblePromotionsCommitted: 0, tornInflightReads: 0, quarantinedReentries: 0,
+    falseInadmissiblePlateaus: 0, persistentJittersAdmitted: 0, oracleStarvations: 0,
+    fourthBoundOverflowsAdmitted: 0, falseStutterAborts: 0, stutterLivelocks: 0,
+    mode0ZombieSlabsLeaked: 0, siblingSlabsCorrupted: 0, reopenDoaFuseTrips: 0,
+    falseZeroHeadroomCertifications: 0, unsafeTransferAdmissions: 0, unmeasuredTransferPromotions: 0,
+    falseCeilingFromGlitch: 0, unverifiedLossyTransfers: 0, rooflineMonotonicityViolations: 0,
+    falseTailJitterApexDischarges: 0, stratum0AnchorEvictions: 0, hysteresisWindowThrashes: 0,
+    borderlineJitterSlips: 0, calmLawWitnessErased: 0, duplicateTurn1Frontiers: 0,
+    falseSlcDramSaturations: 0, falseInfeasibilityDeclarations: 0,
+    inadmissibleInfeasibilityHalts: 0, noisyBasinFuseLivelocks: 0, zeroCostDetBlockedByVoi: 0,
+  }
+
+  pure def allSafetyZero(s: SafetyViolations): bool = and {
+    s.inadmissiblePromotionsCommitted == 0, s.tornInflightReads == 0,
+    s.quarantinedReentries == 0, s.falseInadmissiblePlateaus == 0,
+    s.persistentJittersAdmitted == 0, s.oracleStarvations == 0,
+    s.fourthBoundOverflowsAdmitted == 0, s.falseStutterAborts == 0,
+    s.stutterLivelocks == 0, s.mode0ZombieSlabsLeaked == 0,
+    s.siblingSlabsCorrupted == 0, s.reopenDoaFuseTrips == 0,
+    s.falseZeroHeadroomCertifications == 0, s.unsafeTransferAdmissions == 0,
+    s.unmeasuredTransferPromotions == 0, s.falseCeilingFromGlitch == 0,
+    s.unverifiedLossyTransfers == 0, s.rooflineMonotonicityViolations == 0,
+    s.falseTailJitterApexDischarges == 0, s.stratum0AnchorEvictions == 0,
+    s.hysteresisWindowThrashes == 0, s.borderlineJitterSlips == 0,
+    s.calmLawWitnessErased == 0, s.duplicateTurn1Frontiers == 0,
+    s.falseSlcDramSaturations == 0, s.falseInfeasibilityDeclarations == 0,
+    s.inadmissibleInfeasibilityHalts == 0, s.noisyBasinFuseLivelocks == 0,
+    s.zeroCostDetBlockedByVoi == 0,
+  }
+}

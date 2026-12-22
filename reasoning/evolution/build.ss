@@ -50,6 +50,7 @@
         "features/causal-anti-collapse/signals"
         "features/causal-anti-collapse/objects"
         "features/optimizer/objects"
+        "features/optimizer/halt-target-envelope"
         "features/optimizer/graph-loop-projection"
         "features/optimizer/wave-runner"
         "features/optimizer/superwave-mixin"
