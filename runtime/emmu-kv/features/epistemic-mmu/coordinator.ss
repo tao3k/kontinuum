@@ -16,11 +16,11 @@
 ;;;       6. Columnar `Super32` NEON exact attention pruning
 
 (import :std/sync/atomic
+        :std/sync/completion
         :tao3k/kontinuum/std/algorithms/content-packstore
         "./arena.ss"
         "./policy.ss"
-        "./frame.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
+        "./frame.ss")
 
 (export (struct-out emmu-packstore)
         (struct-out emmu-pack-stats)
@@ -47,7 +47,8 @@
   ((ptr        : :t)
    (path       : :string)
    (closed-b   : :t)   ;; atomic-fxbox: 0=open, 1=closed exact-once
-   (inflight-b : :t))  ;; atomic-fxbox: active native borrows
+   (inflight-b : :t)   ;; atomic-fxbox: active native borrows
+   (drain-comp : Completion))
   transparent: #t
   final: #t)
 
@@ -59,7 +60,10 @@
        (if (emmu-pack-closed? __ps)
          fail-val
          (begin body ...))
-       (atomic-fxbox-fetch-add! (emmu-packstore-inflight-b __ps) -1 (memory-order release))))))
+       (let ((prev (atomic-fxbox-fetch-add! (emmu-packstore-inflight-b __ps) -1 (memory-order acquire-release))))
+         (when (and (fx= prev 1)
+                    (not (fx= (atomic-fxbox-ref (emmu-packstore-closed-b __ps) (memory-order acquire)) 0)))
+           (completion-try-post! (emmu-packstore-drain-comp __ps) #t)))))))
 
 (defstruct emmu-pack-stats
   ((generation        : :fixnum)
@@ -86,20 +90,19 @@
                      (blob-cap : :fixnum) (arena-cap-bytes : :fixnum))
   (let ((p (packstore-open path dir-cap blob-cap arena-cap-bytes)))
     (unless p (error "emmu-pack-open failed" path dir-cap blob-cap arena-cap-bytes))
-    (make-emmu-packstore p path (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (make-emmu-packstore p path (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-completion 'emmu-pack-drain))))
 
 (def (emmu-pack-closed? (ps : emmu-packstore)) => :boolean
   (or (not (fx= (atomic-fxbox-ref (emmu-packstore-closed-b ps) (memory-order acquire)) 0))
       (not (emmu-packstore-ptr ps))))
 
-;; Exact-once close draining all active inflight borrows before freeing native ptr.
+;; Exact-once event-driven close draining all active inflight borrows via `:std/sync/completion`.
 (def (emmu-pack-close! (ps : emmu-packstore)) => :boolean
   (if (fx= (atomic-fxbox-swap! (emmu-packstore-closed-b ps) 1 (memory-order acquire-release)) 0)
     (begin
-      (let drain ()
-        (when (fx> (atomic-fxbox-ref (emmu-packstore-inflight-b ps) (memory-order acquire)) 0)
-          (host-thread-yield!)
-          (drain)))
+      (when (fx= (atomic-fxbox-ref (emmu-packstore-inflight-b ps) (memory-order acquire)) 0)
+        (completion-try-post! (emmu-packstore-drain-comp ps) #t))
+      (completion-wait! (emmu-packstore-drain-comp ps))
       (when (emmu-packstore-ptr ps)
         (packstore-close! (emmu-packstore-ptr ps))
         (emmu-packstore-ptr-set! ps #f))
@@ -164,7 +167,8 @@
    (super32    : emmu-super32-slab)  ; Columnar Super32 exact attention pruner
    (policy     : emmu-model-policy)  ; Universal POO model policy
    (closed-b   : :t)                 ; atomic-fxbox: 0=open, 1=closed exact-once
-   (inflight-b : :t))                ; atomic-fxbox: active coordinator borrows
+   (inflight-b : :t)                 ; atomic-fxbox: active coordinator borrows
+   (drain-comp : Completion))
   transparent: #t
   final: #t)
 
@@ -176,7 +180,10 @@
        (if (emmu-coordinator-closed? __c)
          fail-val
          (begin body ...))
-       (atomic-fxbox-fetch-add! (emmu-coordinator-inflight-b __c) -1 (memory-order release))))))
+       (let ((prev (atomic-fxbox-fetch-add! (emmu-coordinator-inflight-b __c) -1 (memory-order acquire-release))))
+         (when (and (fx= prev 1)
+                    (not (fx= (atomic-fxbox-ref (emmu-coordinator-closed-b __c) (memory-order acquire)) 0)))
+           (completion-try-post! (emmu-coordinator-drain-comp __c) #t)))))))
 
 (defstruct emmu-coord-receipt
   ((admitted?         : :boolean)
@@ -202,7 +209,7 @@
          (arena (emmu-arena-create arena-slots))
          (ps    (emmu-pack-open pack-path pack-dir-cap pack-blob-cap pack-arena-bytes))
          (s32   (emmu-super32-create s32-blocks s32-head-dim)))
-    (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-completion 'emmu-coord-drain))))
 
 ;; Pure POO profile-driven constructor: derives Super32 head-dim and retention
 ;; policy automatically from `model-profile` + optional `policy-override` child prototype.
@@ -219,19 +226,18 @@
          (arena (emmu-arena-create arena-slots))
          (ps    (emmu-pack-open pack-path pack-dir-cap pack-blob-cap pack-arena-bytes))
          (s32   (emmu-super32-create s32-blocks dim)))
-    (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-completion 'emmu-coord-drain))))
 
 (def (emmu-coordinator-closed? (coord : emmu-coordinator)) => :boolean
   (not (fx= (atomic-fxbox-ref (emmu-coordinator-closed-b coord) (memory-order acquire)) 0)))
 
-;; Exact-once coordinator close draining inflight ops before releasing resources.
+;; Exact-once event-driven coordinator close draining inflight ops via `:std/sync/completion`.
 (def (emmu-coordinator-close! (coord : emmu-coordinator)) => :boolean
   (if (fx= (atomic-fxbox-swap! (emmu-coordinator-closed-b coord) 1 (memory-order acquire-release)) 0)
     (begin
-      (let drain ()
-        (when (fx> (atomic-fxbox-ref (emmu-coordinator-inflight-b coord) (memory-order acquire)) 0)
-          (host-thread-yield!)
-          (drain)))
+      (when (fx= (atomic-fxbox-ref (emmu-coordinator-inflight-b coord) (memory-order acquire)) 0)
+        (completion-try-post! (emmu-coordinator-drain-comp coord) #t))
+      (completion-wait! (emmu-coordinator-drain-comp coord))
       (emmu-super32-close! (emmu-coordinator-super32 coord))
       (emmu-pack-close! (emmu-coordinator-packstore coord))
       (emmu-arena-close! (emmu-coordinator-arena coord))

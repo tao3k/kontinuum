@@ -109,6 +109,7 @@
         "mimo-wave-coalescer"
         "device-cps-annihilation-driver"
         "persistent-megakernel-rewriter"
+        "actor-staging-overlap"
         "pre-wired-transient-staging"
         "expert-slab-split-ind-core"
         "expert-slab-split-ind-assemble"

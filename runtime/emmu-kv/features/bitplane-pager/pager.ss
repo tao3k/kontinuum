@@ -12,6 +12,7 @@
 
 (import :std/vector/u8vector
         :std/sync/atomic
+        :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -21,7 +22,6 @@
         "types.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-info host-storage-open-input-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-read-subu8vector!))
 
 (export BitplanePager.
@@ -49,6 +49,7 @@
   handle-box:    #f
   closed-box:    #f
   inflight-box:  #f
+  drain-comp:    #f
   upgrade-mu:    #f
   upgrade-masks: #f
   hdr-u64:       #f
@@ -110,12 +111,13 @@
             handle-box:    (make-atomic-box #t)
             closed-box:    (make-atomic-fxbox 0)
             inflight-box:  (make-atomic-fxbox 0)
+            drain-comp:    (make-completion 'bitplane-pager-drain)
             upgrade-mu:    (make-completion-fifo-gate 'kont-bitplane-upgrade-masks)
             upgrade-masks: (make-hash-table-eq)
             hdr-u64:       (u64vector n-rows n-cols p0-off p0-b p1-off p1-b)
             kbp-path:      p-kbp-path)))))
 
-;; Atomic close latch + in-flight borrow drain preventing torn teardown or use-after-close.
+;; Atomic close latch + event-driven `:std/sync/completion` in-flight borrow drain.
 (def (%bp-begin-borrow! bp) => :boolean
   (let ((cb (and bp (.@ bp closed-box)))
         (ib (and bp (.@ bp inflight-box)))
@@ -126,31 +128,40 @@
         (atomic-fxbox-fetch-add! ib 1 (memory-order acquire-release))
         (if (fx= (atomic-fxbox-ref cb (memory-order acquire)) 1)
           (begin
-            (atomic-fxbox-fetch-add! ib -1 (memory-order release))
+            (let ((prev (atomic-fxbox-fetch-add! ib -1 (memory-order acquire-release)))
+                  (dc   (.@ bp drain-comp)))
+              (when (and (fx= prev 1) (Completion? dc))
+                (completion-try-post! dc #t)))
             #f)
           #t)))))
 
 (def (%bp-end-borrow! bp) => :void
-  (let ((ib (and bp (.@ bp inflight-box))))
+  (let ((ib (and bp (.@ bp inflight-box)))
+        (cb (and bp (.@ bp closed-box)))
+        (dc (and bp (.@ bp drain-comp))))
     (when ib
-      (atomic-fxbox-fetch-add! ib -1 (memory-order release))))
+      (let ((prev (atomic-fxbox-fetch-add! ib -1 (memory-order acquire-release))))
+        (when (and (fx= prev 1)
+                   cb
+                   (fx= (atomic-fxbox-ref cb (memory-order acquire)) 1)
+                   (Completion? dc))
+          (completion-try-post! dc #t)))))
   (void))
 
 (def (close-bitplane-pager! bp)
   (when bp
     (let ((cb (and bp (.@ bp closed-box)))
           (ib (and bp (.@ bp inflight-box)))
+          (dc (and bp (.@ bp drain-comp)))
           (bx (and bp (.@ bp handle-box)))
           (mu (and bp (.@ bp upgrade-mu)))
           (ht (and bp (.@ bp upgrade-masks))))
       (when cb (atomic-fxbox-swap! cb 1 (memory-order acquire-release)))
       (when bx (atomic-box-set! bx #f))
-      (when ib
-        (let lp ((spins 0))
-          (when (and (fx> (atomic-fxbox-ref ib (memory-order acquire)) 0)
-                     (fx< spins 10000))
-            (host-thread-yield!)
-            (lp (fx+ spins 1)))))
+      (when (and ib (Completion? dc))
+        (when (fx= (atomic-fxbox-ref ib (memory-order acquire)) 0)
+          (completion-try-post! dc #t))
+        (completion-wait! dc))
       (when (and mu ht)
         (with-completion-fifo-gate mu
           (hash-clear! ht))))))

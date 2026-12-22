@@ -12,6 +12,7 @@
 ;;; and `std/` algorithms (`std/ops/hash-ops`, `std/ops/tensor-ops`, `std/algorithms/stratified-quant`).
 
 (import :std/sync/atomic
+        :std/sync/completion
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-get-or-init!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
@@ -35,7 +36,6 @@
                  host-wake-pipe-open host-wake-pipe-drain!
                  host-wake-pipe-wait-input! host-wake-pipe-close!
                  host-device-foreign-handle?)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath))
 
 (export metal-eval-reset-worker!
@@ -603,6 +603,7 @@
 (def *cap-dev-box*   (make-atomic-box #f))
 (def *cap-inflight-b*(make-atomic-fxbox 0))
 (def *cap-closing-b* (make-atomic-fxbox 0))
+(def *cap-drain-box* (make-atomic-box #f))
 (def *cap-slot-rr-b* (make-atomic-fxbox 0))
 (def *cap-slot-gates*
   (vector (make-completion-fifo-gate 'mtl-lib-slot-0)
@@ -627,7 +628,12 @@
           default-val
           (let ((d (%cap-dev!)))
             (if (not d) default-val (fn d))))
-        (atomic-fxbox-fetch-sub! *cap-inflight-b* 1 (memory-order release))))))
+        (let ((prev (atomic-fxbox-fetch-sub! *cap-inflight-b* 1 (memory-order acquire-release))))
+          (when (and (fx= prev 1)
+                     (not (fx= (atomic-fxbox-ref *cap-closing-b* (memory-order acquire)) 0)))
+            (let ((dc (atomic-box-ref *cap-drain-box* (memory-order acquire))))
+              (when (Completion? dc)
+                (completion-try-post! dc #t)))))))))
 
 (def (%cap-ops-u32-valid? ops-u32 n-ops)
   (let lp ((op 0))
@@ -732,17 +738,20 @@
      (if (fx= (mtl-cap-buf-free! handle-id) 0) 1 0))
     ((fx= kind 2)
      (with-completion-fifo-gate *cap-mu*
-       (atomic-fxbox-set! *cap-closing-b* 1 (memory-order release))
-       (unwind-protect
-         (begin
-           (let drain ()
-             (when (fx> (atomic-fxbox-ref *cap-inflight-b* (memory-order acquire)) 0)
-               (host-thread-yield!)
-               (drain)))
-           (let ((d (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release))))
-             (when d
-               (%eval-close-dev! d))))
-         (atomic-fxbox-set! *cap-closing-b* 0 (memory-order release))))
+       (let ((dc (make-completion 'mtl-cap-close-drain)))
+         (atomic-box-set! *cap-drain-box* dc (memory-order release))
+         (atomic-fxbox-set! *cap-closing-b* 1 (memory-order acquire-release))
+         (unwind-protect
+           (begin
+             (when (fx= (atomic-fxbox-ref *cap-inflight-b* (memory-order acquire)) 0)
+               (completion-try-post! dc #t))
+             (completion-wait! dc)
+             (let ((d (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release))))
+               (when d
+                 (%eval-close-dev! d))))
+           (begin
+             (atomic-box-set! *cap-drain-box* #f (memory-order release))
+             (atomic-fxbox-set! *cap-closing-b* 0 (memory-order release))))))
      1)
     (else 1)))
 

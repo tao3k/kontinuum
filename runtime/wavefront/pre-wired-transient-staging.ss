@@ -32,15 +32,8 @@
                  actor-staging-stripe-count)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-processor-count)
-        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
-                 default-ws-pool-for-each-range!
-                 default-ws-pool-submit-async!
-                 ws-pool-await-async!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
-                 kont-actor-scheduler
-                 current-wave-actor-scheduler
-                 actor-exec-coop-yield-enabled?
-                 actor-exec-actor-yield!)
+        (only-in "./actor-staging-overlap.ss"
+                 actor-staging-overlap-dispatch!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib overram-calm-burst-upper-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
@@ -629,26 +622,12 @@
                           (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?)))
                      (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
                        (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2))))))
-            (cond
-              ((fx<= eff-w 1)
-               (let lp ((s 0)) (when (fx< s cnt) (stage-slot! s) (lp (fx+ s 1)))))
-              ((actor-exec-coop-yield-enabled? 'cold-expert-staging)
-               (let* ((coop-w (fxmax 1 (fxmin eff-w (fxmax 1 (fx- procs 1)))))
-                      (h      (default-ws-pool-submit-async!
-                                coop-w cnt
-                                (lambda (_tid _scratch lo hi)
-                                  (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
-                                1)))
-                 (actor-exec-actor-yield!
-                   (:- (current-wave-actor-scheduler) kont-actor-scheduler)
-                   'cold-expert-staging h)
-                 (ws-pool-await-async! h)))
-              (else
-               (default-ws-pool-for-each-range!
-                 eff-w cnt
-                 (lambda (_tid _scratch lo hi)
-                   (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
-                 1)))))
+            (actor-staging-overlap-dispatch!
+              #f cnt
+              (lambda (_tid _scratch lo hi)
+                (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
+              ev?
+              eff-workers: eff-w)))
         (let ((rl (pre-wired-transient-staging-ring-slot-layer stg))
               (re (pre-wired-transient-staging-ring-slot-eid stg))
               (ru (pre-wired-transient-staging-ring-used-slots stg)))
