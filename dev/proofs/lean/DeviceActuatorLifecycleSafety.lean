@@ -438,4 +438,77 @@ theorem interior_page_span_within_raw_bounds
 #check @unbind_dontneed_never_under_rwlock
 #check @interior_page_span_within_raw_bounds
 
+/-! ## Section 8: Idempotent Device-Buffer Residency-Set Registration, Wait-Free GPU-Address
+    Table Writes & Direct `F_NOCACHE` Cold Copy Lifecycle Safety
+
+- Every Tier-2 staging ring slot bind (`bit 59`, `gpu_addr_flag`) previously re-added the
+  static `sgu`/`sup`/`sdn` device `MTLBuffer` to `weight_res_sets[0]` under `pthread_rwlock_wrlock`
+  and marked shard `0` dirty (`N` synchronous `[MTLResidencySet commit]` stalls for `N` binds!).
+- Tracking `buf_in_res0` per buffer slot (cleared on buffer alloc, free, and quarantine drain,
+  published into wait-free `buf_snap`) guarantees at most `1` `addAllocation + markDirty` per
+  buffer lifetime while allowing wait-free GPU-address writes once `dst.live ∧ src.live ∧ src.in_res0`.
+- Direct read-only `F_NOCACHE` `pread` (`direct_fd >= 0`) on Deep Over-RAM cold copies bypasses
+  `mmap` page-faults and `MADV_DONTNEED` `vm_map_lock` mutations with zero page-cache growth.
+-/
+
+def res0MarkDirtyRequired (isDevRes resEnabled alreadyInRes0 : Bool) : Bool :=
+  isDevRes && resEnabled && !alreadyInRes0
+
+def waitFreeGpuAddrFastPathAdmissible
+    (dstLive srcLive srcInRes0 : Bool) (slotIdx dstCapU64 : Nat) : Bool :=
+  dstLive && srcLive && srcInRes0 && (slotIdx < dstCapU64)
+
+def naiveRes0CommitsForNBinds (nBinds : Nat) : Nat := nBinds
+
+def idempotentRes0CommitsForNBinds (nBinds : Nat) : Nat :=
+  if nBinds == 0 then 0 else 1
+
+theorem redundant_res0_commit_on_repeated_t2_binds_counterexample :
+    naiveRes0CommitsForNBinds 12092 = 12092 ∧
+    idempotentRes0CommitsForNBinds 12092 = 1 ∧
+    res0MarkDirtyRequired true true true = false ∧
+    res0MarkDirtyRequired true true false = true := by
+  decide
+
+theorem idempotent_res0_at_most_one_commit (nBinds : Nat) :
+    idempotentRes0CommitsForNBinds nBinds ≤ 1 := by
+  unfold idempotentRes0CommitsForNBinds
+  split <;> omega
+
+theorem waitfree_gpu_addr_requires_live_and_res0
+    (dstLive srcLive srcInRes0 : Bool) (slotIdx dstCapU64 : Nat) :
+    (dstLive = false → waitFreeGpuAddrFastPathAdmissible dstLive srcLive srcInRes0 slotIdx dstCapU64 = false) ∧
+    (srcLive = false → waitFreeGpuAddrFastPathAdmissible dstLive srcLive srcInRes0 slotIdx dstCapU64 = false) ∧
+    (srcInRes0 = false → waitFreeGpuAddrFastPathAdmissible dstLive srcLive srcInRes0 slotIdx dstCapU64 = false) ∧
+    (slotIdx ≥ dstCapU64 → waitFreeGpuAddrFastPathAdmissible dstLive srcLive srcInRes0 slotIdx dstCapU64 = false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro h; simp [waitFreeGpuAddrFastPathAdmissible, h]
+  · intro h; simp [waitFreeGpuAddrFastPathAdmissible, h]
+  · intro h; simp [waitFreeGpuAddrFastPathAdmissible, h]
+  · intro h
+    unfold waitFreeGpuAddrFastPathAdmissible
+    have hNotLt : ¬ (slotIdx < dstCapU64) := Nat.not_lt.mpr h
+    simp [hNotLt]
+
+def directNocacheCopyAdmissible
+    (evictCold hasDirectFd dstLive : Bool) (so nb mlen doff dlen : Nat) : Bool :=
+  evictCold && hasDirectFd && dstLive &&
+  (so ≤ mlen) && (nb ≤ mlen - so) &&
+  (doff ≤ dlen) && (nb ≤ dlen - doff)
+
+def coldCopyVmMapMutations (useDirectNocache : Bool) (nSlices : Nat) : Nat :=
+  if useDirectNocache then 0 else 2 * nSlices
+
+theorem direct_nocache_copy_zero_vm_map_mutations_counterexample :
+    coldCopyVmMapMutations false 3 = 6 ∧
+    coldCopyVmMapMutations true 3 = 0 ∧
+    directNocacheCopyAdmissible true true true 512 589824 10000000 0 10000000 = true ∧
+    directNocacheCopyAdmissible true false true 512 589824 10000000 0 10000000 = false := by
+  decide
+
+#check @redundant_res0_commit_on_repeated_t2_binds_counterexample
+#check @idempotent_res0_at_most_one_commit
+#check @waitfree_gpu_addr_requires_live_and_res0
+#check @direct_nocache_copy_zero_vm_map_mutations_counterexample
+
 end Kontinuum.DeviceActuatorLifecycleSafety

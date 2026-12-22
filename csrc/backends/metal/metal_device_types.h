@@ -91,6 +91,7 @@ typedef struct {
     uint64_t  mmap_len;
     uint32_t  chunk_base;
     uint32_t  n_chunks;
+    int       direct_fd;
 } kont_gpu_mmap_reg_t;
 
 typedef struct kont_gpu_mmap_snap {
@@ -102,7 +103,9 @@ typedef struct kont_gpu_mmap_snap {
 typedef struct {
     void     *contents;
     uint64_t  length;
+    uint64_t  gpu_address;
     uint8_t   live;
+    uint8_t   in_res0;
 } kont_gpu_buf_view_t;
 
 typedef struct kont_gpu_buf_snap {
@@ -174,6 +177,7 @@ struct kont_gpu_device {
 
     id<MTLBuffer> __strong               *bufs;
     uint8_t                              *buf_states;
+    uint8_t                              *buf_in_res0;
     uint64_t                             *buf_retire_epoch;
     uint32_t                              n_bufs;
     uint32_t                              cap_bufs;
@@ -284,20 +288,23 @@ static int dev_grow_bufs_locked(kont_gpu_device_t *d, uint32_t need) {
     if (nc > KONT_GPU_BUF_DUMMY) return 0;
     id<MTLBuffer> __strong *n_bufs = (id<MTLBuffer> __strong *)calloc(nc, sizeof(*n_bufs));
     uint8_t  *n_states = (uint8_t *)calloc(nc, sizeof(*n_states));
+    uint8_t  *n_res0   = (uint8_t *)calloc(nc, sizeof(*n_res0));
     uint64_t *n_epochs = (uint64_t *)calloc(nc, sizeof(*n_epochs));
-    if (!n_bufs || !n_states || !n_epochs) {
-        free(n_bufs); free(n_states); free(n_epochs);
+    if (!n_bufs || !n_states || !n_res0 || !n_epochs) {
+        free(n_bufs); free(n_states); free(n_res0); free(n_epochs);
         return 0;
     }
     for (uint32_t i = 0u; i < d->n_bufs; ++i) {
         n_bufs[i] = d->bufs[i];
         d->bufs[i] = nil;
         n_states[i] = d->buf_states[i];
+        n_res0[i]   = d->buf_in_res0[i];
         n_epochs[i] = d->buf_retire_epoch[i];
     }
-    free(d->bufs); free(d->buf_states); free(d->buf_retire_epoch);
+    free(d->bufs); free(d->buf_states); free(d->buf_in_res0); free(d->buf_retire_epoch);
     d->bufs             = n_bufs;
     d->buf_states       = n_states;
+    d->buf_in_res0      = n_res0;
     d->buf_retire_epoch = n_epochs;
     d->cap_bufs         = nc;
     return 1;
@@ -388,14 +395,18 @@ static void dev_publish_buf_snap_locked(kont_gpu_device_t *d) {
     snap->n_bufs = n;
     for (uint32_t i = 0u; i < n; ++i) {
         if (d->buf_states[i] == KONT_SLOT_LIVE && d->bufs[i]) {
-            snap->entries[i].contents = (d->bufs[i].storageMode == MTLStorageModePrivate)
+            snap->entries[i].contents    = (d->bufs[i].storageMode == MTLStorageModePrivate)
                 ? NULL : [d->bufs[i] contents];
-            snap->entries[i].length   = (uint64_t)d->bufs[i].length;
-            snap->entries[i].live     = 1u;
+            snap->entries[i].length      = (uint64_t)d->bufs[i].length;
+            snap->entries[i].gpu_address = (uint64_t)[d->bufs[i] gpuAddress];
+            snap->entries[i].live        = 1u;
+            snap->entries[i].in_res0     = d->buf_in_res0[i];
         } else {
-            snap->entries[i].contents = NULL;
-            snap->entries[i].length   = 0ULL;
-            snap->entries[i].live     = 0u;
+            snap->entries[i].contents    = NULL;
+            snap->entries[i].length      = 0ULL;
+            snap->entries[i].gpu_address = 0ULL;
+            snap->entries[i].live        = 0u;
+            snap->entries[i].in_res0     = 0u;
         }
     }
     kont_gpu_buf_snap_t *old = atomic_load_explicit(&d->buf_snap, memory_order_relaxed);
@@ -480,7 +491,7 @@ static void dev_advance_epoch_and_drain_collecting_locked(
         if (d->buf_states[i] == KONT_SLOT_QUARANTINED) {
             if (d->buf_retire_epoch[i] <= comp_ep) {
                 if (d->bufs[i]) {
-                    if (d->weight_res_enabled && d->weight_res_sets[0]) {
+                    if (d->weight_res_enabled && d->weight_res_sets[0] && d->buf_in_res0[i]) {
                         [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] removeAllocation:d->bufs[i]];
                         dev_mark_res_dirty_locked(d, 0u);
                     }
@@ -488,6 +499,7 @@ static void dev_advance_epoch_and_drain_collecting_locked(
                 }
                 d->bufs[i] = nil;
                 d->buf_states[i] = KONT_SLOT_FREE;
+                d->buf_in_res0[i] = 0u;
                 d->buf_retire_epoch[i] = 0ULL;
                 buf_changed = 1;
             } else {
@@ -675,9 +687,22 @@ static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_pat
     close(fd);
     if (base == MAP_FAILED) return -1;
 
+    /* Dedicated read-only `F_NOCACHE` + `F_RDAHEAD=0` descriptor for zero-VM-fault
+     * Deep Over-RAM cold staging (`DeviceActuatorLifecycleSafety.lean` Section 8). */
+    int dfd = open(file_path, O_RDONLY);
+    if (dfd >= 0) {
+#ifdef F_NOCACHE
+        (void)fcntl(dfd, F_NOCACHE, 1);
+#endif
+#ifdef F_RDAHEAD
+        (void)fcntl(dfd, F_RDAHEAD, 0);
+#endif
+    }
+
     size_t plen = strlen(file_path);
     char *dup = (char *)malloc(plen + 1u);
     if (!dup) {
+        if (dfd >= 0) close(dfd);
         munmap(base, (size_t)mlen);
         return -1;
     }
@@ -688,10 +713,12 @@ static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_pat
     d->mmaps[idx].mmap_len   = mlen;
     d->mmaps[idx].chunk_base = 0u;
     d->mmaps[idx].n_chunks   = 0u;
+    d->mmaps[idx].direct_fd  = dfd;
     if (need_coarse_chunks) {
         uint32_t cbase = 0u, nc = 0u;
         if (!dev_map_zc_chunks_locked(d, idx, base, mlen, &cbase, &nc)) {
             d->n_mmaps--;
+            if (dfd >= 0) close(dfd);
             free(dup);
             munmap(base, (size_t)mlen);
             return -1;

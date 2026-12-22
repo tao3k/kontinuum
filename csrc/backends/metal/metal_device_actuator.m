@@ -113,6 +113,10 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
         free(d->mmap_chunks); free(d->chunk_starts); free(d->chunk_lens);
         free(d->chunk_states); free(d->chunk_dedicated); free(d->chunk_mmaps);
         for (uint32_t i = 0u; i < d->n_mmaps; ++i) {
+            if (d->mmaps[i].direct_fd >= 0) {
+                close(d->mmaps[i].direct_fd);
+                d->mmaps[i].direct_fd = -1;
+            }
             if (d->mmaps[i].mmap_base && d->mmaps[i].mmap_len > 0ULL) {
                 munmap(d->mmaps[i].mmap_base, (size_t)d->mmaps[i].mmap_len);
             }
@@ -125,7 +129,7 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
             if (d->bufs[i]) [d->bufs[i] setPurgeableState:MTLPurgeableStateEmpty];
             d->bufs[i] = nil;
         }
-        free(d->bufs); free(d->buf_states); free(d->buf_retire_epoch);
+        free(d->bufs); free(d->buf_states); free(d->buf_in_res0); free(d->buf_retire_epoch);
         free(d->weights); free(d->weight_states); free(d->weight_retire_epoch);
         for (uint32_t i = 0u; i < KONT_GPU_MAX_LIB_SLOTS; ++i) {
             d->libs[i] = nil;

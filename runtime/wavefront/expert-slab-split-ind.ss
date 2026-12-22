@@ -35,6 +35,7 @@
                  live-recurrent-split-recovery-bounds
                  ics-bkl-mode-b-max-layer-misses
                  split-ind-bailout-cooldown split-ind-rate-gated-bailout?
+                 split-ind-in-place-resume-dominates-bailout?
                  split-ind-next-consec-clean split-ind-wave-end-cooldown
                  split-ind-oopp-sb-cache-admissible?
                  split-ind-batch-cold-compile-observed?
@@ -555,16 +556,18 @@
                                                (fxarithmetic-shift-right (u32vector-ref flv pi) 8)
                                                -1))
                                     (root-b  (split-ind-root-row B gdn-ro (graph-tape-encoder-shortlist-len enc)))
-                                    ;; Single-CB In-Place `Plan(mk)` Suffix-Resume (`InPlacePlanMissResumeLaw.lean`):
+                                    ;; Single-CB In-Place `Plan(mk)` Suffix-Resume (`InPlacePlanMissResumeLaw.lean`
+                                    ;; + `CoupledRateDistortionPhaseTransitionLaw.lean` §4e):
                                     ;; Stages missing experts into Tier-1/Tier-2 (`e2addr`) and immediately resumes
-                                    ;; `uA[prec .. nA)` in ONE CB (`M+1` vs `2M+1` CBs, 0 recurrent double-updates,
-                                    ;; single-shot `mk != last-res-mk` fail-closed termination).
+                                    ;; `uA[prec .. nA)` in ONE CB (`M+1` vs `rem + m` serial CBs with cooldown lockout;
+                                    ;; single-shot `mk != last-res-mk` guarantees bounded `<= m` termination).
+                                    (dom-res? (split-ind-in-place-resume-dominates-bailout?
+                                                (and ig-used? #t) (and cmp-used? #t)
+                                                (and conc1? #t) (procedure? stager)))
                                     (resumed?
-                                      (and (procedure? stager)
-                                           ig-used? cmp-used? (not conc1?)
+                                      (and dom-res?
                                            (not (fx= mk last-res-mk))
                                            (fx>= prec 2) (fx< prec nA)
-                                           (not (split-ind-rate-gated-bailout? nm mk m max-mm))
                                            (and (stager miss-li B root-b eff-fl-root fl-spec kmin-r) #t))))
                                (if resumed?
                                  (begin

@@ -52,6 +52,7 @@
   split-ind-bailout-cooldown
   split-ind-subrange-is-prefill?
   split-ind-rate-gated-bailout?
+  split-ind-in-place-resume-dominates-bailout?
   overram-calm-burst-upper-cap
   split-ind-next-consec-clean
   split-ind-wave-end-cooldown
@@ -266,6 +267,15 @@
   (and (fx>= nm max-mm)
        (fx<= (fx+ mk 4) m)
        (fx> (fx* 2 nm) (fx+ mk 1))))
+
+;; Pure Lean-bound dominance predicate (`CoupledRateDistortionPhaseTransitionLaw.lean` Section 4e):
+;; in hardware-indirect compact single-superblock mode (`ig-used? && cmp-used? && !conc-used? && has-stager?`),
+;; in-place `Plan(m)` suffix-resume (`M_rem + 1` CBs, `0` cooldown) strictly dominates serial
+;; `run-exact-subrange!` bailout (`rem + m` synchronous CBs with next-token `cooldown = 1`).
+(def (split-ind-in-place-resume-dominates-bailout?
+       (ig-used? : :boolean) (cmp-used? : :boolean)
+       (conc-used? : :boolean) (has-stager? : :boolean)) => :boolean
+  (and ig-used? cmp-used? (not conc-used?) has-stager?))
 
 ;; Pure Lean-bound scale-invariant calm Near-RAM burst cap (`OMR-7`,
 ;; `overramCalmBurstUpperCap`): on calm UMA (`press == 0` and `swp == 0`), lifts the

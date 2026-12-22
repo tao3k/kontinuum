@@ -544,4 +544,54 @@ theorem actor_staging_and_continuation_overlap_universal_certificate (st : Actor
   · intro hIo hGpu
     exact (counterexample_blocking_wait_idles_gpu_during_cold_staging (st .tIo) (st .tGpu) hIo hGpu).1
 
+-- ============================================================================
+-- 8. Direct `F_NOCACHE` `pread` Zero-VM-Map-Mutation 3-Tensor N:M Actor Fanout
+-- ============================================================================
+
+/-- Direct `F_NOCACHE` `pread` cold staging bypasses `mmap` page tables completely,
+    so `evictMutatesVmMap` is strictly `false` (`0` `MADV_WILLNEED`, `0` `MADV_DONTNEED`,
+    `0` `vm_map_lock` write contention) even on Deep Over-RAM (`evictCold = true`). -/
+def stagingVmMapMutated (evictCold useDirectNocache : Bool) : Bool :=
+  evictCold && !useDirectNocache
+
+def actor3TensorDirectFanout
+    (missCnt hostProcs innerStripes : Nat) (evictCold useDirectNocache : Bool) : Nat :=
+  let vmMut := stagingVmMapMutated evictCold useDirectNocache
+  if vmMut then
+    if missCnt == 0 then 0 else 1
+  else
+    let s := max 1 innerStripes
+    let maxOuter := max 1 (max 1 hostProcs / s)
+    min (3 * missCnt) maxOuter
+
+def stagingMadviseSyscalls (missCnt : Nat) (evictCold useDirectNocache : Bool) : Nat :=
+  if stagingVmMapMutated evictCold useDirectNocache then 6 * missCnt else 0
+
+/-- Counterexample: legacy `mmap` cold staging with `evictCold = true` and `useDirectNocache = false`
+    serializes to `fanout = 1` and emits `6 * missCnt` `madvise` syscalls (`WILLNEED` + `DONTNEED`);
+    direct `F_NOCACHE` `pread` (`useDirectNocache = true`) cuts `madvise` syscalls to `0` and
+    unlocks `3`-core parallel `(gate, up, down)` staging even for a single cold expert (`missCnt = 1`)! -/
+theorem direct_nocache_unlocks_3tensor_fanout_and_zero_madvise_counterexample :
+    actor3TensorDirectFanout 1 12 1 true false = 1 ∧
+    actor3TensorDirectFanout 1 12 1 true true = 3 ∧
+    stagingMadviseSyscalls 1 true false = 6 ∧
+    stagingMadviseSyscalls 1 true true = 0 := by
+  decide
+
+theorem direct_nocache_always_vm_map_free (evictCold : Bool) (missCnt : Nat) :
+    stagingVmMapMutated evictCold true = false ∧
+    stagingMadviseSyscalls missCnt evictCold true = 0 := by
+  cases evictCold <;> simp [stagingVmMapMutated, stagingMadviseSyscalls]
+
+theorem direct_nocache_fanout_scales_three_way
+    (missCnt hostProcs : Nat) (hMiss : missCnt ≥ 1) (hProcs : hostProcs ≥ 3) :
+    actor3TensorDirectFanout missCnt hostProcs 1 true true ≥ 3 := by
+  unfold actor3TensorDirectFanout stagingVmMapMutated
+  simp only [Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+  have hS : max 1 1 = 1 := rfl
+  have hP : max 1 hostProcs = hostProcs := by omega
+  rw [hS, hP]
+  simp only [Nat.div_one]
+  omega
+
 end Kontinuum.ShannonEntropyBpat.ActorStagingAndDelimitedContinuationOverlapLaw

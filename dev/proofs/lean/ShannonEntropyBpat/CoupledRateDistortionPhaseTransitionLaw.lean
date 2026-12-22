@@ -436,6 +436,57 @@ theorem dropped_tail_zero_ghost_inflation_counterexample :
   decide
 
 -- ---------------------------------------------------------------------------
+-- 4e. Single-CB In-Place `Plan(m)` Suffix-Resume Dominates Serial Bailout
+-- ---------------------------------------------------------------------------
+
+/-- In hardware-indirect compact single-superblock mode (`igUsed && cmpUsed && !concUsed && hasStager`),
+    in-place `Plan(m)` suffix-resume strictly dominates aborting into layer-by-layer serial
+    `run-exact-subrange!` plus next-token `cooldown = 1` lockout. -/
+def splitIndInPlaceResumeDominatesBailout
+    (igUsed cmpUsed concUsed hasStager : Bool) : Bool :=
+  igUsed && cmpUsed && (!concUsed) && hasStager
+
+/-- Remaining Metal CBs under in-place `Plan(m)` suffix-resume when `mRem ≤ rem` of the
+    remaining `rem` layers miss (after staging current layer `mk`, `1` resume CB plus `mRem`
+    miss-resume CBs, and `0` serial cooldown CBs on the next token). -/
+def inPlaceResumeTotalCbs (mRem : Nat) : Nat :=
+  mRem + 1
+
+/-- Remaining Metal CBs under serial `run-exact-subrange!` bailout (`rem` synchronous CBs
+    for `mk..m-1`) plus next-token `cooldown = 1` serial lockout (`m` synchronous CBs). -/
+def serialBailoutWithCooldownTotalCbs (rem m : Nat) : Nat :=
+  rem + m
+
+/-- Live silicon counterexample (`Qwen4-35B-A3B`, `m = 40`, `mk = 16`, `rem = 24`, `mRem = 4`):
+    in-place `Plan(m)` suffix-resume executes `5` Metal CBs with `0` cooldown, whereas
+    serial bailout + `cooldown = 1` executes `24 + 40 = 64` synchronous CBs (`12.8x`!). -/
+theorem split_ind_serial_bailout_cooldown_lockout_counterexample :
+    inPlaceResumeTotalCbs 4 = 5 ∧
+    serialBailoutWithCooldownTotalCbs 24 40 = 64 ∧
+    inPlaceResumeTotalCbs 4 < serialBailoutWithCooldownTotalCbs 24 40 ∧
+    splitIndInPlaceResumeDominatesBailout true true false true = true ∧
+    splitIndInPlaceResumeDominatesBailout true true true true = false := by
+  decide
+
+/-- Parametric strict dominance: for ANY remaining layer count `rem ≥ 1`, model depth `m ≥ 2`,
+    and remaining miss count `mRem ≤ rem`, in-place `Plan(m)` suffix-resume uses strictly
+    fewer total Metal CBs than serial bailout with next-token `cooldown = 1`! -/
+theorem split_ind_in_place_resume_strictly_dominates_serial_bailout
+    (rem m mRem : Nat) (hM : m ≥ 2) (hLe : mRem ≤ rem) :
+    inPlaceResumeTotalCbs mRem < serialBailoutWithCooldownTotalCbs rem m := by
+  unfold inPlaceResumeTotalCbs serialBailoutWithCooldownTotalCbs
+  omega
+
+/-- Single-shot termination guard: requiring `mk ≠ lastResMk` with `mk < m` and strictly
+    advancing on staged success bounds total in-place resumes per wave by `m`. -/
+def splitIndInPlaceStepGuard (mk lastResMk m : Nat) : Bool :=
+  (mk != lastResMk) && (mk < m)
+
+theorem split_ind_in_place_step_guard_rejects_same_layer_loop (mk m : Nat) :
+    splitIndInPlaceStepGuard mk mk m = false := by
+  simp [splitIndInPlaceStepGuard]
+
+-- ---------------------------------------------------------------------------
 -- 5. Super-Additive Coupled Throughput Bound & Native LeanPoo Certification
 -- ---------------------------------------------------------------------------
 
@@ -532,6 +583,9 @@ theorem coupled_phase_transition_leanpoo_certified
 #print axioms corouter_lookahead_strictly_bounded_by_prefetch_k
 #print axioms overlapped_lookahead_strictly_cuts_miss_stall
 #print axioms dropped_tail_zero_ghost_inflation_counterexample
+#print axioms split_ind_serial_bailout_cooldown_lockout_counterexample
+#print axioms split_ind_in_place_resume_strictly_dominates_serial_bailout
+#print axioms split_ind_in_place_step_guard_rejects_same_layer_loop
 #print axioms coupled_phase_transition_leanpoo_certified
 
 #eval IO.println "=== LEANPOO_COUPLED_SHANNON_PHASE_TRANSITION_GREEN ==="

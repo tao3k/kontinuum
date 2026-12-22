@@ -22,6 +22,7 @@
   actor-staging-qsbr-safe?
   actor-continuation-overlap-admissible?
   actor-staging-decouple-evict?
+  actor-staging-direct-nocache-vm-map-free?
   actor-staging-3tensor-fanout
   staging-ring-hit-admissible?
   staging-ring-write-slot-safe?
@@ -99,6 +100,16 @@
        (miss-cnt : :fixnum)
        (has-evict-actor? : :boolean)) => :boolean
   (and evict-cold? (fx>= miss-cnt 1) has-evict-actor?))
+
+;; Pure Lean-bound Direct `F_NOCACHE` `pread` VM-Map-Free Staging Predicate
+;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` Section 8):
+;; When cold staging reads via `F_NOCACHE` `pread`, `vm_map` is NEVER mutated
+;; (`0` `MADV_WILLNEED`, `0` `MADV_DONTNEED`, `0` `vm_map_lock` contention),
+;; unlocking full `3 * miss-cnt` N:M Actor fan-out on Deep Over-RAM!
+(def (actor-staging-direct-nocache-vm-map-free?
+       (evict-cold? : :boolean)
+       (use-direct-nocache? : :boolean := #t)) => :boolean
+  (and evict-cold? use-direct-nocache?))
 
 ;; Pure Lean-bound 3-tensor disjoint-slice `(gate, up, down)` N:M Actor fan-out (`SMH-1c`):
 ;; flattens `miss-cnt` cold experts into `3 * miss-cnt` data-race-free tasks (`t / 3 -> slot`,

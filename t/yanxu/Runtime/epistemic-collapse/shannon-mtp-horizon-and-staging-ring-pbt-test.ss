@@ -93,7 +93,11 @@
       (check (actor-staging-3tensor-fanout 1 12 1 #t) => 1)
       (check (actor-staging-3tensor-fanout 8 12 1 #t) => 1)
       ;; Zero misses -> 0 workers
-      (check (actor-staging-3tensor-fanout 0 12 1 #f) => 0))
+      (check (actor-staging-3tensor-fanout 0 12 1 #f) => 0)
+      ;; Direct F_NOCACHE pread bypasses vm_map mutations on Deep Over-RAM
+      (check (actor-staging-direct-nocache-vm-map-free? #t #t) => #t)
+      (check (actor-staging-direct-nocache-vm-map-free? #t #f) => #f)
+      (check (actor-staging-direct-nocache-vm-map-free? #f #t) => #f))
 
     (test-case "SMH-1d: Zero-extra-RAM Tier-2 staging ring hit & 3-domain QSBR WAR safety"
       (check (staging-ring-extra-wired-bytes 48 48) => 0)

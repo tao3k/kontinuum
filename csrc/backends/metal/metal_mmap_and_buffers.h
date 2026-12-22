@@ -20,7 +20,7 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
                 atomic_fetch_add_explicit(&d->n_quarantined_slots, 1u, memory_order_release);
             } else {
                 if (d->bufs[bid]) {
-                    if (d->weight_res_enabled && d->weight_res_sets[0]) {
+                    if (d->weight_res_enabled && d->weight_res_sets[0] && d->buf_in_res0[bid]) {
                         [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] removeAllocation:d->bufs[bid]];
                         dev_mark_res_dirty_locked(d, 0u);
                     }
@@ -28,6 +28,7 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
                 }
                 d->bufs[bid] = nil;
                 d->buf_states[bid] = KONT_SLOT_FREE;
+                d->buf_in_res0[bid] = 0u;
                 d->buf_retire_epoch[bid] = 0ULL;
             }
             dev_publish_buf_snap_locked(d);
@@ -64,6 +65,7 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
         }
         d->bufs[id] = b;
         d->buf_states[id] = KONT_SLOT_LIVE;
+        d->buf_in_res0[id] = 0u;
         d->buf_retire_epoch[id] = 0ULL;
         dev_publish_buf_snap_locked(d);
         pthread_rwlock_unlock(&d->lock);
@@ -83,12 +85,31 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
     const uint64_t mmap_only_flag = (1ULL << 60);
     const uint64_t gpu_addr_flag  = (1ULL << 59);
     const uint64_t dontneed_flag  = (1ULL << 58);
-    /* Write resolved 64-bit GPU virtual address into a UMA table slot (`bit 59`). */
+    /* Write resolved 64-bit GPU virtual address into a UMA table slot (`bit 59`).
+     * Wait-free path (`DeviceActuatorLifecycleSafety.lean` Section 8): avoids `wrlock`
+     * and redundant `[weight_res_sets[0] commit]` once a static `DEVICE` buffer is in `res0`. */
     if ((byte_len & gpu_addr_flag) != 0ULL) {
         uint32_t dst_bid  = (uint32_t)(byte_off >> 32);
         uint32_t slot_idx = (uint32_t)(byte_off & 0xFFFFFFFFULL);
         uint32_t src_hdl  = (uint32_t)(byte_len & 0xFFFFFFFFULL);
         int is_dev_res = (src_hdl != KONT_GPU_BUF_DUMMY) && ((src_hdl & KONT_GPU_BUF_TAG_MASK) == KONT_GPU_BUF_DEVICE);
+        const kont_gpu_buf_snap_t *bsnap = atomic_load_explicit(&d->buf_snap, memory_order_acquire);
+        if (bsnap && dst_bid < bsnap->n_bufs && bsnap->entries[dst_bid].live && bsnap->entries[dst_bid].contents) {
+            if (((uint64_t)slot_idx + 1ULL) * 8ULL <= bsnap->entries[dst_bid].length) {
+                if (src_hdl == KONT_GPU_BUF_DUMMY) {
+                    ((uint64_t *)bsnap->entries[dst_bid].contents)[slot_idx] = 0ULL;
+                    return 0;
+                }
+                if (is_dev_res) {
+                    uint32_t src_bid = src_hdl & KONT_GPU_BUF_IDX_MASK;
+                    if (src_bid < bsnap->n_bufs && bsnap->entries[src_bid].live &&
+                        (bsnap->entries[src_bid].in_res0 || !d->weight_res_enabled)) {
+                        ((uint64_t *)bsnap->entries[dst_bid].contents)[slot_idx] = bsnap->entries[src_bid].gpu_address;
+                        return 0;
+                    }
+                }
+            }
+        }
         if (is_dev_res) pthread_rwlock_wrlock(&d->lock);
         else            pthread_rwlock_rdlock(&d->lock);
         if (dst_bid >= d->n_bufs || d->buf_states[dst_bid] != KONT_SLOT_LIVE || !d->bufs[dst_bid]) {
@@ -107,8 +128,13 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
             id<MTLBuffer> sb = dev_resolve_handle_locked(d, src_hdl, &bo);
             if (!sb) { pthread_rwlock_unlock(&d->lock); return -3; }
             if (is_dev_res && d->weight_res_enabled && d->weight_res_sets[0]) {
-                [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] addAllocation:sb];
-                dev_mark_res_dirty_locked(d, 0u);
+                uint32_t src_bid = src_hdl & KONT_GPU_BUF_IDX_MASK;
+                if (src_bid < d->n_bufs && !d->buf_in_res0[src_bid]) {
+                    [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] addAllocation:sb];
+                    d->buf_in_res0[src_bid] = 1u;
+                    dev_mark_res_dirty_locked(d, 0u);
+                    dev_publish_buf_snap_locked(d);
+                }
             }
             gaddr = (uint64_t)[sb gpuAddress] + (uint64_t)bo;
         }
@@ -396,11 +422,13 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
         uint32_t mi = sb & 0x3FFFFFFFu;
         const uint8_t *mbase = NULL;
         uint64_t mlen = 0ULL;
+        int direct_fd = -1;
         /* 100% wait-free C11 acquire reads for BOTH mmap source AND UMA destination buffer! */
         const kont_gpu_mmap_snap_t *snap = atomic_load_explicit(&sd->mmap_snap, memory_order_acquire);
         if (snap && mi < snap->n_mmaps && snap->entries[mi].mmap_base) {
-            mbase = (const uint8_t *)snap->entries[mi].mmap_base;
-            mlen  = snap->entries[mi].mmap_len;
+            mbase     = (const uint8_t *)snap->entries[mi].mmap_base;
+            mlen      = snap->entries[mi].mmap_len;
+            direct_fd = snap->entries[mi].direct_fd;
         }
         const kont_gpu_buf_snap_t *bsnap = atomic_load_explicit(&dd->buf_snap, memory_order_acquire);
         uint8_t *dp = NULL;
@@ -412,7 +440,19 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
         if (!mbase || !bsnap || db >= bsnap->n_bufs || !bsnap->entries[db].live) return -2;
         if (so > mlen || nb > mlen - so || doff > dlen || nb > dlen - doff) return -3;
         if (!dp) return -4;
-        /* Pure single-stripe memcpy: ZERO hidden C/GCD thread pool (Scheme N:M Actors own all parallelism!). */
+        /* Direct `F_NOCACHE` `pread` on Deep Over-RAM cold copies (`DeviceActuatorLifecycleSafety.lean` §8):
+         * ZERO `vm_fault` traps, ZERO `vm_map_lock` mutations, ZERO `MADV_DONTNEED`, ZERO page-cache growth! */
+        if (evict_cold && direct_fd >= 0 && nb > 0ULL) {
+            uint64_t done = 0ULL;
+            int ok_pread = 1;
+            while (done < nb) {
+                ssize_t r = pread(direct_fd, dp + doff + done, (size_t)(nb - done), (off_t)(so + done));
+                if (r <= 0) { ok_pread = 0; break; }
+                done += (uint64_t)r;
+            }
+            if (ok_pread) return 0;
+        }
+        /* Pure single-stripe memcpy fallback: ZERO hidden C/GCD thread pool (Scheme N:M Actors own all parallelism!). */
         if (nb > 0ULL) {
             memcpy(dp + doff, mbase + so, (size_t)nb);
         }

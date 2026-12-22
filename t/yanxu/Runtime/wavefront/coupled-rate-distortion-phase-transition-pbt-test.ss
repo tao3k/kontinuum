@@ -110,4 +110,11 @@
       (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #t #f 0 4) => #f)
       (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #t 0 4) => #f)
       (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #f 4 4) => #f)
-      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #f 5 4) => #f))))
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #f 5 4) => #f))
+
+    (test-case "In-place Plan(m) suffix-resume dominance over serial bailout & cooldown lockout"
+      (check (split-ind-in-place-resume-dominates-bailout? #t #t #f #t) => #t)
+      (check (split-ind-in-place-resume-dominates-bailout? #f #t #f #t) => #f)
+      (check (split-ind-in-place-resume-dominates-bailout? #t #f #f #t) => #f)
+      (check (split-ind-in-place-resume-dominates-bailout? #t #t #t #t) => #f)
+      (check (split-ind-in-place-resume-dominates-bailout? #t #t #f #f) => #f))))

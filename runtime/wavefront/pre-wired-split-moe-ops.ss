@@ -17,6 +17,7 @@
                  actor-staging-worker-fanout
                  actor-staging-copy-inner-stripes
                  actor-staging-decouple-evict?
+                 actor-staging-direct-nocache-vm-map-free?
                  actor-staging-3tensor-fanout
                  staging-ring-hit-admissible?
                  staging-ring-write-slot-safe?)
@@ -349,11 +350,14 @@
                         (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc)))))))
               (set! (pre-wired-transient-staging-ring-clock-hand stg) hand))
             (set! (pre-wired-transient-staging-ring-used-cnt stg) used-n)
-            ;; Pass 3: `MADV_WILLNEED` + 3-tensor disjoint-slice N:M Actor parallel copy + async `ev-actor` evict
-            ;; strictly for ring misses (`miss-n`), ZERO work on ring hits!
+            ;; Pass 3: Direct `F_NOCACHE` `pread` (when `ev-chunk? = #t`: ZERO `MADV_WILLNEED`,
+            ;; ZERO `MADV_DONTNEED`, ZERO `vm_map_lock` contention, full `3 * miss-n` N:M Actor
+            ;; fan-out!) or zero-evict `memcpy` strictly for ring misses (`miss-n`), ZERO work on ring hits!
             (when (fx> miss-n 0)
-              (let ((ev-chunk? (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg))))
+              (let* ((ev-chunk? (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
+                     (direct?   (actor-staging-direct-nocache-vm-map-free? ev-chunk? #t)))
                 (when (and ev-chunk?
+                           (not direct?)
                            (ect-moe-stage-chunk-preadvise? miss-n sc))
                   (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
                     (let ((e (s32vector-ref miss-e i)))
@@ -362,12 +366,16 @@
                       (pre-wired-split-up-advise-expert! prog sup-opt up-path up-base-off li e))))
                 (let* ((ev?       ev-chunk?)
                      (ev-actor  (current-layer-prefetch-actor))
-                     (decouple? (actor-staging-decouple-evict? ev? miss-n (layer-prefetch-actor? ev-actor)))
-                     (copy-ev?  (and ev? (not decouple?)))
+                     (decouple? (and (not direct?)
+                                     (actor-staging-decouple-evict? ev? miss-n (layer-prefetch-actor? ev-actor))))
+                     ;; Under `direct? = #t`, pass `copy-ev? = #t` (`bit 30`) to engage actuator
+                     ;; wait-free `F_NOCACHE` `pread`, while keeping `vm-mut? = #f` for 3-way Actor fan-out!
+                     (copy-ev?  (or direct? (and ev? (not decouple?))))
+                     (vm-mut?   (and ev? (not direct?) (not decouple?)))
                      (procs     (fxmax 1 (host-os-port-processor-count)))
                      (stripes   (actor-staging-copy-inner-stripes (max fgs (max fus fds))))
                      (n-slices  (fx* 3 miss-n))
-                     (eff-w     (actor-staging-3tensor-fanout miss-n procs stripes copy-ev?))
+                     (eff-w     (actor-staging-3tensor-fanout miss-n procs stripes vm-mut?))
                      (stage-1slice!
                        (lambda (t)
                          (let* ((idx  (fxquotient t 3))
@@ -386,8 +394,8 @@
                     (when (fx< t n-slices)
                       (stage-1slice! t)
                       (lp (fx+ t 1))))
-                  ;; `CE-SW-6` + `SMH-1c`: Flattened `3 * miss-n` disjoint tensor slices across
-                  ;; Gerbil's N:M Actor pool (`ws-steal-pool`) + cooperative delimited continuation overlap!
+                  ;; Flattened `3 * miss-n` disjoint tensor slices across Gerbil's N:M Actor pool
+                  ;; (`ws-steal-pool`) + cooperative delimited continuation overlap!
                   (pre-wired-split-stage-chunk-overlap-actor!
                     #f n-slices
                     (lambda (_tid _scratch lo hi)
@@ -395,9 +403,9 @@
                         (when (fx< t hi)
                           (stage-1slice! t)
                           (lp (fx+ t 1)))))
-                    copy-ev?
+                    vm-mut?
                     eff-workers: eff-w))
-                ;; `PL-5` + `SMH-1c`: Lossless single-writer VM-map Actor `MADV_DONTNEED` for `miss-n >= 1`.
+                ;; Async single-writer VM-map Actor `MADV_DONTNEED` only when non-direct fallback is active.
                 (when decouple?
                   (layer-prefetch-actor-enqueue-evict!
                     (:- ev-actor layer-prefetch-actor)
