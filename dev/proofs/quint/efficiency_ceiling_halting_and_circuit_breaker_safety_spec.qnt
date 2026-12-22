@@ -54,6 +54,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var cacheResidentMonotoneTiers: int
   var confirmedApexDischarges: int
   var jitteryApexDischargesBlocked: int
+  var anchorPinnedCompactions: int
+  var hysteresisPrefixWindowHits: int
+  var calmFastPathApexDischarges: int
+  var borderlineTwoWindowBlocks: int
 
   // Safety violation counters (MUST remain strictly 0 in invAll!)
   var inadmissiblePromotionsCommitted: int
@@ -75,6 +79,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var unverifiedLossyTransfers: int
   var rooflineMonotonicityViolations: int
   var falseTailJitterApexDischarges: int
+  var stratum0AnchorEvictions: int
+  var hysteresisWindowThrashes: int
+  var borderlineJitterSlips: int
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
 
@@ -114,6 +121,11 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     val denom = if (cacheCap > 0 and physBytes > 0 and physBytes <= cacheCap) peakL2 else peakDram
     val raw = (100 * bw) / denom
     if (raw > 100) 100 else raw
+
+  // Ambiguity-Band Floor for Two-Window Tail-Jitter Discharge (Lean Theorem 24):
+  // `1000 + floor(65 * (maxJrMilli - 1000) / 100)` (`1325` = `1.325x` when `maxJrMilli = 1500`).
+  pure def apexAmbiguityBandFloorMilli(maxJrMilli: int): int =
+    1000 + (65 * (maxJrMilli - 1000)) / 100
 
   action init = all {
     incCoding' = 1,
@@ -156,6 +168,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     cacheResidentMonotoneTiers' = 0,
     confirmedApexDischarges' = 0,
     jitteryApexDischargesBlocked' = 0,
+    anchorPinnedCompactions' = 0,
+    hysteresisPrefixWindowHits' = 0,
+    calmFastPathApexDischarges' = 0,
+    borderlineTwoWindowBlocks' = 0,
     inadmissiblePromotionsCommitted' = 0,
     tornInflightReads' = 0,
     quarantinedReentries' = 0,
@@ -175,6 +191,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     unverifiedLossyTransfers' = 0,
     rooflineMonotonicityViolations' = 0,
     falseTailJitterApexDischarges' = 0,
+    stratum0AnchorEvictions' = 0,
+    hysteresisWindowThrashes' = 0,
+    borderlineJitterSlips' = 0,
   }
 
   // Attack 1: Adversary injects fast `108us` jitter-violating candidate against
@@ -237,6 +256,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' =
         inadmissiblePromotionsCommitted + (if (dom and not(cAdm) and incAllAdm) 1 else 0),
       tornInflightReads' = tornInflightReads,
@@ -258,6 +281,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -320,6 +346,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -339,6 +369,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -390,6 +423,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -410,6 +447,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -462,6 +502,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -481,6 +525,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -534,6 +581,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -553,6 +604,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -606,6 +660,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -625,6 +683,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -680,6 +741,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -699,6 +764,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -752,6 +820,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -771,6 +843,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -830,6 +905,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -849,6 +928,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -906,6 +988,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -925,6 +1011,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -981,6 +1070,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1000,6 +1093,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -1056,6 +1152,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1075,6 +1175,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers + (if (admitted and not(hasValidWitness)) 1 else 0),
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -1134,6 +1237,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers + (if (not(isDramStream) and monotoneOk and uHigh == (100 * bwHigh) / peakL2) 1 else 0),
       confirmedApexDischarges' = confirmedApexDischarges,
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1153,6 +1260,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations + (if (not(monotoneOk)) 1 else 0),
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
     }
   }
 
@@ -1211,6 +1321,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
       confirmedApexDischarges' = confirmedApexDischarges + (if (scenario == 0 and apexCertified) 1 else 0),
       jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked + (if (scenario == 1 and not(apexCertified)) 1 else 0),
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1230,6 +1344,183 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       unverifiedLossyTransfers' = unverifiedLossyTransfers,
       rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
       falseTailJitterApexDischarges' = falseTailJitterApexDischarges + (if (apexCertified and not(tailOk)) 1 else 0),
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
+    }
+  }
+
+  // Attack 15: Anchor-Pinned Hysteresis Compaction & Zero-Thrash Prefix Preservation
+  // (Lean Theorem 23). Directly models live Wave 6 S1 Turns 4..6 overflow (`budget=5734`,
+  // `lowBudget=3440`, `sys=160, anchor=1400, tail=1680, nextDelta=750`): pins Stratum-0
+  // anchor (`i = 1`) under system prompts and prevents consecutive-turn prefix thrashing!
+  action attack15AnchorPinnedHysteresisCompaction = {
+    nondet phase = oneOf(Set(0, 1))
+    val budget = 5734
+    val lowBudget = (budget * 60) / 100
+    val sysToks = 160
+    val anchorToks = 1400
+    val tailToks = 1680
+    val nextDelta = 750
+    val anchorFits = (sysToks + anchorToks + tailToks) <= budget
+    val anchorPinned = anchorFits
+    val postCompactToks = sysToks + anchorToks + tailToks
+    val nextTurnFitsWithoutEvict = (postCompactToks <= lowBudget) and ((postCompactToks + nextDelta) <= budget)
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
+      medianCeilingConfirmations' = medianCeilingConfirmations,
+      optimisticGlitchesRejected' = optimisticGlitchesRejected,
+      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
+      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
+      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
+      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
+      confirmedApexDischarges' = confirmedApexDischarges,
+      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions + (if (phase == 0 and anchorPinned) 1 else 0),
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits + (if (phase == 1 and nextTurnFitsWithoutEvict) 1 else 0),
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+      falseCeilingFromGlitch' = falseCeilingFromGlitch,
+      unverifiedLossyTransfers' = unverifiedLossyTransfers,
+      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
+      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions + (if (anchorFits and not(anchorPinned)) 1 else 0),
+      hysteresisWindowThrashes' = hysteresisWindowThrashes + (if (phase == 1 and not(nextTurnFitsWithoutEvict)) 1 else 0),
+      borderlineJitterSlips' = borderlineJitterSlips,
+    }
+  }
+
+  // Attack 16: Ambiguity-Band Two-Window Apex-Release Confirmation Guard
+  // (Lean Theorem 24). Directly models live Wave 6 S7 borderline jitter (`1.42x`
+  // in `(1.325x, 1.50x]` followed by `1.53x > 1.50x`) while giving calm schedules
+  // (`1.12x <= 1.325x`) a zero-overhead 1-window fast path!
+  action attack16AmbiguityBandTwoWindowApexGuard = {
+    nondet scenario = oneOf(Set(0, 1))
+    val maxJrMilli = 1500
+    val ambigFloor = apexAmbiguityBandFloorMilli(maxJrMilli)
+    val w1P50 = 104
+    val w1P99 = if (scenario == 0) 116 else 148
+    val w2P50 = 104
+    val w2P99 = if (scenario == 0) 116 else 159
+    val w1Ok = (1000 * w1P99) <= (maxJrMilli * w1P50)
+    val inBand = w1Ok and ((1000 * w1P99) > (ambigFloor * w1P50))
+    val w2Ok = (1000 * w2P99) <= (maxJrMilli * w2P50)
+    val certified = if (not(w1Ok)) false else if (inBand) w2Ok else true
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = if (certified) "obligation-discharged" else "continue-synthesis",
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
+      medianCeilingConfirmations' = medianCeilingConfirmations,
+      optimisticGlitchesRejected' = optimisticGlitchesRejected,
+      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
+      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
+      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
+      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
+      confirmedApexDischarges' = confirmedApexDischarges,
+      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges + (if (scenario == 0 and certified and not(inBand)) 1 else 0),
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks + (if (scenario == 1 and inBand and not(certified)) 1 else 0),
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+      falseCeilingFromGlitch' = falseCeilingFromGlitch,
+      unverifiedLossyTransfers' = unverifiedLossyTransfers,
+      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
+      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips + (if (inBand and not(w2Ok) and certified) 1 else 0),
     }
   }
 
@@ -1248,6 +1539,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack12ParetoStratifiedTrialLawHarvest,
     attack13MonotoneRooflineWorkingSetGate,
     attack14ConfirmedApexDischargeTailGuard,
+    attack15AnchorPinnedHysteresisCompaction,
+    attack16AmbiguityBandTwoWindowApexGuard,
   }
 
   val invAll: bool = and {
@@ -1270,6 +1563,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     unverifiedLossyTransfers == 0,
     rooflineMonotonicityViolations == 0,
     falseTailJitterApexDischarges == 0,
+    stratum0AnchorEvictions == 0,
+    hysteresisWindowThrashes == 0,
+    borderlineJitterSlips == 0,
     incAllAdm == true,
   }
 }

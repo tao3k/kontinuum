@@ -63,7 +63,8 @@
    (cumulative-mounted-ht : :t)      ;; `turn-key -> list of all mounted section IDs`
    (delta-journal-ht      : :t)      ;; `"turn-idx|turn-dig" -> injected delta prefix string`
    (episodic-entries      : :list)   ;; oldest-first `<= max-episodic-turns`
-   (episodic-seen-ht      : :t))     ;; `assistant-digest -> #t`
+   (episodic-seen-ht      : :t)      ;; `assistant-digest -> #t`
+   (eviction-watermark    : :fixnum));; monotone hysteresis prefix-preserving compaction floor
   final: #t)
 
 (defstruct ics-branch-pool
@@ -87,7 +88,8 @@
     (make-hash-table)
     (make-hash-table)
     '()
-    (make-hash-table)))
+    (make-hash-table)
+    0))
 
 (def (%evict-lru-workspace (xs : :list)) => :list
   (if (null? xs)

@@ -25,6 +25,10 @@
   +icm-default-delta-ring-headroom-pct+
   +icm-default-max-single-slab-mib+
   +icm-default-max-slab-host-pool-mib+
+  +icm-default-hysteresis-low-pct+
+  ics-anchor-turn-index
+  ics-hysteresis-low-budget
+  ics-hysteresis-select-keep-watermark
   ics-kv-continue-ring-cap
   ics-delta-append-admissible?
   ics-delta-select-new-ids
@@ -56,6 +60,57 @@
 (def +icm-default-delta-ring-headroom-pct+     15)
 (def +icm-default-max-single-slab-mib+         384)
 (def +icm-default-max-slab-host-pool-mib+      768)
+(def +icm-default-hysteresis-low-pct+          60)
+
+;; Lean-bound Anchor-Pinned Hysteresis Compaction (`EfficiencyCeilingHaltingSafety.lean`
+;; Attacks 14a/14b & Theorem 23):
+;;   1. Resolves Stratum-0 Anchor turn index (`1` when Turn 0 is `"system"`, else `0`)
+;;      so system prompts NEVER cause Pass 2 to evict the Stratum-0 anchor!
+;;   2. Quantizes turn eviction to a hysteresis low-watermark (`60%` of `budget`),
+;;      eliminating consecutive-turn sliding-window `cold-prefill` thrashing!
+(def (ics-anchor-turn-index (first-role : :string) (nt : :fixnum)) => :fixnum
+  (if (and (fx> nt 1) (string=? first-role "system")) 1 0))
+
+(def (ics-hysteresis-low-budget
+       (budget : :fixnum)
+       (low-pct : :fixnum := +icm-default-hysteresis-low-pct+)) => :fixnum
+  (let ((pct (fxmax 40 (fxmin 80 low-pct))))
+    (fxmax 256 (fxquotient (fx* (fxmax 256 budget) pct) 100))))
+
+;; Returns `(values next-watermark compacted?)`:
+;;   - When active tokens (`[0..anchor-idx] ∪ [base-wm..nt-1]`) fit in `budget`:
+;;     keeps `base-wm` FROZEN (`compacted? = #f`) -> 100% `mode-0-prefix` KV hit!
+;;   - When active tokens overflow `budget`: advances `next-wm` monotonically in one
+;;     compaction jump targeting `low-budget` (`40%` free append headroom!).
+(def (ics-hysteresis-select-keep-watermark
+       (prev-wm : :fixnum)
+       (anchor-idx : :fixnum)
+       (nt : :fixnum)
+       (tok-vec : :vector)
+       (budget : :fixnum)
+       (low-pct : :fixnum := +icm-default-hysteresis-low-pct+))
+  (let* ((min-wm  (fx+ anchor-idx 1))
+         (tail-lo (fxmax min-wm (fx- nt 2)))
+         (base-wm (fxmax min-wm (fxmin (fxmax prev-wm min-wm) tail-lo)))
+         (sum-rng (lambda (lo hi)
+                    (let lp ((i lo) (s 0))
+                      (if (fx>= i hi) s
+                        (lp (fx+ i 1) (fx+ s (:- (vector-ref tok-vec i) :fixnum)))))))
+         (anc-end (fxmin nt min-wm))
+         (pin-tok (sum-rng 0 anc-end))
+         (act-tok (fx+ pin-tok (sum-rng base-wm nt))))
+    (if (fx<= act-tok budget)
+      (values base-wm #f)
+      (let* ((low-b    (ics-hysteresis-low-budget budget low-pct))
+             (tail-tok (sum-rng tail-lo nt))
+             (used0    (fx+ pin-tok tail-tok)))
+        (let lp ((i (fx- tail-lo 1)) (used used0) (wm tail-lo))
+          (if (fx< i base-wm)
+            (values wm #t)
+            (let ((tk (:- (vector-ref tok-vec i) :fixnum)))
+              (if (fx<= (fx+ used tk) low-b)
+                (lp (fx- i 1) (fx+ used tk) i)
+                (values wm #t)))))))))
 
 (def (ics-kv-continue-ring-cap
        (max-seq : :fixnum)

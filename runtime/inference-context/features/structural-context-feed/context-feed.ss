@@ -227,7 +227,8 @@
          (retired   (causal-opt-retracted-incumbents sess))
          (ret-tabs  (causal-opt-retracted-taboos sess))
          (ntaboos   (opt-step-record-tabooed-pairs rec))
-         (frontier  (causal-optimizer-action-frontier sess))
+         (inc-fr?   (and (current-optimizer-delta-include-frontier?) #t))
+         (frontier  (if inc-fr? (causal-optimizer-action-frontier sess) '()))
          (tr-id     (causal-opt-trial-node-id iter))
          (sup-ids   (if (and prom? (pair? retired)) (list (car (reverse retired))) '()))
          (inv-ids   (map (lambda (kv) (causal-opt-taboo-node-id (car kv) (cdr kv) (opt-session-incumbent-node-id sess))) ntaboos))
@@ -267,7 +268,9 @@
                           (string-append "New Conditioned Taboos (Active Only Under Current Incumbent): " (%scf-sexpr->str ntaboos) "\n")
                           "")
                         "\n"
-                        (%format-frontier-babel-body frontier))
+                        (if inc-fr?
+                          (%format-frontier-babel-body frontier)
+                          "Intermediate observation recorded (superseded by trailing frontier delta)."))
                       parent-id: (causal-opt-spec-node-id spec)
                       todo-keyword: (if prom? "DONE" "CANCELLED")
                       authority: 3

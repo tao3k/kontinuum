@@ -214,14 +214,35 @@
                       (lp (cdr xs) (fx+ s (OperatorEvalReport-nan-inf-count (car xs))))))))
     (%glp-report->metric-snapshot spec rep0 baseline-rep p50 p95 p99 max-err bad-n disch-n total-n)))
 
-(def (%glp-confirm-incumbent-matrix! (sess : opt-session) confirm-ht)
-  (let* ((inc-cfg (opt-session-incumbent-config sess))
-         (cdig    (causal-opt-cfg-digest inc-cfg))
+;; Confirmed Nearest-Rank Multi-Sample Incumbent Matrix with Ambiguity-Band
+;; Two-Window Tail-Jitter Verification (`EfficiencyCeilingHaltingSafety.lean`
+;; Theorems 19, 22, 24): calm schedules (`jr <= ambig-floor`) pay ZERO second-window
+;; overhead, while borderline schedules in `(ambig-floor, max-jr]` must survive Window 2!
+(def (%glp-confirm-incumbent-matrix! (sess : opt-session) confirm-ht (max-tail-jr : :t := #f))
+  (let* ((spec    (opt-session-spec sess))
+         (base-r  (opt-session-baseline-report sess))
+         (inc-cfg (opt-session-incumbent-config sess))
+         (inc-rep (opt-session-incumbent-report sess))
+         (lim-jr  (cond ((real? max-tail-jr) (exact->inexact max-tail-jr))
+                        ((eq? max-tail-jr #t) (exact->inexact (.@ spec max-tail-jitter-ratio)))
+                        (else #f)))
+         (cdig    (let ((d (causal-opt-cfg-digest inc-cfg)))
+                    (if lim-jr (string-append d ":tw") d)))
          (cached  (hash-get confirm-ht cdig)))
     (or cached
-        (let ((m (opt-evaluate-metric-matrix
-                  (opt-session-spec sess) inc-cfg (opt-session-baseline-report sess)
-                  samples: 3 discharged-obligations: 0 total-obligations: 7)))
+        (let* ((m1  (opt-evaluate-metric-matrix spec inc-cfg base-r samples: 3 discharged-obligations: 0 total-obligations: 7))
+               (jr1 (exact->inexact (.ref m1 'tail-jitter-ratio)))
+               (m   (if (and lim-jr (ge.tail-jitter-in-ambiguity-band? jr1 lim-jr))
+                      (let* ((m2   (opt-evaluate-metric-matrix spec inc-cfg base-r samples: 3 discharged-obligations: 0 total-obligations: 7))
+                             (jr2  (exact->inexact (.ref m2 'tail-jitter-ratio)))
+                             (p50  (flmax (exact->inexact (.ref m1 'p50-us)) (exact->inexact (.ref m2 'p50-us))))
+                             (p95  (flmax (exact->inexact (.ref m1 'p95-us)) (exact->inexact (.ref m2 'p95-us))))
+                             (p99  (flmax (flmax (exact->inexact (.ref m1 'p99-us)) (exact->inexact (.ref m2 'p99-us)))
+                                          (fl* p50 (flmax jr1 jr2))))
+                             (merr (flmax (exact->inexact (.ref m1 'max-abs-err)) (exact->inexact (.ref m2 'max-abs-err))))
+                             (badn (fx+ (.ref m1 'nan-inf-count) (.ref m2 'nan-inf-count))))
+                        (%glp-report->metric-snapshot spec inc-rep base-r p50 p95 p99 merr badn 0 7))
+                      m1)))
           (hash-put! confirm-ht cdig m)
           m))))
 
@@ -307,15 +328,13 @@
                    (ap-ok?  (and (not force-open?) cl-ok? sr-ok? hb-ok? sl-ok? sh-ok? tl-ok?)))
               (values s sp-v hp-v sg-v gs-v jr-v c-ok? sr-ok? cl-ok? hb-ok? sl-ok? sh-ok? tl-ok? ap-ok?)))))
     (let-values (((s0 sp0 hp0 sg0 gs0 jr0 c0 sr0 cl0 hb0 sl0 sh0 tl0 ap0) (eval-gates snap0)))
-      ;; Confirmed 3-Sample Nearest-Rank Apex-Release Discharge (Lean Theorem 22):
-      ;; Never certify `obligation-discharged` under an active tail-stability SLA from
-      ;; a single tail-blind probe; confirm via 3-sample `median3` p50 + `max3` p99/err!
+      ;; Confirmed Nearest-Rank + Ambiguity-Band Two-Window Apex Discharge (Lean Thms 22 & 24):
       (let-values (((snap sp hier-pct sigma g-shan tail-jr corr-ok? sram-ok? clean? hbm-ok? sla-ok? shan-ok? tail-ok? apex-ok?)
                     (if (and ap0 (hash-table? confirm-ht) (fx> (opt-session-iteration sess) 0)
                              (or (real? max-tail-jr) (eq? max-tail-jr #t)))
-                      (let ((csnap (%glp-confirm-incumbent-matrix! sess confirm-ht)))
+                      (let ((csnap (%glp-confirm-incumbent-matrix! sess confirm-ht max-tail-jr)))
                         (let-values (((s1 sp1 hp1 sg1 gs1 jr1 c1 sr1 cl1 hb1 sl1 sh1 tl1 ap1) (eval-gates csnap)))
-                          (unless ap1 (%glp-sync-confirmed-incumbent! sess inc-rep csnap))
+                          (%glp-sync-confirmed-incumbent! sess inc-rep csnap)
                           (values s1 sp1 hp1 sg1 gs1 jr1 c1 sr1 cl1 hb1 sl1 sh1 tl1 ap1)))
                       (values s0 sp0 hp0 sg0 gs0 jr0 c0 sr0 cl0 hb0 sl0 sh0 tl0 ap0))))
         (let* ((inc-us   (exact->inexact (.ref snap 'p50-us)))

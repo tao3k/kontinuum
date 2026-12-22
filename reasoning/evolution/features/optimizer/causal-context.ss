@@ -688,7 +688,9 @@
             ("constraints" domain-constraints) ("gql_grounded_query" (causal-opt-grounded-cone-gql))
             ("axes" axes-js) ("causal_frontier" frontier)))))
 
-(def (causal-opt-stratum1-delta-json-payload (sess : opt-session) (rec : opt-step-record)) => :string
+(def (causal-opt-stratum1-delta-json-payload
+       (sess : opt-session) (rec : opt-step-record)
+       include-frontier?: (include-frontier? : :boolean := #t)) => :string
   (let* ((spec    (opt-session-spec sess))
          (base-rep (opt-session-baseline-report sess))
          (rep     (opt-step-record-report rec))
@@ -703,7 +705,7 @@
          (pk-bw   (exact->inexact (.@ spec peak-bandwidth-gb-s)))
          (flops   (.@ spec workload-flops))
          (h-min   (.@ spec entropy-floor-bytes))
-         (frontier (map %move->json-obj (causal-optimizer-action-frontier sess))))
+         (frontier (if include-frontier? (map %move->json-obj (causal-optimizer-action-frontier sess)) '())))
     (json->string
       (hash ("stratum" 1) ("iteration" (opt-step-record-iteration rec))
             ("outcome" (if (opt-step-record-promoted? rec) "PROMOTED" "REJECTED"))

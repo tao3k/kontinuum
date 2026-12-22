@@ -36,6 +36,7 @@
   optimizer-stratum0-constraints optimizer-stratum0-constraints$clos-generic
   optimizer-render-stratum0-context optimizer-render-stratum0-context$clos-generic
   optimizer-render-stratum1-delta   optimizer-render-stratum1-delta$clos-generic
+  current-optimizer-delta-include-frontier?
   optimizer-build-messages       optimizer-build-messages$clos-generic
   optimizer-format-feedback      optimizer-format-feedback$clos-generic
   ;; General Optimizer Prototypes (Superclass Hierarchy)
@@ -393,41 +394,37 @@
   (causal-opt-stratum0-json-payload
     session (.@ p domain-label) (optimizer-stratum0-constraints p session)))
 
-(.defmethod (optimizer-render-stratum1-delta (p (prototype OptimizerProposerBase.)) session step-record)
-  (causal-opt-stratum1-delta-json-payload session step-record))
+(def current-optimizer-delta-include-frontier? (make-parameter #t))
 
-;; Monotone append-only multi-turn message compiler:
-;;   - Freezes `stratum0-anchor-text` ONCE on Turn 0 via `optimizer-render-stratum0-context`.
-;;   - Freezes each newly committed step ONCE via `optimizer-render-stratum1-delta`
-;;     and appends `(list iter canonical-asst delta-user)` to `turn-transcript-rev`.
-;;   - Guarantees `lcp(M_t, M_{t+1}) = |M_t|` for EMUU-KV SWA prefix reuse!
+(.defmethod (optimizer-render-stratum1-delta (p (prototype OptimizerProposerBase.)) session step-record)
+  (causal-opt-stratum1-delta-json-payload session step-record
+    include-frontier?: (and (current-optimizer-delta-include-frontier?) #t)))
+
+;; Monotone append-only multi-turn message compiler (`lcp(M_t, M_{t+1}) = |M_t|`).
+;; Intermediate batch steps omit superseded 12-move frontiers; only the trailing step includes it.
 (.defmethod (optimizer-build-messages (p (prototype OptimizerProposerBase.)) session)
   (let ((s0 (or (and (string? (opt-session-stratum0-anchor-text session))
                      (opt-session-stratum0-anchor-text session))
                 (let ((built (optimizer-render-stratum0-context p session)))
-                  (set! (opt-session-stratum0-anchor-text session) built)
-                  built)))
+                  (set! (opt-session-stratum0-anchor-text session) built) built)))
         (seen-iters (make-hash-table-eqv))
         (min-iter   (causal-opt-last-constraint-rev-iter session)))
-    (for-each (lambda (e) (hash-put! seen-iters (car e) #t))
-              (opt-session-turn-transcript-rev session))
-    (for-each
-      (lambda (rec)
-        (let ((it (opt-step-record-iteration rec)))
-          (unless (or (fx<= it min-iter) (hash-key? seen-iters it))
-            (hash-put! seen-iters it #t)
-            (let* ((syn-prop (make-opt-proposal
-                               (opt-step-record-proposer-id rec)
-                               (opt-step-record-config-alist rec)
-                               (opt-step-record-hypothesis rec)
-                               (opt-step-record-raw-response rec)
-                               #t))
-                   (asst  (extract-canonical-assistant-turn (opt-step-record-raw-response rec) syn-prop))
-                   (delta (optimizer-render-stratum1-delta p session rec)))
-              (set! (opt-session-turn-transcript-rev session)
-                    (cons (list it asst delta)
-                          (opt-session-turn-transcript-rev session)))))))
-      (reverse (opt-session-history-rev session)))
+    (for-each (lambda (e) (hash-put! seen-iters (car e) #t)) (opt-session-turn-transcript-rev session))
+    (let lp ((xs (let col ((rs (reverse (opt-session-history-rev session))) (acc '()))
+                   (if (null? rs) (reverse acc)
+                     (let ((it (opt-step-record-iteration (car rs))))
+                       (col (cdr rs) (if (or (fx<= it min-iter) (hash-key? seen-iters it)) acc (cons (car rs) acc))))))))
+      (when (pair? xs)
+        (let* ((rec (car xs)) (it (opt-step-record-iteration rec)) (last? (null? (cdr xs)))
+               (syn-prop (make-opt-proposal (opt-step-record-proposer-id rec) (opt-step-record-config-alist rec)
+                           (opt-step-record-hypothesis rec) (opt-step-record-raw-response rec) #t))
+               (asst  (extract-canonical-assistant-turn (opt-step-record-raw-response rec) syn-prop))
+               (delta (parameterize ((current-optimizer-delta-include-frontier? last?))
+                        (optimizer-render-stratum1-delta p session rec))))
+          (hash-put! seen-iters it #t)
+          (set! (opt-session-turn-transcript-rev session)
+                (cons (list it asst delta) (opt-session-turn-transcript-rev session)))
+          (lp (cdr xs)))))
     (let lp ((ts (reverse (opt-session-turn-transcript-rev session)))
              (acc (list (hash ("role" "user")   ("content" s0))
                         (hash ("role" "system") ("content" (.@ p system-prompt))))))

@@ -21,6 +21,9 @@
                  ics-episodic-memory-mode
                  ics-stratum-boundary-retokenize-needed?
                  ics-prompt-is-folded-archive?
+                 ics-anchor-turn-index
+                 ics-hysteresis-low-budget
+                 ics-hysteresis-select-keep-watermark
                  chat-ics-kv-memory-spec-valid?
                  ChatIcsKvMemorySpec.
                  validate-chat-ics-kv-memory-spec!)
@@ -200,4 +203,28 @@
         (let ((ts (ics-extract-query-terms "EMERALD-FALCON-9472 审计日志")))
           (check (and (member "emerald-falcon-9472" ts) #t) => #t)
           (check (and (member "falcon" ts) #t) => #t)
-          (check (and (member "审计" ts) #t) => #t))))))
+          (check (and (member "审计" ts) #t) => #t))))
+
+    (test-case "ICM-7: Anchor-Pinned Hysteresis Compaction Prevents S1 Turn 4..6 Prefix Thrashing (Lean Thm 23)"
+      ;; 1. Anchor turn index pins Turn 1 under system prompts, Turn 0 otherwise!
+      (check (ics-anchor-turn-index "system" 8) => 1)
+      (check (ics-anchor-turn-index "user" 8) => 0)
+      (check (ics-anchor-turn-index "system" 1) => 0)
+      ;; 2. Hysteresis low-budget = 60% of budget (5734 -> 3440), leaving 40% free append headroom!
+      (check (ics-hysteresis-low-budget 5734 60) => 3440)
+      ;; 3. Exact live Wave 6 S1 Turn 4 overflow -> compaction jump once, then Turns 5 & 6 hit ZERO eviction!
+      (let ((tv4 (vector 160 1400 40 1600 40 1600 40 1680)))
+        (let-values (((wm4 comp4?) (ics-hysteresis-select-keep-watermark 0 1 8 tv4 5734 60)))
+          (check comp4? => #t)
+          ;; Watermark jumps past early middle turns (`wm4 = 6`), keeping sys(160)+anchor(1400)+tail(1720)=3280 <= 3440!
+          (check wm4 => 6)
+          ;; Turn 5 appends (+40 asst, +750 delta) -> active = 3280 + 790 = 4070 <= 5734 -> ZERO eviction (`comp5? = #f`)!
+          (let ((tv5 (vector 160 1400 40 1600 40 1600 40 1680 40 750)))
+            (let-values (((wm5 comp5?) (ics-hysteresis-select-keep-watermark wm4 1 10 tv5 5734 60)))
+              (check comp5? => #f)
+              (check wm5 => wm4)
+              ;; Turn 6 appends another (+40, +750) -> active = 4860 <= 5734 -> STILL ZERO eviction (`comp6? = #f`)!
+              (let ((tv6 (vector 160 1400 40 1600 40 1600 40 1680 40 750 40 750)))
+                (let-values (((wm6 comp6?) (ics-hysteresis-select-keep-watermark wm5 1 12 tv6 5734 60)))
+                  (check comp6? => #f)
+                  (check wm6 => wm4))))))))))

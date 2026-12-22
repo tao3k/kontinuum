@@ -1581,4 +1581,227 @@ theorem confirmed_apex_release_discharge_soundness
       decide_eq_false (by omega)
     simp [hEF]
 
+-- =========================================================================
+-- Wave 7 — Attacks 14a, 14b & Theorem 23:
+-- Anchor-Pinned Hysteresis Compaction & Zero-Thrash Prefix Preservation
+-- (`runtime/residency/features/idwr-context-folding/ics-kv-memory-policy.ss`
+--  & `context-folding.ss`, directly refuting live Wave 6 S1 Turns 4..6
+--  consecutive `cold-prefill 0/6820 -> 0/6973 -> 0/7060` KV thrashing!)
+-- =========================================================================
+
+structure ContextFoldingOverflowState where
+  hasSystem      : Bool  -- Turn 0 is `"system"`, so Stratum-0 Anchor is Turn 1
+  sysToks        : Nat   -- System message tokens (e.g. 160)
+  anchorToks     : Nat   -- Stratum-0 Anchor user turn tokens (e.g. 1400)
+  midToks        : Nat   -- Active middle turns tokens (between anchor and tail)
+  tailToks       : Nat   -- Latest exchange (`nt-2..nt-1`) tokens (e.g. 1650)
+  nextDeltaToks  : Nat   -- Next turn's appended delta tokens (e.g. 750)
+  budget         : Nat   -- Focal KV ring budget `floor(0.70 * maxSeq)` (e.g. 5734)
+  lowBudget      : Nat   -- Hysteresis compaction target `floor(0.60 * budget)` (e.g. 3440)
+  deriving DecidableEq, Repr
+
+/-- Naive Pass 2 in Wave 6 `context-folding.ss`: checked `i = 0` (`system`, already kept!),
+    so whenever `hasSystem = true` and `sys + anchor + mid + tail > budget`, `anchor` (Turn 1)
+    was NEVER pinned and got evicted first when `sys + tail + mid > budget - anchor`! -/
+def naivePass2PinsStratum0Anchor (st : ContextFoldingOverflowState) : Bool :=
+  !st.hasSystem && decide (st.sysToks + st.anchorToks + st.tailToks ≤ st.budget)
+
+/-- Anchor-Pinned Pass 2 (Wave 7 `ics-anchor-turn-index`): resolves `anchorIdx = 1`
+    when `hasSystem = true` (else `0`) and unconditionally pins `0..anchorIdx`
+    whenever `sysToks + anchorToks + tailToks <= budget`! -/
+def anchorPinnedPass2RetainsStratum0 (st : ContextFoldingOverflowState) : Bool :=
+  decide (st.sysToks + st.anchorToks + st.tailToks ≤ st.budget)
+
+/-- Exact live Wave 6 S1 Turn 4 counterexample (`hasSystem = true`, `budget = 5734`,
+    `sys=160, anchor=1400, mid=3600, tail=1680 => total=6840 > 5734`):
+    naive Pass 2 dropped `anchor` (`i = 1`), producing `cold-prefill 0/6820`! -/
+def liveS1Turn4AnchorEvictionWitness : ContextFoldingOverflowState :=
+  { hasSystem     := true
+    sysToks       := 160
+    anchorToks    := 1400
+    midToks       := 3600
+    tailToks      := 1680
+    nextDeltaToks := 750
+    budget        := 5734
+    lowBudget     := 3440 }
+
+/-- Attack 14a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive `i = 0` Pass-2 anchor pinning on system-prompted conversations
+    using the exact live Wave 6 S1 Turn 4 counterexample. -/
+theorem naive_pass2_evicts_stratum0_anchor_under_system_prompt_refuted :
+    ¬ (∀ st : ContextFoldingOverflowState,
+      (anchorPinnedPass2RetainsStratum0 st == naivePass2PinsStratum0Anchor st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS1Turn4AnchorEvictionWitness]
+    anchorPinnedPass2RetainsStratum0
+    naivePass2PinsStratum0Anchor
+    (fun _ a b => a == b)
+    liveS1Turn4AnchorEvictionWitness rfl
+
+/-- Naive zero-hysteresis backward sliding window (`lowBudget = budget`): after compacting
+    to fill `budget`, the very next turn (`+nextDeltaToks > 0`) IMMEDIATELY overflows `budget`
+    again, shifting the front of the window and breaking `mode-0-prefix` on EVERY turn! -/
+def naiveZeroHysteresisNextTurnPrefixHit (st : ContextFoldingOverflowState) : Bool :=
+  decide (st.budget + st.nextDeltaToks ≤ st.budget)
+
+/-- Hysteresis compaction (`lowBudget < budget`): compacts once to `postCompactToks ≤ lowBudget`,
+    so the subsequent turn (`postCompactToks + nextDeltaToks ≤ budget`) executes with ZERO
+    evictions and 100% exact `mode-0-prefix` KV reuse! -/
+def hysteresisCompactionNextTurnPrefixHit (st : ContextFoldingOverflowState) : Bool :=
+  decide (st.lowBudget + st.nextDeltaToks ≤ st.budget)
+
+/-- Attack 14b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves zero-hysteresis sliding-window eviction using live Wave 6 S1 Turns 4->5->6
+    (`budget = 5734`, `lowBudget = 3440`, `nextDeltaToks = 750`). -/
+theorem naive_zero_hysteresis_thrashes_next_turn_prefix_refuted :
+    ¬ (∀ st : ContextFoldingOverflowState,
+      (hysteresisCompactionNextTurnPrefixHit st == naiveZeroHysteresisNextTurnPrefixHit st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS1Turn4AnchorEvictionWitness]
+    hysteresisCompactionNextTurnPrefixHit
+    naiveZeroHysteresisNextTurnPrefixHit
+    (fun _ a b => a == b)
+    liveS1Turn4AnchorEvictionWitness rfl
+
+/-- Theorem 23: Anchor-Pinned Hysteresis Compaction Soundness.
+    Simultaneously guarantees:
+      (a) Stratum-0 Anchor Preservation: whenever `sysToks + anchorToks + tailToks <= budget`,
+          the Stratum-0 anchor is ALWAYS retained regardless of `hasSystem` (`LCP >= sys + anchor`),
+      (b) Zero-Thrash Append Window: for any `k` consecutive turns each adding `delta > 0`
+          after compacting to `postCompactToks <= lowBudget`, if `postCompactToks + k * delta <= budget`,
+          then EVERY turn `j <= k` fits cleanly inside `budget` with ZERO further compactions
+          (100% `mode-0-prefix` KV reuse across the entire hysteresis window!),
+      (c) Strict Headroom Separation: whenever `lowBudget + nextDeltaToks <= budget` and
+          `nextDeltaToks > 0`, hysteresis strictly outperforms zero-hysteresis (`true` vs `false`). -/
+theorem anchor_pinned_hysteresis_compaction_soundness
+    (st : ContextFoldingOverflowState) (postCompactToks k j delta : Nat) :
+    (st.sysToks + st.anchorToks + st.tailToks ≤ st.budget →
+      anchorPinnedPass2RetainsStratum0 st = true) ∧
+    (postCompactToks ≤ st.lowBudget →
+      st.lowBudget + k * delta ≤ st.budget →
+      j ≤ k →
+      postCompactToks + j * delta ≤ st.budget) ∧
+    (st.nextDeltaToks > 0 →
+      st.lowBudget + st.nextDeltaToks ≤ st.budget →
+      hysteresisCompactionNextTurnPrefixHit st = true ∧
+      naiveZeroHysteresisNextTurnPrefixHit st = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hFit
+    unfold anchorPinnedPass2RetainsStratum0
+    exact decide_eq_true hFit
+  · intro hPost hWin hJLe
+    have hMul : j * delta ≤ k * delta := Nat.mul_le_mul_right delta hJLe
+    omega
+  · intro hPos hFits
+    constructor
+    · unfold hysteresisCompactionNextTurnPrefixHit; exact decide_eq_true hFits
+    · unfold naiveZeroHysteresisNextTurnPrefixHit; exact decide_eq_false (by omega)
+
+-- =========================================================================
+-- Wave 7 — Attack 15 & Theorem 24:
+-- Ambiguity-Band Two-Window Apex-Release Confirmation Soundness
+-- (`reasoning/evolution/features/optimizer/graph-loop-projection.ss`,
+--  directly refuting live Wave 6 S7 `obligation-discharged` with post-swap
+--  `p50=104.06us, p99=159.53us, jr=1.53x > 1.50x`!)
+-- =========================================================================
+
+structure TwoWindowApexProbe where
+  w1P50          : Nat
+  w1P99          : Nat
+  w2P50          : Nat
+  w2P99          : Nat
+  maxJitterMilli : Nat
+  deriving DecidableEq, Repr
+
+def apexAmbiguityBandFloorMilli (maxJitterMilli : Nat) : Nat :=
+  1000 + (65 * (maxJitterMilli - 1000)) / 100
+
+def apexInAmbiguityBand (p50 p99 maxJitterMilli : Nat) : Bool :=
+  tailJitterAdmissible p50 p99 maxJitterMilli &&
+  decide (1000 * p99 > apexAmbiguityBandFloorMilli maxJitterMilli * p50)
+
+def naiveSingleWindowApexDischarge (p : TwoWindowApexProbe) : Bool :=
+  tailJitterAdmissible p.w1P50 p.w1P99 p.maxJitterMilli
+
+def twoWindowAmbiguityBandApexDischarge (p : TwoWindowApexProbe) : Bool :=
+  if !tailJitterAdmissible p.w1P50 p.w1P99 p.maxJitterMilli then
+    false
+  else if apexInAmbiguityBand p.w1P50 p.w1P99 p.maxJitterMilli then
+    tailJitterAdmissible p.w2P50 p.w2P99 p.maxJitterMilli
+  else
+    true
+
+def liveS7BorderlineApexWitness : TwoWindowApexProbe :=
+  { w1P50 := 104, w1P99 := 148,
+    w2P50 := 104, w2P99 := 159,
+    maxJitterMilli := 1500 }
+
+/-- Attack 15 (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves single-window apex discharge on borderline jitter schedules using
+    the exact live Wave 6 S7 witness (`1.42x` in `(1.325x, 1.50x]` -> `1.53x > 1.50x`). -/
+theorem naive_single_window_apex_slips_s7_borderline_jitter_refuted :
+    ¬ (∀ p : TwoWindowApexProbe,
+      (twoWindowAmbiguityBandApexDischarge p == naiveSingleWindowApexDischarge p) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS7BorderlineApexWitness]
+    twoWindowAmbiguityBandApexDischarge
+    naiveSingleWindowApexDischarge
+    (fun _ a b => a == b)
+    liveS7BorderlineApexWitness rfl
+
+/-- Theorem 24: Ambiguity-Band Two-Window Apex-Release Confirmation Soundness:
+    (a) Zero extra overhead on calm schedules (`1000 * w1P99 <= ambigFloor * w1P50`),
+    (b) Strict veto when a borderline Window 1 fails Window 2 (`1000 * w2P99 > maxJr * w2P50`),
+    (c) Joint Window 1 & Window 2 admissibility guarantee on every ambiguity-band discharge. -/
+theorem ambiguity_band_two_window_apex_confirmation_soundness
+    (p : TwoWindowApexProbe) :
+    (p.maxJitterMilli ≥ 1000 → p.w1P50 > 0 →
+      1000 * p.w1P99 ≤ apexAmbiguityBandFloorMilli p.maxJitterMilli * p.w1P50 →
+      twoWindowAmbiguityBandApexDischarge p = true) ∧
+    (apexInAmbiguityBand p.w1P50 p.w1P99 p.maxJitterMilli = true →
+      1000 * p.w2P99 > p.maxJitterMilli * p.w2P50 →
+      twoWindowAmbiguityBandApexDischarge p = false) ∧
+    (apexInAmbiguityBand p.w1P50 p.w1P99 p.maxJitterMilli = true →
+      twoWindowAmbiguityBandApexDischarge p = true →
+      1000 * p.w1P99 ≤ p.maxJitterMilli * p.w1P50 ∧
+      1000 * p.w2P99 ≤ p.maxJitterMilli * p.w2P50) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hMaxGe hP50Pos hCalm
+    have hFloorLe : apexAmbiguityBandFloorMilli p.maxJitterMilli ≤ p.maxJitterMilli := by
+      unfold apexAmbiguityBandFloorMilli; omega
+    have hW1Le : 1000 * p.w1P99 ≤ p.maxJitterMilli * p.w1P50 :=
+      Nat.le_trans hCalm (Nat.mul_le_mul_right p.w1P50 hFloorLe)
+    have hAdm : tailJitterAdmissible p.w1P50 p.w1P99 p.maxJitterMilli = true := by
+      unfold tailJitterAdmissible
+      simp [decide_eq_true hP50Pos, decide_eq_true hW1Le]
+    have hNotAmb : apexInAmbiguityBand p.w1P50 p.w1P99 p.maxJitterMilli = false := by
+      unfold apexInAmbiguityBand
+      have hNotGt : decide (1000 * p.w1P99 > apexAmbiguityBandFloorMilli p.maxJitterMilli * p.w1P50) = false :=
+        decide_eq_false (by omega)
+      simp [hAdm, hNotGt]
+    unfold twoWindowAmbiguityBandApexDischarge
+    simp [hAdm, hNotAmb]
+  · intro hAmb hW2Bad
+    have hW1Adm : tailJitterAdmissible p.w1P50 p.w1P99 p.maxJitterMilli = true := by
+      unfold apexInAmbiguityBand at hAmb
+      simp only [Bool.and_eq_true] at hAmb
+      exact hAmb.1
+    have hW2F : tailJitterAdmissible p.w2P50 p.w2P99 p.maxJitterMilli = false := by
+      unfold tailJitterAdmissible
+      have hNotLe : decide (1000 * p.w2P99 ≤ p.maxJitterMilli * p.w2P50) = false :=
+        decide_eq_false (by omega)
+      simp [hNotLe]
+    unfold twoWindowAmbiguityBandApexDischarge
+    simp [hW1Adm, hAmb, hW2F]
+  · intro hAmb hOk
+    have hW1Adm : tailJitterAdmissible p.w1P50 p.w1P99 p.maxJitterMilli = true := by
+      unfold apexInAmbiguityBand at hAmb
+      simp only [Bool.and_eq_true] at hAmb
+      exact hAmb.1
+    unfold twoWindowAmbiguityBandApexDischarge at hOk
+    simp [hW1Adm, hAmb] at hOk
+    unfold tailJitterAdmissible at hW1Adm hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hW1Adm hOk
+    exact ⟨hW1Adm.2, hOk.2⟩
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

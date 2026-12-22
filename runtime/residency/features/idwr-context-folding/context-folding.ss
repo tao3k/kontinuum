@@ -26,7 +26,9 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-delta-select-new-ids
                  ics-delta-candidate-salient?
-                 ics-delta-preserve-turn0-mode)
+                 ics-delta-preserve-turn0-mode
+                 ics-anchor-turn-index
+                 ics-hysteresis-select-keep-watermark)
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
                  ef-pack-virtual-cut-spans ef-physical-spans-bounded?)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
@@ -629,15 +631,21 @@
             (let ((jpfx (ics-branch-journal-lookup ws i (list-ref digs i))))
               (when (and (string? jpfx) (fx> (string-length jpfx) 0))
                 (vector-set! eff-bodies i (string-append jpfx (vector-ref eff-bodies i))))))
-          ;; 2. Compute non-oversized turns' token budget once, then fold/delta oversized turns.
-          (let ((other-toks
-                  (let lp ((i 0) (s 0))
-                    (if (fx>= i nt) s
-                      (lp (fx+ i 1)
-                          (if (fx> (list-ref ests i) fthresh)
-                            s (fx+ s (ics-fast-est-toks (vector-ref eff-bodies i)))))))))
+          ;; 2. Compute non-oversized ACTIVE turns' token budget once, then fold/delta oversized turns.
+          ;;    Excludes already-evicted turns (`anchor < i < prev-wm`) so `%fold-or-delta-turn-via-ics!`
+          ;;    never spuriously re-compacts Stratum-0 Anchor after a hysteresis compaction jump!
+          (let* ((anchor-idx (ics-anchor-turn-index (if (pair? clean-ts) (caar clean-ts) "user") nt))
+                 (prev-wm0   (ics-branch-workspace-eviction-watermark ws))
+                 (other-toks
+                   (let lp ((i 0) (s 0))
+                     (if (fx>= i nt) s
+                       (lp (fx+ i 1)
+                           (if (or (fx> (list-ref ests i) fthresh)
+                                   (and (fx> prev-wm0 0) (fx> i anchor-idx) (fx< i prev-wm0)))
+                             s (fx+ s (ics-fast-est-toks (vector-ref eff-bodies i)))))))))
             (do ((i 0 (fx+ i 1))) ((fx>= i nt))
-              (when (ics-turn-needs-folding? (car (list-ref clean-ts i)) (vector-ref eff-bodies i) (list-ref ests i) tot-est budget fthresh)
+              (when (and (or (fx= prev-wm0 0) (fx<= i anchor-idx) (fx>= i prev-wm0))
+                         (ics-turn-needs-folding? (car (list-ref clean-ts i)) (vector-ref eff-bodies i) (list-ref ests i) tot-est budget fthresh))
                 (let-values (((fb dstr fcnt pct _ancs mode)
                               (%fold-or-delta-turn-via-ics!
                                 st ws i (fx= i (fx- nt 1))
@@ -664,61 +672,50 @@
               (when (fx> (string-length dcomb) 0)
                 (vector-set! eff-bodies li (string-append dcomb (vector-ref eff-bodies li)))
                 (unless jprev (ics-branch-journal-record! ws li ldig dcomb)))))
-          (let* ((eff-tot (let lp ((i 0) (s 0)) (if (fx>= i nt) s (lp (fx+ i 1) (fx+ s (ics-fast-est-toks (vector-ref eff-bodies i)))))))
-                 (keep-v  (make-vector nt (fx<= eff-tot budget)))
+          (let* ((tok-vec (make-vector nt 0))
+                 (eff-tot (let lp ((i 0) (s 0))
+                            (if (fx>= i nt) s
+                              (let ((tk (ics-fast-est-toks (vector-ref eff-bodies i))))
+                                (vector-set! tok-vec i tk)
+                                (lp (fx+ i 1) (fx+ s tk))))))
+                 (anchor-idx (ics-anchor-turn-index (if (pair? clean-ts) (caar clean-ts) "user") nt))
+                 (prev-wm (ics-branch-workspace-eviction-watermark ws))
+                 (keep-v  (make-vector nt (and (fx<= eff-tot budget) (fx= prev-wm 0))))
                  (wb-cnt  0))
-            (unless (fx<= eff-tot budget)
-              (let* ((wake-ids
-                      (map car
-                           (filter (lambda (p) (fx> (cdr p) 0))
-                                   (c4-stable-sort
-                                     (let lp ((i 0) (acc '()))
-                                       (if (fx>= i nt) acc
-                                         (lp (fx+ i 1) (cons (cons (list-ref nids i) (%term-hit-score qterms (vector-ref eff-bodies i))) acc))))
-                                     (lambda (a b) (fx> (cdr a) (cdr b)))))))
-                     (seeds   (let ((s '()))
-                                (when (fx> nt 0) (set! s (cons (list-ref nids 0) s)))
-                                (when (fx> nt 1) (set! s (cons (list-ref nids (fx- nt 1)) s)))
-                                (when (fx> nt 2) (set! s (cons (list-ref nids (fx- nt 2)) s)))
-                                s))
-                     (k-cap   (fxmax 4 (fxmin nt (fxquotient budget 256))))
-                     (jres    (ics-org-gql-dual-channel-jump!
-                                (slot-emmu-org-gql-state-gql-store st)
-                                seeds '(AFTER DEPENDS_ON SUPPORTS RESONATED_WITH) 2
-                                wake-ids k-cap (if (fx> nt 0) (list-ref nids 0) "")))
-                     (mounted (ics-dual-jump-result-mounted-zero-ulp jres))
-                     (used    0))
-                (set! wb-cnt (ics-dual-jump-result-writeback-admitted jres))
-                ;; Pass 1: unconditionally retain system turns and the trailing exchange (`nt-2..nt-1`).
-                (do ((i 0 (fx+ i 1))) ((fx>= i nt))
-                  (let* ((role (car (list-ref clean-ts i)))
-                         (tk   (ics-fast-est-toks (vector-ref eff-bodies i))))
-                    (when (or (string=? role "system") (fx>= i (fx- nt 2)))
+            ;; Anchor-Pinned Hysteresis Compaction (`EfficiencyCeilingHaltingSafety.lean` Thm 23):
+            ;; Pins `0..anchor-idx` (`system` + Stratum-0 Anchor!) and freezes `eviction-watermark`
+            ;; across turns inside `budget` for 100% `mode-0-prefix` reuse; only jumps to `60%`
+            ;; low-watermark on overflow, leaving `40%` free append headroom!
+            (when (or (fx> eff-tot budget) (fx> prev-wm 0))
+              (let-values (((next-wm h-comp?)
+                            (ics-hysteresis-select-keep-watermark prev-wm anchor-idx nt tok-vec budget 60)))
+                (when (fx> next-wm prev-wm)
+                  (set! (ics-branch-workspace-eviction-watermark ws) next-wm))
+                (let ((used 0))
+                  (do ((i 0 (fx+ i 1))) ((fx>= i nt))
+                    (let ((role (car (list-ref clean-ts i))))
+                      (when (or (string=? role "system") (fx>= i (fx- nt 2)))
+                        (vector-set! keep-v i #t)
+                        (set! used (fx+ used (vector-ref tok-vec i))))))
+                  (when (and (fx< anchor-idx nt) (not (vector-ref keep-v anchor-idx))
+                             (fx<= (fx+ used (vector-ref tok-vec anchor-idx)) budget))
+                    (vector-set! keep-v anchor-idx #t)
+                    (set! used (fx+ used (vector-ref tok-vec anchor-idx))))
+                  (do ((i next-wm (fx+ i 1))) ((fx>= i (fx- nt 2)))
+                    (unless (vector-ref keep-v i)
                       (vector-set! keep-v i #t)
-                      (set! used (fx+ used tk)))))
-                ;; Pass 2: retain mounted Turn 0 anchor (shared prompt/document) if within budget.
-                (when (and (fx> nt 0) (not (vector-ref keep-v 0))
-                           (member (list-ref nids 0) mounted))
-                  (let ((tk0 (ics-fast-est-toks (vector-ref eff-bodies 0))))
-                    (when (fx<= (fx+ used tk0) budget)
-                      (vector-set! keep-v 0 #t)
-                      (set! used (fx+ used tk0)))))
-                ;; Pass 3: walk recent follow-up turns backward (`nt-3` down to `1`) so multi-turn
-                ;; follow-up Q&A history is preserved before older turns are evicted.
-                (do ((i (fx- nt 3) (fx- i 1))) ((fx< i 1))
-                  (unless (vector-ref keep-v i)
-                    (let ((tk (ics-fast-est-toks (vector-ref eff-bodies i))))
-                      (when (fx<= (fx+ used tk) budget)
-                        (vector-set! keep-v i #t)
-                        (set! used (fx+ used tk))))))
-                ;; Pass 4: admit any remaining GQL-mounted older turns within remaining budget.
-                (do ((i 0 (fx+ i 1))) ((fx>= i nt))
-                  (unless (vector-ref keep-v i)
-                    (let* ((nid (list-ref nids i))
-                           (tk  (ics-fast-est-toks (vector-ref eff-bodies i))))
-                      (when (and (member nid mounted) (fx<= (fx+ used tk) budget))
-                        (vector-set! keep-v i #t)
-                        (set! used (fx+ used tk))))))))
+                      (set! used (fx+ used (vector-ref tok-vec i)))))
+                  (when h-comp?
+                    (let* ((seeds (let ((s '()))
+                                    (when (fx< anchor-idx nt) (set! s (cons (list-ref nids anchor-idx) s)))
+                                    (when (fx> nt 1) (set! s (cons (list-ref nids (fx- nt 1)) s)))
+                                    s))
+                           (jres  (ics-org-gql-dual-channel-jump!
+                                    (slot-emmu-org-gql-state-gql-store st)
+                                    seeds '(AFTER DEPENDS_ON SUPPORTS RESONATED_WITH) 2
+                                    '() (fxmax 4 (fxmin nt (fxquotient budget 256)))
+                                    (if (fx< anchor-idx nt) (list-ref nids anchor-idx) ""))))
+                      (set! wb-cnt (ics-dual-jump-result-writeback-admitted jres)))))))
             ;; 4. `EF-9` Cut-Sufficient Episodic Reasoning Memory Association (`ICM-4`):
             ;;    Zero prompt bloat when all prior turns remain live in GPU KV; injects `<= 2`
             ;;    causally relevant prior conclusions ONLY when turns were evicted or compacted!

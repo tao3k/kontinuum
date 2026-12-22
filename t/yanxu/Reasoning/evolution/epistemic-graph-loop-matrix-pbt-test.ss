@@ -821,4 +821,100 @@
           ;; MUST have rejected jittery `tg=512` and certified tail-stable `tg=256`!
           (check (operator-config-ref (opt-session-incumbent-config sess) 'tg-size 0) => 256)
           (check (fl<= (.@ (.@ (.@ rcpt final-state) metric-snapshot) tail-jitter-ratio) 1.50) => #t))))
+
+    (test-case "16. Ambiguity-Band Two-Window Apex Confirmation (Attack 15 / Thm 24 — Fixes Live S7)"
+      ;; Schedule A (`tg=512`): Probe 1 = 104us; Window 1 (3 samples) = (103, 104, 148) -> jr=1.42x
+      ;; in ambiguity band (1.325x, 1.50x] -> triggers Window 2 (103, 104, 159) -> jr=1.53x > 1.50x -> VETOED!
+      ;; Schedule B (`tg=256`): Probe 1 = 106us; Window 1 = (105, 106, 118) -> jr=1.11x <= 1.325x
+      ;; -> ZERO-OVERHEAD 1-window fast-path (only 4 total evals: 1 probe + 3 samples, NOT 7!) -> CERTIFIED!
+      (let* ((a-calls 0)
+             (b-calls 0)
+             (spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave7TwoWindowAmbiguityMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 0.12
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 180.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 4194304
+                   peak-tflops: 10.0
+                   workload-flops: 58720256
+                   logical-unfused-bytes: 117456896
+                   entropy-floor-bytes: 16793600
+                   baseline-config: '((tg-size . 64))
+                   factor-axes: (list (make-operator-factor-axis 'tg-size '(64 512 256) 64 'occupancy "tg"))
+                   .config-bits-per-elem: (lambda (_c) 8.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let ((tg (operator-config-ref cfg 'tg-size 64)))
+                       (cond
+                         ((= tg 512)
+                          (set! a-calls (+ a-calls 1))
+                          (let ((lat (case a-calls
+                                       ((1) 104.0) ;; initial single probe
+                                       ((2) 103.0) ((3) 104.0) ((4) 148.0) ;; Window 1: jr=1.42x (ambiguity band!)
+                                       ((5) 103.0) ((6) 104.0) (else 159.0)))) ;; Window 2: jr=1.53x > 1.50x!
+                            (make-operator-eval-report 'Wave7TwoWindowAmbiguityMock. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              max-abs-err: 0.05 nan-inf-count: 0
+                              latency-us: lat tail-latency-us: lat
+                              achieved-gb-s: 161.0 memory-bytes: 16793600 launch-count: 1)))
+                         ((= tg 256)
+                          (set! b-calls (+ b-calls 1))
+                          (let ((lat (case b-calls
+                                       ((1) 106.0)
+                                       ((2) 105.0) ((3) 106.0) (else 118.0)))) ;; Window 1: jr=1.11x <= 1.325x (fast path!)
+                            (make-operator-eval-report 'Wave7TwoWindowAmbiguityMock. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              max-abs-err: 0.05 nan-inf-count: 0
+                              latency-us: lat tail-latency-us: lat
+                              achieved-gb-s: 158.0 memory-bytes: 16793600 launch-count: 1)))
+                         (else
+                          (make-operator-eval-report 'Wave7TwoWindowAmbiguityMock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                            max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 900.0 tail-latency-us: 920.0
+                            achieved-gb-s: 130.0 memory-bytes: 117456896 launch-count: 2)))))))
+             (sess (create-opt-session spec)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 6.0
+                        max-tail-jitter-ratio: 1.50
+                        deterministic-first?: #f
+                        safety-fuse-cap: 8)))
+          (check (.@ rcpt halt-decision) => 'obligation-discharged)
+          ;; Borderline `tg=512` MUST have run BOTH windows (1+3+3 = 7 calls) and been VETOED!
+          (check a-calls => 7)
+          ;; Calm `tg=256` MUST have taken fast path (1+3 = 4 calls, 0 second-window overhead!) and been CERTIFIED!
+          (check b-calls => 4)
+          (check (operator-config-ref (opt-session-incumbent-config sess) 'tg-size 0) => 256)
+          (check (fl<= (.@ (.@ (.@ rcpt final-state) metric-snapshot) tail-jitter-ratio) 1.325) => #t))))
+
+    (test-case "17. Batch Intermediate Observation-Only Deltas & Monotone Prefix Invariance"
+      ;; When 2 deterministic steps commit before Turn 1, Step 1 omits the redundant
+      ;; frontier while Step 2 includes it; Turn 2 strictly extends Turn 1 byte-for-byte!
+      (let* ((spec STileSoftmaxMetalSpec.)
+             (sess (create-opt-session spec))
+             (prop (make-superwave-human-optimizer))
+             (axes (.@ spec factor-axes))
+             (ax0  (car axes))
+             (nm0  (OperatorFactorAxis-name ax0))
+             (dom0 (OperatorFactorAxis-domain ax0)))
+        (when (>= (length dom0) 3)
+          (opt-step! sess (make-opt-proposal 'det-1 (list (cons nm0 (cadr dom0))) "det-step-1" "" #t))
+          (opt-step! sess (make-opt-proposal 'det-2 (list (cons nm0 (caddr dom0))) "det-step-2" "" #t))
+          (let* ((m1 (optimizer-build-messages prop sess))
+                 (d1 (hash-get (list-ref m1 3) "content"))
+                 (d2 (hash-get (list-ref m1 5) "content")))
+            ;; Intermediate delta omits redundant frontier; trailing delta includes it!
+            (check (fx< (string-length d1) (string-length d2)) => #t)
+            (let* ((m1-copy (map (lambda (h) (cons (hash-get h "role") (hash-get h "content"))) m1)))
+              ;; Appending another step MUST keep every prior message 100% byte-identical!
+              (let ((m2 (optimizer-build-messages prop sess)))
+                (check (map (lambda (h) (cons (hash-get h "role") (hash-get h "content"))) m2) => m1-copy)))))))
   ))
