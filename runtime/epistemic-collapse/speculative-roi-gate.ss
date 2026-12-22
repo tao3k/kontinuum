@@ -219,8 +219,9 @@
        (fx>= (fx* (fxmax 0 live-hot) 100)
              (fx* n-experts (fxmax 1 exact-min-pct)))))
 
-;; Pure Lean-bound Over-RAM Split-Ind Mode-B warm residency threshold (`SMH-2a`,
-;; `overramSplitIndWarmResidency`): `hot0 >= 30% * E` and `hot0 >= 50% * cap`.
+;; Pure Lean-bound Over-RAM Split-Ind Mode-B warm residency threshold
+;; (`OverramResidencyWakeAndRecurrentOpenSpanLaw.lean`):
+;; `hot0 >= 50% * cap` AND (`hot0 >= 30% * E` OR (`cap >= 28% * E` ∧ `hot0 >= 20% * E`)).
 (def (overram-split-ind-warm-residency?
        (hot0 : :fixnum)
        (cap : :fixnum)
@@ -228,7 +229,9 @@
   (let ((h (fxmax 0 hot0)))
     (and (fx> n-experts 0)
          (fx> cap 0)
-         (fx>= (fx* h 100) (fx* n-experts 30))
+         (or (fx>= (fx* h 100) (fx* n-experts 30))
+             (and (fx>= (fx* cap 100) (fx* n-experts 28))
+                  (fx>= (fx* h 100) (fx* n-experts 20))))
          (fx>= (fx* h 100) (fx* cap 50)))))
 
 ;; Pure Lean-bound single-shot mid-turn residency crossing canary wake (`SMH-2a`,

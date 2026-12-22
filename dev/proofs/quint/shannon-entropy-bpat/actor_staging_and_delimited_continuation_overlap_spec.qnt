@@ -38,9 +38,17 @@ module actor_staging_and_delimited_continuation_overlap_spec {
   var asyncIoInflight: int
   var pinnedSmpCarriers: int
 
+  // Shannon Second-Chance (LFU-Credit) Tier-2 Ring Replacement state
+  var warmSlotCredit: int
+  var warmSlotEvictedByLookahead: bool
+
   pure def minInt(a: int, b: int): int = if (a <= b) a else b
   pure def maxInt(a: int, b: int): int = if (a >= b) a else b
   pure def maxAsyncIoSlots: int = 256
+  pure def maxRingCredits: int = 3
+
+  pure def ringCreditInc(c: int): int = minInt(maxRingCredits, maxInt(0, c) + 1)
+  pure def ringCreditDecay(c: int): int = maxInt(0, c - 1)
 
   pure def actorWorkerFanout(cLen: int, hProcs: int, stripes: int, evictVm: bool): int =
     if (cLen <= 0) 0
@@ -67,6 +75,10 @@ module actor_staging_and_delimited_continuation_overlap_spec {
                                  slotLayer: int, curLayer: int): bool =
     not(pinned) and slotEp <= doneEp and slotLayer < curLayer
 
+  pure def lookaheadRingSlotCreditSafe(pinned: bool, slotEp: int, doneEp: int,
+                                       slotLayer: int, curLayer: int, credits: int): bool =
+    lookaheadRingSlotSafe(pinned, slotEp, doneEp, slotLayer, curLayer) and credits == 0
+
   action init = all {
     stageCap' = 16,
     hostProcs' = 8,
@@ -91,6 +103,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = 0,
     asyncIoInflight' = 0,
     pinnedSmpCarriers' = 0,
+    warmSlotCredit' = 0,
+    warmSlotEvictedByLookahead' = false,
   }
 
   // Host topology & slab capacity adapt dynamically (zero hardcoded machine assumptions)
@@ -124,6 +138,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       logicalActors' = logicalActors,
       asyncIoInflight' = asyncIoInflight,
       pinnedSmpCarriers' = pinnedSmpCarriers,
+      warmSlotCredit' = warmSlotCredit,
+      warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
     }
   }
 
@@ -157,6 +173,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       logicalActors' = logicalActors,
       asyncIoInflight' = asyncIoInflight,
       pinnedSmpCarriers' = pinnedSmpCarriers,
+      warmSlotCredit' = warmSlotCredit,
+      warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
     }
   }
 
@@ -190,6 +208,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       logicalActors' = logicalActors,
       asyncIoInflight' = asyncIoInflight,
       pinnedSmpCarriers' = pinnedSmpCarriers,
+      warmSlotCredit' = warmSlotCredit,
+      warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
     }
   }
 
@@ -221,6 +241,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = logicalActors,
     asyncIoInflight' = asyncIoInflight,
     pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   // Metal GPU finishes command buffer, advancing `completedGpuEp`.
@@ -249,6 +271,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = logicalActors,
     asyncIoInflight' = asyncIoInflight,
     pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   // Toggle `with-commit-barrier` around SSE emission boundaries.
@@ -277,6 +301,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = logicalActors,
     asyncIoInflight' = asyncIoInflight,
     pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   // Native `:std/control` `shift-one-shot-to-control-prompt`: park Actor A while
@@ -307,6 +333,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = logicalActors,
     asyncIoInflight' = asyncIoInflight,
     pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   // One-shot resume via atomic 60-bit header CAS (`pending -> resumed`, `inv = 1`).
@@ -337,6 +365,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = logicalActors,
     asyncIoInflight' = asyncIoInflight,
     pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   // Deterministic abort (`pending -> aborted`, affine resources drained).
@@ -365,6 +395,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     logicalActors' = logicalActors,
     asyncIoInflight' = asyncIoInflight,
     pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = warmSlotCredit,
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   // True N:M non-blocking async F_NOCACHE submission: N >> M logical Actors
@@ -396,6 +428,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       logicalActors' = logicalActors + nAct,
       asyncIoInflight' = asyncIoInflight + nAct,
       pinnedSmpCarriers' = 0,
+      warmSlotCredit' = warmSlotCredit,
+      warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
     }
   }
 
@@ -428,6 +462,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       logicalActors' = logicalActors - retired,
       asyncIoInflight' = asyncIoInflight - retired,
       pinnedSmpCarriers' = 0,
+      warmSlotCredit' = warmSlotCredit,
+      warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
     }
   }
 
@@ -444,7 +480,7 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     all {
       completedGpuEp == lastStageGpuEp,
       lookaheadPrestageAdmissible(true, false, false, li, li + 1, 40, missN, 4, 0, 2, obsFreq, 2),
-      lookaheadRingSlotSafe(false, completedGpuEp, completedGpuEp, vicLayer, li),
+      lookaheadRingSlotCreditSafe(false, completedGpuEp, completedGpuEp, vicLayer, li, 0),
       asyncIoInflight + nAct <= maxAsyncIoSlots,
       stageCap' = stageCap,
       hostProcs' = hostProcs,
@@ -469,7 +505,69 @@ module actor_staging_and_delimited_continuation_overlap_spec {
       logicalActors' = logicalActors + nAct,
       asyncIoInflight' = asyncIoInflight + nAct,
       pinnedSmpCarriers' = 0,
+      warmSlotCredit' = warmSlotCredit,
+      warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
     }
+  }
+
+  // GPU-direct or staging Tier-2 ring hit boosts warm slot's bounded second-chance credit.
+  action stepTier2HitCredit = all {
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = ringCreditInc(warmSlotCredit),
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
+  }
+
+  // Second-chance clock pass decays warm slot credit instead of immediately clobbering it.
+  action stepSecondChanceDecay = all {
+    completedGpuEp == lastStageGpuEp,
+    warmSlotCredit > 0,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+    logicalActors' = logicalActors,
+    asyncIoInflight' = asyncIoInflight,
+    pinnedSmpCarriers' = pinnedSmpCarriers,
+    warmSlotCredit' = ringCreditDecay(warmSlotCredit),
+    warmSlotEvictedByLookahead' = warmSlotEvictedByLookahead,
   }
 
   action step = any {
@@ -485,6 +583,8 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     stepSubmitAsyncNmActorBatch,
     stepCompleteAsyncNmIo,
     stepQuiescentLookaheadBatch,
+    stepTier2HitCredit,
+    stepSecondChanceDecay,
   }
 
   val invAdaptiveWorkerBounds =
@@ -520,10 +620,16 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     asyncIoInflight <= maxAsyncIoSlots and
     logicalActors == asyncIoInflight
 
+  val invSecondChanceRingSafety =
+    warmSlotCredit >= 0 and
+    warmSlotCredit <= maxRingCredits and
+    not(warmSlotEvictedByLookahead)
+
   val invAll =
     invAdaptiveWorkerBounds and
     invAtomicBarrierVisibility and
     invQsbrWarSafety and
     invDelimitedOneShotLinearity and
-    invTrueNmZeroCarrierPinning
+    invTrueNmZeroCarrierPinning and
+    invSecondChanceRingSafety
 }

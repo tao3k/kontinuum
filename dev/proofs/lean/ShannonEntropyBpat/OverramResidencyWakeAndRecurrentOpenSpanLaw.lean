@@ -82,9 +82,15 @@ theorem smh2a_premount_reaches_goal_when_unclamped
   simp only [ectMoePremountDeficitSlots]
   omega
 
-/-- Split-Ind Mode-B Over-RAM warm residency threshold (`hot0 >= 30% * E` and `hot0 >= 50% * cap`). -/
+/-- Split-Ind Mode-B Over-RAM warm residency threshold aligned with cap-monotonic
+    turn admission: `hot0 >= 50% * cap` AND (`hot0 >= 30% * E` OR
+    (`cap >= 28% * E` ∧ `hot0 >= 20% * E`)). Prevents unsatisfiable `76 < 77`
+    dead-lockout on tight `29.7%` UMA envelopes (`cap = 76, E = 256`) while still
+    strictly rejecting cold boot (`hot0 = 16 / 256`). -/
 def overramSplitIndWarmResidency (hot0 cap nExp : Nat) : Bool :=
-  decide (nExp > 0 ∧ cap > 0 ∧ hot0 * 100 >= nExp * 30 ∧ hot0 * 100 >= cap * 50)
+  decide (nExp > 0 ∧ cap > 0 ∧
+          (hot0 * 100 >= nExp * 30 ∨ (cap * 100 >= nExp * 28 ∧ hot0 * 100 >= nExp * 20)) ∧
+          hot0 * 100 >= cap * 50)
 
 /-- Single-shot mid-turn residency crossing canary wake predicate (`<= 1` wake per turn).
     Fires strictly when an Over-RAM Split-Ind MTP gate is in cooldown, no mid-turn wake
@@ -115,7 +121,8 @@ theorem smh2a_midturn_wake_requires_warm_residency
     (hFire : overramMidturnResidencyCanaryWake overRam splitIndReady inCooldown wakeUsed
                turnStartHot0 liveHot0 cap nExp = true) :
     overRam = true ∧ splitIndReady = true ∧ inCooldown = true ∧ wakeUsed = false ∧
-    liveHot0 * 100 >= nExp * 30 ∧ liveHot0 * 100 >= cap * 50 := by
+    (liveHot0 * 100 >= nExp * 30 ∨ (cap * 100 >= nExp * 28 ∧ liveHot0 * 100 >= nExp * 20)) ∧
+    liveHot0 * 100 >= cap * 50 := by
   simp only [overramMidturnResidencyCanaryWake, overramSplitIndWarmResidency,
     Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hFire
   obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, ⟨_, _, h5, h6⟩⟩, _⟩ := hFire
@@ -124,14 +131,20 @@ theorem smh2a_midturn_wake_requires_warm_residency
 theorem smh2a_midturn_wake_triggers_on_cold_to_warm_crossing
     (turnStartHot0 liveHot0 cap nExp : Nat)
     (hExp : nExp > 0) (hCap : cap > 0)
-    (hCold : turnStartHot0 * 100 < nExp * 30)
+    (hCold : turnStartHot0 * 100 < nExp * 20)
     (hWarmE : liveHot0 * 100 >= nExp * 30)
     (hWarmC : liveHot0 * 100 >= cap * 50) :
     overramMidturnResidencyCanaryWake true true true false turnStartHot0 liveHot0 cap nExp = true := by
   simp only [overramMidturnResidencyCanaryWake, overramSplitIndWarmResidency,
     Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not]
-  refine ⟨⟨⟨⟨⟨trivial, trivial⟩, trivial⟩, trivial⟩, ⟨hExp, hCap, hWarmE, hWarmC⟩⟩, Or.inl ?_⟩
+  refine ⟨⟨⟨⟨⟨trivial, trivial⟩, trivial⟩, trivial⟩, ⟨hExp, hCap, Or.inl hWarmE, hWarmC⟩⟩, Or.inl ?_⟩
   omega
+
+theorem smh2a_tight_cap_76_midturn_wake_feasible :
+    overramSplitIndWarmResidency 16 76 256 = false ∧
+    overramSplitIndWarmResidency 52 76 256 = true ∧
+    overramMidturnResidencyCanaryWake true true true false 16 52 76 256 = true := by
+  decide
 
 -- ============================================================================
 -- 2. SMH-2b: Universal `SG-9` Recurrent + Native MTP Open-Span & `0-ULP` Rewind

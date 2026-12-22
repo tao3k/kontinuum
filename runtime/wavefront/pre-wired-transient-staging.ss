@@ -105,6 +105,8 @@
    (ring-slot-layer   : :s32vector)  ;; `SMH-1d`: cross-layer Tier-2 ring resident layer ID (`-1` empty)
    (ring-slot-eid     : :s32vector)  ;; `SMH-1d`: cross-layer Tier-2 ring resident expert ID (`-1` empty)
    (ring-slot-gpu-ep  : :s32vector)  ;; `SMH-1d`: per-slot GPU submission epoch for QSBR WAR safety
+   (ring-slot-credits : :s32vector)  ;; bounded second-chance hit credits `[0 .. +staging-ring-max-credits+]`
+   (ring-le2s         : :vector)     ;; `O(1)` reverse map `layer -> s32vector(E)` (`eid -> ring-slot | -1`)
    (ring-clock-hand   : :fixnum)     ;; `SMH-1d`: clock replacement cursor in `[0 .. stage-cap - 1]`
    (ring-used-slots   : :s32vector)  ;; `SMH-1d`: slots touched in the pending staging call
    (ring-used-cnt     : :fixnum)     ;; `SMH-1d`: count of valid entries in `ring-used-slots`
@@ -138,7 +140,8 @@
          (dtv  (make-vector n-layers #f))
          (wtc  (make-vector n-layers #f))
          (wte  (make-vector n-layers #f))
-         (phv  (make-vector n-layers #f)))
+         (phv  (make-vector n-layers #f))
+         (rl2s (make-vector n-layers #f)))
     (when (or (fx< mi 0) (fx< sgu 0) (fx< sdn 0))
       (when (fx>= sgu 0) (gpu-prog-free-buf! prog sgu))
       (when (fx>= sdn 0) (gpu-prog-free-buf! prog sdn))
@@ -149,7 +152,8 @@
       (vector-set! dtv l (make-s32vector n-experts 0))
       (vector-set! wtc l (make-s32vector n-experts 0))
       (vector-set! wte l (make-s32vector n-experts -1))
-      (vector-set! phv l (make-s32vector n-experts 0)))
+      (vector-set! phv l (make-s32vector n-experts 0))
+      (vector-set! rl2s l (make-s32vector n-experts -1)))
     (make-pre-wired-transient-staging
       prog n-layers n-experts sc gu-stride dn-stride
       (make-vector n-layers gu-stride) (make-vector n-layers dn-stride)
@@ -157,7 +161,8 @@
       +be-default-promote-hysteresis+ +be-default-corouter-prefetch-k+
       0 (make-s32vector n-layers 0) gfv dtv wtc wte 0 0 0 0 #f #f phv (make-s32vector n-experts -1)
       0 0 0 0 0 0 0 0 0 0 0 0 0 0
-      0 (make-s32vector sc -1) (make-s32vector sc -1) (make-s32vector sc 0) 0 (make-s32vector sc -1) 0
+      0 (make-s32vector sc -1) (make-s32vector sc -1) (make-s32vector sc 0)
+      (make-s32vector sc 0) rl2s 0 (make-s32vector sc -1) 0
       (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f 0 #f #f)))
 
 (def (pre-wired-transient-set-layer-strides! (stg : pre-wired-transient-staging) (li : :fixnum) (gu-st : :integer) (dn-st : :integer)) => :void
@@ -630,10 +635,18 @@
               eff-workers: eff-w)))
         (let ((rl (pre-wired-transient-staging-ring-slot-layer stg))
               (re (pre-wired-transient-staging-ring-slot-eid stg))
+              (rc (pre-wired-transient-staging-ring-slot-credits stg))
+              (rl2 (pre-wired-transient-staging-ring-le2s stg))
               (ru (pre-wired-transient-staging-ring-used-slots stg)))
           (do ((s 0 (fx+ s 1))) ((fx>= s cnt))
+            (let ((ol (s32vector-ref rl s)) (oe (s32vector-ref re s)))
+              (when (and (fx>= ol 0) (fx< ol (vector-length rl2)) (fx>= oe 0))
+                (let ((ov (:- (vector-ref rl2 ol) :s32vector)))
+                  (when (and (fx< oe (s32vector-length ov)) (fx= (s32vector-ref ov oe) s))
+                    (s32vector-set! ov oe -1)))))
             (s32vector-set! rl s -1)
             (s32vector-set! re s -1)
+            (s32vector-set! rc s 0)
             (s32vector-set! ru s s))
           (set! (pre-wired-transient-staging-ring-used-cnt stg) cnt))
         (set! (pre-wired-transient-staging-stage-copies stg)

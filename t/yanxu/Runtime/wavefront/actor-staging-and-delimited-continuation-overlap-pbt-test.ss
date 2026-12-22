@@ -191,4 +191,24 @@
       (check (staging-ring-lookahead-slot-safe? #f 10 10 6 5) => #f)
       (check (staging-ring-lookahead-slot-safe? #f 10 10 19 5) => #f)
       (check (staging-ring-lookahead-slot-safe? #t 10 10 2 5) => #f)
-      (check (staging-ring-lookahead-slot-safe? #f 11 10 2 5) => #f))))
+      (check (staging-ring-lookahead-slot-safe? #f 11 10 2 5) => #f))
+
+    (test-case "Shannon second-chance (LFU-credit) Tier-2 ring replacement & credit-safe lookahead"
+      (check +staging-ring-max-credits+ => 3)
+      (check (staging-ring-credit-inc 0) => 1)
+      (check (staging-ring-credit-inc 2) => 3)
+      (check (staging-ring-credit-inc 3) => 3)
+      (check (staging-ring-credit-decay 3) => 2)
+      (check (staging-ring-credit-decay 0) => 0)
+      ;; QSBR / pin guard takes priority over credits
+      (check (staging-ring-second-chance-action #t 10 10 0) => 'skip)
+      (check (staging-ring-second-chance-action #f 11 10 0) => 'skip)
+      ;; Warm credited slot survives via 'decay; 1-off cold slot (0 credits) gets 'evict
+      (check (staging-ring-second-chance-action #f 10 10 3) => 'decay)
+      (check (staging-ring-second-chance-action #f 10 10 1) => 'decay)
+      (check (staging-ring-second-chance-action #f 10 10 0) => 'evict)
+      ;; Credit-safe lookahead strictly rejects credited warm slots
+      (check (staging-ring-lookahead-credit-safe? #f 10 10 2 5 0) => #t)
+      (check (staging-ring-lookahead-credit-safe? #f 10 10 2 5 1) => #f)
+      (check (staging-ring-lookahead-credit-safe? #f 10 10 2 5 3) => #f)
+      (check (staging-ring-lookahead-credit-safe? #f 10 10 5 5 0) => #f))))

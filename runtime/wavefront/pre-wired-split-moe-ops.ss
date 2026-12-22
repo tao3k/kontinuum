@@ -24,7 +24,12 @@
                  staging-ring-hit-admissible?
                  staging-ring-write-slot-safe?
                  actor-staging-lookahead-admissible?
-                 staging-ring-lookahead-slot-safe?)
+                 staging-ring-lookahead-slot-safe?
+                 +staging-ring-max-credits+
+                 staging-ring-credit-inc
+                 staging-ring-credit-decay
+                 staging-ring-second-chance-action
+                 staging-ring-lookahead-credit-safe?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in "./actor-staging-overlap.ss"
                  current-wave-actor-scheduler
@@ -287,6 +292,26 @@
         (gpu-prog-advise-file-range! prog up-path (+ up-base-off (* eid fus)) fus))))
   (void))
 
+;; Synchronize `O(1)` Tier-2 reverse map `ring-le2s` on slot replacement (`0 B` extra GPU RAM).
+(def (%t2-ring-replace-slot-map!
+       (rlayer : :s32vector) (reid : :s32vector) (rcred : :s32vector) (rle2s : :vector)
+       (slot : :fixnum) (new-li : :fixnum) (new-eid : :fixnum)) => :void
+  (let ((ol (s32vector-ref rlayer slot))
+        (oe (s32vector-ref reid slot))
+        (nl (vector-length rle2s)))
+    (when (and (fx>= ol 0) (fx< ol nl) (fx>= oe 0))
+      (let ((ov (:- (vector-ref rle2s ol) :s32vector)))
+        (when (and (fx< oe (s32vector-length ov)) (fx= (s32vector-ref ov oe) slot))
+          (s32vector-set! ov oe -1))))
+    (s32vector-set! rlayer slot new-li)
+    (s32vector-set! reid slot new-eid)
+    (s32vector-set! rcred slot 0)
+    (when (and (fx>= new-li 0) (fx< new-li nl) (fx>= new-eid 0))
+      (let ((nv (:- (vector-ref rle2s new-li) :s32vector)))
+        (when (fx< new-eid (s32vector-length nv))
+          (s32vector-set! nv new-eid slot)))))
+  (void))
+
 ;; Unified 1-pass 3-tensor (`gate` + `up` + `down`) N:M Multicore Actor staging
 ;; with zero-extra-RAM Cross-Layer Tier-2 Staging Ring L2 Victim Cache (`SMH-1c`/`SMH-1d`):
 ;;   - Pass 1: Zero-copy L2 ring lookup (`ring-slot-layer[s] == li && ring-slot-eid[s] == e`);
@@ -347,6 +372,10 @@
           (let* ((rlayer   (pre-wired-transient-staging-ring-slot-layer stg))
                  (reid     (pre-wired-transient-staging-ring-slot-eid stg))
                  (rep      (pre-wired-transient-staging-ring-slot-gpu-ep stg))
+                 (rcred    (pre-wired-transient-staging-ring-slot-credits stg))
+                 (rle2s    (pre-wired-transient-staging-ring-le2s stg))
+                 (rle2s-li (and (fx>= li 0) (fx< li (vector-length rle2s))
+                                (:- (vector-ref rle2s li) :s32vector)))
                  (rused    (pre-wired-transient-staging-ring-used-slots stg))
                  (pinned   (make-u8vector sc 0))
                  (used-n   0)
@@ -354,53 +383,78 @@
                  (miss-s   (make-s32vector cnt 0))
                  (miss-n   0)
                  (hit-n    0))
-            ;; Pass 1: Zero-copy L2 ring lookup across existing `stage-cap` pre-wired slots.
+            ;; Pass 1: O(1) zero-copy L2 ring lookup across `stage-cap` pre-wired slots;
+            ;; boosts bounded second-chance hit credit so warm Tier-2 experts survive cold bursts.
             (for-each
               (lambda (e-raw)
-                (let ((e (:- e-raw :fixnum)))
-                  (let find-hit ((s 0))
-                    (cond
-                     ((fx>= s sc)
-                      (s32vector-set! miss-e miss-n e)
-                      (set! miss-n (fx+ miss-n 1)))
-                     ((and (fx= (u8vector-ref pinned s) 0)
+                (let* ((e (:- e-raw :fixnum))
+                       (s (if (and rle2s-li (fx>= e 0) (fx< e (s32vector-length rle2s-li)))
+                            (s32vector-ref rle2s-li e)
+                            -1)))
+                  (if (and (fx>= s 0) (fx< s sc)
+                           (fx= (u8vector-ref pinned s) 0)
                            (staging-ring-hit-admissible? (s32vector-ref rlayer s) (s32vector-ref reid s) li e))
+                    (begin
                       (u8vector-set! pinned s 1)
+                      (s32vector-set! rcred s (staging-ring-credit-inc (s32vector-ref rcred s) +staging-ring-max-credits+))
                       (s32vector-set! e2s e s)
                       (s32vector-set! rused used-n s)
                       (when pool-opt
                         (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s li e))
                       (set! used-n (fx+ used-n 1))
                       (set! hit-n (fx+ hit-n 1)))
-                     (else (find-hit (fx+ s 1)))))))
+                    (begin
+                      (s32vector-set! miss-e miss-n e)
+                      (set! miss-n (fx+ miss-n 1))))))
               chunk-eids)
             (when (fx> hit-n 0)
               (set! (pre-wired-transient-staging-stage-ring-hits stg)
                 (fx+ (pre-wired-transient-staging-stage-ring-hits stg) hit-n)))
-            ;; Pass 2: 3-domain QSBR WAR-safe clock slot allocation for ring misses.
+            ;; Pass 2: Single-pass bounded Shannon second-chance (`CLOCK-Pro / LFU-Credit`)
+            ;; 3-domain QSBR WAR-safe slot allocation (`<= sc` steps, zero deadlock, preserves warm slots).
             (let ((hand (pre-wired-transient-staging-ring-clock-hand stg)))
               (do ((mi-i 0 (fx+ mi-i 1))) ((fx>= mi-i miss-n))
                 (let ((e (s32vector-ref miss-e mi-i)))
-                  (let scan ((tries 0) (cur hand))
+                  (let scan ((tries 0) (cur hand) (best-fb -1) (best-cr 999))
                     (if (fx>= tries sc)
-                      (error "pre-wired-split-stage-chunk-with-preadvise!: BE-1b/SMH-1d ring WAR race"
-                             miss-n sc completed-epoch)
-                      (if (staging-ring-write-slot-safe?
-                            (not (fx= (u8vector-ref pinned cur) 0))
-                            (s32vector-ref rep cur)
-                            completed-epoch)
+                      (if (fx< best-fb 0)
+                        (error "pre-wired-split-stage-chunk-with-preadvise!: BE-1b/SMH-1d ring WAR race"
+                               miss-n sc completed-epoch)
                         (begin
                           (when pool-opt
-                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur))
-                          (u8vector-set! pinned cur 1)
-                          (s32vector-set! rlayer cur li)
-                          (s32vector-set! reid cur e)
-                          (s32vector-set! e2s e cur)
-                          (s32vector-set! miss-s mi-i cur)
-                          (s32vector-set! rused used-n cur)
+                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt best-fb))
+                          (u8vector-set! pinned best-fb 1)
+                          (%t2-ring-replace-slot-map! rlayer reid rcred rle2s best-fb li e)
+                          (s32vector-set! e2s e best-fb)
+                          (s32vector-set! miss-s mi-i best-fb)
+                          (s32vector-set! rused used-n best-fb)
                           (set! used-n (fx+ used-n 1))
-                          (set! hand (fxremainder (fx+ cur 1) sc)))
-                        (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc)))))))
+                          (set! hand (fxremainder (fx+ best-fb 1) sc))))
+                      (let* ((cr  (s32vector-ref rcred cur))
+                             (act (staging-ring-second-chance-action
+                                    (not (fx= (u8vector-ref pinned cur) 0))
+                                    (s32vector-ref rep cur)
+                                    completed-epoch
+                                    cr)))
+                        (cond
+                          ((eq? act 'evict)
+                           (when pool-opt
+                             (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur))
+                           (u8vector-set! pinned cur 1)
+                           (%t2-ring-replace-slot-map! rlayer reid rcred rle2s cur li e)
+                           (s32vector-set! e2s e cur)
+                           (s32vector-set! miss-s mi-i cur)
+                           (s32vector-set! rused used-n cur)
+                           (set! used-n (fx+ used-n 1))
+                           (set! hand (fxremainder (fx+ cur 1) sc)))
+                          ((eq? act 'decay)
+                           (let ((ncr (staging-ring-credit-decay cr)))
+                             (s32vector-set! rcred cur ncr)
+                             (if (fx< ncr best-cr)
+                               (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) cur ncr)
+                               (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) best-fb best-cr))))
+                          (else
+                           (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) best-fb best-cr))))))))
               (set! (pre-wired-transient-staging-ring-clock-hand stg) hand))
             (set! (pre-wired-transient-staging-ring-used-cnt stg) used-n)
             ;; Pass 3: Direct `F_NOCACHE` `pread` (when `ev-chunk? = #t`: ZERO `MADV_WILLNEED`,
@@ -468,37 +522,39 @@
                                    (pre-wired-transient-layer-dn-stride stg la-nli) 0))
                          (la-fus (if (and (fx>= la-nli 0) (fx< la-nli (vector-length uv)))
                                    (vector-ref uv la-nli) 0)))
-                    ;; Select up to 2 Belady-safe, evidence-gated `li + 1` lookahead slots.
+                    ;; Select up to 2 Belady-safe, credit-safe (`credits == 0`), evidence-gated `li + 1` lookahead slots.
                     (when (and pool-opt (pair? la-al) (fx>= la-nli 0) (fx< la-nli la-nl)
                                (> la-fgs 0) (> la-fus 0) (> la-fds 0)
                                (fx<= miss-n 4))
-                      (let ((lhand (pre-wired-transient-staging-ring-clock-hand stg)))
+                      (let ((lhand    (pre-wired-transient-staging-ring-clock-hand stg))
+                            (rle2s-nl (and (fx< la-nli (vector-length rle2s))
+                                           (:- (vector-ref rle2s la-nli) :s32vector))))
                         (for-each
                           (lambda (pr)
                             (when (pair? pr)
                               (let* ((cand-e (:- (car pr) :fixnum))
                                      (cand-f (:- (cdr pr) :fixnum))
                                      (in-t1? (fx>= (pre-wired-pool-lookup-slot pool-opt la-nli cand-e) 0))
-                                     (in-t2? (let ck ((s 0))
-                                               (cond ((fx>= s sc) #f)
-                                                     ((staging-ring-hit-admissible?
-                                                        (s32vector-ref rlayer s) (s32vector-ref reid s) la-nli cand-e) #t)
-                                                     (else (ck (fx+ s 1)))))))
+                                     (t2s    (if (and rle2s-nl (fx>= cand-e 0) (fx< cand-e (s32vector-length rle2s-nl)))
+                                               (s32vector-ref rle2s-nl cand-e) -1))
+                                     (in-t2? (and (fx>= t2s 0) (fx< t2s sc)
+                                                  (staging-ring-hit-admissible?
+                                                    (s32vector-ref rlayer t2s) (s32vector-ref reid t2s) la-nli cand-e))))
                                 (when (actor-staging-lookahead-admissible?
                                         #t in-t1? in-t2? li la-nli la-nl miss-n 4 la-n 2 cand-f 2)
                                   (let lscan ((tries 0) (cur lhand))
                                     (when (fx< tries sc)
-                                      (if (staging-ring-lookahead-slot-safe?
+                                      (if (staging-ring-lookahead-credit-safe?
                                             (not (fx= (u8vector-ref pinned cur) 0))
                                             (s32vector-ref rep cur)
                                             completed-epoch
                                             (s32vector-ref rlayer cur)
-                                            li)
+                                            li
+                                            (s32vector-ref rcred cur))
                                         (begin
                                           (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur)
                                           (u8vector-set! pinned cur 1)
-                                          (s32vector-set! rlayer cur la-nli)
-                                          (s32vector-set! reid cur cand-e)
+                                          (%t2-ring-replace-slot-map! rlayer reid rcred rle2s cur la-nli cand-e)
                                           (s32vector-set! la-e la-n cand-e)
                                           (s32vector-set! la-s la-n cur)
                                           (set! la-n (fx+ la-n 1))

@@ -817,6 +817,99 @@ theorem lookahead_prestage_cb_break_elimination_net_savings
     pinnedSmpCarriers inflightStripes hostProcs true = 0 := by
   exact ⟨by omega, rfl⟩
 
+-- ============================================================================
+-- 11. Shannon Second-Chance (LFU-Credit) Tier-2 Ring Replacement Law
+-- ============================================================================
+
+def stagingRingMaxCredits : Nat := 3
+
+def stagingRingCreditInc (credits maxCredits : Nat) : Nat :=
+  min maxCredits (credits + 1)
+
+def stagingRingCreditDecay (credits : Nat) : Nat :=
+  credits - 1
+
+inductive SecondChanceAction where
+  | skip
+  | evict
+  | decay
+  deriving DecidableEq, Repr
+
+/-- Single-pass bounded second-chance victim classifier on a Tier-2 ring slot:
+    - `.skip`: pinned in current call or GPU epoch still in flight (QSBR WAR guard)
+    - `.evict`: QSBR-safe unpinned slot with `credits = 0` (1-off cold candidate)
+    - `.decay`: QSBR-safe unpinned warm slot (`credits >= 1`), decrements credit and survives! -/
+def stagingRingSecondChanceAction
+    (pinnedInCall : Bool) (slotGpuEp completedGpuEp credits : Nat) : SecondChanceAction :=
+  if pinnedInCall || !(decide (slotGpuEp ≤ completedGpuEp)) then
+    .skip
+  else if credits == 0 then
+    .evict
+  else
+    .decay
+
+/-- Credit-guarded lookahead slot safety: speculative `li -> li+1` lookahead
+    NEVER evicts a warm Tier-2 slot carrying `credits >= 1`. -/
+def lookaheadRingSlotCreditSafe
+    (pinnedInCall : Bool) (slotGpuEp completedGpuEp : Nat)
+    (slotLayer : Int) (curLayer credits : Nat) : Bool :=
+  lookaheadRingSlotSafe pinnedInCall slotGpuEp completedGpuEp slotLayer curLayer &&
+  decide (credits == 0)
+
+theorem second_chance_preserves_qsbr_and_pin_safety
+    (pinned : Bool) (slotEp compEp credits : Nat)
+    (hAct : stagingRingSecondChanceAction pinned slotEp compEp credits ≠ .skip) :
+    pinned = false ∧ slotEp ≤ compEp := by
+  unfold stagingRingSecondChanceAction at hAct
+  cases pinned with
+  | true =>
+    simp at hAct
+  | false =>
+    by_cases hLe : slotEp ≤ compEp
+    · exact ⟨rfl, hLe⟩
+    · simp [hLe] at hAct
+
+theorem second_chance_protects_credited_warm_slot_over_cold_miss
+    (slotEp compEp credits : Nat)
+    (hEp : slotEp ≤ compEp) (hWarm : credits ≥ 1) :
+    stagingRingSecondChanceAction false slotEp compEp credits = .decay ∧
+    stagingRingSecondChanceAction false slotEp compEp 0 = .evict ∧
+    stagingRingCreditDecay credits < credits := by
+  unfold stagingRingSecondChanceAction stagingRingCreditDecay
+  have hNe0 : (credits == 0) = false := by
+    cases credits with
+    | zero => omega
+    | succ _ => rfl
+  simp [hEp, hNe0]
+  omega
+
+theorem second_chance_credit_bounded
+    (credits maxCredits : Nat) :
+    stagingRingCreditInc credits maxCredits ≤ maxCredits := by
+  unfold stagingRingCreditInc
+  exact Nat.min_le_left _ _
+
+theorem lookahead_credit_safe_never_evicts_warm_tier2_slot
+    (pinned : Bool) (slotEp compEp curLayer credits : Nat) (slotLayer : Int)
+    (hSafe : lookaheadRingSlotCreditSafe pinned slotEp compEp slotLayer curLayer credits = true) :
+    lookaheadRingSlotSafe pinned slotEp compEp slotLayer curLayer = true ∧
+    credits = 0 := by
+  unfold lookaheadRingSlotCreditSafe at hSafe
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hSafe
+  exact hSafe
+
+/-- Adversarial Counterexample 12: A blind FIFO circular clock immediately evicts
+    a `credits = 3` warm Tier-2 workhorse slot on any 1-off cold miss; Shannon
+    second-chance decays it (`3 -> 2`) and skips to a `credits = 0` cold slot instead,
+    while credit-safe lookahead rejects the warm slot outright. -/
+theorem counterexample_blind_clock_clobbers_warm_tier2_slot :
+    stagingRingSecondChanceAction false 10 10 3 = .decay ∧
+    stagingRingCreditDecay 3 = 2 ∧
+    stagingRingSecondChanceAction false 10 10 0 = .evict ∧
+    lookaheadRingSlotCreditSafe false 10 10 2 5 3 = false ∧
+    lookaheadRingSlotCreditSafe false 10 10 2 5 0 = true := by
+  decide
+
 #print axioms counterexample_1to1_core_cap_narrows_nm_actor_protocol
 #print axioms nonblocking_bridge_zero_smp_carrier_pinning
 #print axioms stripe_spans_pairwise_disjoint_and_bounded
@@ -827,5 +920,10 @@ theorem lookahead_prestage_cb_break_elimination_net_savings
 #print axioms lookahead_prestage_requires_direct_nocache_and_evidence
 #print axioms counterexample_blind_lookahead_clobbers_upcoming_layer
 #print axioms lookahead_prestage_cb_break_elimination_net_savings
+#print axioms second_chance_preserves_qsbr_and_pin_safety
+#print axioms second_chance_protects_credited_warm_slot_over_cold_miss
+#print axioms second_chance_credit_bounded
+#print axioms lookahead_credit_safe_never_evicts_warm_tier2_slot
+#print axioms counterexample_blind_clock_clobbers_warm_tier2_slot
 
 end Kontinuum.ShannonEntropyBpat.ActorStagingAndDelimitedContinuationOverlapLaw

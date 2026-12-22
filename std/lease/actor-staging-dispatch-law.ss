@@ -33,7 +33,12 @@
   staging-ring-write-slot-safe?
   staging-ring-extra-wired-bytes
   actor-staging-lookahead-admissible?
-  staging-ring-lookahead-slot-safe?)
+  staging-ring-lookahead-slot-safe?
+  +staging-ring-max-credits+
+  staging-ring-credit-inc
+  staging-ring-credit-decay
+  staging-ring-second-chance-action
+  staging-ring-lookahead-credit-safe?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -234,3 +239,38 @@
        (cur-layer : :fixnum)) => :boolean
   (and (staging-ring-write-slot-safe? pinned-in-call? slot-gpu-ep completed-gpu-ep)
        (fx< slot-layer cur-layer)))
+
+;; Shannon Second-Chance (LFU-Credit) Tier-2 Ring Replacement (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §11):
+;; protects repeatedly-hit Tier-2 experts from immediate blind-clock eviction by 1-off cold misses
+;; and prevents speculative `li -> li+1` lookahead from clobbering credited warm Tier-2 slots.
+(def +staging-ring-max-credits+ 3)
+
+(def (staging-ring-credit-inc
+       (credits : :fixnum)
+       (max-credits : :fixnum := +staging-ring-max-credits+)) => :fixnum
+  (let ((hi (fxmax 0 max-credits)))
+    (fxmin hi (fx+ (fxmax 0 credits) 1))))
+
+(def (staging-ring-credit-decay (credits : :fixnum)) => :fixnum
+  (fxmax 0 (fx- credits 1)))
+
+(def (staging-ring-second-chance-action
+       (pinned-in-call? : :boolean)
+       (slot-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)
+       (credits : :fixnum)) => :symbol
+  (cond
+    ((not (staging-ring-write-slot-safe? pinned-in-call? slot-gpu-ep completed-gpu-ep)) 'skip)
+    ((fx<= credits 0) 'evict)
+    (else 'decay)))
+
+(def (staging-ring-lookahead-credit-safe?
+       (pinned-in-call? : :boolean)
+       (slot-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)
+       (slot-layer : :fixnum)
+       (cur-layer : :fixnum)
+       (credits : :fixnum)) => :boolean
+  (and (staging-ring-lookahead-slot-safe?
+         pinned-in-call? slot-gpu-ep completed-gpu-ep slot-layer cur-layer)
+       (fx<= credits 0)))

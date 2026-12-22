@@ -133,7 +133,12 @@
       (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 16 84 256) => #f)
       (check (overram-split-ind-mtp-turn-admissible? #t #t #f #t 80 84 256) => #f)
       (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #t 2 1) => 2)
-      (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #f 2 1) => 1))
+      (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #f 2 1) => 1)
+      ;; Tight UMA envelope (`cap = 76 / 256 = 29.7%`): rejects cold boot (`16`), wakes once warmed (`52`)!
+      (check (overram-split-ind-warm-residency? 16 76 256) => #f)
+      (check (overram-split-ind-warm-residency? 52 76 256) => #t)
+      (check (overram-midturn-residency-canary-wake? #t #t #t #f 16 52 76 256) => #t)
+      (check (overram-midturn-residency-canary-wake? #t #t #t #t 16 52 76 256) => #f))
 
     (test-case "Affine-Cost Renewal-Reward MTP Horizon rescues B=4 from B=2 entry-cost collapse"
       ;; Counterexample: entryBp=4500, margBp=1800, pBp=6200 -> B=2 dips below B=1 (16200 < 16300),

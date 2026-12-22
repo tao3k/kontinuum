@@ -247,6 +247,7 @@
                            ("fills" (%alist-ref st 'hot-core-fills 0))
                            ("promotes" (%alist-ref st 'hot-core-promotions 0))
                            ("stage_copies" (%alist-ref st 'stage-copies 0))
+                           ("stage_ring_hits" (%alist-ref st 'stage-ring-hits 0))
                            ("evictions" (%alist-ref st 'evictions 0))
                            ("handoff_fills" (%alist-ref st 'handoff-fills 0))
                            ("handoff_swaps" (%alist-ref st 'handoff-swaps 0))
