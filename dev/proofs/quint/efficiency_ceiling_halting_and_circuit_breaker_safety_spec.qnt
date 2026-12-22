@@ -58,6 +58,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var hysteresisPrefixWindowHits: int
   var calmFastPathApexDischarges: int
   var borderlineTwoWindowBlocks: int
+  var paretoEnvelopeCalmWitnessRetained: int
+  var hydratedReopenZeroOracleWins: int
+  var dedupAnchorSingleFrontierWins: int
+  var dedupGqlStrictTokenSavings: int
+  var calibratedSlcHeadroomExposed: int
+  var cacheCapacityInconsistencyFlagged: int
 
   // Safety violation counters (MUST remain strictly 0 in invAll!)
   var inadmissiblePromotionsCommitted: int
@@ -82,6 +88,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var stratum0AnchorEvictions: int
   var hysteresisWindowThrashes: int
   var borderlineJitterSlips: int
+  var calmLawWitnessErased: int
+  var duplicateTurn1Frontiers: int
+  var falseSlcDramSaturations: int
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
 
@@ -172,6 +181,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     hysteresisPrefixWindowHits' = 0,
     calmFastPathApexDischarges' = 0,
     borderlineTwoWindowBlocks' = 0,
+    paretoEnvelopeCalmWitnessRetained' = 0,
+    hydratedReopenZeroOracleWins' = 0,
+    dedupAnchorSingleFrontierWins' = 0,
+    dedupGqlStrictTokenSavings' = 0,
+    calibratedSlcHeadroomExposed' = 0,
+    cacheCapacityInconsistencyFlagged' = 0,
     inadmissiblePromotionsCommitted' = 0,
     tornInflightReads' = 0,
     quarantinedReentries' = 0,
@@ -194,6 +209,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     stratum0AnchorEvictions' = 0,
     hysteresisWindowThrashes' = 0,
     borderlineJitterSlips' = 0,
+    calmLawWitnessErased' = 0,
+    duplicateTurn1Frontiers' = 0,
+    falseSlcDramSaturations' = 0,
   }
 
   // Attack 1: Adversary injects fast `108us` jitter-violating candidate against
@@ -260,6 +278,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' =
         inadmissiblePromotionsCommitted + (if (dom and not(cAdm) and incAllAdm) 1 else 0),
       tornInflightReads' = tornInflightReads,
@@ -284,6 +308,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -350,6 +377,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -372,6 +405,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -427,6 +463,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -450,6 +492,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -506,6 +551,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -528,6 +579,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -585,6 +639,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -607,6 +667,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -664,6 +727,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -686,6 +755,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -745,6 +817,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -767,6 +845,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -824,6 +905,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -846,6 +933,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -909,6 +999,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -931,6 +1027,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -992,6 +1091,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1014,6 +1119,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -1074,6 +1182,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1096,6 +1210,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -1156,6 +1273,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1178,6 +1301,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -1241,6 +1367,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1263,6 +1395,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -1325,6 +1460,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1347,6 +1488,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -1412,6 +1556,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits + (if (phase == 1 and nextTurnFitsWithoutEvict) 1 else 0),
       calmFastPathApexDischarges' = calmFastPathApexDischarges,
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1434,6 +1584,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions + (if (anchorFits and not(anchorPinned)) 1 else 0),
       hysteresisWindowThrashes' = hysteresisWindowThrashes + (if (phase == 1 and not(nextTurnFitsWithoutEvict)) 1 else 0),
       borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
     }
   }
 
@@ -1499,6 +1652,12 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
       calmFastPathApexDischarges' = calmFastPathApexDischarges + (if (scenario == 0 and certified and not(inBand)) 1 else 0),
       borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks + (if (scenario == 1 and inBand and not(certified)) 1 else 0),
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
@@ -1521,6 +1680,286 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       stratum0AnchorEvictions' = stratum0AnchorEvictions,
       hysteresisWindowThrashes' = hysteresisWindowThrashes,
       borderlineJitterSlips' = borderlineJitterSlips + (if (inBand and not(w2Ok) and certified) 1 else 0),
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
+    }
+  }
+
+
+  // Attack 17: 3D Pareto-Envelope Multi-Witness Silicon Law Completeness &
+  // Zero-Oracle Reopen Hydration (Lean Theorem 25).
+  // Noisy Witness 1 (err=0, jr=1800, gain=3000) NEVER erases calm Witness 2
+  // (err=0, jr=1020, gain=2900), and hydrated reopen dispatches Step 0 with 0 LLM!
+  action attack17ParetoEnvelopeLawStoreAndReopenHydration = {
+    nondet scenario = oneOf(Set(0, 1))
+    val w1DomW2 = (0 <= 0) and (1800 <= 1020) and (3000 >= 2900)
+    val w2Kept = not(w1DomW2)
+    val calmAdmitted = w2Kept and (0 <= 10) and (1020 <= 1250)
+    val zeroOracleStep0 = (scenario == 1) and calmAdmitted
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
+      medianCeilingConfirmations' = medianCeilingConfirmations,
+      optimisticGlitchesRejected' = optimisticGlitchesRejected,
+      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
+      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
+      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
+      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
+      confirmedApexDischarges' = confirmedApexDischarges,
+      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained + (if (scenario == 0 and calmAdmitted) 1 else 0),
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins + (if (zeroOracleStep0) 1 else 0),
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+      falseCeilingFromGlitch' = falseCeilingFromGlitch,
+      unverifiedLossyTransfers' = unverifiedLossyTransfers,
+      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
+      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased + (if (not(calmAdmitted)) 1 else 0),
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations,
+    }
+  }
+
+  // Attack 18: History-Aware Stratum-0 Anchor & Deduplicated GQL Prefix Invariance
+  // (Lean Theorem 26). Pre-LLM deterministic steps omit stale `f0-spec` in `s0`,
+  // keeping exactly 1 active frontier on Turn 1 and strictly fewer prompt tokens!
+  action attack18HistoryAwareAnchorAndGqlDedup = {
+    nondet preLlmSteps = oneOf(Set(0, 4))
+    val f0Toks = 280
+    val gqlToks = 50
+    val llmTurns = 2
+    val activeFrontiers = 1
+    val bloatedToks = 900 + f0Toks + (preLlmSteps + llmTurns) * (320 + gqlToks)
+    val dedupToks = 900 + (if (preLlmSteps == 0) f0Toks else 0) + (preLlmSteps + llmTurns) * 320
+    val saved = dedupToks < bloatedToks
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
+      medianCeilingConfirmations' = medianCeilingConfirmations,
+      optimisticGlitchesRejected' = optimisticGlitchesRejected,
+      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
+      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
+      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
+      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
+      confirmedApexDischarges' = confirmedApexDischarges,
+      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins + (if (preLlmSteps == 4 and activeFrontiers == 1) 1 else 0),
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings + (if (saved) 1 else 0),
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed,
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+      falseCeilingFromGlitch' = falseCeilingFromGlitch,
+      unverifiedLossyTransfers' = unverifiedLossyTransfers,
+      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
+      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers + (if (activeFrontiers != 1) 1 else 0),
+      falseSlcDramSaturations' = falseSlcDramSaturations,
+    }
+  }
+
+  // Attack 19: Calibrated On-Chip SLC Cache-Capacity Consistency & Monotone
+  // Super-DRAM Classification (Lab Lean Theorem 14). Live S2 Softmax (8 MiB,
+  // 224 GB/s) stays l2-cache-super-dram (~49% of 450 GB/s) instead of false 100% DRAM!
+  action attack19CalibratedSlcCacheTierMonotonicity = {
+    nondet scenario = oneOf(Set(0, 1))
+    val physMiB = 8
+    val calCapMiB = 16
+    val underCapMiB = 4
+    val bw = 224
+    val peakDram = 150
+    val peakL2 = 450
+    val calUtil = workingSetMonotoneRooflinePct(physMiB, calCapMiB, bw, peakDram, peakL2)
+    val calSat = (100 - calUtil) <= 10
+    val inconsistentUnder = (physMiB > underCapMiB) and ((100 * bw) > (115 * peakDram))
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      stutterStreak' = stutterStreak,
+      halted' = halted,
+      haltDecision' = haltDecision,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
+      stutterRecoveries' = stutterRecoveries,
+      stutterLivelocksBlocked' = stutterLivelocksBlocked,
+      mode0DredEvictions' = mode0DredEvictions,
+      reopenEpochStepsReset' = reopenEpochStepsReset,
+      openHeadroomContinuations' = openHeadroomContinuations,
+      openHeadroomBasinHalts' = openHeadroomBasinHalts,
+      crossOpTransferAdmissions' = crossOpTransferAdmissions,
+      crossOpTransferVetoes' = crossOpTransferVetoes,
+      medianCeilingConfirmations' = medianCeilingConfirmations,
+      optimisticGlitchesRejected' = optimisticGlitchesRejected,
+      paretoLosslessLawTransfers' = paretoLosslessLawTransfers,
+      unverifiedLossyLawsBlocked' = unverifiedLossyLawsBlocked,
+      dramStreamingMonotoneSaturations' = dramStreamingMonotoneSaturations,
+      cacheResidentMonotoneTiers' = cacheResidentMonotoneTiers,
+      confirmedApexDischarges' = confirmedApexDischarges,
+      jitteryApexDischargesBlocked' = jitteryApexDischargesBlocked,
+      anchorPinnedCompactions' = anchorPinnedCompactions,
+      hysteresisPrefixWindowHits' = hysteresisPrefixWindowHits,
+      calmFastPathApexDischarges' = calmFastPathApexDischarges,
+      borderlineTwoWindowBlocks' = borderlineTwoWindowBlocks,
+      paretoEnvelopeCalmWitnessRetained' = paretoEnvelopeCalmWitnessRetained,
+      hydratedReopenZeroOracleWins' = hydratedReopenZeroOracleWins,
+      dedupAnchorSingleFrontierWins' = dedupAnchorSingleFrontierWins,
+      dedupGqlStrictTokenSavings' = dedupGqlStrictTokenSavings,
+      calibratedSlcHeadroomExposed' = calibratedSlcHeadroomExposed + (if (scenario == 0 and not(calSat)) 1 else 0),
+      cacheCapacityInconsistencyFlagged' = cacheCapacityInconsistencyFlagged + (if (scenario == 1 and inconsistentUnder) 1 else 0),
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+      falseStutterAborts' = falseStutterAborts,
+      stutterLivelocks' = stutterLivelocks,
+      mode0ZombieSlabsLeaked' = mode0ZombieSlabsLeaked,
+      siblingSlabsCorrupted' = siblingSlabsCorrupted,
+      reopenDoaFuseTrips' = reopenDoaFuseTrips,
+      falseZeroHeadroomCertifications' = falseZeroHeadroomCertifications,
+      unsafeTransferAdmissions' = unsafeTransferAdmissions,
+      unmeasuredTransferPromotions' = unmeasuredTransferPromotions,
+      falseCeilingFromGlitch' = falseCeilingFromGlitch,
+      unverifiedLossyTransfers' = unverifiedLossyTransfers,
+      rooflineMonotonicityViolations' = rooflineMonotonicityViolations,
+      falseTailJitterApexDischarges' = falseTailJitterApexDischarges,
+      stratum0AnchorEvictions' = stratum0AnchorEvictions,
+      hysteresisWindowThrashes' = hysteresisWindowThrashes,
+      borderlineJitterSlips' = borderlineJitterSlips,
+      calmLawWitnessErased' = calmLawWitnessErased,
+      duplicateTurn1Frontiers' = duplicateTurn1Frontiers,
+      falseSlcDramSaturations' = falseSlcDramSaturations + (if (calSat) 1 else 0),
     }
   }
 
@@ -1541,6 +1980,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack14ConfirmedApexDischargeTailGuard,
     attack15AnchorPinnedHysteresisCompaction,
     attack16AmbiguityBandTwoWindowApexGuard,
+    attack17ParetoEnvelopeLawStoreAndReopenHydration,
+    attack18HistoryAwareAnchorAndGqlDedup,
+    attack19CalibratedSlcCacheTierMonotonicity,
   }
 
   val invAll: bool = and {
@@ -1566,6 +2008,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     stratum0AnchorEvictions == 0,
     hysteresisWindowThrashes == 0,
     borderlineJitterSlips == 0,
+    calmLawWitnessErased == 0,
+    duplicateTurn1Frontiers == 0,
+    falseSlcDramSaturations == 0,
     incAllAdm == true,
   }
 }

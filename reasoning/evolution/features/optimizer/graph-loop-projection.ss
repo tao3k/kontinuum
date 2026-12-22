@@ -500,11 +500,39 @@
                   max-stutter-steps: max-stutter-steps))
          (confirm-ht (and (or enable-ceil? (real? max-tail-jr) (eq? max-tail-jr #t))
                           (make-hash-table)))
-         (st0    (or explicit-state
-                     (%glp-build-loop-state
-                      sess target-speedup target-roofline-pct target-hbm-cut-pct
-                      target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                      0 0 law-reg confirm-ht ceiling-eps enable-ceil?)))
+         (st0    (if (not explicit-state)
+                   (%glp-build-loop-state
+                    sess target-speedup target-roofline-pct target-hbm-cut-pct
+                    target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
+                    0 0 law-reg confirm-ht ceiling-eps enable-ceil?)
+                   ;; Hydrate Rank-3 Silicon Law Transfer into Step-0 reopened frontier
+                   ;; (`EfficiencyCeilingHaltingSafety.lean` Attack 16b & Theorem 25)!
+                   (let ((epay (.ref explicit-state 'payload)))
+                     (if (and det-first? (silicon-law-registry? law-reg)
+                              (or (not (pair? epay)) (not (cdr epay))))
+                       (let ((hyd (%glp-build-loop-state
+                                   sess target-speedup target-roofline-pct target-hbm-cut-pct
+                                   target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
+                                   (.ref explicit-state 'perturbation-epoch)
+                                   (.ref explicit-state 'reopen-count)
+                                   law-reg confirm-ht ceiling-eps enable-ceil?)))
+                         (if (cdr (.ref hyd 'payload))
+                           (ge.make-epistemic-loop-state
+                            (.ref hyd 'obligation-graph)
+                            payload: (.ref hyd 'payload)
+                            lyapunov-measure: (.ref hyd 'lyapunov-measure)
+                            max-remaining-headroom: (.ref hyd 'max-remaining-headroom)
+                            frontier-remaining-count: (.ref hyd 'frontier-remaining-count)
+                            visited-digests: (.ref explicit-state 'visited-digests)
+                            steps-executed: (.ref explicit-state 'steps-executed)
+                            epoch-steps-executed: (.ref explicit-state 'epoch-steps-executed)
+                            deterministic-steps: (.ref explicit-state 'deterministic-steps)
+                            oracle-steps: (.ref explicit-state 'oracle-steps)
+                            perturbation-epoch: (.ref explicit-state 'perturbation-epoch)
+                            reopen-count: (.ref explicit-state 'reopen-count)
+                            metric-snapshot: (.ref hyd 'metric-snapshot))
+                           explicit-state))
+                       explicit-state))))
          (rcpt   (ge.run-epistemic-graph-loop!
                   st0 policy
                   state-digest-fn: %glp-session-state-digest
@@ -596,9 +624,7 @@
        cut: (+ iter 1)
        generation: (+ iter 1)))))
 
-;; Selective Bitemporal Perturbation Re-Opening (Lean Theorem 4):
-;; Delegates directly to `agentic-ai-lab`'s `ge.epistemic-loop-record-perturbation-impact`
-;; (powered by `tc.agentic-ai-lab-structural-impact-analyze` + `tc.agentic-ai-lab-bitemporal-cone-assess`).
+;; Selective Bitemporal Perturbation Re-Opening (Lean Theorem 4).
 (def (opt-reopen-graph-loop-on-perturbation!
        prev-receipt
        (sess : opt-session)
@@ -616,7 +642,8 @@
        max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
-       max-frontier-moves: (max-moves : :fixnum := 12))
+       max-frontier-moves: (max-moves : :fixnum := 12)
+       silicon-law-registry: (law-reg : :t := #f))
   (let* ((prev-st  (.ref prev-receipt 'final-state))
          (mut      (ge.make-org-bitemporal-mutation
                     (string-append "mut:" mutation-subject ":" (number->string query-vt))
@@ -639,33 +666,21 @@
           (let-values (((g hr fcnt lyap det-mv snap)
                         (opt-session->obligation-graph
                          sess
-                         target-speedup: target-speedup
-                         target-roofline-pct: target-roofline-pct
-                         target-hbm-cut-pct: target-hbm-cut-pct
-                         target-super-roofline-mult: target-super-rf
-                         target-shannon-gain: target-shan-gain
-                         max-tail-jitter-ratio: max-tail-jr
-                         max-launches: max-launches
-                         deterministic-first?: det-first?
-                         max-frontier-moves: max-moves)))
+                         target-speedup: target-speedup target-roofline-pct: target-roofline-pct
+                         target-hbm-cut-pct: target-hbm-cut-pct target-super-roofline-mult: target-super-rf
+                         target-shannon-gain: target-shan-gain max-tail-jitter-ratio: max-tail-jr
+                         max-launches: max-launches deterministic-first?: det-first?
+                         max-frontier-moves: max-moves silicon-law-registry: law-reg)))
             (let-values (((reop? next-st _imp2 cone2)
                           (ge.epistemic-loop-record-perturbation-impact
                            prev-st cone-id all-subs edges (list mutation-subject)
                            sealed-vt sealed-vt query-vt query-vt (list mut)
                            retracted-evidence-ids: '("ev-goal-certified")
-                           new-payload: (cons sess det-mv)
-                           new-graph: g
-                           new-headroom: hr
-                           new-frontier-count: fcnt
-                           new-lyapunov: lyap
-                           new-metric-snapshot: snap)))
+                           new-payload: (cons sess det-mv) new-graph: g new-headroom: hr
+                           new-frontier-count: fcnt new-lyapunov: lyap new-metric-snapshot: snap)))
               (values reop? next-st cone2))))))))
 
-;; Bitemporal Contract-Tightening Re-Opening (`EfficiencyCeilingHaltingSafety.lean` Thm 7):
-;; Delegates the canonical contract-tightening causal cone directly to
-;; `tao3k/agentic-ai-lab`'s `ge.epistemic-loop-reopen-on-contract-tightening`
-;; while revising the active hardware/SLA spec in `opt-session` and carrying
-;; the tightened N-bound `EpistemicMetricSnapshot.` into the reopened loop state!
+;; Bitemporal Contract-Tightening Re-Opening (Lean Theorems 7 & 25).
 (def (opt-reopen-on-contract-tightening!
        prev-receipt
        (sess : opt-session)
@@ -682,33 +697,25 @@
        max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
-       max-frontier-moves: (max-moves : :fixnum := 12))
+       max-frontier-moves: (max-moves : :fixnum := 12)
+       silicon-law-registry: (law-reg : :t := #f))
   (let* ((prev-st (.ref prev-receipt 'final-state))
          (cone-id (string-append "cone:" (symbol->string (.@ tightened-spec operator-name)))))
     (opt-session-revise-constraint! sess tightened-spec constraint-label: label)
     (let-values (((g hr fcnt lyap det-mv snap)
                   (opt-session->obligation-graph
                    sess
-                   target-speedup: target-speedup
-                   target-roofline-pct: target-roofline-pct
-                   target-hbm-cut-pct: target-hbm-cut-pct
-                   target-super-roofline-mult: target-super-rf
-                   target-shannon-gain: target-shan-gain
-                   max-tail-jitter-ratio: max-tail-jr
-                   max-launches: max-launches
-                   force-open?: #t
-                   deterministic-first?: det-first?
-                   max-frontier-moves: max-moves)))
+                   target-speedup: target-speedup target-roofline-pct: target-roofline-pct
+                   target-hbm-cut-pct: target-hbm-cut-pct target-super-roofline-mult: target-super-rf
+                   target-shannon-gain: target-shan-gain max-tail-jitter-ratio: max-tail-jr
+                   max-launches: max-launches force-open?: #t deterministic-first?: det-first?
+                   max-frontier-moves: max-moves silicon-law-registry: law-reg)))
       (let-values (((reop? next-st _impact cone)
                     (ge.epistemic-loop-reopen-on-contract-tightening
                      prev-st cone-id contract-subject sealed-vt query-vt
                      retracted-evidence-ids: '("ev-goal-certified")
-                     new-payload: (cons sess det-mv)
-                     new-graph: g
-                     new-headroom: hr
-                     new-frontier-count: fcnt
-                     new-lyapunov: lyap
-                     new-metric-snapshot: snap)))
+                     new-payload: (cons sess det-mv) new-graph: g new-headroom: hr
+                     new-frontier-count: fcnt new-lyapunov: lyap new-metric-snapshot: snap)))
         (values reop? next-st cone)))))
 
 (def (%glp-select-safe-historical-report (sess : opt-session) (quarantined-cfg : :list))
@@ -722,18 +729,11 @@
         (let* ((r    (car rs))
                (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
                (lat  (exact->inexact (OperatorEvalReport-latency-us r))))
-          (if (and (%glp-report-clean? r)
-                   (not (equal? rcfg q-canon))
-                   (fl< lat best-us))
+          (if (and (%glp-report-clean? r) (not (equal? rcfg q-canon)) (fl< lat best-us))
             (lp (cdr rs) r lat)
             (lp (cdr rs) best best-us)))))))
 
-;; Autonomous Self-Healing on N-Bound Runtime Telemetry Circuit-Breaker Trip
-;; (`EfficiencyCeilingHaltingSafety.lean` Theorem 8):
-;; Delegates the canonical bitemporal circuit-breaker cone directly to
-;; `tao3k/agentic-ai-lab`'s `ge.epistemic-loop-reopen-on-circuit-breaker` while
-;; banning the quarantined config at `crev` and recovering the fastest safe
-;; historical schedule in `opt-session`.
+;; Autonomous Self-Healing on N-Bound Circuit-Breaker Trip (Lean Theorems 8 & 25).
 (def (opt-reopen-graph-loop-on-circuit-breaker!
        prev-receipt
        (sess : opt-session)
@@ -750,7 +750,8 @@
        max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        deterministic-first?: (det-first? : :boolean := #f)
-       max-frontier-moves: (max-moves : :fixnum := 12))
+       max-frontier-moves: (max-moves : :fixnum := 12)
+       silicon-law-registry: (law-reg : :t := #f))
   (let* ((spec    (opt-session-spec sess))
          (prev-st (.ref prev-receipt 'final-state))
          (lsess   (opt-session-lineage-session sess))
@@ -758,37 +759,24 @@
          (fb-rep  (or fallback-rep (%glp-select-safe-historical-report sess quarantined-cfg)))
          (fb-cfg  (OperatorEvalReport-config-alist fb-rep))
          (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
-    ;; 1. Permanently ban quarantined config at current `crev` in Lineage `noneOf` & tried set
     (when (causal-lineage-session? lsess)
-      (causal-lineage-ban-fingerprint!
-       lsess (causal-opt-cfg-fp60 quarantined-cfg crev) q-reason))
+      (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 quarantined-cfg crev) q-reason))
     (hash-put! (opt-session-tried-configs-ht sess)
                (call-with-output-string (lambda (p) (write quarantined-cfg p))) #t)
-    ;; 2. Roll back active incumbent to verified safe historical fallback
     (set! (opt-session-incumbent-report sess) fb-rep)
     (set! (opt-session-incumbent-config sess) fb-cfg)
-    ;; 3. Re-project 7-Obligation DAG + N-bound snapshot & reopen via `agentic-ai-lab` library
     (let-values (((g hr fcnt lyap det-mv snap)
                   (opt-session->obligation-graph
                    sess
-                   target-speedup: target-speedup
-                   target-roofline-pct: target-roofline-pct
-                   target-hbm-cut-pct: target-hbm-cut-pct
-                   target-super-roofline-mult: target-super-rf
-                   target-shannon-gain: target-shan-gain
-                   max-tail-jitter-ratio: max-tail-jr
-                   max-launches: max-launches
-                   force-open?: #t
-                   deterministic-first?: det-first?
-                   max-frontier-moves: max-moves)))
+                   target-speedup: target-speedup target-roofline-pct: target-roofline-pct
+                   target-hbm-cut-pct: target-hbm-cut-pct target-super-roofline-mult: target-super-rf
+                   target-shannon-gain: target-shan-gain max-tail-jitter-ratio: max-tail-jr
+                   max-launches: max-launches force-open?: #t deterministic-first?: det-first?
+                   max-frontier-moves: max-moves silicon-law-registry: law-reg)))
       (ge.epistemic-loop-reopen-on-circuit-breaker
        prev-st cone-id sealed-vt query-vt
        retracted-evidence-ids: '("ev-goal-certified")
-       new-payload: (cons sess det-mv)
-       new-graph: g
-       new-headroom: hr
-       new-frontier-count: fcnt
-       new-lyapunov: lyap
-       new-metric-snapshot: snap))))
+       new-payload: (cons sess det-mv) new-graph: g new-headroom: hr
+       new-frontier-count: fcnt new-lyapunov: lyap new-metric-snapshot: snap))))
 
 (def (graph-loop-projection-sealed?) => :boolean #t)

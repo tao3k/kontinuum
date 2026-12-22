@@ -139,33 +139,57 @@
     (make-completion-fifo-gate 'kont-silicon-law-registry)
     0 0 0 0 0 0 0))
 
-;; Insert or upgrade a `silicon-law-record` (fail-closed: silently rejects rank < 3
-;; or missing seal digest unless explicitly stored for negative-testing via raw add).
-;; Returns `#t` if inserted/upgraded, `#f` if dominated by an existing law.
+;; 3D Pareto Dominance for Multi-Witness Silicon Law Buckets
+;; (`EfficiencyCeilingHaltingSafety.lean` Attack 16a & Theorem 25):
+;; `a` dominates `b` iff `a` is no worse on RD error, no worse on tail jitter,
+;; and at least as fast in speedup (so noisy high-gain laws NEVER erase calm-tail laws!).
+(def (%sl-law-pareto-dominates? (a : silicon-law-record) (b : silicon-law-record)) => :boolean
+  (if (and (fl<= (silicon-law-record-observed-max-abs-err a)
+                 (silicon-law-record-observed-max-abs-err b))
+           (fl<= (silicon-law-record-observed-tail-jitter-ratio a)
+                 (silicon-law-record-observed-tail-jitter-ratio b))
+           (fl>= (silicon-law-record-gain-ratio a)
+                 (silicon-law-record-gain-ratio b)))
+    #t #f))
+
+;; Insert a `silicon-law-record` into its 3D Pareto-undominated bucket:
+;; rejects `law` ONLY if already 3D-Pareto-dominated by an existing witness;
+;; otherwise prunes witnesses strictly dominated by `law` and retains all
+;; mutually non-dominated witnesses across `(min err, min jitter, max gain)`.
 (def (silicon-law-registry-add! (reg : silicon-law-registry) (law : silicon-law-record)) => :boolean
   (using (r reg :- silicon-law-registry)
     (with-completion-fifo-gate r.mx
-      (let* ((k    (%sl-law-key (silicon-law-record-backend law)
-                                (silicon-law-record-axis-name law)
-                                (silicon-law-record-axis-value law)))
-             (prev (hash-get r.laws-ht k)))
-        (if (or (not prev)
-                (fl< (silicon-law-record-observed-max-abs-err law)
-                     (silicon-law-record-observed-max-abs-err prev))
-                (and (fl<= (silicon-law-record-observed-max-abs-err law)
-                           (silicon-law-record-observed-max-abs-err prev))
-                     (fl> (silicon-law-record-gain-ratio law)
-                          (silicon-law-record-gain-ratio prev))))
-          (begin
-            (hash-put! r.laws-ht k law)
+      (let* ((k      (%sl-law-key (silicon-law-record-backend law)
+                                  (silicon-law-record-axis-name law)
+                                  (silicon-law-record-axis-value law)))
+             (bucket (or (hash-get r.laws-ht k) '()))
+             (dom?   (let lp ((xs bucket))
+                       (and (pair? xs)
+                            (or (%sl-law-pareto-dominates? (car xs) law)
+                                (lp (cdr xs)))))))
+        (if dom?
+          #f
+          (let ((kept (let lp ((xs bucket) (acc '()))
+                        (if (null? xs)
+                          (reverse acc)
+                          (lp (cdr xs)
+                              (if (%sl-law-pareto-dominates? law (car xs))
+                                acc
+                                (cons (car xs) acc)))))))
+            (hash-put! r.laws-ht k (cons law kept))
             (set! r.harvested-count (fx+ r.harvested-count 1))
-            #t)
-          #f)))))
+            #t))))))
 
 (def (silicon-law-registry-laws (reg : silicon-law-registry)) => :list
   (using (r reg :- silicon-law-registry)
     (with-completion-fifo-gate r.mx
-      (hash-values r.laws-ht))))
+      (let lp ((bs (hash-values r.laws-ht)) (acc '()))
+        (if (null? bs)
+          (reverse acc)
+          (let lp2 ((xs (car bs)) (a acc))
+            (if (null? xs)
+              (lp (cdr bs) a)
+              (lp2 (cdr xs) (cons (car xs) a)))))))))
 
 ;; Harvest Rank-3 evidence-sealed hardware laws across ALL passing, improving
 ;; trials in an `opt-session` (Pareto-Stratified All-Sealed-Trial Harvesting,
@@ -298,7 +322,11 @@
                    (prev (hash-get best-by-axis nm)))
               (when (or (not prev)
                         (fl> (silicon-law-record-gain-ratio law)
-                             (silicon-law-record-gain-ratio prev)))
+                             (silicon-law-record-gain-ratio prev))
+                        (and (fl= (silicon-law-record-gain-ratio law)
+                                  (silicon-law-record-gain-ratio prev))
+                             (fl< (silicon-law-record-observed-tail-jitter-ratio law)
+                                  (silicon-law-record-observed-tail-jitter-ratio prev))))
                 (hash-put! best-by-axis nm law))))))
       laws)
     (let* ((chosen-laws (let lp ((xs axes) (acc '()))
@@ -377,13 +405,15 @@
 (def (silicon-law-registry-telemetry (reg : silicon-law-registry)) => :list
   (using (r reg :- silicon-law-registry)
     (with-completion-fifo-gate r.mx
-      (list (cons 'law-count (hash-length r.laws-ht))
-            (cons 'harvested-count r.harvested-count)
-            (cons 'admitted-count r.admitted-count)
-            (cons 'vetoed-rank-count r.vetoed-rank-count)
-            (cons 'vetoed-backend-count r.vetoed-backend-count)
-            (cons 'vetoed-rd-count r.vetoed-rd-count)
-            (cons 'vetoed-jitter-count r.vetoed-jitter-count)
-            (cons 'vetoed-domain-count r.vetoed-domain-count)))))
+      (let ((wcnt (let lp ((bs (hash-values r.laws-ht)) (n 0))
+                    (if (null? bs) n (lp (cdr bs) (fx+ n (length (car bs))))))))
+        (list (cons 'law-count wcnt)
+              (cons 'harvested-count r.harvested-count)
+              (cons 'admitted-count r.admitted-count)
+              (cons 'vetoed-rank-count r.vetoed-rank-count)
+              (cons 'vetoed-backend-count r.vetoed-backend-count)
+              (cons 'vetoed-rd-count r.vetoed-rd-count)
+              (cons 'vetoed-jitter-count r.vetoed-jitter-count)
+              (cons 'vetoed-domain-count r.vetoed-domain-count))))))
 
 (def (silicon-law-transfer-sealed?) => :boolean #t)

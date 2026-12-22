@@ -88,12 +88,12 @@
               (causal-frontier-move-overrides m))
     (string-append (causal-frontier-move-move-id m) ": " (json->string ov-h))))
 
+;; Active Stratum-1 frontier JSON block (GQL cone query is anchored ONCE in Stratum-0
+;; `s0-domain`, eliminating per-turn GQL duplication per Lean Theorem 26!).
 (def (%format-frontier-babel-body (frontier : :list)) => :string
   (if (null? frontier)
     "Causal Action Frontier: EXHAUSTED (0 untried non-banned moves)."
     (string-append
-      (ge.format-org-babel-block "gql" (causal-opt-grounded-cone-gql))
-      "\n\n"
       (ge.format-org-babel-block "json" (string-join (map %scf-move->json-line frontier) "\n"))
       "\n\nSelect ONE untried move ID above (e.g. M1). Reply strictly with one compact JSON object: "
       "{\"action\":\"M1\",\"hypothesis\":\"<concise ASCII <= 48 chars>\"}.")))
@@ -120,7 +120,12 @@
          (dom-dig   (number->string (c4-fnv1a-64-string dom-key) 16))
          (dom-id    (string-append "OPT:DOMAIN:" dom-dig))
          (attrs     (diagnose-operator-factors spec base-rep (list base-rep)))
-         (frontier  (causal-optimizer-action-frontier sess))
+         (min-it    (causal-opt-last-constraint-rev-iter sess))
+         (has-hist? (let lp ((rs (opt-session-history-rev sess)))
+                      (and (pair? rs)
+                           (or (fx> (opt-step-record-iteration (car rs)) min-it)
+                               (lp (cdr rs))))))
+         (frontier  (if has-hist? '() (causal-optimizer-action-frontier sess)))
          (axes-json (json->string
                       (map (lambda (ax)
                              (hash ("name" (symbol->string (OperatorFactorAxis-name ax)))
@@ -191,19 +196,22 @@
                                "Baseline config: " (%scf-sexpr->str base-cfg) "\n\n"
                                (ge.format-org-babel-block "json" axes-json)
                                "\n\nInitial Factor Attribution:\n" attr-lines)))
-         (f0-spec   (ge.make-stratum-org-section-spec
-                      1 "Initial Grounded Causal Action Frontier"
-                      (string-append spec-id ":FRONTIER:0")
-                      stratum: 1
-                      c4-rank: 2
-                      priority: "A"
-                      tags: '("opt_frontier" "stratum1")
-                      depends-on: (list spec-id)
-                      body: (%format-frontier-babel-body frontier))))
+         (secs      (if has-hist?
+                      (list s0-domain s1-spec)
+                      (list s0-domain s1-spec
+                            (ge.make-stratum-org-section-spec
+                              1 "Initial Grounded Causal Action Frontier"
+                              (string-append spec-id ":FRONTIER:0")
+                              stratum: 1
+                              c4-rank: 2
+                              priority: "A"
+                              tags: '("opt_frontier" "stratum1")
+                              depends-on: (list spec-id)
+                              body: (%format-frontier-babel-body frontier))))))
     (let-values (((doc _scanned)
                   (ge.compile-stratum-org-document
                    (string-append "ICS Structural Context Feed: " domain-header)
-                   (list s0-domain s1-spec f0-spec))))
+                   secs)))
       doc)))
 
 ;; Materialize Stratum-1 Causal Delta section via Law-11

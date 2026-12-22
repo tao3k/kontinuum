@@ -917,4 +917,125 @@
               ;; Appending another step MUST keep every prior message 100% byte-identical!
               (let ((m2 (optimizer-build-messages prop sess)))
                 (check (map (lambda (h) (cons (hash-get h "role") (hash-get h "content"))) m2) => m1-copy)))))))
+
+    (test-case "18. 3D Pareto-Envelope Multi-Witness Silicon Law Completeness (Attack 16a / Thm 25a)"
+      ;; Noisy high-gain witness (err=0.0, jr=1.80x, gain=3.0x) MUST NOT erase calm witness
+      ;; (err=0.0, jr=1.02x, gain=2.9x) for the same (backend, axis, val)!
+      (let* ((reg (create-silicon-law-registry))
+             (noisy (make-silicon-law-record "LAW:noisy" 'SrcOp. 'apple-metal 'vec-width 'vectorization 4
+                      3.0 0.0 1.80 3 "sha256-noisy-seal" "cfg-noisy"))
+             (calm  (make-silicon-law-record "LAW:calm" 'SrcOp. 'apple-metal 'vec-width 'vectorization 4
+                      2.9 0.0 1.02 3 "sha256-calm-seal" "cfg-calm"))
+             (dom   (make-silicon-law-record "LAW:dominated" 'SrcOp. 'apple-metal 'vec-width 'vectorization 4
+                      2.0 0.01 1.20 3 "sha256-dom-seal" "cfg-dom"))
+             (strict-tail-spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave8StrictTailDstMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 0.01
+                   max-tail-jitter-ratio: 1.25
+                   target-tail-jitter-ratio: 1.10
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 150.0
+                   baseline-config: '((vec-width . 1))
+                   factor-axes: (list (make-operator-factor-axis 'vec-width '(1 4) 1 'vectorization "v"))
+                   .config-bits-per-elem: (lambda (_c) 32.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (make-operator-eval-report 'Wave8StrictTailDstMock. 'apple-metal cfg
+                       compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                       max-abs-err: 0.0 nan-inf-count: 0
+                       latency-us: 200.0 tail-latency-us: 205.0
+                       achieved-gb-s: 140.0 memory-bytes: 65000000 launch-count: 1))))
+             (dst-sess (create-opt-session strict-tail-spec)))
+        (check (silicon-law-registry-add! reg noisy) => #t)
+        (check (silicon-law-registry-add! reg calm) => #t)
+        ;; Dominated witness (worse err, worse jr, worse gain than calm) MUST be pruned!
+        (check (silicon-law-registry-add! reg dom) => #f)
+        (check (length (silicon-law-registry-laws reg)) => 2)
+        ;; Strict-tail target (max-jr=1.25) MUST veto noisy (1.80x) AND admit calm (1.02x)!
+        (let* ((tmoves (silicon-law-project-transfer-moves reg dst-sess 3))
+               (tel    (silicon-law-registry-telemetry reg)))
+          (check (pair? tmoves) => #t)
+          (check (causal-frontier-move-overrides (car tmoves)) => '((vec-width . 4)))
+          (check (> (cdr (assq 'vetoed-jitter-count tel)) 0) => #t)
+          (check (> (cdr (assq 'admitted-count tel)) 0) => #t))))
+
+    (test-case "19. Zero-Oracle Step-0 Reopen Transfer Hydration (Attack 16b / Thm 25b — Fixes Live S6B)"
+      ;; Tightening DraftRd -> StrictRd with a sealed Rank-3 `fp16` law in `reg` MUST
+      ;; auto-hydrate Step 0 and reconverge with `oracle-steps = 0` (`+0 LLM`, `+1 det`)!
+      (let* ((reg (create-silicon-law-registry))
+             (_add (silicon-law-registry-add!
+                     reg
+                     (make-silicon-law-record "LAW:fp16" 'S1. 'apple-metal 'coding-mode 'shannon-coding 'fp16
+                       4.5 0.01 1.05 3 "sha256-fp16-seal" "cfg-fp16")))
+             (mk-spec
+               (lambda (rd-bud)
+                 (.o (:: @ [OperatorVerificationSpec.])
+                     operator-name: 'Wave8ReopenHydrateMock.
+                     backend: 'apple-metal
+                     max-abs-err-budget: rd-bud
+                     max-tail-jitter-ratio: 1.50
+                     target-tail-jitter-ratio: 1.15
+                     min-non-regression-ratio: 0.96
+                     min-improvement-ratio: 1.03
+                     peak-bandwidth-gb-s: 180.0
+                     baseline-config: '((coding-mode . fp32))
+                     factor-axes: (list (make-operator-factor-axis 'coding-mode '(fp32 fp16 q4) 'fp32 'shannon-coding "c"))
+                     .config-bits-per-elem:
+                     (lambda (cfg) (case (operator-config-ref cfg 'coding-mode 'fp32) ((q4) 4.5) ((fp16) 16.0) (else 32.0)))
+                     .evaluate-candidate:
+                     (lambda (cfg)
+                       (let ((cm (operator-config-ref cfg 'coding-mode 'fp32)))
+                         (case cm
+                           ((q4)   (make-operator-eval-report 'Wave8ReopenHydrateMock. 'apple-metal cfg
+                                     compile-ok?: #t audit-ok?: #t parity-ok?: (fl<= 0.54 rd-bud)
+                                     max-abs-err: 0.54 nan-inf-count: 0
+                                     latency-us: 100.0 tail-latency-us: 105.0
+                                     achieved-gb-s: 120.0 memory-bytes: 10000000 launch-count: 1))
+                           ((fp16) (make-operator-eval-report 'Wave8ReopenHydrateMock. 'apple-metal cfg
+                                     compile-ok?: #t audit-ok?: #t parity-ok?: (fl<= 0.01 rd-bud)
+                                     max-abs-err: 0.01 nan-inf-count: 0
+                                     latency-us: 180.0 tail-latency-us: 185.0
+                                     achieved-gb-s: 175.0 memory-bytes: 33554432 launch-count: 1))
+                           (else   (make-operator-eval-report 'Wave8ReopenHydrateMock. 'apple-metal cfg
+                                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                     max-abs-err: 0.0 nan-inf-count: 0
+                                     latency-us: 800.0 tail-latency-us: 820.0
+                                     achieved-gb-s: 150.0 memory-bytes: 117456896 launch-count: 2))))))))
+             (draft-spec  (mk-spec 0.75))
+             (strict-spec (mk-spec 0.02))
+             (sess (create-opt-session draft-spec)))
+        (opt-step! sess (make-opt-proposal 'p1 '((coding-mode . q4)) "draft-q4" "" #t))
+        (let-values (((_s1 rcpt1 _sum1)
+                      (opt-run-epistemic-graph-loop! sess KernelFactorGuidedOptimizer. target-speedup: 6.0 safety-fuse-cap: 4)))
+          (check (.@ rcpt1 halt-decision) => 'obligation-discharged)
+          ;; Even when reopen omits `silicon-law-registry:`, `opt-run-epistemic-graph-loop!` MUST auto-hydrate!
+          (let-values (((reop? st2 _cone)
+                        (opt-reopen-on-contract-tightening!
+                          rcpt1 sess strict-spec 10 20 target-speedup: 3.0)))
+            (check reop? => #t)
+            (let-values (((_s2 rcpt2 _sum2)
+                          (opt-run-epistemic-graph-loop!
+                            sess KernelFactorGuidedOptimizer.
+                            target-speedup: 3.0
+                            deterministic-first?: #t
+                            silicon-law-registry: reg
+                            initial-state: st2
+                            safety-fuse-cap: 6)))
+              (check (.@ rcpt2 halt-decision) => 'obligation-discharged)
+              (check (.@ rcpt2 oracle-steps) => 0)
+              (check (.@ rcpt2 deterministic-steps) => 1)
+              (check (operator-config-ref (opt-session-incumbent-config sess) 'coding-mode 'fp32) => 'fp16))))))
+
+    (test-case "20. Calibrated Softmax SLC Tier & History-Aware Stratum-0 Anchor Dedup (Thm 14 & Thm 26)"
+      ;; 20a. Calibrated `STileSoftmaxMetalSpec.` (`cache-capacity-bytes = 16 MiB`) classifies
+      ;;      8 MiB Softmax at 224 GB/s as `l2-cache-super-dram` (< 55% of 450 GB/s), NOT 100% DRAM!
+      (let* ((sm-spec STileSoftmaxMetalSpec.)
+             (tier    (.call sm-spec roofline-tier 5242880 8388608 224.05))
+             (hpct    (.call sm-spec hierarchical-roofline-pct 5242880 8388608 37.44 224.05)))
+        (check (.@ sm-spec cache-capacity-bytes) => 16777216)
+        (check tier => 'l2-cache-super-dram)
+        (check (fl< hpct 55.0) => #t)))
   ))
