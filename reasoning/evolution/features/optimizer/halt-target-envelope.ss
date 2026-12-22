@@ -279,6 +279,13 @@
           (cond ((null? ms) #f)
                 ((eq? (causal-frontier-move-move-kind (car ms)) 'quarantine-saddle-escape) (car ms))
                 (else (lp (cdr ms)))))
+        ;; Feasibility-First Recovery (Thm 40): when incumbent is INADMISSIBLE,
+        ;; Shannon feasibility backoff MUST precede cross-operator transfer!
+        (and (not inc-adm?)
+             (let lp ((ms frontier))
+               (cond ((null? ms) #f)
+                     ((%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?) (car ms))
+                     (else (lp (cdr ms))))))
         (let lp ((ms frontier))
           (cond ((null? ms) #f)
                 ((eq? (causal-frontier-move-move-kind (car ms)) 'silicon-law-transfer) (car ms))

@@ -24,6 +24,7 @@
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
@@ -71,6 +72,34 @@
            (fx= (OperatorEvalReport-nan-inf-count rep) 0))
     #t #f))
 
+(def (%cf-find-quarantined-anchor (sess : opt-session) (axes : :list) (inc-cfg : :list) (inc-rep : OperatorEvalReport))
+  (let ((lsess (opt-session-lineage-session sess)))
+    (if (not (causal-lineage-session? lsess))
+      #f
+      (let* ((bans      (causal-lineage-session-immortal-bans lsess))
+             (idx       (opt-session-causal-index sess))
+             (iter      (opt-session-iteration sess))
+             (crev      (if (epistemic-org-graph-index? idx)
+                          (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
+                          0))
+             (inc-canon (operator-config-merge axes inc-cfg '()))
+             (inc-lat   (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
+        (let lp ((rs (opt-session-eval-reports-rev sess)) (best-cfg #f) (best-lat inc-lat))
+          (if (null? rs)
+            best-cfg
+            (let* ((r    (car rs))
+                   (lat  (exact->inexact (OperatorEvalReport-latency-us r)))
+                   (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
+                   (br   (hash-get bans (causal-opt-cfg-fp60 rcfg crev))))
+              (if (and (%cf-report-admissible? r)
+                       (fl< lat best-lat)
+                       (not (equal? rcfg inc-canon))
+                       (string? br)
+                       (not (string=? br "observed-promoted"))
+                       (not (string=? br "observed-rejected")))
+                (lp (cdr rs) rcfg lat)
+                (lp (cdr rs) best-cfg best-lat)))))))))
+
 ;; -------------------------------------------------------------------------
 ;; 1. Conservation-Law Admissibility-Gated Stratified Causal Action Frontier
 ;; -------------------------------------------------------------------------
@@ -103,7 +132,9 @@
          (unlocked-ht (let ((h (make-hash-table)))
                         (for-each (lambda (tk) (hash-put! h tk #t)) (causal-opt-retracted-taboos sess))
                         h))
+         (q-anchor (%cf-find-quarantined-anchor sess axes inc-cfg inc-rep))
          (blocked-1f '())
+         (shannon-recov '())
          (fallback-queues '())
          ;; Partition untried non-taboo 1-factor moves into:
          ;;   - Pruned (when `inc-adm?`): conservation-violating `fusion -> defv`
@@ -151,8 +182,13 @@
                                 ((not (hash-key? seen-cfg ckey))
                                  (hash-put! seen-cfg ckey #t)
                                  (let ((is-fb? (and is-def? (not cur-def?)
-                                                    (not (and (not inc-adm?) (eq? kind 'shannon-coding))))))
+                                                    (not (and (not inc-adm?) (eq? kind 'shannon-coding)))))
+                                       (is-srec? (and (not inc-adm?) (eq? kind 'shannon-coding) (fx< vi cidx))))
                                    (cond
+                                     (is-srec?
+                                      (let ((ev (vector ovs cand-cfg (+ sc 0.6) nm)))
+                                        (set! shannon-recov (cons ev shannon-recov))
+                                        (set! pri (cons ev pri))))
                                      (is-fb?
                                       (set! fb (cons (vector ovs cand-cfg (fl* sc 0.5) nm) fb)))
                                      ((hash-key? unlocked-ht (causal-opt-taboo-key nm v))
@@ -166,71 +202,114 @@
                 ordered-axes))
          (two-resv (if (and include-two-factor? (fx>= max-moves 8)) 4 0))
          (s-cap    (fxmax 1 (fx- max-moves two-resv)))
-         (singles  '())
-         (cnt      0))
-    ;; Priority 1: Quarantine-Aware 2-Factor Saddle-Escape Synthesis (Lean Thms 10 & 33)
-    (when (and include-two-factor? (pair? blocked-1f))
-      (let-values (((esc-rev next-cnt)
+         (esc-list '())
+         (mf-list  '())
+         (seen-esc (make-hash-table))
+         (seen-mf  (make-hash-table)))
+    ;; Priority 1a: Quarantine-Punctured Orthogonal Neighborhood Escape (Lean Thm 37)
+    (when (and include-two-factor? q-anchor)
+      (let-values (((aesc-rev _acnt)
+                    (pareto-generate-quarantine-anchor-escapes
+                      axes ordered-axes inc-cfg q-anchor
+                      (lambda (c) (causal-opt-config-tried? sess c))
+                      (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
+                      seen-esc 0 max-moves)))
+        (set! esc-list (append esc-list (reverse aesc-rev)))))
+    ;; Priority 1b: 1-Factor Blocked-Seed Quarantine Saddle-Escape (Lean Thms 10 & 33)
+    (when (and include-two-factor? (pair? blocked-1f) (fx< (length esc-list) max-moves))
+      (let-values (((besc-rev _bcnt)
                     (pareto-generate-quarantine-escape-moves
                       axes ordered-axes inc-cfg (reverse blocked-1f)
                       (lambda (c) (causal-opt-config-tried? sess c))
                       (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
-                      seen-cfg cnt max-moves)))
-        (set! singles (append esc-rev singles))
-        (set! cnt next-cnt)))
-    ;; Priority 2: Round-robin Tier-1 Primary Non-Default Moves (Lean Thm 35)
-    (let rr ((queues per-axis-queues) (rem-cap (fxmax 0 (fx- s-cap cnt))))
-      (when (and (fx> rem-cap 0) (pair? queues))
-        (let ((next-qs '()) (progressed? #f))
-          (for-each
-            (lambda (q)
-              (when (pair? q)
-                (if (fx> rem-cap 0)
-                  (let ((e (car q)))
-                    (set! cnt (fx+ cnt 1)) (set! rem-cap (fx- rem-cap 1)) (set! progressed? #t)
-                    (set! singles (cons (make-causal-frontier-move (string-append "M" (number->string cnt))
-                                                                   (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) 'single-factor)
-                                        singles))
-                    (when (pair? (cdr q)) (set! next-qs (cons (cdr q) next-qs))))
-                  (set! next-qs (cons q next-qs)))))
-            queues)
-          (when (and progressed? (fx> rem-cap 0) (pair? next-qs)) (rr (reverse next-qs) rem-cap)))))
-    (let ((res-rev singles))
-      ;; Priority 3: Attribution-Guided & Bottleneck-Conditioned Multi-Factor Synergy
-      (when (and include-two-factor? (fx< cnt max-moves))
-        (let-values (((mf-rev next-cnt)
-                      (pareto-generate-attribution-frontier-moves
-                        axes inc-cfg attrs inc-rep
-                        (.@ spec peak-bandwidth-gb-s)
-                        (opt-session-eval-reports-rev sess)
-                        (lambda (c) (causal-opt-config-tried? sess c))
-                        (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
-                        seen-cfg cnt max-moves)))
-          (set! res-rev (append mf-rev res-rev))
-          (set! cnt next-cnt)))
-      ;; Priority 4: Remaining Tier-1 Primary Moves, then Tier-3 Demoted Baseline Fallbacks
+                      seen-esc (length esc-list) max-moves)))
+        (set! esc-list (append esc-list (reverse besc-rev)))))
+    ;; Synthesize Attribution-Guided & Bottleneck-Conditioned Multi-Factor Synergy
+    (when include-two-factor?
+      (hash-for-each (lambda (k v) (hash-put! seen-mf k v)) seen-esc)
+      (let-values (((mf-rev _mcnt)
+                    (pareto-generate-attribution-frontier-moves
+                      axes inc-cfg attrs inc-rep
+                      (.@ spec peak-bandwidth-gb-s)
+                      (opt-session-eval-reports-rev sess)
+                      (lambda (c) (causal-opt-config-tried? sess c))
+                      (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
+                      seen-mf 0 max-moves)))
+        (set! mf-list (reverse mf-rev))))
+    ;; Split leading `'attribution-synthesized` composite from remaining multi-factor moves
+    (let* ((attr-comp (let lp ((ms mf-list))
+                        (cond ((null? ms) #f)
+                              ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized) (car ms))
+                              (else (lp (cdr ms))))))
+           (rest-mf   (if attr-comp
+                        (let lp ((ms mf-list) (acc '()) (dropped? #f))
+                          (cond ((null? ms) (reverse acc))
+                                ((and (not dropped?) (eq? (car ms) attr-comp)) (lp (cdr ms) acc #t))
+                                (else (lp (cdr ms) (cons (car ms) acc) dropped?))))
+                        mf-list))
+           ;; Build round-robin Tier-1 single-factor wave (up to `s-cap` slots)
+           (rr-singles
+             (let ((out '()))
+               (let rr ((queues per-axis-queues) (rem-cap s-cap))
+                 (when (and (fx> rem-cap 0) (pair? queues))
+                   (let ((next-qs '()) (progressed? #f))
+                     (for-each
+                       (lambda (q)
+                         (when (pair? q)
+                           (if (fx> rem-cap 0)
+                             (let ((e (car q)))
+                               (set! rem-cap (fx- rem-cap 1)) (set! progressed? #t)
+                               (set! out (cons (make-causal-frontier-move "" (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) 'single-factor) out))
+                               (when (pair? (cdr q)) (set! next-qs (cons (cdr q) next-qs))))
+                             (set! next-qs (cons q next-qs)))))
+                       queues)
+                     (when (and progressed? (fx> rem-cap 0) (pair? next-qs)) (rr (reverse next-qs) rem-cap)))))
+               (reverse out)))
+           (srec-moves
+             (map (lambda (e) (make-causal-frontier-move "" (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) 'single-factor))
+                  (reverse shannon-recov)))
+           (overflow-moves
+             (let ((out '()))
+               (for-each
+                 (lambda (q-list)
+                   (for-each
+                     (lambda (q)
+                       (for-each
+                         (lambda (e)
+                           (set! out (cons (make-causal-frontier-move "" (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) 'single-factor) out)))
+                         q))
+                     q-list))
+                 (list per-axis-queues (reverse fallback-queues)))
+               (reverse out)))
+           ;; Admissibility-Stratified Headroom-Dominated Assembly (Lean Thm 38):
+           ;;   1. Quarantine escapes (`esc-list`),
+           ;;   2. Inadmissible incumbent -> Shannon feasibility recovery first, then composite;
+           ;;      Admissible incumbent   -> Attribution-synthesized composite at M1!
+           ;;   3. Round-robin Tier-1 singles, remaining multi-factor moves, overflow & Tier-3 fallbacks.
+           (ordered-raw
+             (if inc-adm?
+               (append esc-list (if attr-comp (list attr-comp) '()) rr-singles rest-mf overflow-moves)
+               (append esc-list srec-moves (if attr-comp (list attr-comp) '()) rr-singles rest-mf overflow-moves)))
+           (emitted-ht (make-hash-table))
+           (final-rev  '())
+           (cnt        0))
       (for-each
-        (lambda (q-list)
+        (lambda (m)
           (when (fx< cnt max-moves)
-            (for-each
-              (lambda (q)
-                (for-each
-                  (lambda (e)
-                    (when (fx< cnt max-moves)
-                      (let* ((cand-cfg (vector-ref e 1))
-                             (already? (let lp ((ms res-rev))
-                                         (cond ((null? ms) #f)
-                                               ((equal? (causal-frontier-move-target-config (car ms)) cand-cfg) #t)
-                                               (else (lp (cdr ms)))))))
-                        (unless already?
-                          (set! cnt (fx+ cnt 1))
-                          (set! res-rev (cons (make-causal-frontier-move (string-append "M" (number->string cnt))
-                                                                         (vector-ref e 0) cand-cfg (vector-ref e 2) 'single-factor)
-                                              res-rev))))))
-                  q))
-              q-list)))
-        (list per-axis-queues (reverse fallback-queues)))
-      (reverse res-rev))))
+            (let ((ck (%cf-sexpr->str (causal-frontier-move-target-config m))))
+              (unless (hash-key? emitted-ht ck)
+                (hash-put! emitted-ht ck #t)
+                (set! cnt (fx+ cnt 1))
+                (set! final-rev
+                      (cons (make-causal-frontier-move
+                              (string-append "M" (number->string cnt))
+                              (causal-frontier-move-overrides m)
+                              (causal-frontier-move-target-config m)
+                              (causal-frontier-move-headroom-score m)
+                              (causal-frontier-move-move-kind m))
+                            final-rev))))))
+        ordered-raw)
+      (reverse final-rev))))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Lineage Telemetry & Pure Structured JSON Payloads

@@ -628,6 +628,78 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     }
   }
 
+  // Attack 34: Unified Multi-Metric Ambiguity-Band Two-Window SLA Confirmation (Lab Thm 22 & Kontinuum Thm 39)
+  action attack34MultiMetricAmbiguityConfirmation = {
+    // Borderline speedup (7.05x vs 7.00x target, +0.7% < +8%) with calm jitter (1.20x <= 1.325x)
+    val borderlineTriggers = multiMetricAmbiguityTriggered(1200, 1500, 7050, 7000, 5530, 5500, 73000, 0, 80)
+    // Clear-margin schedule (8.00x >= 7.56x, 6.20x >= 5.94x, calm jitter 1.15x <= 1.325x) skips Window 2
+    val clearSkips = not(multiMetricAmbiguityTriggered(1150, 1500, 8000, 7000, 6200, 5500, 73000, 0, 80))
+    val ok = borderlineTriggers and clearSkips
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        multiMetricAmbiguityCatches: tel.multiMetricAmbiguityCatches + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        borderlineThroughputSlips: saf.borderlineThroughputSlips + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 35: Quarantine-Punctured Orthogonal Neighborhood Escape (Kontinuum Thm 37)
+  action attack35QuarantinePuncturedEscape = {
+    val distantEscapes = quarantinePuncturedEscapeCount(5, true, true, true, true) >= 1
+    val uncleanedBlocked = quarantinePuncturedEscapeCount(5, false, true, true, true) == 0
+    val downgradeBlocked = quarantinePuncturedEscapeCount(5, true, true, true, false) == 0
+    val ok = distantEscapes and uncleanedBlocked and downgradeBlocked
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        quarantinePuncturedEscapes: tel.quarantinePuncturedEscapes + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        distantQuarantineEscapeMisses: saf.distantQuarantineEscapeMisses + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 36: Admissibility-Stratified Composite-First Frontier Ordering (Kontinuum Thm 38)
+  action attack36CompositeFirstFrontierOrdering = {
+    val admCompositeFirst = stratifiedM1SlotCode(true, false, false, true) == 2
+    val inadmRecoveryFirst = stratifiedM1SlotCode(false, false, true, true) == 1
+    val quarantineDominates = stratifiedM1SlotCode(true, true, false, true) == 0
+    val ok = admCompositeFirst and inadmRecoveryFirst and quarantineDominates
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        compositeFirstFrontierWins: tel.compositeFirstFrontierWins + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        frontierPriorityInversions: saf.frontierPriorityInversions + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
+  // Attack 37: Feasibility-First Transfer Gate on Inadmissible Incumbents (Kontinuum Thm 40)
+  action attack37FeasibilityFirstTransferGate = {
+    val nonRepairBlocked = not(feasibilityFirstTransferAdmitted(false, false))
+    val admissibleUnlocked = feasibilityFirstTransferAdmitted(true, false)
+    val ok = nonRepairBlocked and admissibleUnlocked
+    all {
+      not(core.halted),
+      core' = core,
+      tel' = { ...tel,
+        inadmissibleTransferHijacksBlocked: tel.inadmissibleTransferHijacksBlocked + (if (ok) 1 else 0),
+      },
+      saf' = { ...saf,
+        inadmissibleTransferHijacksAdmitted: saf.inadmissibleTransferHijacksAdmitted + (if (not(ok)) 1 else 0),
+      },
+    }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion,
     attack2CircuitBreakerQuarantineAndSaddleEscape,
@@ -662,6 +734,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack31MonotoneShannonRungSelection,
     attack32StratifiedConservationFrontier,
     attack33BaselineGhostFreeFactorCone,
+    attack34MultiMetricAmbiguityConfirmation,
+    attack35QuarantinePuncturedEscape,
+    attack36CompositeFirstFrontierOrdering,
+    attack37FeasibilityFirstTransferGate,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

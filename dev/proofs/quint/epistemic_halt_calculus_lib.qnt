@@ -82,6 +82,10 @@ module epistemic_halt_calculus_lib {
     monotoneShannonDowngradesBlocked: int,
     conservationFrontierPrunes: int,
     baselineGhostConeShrinkages: int,
+    multiMetricAmbiguityCatches: int,
+    quarantinePuncturedEscapes: int,
+    compositeFirstFrontierWins: int,
+    inadmissibleTransferHijacksBlocked: int,
   }
 
   type SafetyViolations = {
@@ -125,6 +129,10 @@ module epistemic_halt_calculus_lib {
     nonMonotoneShannonDowngradesAdmitted: int,
     conservationFrontierDowngradesAdmitted: int,
     baselineGhostConeInflations: int,
+    borderlineThroughputSlips: int,
+    distantQuarantineEscapeMisses: int,
+    frontierPriorityInversions: int,
+    inadmissibleTransferHijacksAdmitted: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -245,6 +253,46 @@ module epistemic_halt_calculus_lib {
     else if (hasUntriedDef) (if (incAdm and isStructNonShan) 1000 else 1150)
     else 1000
 
+  // Unified Multi-Metric Ambiguity-Band Trigger (Lab Thm 22 & Kontinuum Thm 39)
+  pure def slaLowerInAmbiguityMilli(valMilli: int, tgtMilli: int, marginMilli: int): bool =
+    (tgtMilli > 0) and (valMilli >= tgtMilli) and ((valMilli * 1000) < (tgtMilli * (1000 + marginMilli)))
+
+  pure def multiMetricAmbiguityTriggered(
+    jr1Milli: int, maxJrMilli: int,
+    sp1Milli: int, tgtSpMilli: int,
+    sg1Milli: int, tgtSgMilli: int,
+    rf1Milli: int, tgtRfMilli: int,
+    marginMilli: int
+  ): bool = {
+    val jrFloor = if (maxJrMilli <= 1000) 1000 else (1000 + ((650 * (maxJrMilli - 1000)) / 1000))
+    val jrAmbig = (maxJrMilli > 0) and (jr1Milli <= maxJrMilli) and (jr1Milli > jrFloor)
+    jrAmbig
+      or slaLowerInAmbiguityMilli(sp1Milli, tgtSpMilli, marginMilli)
+      or slaLowerInAmbiguityMilli(sg1Milli, tgtSgMilli, marginMilli)
+      or slaLowerInAmbiguityMilli(rf1Milli, tgtRfMilli, marginMilli)
+  }
+
+  // Quarantine-Punctured Orthogonal Neighborhood Escape Count (Kontinuum Thm 37)
+  pure def quarantinePuncturedEscapeCount(
+    hammingDist: int, anchorClean: bool, anchorFaster: bool,
+    hasOrthAlt: bool, structPreserved: bool
+  ): int =
+    if (anchorClean and anchorFaster and hasOrthAlt and structPreserved and (hammingDist >= 1)) 1 else 0
+
+  // Admissibility-Stratified Composite-First M1 Slot Code (Kontinuum Thm 38)
+  // 0 = quarantineEscape, 1 = shannonRecovery, 2 = attributionComposite, 3 = singleFactor
+  pure def stratifiedM1SlotCode(
+    incAdm: bool, hasQuarantine: bool, hasShanRecov: bool, hasComposite: bool
+  ): int =
+    if (hasQuarantine) 0
+    else if (not(incAdm) and hasShanRecov) 1
+    else if (incAdm and hasComposite) 2
+    else 3
+
+  // Feasibility-First Cross-Operator Transfer Gate (Kontinuum Thm 40)
+  pure def feasibilityFirstTransferAdmitted(incAdm: bool, transferRepairsRd: bool): bool =
+    incAdm or transferRepairsRd
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -275,6 +323,8 @@ module epistemic_halt_calculus_lib {
     unprobedStructuralConeDeferrals: 0, baselineDowngradeEscapesBlocked: 0,
     boundaryCutPlateauPreserved: 0, monotoneShannonDowngradesBlocked: 0,
     conservationFrontierPrunes: 0, baselineGhostConeShrinkages: 0,
+    multiMetricAmbiguityCatches: 0, quarantinePuncturedEscapes: 0,
+    compositeFirstFrontierWins: 0, inadmissibleTransferHijacksBlocked: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -293,7 +343,9 @@ module epistemic_halt_calculus_lib {
     staleRdTabooSurvivedConstraintRev: 0, prematureUnprobedStructuralConeHalts: 0,
     baselineDowngradeHijackedEscape: 0, boundaryCutFalsePlateauHalts: 0,
     nonMonotoneShannonDowngradesAdmitted: 0, conservationFrontierDowngradesAdmitted: 0,
-    baselineGhostConeInflations: 0,
+    baselineGhostConeInflations: 0, borderlineThroughputSlips: 0,
+    distantQuarantineEscapeMisses: 0, frontierPriorityInversions: 0,
+    inadmissibleTransferHijacksAdmitted: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -317,5 +369,7 @@ module epistemic_halt_calculus_lib {
     s.prematureUnprobedStructuralConeHalts == 0, s.baselineDowngradeHijackedEscape == 0,
     s.boundaryCutFalsePlateauHalts == 0, s.nonMonotoneShannonDowngradesAdmitted == 0,
     s.conservationFrontierDowngradesAdmitted == 0, s.baselineGhostConeInflations == 0,
+    s.borderlineThroughputSlips == 0, s.distantQuarantineEscapeMisses == 0,
+    s.frontierPriorityInversions == 0, s.inadmissibleTransferHijacksAdmitted == 0,
   }
 }

@@ -1514,4 +1514,119 @@
           (let ((cone (opt-assess-causal-factor-cone-infeasibility spec sess snap target-speedup: 20.0)))
             (check (< (abs (- (.@ cone non-shannon-remaining-mult) 1.30)) 1e-6) => #t)
             (check (.@ cone infeasible?) => #t)))))
+
+    (test-case "28. Quarantine-Punctured Orthogonal Escape (Thm 37), Composite-First Frontier (Thm 38), & Multi-Metric Ambiguity Confirmation (Thms 22 & 39)"
+      (let* ((calls 0)
+             (spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'PuncturedEscapeAndAmbiguityMock.
+                   backend: 'apple-metal
+                   coding-axis-name: 'coding-mode
+                   max-abs-err-budget: 0.12
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.01
+                   peak-bandwidth-gb-s: 180.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 4194304
+                   peak-tflops: 10.0
+                   workload-flops: 58720256
+                   logical-unfused-bytes: 117456896
+                   entropy-floor-bytes: 16793600
+                   logical-bits-per-elem: 32.0
+                   baseline-config: '((arena-mode . unfused) (coding-mode . fp32-raw) (silu-mode . exp) (tg-size . 128))
+                   factor-axes:
+                   (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                         (make-operator-factor-axis 'coding-mode '(fp32-raw fp16-packed int8-affine) 'fp32-raw 'shannon-coding "coding")
+                         (make-operator-factor-axis 'silu-mode '(exp exp2-clamped) 'exp 'transcendental "silu")
+                         (make-operator-factor-axis 'tg-size '(128 256 512) 128 'occupancy "tg"))
+                   .config-bits-per-elem:
+                   (lambda (cfg)
+                     (case (operator-config-ref cfg 'coding-mode 'fp32-raw)
+                       ((fp16-packed) 16.0) ((int8-affine) 8.0) (else 32.0)))
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (set! calls (+ calls 1))
+                     (let* ((am  (operator-config-ref cfg 'arena-mode 'unfused))
+                            (cm  (operator-config-ref cfg 'coding-mode 'fp32-raw))
+                            (sm  (operator-config-ref cfg 'silu-mode 'exp))
+                            (tg  (operator-config-ref cfg 'tg-size 128))
+                            (mem (case cm
+                                   ((fp16-packed) (if (eq? am 'persistent) 33587200 58728448))
+                                   ((int8-affine) (if (eq? am 'persistent) 16793600 29364224))
+                                   (else (if (eq? am 'persistent) 67174400 117456896))))
+                            ;; `tg=256` hits borderline 7.08x on single probe + Window 1 (calls <= 5) then 6.45x on Window 2;
+                            ;; `tg=512` cleanly clears 8.0x across both windows!
+                            (lat (cond
+                                  ((and (eq? am 'persistent) (eq? cm 'int8-affine) (eq? sm 'exp2-clamped) (= tg 512)) 100.0)
+                                  ((and (eq? am 'persistent) (eq? cm 'int8-affine) (eq? sm 'exp2-clamped) (= tg 256))
+                                   (if (<= calls 5) 113.0 124.0))
+                                  ((and (eq? am 'persistent) (eq? cm 'int8-affine) (eq? sm 'exp2-clamped) (= tg 128)) 102.0)
+                                  (else 800.0))))
+                       (make-operator-eval-report 'PuncturedEscapeAndAmbiguityMock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                         max-abs-err: 0.05 nan-inf-count: 0
+                         latency-us: lat tail-latency-us: (+ lat 4.0)
+                         achieved-gb-s: (/ (exact->inexact mem) (* lat 1000.0))
+                         memory-bytes: mem launch-count: (if (eq? am 'persistent) 1 2))))))
+             (sess (create-opt-session spec)))
+        ;; 28a. Admissible Composite-First Frontier Ordering (Thm 38):
+        ;; At Step 0 baseline (admissible), `M1` MUST be `'attribution-synthesized` composite!
+        (let ((f0 (causal-optimizer-action-frontier sess)))
+          (check (pair? f0) => #t)
+          (check (causal-frontier-move-move-id (car f0)) => "M1")
+          (check (causal-frontier-move-move-kind (car f0)) => 'attribution-synthesized))
+        ;; 28b. Unified Multi-Metric Two-Window Confirmation (Lab Thm 22 & Kontinuum Thm 39):
+        ;; `tg=256` passes single probe + Window 1 (`800/113 = 7.08x >= 7.0x`, calm jitter `1.03x`),
+        ;; MUST trigger Window 2 (`+1.1% < +8%`), observe `800/124 = 6.45x < 7.0x`, and VETO discharge!
+        (opt-step! sess (make-opt-proposal 's '((arena-mode . persistent) (coding-mode . int8-affine)
+                                                (silu-mode . exp2-clamped) (tg-size . 256)) "borderline" "" #t))
+        (let ((cht (make-hash-table)))
+          (let-values (((g _hr _fc _ly _dm snap)
+                        (opt-session->obligation-graph sess target-speedup: 7.0 max-tail-jitter-ratio: 1.50 confirm-ht: cht)))
+            (check (< (.@ snap speedup-vs-base) 7.0) => #t)
+            (check (let lp ((es (.@ g evidence)))
+                     (cond ((null? es) #f)
+                           ((string=? (.@ (car es) evidence-id) "ev-goal-certified") #t)
+                           (else (lp (cdr es))))) => #f)))
+        ;; 28c. Quarantine-Punctured Orthogonal Neighborhood Escape (Thm 37):
+        ;; Quarantining `tg=256` rolls `incumbent` back to distant baseline (`d = 4`!),
+        ;; yet `M1` at Step 0 MUST be `'quarantine-saddle-escape` preserving `persistent+int8+exp2`
+        ;; and perturbing `tg-size` to `128` or `512` in 1 step!
+        (let-values (((_s0 rcpt0 _sum0)
+                      (opt-run-epistemic-graph-loop! sess KernelFactorGuidedOptimizer.
+                        target-speedup: 7.5 max-tail-jitter-ratio: 1.50 deterministic-first?: #t safety-fuse-cap: 8)))
+          (let ((q-cfg (opt-session-incumbent-config sess)))
+            (let-values (((reop? _st _imp _cone)
+                          (opt-reopen-graph-loop-on-circuit-breaker!
+                            rcpt0 sess q-cfg 10 11
+                            fallback-report: (opt-session-baseline-report sess)
+                            quarantine-reason: "runtime-tail-jitter-breach"
+                            target-speedup: 7.5 max-tail-jitter-ratio: 1.50 deterministic-first?: #t)))
+              (check reop? => #t)
+              (let* ((f-esc (causal-optimizer-action-frontier sess))
+                     (m1    (car f-esc))
+                     (tcfg  (causal-frontier-move-target-config m1)))
+                (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
+                (check (operator-config-ref tcfg 'arena-mode #f) => 'persistent)
+                (check (operator-config-ref tcfg 'coding-mode #f) => 'int8-affine)
+                (check (operator-config-ref tcfg 'silu-mode #f) => 'exp2-clamped)
+                (check (not (equal? tcfg q-cfg)) => #t)
+                ;; 28d. Feasibility-First Transfer Gate on Inadmissible Incumbent (Thm 40):
+                ;; Even with a populated silicon-law registry, when `inc-rep` is inadmissible
+                ;; (`parity-ok? = #f`), `silicon-law-augment-frontier` MUST NOT prepend
+                ;; non-repairing sibling transfer moves ahead of the base frontier!
+                (let* ((reg (create-silicon-law-registry))
+                       (bad-rep (make-operator-eval-report 'PuncturedEscapeAndAmbiguityMock. 'apple-metal
+                                  '((arena-mode . persistent) (coding-mode . int8-affine) (silu-mode . exp2-clamped) (tg-size . 256))
+                                  compile-ok?: #t audit-ok?: #t parity-ok?: #f
+                                  max-abs-err: 0.54 nan-inf-count: 0 latency-us: 100.0 tail-latency-us: 104.0
+                                  achieved-gb-s: 160.0 memory-bytes: 16793600 launch-count: 1)))
+                  (silicon-law-registry-harvest-session! reg sess)
+                  (set! (opt-session-incumbent-report sess) bad-rep)
+                  (let* ((base-f (causal-optimizer-action-frontier sess))
+                         (aug-f  (silicon-law-augment-frontier reg sess base-f)))
+                    (check (pair? aug-f) => #t)
+                    (check (not (eq? (causal-frontier-move-move-kind (car aug-f)) 'silicon-law-transfer)) => #t)))))))))
   ))

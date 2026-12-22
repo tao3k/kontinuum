@@ -371,36 +371,44 @@
 
 ;; Augment a Causal Action Frontier with fail-closed `'silicon-law-transfer` moves,
 ;; deduplicating target configs and re-indexing canonical move IDs (`"M1"`, `"M2"`, ...).
+;; Feasibility-First Transfer Gate (`FrontierAndConfirmation.lean` Theorem 40):
+;; When the active incumbent is INADMISSIBLE (e.g., RD violation after contract tightening),
+;; suppress non-repairing sibling transfer moves so Shannon feasibility recovery retains `M1`!
 (def (silicon-law-augment-frontier
        law-reg
        (sess : opt-session)
        (base-frontier : :list)
        (max-moves : :fixnum := +causal-frontier-default-max-moves+)) => :list
-  (if (not (silicon-law-registry? law-reg))
-    base-frontier
-    (let ((tmoves (silicon-law-project-transfer-moves law-reg sess 3)))
-      (if (null? tmoves)
-        base-frontier
-        (let ((seen (make-hash-table))
-              (out  '())
-              (cnt  0))
-          (let ((push! (lambda (m)
-                         (when (fx< cnt max-moves)
-                           (let ((ck (%sl-sexpr->str (causal-frontier-move-target-config m))))
-                             (unless (hash-key? seen ck)
-                               (hash-put! seen ck #t)
-                               (set! cnt (fx+ cnt 1))
-                               (set! out
-                                     (cons (make-causal-frontier-move
-                                             (string-append "M" (number->string cnt))
-                                             (causal-frontier-move-overrides m)
-                                             (causal-frontier-move-target-config m)
-                                             (causal-frontier-move-headroom-score m)
-                                             (causal-frontier-move-move-kind m))
-                                           out))))))))
-            (for-each push! tmoves)
-            (for-each push! base-frontier)
-            (reverse out)))))))
+  (let* ((inc-rep  (opt-session-incumbent-report sess))
+         (inc-adm? (and (OperatorEvalReport-compile-ok? inc-rep)
+                        (OperatorEvalReport-audit-ok? inc-rep)
+                        (OperatorEvalReport-parity-ok? inc-rep)
+                        (fx= (OperatorEvalReport-nan-inf-count inc-rep) 0))))
+    (if (or (not (silicon-law-registry? law-reg)) (not inc-adm?))
+      base-frontier
+      (let ((tmoves (silicon-law-project-transfer-moves law-reg sess 3)))
+        (if (null? tmoves)
+          base-frontier
+          (let ((seen (make-hash-table))
+                (out  '())
+                (cnt  0))
+            (let ((push! (lambda (m)
+                           (when (fx< cnt max-moves)
+                             (let ((ck (%sl-sexpr->str (causal-frontier-move-target-config m))))
+                               (unless (hash-key? seen ck)
+                                 (hash-put! seen ck #t)
+                                 (set! cnt (fx+ cnt 1))
+                                 (set! out
+                                       (cons (make-causal-frontier-move
+                                               (string-append "M" (number->string cnt))
+                                               (causal-frontier-move-overrides m)
+                                               (causal-frontier-move-target-config m)
+                                               (causal-frontier-move-headroom-score m)
+                                               (causal-frontier-move-move-kind m))
+                                             out))))))))
+              (for-each push! tmoves)
+              (for-each push! base-frontier)
+              (reverse out))))))))
 
 (def (silicon-law-registry-telemetry (reg : silicon-law-registry)) => :list
   (using (r reg :- silicon-law-registry)

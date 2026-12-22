@@ -31,6 +31,7 @@
   pareto-point-dominates?
   pareto-compute-frontier-archive
   pareto-session-frontier-summary
+  pareto-generate-quarantine-anchor-escapes
   pareto-generate-quarantine-escape-moves
   pareto-generate-attribution-frontier-moves
   pareto-frontier-sealed?)
@@ -345,6 +346,80 @@
          (fusion . occupancy)
          (pipeline-sync . tiling)
          (occupancy . vectorization))))))
+
+;; Quarantine-Punctured Orthogonal Neighborhood Escape (`FrontierAndConfirmation.lean`
+;; Attack 28 & Theorem 37): when point-quarantine rolls `inc-cfg` back to a distant
+;; safe fallback `c_safe` (Hamming distance d >= 2), synthesize Hamming-1 orthogonal
+;; tuning perturbations directly around the fastest clean quarantined anchor `anchor-cfg`
+;; (strictly preserving active `fusion`, `shannon-coding`, and `transcendental` values!)
+;; so self-healing converges in 1 deterministic step regardless of rollback distance.
+(def (pareto-generate-quarantine-anchor-escapes
+       (axes : :list) (ordered-axes : :list) (inc-cfg : :list) (anchor-cfg : :list)
+       tried-fn taboo-fn seen-cfg
+       (start-cnt : :fixnum) (max-moves : :fixnum))
+  (let* ((cnt     start-cnt)
+         (out     '())
+         (esc-cap (fxmin max-moves (fx+ start-cnt 4)))
+         ;; Prefer occupancy/tiling perturbations FIRST (leaving active vectorization/
+         ;; pipeline-sync intact unless occupancy/tiling alternatives are exhausted!),
+         ;; and iterate domains highest non-default value first!
+         (occ-axes
+           (let lp ((xs ordered-axes) (acc '()))
+             (cond ((null? xs) (reverse acc))
+                   ((memq (OperatorFactorAxis-kind (car xs)) '(occupancy tiling))
+                    (lp (cdr xs) (cons (car xs) acc)))
+                   (else (lp (cdr xs) acc)))))
+         (rem-orth
+           (let lp ((xs ordered-axes) (acc '()))
+             (cond ((null? xs) (reverse acc))
+                   ((memq (OperatorFactorAxis-kind (car xs)) '(fusion shannon-coding transcendental occupancy tiling))
+                    (lp (cdr xs) acc))
+                   (else (lp (cdr xs) (cons (car xs) acc))))))
+         (orth-axes (append occ-axes rem-orth))
+         (diff-vs-inc
+           (lambda (cand)
+             (let lp ((as axes) (acc '()))
+               (if (null? as) (reverse acc)
+                 (let* ((ax   (car as))
+                        (nm   (OperatorFactorAxis-name ax))
+                        (defv (OperatorFactorAxis-default-value ax))
+                        (iv   (operator-config-ref inc-cfg nm defv))
+                        (cv   (operator-config-ref cand nm defv)))
+                   (lp (cdr as) (if (equal? iv cv) acc (cons (cons nm cv) acc)))))))))
+    (for-each
+      (lambda (ax)
+        (let* ((nm   (OperatorFactorAxis-name ax))
+               (defv (OperatorFactorAxis-default-value ax))
+               (av   (operator-config-ref anchor-cfg nm defv))
+               (revd (reverse (OperatorFactorAxis-domain ax)))
+               ;; Try non-default high rungs before falling back to axis default
+               (ordered-vals (append (let lp ((xs revd) (a '()))
+                                       (cond ((null? xs) (reverse a))
+                                             ((equal? (car xs) defv) (lp (cdr xs) a))
+                                             (else (lp (cdr xs) (cons (car xs) a)))))
+                                     (list defv))))
+          (when (fx< cnt esc-cap)
+            (for-each
+              (lambda (v)
+                (when (and (fx< cnt esc-cap)
+                           (not (equal? v av))
+                           (not (taboo-fn nm v)))
+                  (let* ((cand (operator-config-merge axes anchor-cfg (list (cons nm v))))
+                         (ckey (%pf-sexpr->str cand))
+                         (ovs  (diff-vs-inc cand)))
+                    (when (and (pair? ovs)
+                               (not (hash-key? seen-cfg ckey))
+                               (not (tried-fn cand)))
+                      (hash-put! seen-cfg ckey #t)
+                      (set! cnt (fx+ cnt 1))
+                      (set! out
+                            (cons (make-causal-frontier-move
+                                    (string-append "M" (number->string cnt))
+                                    ovs cand 1.48 'quarantine-saddle-escape)
+                                  out))))))
+              ordered-vals))))
+      orth-axes)
+    (values out cnt)))
 
 ;; Quarantine-Aware 2-Factor Saddle-Escape Synthesis (Lean Theorem 10):
 ;; Whenever a non-taboo 1-factor target `(nm1 . v1)` collides with a quarantined/tried

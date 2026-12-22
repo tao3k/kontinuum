@@ -173,25 +173,34 @@
                       (lp (cdr xs) (fx+ s (OperatorEvalReport-nan-inf-count (car xs))))))))
     (%glp-report->metric-snapshot spec rep0 baseline-rep p50 p95 p99 max-err bad-n disch-n total-n)))
 
-;; Confirmed Nearest-Rank Multi-Sample Incumbent Matrix with Ambiguity-Band
-;; Two-Window Tail-Jitter Verification (`EfficiencyCeilingHaltingSafety.lean`
-;; Theorems 19, 22, 24): calm schedules (`jr <= ambig-floor`) pay ZERO second-window
-;; overhead, while borderline schedules in `(ambig-floor, max-jr]` must survive Window 2!
-(def (%glp-confirm-incumbent-matrix! (sess : opt-session) confirm-ht (max-tail-jr : :t := #f))
-  (let* ((spec    (opt-session-spec sess))
-         (base-r  (opt-session-baseline-report sess))
-         (inc-cfg (opt-session-incumbent-config sess))
-         (inc-rep (opt-session-incumbent-report sess))
+;; Confirmed Nearest-Rank Multi-Sample Incumbent Matrix with Unified Multi-Metric
+;; Ambiguity-Band Two-Window Verification (`FactorConeAndBudget.lean` Thm 22 &
+;; `FrontierAndConfirmation.lean` Thm 39): clear-margin schedules pay ZERO Window-2
+;; overhead; borderline jitter, speedup, super-roofline, or roofline schedules must survive Window 2!
+(def (%glp-confirm-incumbent-matrix!
+       (sess : opt-session) confirm-ht
+       (max-tail-jr : :t := #f) (target-sp : :t := #f) (target-sg : :t := #f) (target-rf : :t := #f))
+  (let* ((spec    (opt-session-spec sess)) (base-r (opt-session-baseline-report sess))
+         (inc-cfg (opt-session-incumbent-config sess)) (inc-rep (opt-session-incumbent-report sess))
          (lim-jr  (cond ((real? max-tail-jr) (exact->inexact max-tail-jr))
                         ((eq? max-tail-jr #t) (exact->inexact (.@ spec max-tail-jitter-ratio)))
                         (else #f)))
-         (cdig    (let ((d (causal-opt-cfg-digest inc-cfg)))
-                    (if lim-jr (string-append d ":tw") d)))
+         (cdig    (string-append (causal-opt-cfg-digest inc-cfg) ":"
+                                 (if lim-jr (number->string lim-jr) "-") ":"
+                                 (if (real? target-sp) (number->string target-sp) "-") ":"
+                                 (if (real? target-sg) (number->string target-sg) "-") ":"
+                                 (if (real? target-rf) (number->string target-rf) "-")))
          (cached  (hash-get confirm-ht cdig)))
     (or cached
         (let* ((m1  (opt-evaluate-metric-matrix spec inc-cfg base-r samples: 3 discharged-obligations: 0 total-obligations: 7))
                (jr1 (exact->inexact (.ref m1 'tail-jitter-ratio)))
-               (m   (if (and lim-jr (ge.tail-jitter-in-ambiguity-band? jr1 lim-jr))
+               (sp1 (exact->inexact (.ref m1 'speedup-vs-base)))
+               (sg1 (exact->inexact (.ref m1 'shannon-super-roofline-mult)))
+               (rf1 (exact->inexact (.ref m1 'hierarchical-roofline-pct)))
+               (m   (if (ge.multi-metric-ambiguity-band-triggered?
+                         jr1: jr1 max-jr: lim-jr sp1: sp1 target-speedup: target-sp
+                         sigma1: sg1 target-super-roofline-mult: target-sg
+                         hier1: rf1 target-roofline-pct: target-rf)
                       (let* ((m2   (opt-evaluate-metric-matrix spec inc-cfg base-r samples: 3 discharged-obligations: 0 total-obligations: 7))
                              (jr2  (exact->inexact (.ref m2 'tail-jitter-ratio)))
                              (p50  (flmax (exact->inexact (.ref m1 'p50-us)) (exact->inexact (.ref m2 'p50-us))))
@@ -208,19 +217,14 @@
 (def (%glp-sync-confirmed-incumbent! (sess : opt-session) (inc-rep : OperatorEvalReport) csnap)
   (set! (opt-session-incumbent-report sess)
         (make-operator-eval-report
-         (OperatorEvalReport-operator-name inc-rep) (OperatorEvalReport-backend inc-rep)
-         (OperatorEvalReport-config-alist inc-rep)
-         compile-ok?: (OperatorEvalReport-compile-ok? inc-rep)
-         audit-ok?: (OperatorEvalReport-audit-ok? inc-rep)
+         (OperatorEvalReport-operator-name inc-rep) (OperatorEvalReport-backend inc-rep) (OperatorEvalReport-config-alist inc-rep)
+         compile-ok?: (OperatorEvalReport-compile-ok? inc-rep) audit-ok?: (OperatorEvalReport-audit-ok? inc-rep)
          parity-ok?: (and (OperatorEvalReport-parity-ok? inc-rep) (.ref csnap 'rate-distortion-admissible?))
          max-abs-err: (.ref csnap 'max-abs-err) nan-inf-count: (.ref csnap 'nan-inf-count)
-         latency-us: (.ref csnap 'p50-us) tail-latency-us: (.ref csnap 'p99-us)
-         achieved-gb-s: (.ref csnap 'achieved-gb-s) memory-bytes: (OperatorEvalReport-memory-bytes inc-rep)
-         launch-count: (OperatorEvalReport-launch-count inc-rep)
-         pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct inc-rep)
-         sfu-op-count: (OperatorEvalReport-sfu-op-count inc-rep)
-         reg-reread-count: (OperatorEvalReport-reg-reread-count inc-rep)
-         diagnostics: (OperatorEvalReport-diagnostics inc-rep))))
+         latency-us: (.ref csnap 'p50-us) tail-latency-us: (.ref csnap 'p99-us) achieved-gb-s: (.ref csnap 'achieved-gb-s)
+         memory-bytes: (OperatorEvalReport-memory-bytes inc-rep) launch-count: (OperatorEvalReport-launch-count inc-rep)
+         pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct inc-rep) sfu-op-count: (OperatorEvalReport-sfu-op-count inc-rep)
+         reg-reread-count: (OperatorEvalReport-reg-reread-count inc-rep) diagnostics: (OperatorEvalReport-diagnostics inc-rep))))
 
 ;; Project live `opt-session` state into `agentic-ai-lab`'s 7-Obligation Dependency
 ;; DAG (`ob-correctness-0ulp`, `ob-sram-pipe-envelope`, `ob-hbm-compression`,
@@ -287,11 +291,13 @@
                    (ap-ok?  (and (not force-open?) cl-ok? sr-ok? hb-ok? sl-ok? sh-ok? tl-ok?)))
               (values s sp-v hp-v sg-v gs-v jr-v c-ok? sr-ok? cl-ok? hb-ok? sl-ok? sh-ok? tl-ok? ap-ok?)))))
     (let-values (((s0 sp0 hp0 sg0 gs0 jr0 c0 sr0 cl0 hb0 sl0 sh0 tl0 ap0) (eval-gates snap0)))
-      ;; Confirmed Nearest-Rank + Ambiguity-Band Two-Window Apex Discharge (Lean Thms 22 & 24):
+      ;; Confirmed Nearest-Rank + Unified Multi-Metric Two-Window Apex Discharge (Thms 22, 24 & 39):
       (let-values (((snap sp hier-pct sigma g-shan tail-jr corr-ok? sram-ok? clean? hbm-ok? sla-ok? shan-ok? tail-ok? apex-ok?)
                     (if (and ap0 (hash-table? confirm-ht) (fx> (opt-session-iteration sess) 0)
-                             (or (real? max-tail-jr) (eq? max-tail-jr #t)))
-                      (let ((csnap (%glp-confirm-incumbent-matrix! sess confirm-ht max-tail-jr)))
+                             (or (real? max-tail-jr) (eq? max-tail-jr #t)
+                                 (real? target-speedup) (real? target-super-rf) (real? target-roofline-pct)))
+                      (let ((csnap (%glp-confirm-incumbent-matrix!
+                                    sess confirm-ht max-tail-jr target-speedup target-super-rf target-roofline-pct)))
                         (let-values (((s1 sp1 hp1 sg1 gs1 jr1 c1 sr1 cl1 hb1 sl1 sh1 tl1 ap1) (eval-gates csnap)))
                           (%glp-sync-confirmed-incumbent! sess inc-rep csnap)
                           (values s1 sp1 hp1 sg1 gs1 jr1 c1 sr1 cl1 hb1 sl1 sh1 tl1 ap1)))
@@ -758,16 +764,18 @@
        max-frontier-moves: (max-moves : :fixnum := 12)
        silicon-law-registry: (law-reg : :t := #f))
   (let* ((spec    (opt-session-spec sess))
+         (axes    (.@ spec factor-axes))
+         (q-canon (operator-config-merge axes quarantined-cfg '()))
          (prev-st (.ref prev-receipt 'final-state))
          (lsess   (opt-session-lineage-session sess))
          (crev    (causal-opt-constraint-rev sess))
-         (fb-rep  (or fallback-rep (%glp-select-safe-historical-report sess quarantined-cfg)))
+         (fb-rep  (or fallback-rep (%glp-select-safe-historical-report sess q-canon)))
          (fb-cfg  (OperatorEvalReport-config-alist fb-rep))
          (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
     (when (causal-lineage-session? lsess)
-      (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 quarantined-cfg crev) q-reason))
+      (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 q-canon crev) q-reason))
     (hash-put! (opt-session-tried-configs-ht sess)
-               (call-with-output-string (lambda (p) (write quarantined-cfg p))) #t)
+               (call-with-output-string (lambda (p) (write q-canon p))) #t)
     (set! (opt-session-incumbent-report sess) fb-rep)
     (set! (opt-session-incumbent-config sess) fb-cfg)
     (let-values (((g hr fcnt lyap det-mv snap)
