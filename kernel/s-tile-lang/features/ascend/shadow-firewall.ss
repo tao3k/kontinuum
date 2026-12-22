@@ -14,11 +14,11 @@
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/c/npu-audit
         :tao3k/kontinuum/compiler/abi/c/audit
-        "./receipt-base.ss"
-        "./lowering.ss"
-        "./pipe-loop.ss"
-        "./npu-physics.ss"
-        "./pipe-gantt.ss")
+        "../../receipt-base.ss"
+        "../../lowering.ss"
+        "../../pipe-loop.ss"
+        "../../target-physics.ss"
+        "../../pipe-gantt.ss")
 
 (export
   npu-fractal-nz-offset

@@ -26,9 +26,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/shader-bundle-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/stratum-tile
-        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-moe-layer-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/grouped-moe-layer-ast)
 
-(export (import: :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-moe-layer-ast)
+(export (import: :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/grouped-moe-layer-ast)
         stage-msl-qwen4-rmsnorm-zc
         stage-msl-qwen4-hc-pre-mix
         stage-msl-qwen4-hc-post-inject

@@ -21,7 +21,7 @@
 
 (import (only-in :clan/poo/object .@ .cc .call object?)
         "./receipt-base.ss"
-        "./npu-memory.ss"
+        "./features/ascend/memory.ss"
         "./pipe-session.ss")
 
 (export

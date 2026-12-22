@@ -7,7 +7,21 @@
 (import (only-in :clan/poo/object .o object?))
 
 (export TilePipelineTileOpLatticeExports
+        TileOpDomainCatalog.
         EnableTilePipelineTileOpLattice)
+
+;; Canonical single-source operator-domain map across all 5 hardware backends
+;; (`metal`, `cuda`, `rocm`, `vulkan`, `ascend`).
+(def TileOpDomainCatalog.
+  (.o (backends := '("metal" "cuda" "rocm" "vulkan" "ascend"))
+      (domains :=
+        (.o (gemm-quant         := 'kernel/tile-pipeline/features/tile-op-lattice)
+            (moe-coalesced      := 'kernel/tile-pipeline/features/graph-ast)
+            (attention-gqa-mla  := 'kernel/tile-pipeline/features/attention-moe-ast)
+            (ssm-gdn            := 'kernel/tile-pipeline/features/decode-ssm-ast)
+            (speculative-dflash := 'kernel/tile-pipeline/features/dflash-ast)
+            (speculative-eagle  := 'kernel/tile-pipeline/features/eagle-ast)
+            (unary-quant        := 'kernel/tile-pipeline/features/unary-quant-ast)))))
 
 (def TilePipelineTileOpLatticeExports
   (.o (feature := 'tile-pipeline-tile-op-lattice)

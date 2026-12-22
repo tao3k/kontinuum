@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; 5-Backend Portable Real-Checkpoint Arbitrary `M`-Tap `DFlash` Block-Diffusion
-;;; Micro-Kernels (`kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss`).
+;;; Micro-Kernels (`kernel/tile-pipeline/features/dflash-ast/dflash-real-ckpt-tiles.ss`).
 ;;;
 ;;; Formal Grounding (`DflashBlockDiffusionTreeSpec.lean` `dflashRealCkptMTapLayer`):
 ;;;   - GPU-side `BF16/F16 -> Q4_0` quantizer (`mg_dflash_bf16_to_q4_0`) feeding

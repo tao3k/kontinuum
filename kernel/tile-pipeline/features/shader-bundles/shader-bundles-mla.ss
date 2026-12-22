@@ -12,7 +12,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/moe-router-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/mla-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/moe-fused-ast
-        (rename-in :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-moe-ast (emit-qwen4-moe-bundle %emit-qwen4-moe-bundle)))
+        (rename-in :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/grouped-moe-bundle-ast (emit-qwen4-moe-bundle %emit-qwen4-moe-bundle)))
 
 (export emit-mla-moe-bundle
         emit-moe-router-bundle

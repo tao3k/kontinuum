@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt",
   "main": "s_tile_lang_npu_bulk_pipe_safety_spec",
   "sources": [
-    "kernel/s-tile-lang/npu-memory.ss",
+    "kernel/s-tile-lang/features/ascend/memory.ss",
     "kernel/s-tile-lang/pipe-loop.ss",
     "kernel/s-tile-lang/pipe-gantt.ss",
     "compiler/abi/c/npu-audit.ss"

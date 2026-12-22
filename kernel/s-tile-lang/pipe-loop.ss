@@ -17,7 +17,7 @@
 ;;; Strictly ZERO raw vendor GPU/NPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutexes.
 
 (import (only-in :clan/poo/object .def .@ .call .mix .cc force-object)
-        "npu-memory.ss"
+        "./features/ascend/memory.ss"
         "contract.ss"
         "lowering.ss"
         "syntax.ss")

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/hybrid-attention-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge

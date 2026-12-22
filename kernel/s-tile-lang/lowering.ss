@@ -6,13 +6,17 @@
 ;;; (`kernel/s-tile-lang/lowering.ss`, ADR-0158 Anti-C-Escape Rule 3).
 ;;; Private implementation layer of `:tao3k/kontinuum/kernel/s-tile-lang`; never import directly.
 ;;;
-;;; Converges `lowering-base.ss`, `lowering-simt.ss` (Metal, CUDA, ROCm, Ascend-SIMT,
-;;; Vulkan), and `lowering-npu.ss` (Ascend DaVinci Bulk-Pipe) under one stable module.
+;;; Converges `lowering-base.ss` and all 5 hardware backend features (`metal`, `cuda`,
+;;; `rocm`, `vulkan`, `ascend` SIMT + Bulk-Pipe) directly under one canonical module.
 
 (import (only-in :clan/poo/object .@ .has? object?)
         "./lowering-base.ss"
-        "./lowering-simt.ss"
-        "./lowering-npu.ss")
+        "./features/metal/lowering.ss"
+        "./features/cuda/lowering.ss"
+        "./features/rocm/lowering.ss"
+        "./features/vulkan/lowering.ss"
+        "./features/ascend/lowering-simt.ss"
+        "./features/ascend/lowering-pipe.ss")
 
 (export
   TileLoweringBase.

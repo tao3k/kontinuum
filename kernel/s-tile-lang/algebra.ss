@@ -37,11 +37,11 @@
                  c-tree-audit-npu-pipe-deadlock-free? c-tree-audit-npu-hygiene-clean?)
         "./receipt-base.ss"
         "./contract.ss"
-        "./npu-memory.ss"
+        "./features/ascend/memory.ss"
         "./lowering.ss"
         "./syntax.ss"
         "./pipe-loop.ss"
-        "./npu-physics.ss"
+        "./target-physics.ss"
         "./pipe-dag.ss"
         "./pipe-gantt.ss"
         "./pipe-session.ss")

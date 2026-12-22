@@ -13,19 +13,25 @@
 
 (import (only-in :clan/poo/object .def .o .@ .cc force-object)
         "receipt-base.ss"
-        "npu-memory.ss"
+        "target-backend-base.ss"
+        (prefix-in "./features/metal/objects.ss" metal.)
+        (prefix-in "./features/cuda/objects.ss" cuda.)
+        (prefix-in "./features/rocm/objects.ss" rocm.)
+        (prefix-in "./features/vulkan/objects.ss" vulkan.)
+        (prefix-in "./features/ascend/objects.ss" ascend.)
+        "./features/ascend/memory.ss"
         "lowering.ss"
         "syntax.ss"
         "geometry.ss"
         "contract.ss"
         "pipe-loop.ss"
-        "npu-physics.ss"
+        "target-physics.ss"
         "pipe-gantt.ss"
-        "npu-shadow-firewall.ss"
+        "./features/ascend/shadow-firewall.ss"
         "pipe-session.ss"
         "sram-lifetime.ss"
         "tail-split.ss"
-        "npu-pareto.ss"
+        "./features/ascend/pareto.ss"
         "algebra.ss"
         "dispatch-mop.ss"
         "dispatch-mop-ssm.ss"
@@ -41,20 +47,29 @@
 
 (export
   STileLang.
+  TargetBackendBase.
+  target-backend-valid?
+  MetalBackend.
+  CudaBackend.
+  RocmBackend.
+  VulkanBackend.
+  AscendBackend.
+  all-target-backends
+  resolve-target-backend
   (import: "receipt-base.ss")
-  (import: "npu-memory.ss")
+  (import: "./features/ascend/memory.ss")
   (import: "lowering.ss")
   (import: "syntax.ss")
   (import: "geometry.ss")
   (import: "contract.ss")
   (import: "pipe-loop.ss")
-  (import: "npu-physics.ss")
+  (import: "target-physics.ss")
   (import: "pipe-gantt.ss")
-  (import: "npu-shadow-firewall.ss")
+  (import: "./features/ascend/shadow-firewall.ss")
   (import: "pipe-session.ss")
   (import: "sram-lifetime.ss")
   (import: "tail-split.ss")
-  (import: "npu-pareto.ss")
+  (import: "./features/ascend/pareto.ss")
   (import: "algebra.ss")
   (import: "dispatch-mop.ss")
   (import: "dispatch-mop-ssm.ss")
@@ -72,11 +87,40 @@
   c-tree-audit-0ulp-report
   analyze-c-tree-resources)
 
+(def MetalBackend.  metal.MetalBackend.)
+(def CudaBackend.   cuda.CudaBackend.)
+(def RocmBackend.   rocm.RocmBackend.)
+(def VulkanBackend. vulkan.VulkanBackend.)
+(def AscendBackend. ascend.AscendBackend.)
+
+(def (all-target-backends)
+  (list MetalBackend. CudaBackend. RocmBackend. VulkanBackend. AscendBackend.))
+
+(def (resolve-target-backend backend-id)
+  (let ((s (cond ((string? backend-id) backend-id)
+                 ((symbol? backend-id) (symbol->string backend-id))
+                 (else (error "resolve-target-backend: backend-id must be string or symbol" backend-id)))))
+    (cond
+      ((string=? s "metal")  MetalBackend.)
+      ((string=? s "cuda")   CudaBackend.)
+      ((string=? s "rocm")   RocmBackend.)
+      ((string=? s "vulkan") VulkanBackend.)
+      ((or (string=? s "ascend") (string=? s "ascend-pipe")
+           (string=? s "ascend-910b") (string=? s "ascend-910c"))
+       AscendBackend.)
+      (else (error "resolve-target-backend: unsupported hardware backend" backend-id)))))
+
 ;; Convergent `:clan/poo`-style prototype facade: ONE extensible object exposing
-;; backends, multi-SKU physics, NPU memory algebra, ping-pong K-loops, CST lowering,
-;; static audits, and CST event-DAG Gantt simulation.
+;; symmetric 5-backend targets, multi-SKU physics, NPU memory algebra, ping-pong K-loops,
+;; CST lowering, static audits, and CST event-DAG Gantt simulation.
 (.def (STileLang. self)
   identity: 's-tile-lang
+  targets:  (.o base:   TargetBackendBase.
+                metal:  MetalBackend.
+                cuda:   CudaBackend.
+                rocm:   RocmBackend.
+                vulkan: VulkanBackend.
+                ascend: AscendBackend.)
   backends: (.o base:        TileLoweringBase.
                 simt-base:   SimtTileLoweringBase.
                 npu-base:    BulkPipeTileLoweringBase.

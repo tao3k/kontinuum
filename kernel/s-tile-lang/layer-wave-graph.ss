@@ -27,7 +27,7 @@
         "./receipt-base.ss"
         "./lowering.ss"
         "./pipe-loop.ss"
-        "./npu-physics.ss"
+        "./target-physics.ss"
         "./pipe-session.ss"
         "./sram-lifetime.ss"
         "./wave-compiler.ss")

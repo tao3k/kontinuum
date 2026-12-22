@@ -4,7 +4,7 @@
 ;;;
 ;;; 5-Backend Portable Pure-Scheme GPU-Graph 1-Layer EAGLE-3 Self-Distillation
 ;;; Forward, Analytic Backward, Frozen-Target KL/CE Logit Distillation, and Fused
-;;; AdamW Micro-Kernels (`kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles.ss`,
+;;; AdamW Micro-Kernels (`kernel/tile-pipeline/features/eagle-ast/eagle-distill-tiles.ss`,
 ;;; ADR-0246 Section 5: Vertical-Domain & Cold-Prose Pure-Scheme Self-Distiller).
 ;;;
 ;;; Architectural Guarantees:

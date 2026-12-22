@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; 5-Backend Portable S-Tile-Lang Verification for Qwen3.5/Qwen4 Hybrid-SSM Ops
-;;; (`kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast.ss`).
+;;; (`kernel/tile-pipeline/features/attention-moe-ast/hybrid-attention-ops-ast.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/kernel/s-tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/hybrid-attention-ops-ast)
 
 (export qwen-hybrid-5backend-s-tile-pbt-test)
 

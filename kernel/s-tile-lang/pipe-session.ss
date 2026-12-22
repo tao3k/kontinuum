@@ -29,12 +29,12 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         "./receipt-base.ss"
         "./contract.ss"
-        "./npu-memory.ss"
+        "./features/ascend/memory.ss"
         "./lowering.ss"
         "./pipe-loop.ss"
-        "./npu-physics.ss"
+        "./target-physics.ss"
         "./pipe-gantt.ss"
-        "./npu-shadow-firewall.ss")
+        "./features/ascend/shadow-firewall.ss")
 
 (export
   +npu-ub-base-offset-bytes+

@@ -26,8 +26,6 @@
          'compact-amx-tiles
          'compact-hc-amx-tiles
          'compact-moe-amx-tiles
-         'eagle-distill-tiles
-         'eagle-draft-tiles
          'epistemic-super-attn-tiles
          'exact-lmhead-pruning-tiles
          'gpu-quant-tiles

@@ -7,7 +7,7 @@
 (import (only-in :clan/poo/object .cc .@ .call .has? object? force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Object Symbol String Bool List)
         (only-in :clan/poo/number Integer)
-        (only-in "./npu-memory.ss"
+        (only-in "./features/ascend/memory.ss"
                  NpuMemSpaceSymbol NpuLayoutSymbol NpuPipeSymbol NpuTileDescriptorType)
         (only-in "./pipe-gantt.ss" NpuPipeGanttReceiptContract)
         (only-in "./geometry.ss"

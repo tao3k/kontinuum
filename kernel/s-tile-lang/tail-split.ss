@@ -30,7 +30,7 @@
 
 (import (only-in :clan/poo/object .@ .cc .call object?)
         "./receipt-base.ss"
-        "./npu-memory.ss"
+        "./features/ascend/memory.ss"
         "./lowering.ss"
         "./pipe-session.ss")
 

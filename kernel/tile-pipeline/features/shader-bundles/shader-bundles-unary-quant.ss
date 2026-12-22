@@ -9,7 +9,7 @@
 (import :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/shader-bundle-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-fwht
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/hybrid-attention-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/looped-depth-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/hybrid-ssm-ast

@@ -19,7 +19,7 @@
 
 (import (only-in :clan/poo/object .o .@ .has?)
         :tao3k/kontinuum/compiler/abi/c/tree
-        "npu-physics.ss")
+        "./target-physics.ss")
 
 (export
   extract-c-tree-npu-event-dag

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; 5-Backend Portable Fused Dual QK-RMSNorm Kernel for DFlash Block-Diffusion
-;;; (`kernel/tile-pipeline/features/graph-ast/dflash-fused-norm-tiles.ss`).
+;;; (`kernel/tile-pipeline/features/dflash-ast/dflash-fused-norm-tiles.ss`).
 ;;;
 ;;; Formal Grounding (`RFC-0007` `SC-4`, `DflashDualHorizonSplitkAndSensorSafety.lean`):
 ;;;   - Fuses per-layer Q-head (`0 <= h < n_q`) and K-head (`n_q <= h < n_q + n_kv`)

@@ -27,11 +27,11 @@
 (import (only-in :clan/poo/object .def .@ .call .cc force-object)
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         "./receipt-base.ss"
-        "./npu-memory.ss"
+        "./features/ascend/memory.ss"
         "./lowering.ss"
         "./syntax.ss"
         "./pipe-loop.ss"
-        "./npu-physics.ss"
+        "./target-physics.ss"
         "./pipe-gantt.ss")
 
 (export

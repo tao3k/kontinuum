@@ -8,7 +8,7 @@
 ;;; and shared slot/length/stride guard helpers.
 
 (import (only-in :clan/poo/object .def .@ .call)
-        "./npu-memory.ss")
+        "./features/ascend/memory.ss")
 
 (export
   %check-lowering-slot!
@@ -47,6 +47,7 @@
   backend-id:             "abstract"
   backend-sym:            'abstract
   has-vendor-dense-blas?: #f
+  has-packed-char4?:      #f
   execution-model:        'simt-warp
   warp-size:              32
   warp-shift:             5
@@ -76,6 +77,11 @@
   .ld-ro:       (lambda (elem ptr) `(deref-cast ,(.call self .gptr-ro elem) ,ptr))
   .ld-f16:      (lambda (ptr) `(call float ,(.call self .ld-ro 'half ptr)))
   .ld-f16-raw:  (lambda (ptr) (.call self .ld-ro 'half ptr))
+  .ld-packed-s8x4-f16:
+    (lambda (ptr) `(call half4 ,(.call self .ld-ro 'char ptr)
+                               ,(.call self .ld-ro 'char `(+ ,ptr (u 1)))
+                               ,(.call self .ld-ro 'char `(+ ,ptr (u 2)))
+                               ,(.call self .ld-ro 'char `(+ ,ptr (u 3)))))
   .ld-local:    (lambda (elem ptr) `(deref-cast ,(.call self .lptr-ro elem) ,ptr))
   .st-local:    (lambda (elem ptr val) `(set! (deref-cast ,(.call self .lptr-rw elem) ,ptr) ,val))
   .f32x4->f16x4:(lambda (expr) `(call half4 ,expr))

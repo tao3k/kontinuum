@@ -535,8 +535,9 @@
                  (* (call mg_act (ref sCg i) act_kind) (ref sCu i)))))))))
 
 ;; 4b. Single-Read Half-Superblock `BK=128` 4-Warp (`128t`, `10,560 B` SRAM -> `3` TGs/core)
-;;     `BM=8, BN=16` Hot-MoE `Q4_K` Gate+Up (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`):
-;;     halves `Q4_K` superblock header reads and K-loop barriers (`44` vs `88` on `H=2816`) at 0-ULP FP32.
+;;     `BM=8, BN=16` Hot-MoE `Q4_K` Gate+Up (`HotMoeCoalescedQ4kQ8AndWarpCoalescerLaw.lean`):
+;;     16-lane coalesced 64B `qs` bursts (2 rows/warp vs 8 rows/warp = 4x fewer cache lines per
+;;     warp load), shared 16B header broadcast, halved scale registers, and zero `wptr`/`wdst` mux.
 (def (%emit-moe-gu-ind-hot-pk-w4-bk128-f32 L)
   (let ((grid (make-mma-warp-grid 8 16 128 4 'fp32-zero-ulp 2)))
     (tile-kernel-2d-tid L 'mg_moe_gu_ind_hot_pk_w4_bk128_f32_q4_k
@@ -558,12 +559,9 @@
       (local-array half sA  (* 8  +coal-pk-bk128-stride+))
       (local-array half sBg (* 16 +coal-pk-bk128-stride+))
       (local-array half sBu (* 16 +coal-pk-bk128-stride+))
-      (decl uint is_up (shr tid (u 6)))
-      (decl uint t64   (bit-and tid (u 63)))
-      (decl uint lr    (shr t64 (u 2)))
-      (decl uint wq    (bit-and t64 (u 3)))
-      (decl (gptr-ro uchar) wptr (?: (== is_up (u 0)) Wg Wu))
-      (decl (lptr-rw half)  wdst (?: (== is_up (u 0)) sBg sBu))
+      (decl uint hw (shr tid (u 4)))
+      (decl uint hl (bit-and tid (u 15)))
+      (decl uint hw8 (+ hw (u 8)))
       (splice (emit-mma-grid-decls L grid))
       (decl uint a_r (shr tid (u 5)))
       (decl uint a_c (shl (bit-and tid (u 31)) (u 2)))
@@ -574,7 +572,10 @@
         (splice (emit-coop-stage-indir! L (make-coop-copy-plan 128 8 128 4)
                                         (make-affine-tile-layout 8 128 4 2)
                                         'sA 'x 'H 'k0 'cnt '(tok_r0 tok_r1) 'a_r 'a_c))
-        (splice (emit-pk-q4k-stage-bk128 L 'wptr '(+ n0 lr) 'ff_e 'nk128 'kp 'wq `(+ wdst (* lr (u ,+coal-pk-bk128-stride+)))))
+        (scope (splice (emit-pk-q4k-stage-bk128-lane16 L 'Wg '(+ n0 hw)  'ff_e 'nk128 'kp 'hl `(+ sBg (* hw  (u ,+coal-pk-bk128-stride+))))))
+        (scope (splice (emit-pk-q4k-stage-bk128-lane16 L 'Wg '(+ n0 hw8) 'ff_e 'nk128 'kp 'hl `(+ sBg (* hw8 (u ,+coal-pk-bk128-stride+))))))
+        (scope (splice (emit-pk-q4k-stage-bk128-lane16 L 'Wu '(+ n0 hw)  'ff_e 'nk128 'kp 'hl `(+ sBu (* hw  (u ,+coal-pk-bk128-stride+))))))
+        (scope (splice (emit-pk-q4k-stage-bk128-lane16 L 'Wu '(+ n0 hw8) 'ff_e 'nk128 'kp 'hl `(+ sBu (* hw8 (u ,+coal-pk-bk128-stride+))))))
         (barrier)
         (splice (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu +coal-pk-bk128-stride+ row-guard: #f unroll?: #f))
         (barrier))

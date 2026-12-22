@@ -25,13 +25,13 @@
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c/npu-audit
-        "lowering.ss"
-        "receipt-base.ss"
-        "pipe-loop.ss"
-        "npu-physics.ss"
-        "pipe-gantt.ss"
-        "sram-lifetime.ss"
-        "tail-split.ss")
+        "../../lowering.ss"
+        "../../receipt-base.ss"
+        "../../pipe-loop.ss"
+        "../../target-physics.ss"
+        "../../pipe-gantt.ss"
+        "../../sram-lifetime.ss"
+        "../../tail-split.ss")
 
 (export
   +default-npu-pareto-tile-lattice+

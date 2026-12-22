@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; 5-Backend Portable Single-Pass Parallel Block-Diffusion (`DFlash`) Speculative
-;;; Drafter Micro-Kernels (`kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss`).
+;;; Drafter Micro-Kernels (`kernel/tile-pipeline/features/dflash-ast/dflash-block-diffusion-tiles.ss`).
 ;;;
 ;;; Architectural Guarantees (Lean Theorem 33 + Quint Invariant 21):
 ;;;   - Single-pass parallel block prediction (`B_d in {4, 8, 16}` rows in ONE pass,

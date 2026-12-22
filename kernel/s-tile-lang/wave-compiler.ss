@@ -39,16 +39,16 @@
                  c-tree-audit-sram-pools
                  npu-sram-pool-report-admitted?)
         "./receipt-base.ss"
-        "./npu-memory.ss"
+        "./features/ascend/memory.ss"
         "./lowering.ss"
         "./pipe-loop.ss"
-        "./npu-physics.ss"
+        "./target-physics.ss"
         "./pipe-gantt.ss"
-        "./npu-shadow-firewall.ss"
+        "./features/ascend/shadow-firewall.ss"
         "./pipe-session.ss"
         "./sram-lifetime.ss"
         "./tail-split.ss"
-        "./npu-pareto.ss"
+        "./features/ascend/pareto.ss"
         "./algebra.ss"
         "./superwave-ssm.ss"
         "./superwave-mla-moe.ss")

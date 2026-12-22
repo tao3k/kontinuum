@@ -22,9 +22,9 @@
          'mla-moe-ast
          'moe-fused-ast
          'moe-router-ast
-         'qwen-hybrid-ops-ast
-         'qwen-moe-ast
-         'qwen-moe-layer-ast))))
+         'hybrid-attention-ops-ast
+         'grouped-moe-bundle-ast
+         'grouped-moe-layer-ast))))
 
 (def (EnableTilePipelineAttentionMoeAst (inherited :~ object?))
   (.o (:: self inherited)

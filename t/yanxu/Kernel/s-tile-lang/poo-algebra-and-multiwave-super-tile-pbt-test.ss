@@ -126,7 +126,7 @@
                                   (else (lp (fx+ i 1))))))
                         #t)
                    => #t))
-          '("\"receipt-base\"" "\"pipe-dag\"" "\"pipe-loop\"" "\"npu-pareto\"" "\"objects\"" "\"interface\""))))
+          '("\"receipt-base\"" "\"pipe-dag\"" "\"pipe-loop\"" "\"features/ascend/pareto\"" "\"target-physics\"" "\"objects\"" "\"interface\""))))
 
     ;; 5. Theorems 17a & 17b: Multi-wave Attention, FusedRmsNormSwiGlu & RecurrentGdn super-tiles
     (test-case "Theorems 17a & 17b: Multi-wave Attention, SwiGLU & GDN super-tiles certified across W=1..8"

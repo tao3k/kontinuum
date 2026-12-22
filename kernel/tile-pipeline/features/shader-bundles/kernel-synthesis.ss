@@ -13,7 +13,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/hybrid-attention-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/kernels
         :tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/kernel-pipeline)

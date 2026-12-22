@@ -31,11 +31,11 @@
         :tao3k/kontinuum/compiler/abi/c/npu-audit
         "contract.ss"
         "receipt-base.ss"
-        "npu-physics.ss"
+        "./target-physics.ss"
         "pipe-dag.ss")
 
 (export
-  (import: "npu-physics.ss")
+  (import: "./target-physics.ss")
   (import: "pipe-dag.ss")
   NpuGanttEventContract
   NpuPipeGanttReceiptContract

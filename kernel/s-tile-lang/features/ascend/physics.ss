@@ -2,132 +2,24 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Composable Multi-SKU NPU Hardware Physics Prototype Family (`kernel/s-tile-lang/npu-physics.ss`).
-;;;
-;;; Provides `:clan/poo` extensible hardware physics profiles (`Ascend 910B`,
-;;; `Ascend 910C`, `TPU v5e`, `XDNA2`) and L1 Dynamic Config `.cc` resolution
-;;; (`resolve-npu-physics`) for zero-hardware 5-Pipe Gantt simulation, static
-;;; multi-pool SRAM budgeting, and certified Pareto tile auto-tuning.
-;;;
-;;; Strictly ZERO C/FFI, ZERO `eval`, ZERO `Any`, ZERO raw mutexes.
+;;; Huawei Ascend DaVinci & Bulk-Pipe NPU Hardware Physics Profiles
+;;; (`kernel/s-tile-lang/backends/ascend/physics.ss`).
 
-(import (only-in :clan/poo/object .def .@ .cc .has? object? force-object)
+(import (only-in :clan/poo/object .def .@ .cc object? force-object)
         :tao3k/kontinuum/compiler/abi/c/npu-audit
-        "receipt-base.ss")
+        "../../receipt-base.ss"
+        "../../target-physics-base.ss")
 
 (export
-  TargetPhysicsBase.
-  SimtPhysicsBase.
-  MetalAppleSiliconPhysics.
-  CudaHopperPhysics.
-  RocmCdnaPhysics.
-  VulkanSubgroupPhysics.
-  NpuPhysicsBase.
   Ascend910BPhysics.
   Ascend910CPhysics.
   TpuV5ePhysics.
   Xdna2Physics.
-  all-target-physics-profiles
   all-npu-physics-profiles
-  resolve-target-physics
   resolve-npu-physics
   npu-physics-profile->hash)
 
 (declare (block) (standard-bindings) (extended-bindings))
-
-;; Universal backend-agnostic hardware physics root for all 5 S-Tile-Lang targets.
-(.def (TargetPhysicsBase. self [])
-  profile-id:               'target-generic
-  device-class:             'generic
-  hbm-bw-gbps:              800.0
-  matrix-tflops:            100.0
-  vec-tflops:               20.0
-  sram-bytes:               65536
-  baseline-launch-floor-us: 2.0
-  fused-launch-floor-us:    1.0
-  microarch-cliff-factor:   1.0)
-
-;; GPU / SIMT hardware physics family (Metal, CUDA, ROCm, Vulkan)
-(.def (SimtPhysicsBase. self [TargetPhysicsBase.])
-  profile-id:               'simt-generic
-  device-class:             'gpu
-  warp-width:               32
-  sram-bytes:               32768
-  smem-bank-penalty:        1.85
-  baseline-launch-floor-us: 2.2
-  fused-launch-floor-us:    1.1
-  microarch-cliff-factor:   1.25)
-
-(.def (MetalAppleSiliconPhysics. self [SimtPhysicsBase.])
-  profile-id:               'metal-apple-silicon
-  hbm-bw-gbps:              546.0
-  matrix-tflops:            54.0
-  vec-tflops:               27.0
-  sram-bytes:               32768
-  baseline-launch-floor-us: 2.5
-  fused-launch-floor-us:    1.2
-  microarch-cliff-factor:   1.20)
-
-(.def (CudaHopperPhysics. self [SimtPhysicsBase.])
-  profile-id:               'cuda-hopper
-  hbm-bw-gbps:              3350.0
-  matrix-tflops:            989.0
-  vec-tflops:               67.0
-  sram-bytes:               232448
-  baseline-launch-floor-us: 2.4
-  fused-launch-floor-us:    1.1
-  microarch-cliff-factor:   1.30)
-
-(.def (RocmCdnaPhysics. self [SimtPhysicsBase.])
-  profile-id:               'rocm-cdna
-  warp-width:               64
-  hbm-bw-gbps:              5300.0
-  matrix-tflops:            1307.0
-  vec-tflops:               163.0
-  sram-bytes:               65536
-  baseline-launch-floor-us: 2.8
-  fused-launch-floor-us:    1.2
-  microarch-cliff-factor:   1.30)
-
-(.def (VulkanSubgroupPhysics. self [SimtPhysicsBase.])
-  profile-id:               'vulkan-subgroup
-  hbm-bw-gbps:              400.0
-  matrix-tflops:            40.0
-  vec-tflops:               16.0
-  sram-bytes:               32768
-  baseline-launch-floor-us: 3.0
-  fused-launch-floor-us:    1.4
-  microarch-cliff-factor:   1.25)
-
-(.def (NpuPhysicsBase. self [TargetPhysicsBase.])
-  profile-id:         'npu-generic
-  device-class:       'npu
-  sram-pools-bytes:   +c-npu-910b-sram-pools-bytes+
-  sram-bytes:         (.@ self ub-static-hang-cap-bytes)
-  hbm-bw-gbps:        1600.0
-  l2-bw-gbps:         6400.0
-  l1-bw-gbps:         8000.0
-  ub-bw-gbps:         6400.0
-  cube-tflops:        280.0
-  matrix-tflops:      (.@ self cube-tflops)
-  vec-tflops:         35.0
-  aic-to-aiv-ratio:   2
-  flag-sync-us:       0.004
-  cross-core-sync-us: 0.08
-  pipe-all-drain-us:  0.45
-  ;; Empirical NPU microarchitecture laws (L1 Dynamic Config `.cc` overridable;
-  ;; Ascend 910C defaults acknowledge iKernel, HITSZ 2026).
-  l2-write-line-bytes:         512
-  l2-sub512-rmw-factor:        1.667
-  ub-bank-groups:              4
-  ub-same-bank-penalty:        1.94
-  dma-2d-strided-cliff-factor: 3.54
-  ub-static-hang-cap-bytes:    180224
-  bare-cce-launch-floor-us:    0.85
-  tpipe-launch-floor-us:       1.80
-  baseline-launch-floor-us:    (.@ self tpipe-launch-floor-us)
-  fused-launch-floor-us:       (.@ self bare-cce-launch-floor-us)
-  microarch-cliff-factor:      (.@ self l2-sub512-rmw-factor))
 
 (.def (Ascend910BPhysics. self [NpuPhysicsBase.])
   profile-id:         'ascend-910b
@@ -184,24 +76,6 @@
 (def (all-npu-physics-profiles)
   (list Ascend910BPhysics. Ascend910CPhysics. TpuV5ePhysics. Xdna2Physics.))
 
-(def (all-target-physics-profiles)
-  (list MetalAppleSiliconPhysics. CudaHopperPhysics. RocmCdnaPhysics.
-        VulkanSubgroupPhysics. Ascend910BPhysics. Ascend910CPhysics.
-        TpuV5ePhysics. Xdna2Physics.))
-
-(def (resolve-target-physics profile-id (override #f))
-  (let* ((psym (cond ((object? profile-id) #f)
-                     ((symbol? profile-id) profile-id)
-                     ((string? profile-id) (string->symbol profile-id))
-                     (else (error "resolve-target-physics: profile-id must be symbol, string, or physics object" profile-id)))))
-    (cond
-      ((object? profile-id) profile-id)
-      ((eq? psym 'metal-apple-silicon) MetalAppleSiliconPhysics.)
-      ((eq? psym 'cuda-hopper)         CudaHopperPhysics.)
-      ((eq? psym 'rocm-cdna)           RocmCdnaPhysics.)
-      ((eq? psym 'vulkan-subgroup)     VulkanSubgroupPhysics.)
-      (else (resolve-npu-physics profile-id override)))))
-
 (def (%merge-sram-override base-pools ov)
   (if (not (npu-config-obj? ov))
     base-pools
@@ -211,8 +85,6 @@
              (cons p (if (and (fixnum? v) (fx> v 0)) v (cdr kv)))))
          base-pools)))
 
-;; Resolve a named NPU SKU physics prototype and optionally apply L1 Dynamic
-;; Config overrides via `.cc` (fail-closed on unknown profile names; Theorem 16c).
 (def (resolve-npu-physics profile-id (override #f))
   (let* ((psym (cond ((object? profile-id) #f)
                      ((symbol? profile-id) profile-id)
@@ -279,8 +151,4 @@
           ("tpipe_launch_floor_us"       (.@ phys tpipe-launch-floor-us)))))
 
 (for-each force-object
-          (list TargetPhysicsBase. SimtPhysicsBase.
-                MetalAppleSiliconPhysics. CudaHopperPhysics.
-                RocmCdnaPhysics. VulkanSubgroupPhysics.
-                NpuPhysicsBase. Ascend910BPhysics. Ascend910CPhysics.
-                TpuV5ePhysics. Xdna2Physics.))
+          (list Ascend910BPhysics. Ascend910CPhysics. TpuV5ePhysics. Xdna2Physics.))

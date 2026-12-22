@@ -8,8 +8,8 @@
 ;;; SIMD, directed SetFlag/WaitFlag, and 1 AIC : 2 AIV spatial disaggregation.
 
 (import (only-in :clan/poo/object .def .call)
-        "./npu-memory.ss"
-        "./lowering-base.ss")
+        "./memory.ss"
+        "../../lowering-base.ss")
 
 (export AscendPipeTileLowering.)
 

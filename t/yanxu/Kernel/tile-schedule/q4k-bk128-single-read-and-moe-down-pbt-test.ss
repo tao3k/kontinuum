@@ -157,4 +157,48 @@
         (do ((u 0 (fx+ u 1))) ((fx>= u 256))
           (let ((s8   (if (fx< u 128) u (fx- u 256)))
                 (x128 (fx- (fxxor u 128) 128)))
-            (check s8 => x128)))))))
+            (check s8 => x128)))))
+
+    (test-case "16-lane coalesced Q4_K BK=128, Metal packed_char4 Q8_0 batch emission, and single-warp Phase-3 coalescer"
+      (let* ((gp   (active-graph-pipeline-profile))
+             (bat  (.call gp .emit-batch-msl))
+             (has? (lambda (src needle) (and (str-find-sub src needle) #t))))
+        ;; Batch MSL emits Metal packed_char4 Q8_0 loaders and single-warp coalescer arrays/collectives
+        (check (has? bat "packed_char4") => #t)
+        (check (has? bat "tg_cand_e") => #t)
+        (check (has? bat "tg_cand_rmask") => #t)
+        (check (has? bat "simd_max(") => #t)
+        (check (has? bat "simd_min(") => #t)
+        ;; 16-lane Q4_K BK=128 bijection covers [0..127] strictly once with zero gaps or overlaps
+        (let ((seen (make-vector 128 0)))
+          (do ((hl 0 (fx+ hl 1))) ((fx>= hl 16))
+            (let ((qp   (fxarithmetic-shift-right hl 3))
+                  (qoff (fx* (fxand hl 7) 4)))
+              ;; Contiguous 64B qs burst check: qp*32 + qoff == hl*4
+              (check (fx+ (fx* qp 32) qoff) => (fx* hl 4))
+              (do ((hi 0 (fx+ hi 1))) ((fx>= hi 2))
+                (do ((r 0 (fx+ r 1))) ((fx>= r 4))
+                  (let ((idx (fx+ (fx* qp 64) (fx* hi 32) qoff r)))
+                    (check (and (fx>= idx 0) (fx< idx 128)) => #t)
+                    (vector-set! seen idx (fx+ (vector-ref seen idx) 1)))))))
+          (do ((i 0 (fx+ i 1))) ((fx>= i 128))
+            (check (vector-ref seen i) => 1)))
+        ;; Two-pass warp_max + warp_min matches canonical sequential (gain DESC, eid ASC) total order
+        (let ((cases '(((10 . 5) (25 . 9) (25 . 3) (12 . 1))
+                       ((7 . 11) (7 . 4) (7 . 4) (7 . 0))
+                       ((0 . 2) (1 . 127) (1 . 0)))))
+          (for-each
+            (lambda (entries)
+              (let* ((seq-best
+                       (let lp ((xs (cdr entries)) (b (car entries)))
+                         (if (null? xs) b
+                           (let ((x (car xs)))
+                             (lp (cdr xs)
+                                 (if (or (fx> (car x) (car b))
+                                         (and (fx= (car x) (car b)) (fx< (cdr x) (cdr b))))
+                                   x b))))))
+                     (max-g (apply max (map car entries)))
+                     (min-e (apply min (map (lambda (x) (if (fx= (car x) max-g) (cdr x) 999999)) entries))))
+                (check (car seq-best) => max-g)
+                (check (cdr seq-best) => min-e)))
+            cases))))))

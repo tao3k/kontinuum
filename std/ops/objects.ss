@@ -11,9 +11,12 @@
         "hash-ops.ss"
         "tensor-ops.ss"
         "byte-codec-ops.ss"
-        "binary-cursor-ops.ss")
+        "binary-cursor-ops.ss"
+        (only-in "features/tensor-algebra/objects.ss" StdOpCatalog. std-ops-classify-module))
 
 (export
+  StdOpCatalog.
+  std-ops-classify-module
   (import: "fusion-syntax.ss")
   (import: "transform-algebra.ss")
   (import: "clock.ss")

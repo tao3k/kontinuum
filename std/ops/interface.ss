@@ -26,7 +26,8 @@
   (.o admissions: (.o)
       scope-contract: StdOpsScopeType
       exports:
-      (.o prototypes: (.o hash-ops: impl.HashOps.
+      (.o prototypes: (.o op-catalog: impl.StdOpCatalog.
+                          hash-ops: impl.HashOps.
                           tensor-ops: impl.TensorOps.
                           transform-chain-mixin: impl.TransformChainMixin.
                           tensor-op-proto: impl.TensorOpProto.
@@ -60,4 +61,6 @@
                         cursor-skip: impl.cursor-skip
                         parity-equal?: impl.parity-equal?
                         tape-pack-dispatch!: impl.tape-pack-dispatch!)))
-  features: (.o))
+  features: '(tensor-algebra
+              binary-codec
+              concurrency-primitives))

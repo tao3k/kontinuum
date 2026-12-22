@@ -14,7 +14,7 @@
           kontinuum.layer.kernel
           kontinuum.cap.unified-tile-ir
           kontinuum.cap.poo-extensible-target
-          kontinuum.cap.apple-metal-gpu
+          kontinuum.cap.five-backend-tile-pipeline
           kontinuum.assurance.effect-linearity)
   core:
   (.o admissions: (.o)
@@ -22,6 +22,8 @@
       exports:
       (export-impl-slots impl.
         make-canonical-decode-pipeline
+        resolve-target-prototype
+        all-pipeline-targets
         lower-pipeline-for-target
         analyze-tile-pipeline
         tile-pipeline-analysis-acyclic?
