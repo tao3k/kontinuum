@@ -109,7 +109,7 @@
   (test-suite "ADR-0130 Explicit-Frame Zero-Capture Async Wave & Route Convergence"
 
     (test-case "REQ-FRAME-1: Pure Plane-2 policy, capture accounting & Island-2 allowlist"
-      (check (valid-async-suspend-mode? 'srfi226) => #t)
+      (check (valid-async-suspend-mode? 'delimited-prompt) => #t)
       (check (valid-async-suspend-mode? 'explicit-frame) => #t)
       (check (valid-async-suspend-mode? 'bogus) => #f)
       (check (valid-async-suspend-mode? "explicit-frame") => #f)
@@ -122,14 +122,14 @@
       (check (compute-frame-pin-mode 10) => 'pinned)
       (check (compute-frame-pin-mode 11) => 'watch-only)
       (check (compute-frame-pin-mode 25) => 'watch-only)
-      ;; Exact SRFI-226 op counts: ('explicit-frame, 'tail-direct) == 0!
-      (check (count-async-start-srfi-ops 'srfi226) => 1)
-      (check (count-async-start-srfi-ops 'explicit-frame) => 0)
-      (check (count-async-resume-srfi-ops 'srfi226 'multishot 4) => 6)
-      (check (count-async-resume-srfi-ops 'srfi226 'tail-direct 4) => 1)
-      (check (count-async-resume-srfi-ops 'explicit-frame 'multishot 4) => 5)
-      (check (count-async-resume-srfi-ops 'explicit-frame 'tail-direct 4) => 0)
-      (check (count-async-total-srfi-ops 'explicit-frame 'tail-direct 4) => 0)
+      ;; Exact delimited op counts: ('explicit-frame, 'tail-direct) == 0!
+      (check (count-async-start-delimited-ops 'delimited-prompt) => 1)
+      (check (count-async-start-delimited-ops 'explicit-frame) => 0)
+      (check (count-async-resume-delimited-ops 'delimited-prompt 'multishot 4) => 6)
+      (check (count-async-resume-delimited-ops 'delimited-prompt 'tail-direct 4) => 1)
+      (check (count-async-resume-delimited-ops 'explicit-frame 'multishot 4) => 5)
+      (check (count-async-resume-delimited-ops 'explicit-frame 'tail-direct 4) => 0)
+      (check (count-async-total-delimited-ops 'explicit-frame 'tail-direct 4) => 0)
       (let ((s (summarize-explicit-frame-reduction #t 4 'explicit-frame 'tail-direct)))
         (check (hash-get s "legacy_total_ops") => 11)
         (check (hash-get s "srfi_total_ops") => 2)

@@ -20,8 +20,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/dflash-ast/dflash-block-diffusion-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/dflash-ast/dflash-real-ckpt-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -69,9 +69,9 @@
   (test-suite "Prefill Roofline & Decode Velocity Formal Guards"
     (test-case "AST: parallel bucket coalesce (0 tid!=0 early return, 16384 sentinel, BN=32 GU grid)"
       (let* ((ast    (emit-per-expert-sliced-moe-grouped-gemm-tiles-ast MetalTileLowering.))
-             (coal   (car ast))
-             (gu-q4k (list-ref ast 2))
-             (gu-iq4 (list-ref ast 3)))
+             (coal   (find (lambda (k) (and (pair? k) (eq? (cadr k) 'mg_moe_coalesce_wave_buckets))) ast))
+             (gu-q4k (find (lambda (k) (and (pair? k) (eq? (cadr k) 'mg_moe_gu_camx_wave_q4_k))) ast))
+             (gu-iq4 (find (lambda (k) (and (pair? k) (eq? (cadr k) 'mg_moe_gu_split_camx_wave_iq4xs))) ast)))
         ;; Must NOT contain serial early-return `(if (!= tid (u 0)) ((return)))`
         (check (%sexp-contains? coal '(if (!= tid (u 0)) ((return)))) => #f)
         ;; Must use broadcast-SRAM `s_ids` & sentinel `16384`

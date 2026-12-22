@@ -67,7 +67,7 @@
         server-credit-metrics
         server-credit-telemetry-collector
         SchedulerCreditTelemetryCollector.
-        SchedulerFastpathTelemetryCollector.
+        SchedulerSteadyLaneTelemetryCollector.
         server-actor-ingress-metrics
         scheduler-steady-lane-record-mutex!
         scheduler-steady-lane-record-sweep!
@@ -444,13 +444,13 @@
     (.mix (.o credit-stat-slab: (%server-credit-state-stat-slab cs))
           SchedulerCreditTelemetryCollector.)))
 
-(.def (SchedulerFastpathTelemetryCollector. self [TelemetryCollectorBase.])
+(.def (SchedulerSteadyLaneTelemetryCollector. self [TelemetryCollectorBase.])
   feature-name: 'scheduler-steady-lane-telemetry-collector
   implementation-name: 'still-slab-scheduler-steady-lane-collector
   collector-name: 'scheduler-steady-lane
   metric-prefix: "kontinuum_scheduler_steady_lane_")
 
-(.defmethod (telemetry-collect (_c (prototype SchedulerFastpathTelemetryCollector.)))
+(.defmethod (telemetry-collect (_c (prototype SchedulerSteadyLaneTelemetryCollector.)))
   (qualifier policy-append)
   (let ((sk (%sched-fp-sink)))
     (if (still-telemetry-sink? sk)

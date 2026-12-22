@@ -13,6 +13,7 @@
         (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-residency-handoff handoff-victim-effective-misses)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate)
 
@@ -94,4 +95,19 @@
       (check (.call RateDistortionContractMixin. mtp-cooldown-propagates-to-zero-gpu-aux? #f) => #t)
       (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #t 1) => #f)
       (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #t 2) => #t)
-      (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #f 4) => #f))))
+      (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #f 4) => #f))
+
+    (test-case "CRD-ATK-7: Closed-loop Split-Ind UMA hit harvest & bounded Tier-1/Tier-2-excluding corouter lookahead"
+      ;; Counterexample: blind GPU-hit (dt=0) inflates misses to decodeWaves=24; harvested (dt=1) stays 0
+      (check (handoff-victim-effective-misses 0 0 24) => 24)
+      (check (handoff-victim-effective-misses 1 0 24) => 0)
+      (check (handoff-victim-effective-misses 1 0 200) => 0)
+      ;; Bounded multi-hop corouter advise blocks Deep Over-RAM (`cold-dontneed? = #t`),
+      ;; skips Tier-1, Tier-2, already-advised, and cap >= prefetch-k
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #t #f #f #f 0 4) => #f)
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #f 0 4) => #t)
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #t #f #f 0 4) => #f)
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #t #f 0 4) => #f)
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #t 0 4) => #f)
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #f 4 4) => #f)
+      (check (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible? #f #f #f #f 5 4) => #f))))

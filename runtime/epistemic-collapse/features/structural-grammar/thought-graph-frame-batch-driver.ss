@@ -419,7 +419,7 @@
    (bg-used-us               : :fixnum)
    (ui-headroom-us           : :fixnum)
    (fg-slots-completed       : :fixnum)
-   (fg-slots-parked-srfi226  : :fixnum)
+   (fg-slots-parked-delimited : :fixnum)
    (fg-strata-aborted-r1     : :fixnum)
    (bg-spec-batch-ran?       : :boolean)
    (bg-spec-verify-waves     : :fixnum)

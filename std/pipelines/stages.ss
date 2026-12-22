@@ -100,7 +100,7 @@
 (define-poo-engine PipelineStageBase. (AlgorithmEngineBase.)
   (feature: 'composable-serving-stage-pipeline-domain)
   (implementation: 'clos-lifecycle-multidispatch-stage-composer)
-  (capabilities: '(clos-stage-composition srfi226-short-circuit))
+  (capabilities: '(clos-stage-composition delimited-short-circuit))
   (slots:
     stage-name: 'unnamed-stage
     can-short-circuit?: #f
@@ -337,7 +337,7 @@
      #'(define-poo-engine (pipe-id %pself AlgorithmEngineBase.)
          (feature: feat-e)
          (implementation: impl-e)
-         (capabilities: '(composed-pipeline srfi226-short-circuit telemetry-instrumented))
+         (capabilities: '(composed-pipeline delimited-short-circuit telemetry-instrumented))
          (slots:
            stage-list: (list st-e ...)
            stage-names: (lambda ()

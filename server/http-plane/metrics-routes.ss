@@ -108,7 +108,7 @@
   (append (telemetry-prometheus-lines AscentSchedulerTelemetryCollector.)
           (telemetry-prometheus-lines SubblockPrefixCacheCollector.)
           (telemetry-prometheus-lines EpistemicServingTelemetryCollector.)
-          (telemetry-prometheus-lines SchedulerFastpathTelemetryCollector.)
+          (telemetry-prometheus-lines SchedulerSteadyLaneTelemetryCollector.)
           (telemetry-prometheus-lines ComputePlaneExecutorTelemetryCollector.)
           (telemetry-prometheus-lines RuntimeProfileTelemetryCollector.)
           (telemetry-prometheus-lines OnlineProfileTunerTelemetryCollector.)

@@ -357,6 +357,85 @@ theorem single_token_open_span_zero_blit_multi_token_preserved (hasRec : Bool) (
     simp [hGe]
 
 -- ---------------------------------------------------------------------------
+-- 4d. Closed-Loop Split-Ind UMA Hit Harvest & Bounded Multi-Hop Corouter Lookahead
+-- ---------------------------------------------------------------------------
+
+/-- Exact mirror of `handoff-victim-effective-misses`:
+    decode-untouched (`dt == 0`) dynamic slots accumulate `decodeWaves` as misses. -/
+def splitIndVictimEffectiveMisses (dt tickMisses decodeWaves : Nat) : Nat :=
+  if dt == 0 then min 256 (max tickMisses decodeWaves) else min 256 tickMisses
+
+/-- Counterexample: under Split-Ind GPU hits without post-wave UMA harvest (`dt = 0`),
+    an actively hitting Tier-1 hot expert (`tickMisses = 0`) accumulates `24` phantom
+    misses and is falsely evicted by Schmitt-Halo; post-wave UMA harvest (`dt = 1`)
+    keeps its effective misses strictly `0`. -/
+theorem split_ind_blind_gpu_hit_false_eviction_counterexample :
+    splitIndVictimEffectiveMisses 0 0 24 = 24 ∧
+    splitIndVictimEffectiveMisses 1 0 24 = 0 := by
+  decide
+
+/-- Post-wave UMA harvest (`dt >= 1`, `tickMisses = 0`) guarantees strictly zero
+    phantom misses across arbitrary turn lengths (`0` blind GPU-hit self-evictions). -/
+theorem split_ind_post_wave_harvest_zero_blind_misses
+    (dt decodeWaves : Nat) (hDt : dt >= 1) :
+    splitIndVictimEffectiveMisses dt 0 decodeWaves = 0 := by
+  unfold splitIndVictimEffectiveMisses
+  have hNe : (dt == 0) = false := by
+    simp only [beq_eq_false_iff_ne]
+    omega
+  simp [hNe]
+
+/-- Bounded multi-hop corouter `MADV_WILLNEED` admission predicate:
+    strictly disabled under Deep Over-RAM (`coldDontneed = true`, preventing un-evicted
+    speculative page-cache leaks & NVMe queue amplification), skips Tier-1 resident,
+    Tier-2 ring resident, already-advised experts, and respects `issued < prefetchK`. -/
+def corouterAdviseAdmissible
+    (coldDontneed inT1 inT2 alreadyAdvised : Bool) (issued prefetchK : Nat) : Bool :=
+  (!coldDontneed) && (!inT1) && (!inT2) && (!alreadyAdvised) && (issued < prefetchK)
+
+/-- Counterexample: under Deep Over-RAM (`coldDontneed = true`), speculative
+    `MADV_WILLNEED` leaks un-referenced cold pages without matching `MADV_DONTNEED`,
+    so `corouterAdviseAdmissible true ... = false` strictly blocks it while Near-RAM
+    (`coldDontneed = false`) admits bounded lookahead. -/
+theorem deep_overram_blocks_speculative_willneed_counterexample :
+    corouterAdviseAdmissible true false false false 0 4 = false ∧
+    corouterAdviseAdmissible false false false false 0 4 = true := by
+  decide
+
+theorem corouter_lookahead_skips_resident_t1_and_t2
+    (coldDontneed inT1 inT2 alreadyAdvised : Bool) (issued prefetchK : Nat) :
+    (coldDontneed = true → corouterAdviseAdmissible coldDontneed inT1 inT2 alreadyAdvised issued prefetchK = false) ∧
+    (inT1 = true → corouterAdviseAdmissible coldDontneed inT1 inT2 alreadyAdvised issued prefetchK = false) ∧
+    (inT2 = true → corouterAdviseAdmissible coldDontneed inT1 inT2 alreadyAdvised issued prefetchK = false) ∧
+    (alreadyAdvised = true → corouterAdviseAdmissible coldDontneed inT1 inT2 alreadyAdvised issued prefetchK = false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> intro h <;> simp [corouterAdviseAdmissible, h]
+
+theorem corouter_lookahead_strictly_bounded_by_prefetch_k
+    (coldDontneed inT1 inT2 alreadyAdvised : Bool) (issued prefetchK : Nat)
+    (hCap : issued >= prefetchK) :
+    corouterAdviseAdmissible coldDontneed inT1 inT2 alreadyAdvised issued prefetchK = false := by
+  unfold corouterAdviseAdmissible
+  have hNotLt : ¬ (issued < prefetchK) := Nat.not_lt.mpr hCap
+  simp [hNotLt]
+
+theorem overlapped_lookahead_strictly_cuts_miss_stall
+    (baseGpuUs missFaultUs overlapUs : Nat)
+    (hPos : overlapUs > 0) (hLe : overlapUs <= missFaultUs) :
+    baseGpuUs + (missFaultUs - overlapUs) < baseGpuUs + missFaultUs := by
+  omega
+
+/-- Ghost-frequency increment gate: ONLY actual `Plan(m)` misses may increment
+    `ghost-freq` / `wave-touch-cnt`; dropped `BoundedKl` tail experts on GPU-hit
+    layers MUST contribute `0` ghost-freq delta (preventing `2,082`-promote churn). -/
+def ghostFreqDeltaOnHarvest (isPlanMiss : Bool) : Nat :=
+  if isPlanMiss then 1 else 0
+
+theorem dropped_tail_zero_ghost_inflation_counterexample :
+    ghostFreqDeltaOnHarvest false = 0 ∧
+    ghostFreqDeltaOnHarvest true = 1 := by
+  decide
+
+-- ---------------------------------------------------------------------------
 -- 5. Super-Additive Coupled Throughput Bound & Native LeanPoo Certification
 -- ---------------------------------------------------------------------------
 
@@ -446,6 +525,13 @@ theorem coupled_phase_transition_leanpoo_certified
 #print axioms cooldown_skip_fail_closed_kv_alignment
 #print axioms neural_infeasible_zero_gpu_still_profitable_counterexample
 #print axioms single_token_open_span_zero_blit_multi_token_preserved
+#print axioms split_ind_blind_gpu_hit_false_eviction_counterexample
+#print axioms split_ind_post_wave_harvest_zero_blind_misses
+#print axioms deep_overram_blocks_speculative_willneed_counterexample
+#print axioms corouter_lookahead_skips_resident_t1_and_t2
+#print axioms corouter_lookahead_strictly_bounded_by_prefetch_k
+#print axioms overlapped_lookahead_strictly_cuts_miss_stall
+#print axioms dropped_tail_zero_ghost_inflation_counterexample
 #print axioms coupled_phase_transition_leanpoo_certified
 
 #eval IO.println "=== LEANPOO_COUPLED_SHANNON_PHASE_TRANSITION_GREEN ==="

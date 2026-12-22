@@ -105,6 +105,22 @@
                     li trans-e (pre-wired-pool-state-completed-epoch pool) pool)
                   (pre-wired-transient-mark-stage-submitted! stg ep))
                 (pre-wired-pool-mark-wave-submitted! pool li res-e ep)
+                ;; Train immediate `(li-1) -> li` transition from UMA (`4B` read) and launch
+                ;; GPU-overlapped multi-hop `L+1, L+2` `MADV_WILLNEED` on `layer-prefetch-actor`
+                ;; strictly BEFORE resuming GPU CB `Plan(li)..L39`!
+                (when (fx= B 1)
+                  (let ((top1-0 (let ((e0 (u32vector-ref ids 0))) (if (and (fx>= e0 0) (fx< e0 E)) e0 -1))))
+                    (when (fx> li 0)
+                      (let* ((lays (pre-wired-expert-slab-driver-layers drv))
+                             (play (:- (vector-ref lays (fx- li 1)) pre-wired-slab-layer))
+                             (p1   (make-u32vector 1 0)))
+                        (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids play) 0 p1 1)
+                        (let ((pe (u32vector-ref p1 0))
+                              (ce (let elp ((k 0) (a '())) (if (fx>= k K) (reverse a) (elp (fx+ k 1) (cons (u32vector-ref ids k) a))))))
+                          (when (and (fx>= pe 0) (fx< pe E) (pair? ce))
+                            (pre-wired-pool-corouter-observe! pool (fx- li 1) pe ce)))))
+                    (when (fx>= top1-0 0)
+                      (%split-ind-publish-miss-lookahead! drv li top1-0))))
                 #t))))))))
 
 ;; Master overlapped executor (`A_L -> B_L (GPU Dense FFN) || wait(A_L) -> C_L || MADV_WILLNEED(L+1)`).
@@ -141,7 +157,17 @@
                                                        b rb flr fls km))))
                                     (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-expert-slab-driver-live-entropy-mbits drv) sub!
                                       pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind))))))
-            (if (and (fixnum? ind-tk) (fx>= ind-tk 0)) (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ind-tk) (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
+            (if (and (fixnum? ind-tk) (fx>= ind-tk 0))
+              (begin
+                (if (fx= B 1)
+                  (begin
+                    (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
+                    (when (and (fx= op-end (gpu-prog-op-count prog))
+                               (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)))
+                      (%split-ind-harvest-b1-wave! drv lvec)))
+                  (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1)))
+                ind-tk)
+              (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
 
 (def (%pool-submit-exact-range!
        (drv : pre-wired-expert-slab-driver) (enc : graph-tape-encoder) (lvec : :vector)

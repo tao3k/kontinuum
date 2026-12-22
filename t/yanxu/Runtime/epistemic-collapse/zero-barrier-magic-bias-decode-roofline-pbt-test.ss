@@ -67,8 +67,8 @@
         (check (plan-rpt lm1)  => 16)
         (check (plan-name lm2) => "mg_lmhead_zshift_q6_k_m2")
         (check (plan-rpt lm2)  => 8)
-        (check (and (member (plan-name lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
-        (check (and (member (plan-name lm8) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
+        (check (and (member (plan-name lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f32_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
+        (check (and (member (plan-name lm8) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f32_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
         (check (plan-name q6b1) => "mg_qmm_zshift_q6_k_m1")
         (check (and (member (plan-name q6b2) '("mg_qmm_zshift_q6_k_m2" "mg_qmm_pk_v8_f16_q6_k_w4" "mg_qmm_pk_v8_f16_q6_k_bk128" "mg_qmm_pk_v8_f16_q6_k")) #t) => #t)))
 

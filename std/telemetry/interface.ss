@@ -16,7 +16,7 @@
           kontinuum.layer.std
           kontinuum.cap.still-slab-telemetry
           kontinuum.cap.clos-policy-append-collectors
-          kontinuum.cap.srfi226-capability-telemetry)
+          kontinuum.cap.delimited-capability-telemetry)
   core:
   (.o admissions: (.o)
       scope-contract: StdTelemetryScopeType

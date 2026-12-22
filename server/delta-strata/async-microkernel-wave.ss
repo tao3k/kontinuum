@@ -120,7 +120,7 @@
        epoch: (ep 1)
        slab-pool: (slab-pool #f)
        wavefront-dispatch: (wf-dispatch 'multishot)
-       suspend-mode: (suspend-mode 'srfi226))
+       suspend-mode: (suspend-mode 'delimited-prompt))
   (let-values (((mok? mcode mval) (validate-wavefront-dispatch-mode wf-dispatch))
                ((sok? scode sval) (validate-async-suspend-mode suspend-mode)))
     (cond

@@ -16,7 +16,7 @@
           kontinuum.layer.std
           kontinuum.cap.composable-serving-pipelines
           kontinuum.cap.clos-stage-multidispatch
-          kontinuum.cap.srfi226-short-circuit-runner)
+          kontinuum.cap.delimited-short-circuit-runner)
   core:
   (.o admissions: (.o)
       scope-contract: StdPipelinesScopeType

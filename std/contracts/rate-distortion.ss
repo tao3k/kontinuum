@@ -235,6 +235,15 @@
         (if (and (fx= nan-inf-count 0) (finite? err) (fl<= err bud))
           #t #f)))
 
+  ;; Bounded multi-hop corouter `MADV_WILLNEED` lookahead guard
+  ;; (`CoupledRateDistortionPhaseTransitionLaw.lean` `corouterAdviseAdmissible`):
+  ;; strictly disabled under Deep Over-RAM (`cold-dontneed? = #t`), skips Tier-1/Tier-2
+  ;; and already-advised experts, and enforces `issued < prefetch-k` (`ΔSwapouts = 0`).
+  corouter-lookahead-advise-admissible?:
+    (lambda ((cold-dontneed? : :boolean) (in-t1? : :boolean) (in-t2? : :boolean)
+             (already-advised? : :boolean) (issued : :fixnum) (prefetch-k : :fixnum))
+      (and (not cold-dontneed?) (not in-t1?) (not in-t2?) (not already-advised?) (fx< issued prefetch-k)))
+
   assert-rate-distortion-contract!:
     (lambda ()
       (unless (rate-distortion-contract-valid? self)

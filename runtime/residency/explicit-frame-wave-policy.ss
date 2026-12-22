@@ -26,9 +26,9 @@
         valid-async-suspend-mode?
         validate-async-suspend-mode
         compute-frame-pin-mode
-        count-async-start-srfi-ops
-        count-async-resume-srfi-ops
-        count-async-total-srfi-ops
+        count-async-start-delimited-ops
+        count-async-resume-delimited-ops
+        count-async-total-delimited-ops
         explicit-frame-conservation-ok?
         async-wave-receipt-equiv?
         strict-island-two-tenant-guarded-post-routes
@@ -39,10 +39,10 @@
         summarize-explicit-frame-reduction)
 
 ;; Supported two-phase async suspension strategies:
-;;   - `'srfi226`:        default SRFI-226 cross-thread `trap-syscall-suspend`
-;;   - `'explicit-frame`: opt-in stackless single-use boxed Stage-4 closure
+;;   - `'delimited-prompt`: default cross-thread delimited-prompt `trap-syscall-suspend`
+;;   - `'explicit-frame`:   opt-in stackless single-use boxed closure frame
 (def +valid-async-suspend-modes+
-  '(srfi226 explicit-frame))
+  '(delimited-prompt explicit-frame))
 
 ;; Mirrors `+trap-pin-detach-threshold-ms+` (`wait_ms > 10 ms` detaches to `'watch-only`).
 (def +frame-pin-detach-threshold-ms+       10)
@@ -78,27 +78,27 @@
     'watch-only
     'pinned))
 
-;; Async Phase A SRFI-226 continuation capture count:
-;;   - `'srfi226`:        1 capture (`emmu/trap-syscall-suspend`)
-;;   - `'explicit-frame`: 0 captures (all Phase-A effects are tail-resumptive!)
-(def (count-async-start-srfi-ops suspend-mode)
+;; Async start delimited continuation capture count:
+;;   - `'delimited-prompt`: 1 capture (`emmu/trap-syscall-suspend`)
+;;   - `'explicit-frame`:   0 captures (all start effects are tail-resumptive!)
+(def (count-async-start-delimited-ops suspend-mode)
   (if (eq? suspend-mode 'explicit-frame) 0 1))
 
-;; Async Phase B SRFI-226 continuation capture/reinstatement count:
-;;   - `('srfi226, 'multishot)`:        1 + (if w>0 then 1+w else 0)
-;;   - `('srfi226, 'tail-direct)`:      1
-;;   - `('explicit-frame, 'multishot)`: (if w>0 then 1+w else 0)
-;;   - `('explicit-frame, 'tail-direct)`: 0 (strictly zero SRFI-226 ops!)
-(def (count-async-resume-srfi-ops suspend-mode wf-mode (width : :integer))
+;; Async resume delimited continuation capture/reinstatement count:
+;;   - `('delimited-prompt, 'multishot)`:   1 + (if w>0 then 1+w else 0)
+;;   - `('delimited-prompt, 'tail-direct)`: 1
+;;   - `('explicit-frame, 'multishot)`:     (if w>0 then 1+w else 0)
+;;   - `('explicit-frame, 'tail-direct)`:   0 (strictly zero delimited captures!)
+(def (count-async-resume-delimited-ops suspend-mode wf-mode (width : :integer))
   (let ((w (if (> width 0) width 0)))
     (+ (if (eq? suspend-mode 'explicit-frame) 0 1)
        (if (eq? wf-mode 'tail-direct)
          0
          (if (> w 0) (+ 1 w) 0)))))
 
-(def (count-async-total-srfi-ops suspend-mode wf-mode (width : :integer))
-  (+ (count-async-start-srfi-ops suspend-mode)
-     (count-async-resume-srfi-ops suspend-mode wf-mode width)))
+(def (count-async-total-delimited-ops suspend-mode wf-mode (width : :integer))
+  (+ (count-async-start-delimited-ops suspend-mode)
+     (count-async-resume-delimited-ops suspend-mode wf-mode width)))
 
 ;; Joint two-phase async wave + explicit-frame conservation predicate.
 (def (explicit-frame-conservation-ok?
@@ -159,10 +159,10 @@
   (let* ((leg-start (count-legacy-async-start-captures spec-admitted?))
          (leg-res   (count-legacy-async-resume-captures width))
          (leg-tot   (+ leg-start leg-res))
-         (srf-start (count-async-start-srfi-ops 'srfi226))
-         (srf-res   (count-async-resume-srfi-ops 'srfi226 wf-mode width))
-         (cur-start (count-async-start-srfi-ops suspend-mode))
-         (cur-res   (count-async-resume-srfi-ops suspend-mode wf-mode width))
+         (srf-start (count-async-start-delimited-ops 'delimited-prompt))
+         (srf-res   (count-async-resume-delimited-ops 'delimited-prompt wf-mode width))
+         (cur-start (count-async-start-delimited-ops suspend-mode))
+         (cur-res   (count-async-resume-delimited-ops suspend-mode wf-mode width))
          (cur-tot   (+ cur-start cur-res)))
     (hash ("suspend_mode" (if (symbol? suspend-mode) (symbol->string suspend-mode) "unknown"))
           ("wavefront_dispatch" (if (symbol? wf-mode) (symbol->string wf-mode) "unknown"))

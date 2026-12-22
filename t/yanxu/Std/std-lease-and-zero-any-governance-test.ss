@@ -103,7 +103,7 @@
                  scheduler-steady-lane-record-mutex!
                  scheduler-steady-lane-record-host-us!
                  scheduler-steady-lane-metrics
-                 SchedulerFastpathTelemetryCollector.)
+                 SchedulerSteadyLaneTelemetryCollector.)
         (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
                  build-std-telemetry-prometheus-metrics))
 

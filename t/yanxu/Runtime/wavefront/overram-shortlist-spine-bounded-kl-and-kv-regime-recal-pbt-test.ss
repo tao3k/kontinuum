@@ -106,19 +106,26 @@
                      ((ids-sl   ws-sl)   (mk-vecs)))
           ;; Open-vocab mode (#f): keeps ALL 6 cold experts on spine + 2 bulk = 8 cold total
           (pre-wired-overram-prefill-compact! ctx B K E ids-open ws-open e2s 20 16 39322 13 #t #f)
-          ;; Shortlist BoundedKl mode (#t): keeps Top-1 cold=25 + 3 bulk = 4 cold total (2x savings!)
+          ;; Shortlist BoundedKl mode (#t) with covered spine (`sp-kn = 2 > 0`): pays 0 cold SSD reads!
           (pre-wired-overram-prefill-compact! ctx B K E ids-sl ws-sl e2s 20 16 39322 13 #t #t)
           (check (count-cold ids-open) => 8)
-          (check (count-cold ids-sl) => 4)
-          ;; Verify Top-1 expert 25 on spine row 13 is strictly protected and total mass renormalized to 1.0
-          (let ((sb (* 13 K)) (has-25? #f) (wsum 0.0))
-            (do ((k 0 (+ k 1))) ((>= k K))
-              (let ((e (u32vector-ref ids-sl (+ sb k)))
-                    (w (f32vector-ref ws-sl (+ sb k))))
-                (when (= e 25) (set! has-25? #t))
-                (set! wsum (+ wsum w))))
-            (check has-25? => #t)
-            (check (< (abs (- wsum 1.0)) 0.01) => #t)))))
+          (check (count-cold ids-sl) => 0)
+          ;; Zero-coverage spine (`sp-kn = 0`) under Shortlist BoundedKl admits Top-1 cold expert 25
+          ;; (`count-cold = 1`) and renormalizes total mass to 1.0!
+          (let-values (((ids-z ws-z) (mk-vecs)))
+            (let ((sb (* 13 K)))
+              (u32vector-set! ids-z (+ sb 1) 26)
+              (u32vector-set! ids-z (+ sb 2) 27))
+            (pre-wired-overram-prefill-compact! ctx B K E ids-z ws-z e2s 20 16 39322 13 #t #t)
+            (check (count-cold ids-z) => 1)
+            (let ((sb (* 13 K)) (has-25? #f) (wsum 0.0))
+              (do ((k 0 (+ k 1))) ((>= k K))
+                (let ((e (u32vector-ref ids-z (+ sb k)))
+                      (w (f32vector-ref ws-z (+ sb k))))
+                  (when (= e 25) (set! has-25? #t))
+                  (set! wsum (+ wsum w))))
+              (check has-25? => #t)
+              (check (< (abs (- wsum 1.0)) 0.01) => #t))))))
 
     (test-case "SMH-4b bidirectional KV-regime recalibration symmetry, stability, and zero-blindspot gate"
       ;; 4K expansion (187 -> 3864) and 4K-to-short contraction (3864 -> 41) BOTH trigger recalibration

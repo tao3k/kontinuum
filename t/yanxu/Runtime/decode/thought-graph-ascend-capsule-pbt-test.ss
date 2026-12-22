@@ -607,7 +607,7 @@
               (check (vsync-frame-tick-report-bg-used-us t1) => 0)
               (check (vsync-frame-tick-report-bg-spec-batch-ran? t1) => #f)
               (check (fx>= (vsync-frame-tick-report-ui-headroom-us t1) 4333) => #t)
-              (check (vsync-frame-tick-report-fg-slots-parked-srfi226 t1) => 1)
+              (check (vsync-frame-tick-report-fg-slots-parked-delimited t1) => 1)
               (check (layer-continuation-handle? (vsync-epistemic-slot-task-parked-cont-opt task0)) => #t))
 
             ;; Tick 2: Resumes one-shot SRFI-226 continuation handle!

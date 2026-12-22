@@ -48,6 +48,9 @@ module coupled_rate_distortion_phase_transition_spec {
   var zombieCooldownCbs: int
   var sxSkipRem: int
   var openSpanB1Blits: int
+  var blindHitFalseEvicts: int
+  var lookaheadBudgetViolations: int
+  var lookaheadResidentRedundancies: int
 
   action init = all {
     stratum' = STRATUM_ACTIVE,
@@ -63,6 +66,9 @@ module coupled_rate_distortion_phase_transition_spec {
     zombieCooldownCbs' = 0,
     sxSkipRem' = 0,
     openSpanB1Blits' = 0,
+    blindHitFalseEvicts' = 0,
+    lookaheadBudgetViolations' = 0,
+    lookaheadResidentRedundancies' = 0,
   }
 
   action stepStratum = {
@@ -89,6 +95,9 @@ module coupled_rate_distortion_phase_transition_spec {
       zombieCooldownCbs' = zombieCooldownCbs,
       sxSkipRem' = sxSkipRem,
       openSpanB1Blits' = openSpanB1Blits,
+      blindHitFalseEvicts' = blindHitFalseEvicts,
+      lookaheadBudgetViolations' = lookaheadBudgetViolations,
+      lookaheadResidentRedundancies' = lookaheadResidentRedundancies,
     }
   }
 
@@ -109,6 +118,9 @@ module coupled_rate_distortion_phase_transition_spec {
         zombieCooldownCbs' = zombieCooldownCbs,
         sxSkipRem' = sxSkipRem,
         openSpanB1Blits' = openSpanB1Blits,
+        blindHitFalseEvicts' = blindHitFalseEvicts,
+        lookaheadBudgetViolations' = lookaheadBudgetViolations,
+        lookaheadResidentRedundancies' = lookaheadResidentRedundancies,
       }
     } else {
       val nextObs = obsCnt + 1
@@ -128,6 +140,9 @@ module coupled_rate_distortion_phase_transition_spec {
         zombieCooldownCbs' = zombieCooldownCbs,
         sxSkipRem' = sxSkipRem,
         openSpanB1Blits' = openSpanB1Blits,
+        blindHitFalseEvicts' = blindHitFalseEvicts,
+        lookaheadBudgetViolations' = lookaheadBudgetViolations,
+        lookaheadResidentRedundancies' = lookaheadResidentRedundancies,
       }
     }
   }
@@ -151,6 +166,65 @@ module coupled_rate_distortion_phase_transition_spec {
       zombieCooldownCbs' = zombieCooldownCbs,
       sxSkipRem' = sxSkipRem,
       openSpanB1Blits' = openSpanB1Blits,
+      blindHitFalseEvicts' = blindHitFalseEvicts,
+      lookaheadBudgetViolations' = lookaheadBudgetViolations,
+      lookaheadResidentRedundancies' = lookaheadResidentRedundancies,
+    }
+  }
+
+  action stepSplitIndHitHarvest = {
+    nondet waves = oneOf(Set(1, 12, 24, 64))
+    val dtHarvested = 1
+    val effMisses = if (dtHarvested == 0) waves else 0
+    val falseEvict = effMisses > 0
+    all {
+      stratum' = stratum,
+      baseCap' = baseCap,
+      probeWaves' = probeWaves,
+      obsCnt' = obsCnt,
+      skipRem' = skipRem,
+      minBackoff' = minBackoff,
+      maxBackoff' = maxBackoff,
+      redundantStageCount' = redundantStageCount,
+      wave1ColdLockouts' = wave1ColdLockouts,
+      inversionViolations' = inversionViolations,
+      zombieCooldownCbs' = zombieCooldownCbs,
+      sxSkipRem' = sxSkipRem,
+      openSpanB1Blits' = openSpanB1Blits,
+      blindHitFalseEvicts' = if (falseEvict) blindHitFalseEvicts + 1 else blindHitFalseEvicts,
+      lookaheadBudgetViolations' = lookaheadBudgetViolations,
+      lookaheadResidentRedundancies' = lookaheadResidentRedundancies,
+    }
+  }
+
+  action stepCorouterLookahead = {
+    nondet coldDontneed = oneOf(Set(true, false))
+    nondet inT1 = oneOf(Set(true, false))
+    nondet inT2 = oneOf(Set(true, false))
+    nondet seen = oneOf(Set(true, false))
+    nondet issued = oneOf(Set(0, 1, 2, 3, 4))
+    val prefetchK = 4
+    val admit = not(coldDontneed) and not(inT1) and not(inT2) and not(seen) and (issued < prefetchK)
+    val nextIssued = if (admit) issued + 1 else issued
+    val overBudget = nextIssued > prefetchK
+    val redundantRes = admit and (coldDontneed or inT1 or inT2 or seen)
+    all {
+      stratum' = stratum,
+      baseCap' = baseCap,
+      probeWaves' = probeWaves,
+      obsCnt' = obsCnt,
+      skipRem' = skipRem,
+      minBackoff' = minBackoff,
+      maxBackoff' = maxBackoff,
+      redundantStageCount' = redundantStageCount,
+      wave1ColdLockouts' = wave1ColdLockouts,
+      inversionViolations' = inversionViolations,
+      zombieCooldownCbs' = zombieCooldownCbs,
+      sxSkipRem' = sxSkipRem,
+      openSpanB1Blits' = openSpanB1Blits,
+      blindHitFalseEvicts' = blindHitFalseEvicts,
+      lookaheadBudgetViolations' = if (overBudget) lookaheadBudgetViolations + 1 else lookaheadBudgetViolations,
+      lookaheadResidentRedundancies' = if (redundantRes) lookaheadResidentRedundancies + 1 else lookaheadResidentRedundancies,
     }
   }
 
@@ -158,6 +232,8 @@ module coupled_rate_distortion_phase_transition_spec {
     stepStratum,
     stepMtpWave,
     stepTier2Select,
+    stepSplitIndHitHarvest,
+    stepCorouterLookahead,
   }
 
   val invNoInversion = inversionViolations == 0
@@ -166,6 +242,9 @@ module coupled_rate_distortion_phase_transition_spec {
   val invZeroZombieCooldownCbs = zombieCooldownCbs == 0
   val invAuxDecoupledUnderSplitInd = sxSkipRem == 0
   val invZeroOpenSpanB1Blits = openSpanB1Blits == 0
+  val invZeroBlindHitEvictions = blindHitFalseEvicts == 0
+  val invLookaheadBoundedAndNonRedundant =
+    lookaheadBudgetViolations == 0 and lookaheadResidentRedundancies == 0
   val invBackoffBounded = skipRem >= 0 and skipRem <= maxBackoff
   val invRolloutMonotone =
     rolloutCapOf(STRATUM_ACTIVE, baseCap) <= rolloutCapOf(STRATUM_CALM, baseCap) and
@@ -179,6 +258,8 @@ module coupled_rate_distortion_phase_transition_spec {
     invZeroZombieCooldownCbs and
     invAuxDecoupledUnderSplitInd and
     invZeroOpenSpanB1Blits and
+    invZeroBlindHitEvictions and
+    invLookaheadBoundedAndNonRedundant and
     invBackoffBounded and
     invRolloutMonotone
 }

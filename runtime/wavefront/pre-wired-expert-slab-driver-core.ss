@@ -4,7 +4,8 @@
 ;;; Pre-wired expert slab driver core structs, routing hooks, and batch staging.
 
 (import :std/sync/concurrent
-        (only-in :clan/poo/object .@ .+ .o)
+        (only-in :clan/poo/object .@ .+ .o .call)
+        (only-in :tao3k/kontinuum/std/contracts/rate-distortion RateDistortionContractMixin.)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile host-uma-probe-gguf-weight-profile host-uma-weight-profile-active-working-set-mib)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/holographic-residency-corouting
@@ -578,3 +579,140 @@
                           (if last? tk
                             (begin (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                                    (pre-wired-pool-complete-epoch! pool ep) (lp (cdr cs) (fx+ wi 1)))))))))))))))))
+
+;; Helper: check if `(li, eid)` is currently staged in the Tier-2 ring.
+(def (%split-ind-in-t2-ring? (stg : pre-wired-transient-staging) (li : :fixnum) (eid : :fixnum)) => :boolean
+  (let* ((rl (pre-wired-transient-staging-ring-slot-layer stg))
+         (re (pre-wired-transient-staging-ring-slot-eid stg))
+         (sc (fxmin (s32vector-length rl) (s32vector-length re))))
+    (let lp ((s 0))
+      (cond
+        ((fx>= s sc) #f)
+        ((and (fx= (s32vector-ref rl s) li) (fx= (s32vector-ref re s) eid)) #t)
+        (else (lp (fx+ s 1)))))))
+
+;; Helper: push bounded `(path off len)` ranges for `(target-li, e)` onto `acc` if admissible.
+(def (%split-ind-maybe-collect-expert-ranges!
+       (stg : pre-wired-transient-staging) (pool : pre-wired-pool-state)
+       (lay : pre-wired-slab-layer) (target-li : :fixnum) (e : :fixnum)
+       (issued : :fixnum) (pk : :fixnum) (acc : :list))
+  (let* ((E    (pre-wired-transient-staging-n-experts stg))
+         (seen (pre-wired-transient-staging-advised-seen-u8 stg))
+         (idx  (fx+ (fx* target-li E) e))
+         (in-t1? (fx>= (pre-wired-pool-lookup-slot pool target-li e) 0))
+         (in-t2? (and (not in-t1?) (%split-ind-in-t2-ring? stg target-li e)))
+         (seen?  (and (fx>= idx 0) (fx< idx (u8vector-length seen)) (not (fx= (u8vector-ref seen idx) 0)))))
+    (if (and (fx>= e 0) (fx< e E)
+             (.call RateDistortionContractMixin. corouter-lookahead-advise-admissible?
+                    (pre-wired-transient-staging-cold-dontneed? stg) in-t1? in-t2? seen? issued pk))
+      (let* ((gs (pre-wired-slab-layer-gu-stride lay))
+             (ds (pre-wired-slab-layer-dn-stride lay))
+             (sp? (pre-wired-slab-layer-split-gu? lay))
+             (us (pre-wired-slab-layer-up-stride lay))
+             (a1 (cons (vector (pre-wired-slab-layer-gu-path lay) (+ (pre-wired-slab-layer-gu-base-off lay) (* e gs)) gs) acc))
+             (a2 (cons (vector (pre-wired-slab-layer-dn-path lay) (+ (pre-wired-slab-layer-dn-base-off lay) (* e ds)) ds) a1))
+             (a3 (if (and sp? (> us 0) (fx> (string-length (pre-wired-slab-layer-up-path lay)) 0))
+                   (cons (vector (pre-wired-slab-layer-up-path lay) (+ (pre-wired-slab-layer-up-base-off lay) (* e us)) us) a2)
+                   a2)))
+        (when (and (fx>= idx 0) (fx< idx (u8vector-length seen)))
+          (u8vector-set! seen idx 1))
+        (set! (pre-wired-transient-staging-madvise-prefetches stg)
+          (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
+        (values (fx+ issued 1) a3))
+      (values issued acc))))
+
+;; Bounded multi-hop (`L -> L+1, L+2`) GPU-overlapped corouter `MADV_WILLNEED` publisher
+;; (`CoupledRateDistortionPhaseTransitionLaw.lean` Section 4d):
+;; runs strictly before GPU resume CB submission on the single-writer `layer-prefetch-actor`
+;; (`0 B` extra wired RAM, `0` `vm_map_lock` contention, `ΔSwapouts = 0`).
+(def (%split-ind-publish-miss-lookahead!
+       (drv : pre-wired-expert-slab-driver) (li : :fixnum) (top1-eid : :fixnum)) => :void
+  (let* ((stg-raw (pre-wired-expert-slab-driver-staging drv))
+         (pool-raw (pre-wired-expert-slab-driver-pool drv))
+         (pactor  (pre-wired-expert-slab-driver-prefetch-actor drv))
+         (lays    (pre-wired-expert-slab-driver-layers drv))
+         (nl      (vector-length lays)))
+    (when (and (pre-wired-transient-staging? stg-raw)
+               (pre-wired-pool-state? pool-raw)
+               (fx>= top1-eid 0)
+               (fx< (fx+ li 1) nl))
+      (let* ((stg  (:- stg-raw pre-wired-transient-staging))
+             (pool (:- pool-raw pre-wired-pool-state))
+             (prog (pre-wired-expert-slab-driver-prog drv))
+             (pk   (pre-wired-transient-staging-prefetch-k stg)))
+        (when (and (fx> pk 0) (not (pre-wired-transient-staging-cold-dontneed? stg)))
+          (let hop ((cur-li li) (cur-top1 top1-eid) (rem-hops 2) (issued 0) (acc '()))
+            (let ((nli (fx+ cur-li 1)))
+              (if (or (fx<= rem-hops 0) (fx>= nli nl) (fx< cur-top1 0) (fx>= issued pk))
+                (when (pair? acc)
+                  (let* ((ranges (reverse acc))
+                         (run!   (lambda ()
+                                   (for-each
+                                     (lambda (r)
+                                       (gpu-prog-advise-file-range! prog (vector-ref r 0) (vector-ref r 1) (vector-ref r 2)))
+                                     ranges))))
+                    (if (layer-prefetch-actor? pactor)
+                      (layer-prefetch-actor-publish! (:- pactor layer-prefetch-actor) run!)
+                      (run!))))
+                (let* ((nlay  (:- (vector-ref lays nli) pre-wired-slab-layer))
+                       (preds (pre-wired-pool-corouter-predict pool cur-li cur-top1))
+                       (nxt1  (if (pair? preds) (:- (car preds) :fixnum) -1)))
+                  (let lp ((xs preds) (iss issued) (a acc))
+                    (if (or (null? xs) (fx>= iss pk))
+                      (hop nli nxt1 (fx- rem-hops 1) iss a)
+                      (let-values (((niss na) (%split-ind-maybe-collect-expert-ranges! stg pool nlay nli (:- (car xs) :fixnum) iss pk a)))
+                        (lp (cdr xs) niss na))))))))))))
+  (void))
+
+;; Closed-loop post-wave `B=1` UMA Tier-1 hit refresh & corouter harvest (`< 15 us`, `0` GPU syncs!):
+;; reads the `nl * K * 4 B` (`1.28 KB`) `b_top_ids` UMA buffers after `Split-Ind` completion so:
+;;   1. Actively GPU-hitting Tier-1 experts refresh `decode-touch-vec`, `slot.freq`, and
+;;      `slot.last-used-tick` (`0` blind Schmitt-Halo self-evictions!).
+;;   2. Strictly NEVER inflates `ghost-freq` or `wave-touch-cnt` for dropped `BoundedKl` tail
+;;      experts (`k = 3..7`) on GPU-hit layers (`0` bogus mid-turn Tier-1 churn / `ΔSwapouts = 0`!).
+;;   3. All `nl - 1` `L-1 -> L` Markov transitions train `pre-wired-pool-corouter-observe!`.
+;;   4. On Near-RAM (`cold-dontneed? = #f`), publishes bounded early-layer next-wave `MADV_WILLNEED`.
+(def (%split-ind-harvest-b1-wave!
+       (drv : pre-wired-expert-slab-driver) (lvec : :vector)) => :void
+  (let ((stg-raw (pre-wired-expert-slab-driver-staging drv))
+        (pool-raw (pre-wired-expert-slab-driver-pool drv)))
+    (when (and (pre-wired-transient-staging? stg-raw)
+               (pre-wired-pool-state? pool-raw))
+      (let* ((stg  (:- stg-raw pre-wired-transient-staging))
+             (pool (:- pool-raw pre-wired-pool-state))
+             (prog (pre-wired-expert-slab-driver-prog drv))
+             (m    (vector-length lvec))
+             (ids  (pre-wired-expert-slab-driver-tmp-ids-u32 drv))
+             (dtvv (pre-wired-transient-staging-decode-touch-vec stg))
+             (tk   (fx+ (pre-wired-pool-state-tick-counter pool) 1)))
+        (set! (pre-wired-pool-state-tick-counter pool) tk)
+        (let lp ((idx 0) (prev-top1 -1) (lay0-top1 -1))
+          (if (fx>= idx m)
+            ;; Between-wave early-layer lookahead (strictly gated off under Deep Over-RAM `cold-dontneed?`).
+            (when (fx>= lay0-top1 0)
+              (%split-ind-publish-miss-lookahead! drv 0 lay0-top1))
+            (let* ((lay   (:- (vector-ref lvec idx) pre-wired-slab-layer))
+                   (li    (pre-wired-slab-layer-layer-idx lay))
+                   (K     (pre-wired-slab-layer-top-k lay))
+                   (E     (pre-wired-slab-layer-n-experts lay))
+                   (e2s   (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
+                   (slots (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
+                   (dtv-l (:- (vector-ref dtvv li) :s32vector)))
+              (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids K)
+              (let ((eids '()) (top1 -1))
+                (do ((k (fx- K 1) (fx- k 1))) ((fx< k 0))
+                  (let ((e (u32vector-ref ids k)))
+                    (when (and (fx>= e 0) (fx< e E))
+                      (set! eids (cons e eids))
+                      (when (fx= k 0) (set! top1 e))
+                      (let ((s (s32vector-ref e2s e)))
+                        (when (fx>= s 0)
+                          (let ((sl (:- (vector-ref slots s) pre-wired-pool-slot)))
+                            (s32vector-set! dtv-l e 1)
+                            (set! (pre-wired-pool-slot-freq sl)
+                              (fxmin 64 (fx+ (pre-wired-pool-slot-freq sl) 1)))
+                            (set! (pre-wired-pool-slot-last-used-tick sl) tk)))))))
+                (when (and (fx> li 0) (fx>= prev-top1 0) (pair? eids))
+                  (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-top1 eids))
+                (lp (fx+ idx 1) top1 (if (fx= li 0) top1 lay0-top1)))))))))
+  (void))

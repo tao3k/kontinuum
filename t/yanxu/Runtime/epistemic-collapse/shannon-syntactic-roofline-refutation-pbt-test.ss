@@ -664,7 +664,9 @@
             (check (and (pair? pk) (string-prefix? "mg_qmm_zshift_q4_k_m" (car pk))) => #t)
             (check (and (pair? pg)
                         (or (string-prefix? "mg_glu_zshift_q4_k_m" (car pg))
-                            (and (fx>= B 4) (string=? (car pg) "mg_glu_pk_v8_f16_q4_k")))) => #t)))
+                            (and (fx>= B 4)
+                                 (or (string=? (car pg) "mg_glu_pk_v8_f16_q4_k")
+                                     (string=? (car pg) "mg_glu_pk_v8_f16_q4_k_bk128"))))) => #t)))
         '(1 2 4))
       (let ((pv1 (spec-qmm-plan 14 1 #t 2048 2816))
             (pv2 (spec-qmm-plan 14 2 #t 2048 2816)))
@@ -677,7 +679,7 @@
       (let ((lm4 (spec-lmhead-q6k-plan 14 4 #t 262144 2816))
             (lm6 (spec-lmhead-q6k-plan 14 6 #t 262144 2816))
             (lm8 (spec-lmhead-q6k-plan 14 8 #t 262144 2816)))
-        (check (and (pair? lm4) (member (car lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
+        (check (and (pair? lm4) (member (car lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f32_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
         (check (and (pair? lm6) (member (car lm6) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
         (check (and (pair? lm8) (member (car lm8) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t))
       ;; 3. Router tri-norm superstage kernel emitted cleanly alongside dual-norm and rmsnorm-merge
@@ -1162,7 +1164,7 @@
         (check (and (pair? g4) (string=? (car g4) "mg_glu_spec_q4_0_m4")) => #t)
         (check (and (pair? g4) (fx= (cadddr g4) 128)) => #t)
         (check (and (pair? lm2) (string=? (car lm2) "mg_lmhead_zshift_q6_k_m2")) => #t)
-        (check (and (pair? lm4) (member (car lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
+        (check (and (pair? lm4) (member (car lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f32_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
         (check (and (member "mg_glu_zshift_q4_0_m4" req) #t) => #t)))
 
     (test-case "Section 31: Stale-cert pruner isolation, active-regime B=1 DFlash prefetch, Shannon oracle-impossibility fast-exit, & number-free thermodynamic-stratum naming"
