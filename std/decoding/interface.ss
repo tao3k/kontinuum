@@ -82,6 +82,8 @@
           ast-multihop-budget:         impl.ast-multihop-chain-budget
           ast-graft-admissible?:       impl.ast-cross-drafter-graft-admissible?
           ast-indent-admissible?:      impl.ast-indent-continuation-admissible?
+          ast-rescue-admissible?:      impl.ast-dflash-unavailable-rescue-admissible?
+          ast-rescue-effective-width:  impl.ast-rescue-effective-width
           tile-cliff-crossing-ok?:     impl.tile-cliff-crossing-admissible?
           tile-cliff-verify-cap:       impl.tile-cliff-verify-cap
           streaming-ast-proto:         impl.StreamingAstDecodingProto.

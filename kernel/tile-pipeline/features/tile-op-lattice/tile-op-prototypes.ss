@@ -276,10 +276,10 @@
           (decl uint mr0 (shr tid (u ,mr-sh)))
           (decl uint mc4 (shl (bit-and tid (u ,mc-msk)) (u 2)))
           (if-compile dual?
-            ((decl uint is_up (shr tid (u 7)))
-             (decl uint t128  (bit-and tid (u 127)))
-             (decl uint lr    (shr t128 (u 2)))
-             (decl uint wq    (bit-and t128 (u 3)))
+            ((decl uint is_up (shr tid (u ,(if (fx= (.@ self warps) 4) 6 7))))
+             (decl uint t_sub (bit-and tid (u ,(if (fx= (.@ self warps) 4) 63 127))))
+             (decl uint lr    (shr t_sub (u 2)))
+             (decl uint wq    (bit-and t_sub (u 3)))
              (decl (gptr-ro uchar) wptr (?: (== is_up (u 0)) Wg Wu))
              (decl (lptr-rw half)  wdst (?: (== is_up (u 0)) sBg sBu)))
             ((decl uint lr (shr tid (u 2)))
@@ -519,6 +519,12 @@
       (map (lambda (prec-m)
              (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
                bn: 32 custom-tag: "bk128"))
+           (list Fp16HighThroughput. Fp32ZeroUlp.))
+      ;; Single-Read Half-Superblock `BK=128, BN=16, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
+      ;; dual-weight `Q4_K` SwiGLU verify MMA tiles (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`).
+      (map (lambda (prec-m)
+             (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. SwiGluEpilogue. PairedKVerifyMatrixOp.)
+               bn: 16 custom-tag: "bk128"))
            (list Fp16HighThroughput. Fp32ZeroUlp.)))))
 
 (def +paired-k-shortlist-op-catalog+

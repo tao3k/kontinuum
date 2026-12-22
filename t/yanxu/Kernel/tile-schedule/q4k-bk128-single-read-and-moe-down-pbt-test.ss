@@ -16,6 +16,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/runtime/wavefront/expert-slab-coalesced-ind
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/profiles/platforms/objects)
 
 (export q4k-bk128-single-read-and-moe-down-pbt-test)
@@ -72,34 +73,56 @@
       (check (tile-solver-paired-k-divisible? #t 2816 128) => #t)
       (check (tile-solver-paired-k-divisible? #t 2048 128) => #t)
       (check (tile-solver-paired-k-divisible? #f 704 128) => #t)
-      ;; Physical superblock reread factor
+      ;; Physical superblock reread factor & Pillar 7B wide-N X-reuse / dual-weight GLU balance
       (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 1 64 2816) => 1.12)
       (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 1 128 2816) => 1.0)
       (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 1 64 704) => 1.0)
       (check (tile-solver-q4k-superblock-reread-factor #t 'q6_k 1 64 2816) => 1.0)
-      ;; Live solver selects `mg_qmm_pk_v8_f16_q4_k_bk128` for 128-aligned Q4_K Linear B=6/8
-      ;; (while keeping zero-barrier `zshift_q4_k_m4` at B=4 and NEVER selecting `_bk128` on K=704!)
+      (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 1 64 2816 64 4096 19) => 1.0)
+      (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 1 64 4096 64 2816 19) => 1.12)
+      (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 2 64 2816 32 2112 19) => 1.12)
+      (check (tile-solver-q4k-superblock-reread-factor #t 'q4_k 2 128 2816 16 2112 19) => 1.0)
+      ;; Pillar 7B: B<=4 Q6_K LM-Head FP32 0-ULP custody & spill separation
+      (check (tile-solver-lmhead-q6k-spill-penalty #f 'lm-head 'q6_k 4 #f) => 1.0)
+      (check (tile-solver-lmhead-q6k-spill-penalty #f 'lm-head 'q6_k 4 #t) => 2.20)
+      ;; Live solver: wide-N Q(4096x2816) selects BN=64 zero-tail AMX; K(2048x2816), O(2816x4096),
+      ;; and SwiGLU(2112x2816) select single-read BK=128; B=4 Q6_K LM-Head selects 0-ULP FP32!
       (let* ((prof (.@ (active-machine-profile) hardware))
              (p4   (solve-tile-dispatch-plan prof 'linear 'q4_k 4 4096 2816 #t #f))
-             (p6   (solve-tile-dispatch-plan prof 'linear 'q4_k 6 4096 2816 #t #f))
-             (p8   (solve-tile-dispatch-plan prof 'linear 'q4_k 8 4096 2816 #t #f))
+             (p8q  (solve-tile-dispatch-plan prof 'linear 'q4_k 8 4096 2816 #t #f))
+             (p8k  (solve-tile-dispatch-plan prof 'linear 'q4_k 8 2048 2816 #t #f))
+             (p8o  (solve-tile-dispatch-plan prof 'linear 'q4_k 8 2816 4096 #t #f))
+             (p8g  (solve-tile-dispatch-plan prof 'gated-linear-unit 'q4_k 8 2112 2816 #t #f))
+             (p4lm (solve-tile-dispatch-plan prof 'lm-head 'q6_k 4 262144 2816 #t #f))
              (p704 (solve-tile-dispatch-plan prof 'linear 'q4_k 8 2816 704  #t #f)))
-        (check (and p4 (tile-dispatch-plan-pso-name p4)) => "mg_qmm_zshift_q4_k_m4")
-        (check (and p6 (tile-dispatch-plan-pso-name p6)) => "mg_qmm_pk_v8_f16_q4_k_bk128")
-        (check (and p8 (tile-dispatch-plan-pso-name p8)) => "mg_qmm_pk_v8_f16_q4_k_bk128")
+        (check (and p4   (tile-dispatch-plan-pso-name p4))   => "mg_qmm_zshift_q4_k_m4")
+        (check (and p8q  (tile-dispatch-plan-pso-name p8q))  => "mg_qmm_pk_v8_f16_q4_k_bk128")
+        (check (and p8k  (tile-dispatch-plan-pso-name p8k))  => "mg_qmm_pk_v8_f16_q4_k_bk128")
+        (check (and p8o  (tile-dispatch-plan-pso-name p8o))  => "mg_qmm_pk_v8_f16_q4_k_bk128")
+        (check (and p8g  (tile-dispatch-plan-pso-name p8g))  => "mg_glu_pk_v8_f16_q4_k_bk128")
+        (check (and p4lm (tile-dispatch-plan-pso-name p4lm)) => "mg_lmhead_pk_v8_f32_q6_k")
         (check (and p704 (not (string=? (tile-dispatch-plan-pso-name p704) "mg_qmm_pk_v8_f16_q4_k_bk128"))) => #t)))
 
-    (test-case "QK-3: Coalesced K-Quant MoE Down coverage & KMSL symbols"
+    (test-case "QK-3: Coalesced K-Quant MoE Down coverage, Hot-MoE w4 BK=128 guard & KMSL symbols"
       (for-each (lambda (dt) (check (wavefront-moe-down-coalesced-supported? dt) => #t))
                 '(2 6 8 12 14))
       (check (wavefront-moe-down-coalesced-supported? 99) => #f)
       (check (wavefront-moe-coal-layer-ready? #t #t #f #t #t) => #t)
       (check (wavefront-moe-coal-layer-ready? #t #t #f #f #t) => #f)
+      (check (wavefront-coal-hot-pk-w4-bk128-admissible? 3 2816 704) => #t)
+      (check (wavefront-coal-hot-pk-w4-bk128-admissible? 4 2816 704) => #t)
+      (check (wavefront-coal-hot-pk-w4-bk128-admissible? 2 2816 704) => #f)
+      (check (wavefront-coal-hot-pk-w4-bk128-admissible? 8 2816 704) => #f)
+      (check (wavefront-coal-hot-pk-w4-bk128-admissible? 9 2816 704) => #f)
+      (check (wavefront-coal-hot-pk-w4-bk128-admissible? 4 704  704) => #f)
       (let ((syms (kmsl-required-batch-symbols)))
         (for-each
           (lambda (s) (check (and (member s syms) #t) => #t))
           '("mg_qmm_pk_v8_f16_q4_k_bk128"
             "mg_qmm_pk_v8_f32_q4_k_bk128"
+            "mg_glu_pk_v8_f16_q4_k_bk128"
+            "mg_glu_pk_v8_f32_q4_k_bk128"
+            "mg_moe_gu_ind_hot_pk_w4_bk128_f32_q4_k"
             "mg_moe_down_ind_coal_q4_k"
             "mg_moe_down_ind_coal_q6_k"
             "mg_moe_down_ind_hot_pk_f32_q4_k"

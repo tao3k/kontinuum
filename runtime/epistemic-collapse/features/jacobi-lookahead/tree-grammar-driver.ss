@@ -1255,6 +1255,17 @@
                                                               ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) aux-ok?)
                                                                (when fed-aux (copy-aux! fed-aux fed-n))
                                                                (values fed-n fed-br 0 'other))
+                                                              ;; Pillar 7C: Zero-GPU Streaming-AST rescue on DFlash `eblk`
+                                                              ;; (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean` Section 3).
+                                                              ((and (s32vector? ast-tv) (s32vector? ast-pv)
+                                                                    (dec.ast-dflash-unavailable-rescue-admissible?
+                                                                      #f ast-code? ast-sym? ast-n df-cap))
+                                                               (let ((rw (dec.ast-rescue-effective-width
+                                                                           #f ast-code? ast-sym? ast-n df-cap)))
+                                                                 (do ((i 0 (fx+ i 1))) ((fx>= i rw))
+                                                                   (s32vector-set! s.v-toks-buf i (s32vector-ref (:- ast-tv :s32vector) i))
+                                                                   (s32vector-set! s.v-pars-buf i (s32vector-ref (:- ast-pv :s32vector) i)))
+                                                                 (values rw 0 rw 'other)))
                                                               (else (values 1 0 0 'none))))))
                                                        ;; Pillar 5B + 6B: Cross-Drafter Structured Streaming-AST / Symbol-Tree
                                                        ;; Spine-Tip Extension governed by `ast-cross-drafter-extension-budget`
@@ -1404,6 +1415,22 @@
                                   ((and (not has-m?) (entropy-governor-admit-cold-probe? s.entropy-gov 3 2 hot? #f))
                                    (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 4 6) room) has-r? #f #f 0)))
                                      (values vn br gn 'other)))
+                                  ;; Pillar 7C: Zero-GPU Streaming-AST rescue when DFlash is in cooldown / unavailable
+                                  ;; (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean` Section 3).
+                                  ((and s.streaming-ast-opt (fx>= room 2))
+                                   (let ((rcap (fxmin 8 room)))
+                                     (let-values (((ast-tv ast-pv ast-n _ast-ml ast-code? ast-sym? _ast-dd)
+                                                   (streaming-ast-drafter-propose-rich! s.streaming-ast-opt cur-tok rcap)))
+                                       (if (and (s32vector? ast-tv) (s32vector? ast-pv)
+                                                (dec.ast-dflash-unavailable-rescue-admissible?
+                                                  #f ast-code? ast-sym? ast-n rcap))
+                                         (let ((rw (dec.ast-rescue-effective-width
+                                                     #f ast-code? ast-sym? ast-n rcap)))
+                                           (do ((i 0 (fx+ i 1))) ((fx>= i rw))
+                                             (s32vector-set! s.v-toks-buf i (s32vector-ref (:- ast-tv :s32vector) i))
+                                             (s32vector-set! s.v-pars-buf i (s32vector-ref (:- ast-pv :s32vector) i)))
+                                           (values rw 0 rw 'other))
+                                         (values 1 0 0 'none)))))
                                   (else (values 1 0 0 'none)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
                 (let* ((c-int      (jacobi-lookahead-planner-canary-interval planner))

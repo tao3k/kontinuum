@@ -115,6 +115,8 @@
              (fx<= (tile-kernel-descriptor-live-mma-accumulators desc) max-live)
              (or (not (and (eq? op-kind 'lm-head) (eq? dtype 'q4_0) (fx<= B 16)))
                  (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))
+             (or (not (and (eq? op-kind 'lm-head) (eq? dtype 'q6_k) (fx<= B 4)))
+                 (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))
              (or (not require-0ulp-body?)
                  (eq? op-kind 'lm-head)
                  (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp)))
@@ -142,18 +144,20 @@
         (:- core-sr :fixnum) max-live (:- cus :fixnum) (:- min-tgs :fixnum)
         (and fp16-2x? #t)))))
 
-;; Pure Lean-bound unaligned 210B K-quant non-matrix spill penalty (`ST-1`,
-;; `lmheadQ6kSpillPenaltyPct` in `ShannonTileSolverAndParallelBpeWaveLaw.lean`):
+;; Pure Lean-bound unaligned 210B K-quant non-matrix spill penalty (`ST-1` +
+;; `Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean` Section 2):
 ;; prevents bandwidth-only Syntactic Roofline from under-predicting scalar hoisted
-;; `Q6_K` LM-Head (`bm>=4`) & Linear (`bm>=2`) against Paired-K AMX (`pk_v8_f16_q6_k` / `_bk128`).
+;; `Q6_K` `zshift` LM-Head (`bm>=4`) & Linear (`bm>=2`) while keeping fast 0-ULP
+;; `register-specialized-gemv` (`spec_q6_k_m4`) unpenalized.
 (def (tile-solver-lmhead-q6k-spill-penalty
        (uses-matrix? : :boolean)
        (op-kind : :symbol)
        (dtype : :symbol)
-       (bm : :fixnum)) => :flonum
+       (bm : :fixnum)
+       (is-zshift? : :boolean := #t)) => :flonum
   (if (and (not uses-matrix?)
            (eq? dtype 'q6_k)
-           (or (and (eq? op-kind 'lm-head) (fx>= bm 4))
+           (or (and (eq? op-kind 'lm-head) is-zshift? (fx>= bm 4))
                (and (eq? op-kind 'linear)  (fx>= bm 2))))
     2.20
     1.0))
@@ -187,13 +191,20 @@
     #t
     (and (fx> bk 0) (fx= (fxmodulo K bk) 0))))
 
-;; Pure Lean-bound physical `Q4_K` superblock header-reread factor (`QK-2`).
+;; Pure Lean-bound physical `Q4_K` superblock header-reread & wide-N X-reuse balance factor
+;; (`QK-2` + `Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean` Section 2):
+;; covers both linear (`staged-w = 1`) and dual-weight SwiGLU (`staged-w = 2`) when `K % 256 == 0`,
+;; while exempting CU-saturated wide-N single-weight `BN >= 64` tiles (`N >= 3 * cus * bn` and `K < N`).
 (def (tile-solver-q4k-superblock-reread-factor
        (uses-matrix? : :boolean) (dtype : :symbol) (staged-w : :fixnum)
-       (bk : :fixnum) (K : :fixnum)) => :flonum
-  (if (and uses-matrix? (eq? dtype 'q4_k) (fx= staged-w 1) (fx< bk 128) (fx= (bitwise-and K 127) 0))
-    1.12
-    1.0))
+       (bk : :fixnum) (K : :fixnum)
+       (bn : :fixnum := 0) (N : :fixnum := 0) (cus : :fixnum := 0)) => :flonum
+  (let ((wide-n-sat? (and (fx= staged-w 1) (fx>= bn 64) (fx> cus 0)
+                          (fx>= N (fx* 3 (fx* cus bn))) (fx< K N))))
+    (if (and uses-matrix? (eq? dtype 'q4_k) (fx>= staged-w 1) (fx< bk 128)
+             (fx= (bitwise-and K 255) 0) (not wide-n-sat?))
+      1.12
+      1.0)))
 
 ;; Pure Lean-bound Dual-Weight Superblock-Staged Hoisted-GEMV Calibration (`SL-3`).
 (def (tile-solver-zshift-coal-factor
@@ -258,14 +269,17 @@
                               (eq? dt 'q6_k)
                               (or (and (eq? d.op-kind 'lm-head) (fx>= bm 4))
                                   (and (eq? d.op-kind 'linear)  (fx>= bm 2))))
-                         (tile-solver-lmhead-q6k-spill-penalty mma? d.op-kind dt bm))
+                         (tile-solver-lmhead-q6k-spill-penalty
+                           mma? d.op-kind dt bm (eq? fam 'zero-shift-hoisted-gemv)))
                         ((and (eq? fam 'register-specialized-gemv)
                               (not (and (eq? d.op-kind 'lm-head) (eq? dt 'q4_0) (fx<= bm 4)))
+                              (not (and (eq? d.op-kind 'lm-head) (eq? dt 'q6_k) (fx<= bm 4)))
                               (not (and (eq? d.op-kind 'linear)  (eq? dt 'q8_0) (fx<= bm 4)))
                               (fx>= (fx* bm rpw) 16))
                          1.65)
                         (else 1.0)))
-           (sb-reread (tile-solver-q4k-superblock-reread-factor mma? dt d.staged-weights bk K))
+           (sb-reread (tile-solver-q4k-superblock-reread-factor
+                        mma? dt d.staged-weights bk K bn N cus))
            (w-bytes   (* w-mult pass-w nf kf bpw coal-pen spill-pen sb-reread))
            (t-w       (/ (* w-bytes 1e-3) bw-gbps))
            (staged?      (tile-kernel-descriptor-requires-half-staging? desc))
@@ -330,7 +344,7 @@
                          1.0))
            (starv-pen
              (cond
-               ((and mma? (fx< tot-tgs (fx* cus min-tgs)))
+               ((and mma? (fx< tot-tgs (fx* cus min-tgs)) (fx< tot-warps need-warps))
                 (tile-solver-underoccupancy-penalty N bn cus min-tgs))
                ((fx< tot-tgs cus)
                 (/ (exact->inexact cus) (exact->inexact (fxmax 1 tot-tgs))))

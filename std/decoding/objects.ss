@@ -130,6 +130,10 @@
   ast-indent-continuation-admissible?
   ast-indent-continuation-admissible?/explain
   ast-indent-continuation-admissible?/meta
+  ast-dflash-unavailable-rescue-admissible?
+  ast-dflash-unavailable-rescue-admissible?/explain
+  ast-dflash-unavailable-rescue-admissible?/meta
+  ast-rescue-effective-width
   BpatGovernorRulePack.
   DflashRulePack.
   Eagle3RulePack.
@@ -1032,6 +1036,32 @@
      ((not indent-tok-valid?) => (reject indent-token-unobserved))
      (else => (allow indent-continuation-admitted))))
 
+;; Pure Lean-bound DFlash-Unavailable (`cooldown` / `eblk`) Zero-GPU Streaming-AST Rescue Law
+;; (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean` Section 3):
+;; never interferes when DFlash is available, strictly prose-safe without exact symbol evidence,
+;; and strictly bounds rescued verify width to `[1, df-cap]`.
+(decoding-gate-chain ast-dflash-unavailable-rescue-admissible?
+  authority:  'streaming-ast-rescue
+  invariants: '(dflash-non-interference prose-safe bounded-width lossless-0ulp)
+  inputs:     ((dflash-avail? : :boolean)
+               (in-code? : :boolean)
+               (symbol-exact? : :boolean)
+               (ast-len : :fixnum)
+               (df-cap : :fixnum))
+  rules:
+    ((dflash-avail? => (reject dflash-active-no-rescue))
+     ((fx< df-cap 2) => (reject verify-cap-too-small))
+     ((fx< ast-len 2) => (reject ast-chain-too-short))
+     ((and (not in-code?) (not symbol-exact?)) => (reject prose-without-exact-symbol))
+     (else => (allow ast-rescue-admitted))))
+
+(def (ast-rescue-effective-width
+       (dflash-avail? : :boolean) (in-code? : :boolean) (symbol-exact? : :boolean)
+       (ast-len : :fixnum) (df-cap : :fixnum)) => :fixnum
+  (if (ast-dflash-unavailable-rescue-admissible? dflash-avail? in-code? symbol-exact? ast-len df-cap)
+    (fxmin ast-len df-cap)
+    1))
+
 ;; Canonical Feature Rule Packs (0 sealed leakage; unified schema & audit ledger).
 (decoding-rule-pack BpatGovernorRulePack.
   pack-id:  'bpat-governor
@@ -1072,7 +1102,8 @@
   laws:     (ast-symbol-preempt-min-len/meta ast-cross-drafter-extension-budget/meta
              ast-multihop-chain-budget/meta)
   gates:    (ast-cross-drafter-graft-admissible?/meta spine-tip-extension-admissible?/meta
-             aux-preempt-dflash-admissible?/meta ast-indent-continuation-admissible?/meta)
+             aux-preempt-dflash-admissible?/meta ast-indent-continuation-admissible?/meta
+             ast-dflash-unavailable-rescue-admissible?/meta)
   arbiters: (multi-drafter-ast-wave-arbitrate/meta))
 
 ;; Canonical POO Prototypes for Standard Exact Decoding Algorithms (all validated fail-closed).
@@ -1203,6 +1234,8 @@
   multihop-budget:   ast-multihop-chain-budget
   graft-admissible?: ast-cross-drafter-graft-admissible?
   indent-admissible?: ast-indent-continuation-admissible?
+  rescue-admissible?: ast-dflash-unavailable-rescue-admissible?
+  rescue-width:       ast-rescue-effective-width
   arbitrate-wave:    multi-drafter-ast-wave-arbitrate
   rule-pack:         StreamingAstRulePack.
   tunable-schema:    (decoding-rule-pack-tunable-schema StreamingAstRulePack.))

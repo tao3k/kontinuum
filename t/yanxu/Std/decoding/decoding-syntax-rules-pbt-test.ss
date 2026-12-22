@@ -291,4 +291,14 @@
       ;; Block-indentation gate: strictly prose-safe & string-literal-safe
       (check (ast-indent-continuation-admissible? #f #t #t #t #f) => #f)
       (check (ast-indent-continuation-admissible? #t #t #t #t #t) => #f)
-      (check (ast-indent-continuation-admissible? #t #t #t #t #f) => #t))))
+      (check (ast-indent-continuation-admissible? #t #t #t #t #f) => #t)
+
+      ;; 6. Pillar 7: DFlash-Unavailable (`cooldown` / `eblk`) Zero-GPU Streaming-AST Rescue Law
+      (check (ast-dflash-unavailable-rescue-admissible? #t #t #t 6 8) => #f)
+      (check (ast-dflash-unavailable-rescue-admissible? #f #f #f 6 8) => #f)
+      (check (ast-dflash-unavailable-rescue-admissible? #f #t #f 1 8) => #f)
+      (check (ast-dflash-unavailable-rescue-admissible? #f #t #f 4 1) => #f)
+      (check (ast-dflash-unavailable-rescue-admissible? #f #t #f 4 8) => #t)
+      (check (ast-dflash-unavailable-rescue-admissible? #f #f #t 3 8) => #t)
+      (check (ast-rescue-effective-width #f #t #f 6 4) => 4)
+      (check (ast-rescue-effective-width #t #t #t 6 4) => 1))))

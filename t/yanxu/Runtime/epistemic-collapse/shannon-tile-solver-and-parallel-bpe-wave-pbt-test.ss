@@ -32,7 +32,9 @@
             (let ((plan (solve-tile-dispatch-plan prof 'lm-head 'q6_k B 262144 2816 #t #f)))
               (check (tile-dispatch-plan? plan) => #t)
               (check (and (member (tile-dispatch-plan-pso-name plan)
-                                  '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)))
+                                  (if (<= B 4)
+                                    '("mg_lmhead_pk_v8_f32_q6_k" "mg_lmhead_pk_v8_f32_q6_k_bk128")
+                                    '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128"))) #t) => #t)))
           '(3 4 6 8))))
 
     (test-case "ST-2: Shannon entropy-adaptive Wave-Union cap is ZeroUlp-exact and monotone in entropy"

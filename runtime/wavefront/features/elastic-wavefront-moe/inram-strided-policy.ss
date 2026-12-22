@@ -43,6 +43,7 @@
   wavefront-coal-hot-pk-reg-fastpath-admissible?
   wavefront-coal-hot-pk-sx-stream-admissible?
   wavefront-coal-hot-pk-w4-admissible?
+  wavefront-coal-hot-pk-w4-bk128-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
@@ -427,6 +428,19 @@
   (and (fx>= B 3) (fx<= B 8)
        (fx> H 0) (fx> ff-e 0)
        (fx= (fxand H 63) 0)
+       (fx= (fxand ff-e 63) 0)))
+
+;; Pure Lean-bound Single-Read `BK=128` 4-Warp (`128t`, `10,560 B` SRAM -> `3` TGs/core)
+;; `Q4_K` Hot-MoE Gate+Up indirect dispatch guard (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`):
+;; strictly requires `3 <= B <= 4` and `H % 256 == 0` so narrow `B=3..4` batches get half barriers/headers
+;; while `B=5..8` keeps `5,440 B` (`>= 5` TGs/core) DRAM-latency-hiding occupancy.
+(def (wavefront-coal-hot-pk-w4-bk128-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 3) (fx<= B 4)
+       (fx> H 0) (fx> ff-e 0)
+       (fx= (fxand H 255) 0)
        (fx= (fxand ff-e 63) 0)))
 
 ;; Pure Lean-bound Zero-ULP Indirect MoE Fast-Prologue Predicate

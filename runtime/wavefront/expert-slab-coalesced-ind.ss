@@ -11,7 +11,8 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
-                 wavefront-coal-hot-pk-w4-admissible?)
+                 wavefront-coal-hot-pk-w4-admissible?
+                 wavefront-coal-hot-pk-w4-bk128-admissible?)
         "device-program.ss"
         "graph-dispatch-encoder.ss")
 
@@ -53,6 +54,7 @@
    (pso-hot-pk-gu-v : :s32vector)
    (pso-hot-pk-dn-v : :s32vector)
    (pso-hot-pk-w4-gu-v : :s32vector)
+   (pso-hot-pk-w4-bk128-gu-v : :s32vector)
    (pso-hot-pk-w4-dn-v : :s32vector)
    (hot-mode : :symbol)
    (merge-cold? : :boolean)
@@ -82,6 +84,7 @@
          (hpkgv (make-s32vector nl -1))
          (hpkdv (make-s32vector nl -1))
          (hw4gv (make-s32vector nl -1))
+         (hw4b128gv (make-s32vector nl -1))
          (hw4dv (make-s32vector nl -1))
          (pgv   (make-s32vector nl -1))
          (pdv   (make-s32vector nl -1))
@@ -114,6 +117,7 @@
                (pkdn (case dt ((2) "mg_moe_down_ind_hot_pk_f32_q4_0") ((6) "mg_moe_down_ind_hot_pk_f32_q5_0") ((8) "mg_moe_down_ind_hot_pk_f32_q8_0")
                               ((12) "mg_moe_down_ind_hot_pk_f32_q4_k") ((14) "mg_moe_down_ind_hot_pk_f32_q6_k") (else #f)))
                (w4gn (case gt ((2) "mg_moe_gu_ind_hot_pk_w4_f32_q4_0") ((12) "mg_moe_gu_ind_hot_pk_w4_f32_q4_k") (else #f)))
+               (w4b128gn (if (fx= gt 12) "mg_moe_gu_ind_hot_pk_w4_bk128_f32_q4_k" #f))
                (w4dn (case dt ((2) "mg_moe_down_ind_hot_pk_w4_f32_q4_0") ((6) "mg_moe_down_ind_hot_pk_w4_f32_q5_0") ((8) "mg_moe_down_ind_hot_pk_w4_f32_q8_0")
                               ((12) "mg_moe_down_ind_hot_pk_w4_f32_q4_k") ((14) "mg_moe_down_ind_hot_pk_w4_f32_q6_k") (else #f)))
                (pg (if (and ok? gn) (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
@@ -123,6 +127,7 @@
                (pkpg (if (and pk-ok? pkgn) (gpu-prog-resolve-pso! prog 1 pkgn -1 0 0 0 0) -1))
                (pkpd (if (and pk-ok? pkdn) (gpu-prog-resolve-pso! prog 1 pkdn -1 0 0 0 0) -1))
                (w4pg (if (and w4-ok? w4gn) (gpu-prog-resolve-pso! prog 1 w4gn -1 0 0 0 0) -1))
+               (w4b128pg (if (and w4-ok? w4b128gn) (gpu-prog-resolve-pso! prog 1 w4b128gn -1 0 0 0 0) -1))
                (w4pd (if (and w4-ok? w4dn) (gpu-prog-resolve-pso! prog 1 w4dn -1 0 0 0 0) -1))
                (fgn (case gt ((12) "mg_moe_gu_ind_pk_f32_q4_k") (else #f)))
                (fdn (case dt ((6) "mg_moe_dn_ind_pk_f32_q5_0") ((8) "mg_moe_dn_ind_pk_f32_q8_0") ((12) "mg_moe_dn_ind_pk_f32_q4_k") (else #f)))
@@ -141,7 +146,9 @@
             (begin (s32vector-set! hpkgv l pkpg) (s32vector-set! hpkdv l pkpd))
             (set! pk-ok? #f))
           (if (and (fx>= w4pg 0) (fx>= w4pd 0))
-            (begin (s32vector-set! hw4gv l w4pg) (s32vector-set! hw4dv l w4pd))
+            (begin (s32vector-set! hw4gv l w4pg)
+                   (s32vector-set! hw4b128gv l w4b128pg)
+                   (s32vector-set! hw4dv l w4pd))
             (set! w4-ok? #f))
           (if (and (fx>= fpg 0) (fx>= fpd 0))
             (begin (s32vector-set! pgv l fpg) (s32vector-set! pdv l fpd))
@@ -153,7 +160,7 @@
             (ym (gpu-prog-alloc-raw-buf! prog ym-nb 0)))
         (if (and (fx>= cm 0) (fx>= bv 0) (fx>= ym 0))
           (make-expert-slab-coal-ind-state
-            nl cm bv p-coal gv dv hgv hdv hpkgv hpkdv hw4gv hw4dv
+            nl cm bv p-coal gv dv hgv hdv hpkgv hpkdv hw4gv hw4b128gv hw4dv
             (cond ((and (eq? hmode 'w4) w4-ok?) 'w4)
                   ((and (or (eq? hmode 'pk) (eq? hmode 'w4)) pk-ok?) 'pk)
                   ((eq? hmode 'sx) 'sx)
@@ -234,7 +241,12 @@
       (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
       h-cm 16)
     (let* ((hot-tg (if (or pk? sx?) 256 128))
-           (gu-pso (cond (w4? (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-gu-v s) li))
+           (w4-b128-p (and w4?
+                           (wavefront-coal-hot-pk-w4-bk128-admissible? B H ff-e)
+                           (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-bk128-gu-v s) li)))
+                             (and (fx>= p 0) p))))
+           (gu-pso (cond (w4-b128-p w4-b128-p)
+                         (w4? (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-gu-v s) li))
                          (pk? (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-gu-v s) li))
                          (else (s32vector-ref (expert-slab-coal-ind-state-pso-hot-gu-v s) li))))
            (dn-pso (cond (w4? (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-dn-v s) li))
