@@ -22,6 +22,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+
@@ -56,6 +57,7 @@
                  bucket-zero-mesh-bridge-snapshot)
         "./objects.ss"
         "./shannon-roofline-policy.ss"
+        "./nm-async-scheduler.ss"
         "./ensemble-wire-adapter.ss")
 
 (export
@@ -66,9 +68,12 @@
   open-staging-transport-from-env
   create-pd-staging-handoff-coordinator
   close-pd-staging-handoff-coordinator!
+  pd-staging-handoff-scheduler
   pd-staging-acquire-gossip-scratch!
   pd-staging-release-gossip-scratch!
   pd-staging-dispatch-kv-handoff!
+  pd-staging-dispatch-kv-handoff-async!
+  pd-staging-cancel-handoff-ticket!
   pd-staging-checkpoint-sigma!
   pd-staging-takeover-peer-sigma!
   pd-staging-admit-gossip-frame!
@@ -107,7 +112,9 @@
    (bytes-saved-af      : AtomicFxBox)
    (gossip-piggyback-af : AtomicFxBox)
    (sigma-ckpts-af      : AtomicFxBox)
-   (sigma-takeovers-af  : AtomicFxBox))
+   (sigma-takeovers-af  : AtomicFxBox)
+   (treerace-wins-af    : AtomicFxBox)
+   (treerace-cancels-af : AtomicFxBox))
   id: tao3k/kontinuum#pd-staging-handoff-coordinator
   final: #t)
 
@@ -195,12 +202,17 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)))
 
 (def (close-pd-staging-handoff-coordinator! (coord : pd-staging-handoff-coordinator)) => :void
   (using (c coord :- pd-staging-handoff-coordinator)
     (close-staging-ensemble-wire-transport! c.transport))
   (void))
+
+(def (pd-staging-handoff-scheduler (coord : pd-staging-handoff-coordinator)) => staging-nm-async-scheduler
+  (staging-ensemble-wire-transport-nm-scheduler (pd-staging-handoff-coordinator-transport coord)))
 
 ;; Lock-free per-fiber 4 KiB Bucket-0 gossip scratch lease (0 cross-core tearing under N:M SMP).
 (def (pd-staging-acquire-gossip-scratch! (coord : pd-staging-handoff-coordinator))
@@ -266,7 +278,9 @@
                                  (memory-order acquire))
                                0)))
                (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
-                 (try
+                 (with-cleanup-fast
+                   (when gpooled?
+                     (pd-staging-release-gossip-scratch! coord gbuf))
                    (bucket-zero-pack-mesh-bitset-frame!
                      gbuf 0 mesh pslot 1 eseq risk-mnats min-ep)
                    (staging-transport-send-capsule!
@@ -274,16 +288,99 @@
                      +staging-kind-probe-256b+ pslot 1 eseq risk-mnats
                      gbuf 256 0 0)
                    (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
-                   (set! gossip? #t)
-                   (finally
-                     (when gpooled?
-                       (pd-staging-release-gossip-scratch! coord gbuf)))))))
+                   (set! gossip? #t)))))
            (let ((harv (staging-vsync-harvest-quantum!
                          (staging-ensemble-wire-transport-staging-ep tr) c.vsync-guard)))
              (atomic-fxbox-fetch-add! c.handoffs-ok-af 1 (memory-order acquire-release))
              (when (fx> saved 0)
                (atomic-fxbox-fetch-add! c.bytes-saved-af saved (memory-order acquire-release)))
              (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? harv))))))))
+
+;; Zero-pinned-carrier SRFI-226 async Prefill -> Decode KV slab handoff.
+;; Parks the caller's one-shot fiber cleanly without pinning carriers and recycles all slabs
+;; exact-once across normal resume, multi-hop UC->IP escape, or Tree-Race cancellation.
+(def (pd-staging-dispatch-kv-handoff-async!
+       (coord : pd-staging-handoff-coordinator)
+       (peer-did : :string)
+       (actor-name : :string)
+       (block-idx : :fixnum)
+       (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       (flops : :integer := 1000000)
+       (latency-us : :flonum := 10.0)
+       (achieved-gb-s : :flonum := 4.0)
+       (piggyback-gossip? : :boolean := #f)
+       (on-ticket-armed : :t := #f)) => pd-staging-handoff-result
+  (using (c coord :- pd-staging-handoff-coordinator)
+    (let* ((tr       c.transport)
+           (pol      (staging-ensemble-wire-transport-policy tr))
+           (raw-len  (u8vector-length slab-u8))
+           (plan     (staging-shannon-select-plan
+                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats))
+           (eff-len  (staging-framing-plan-effective-payload-bytes plan))
+           (roof     (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
+      (cond
+        ((fx< (staging-framing-plan-bucket-class plan) 0)
+         (make-pd-staging-handoff-result 'fail-closed-oversize plan roof #f 0 #f 0))
+        ((not (staging-framing-plan-admitted-by-law3? plan))
+         (atomic-fxbox-fetch-add! c.law3-rejects-af 1 (memory-order acquire-release))
+         (make-pd-staging-handoff-result 'fail-closed-law3 plan roof #f 0 #f 0))
+        (else
+         (let* ((wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
+                (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
+                (rcpt    (staging-wire-transport-send-raw-slab-async!
+                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8 on-ticket-armed))
+                (saved   (fxmax 0 (fx- raw-len eff-len)))
+                (gossip? #f))
+           (if (eq? (staging-tx-receipt-status rcpt) 'cancelled)
+             (make-pd-staging-handoff-result 'cancelled plan roof rcpt 0 #f 0)
+             (begin
+               (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
+                 (let* ((mesh    (:- c.epistemic-mesh byzantine-epistemic-mesh))
+                        (pslot   (staging-wire-transport-peer-slot tr peer-did))
+                        (eseq    (atomic-fxbox-fetch-add!
+                                   (staging-ensemble-wire-transport-epoch-seq-af tr)
+                                   1 (memory-order acquire-release)))
+                        (min-ep  (if (bucket-zero-gossip-state? c.gossip-state)
+                                   (atomic-fxbox-ref
+                                     (bucket-zero-gossip-state-rev-epoch-af
+                                       (:- c.gossip-state bucket-zero-gossip-state))
+                                     (memory-order acquire))
+                                   0)))
+                   (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
+                     (let* ((grel-af (and gpooled? (make-atomic-fxbox 0)))
+                            (grelease!
+                              (lambda ()
+                                (when (and grel-af
+                                           (fx= (atomic-fxbox-compare-and-swap!
+                                                  grel-af 0 1 (memory-order acquire-release)) 0))
+                                  (pd-staging-release-gossip-scratch! coord gbuf)))))
+                       (with-cleanup-fast
+                         (grelease!)
+                         (bucket-zero-pack-mesh-bitset-frame!
+                           gbuf 0 mesh pslot 1 eseq risk-mnats min-ep)
+                         (staging-nm-async-send-capsule!
+                           (staging-ensemble-wire-transport-nm-scheduler tr)
+                           +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0 #f grelease!)
+                         (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
+                         (set! gossip? #t))))))
+               (atomic-fxbox-fetch-add! c.handoffs-ok-af 1 (memory-order acquire-release))
+               (when (fx> saved 0)
+                 (atomic-fxbox-fetch-add! c.bytes-saved-af saved (memory-order acquire-release)))
+               (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? 0)))))))))
+
+;; Atomic Tree-Race ticket cancellation releasing arena slot + pooled scratch slab exact-once.
+(def (pd-staging-cancel-handoff-ticket!
+       (coord : pd-staging-handoff-coordinator) (ticket : :fixnum)) => :boolean
+  (using (c coord :- pd-staging-handoff-coordinator)
+    (let ((ok? (staging-nm-scheduler-cancel-ticket! (pd-staging-handoff-scheduler coord) ticket)))
+      (when ok?
+        (atomic-fxbox-fetch-add! c.treerace-cancels-af 1 (memory-order acquire-release)))
+      ok?)))
 
 ;; Publish a Bucket-3 8 MiB Ping-Pong `Sigma_c` ternary cut checkpoint for `SIGKILL` failover.
 ;; Returns monotonic `commit-gen >= 1` on success, or `-1` on fail-closed rejection.
@@ -352,7 +449,9 @@
         (shannon-bytes-saved  . ,(atomic-fxbox-ref c.bytes-saved-af (memory-order acquire)))
         (gossip-piggybacks    . ,(atomic-fxbox-ref c.gossip-piggyback-af (memory-order acquire)))
         (sigma-checkpoints    . ,(atomic-fxbox-ref c.sigma-ckpts-af (memory-order acquire)))
-        (sigma-takeovers      . ,(atomic-fxbox-ref c.sigma-takeovers-af (memory-order acquire))))
+        (sigma-takeovers      . ,(atomic-fxbox-ref c.sigma-takeovers-af (memory-order acquire)))
+        (treerace-wins        . ,(atomic-fxbox-ref c.treerace-wins-af (memory-order acquire)))
+        (treerace-cancels     . ,(atomic-fxbox-ref c.treerace-cancels-af (memory-order acquire))))
       `((wire-transport . ,(staging-wire-transport-stats c.transport))
         (gossip-scratch-pool . ,(slab-pool-stats c.gossip-scratch-pool)))
       (if (bucket-zero-gossip-state? c.gossip-state)

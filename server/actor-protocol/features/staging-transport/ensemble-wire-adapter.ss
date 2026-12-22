@@ -21,6 +21,7 @@
         :std/sync/atomic
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+
@@ -36,7 +37,8 @@
                  slab-pool-stats)
         :tao3k/kontinuum/reasoning/evolution/transport-interface
         "./objects.ss"
-        "./shannon-roofline-policy.ss")
+        "./shannon-roofline-policy.ss"
+        "./nm-async-scheduler.ss")
 
 (export
   +staging-raw-slab-prefix-bytes+
@@ -45,7 +47,9 @@
   close-staging-ensemble-wire-transport!
   staging-wire-transport-peer-slot
   staging-wire-transport-send-raw-slab-receipt!
+  staging-wire-transport-send-raw-slab-async!
   staging-wire-transport-send-shannon-capsule!
+  staging-wire-transport-send-shannon-capsule-async!
   staging-wire-transport-last-receipt
   staging-wire-transport-stats)
 
@@ -60,6 +64,7 @@
 (defstruct staging-ensemble-wire-transport
   ((did                : :string)
    (staging-ep         : staging-transport-endpoint)
+   (nm-scheduler       : staging-nm-async-scheduler)
    (fallback-host      : :t)               ; optional `EnsembleWireTransport` or `#f`
    (policy             : :t)               ; `StagingShannonRooflinePolicy.` profile
    (peer-slot-map      : ConcurrentTable)  ; wait-free `peer-did -> fixnum slot`
@@ -87,23 +92,25 @@
   => staging-ensemble-wire-transport
   (unless (fx> (string-length did) 0)
     (error "create-staging-ensemble-wire-transport: did must be non-empty" did))
-  (make-staging-ensemble-wire-transport
-    did
-    (create-staging-transport-endpoint fast-prov path qp-limit)
-    fallback-host
-    policy
-    (make-concurrent-table)
-    (make-concurrent-table)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 1)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-slab-pool +staging-wire-rx-slab-bytes+ +staging-wire-rx-pool-cap+)
-    (make-slab-pool +staging-wire-scratch-bytes+ +staging-wire-tx-pool-cap+ prewarm: 8)
-    (make-atomic-box #f)
-    (make-atomic-box #f)
-    (make-atomic-box #f)))
+  (let ((ep (create-staging-transport-endpoint fast-prov path qp-limit)))
+    (make-staging-ensemble-wire-transport
+      did
+      ep
+      (create-staging-nm-async-scheduler ep)
+      fallback-host
+      policy
+      (make-concurrent-table)
+      (make-concurrent-table)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 1)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-slab-pool +staging-wire-rx-slab-bytes+ +staging-wire-rx-pool-cap+)
+      (make-slab-pool +staging-wire-scratch-bytes+ +staging-wire-tx-pool-cap+ prewarm: 8)
+      (make-atomic-box #f)
+      (make-atomic-box #f)
+      (make-atomic-box #f))))
 
 (def (close-staging-ensemble-wire-transport! (tr : staging-ensemble-wire-transport)) => :void
   (using (t tr :- staging-ensemble-wire-transport)
@@ -121,15 +128,14 @@
         (:- existing :fixnum)
         (let spin ()
           (if (fx= (atomic-fxbox-compare-and-swap! t.slot-init-busy-af 0 1 (memory-order acquire-release)) 0)
-            (try
+            (with-cleanup-fast
+              (atomic-fxbox-set! t.slot-init-busy-af 0 (memory-order release))
               (let ((again (concurrent-table-ref t.peer-slot-map peer-did #f)))
                 (if (fixnum? again)
                   (:- again :fixnum)
                   (let ((assigned (atomic-fxbox-fetch-add! t.next-slot-af 1 (memory-order acquire-release))))
                     (concurrent-table-set! t.peer-slot-map peer-did assigned)
-                    assigned)))
-              (finally
-                (atomic-fxbox-set! t.slot-init-busy-af 0 (memory-order release))))
+                    assigned))))
             (begin
               (thread-yield!)
               (let ((ex2 (concurrent-table-ref t.peer-slot-map peer-did #f)))
@@ -202,6 +208,17 @@
         (EnsembleWireTransport-connect-data! t.fallback-host peer-did lane-addrs)
         slot))))
 
+;; Shared 16B-prefixed raw-slab frame packer (zero-length `subu8vector-move!` is an O(1) no-op).
+(def (%pack-raw-slab-frame!
+       (buf : :u8vector) (stream-id : :fixnum) (block-idx : :fixnum)
+       (thash : :fixnum) (raw-bytes : :u8vector) (rlen : :fixnum)) => :void
+  (u8-put-u32-le! buf 0 (fxand stream-id #xFFFFFFFF))
+  (u8-put-u32-le! buf 4 (fxand block-idx #xFFFFFFFF))
+  (u8-put-u32-le! buf 8 thash)
+  (u8-put-u32-le! buf 12 rlen)
+  (subu8vector-move! raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)
+  (void))
+
 ;; Direct thread-local receipt-returning raw-slab TX using lock-free per-fiber `tx-scratch-pool`
 ;; (eliminates shared mutable scratch tearing and shared `last-receipt-ab` races under N:M SMP).
 (def (staging-wire-transport-send-raw-slab-receipt!
@@ -215,13 +232,10 @@
            (thash (%staging-wire-tag-hash32 tag))
            (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
       (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool tlen)))
-        (try
-          (u8-put-u32-le! buf 0 (fxand stream-id #xFFFFFFFF))
-          (u8-put-u32-le! buf 4 (fxand block-idx #xFFFFFFFF))
-          (u8-put-u32-le! buf 8 thash)
-          (u8-put-u32-le! buf 12 rlen)
-          (when (fx> rlen 0)
-            (subu8vector-move! raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+))
+        (with-cleanup-fast
+          (when pooled?
+            (slab-pool-release! t.tx-scratch-pool buf))
+          (%pack-raw-slab-frame! buf stream-id block-idx thash raw-bytes rlen)
           (let ((rcpt (staging-transport-send-capsule!
                         t.staging-ep +staging-kind-pd-capsule+ slot 1 eseq 0 buf tlen 0 0)))
             (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
@@ -230,10 +244,44 @@
                      peer-did actor-name (staging-tx-receipt-status rcpt))
               (begin
                 (atomic-fxbox-fetch-add! t.raw-slabs-sent-af 1 (memory-order relaxed))
-                rcpt)))
-          (finally
-            (when pooled?
-              (slab-pool-release! t.tx-scratch-pool buf))))))))
+                rcpt))))))))
+
+;; Zero-pinned-carrier SRFI-226 async raw-slab TX with linearizable exact-once slab recycling
+;; across normal resume, multi-hop UC->IP escape, error unwind, AND Tree-Race cancellation (`0` leaks).
+(def (staging-wire-transport-send-raw-slab-async!
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string) (actor-name : :string) (tag : :string)
+       (stream-id : :fixnum) (block-idx : :fixnum) (raw-bytes : :u8vector)
+       (on-ticket-armed : :t := #f)) => staging-tx-receipt
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let* ((slot  (staging-wire-transport-peer-slot tr peer-did))
+           (rlen  (u8vector-length raw-bytes))
+           (tlen  (fx+ +staging-raw-slab-prefix-bytes+ rlen))
+           (thash (%staging-wire-tag-hash32 tag))
+           (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
+      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool tlen)))
+        (let* ((rel-af (and pooled? (make-atomic-fxbox 0)))
+               (release-once!
+                 (lambda ()
+                   (when (and rel-af
+                              (fx= (atomic-fxbox-compare-and-swap!
+                                     rel-af 0 1 (memory-order acquire-release)) 0))
+                     (slab-pool-release! t.tx-scratch-pool buf)))))
+          (with-cleanup-fast
+            (release-once!)
+            (%pack-raw-slab-frame! buf stream-id block-idx thash raw-bytes rlen)
+            (let ((rcpt (staging-nm-async-send-capsule!
+                          t.nm-scheduler +staging-kind-pd-capsule+ slot 1 eseq 0 buf tlen
+                          0 0 on-ticket-armed release-once!)))
+              (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
+              (cond
+                ((eq? (staging-tx-receipt-status rcpt) 'cancelled) rcpt)
+                ((eq? (staging-tx-receipt-route rcpt) 'rejected)
+                 (error "staging-ensemble-wire-transport: fail-closed async raw-slab send rejected"
+                        peer-did actor-name (staging-tx-receipt-status rcpt)))
+                (else
+                 (atomic-fxbox-fetch-add! t.raw-slabs-sent-af 1 (memory-order relaxed))
+                 rcpt)))))))))
 
 ;; Zero-shackle `EnsembleWireTransport-send-raw-slab!` over the 32 MiB 4-bucket staging ring.
 (def (%wire-send-raw-slab!
@@ -296,6 +344,41 @@
       (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
       rcpt)))
 
+;; Zero-pinned-carrier SRFI-226 async Shannon-Roofline capsule dispatch.
+(def (staging-wire-transport-send-shannon-capsule-async!
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string)
+       (kind : :fixnum)
+       (ucan-slot : :fixnum)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       (payload-u8 : :u8vector)
+       (raw-payload-len : :fixnum)
+       (on-ticket-armed : :t := #f)
+       (on-cancel : :t := #f)) => staging-tx-receipt
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let* ((plan (staging-shannon-select-plan
+                   t.policy raw-floor-q16 fresh? live-h-mbits margin-milli
+                   raw-payload-len risk-mnats))
+           (slot (staging-wire-transport-peer-slot tr peer-did))
+           (eseq (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release)))
+           (eff-len (fxmin (u8vector-length payload-u8)
+                           (staging-framing-plan-effective-payload-bytes plan)))
+           (rcpt (if (not (staging-framing-plan-admitted-by-law3? plan))
+                   (make-staging-tx-receipt
+                     (if (> risk-mnats +staging-law3-risk-cap-mnats+)
+                       'fail-closed-law3
+                       'fail-closed-oversize)
+                     'rejected (staging-framing-plan-bucket-class plan) -1 0 eseq)
+                   (staging-nm-async-send-capsule!
+                     t.nm-scheduler kind slot ucan-slot eseq risk-mnats payload-u8 eff-len
+                     0 0 on-ticket-armed on-cancel))))
+      (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
+      rcpt)))
+
 (def (staging-wire-transport-last-receipt (tr : staging-ensemble-wire-transport))
   (atomic-box-ref (staging-ensemble-wire-transport-last-receipt-ab tr) (memory-order acquire)))
 
@@ -307,5 +390,6 @@
         (raw-slabs-sent . ,(atomic-fxbox-ref t.raw-slabs-sent-af (memory-order acquire)))
         (rx-slabs-recycled . ,(atomic-fxbox-ref t.rx-recycled-af (memory-order acquire)))
         (rx-pool . ,(slab-pool-stats t.rx-slab-pool))
-        (tx-scratch-pool . ,(slab-pool-stats t.tx-scratch-pool)))
+        (tx-scratch-pool . ,(slab-pool-stats t.tx-scratch-pool))
+        (nm-async-scheduler . ,(staging-nm-scheduler-stats t.nm-scheduler)))
       (staging-transport-stats t.staging-ep))))

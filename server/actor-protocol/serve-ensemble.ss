@@ -46,7 +46,9 @@
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
                  create-bucket-zero-gossip-state)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
+                 staging-ensemble-wire-transport
                  staging-ensemble-wire-transport?
+                 staging-ensemble-wire-transport-nm-scheduler
                  close-staging-ensemble-wire-transport!
                  staging-wire-transport-stats)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
@@ -86,6 +88,7 @@
         serve-ensemble-handle-ehost
         serve-ensemble-handle-strategy-inbox
         serve-ensemble-handle-staging-transport
+        serve-ensemble-handle-staging-nm-scheduler
         serve-ensemble-handle-staging-hardware-probe
         serve-ensemble-handle-staging-control-plane
         serve-ensemble-handle-staging-federation-session
@@ -134,6 +137,11 @@
    (gossip-actor      : :t)
    (staging-transport : :t))
   final: #t)
+
+(def (serve-ensemble-handle-staging-nm-scheduler (hdl : serve-ensemble-handle))
+  (let ((tr (serve-ensemble-handle-staging-transport hdl)))
+    (and (staging-ensemble-wire-transport? tr)
+         (staging-ensemble-wire-transport-nm-scheduler (:- tr staging-ensemble-wire-transport)))))
 
 (def (serve-ensemble-handle-staging-hardware-probe (hdl : serve-ensemble-handle))
   (concurrent-table-ref %serve-ensemble-hardware-probe-ct hdl #f))

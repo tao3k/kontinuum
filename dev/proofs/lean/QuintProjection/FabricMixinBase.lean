@@ -223,6 +223,9 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
           { name := "parkedFibers", ty := .int, init := .int 0 },
           { name := "pinnedCarriers", ty := .int, init := .int 0 },
           { name := "leasedArenaSlots", ty := .int, init := .int 0 },
+          { name := "checkedOutSlabs", ty := .int, init := .int 0 },
+          { name := "unwindReentryFaults", ty := .int, init := .int 0 },
+          { name := "treeRaceWins", ty := .int, init := .int 0 },
           { name := "cancelledTickets", ty := .int, init := .int 0 },
           { name := "vsyncQuantumHarvested", ty := .int, init := .int 0 } ],
       QntSpec.addActions
@@ -246,6 +249,7 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
             updates :=
               [ ("parkedFibers", QntExpr.add (v "parkedFibers") (.int 1)),
                 ("leasedArenaSlots", QntExpr.add (v "leasedArenaSlots") (.int 1)),
+                ("checkedOutSlabs", QntExpr.add (v "checkedOutSlabs") (.int 1)),
                 ("pinnedCarriers", .int 0) ] },
           { name := "harvestVsyncQuantumResume",
             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 1, .int 8, .int 32] }],
@@ -256,21 +260,35 @@ def oneshotSrfiGcMixin : QntSpec.Mixin :=
             updates :=
               [ ("parkedFibers", QntExpr.sub (v "parkedFibers") (v "batchN")),
                 ("leasedArenaSlots", QntExpr.sub (v "leasedArenaSlots") (v "batchN")),
+                ("checkedOutSlabs", QntExpr.sub (v "checkedOutSlabs") (v "batchN")),
                 ("vsyncQuantumHarvested", v "batchN") ] },
           { name := "cancelTreeRaceTicket",
             guards := [QntExpr.gt (v "parkedFibers") (.int 0)],
             updates :=
               [ ("parkedFibers", QntExpr.sub (v "parkedFibers") (.int 1)),
                 ("leasedArenaSlots", QntExpr.sub (v "leasedArenaSlots") (.int 1)),
-                ("cancelledTickets", QntExpr.add (v "cancelledTickets") (.int 1)) ] } ],
+                ("checkedOutSlabs", QntExpr.sub (v "checkedOutSlabs") (.int 1)),
+                ("cancelledTickets", QntExpr.add (v "cancelledTickets") (.int 1)) ] },
+          { name := "runTreeRaceSpeculativeQuorum",
+            params := [{ name := "fanout", ty := .int, domain := .setLit [.int 2, .int 4] }],
+            guards :=
+              [ QntExpr.ge (v "fanout") (.int 2),
+                QntExpr.le (QntExpr.add (v "parkedFibers") (v "fanout")) (.int 64) ],
+            updates :=
+              [ ("treeRaceWins", QntExpr.add (v "treeRaceWins") (.int 1)),
+                ("cancelledTickets", QntExpr.add (v "cancelledTickets") (QntExpr.sub (v "fanout") (.int 1))),
+                ("vsyncQuantumHarvested", .int 1),
+                ("pinnedCarriers", .int 0) ] } ],
       QntSpec.addInvariants
         [ { name := "invOneshotSrfiZeroGc",
             expr := .conj
               [ QntExpr.eq (v "stwGcTriggered") (.int 0),
                 QntExpr.eq (v "movableDmaPtrs") (.int 0),
                 QntExpr.eq (v "pinnedCarriers") (.int 0),
+                QntExpr.eq (v "unwindReentryFaults") (.int 0),
                 QntExpr.ge (v "parkedFibers") (.int 0),
                 QntExpr.eq (v "leasedArenaSlots") (v "parkedFibers"),
+                QntExpr.eq (v "checkedOutSlabs") (v "parkedFibers"),
                 QntExpr.le (v "vsyncQuantumHarvested") (.int 32),
                 QntExpr.le (v "ticketResumeWins") (.int 1),
                 QntExpr.implies (QntExpr.eq (v "ticketState") (.int 1))

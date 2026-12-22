@@ -41,6 +41,7 @@
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
                  bucket-zero-pack-mesh-bitset-frame!)
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        "./nm-async-scheduler.ss"
         "./pd-staging-handoff.ss"
         "./control-plane-handshake.ss"
         "./federation-session.ss"
@@ -70,7 +71,8 @@
    (gossip-rounds-af     : AtomicFxBox)
    (gossip-frames-af     : AtomicFxBox)
    (send-faults-af       : AtomicFxBox)
-   (epoch-seq-af         : AtomicFxBox))
+   (epoch-seq-af         : AtomicFxBox)
+   (async-harvested-af   : AtomicFxBox))
   id: tao3k/kontinuum#staging-federation-cadence-state
   final: #t)
 
@@ -206,7 +208,8 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
-    (make-atomic-fxbox 1)))
+    (make-atomic-fxbox 1)
+    (make-atomic-fxbox 0)))
 
 ;; Execute one non-blocking auto-topology bootstrap + Bucket-0 epidemic gossip tick.
 ;; Returns `(values bootstraps-sent gossip-frames-sent)`.
@@ -272,6 +275,13 @@
                     (set! goss-sent sent)
                     (atomic-fxbox-fetch-add! s.gossip-rounds-af 1 (memory-order acquire-release))
                     (atomic-fxbox-fetch-add! s.gossip-frames-af sent (memory-order acquire-release)))))))))
+      ;; 3. Bounded 120Hz VSync micro-quantum harvest for parked SRFI-226 async staging actors
+      (let* ((coord (staging-federation-session-coordinator s.federation-session))
+             (sched (pd-staging-handoff-scheduler coord))
+             (vguard (pd-staging-handoff-coordinator-vsync-guard coord))
+             (harv  (staging-nm-scheduler-harvest-quantum! sched vguard)))
+        (when (fx> harv 0)
+          (atomic-fxbox-fetch-add! s.async-harvested-af harv (memory-order acquire-release))))
       (values boot-sent goss-sent))))
 
 (def (staging-federation-cadence-snapshot
@@ -282,6 +292,7 @@
       (gossip-rounds      . ,(atomic-fxbox-ref s.gossip-rounds-af (memory-order acquire)))
       (gossip-frames-sent . ,(atomic-fxbox-ref s.gossip-frames-af (memory-order acquire)))
       (send-faults        . ,(atomic-fxbox-ref s.send-faults-af (memory-order acquire)))
+      (async-harvested    . ,(atomic-fxbox-ref s.async-harvested-af (memory-order acquire)))
       (static-peer-count  . ,(length s.static-peers)))))
 
 ;; Build a composable `CadenceStageProto.` stage backed by `st` (zero polling sleeps).

@@ -32,6 +32,7 @@ def positiveRuns : List QntRun :=
           .call "parkAsyncStagingFiber" [],
           .call "cancelTreeRaceTicket" [],
           .call "harvestVsyncQuantumResume" [.int 1],
+          .call "runTreeRaceSpeculativeQuorum" [.int 4],
           .call "tbFiveReloadSessionStaticMr" [],
           .call "postBatchedDoorbell" [.int 16],
           .call "quarantineFaultedAscendDie" [],
@@ -41,8 +42,11 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "linearCloneBlocked") (.int 1),
               QntExpr.eq (v "parkedFibers") (.int 0),
               QntExpr.eq (v "leasedArenaSlots") (.int 0),
+              QntExpr.eq (v "checkedOutSlabs") (.int 0),
+              QntExpr.eq (v "unwindReentryFaults") (.int 0),
               QntExpr.eq (v "pinnedCarriers") (.int 0),
-              QntExpr.eq (v "cancelledTickets") (.int 1),
+              QntExpr.eq (v "treeRaceWins") (.int 1),
+              QntExpr.eq (v "cancelledTickets") (.int 4),
               QntExpr.eq (v "tbFiveMrCount") (.int 1),
               QntExpr.eq (v "roceDoorbells") (.int 1),
               QntExpr.eq (v "roceWrsPosted") (.int 16),
@@ -57,7 +61,7 @@ def positiveSpec : QntSpec :=
       QntSpec.addRuns positiveRuns ]
     (QntSpec.empty "fabric_backends_and_oneshot_positive")
 
-/-! ## 6 Kernel-Checked Oracle-Preserving Red-Team Delta Mutants -/
+/-! ## 8 Kernel-Checked Oracle-Preserving Red-Team Delta Mutants -/
 
 def mutantOneshotStwGcOrDoubleResume : QntSpec :=
   mkOracleMutant positiveSpec "neg_oneshot_stw_gc_or_double_resume"
@@ -94,6 +98,17 @@ def mutantBlockingCarrierPinsCore : QntSpec :=
       { name := "bugPinCarrierDuringAsyncIo",
         updates := [("pinnedCarriers", .int 1)] })
 
+def mutantCancelLeaksScratchSlab : QntSpec :=
+  mkOracleMutant positiveSpec "neg_cancel_leaks_scratch_slab"
+    (QntSpec.replaceActionUpdate "cancelTreeRaceTicket"
+      "checkedOutSlabs" (v "checkedOutSlabs"))
+
+def mutantDynamicWindReentryCrash : QntSpec :=
+  mkOracleMutant positiveSpec "neg_dynamic_wind_reentry_crash"
+    (QntSpec.injectAction
+      { name := "bugTryFinallyAroundSrfi226Resume",
+        updates := [("unwindReentryFaults", .int 1)] })
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -124,6 +139,16 @@ theorem mutantBlockingCarrierPinsCore_preserves_oracle :
     mutantBlockingCarrierPinsCore.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
 
+theorem mutantCancelLeaksScratchSlab_preserves_oracle :
+    mutantCancelLeaksScratchSlab.vars = positiveSpec.vars ∧
+    mutantCancelLeaksScratchSlab.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantDynamicWindReentryCrash_preserves_oracle :
+    mutantDynamicWindReentryCrash.vars = positiveSpec.vars ∧
+    mutantDynamicWindReentryCrash.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.injectAction_oraclePreserving _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -131,8 +156,8 @@ def artifact : QntArtifact where
     "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
-    "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / SRFI-230 / Zero-GC,\n" ++
-    "// macOS TB5 librdma, Linux RoCEv2/IB libibverbs, and Huawei Ascend DaVinci P2P + 6 delta mutants."
+    "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
+    "// macOS TB5 librdma, Linux RoCEv2/IB libibverbs, and Huawei Ascend DaVinci P2P + 8 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -140,7 +165,9 @@ def artifact : QntArtifact where
       mutantRocePfcPauseStormDeadlock,
       mutantAscendSubFiveTwelveOrUbContention,
       mutantCancelLeaksArenaSlot,
-      mutantBlockingCarrierPinsCore ]
+      mutantBlockingCarrierPinsCore,
+      mutantCancelLeaksScratchSlab,
+      mutantDynamicWindReentryCrash ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot
