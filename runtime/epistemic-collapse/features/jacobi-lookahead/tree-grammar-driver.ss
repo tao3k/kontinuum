@@ -1107,18 +1107,40 @@
                      (df-em   (if df-on? (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (dflash-block-engine-emp-p-ewma s.dflash-opt))) 1000.0))) 0))
                      (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em))
                      (mtp-elig? (and (not hard-esc?) slot (SubMsDraftSlotIface? slot)))
+                     ;; Pillar 8B (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean` Section 2):
+                     ;; Universal M-tile cliff verify-cap + prefetch-preserving aux preemption across
+                     ;; `ec` and `suffix`/`trace-jit`, preventing `B=16` (`98-102 ms`) cliff spikes
+                     ;; and wasted ready DFlash GPU prefetch discards (`0-ULP` GPU verified).
+                     (aux-tau8-m  (if df-on? (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 8) 1000.0))) 2600))
+                     (aux-tau16-m (if df-on? (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 16) 1000.0))) 2600))
+                     (ec-eff-n    (if (fx> ec-n 1)
+                                    (dec.aux-verify-width-cliff-cap ec-n df-cap0 4500 aux-tau8-m aux-tau16-m)
+                                    ec-n))
+                     (fed-eff-n   (if (fx> fed-n 1)
+                                    (dec.aux-verify-width-cliff-cap fed-n df-cap0 (if tj-pre? 9000 4500) aux-tau8-m aux-tau16-m)
+                                    fed-n))
                      (sx-cand-ec?
-                       (dec.aux-preempt-dflash-admissible?
-                         ec-n df-cap0 df-on? df-pf-hit? (not df-cd?)
-                         (and (fx> ec-n 1)
-                              (or (and (not df-on?) (not mtp-elig?))
-                                  (fx>= ec-n df-smin)))))
+                       (and (dec.aux-preempt-dflash-admissible?
+                              ec-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                              (and (fx> ec-eff-n 1)
+                                   (or (and (not df-on?) (not mtp-elig?))
+                                       (fx>= ec-eff-n df-smin))))
+                            (dec.aux-preempt-prefetch-aware?
+                              ec-eff-n df-smin df-on? (not df-cd?) df-pf-hit? #f
+                              (and (fx> ec-eff-n 1)
+                                   (or (and (not df-on?) (not mtp-elig?))
+                                       (fx>= ec-eff-n df-smin))))))
                      (sx-cand-fed?
-                       (dec.aux-preempt-dflash-admissible?
-                         fed-n df-cap0 df-on? df-pf-hit? (not df-cd?)
-                         (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
-                              (or (and (not df-on?) (not mtp-elig?))
-                                  (fx>= fed-n df-smin) tj-pre?))))
+                       (and (dec.aux-preempt-dflash-admissible?
+                              fed-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                              (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
+                                   (or (and (not df-on?) (not mtp-elig?))
+                                       (fx>= fed-eff-n df-smin) tj-pre?)))
+                            (dec.aux-preempt-prefetch-aware?
+                              fed-eff-n df-smin df-on? (not df-cd?) df-pf-hit? tj-pre?
+                              (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
+                                   (or (and (not df-on?) (not mtp-elig?))
+                                       (fx>= fed-eff-n df-smin) tj-pre?)))))
                      (mtp-draft-us 0.0)
                      (mtp-admitted? #f))
               ;; Demand-driven ROI admission (`UnifiedSpeculativeRoiGateSafety`):
@@ -1127,13 +1149,13 @@
               (let-values (((v-n br-cnt g-nodes draft-src)
                             (cond (hard-esc? (values 1 0 0 'none))
                                   ((and sx-cand-ec? (or (not has-m?) (%pb-sx-roi-admit? s)))
-                                   (values ec-n ec-br 0 'other))
+                                   (values ec-eff-n (if (fx< ec-eff-n ec-n) 0 ec-br) 0 'other))
                                   ((and sx-cand-fed? (or (not has-m?) (%pb-sx-roi-admit? s)))
                                    (when fed-aux
-                                     (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
+                                     (do ((i 0 (fx+ i 1))) ((fx>= i fed-eff-n))
                                        (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
                                        (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
-                                   (values fed-n fed-br 0 'other))
+                                   (values fed-eff-n (if (fx< fed-eff-n fed-n) 0 fed-br) 0 'other))
                                   ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt) (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                    (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
                                      (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 'other)))
@@ -1654,9 +1676,13 @@
                                     s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn)))
                               (let ((t-gr0 (%now-us)))
                                 (when s.dflash-opt
-                                  (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
-                                        (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1)))
-                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other))
+                                  (let* ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
+                                         (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1))
+                                         (df-vlim (dec.tile-cliff-verify-cap
+                                                    df-cap0
+                                                    (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0))))
+                                                    350 aux-tau8-m aux-tau16-m)))
+                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other) df-vlim)
                                     (dflash-engine-observe-emitted-oov! s.dflash-opt out-accepted n-acc)))
                                 (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
                                   (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)

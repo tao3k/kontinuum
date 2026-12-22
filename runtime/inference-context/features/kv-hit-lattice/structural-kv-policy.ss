@@ -24,6 +24,7 @@
 
 (export
   +structural-kv-default-uniform-oopp-cap+
+  +structural-kv-plain-chat-uniform-cap+
   +structural-kv-max-gpu-slab-bytes+
   +structural-kv-max-host-anchor-bytes+
   +structural-kv-min-anchor-tokens+
@@ -33,9 +34,11 @@
   structural-kv-mount-geometry-admissible?
   structural-kv-live-oopp-compaction-admitted?
   structural-kv-uniform-oopp-guard?
+  structural-kv-turn-uniform-oopp-guard?
   StructuralKvTriggerPolicy.)
 
 (def +structural-kv-default-uniform-oopp-cap+ 8192)
+(def +structural-kv-plain-chat-uniform-cap+   1024)
 (def +structural-kv-max-gpu-slab-bytes+       (* 192 1024 1024)) ;; 192 MiB bounded GPU section slab pool
 (def +structural-kv-max-host-anchor-bytes+    (* 2048 1024 1024)) ;; 2.0 GiB bounded Host-RAM EMKV2 C4-layer checkpoints (0 B persistent GPU VRAM)
 (def +structural-kv-min-anchor-tokens+        32)
@@ -112,9 +115,28 @@
   (not (structural-kv-live-oopp-compaction-admitted?
          oopp-enabled? track #f n-pids uniform-reuse-cap)))
 
+;; Pillar 8A (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean` Section 1):
+;; Separates structural Org turns (`has-structural-org? = #t`, preserving 100% of
+;; Theorem 6 uniform KV geometry up to `org-uniform-cap = 8192`) from plain non-Org
+;; chat turns (`has-structural-org? = #f`, keeping short/medium multi-turn chats
+;; `<= plain-uniform-cap = 1024` uniform for instant Mode-0 prefix reuse while
+;; unlocking native Star-Causal OOPP on long plain prompts `> 1024`).
+(def (structural-kv-turn-uniform-oopp-guard?
+       (has-structural-org? : :boolean)
+       (oopp-enabled? : :boolean)
+       (track : :symbol)
+       (n-pids : :fixnum)
+       (org-uniform-cap : :fixnum := +structural-kv-default-uniform-oopp-cap+)
+       (plain-uniform-cap : :fixnum := +structural-kv-plain-chat-uniform-cap+)) => :boolean
+  (if has-structural-org?
+    (structural-kv-uniform-oopp-guard? oopp-enabled? track n-pids org-uniform-cap)
+    (or (not oopp-enabled?)
+        (fx<= n-pids plain-uniform-cap))))
+
 (.def StructuralKvTriggerPolicy.
   feature-name:                'inference-context/kv-hit-lattice/structural-kv-policy
   uniform-oopp-reuse-cap:      +structural-kv-default-uniform-oopp-cap+
+  plain-chat-uniform-oopp-cap: +structural-kv-plain-chat-uniform-cap+
   max-gpu-slab-bytes:          +structural-kv-max-gpu-slab-bytes+
   max-host-anchor-bytes:       +structural-kv-max-host-anchor-bytes+
   min-anchor-tokens:           +structural-kv-min-anchor-tokens+
@@ -123,6 +145,7 @@
   .admit-section-hit?:         structural-kv-admit-section-hit?
   .mount-geometry-admissible?: structural-kv-mount-geometry-admissible?
   .oopp-compaction-admitted?:  structural-kv-live-oopp-compaction-admitted?
-  .uniform-oopp-guard?:        structural-kv-uniform-oopp-guard?)
+  .uniform-oopp-guard?:        structural-kv-uniform-oopp-guard?
+  .turn-uniform-oopp-guard?:   structural-kv-turn-uniform-oopp-guard?)
 
 (force-object StructuralKvTriggerPolicy.)

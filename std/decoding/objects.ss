@@ -134,6 +134,13 @@
   ast-dflash-unavailable-rescue-admissible?/explain
   ast-dflash-unavailable-rescue-admissible?/meta
   ast-rescue-effective-width
+  aux-verify-width-cliff-cap
+  aux-verify-width-cliff-cap/cfg
+  aux-verify-width-cliff-cap/meta
+  aux-preempt-prefetch-aware?
+  aux-preempt-prefetch-aware?/explain
+  aux-preempt-prefetch-aware?/meta
+  dead-token-horizon-cap
   BpatGovernorRulePack.
   DflashRulePack.
   Eagle3RulePack.
@@ -1062,6 +1069,70 @@
     (fxmin ast-len df-cap)
     1))
 
+;; Pure Lean-bound Universal Auxiliary Drafter M-Tile Cliff Verify-Cap Law
+;; (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean` Section 2):
+;; prevents speculative auxiliary drafters (`ec`, `suffix`, `trace-jit`) from crossing
+;; the `M_tile = 8` hardware cliff (`B=16`, `+80..+100%` latency) unless conservative
+;; expected gain strictly dominates `tau16 / tau8`.
+(decoding-law aux-verify-width-cliff-cap
+  stage:      topology
+  law:        'Pillar8PlainChatOoppAuxCliffAndHorizonLaw.auxVerifyWidthCliffCap
+  invariants: '(bounded-by-inputs m-tile-cliff-dominance lossless-0ulp)
+  sealed:     ((min-tile-quantum 2))
+  tunable:    ((aux-cliff-tile-m 8 (4 16) tokens))
+  inputs:     ((aux-n : :fixnum)
+               (raw-cap : :fixnum)
+               (r-bps : :fixnum)
+               (tau8-milli : :fixnum)
+               (tau16-milli : :fixnum))
+  output:     :fixnum
+  body:
+    (let* ((eff-n (fxmin (fxmax 1 aux-n) (fxmax 1 raw-cap)))
+           (tm    (fxmax min-tile-quantum aux-cliff-tile-m)))
+      (cond
+        ((fx<= eff-n tm) eff-n)
+        ((fx<= tau16-milli tau8-milli) eff-n)
+        ((or (fx<= tau8-milli 0) (fx<= r-bps 0)) tm)
+        (else
+         (let* ((base-w     (* tm 10000))
+                (extra-gain (* (fx- eff-n tm) r-bps)))
+           (if (> (* (+ base-w extra-gain) tau8-milli)
+                  (* base-w tau16-milli))
+             eff-n
+             tm))))))
+
+;; Pure Lean-bound Prefetch-Preserving Auxiliary Preemption Gate
+;; (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean` Section 2):
+;; never discards an already-paid ready DFlash GPU prefetch (`df-pf-hit? = #t`)
+;; unless an exact `trace-jit` match dominates (`tj-pre? = #t`) or DFlash is inactive.
+(decoding-gate-chain aux-preempt-prefetch-aware?
+  authority:  'prefetch-preserving-aux-arbiter
+  invariants: '(zero-wasted-ready-prefetch-discards lossless-0ulp)
+  inputs:     ((aux-n : :fixnum)
+               (min-len : :fixnum)
+               (df-on? : :boolean)
+               (df-ready? : :boolean)
+               (df-pf-hit? : :boolean)
+               (tj-pre? : :boolean)
+               (base-eligible? : :boolean))
+  rules:
+    (((or (not base-eligible?) (fx<= aux-n 1)) => (reject aux-ineligible-or-trivial))
+     ((or (not df-on?) (not df-ready?)) => (allow dflash-inactive-aux-fallback))
+     ((and df-pf-hit? (not tj-pre?)) => (reject preserve-ready-dflash-prefetch))
+     ((and df-pf-hit? tj-pre? (fx< aux-n min-len)) => (reject tj-too-short-for-prefetch-discard))
+     ((or tj-pre? (fx>= aux-n min-len)) => (allow aux-preempt-admitted))
+     (else => (reject aux-below-min-len))))
+
+;; Pure Lean-bound Dead-Token Horizon Conservation Law
+;; (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean` Section 3):
+;; rounds `min(cfg-blk, max-verify-cap)` down to the canonical diffusion block bucket
+;; `{4, 8, 16}` so DFlash never diffuses provably unverifiable dead tokens (`j >= max-verify-cap`).
+(def (dead-token-horizon-cap (cfg-blk : :fixnum) (max-verify-cap : :fixnum := 0)) => :fixnum
+  (let ((raw (if (fx> max-verify-cap 0) (fxmin cfg-blk max-verify-cap) cfg-blk)))
+    (cond ((fx>= raw 16) 16)
+          ((fx>= raw 8)   8)
+          (else           4))))
+
 ;; Canonical Feature Rule Packs (0 sealed leakage; unified schema & audit ledger).
 (decoding-rule-pack BpatGovernorRulePack.
   pack-id:  'bpat-governor
@@ -1073,10 +1144,10 @@
 (decoding-rule-pack DflashRulePack.
   pack-id:  'dflash
   laws:     (predraft-h-cap-mbits/meta prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta
-             tile-cliff-verify-cap/meta)
+             tile-cliff-verify-cap/meta aux-verify-width-cliff-cap/meta)
   gates:    (prefetch-launch-admissible?/meta roi-observe-admissible?/meta
              inram-eblk-probation-wakeup?/meta spine-tip-extension-admissible?/meta
-             tile-cliff-crossing-admissible?/meta)
+             tile-cliff-crossing-admissible?/meta aux-preempt-prefetch-aware?/meta)
   arbiters: (multi-drafter-wave-arbitrate/meta multi-drafter-ast-wave-arbitrate/meta))
 
 (decoding-rule-pack Eagle3RulePack.
@@ -1179,6 +1250,9 @@
   pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?
   tile-cliff-ok?:    tile-cliff-crossing-admissible?
   tile-cliff-cap:    tile-cliff-verify-cap
+  aux-cliff-cap:     aux-verify-width-cliff-cap
+  aux-preempt-pf?:   aux-preempt-prefetch-aware?
+  dead-horizon-cap:  dead-token-horizon-cap
   rule-pack:         DflashRulePack.
   tunable-schema:    (decoding-rule-pack-tunable-schema DflashRulePack.))
 

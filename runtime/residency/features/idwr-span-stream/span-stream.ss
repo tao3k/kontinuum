@@ -661,7 +661,10 @@
                                        (else
                                         (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                                           (cons (:- tot :fixnum) (:- sv :fixnum)))))))))))))))
-                    verify-track: vtrack n-pids: n-pids org-spine-spans: sp-sps)))
+                    verify-track: vtrack n-pids: n-pids org-spine-spans: sp-sps
+                    has-structural-org?: (and (ics-resolved-turn-envelope? t-env)
+                                              (or (ics-resolved-turn-envelope-has-org-structure? t-env)
+                                                  (ics-resolved-turn-envelope-has-org-c4-layers? t-env))))))
                 (lambda (_deny) (cons -99 0))
                 #f 'primary-gen #f wbox))
              (ntok (:- (car res) :fixnum))

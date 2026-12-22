@@ -86,6 +86,9 @@
           ast-rescue-effective-width:  impl.ast-rescue-effective-width
           tile-cliff-crossing-ok?:     impl.tile-cliff-crossing-admissible?
           tile-cliff-verify-cap:       impl.tile-cliff-verify-cap
+          aux-verify-width-cliff-cap:  impl.aux-verify-width-cliff-cap
+          aux-preempt-prefetch-aware?: impl.aux-preempt-prefetch-aware?
+          dead-token-horizon-cap:      impl.dead-token-horizon-cap
           streaming-ast-proto:         impl.StreamingAstDecodingProto.
           rule-packs:                  (list impl.BpatGovernorRulePack.
                                              impl.DflashRulePack.

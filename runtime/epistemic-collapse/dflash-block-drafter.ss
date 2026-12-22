@@ -533,7 +533,8 @@
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum)
                                  (acc-nodes #f) (next-anchor : :fixnum := -1)
-                                 (preempted-by-aux? : :boolean := #f)) => :void
+                                 (preempted-by-aux? : :boolean := #f)
+                                 (max-verify-cap : :fixnum := 0)) => :void
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
@@ -543,7 +544,7 @@
                (need-k  (dflash-horizon-realized-demand n-acc prop-n))
                (nobs    (fx+ e.horizon-obs-waves 1))
                (nsat    (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
-               (nblk    (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))
+               (nblk    (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat max-verify-cap)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 n-acc (fl+ 1.0 e.last-p1-prob) spine-w))
           (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 n-acc e.last-el spine-w))

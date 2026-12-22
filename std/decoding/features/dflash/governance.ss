@@ -369,8 +369,9 @@
        (cur-blk : :fixnum)
        (max-need-k : :fixnum)
        (obs-waves : :fixnum)
-       (sat-streak : :fixnum)) => :fixnum
-  (let* ((top (cond ((fx>= cfg-blk 16) 16) ((fx>= cfg-blk 8) 8) (else 4)))
+       (sat-streak : :fixnum)
+       (max-verify-cap : :fixnum := 0)) => :fixnum
+  (let* ((top (dec.dead-token-horizon-cap cfg-blk max-verify-cap))
          (cur (fxmin top (cond ((fx>= cur-blk 16) 16) ((fx>= cur-blk 8) 8) (else 4)))))
     (cond
       ((fx<= top 8) top)

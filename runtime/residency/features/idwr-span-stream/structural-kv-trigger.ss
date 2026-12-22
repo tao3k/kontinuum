@@ -54,6 +54,7 @@
                  +six-law-track-star-causal-routed-top-m+)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/structural-kv-policy
                  +structural-kv-default-uniform-oopp-cap+
+                 +structural-kv-plain-chat-uniform-cap+
                  +structural-kv-max-gpu-slab-bytes+
                  +structural-kv-max-host-anchor-bytes+
                  +structural-kv-min-anchor-tokens+
@@ -63,6 +64,7 @@
                  structural-kv-mount-geometry-admissible?
                  structural-kv-live-oopp-compaction-admitted?
                  structural-kv-uniform-oopp-guard?
+                 structural-kv-turn-uniform-oopp-guard?
                  StructuralKvTriggerPolicy.)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
                  ics-org-element-section-spec-id
@@ -105,6 +107,7 @@
 
 (export
   +structural-kv-default-uniform-oopp-cap+
+  +structural-kv-plain-chat-uniform-cap+
   +structural-kv-max-gpu-slab-bytes+
   +structural-kv-max-host-anchor-bytes+
   +structural-kv-min-anchor-tokens+
@@ -114,6 +117,7 @@
   structural-kv-mount-geometry-admissible?
   structural-kv-live-oopp-compaction-admitted?
   structural-kv-uniform-oopp-guard?
+  structural-kv-turn-uniform-oopp-guard?
   StructuralKvTriggerPolicy.
   with-structural-six-law-oopp
   (struct-out structural-section-slab-entry)
@@ -131,17 +135,20 @@
   structural-kv-capture-origin-anchor!)
 
 ;; Wavefront Six-Law OOPP Uniform Geometry Actuator Wrapper:
-;; queries pure `structural-kv-uniform-oopp-guard?` from `Runtime.InferenceContext`
-;; and enforces uniform per-layer KV geometry via `with-six-law-oopp-context`.
+;; queries pure `structural-kv-turn-uniform-oopp-guard?` from `Runtime.InferenceContext`
+;; and enforces uniform per-layer KV geometry on structural Org turns (`has-structural-org? = #t`)
+;; and short/medium plain multi-turn chats (`<= 1024` tokens), while unlocking native
+;; Star-Causal OOPP on long plain non-Org prompts (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean`).
 (def (with-structural-six-law-oopp
        thunk
        verify-track: (vtrack : :symbol := 'strict-bit-zero-ulp)
        n-pids: (n-pids : :fixnum := 0)
        force-uniform?: (force-uniform? : :boolean := #f)
-       org-spine-spans: (spine-spans : :list := '()))
+       org-spine-spans: (spine-spans : :list := '())
+       has-structural-org?: (has-org? : :boolean := #t))
   (let* ((uniform? (or force-uniform?
-                       (structural-kv-uniform-oopp-guard?
-                         (and (oopp-prefill-enabled?) #t) vtrack n-pids)))
+                       (structural-kv-turn-uniform-oopp-guard?
+                         has-org? (and (oopp-prefill-enabled?) #t) vtrack n-pids)))
          (sl-track (if uniform?
                      +six-law-track-flat-strict-zero-ulp+
                      +six-law-track-star-causal-routed-top-m+)))

@@ -120,7 +120,19 @@
       ;; Standard multi-turn window (<= 8192 tokens) stays uniform & reusable
       (check (structural-kv-live-oopp-compaction-admitted? #t 'measure-conserving-splice #f 3200 8192) => #f)
       ;; Massive ephemeral overflow (> 8192) under measure-conserving-splice admits OOPP compaction
-      (check (structural-kv-live-oopp-compaction-admitted? #t 'measure-conserving-splice #f 12000 8192) => #t))
+      (check (structural-kv-live-oopp-compaction-admitted? #t 'measure-conserving-splice #f 12000 8192) => #t)
+      ;; Pillar 8A: Plain-Chat vs Structural-Org Six-Law OOPP Separation
+      ;; Org turns (`has-org = #t`) preserve exact Theorem 6 uniform reuse up to 8192
+      (check (structural-kv-turn-uniform-oopp-guard? #t #t 'strict-bit-zero-ulp 2677) => #t)
+      (check (structural-kv-turn-uniform-oopp-guard? #t #t 'measure-conserving-splice 3200) => #t)
+      (check (structural-kv-turn-uniform-oopp-guard? #t #t 'measure-conserving-splice 12000) => #f)
+      ;; Short/medium plain non-Org chat (`<= 1024`) stays uniform for Mode-0 prefix reuse
+      (check (structural-kv-turn-uniform-oopp-guard? #f #t 'strict-bit-zero-ulp 52) => #t)
+      (check (structural-kv-turn-uniform-oopp-guard? #f #t 'strict-bit-zero-ulp 1024) => #t)
+      ;; Long plain non-Org chat (`> 1024`, e.g. 2677t) unlocks native Star-Causal OOPP!
+      (check (structural-kv-turn-uniform-oopp-guard? #f #t 'strict-bit-zero-ulp 2677) => #f)
+      ;; OOPP disabled fails closed to uniform regardless of prompt length
+      (check (structural-kv-turn-uniform-oopp-guard? #f #f 'strict-bit-zero-ulp 2677) => #t))
 
     (test-case "6. Structural Turn Envelope C4 Reorder Detection + Cross-Experiment Shared Stratum-0 Anchor"
       (let* ((doc-ab (string-append
