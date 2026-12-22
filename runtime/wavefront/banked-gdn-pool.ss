@@ -74,7 +74,7 @@
     policy (fxmax 1 (fxmin max-uma-bytes +banked-gdn-pool-max-uma-bytes+))
     #f #f 0 0 0 0 0 0 0))
 
-;; Pure O(1) fastpath matching Lean Theorem 50 & `[RED-NEG 48a]`.
+;; Pure O(1) direct path matching Lean Theorem 50 & `[RED-NEG 48a]`.
 (def (%default-admissible-reuse? (p : banked-gdn-pool) prog (req-k : :fixnum)) => :boolean
   (and (not (not p.bank))
        (eq? p.owner-prog prog)
@@ -83,7 +83,7 @@
        (fx<= req-k p.cap-k)
        (<= p.active-bytes p.max-uma-bytes)))
 
-;; Pure O(1) fastpath matching Lean `bankPoolWaveZeroAdmissible` & `[RED-NEG 48b]`.
+;; Pure O(1) direct path matching Lean `bankPoolWaveZeroAdmissible` & `[RED-NEG 48b]`.
 (def (%default-wave-zero-admissible? (p : banked-gdn-pool) prog (req-k : :fixnum)) => :boolean
   (and (not (not p.bank))
        (eq? p.owner-prog prog)

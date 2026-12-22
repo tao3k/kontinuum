@@ -315,7 +315,7 @@
             (with-commit-barrier 'moe-wave-commit
               (lambda () (shift-one-shot-to-control-prompt prompt-tok (lambda (_k _promote) 'illegal)))))
           (lambda (_v) 'never))))
-    ;; Phase 1: Walk every request. Cold-expert requests suspend immediately via
+    ;; Walk every request. Cold-expert requests suspend immediately via
     ;; `shift-one-shot-to-control-prompt`; hot requests execute immediately!
     (for-each
       (lambda (req)
@@ -363,7 +363,7 @@
              (m0   (car (vector-ref p0 4))))
         (let-values (((hit? _v) (moe-residency-lookup-expert view l0 t0id m0)))
           (set! hot-before? (not hit?)))))
-    ;; Phase 2: Await async Chase-Lev WSDeque hydration and resume each parked
+    ;; Await async Chase-Lev WSDeque hydration and resume each parked
     ;; one-shot continuation exact-once.
     (for-each ws-pool-await-async! ws-handles)
     (for-each

@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
-        :tao3k/kontinuum/server/http-plane/decision-head-adapter
+        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank)
 
 (export post-bandwidth-governance-test)

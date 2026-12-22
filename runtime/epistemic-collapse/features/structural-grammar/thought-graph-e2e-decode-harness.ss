@@ -604,7 +604,7 @@
                           fg-waiting: 0
                           host-pressure: 0
                           emmu-opt: emmu))
-             ;; Phase 4A: Warm `GPU-26B` Multi-Tenant Paraphrased Turn (`0 < d_FWHT <= 16`)
+             ;; Warm `GPU-26B` Multi-Tenant Paraphrased Turn (`0 < d_FWHT <= 16`)
              ;; -> Hits Tier-L0 `EpistemicTlbSlab.` in `epistemic-decode-run!` (`0` GPU waves, `0 B` DRAM, `NSR = 1.0`)!
              (rcpt-warm
                (run-unified-epistemic-decode-turn!
@@ -615,7 +615,7 @@
                  fwht-pool-opt: (byzantine-capsule-mesh-node-fwht-pool node-26b)
                  emmu-opt: emmu
                  base-wave-bytes: 2200000000))
-             ;; Phase 4B: Autonomy Firewall (`completeness-mode: 'intent-open`)
+             ;; Autonomy Firewall (`completeness-mode: 'intent-open`)
              ;; -> Deterministically blocked from silent Tier-L0 commit (`intent-open-blocks == 1`)!
              (rcpt-open
                (run-unified-epistemic-decode-turn!

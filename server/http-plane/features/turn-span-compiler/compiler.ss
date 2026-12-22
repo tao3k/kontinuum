@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/http-plane/turn-span-compiler
+;;; Namespace: :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
 ;;; Feature:   Zero-Config Transparent OpenAI Request Decomposer, `Std.Cache`
 ;;;            Workspace Suffix-Automaton Store, Zero-Alloc `LiveSseSpanEmitter`
 ;;;            (`SpanEmitterIface` over `SseEncoderIface`), and Unified
@@ -42,8 +42,8 @@
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
-        "epistemic-short-circuit-adapter.ss"
-        "http-five-tier-router.ss"
+        "../short-circuit/bridge.ss"
+        "../../http-five-tier-router.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-buffered-writer-flush! host-transport-buffered-writer-write))
 
 (export
@@ -52,7 +52,7 @@
   decompose-openai-messages-cones default-workspace-suffix-cache WorkspaceSuffixCacheCollector.
   workspace-suffix-drafter-for-turn! compile-turn-span-plan-from-openai
   default-http-span-kernel-supervisor reset-default-http-span-kernel-supervisor!
-  serve-openai-span-turn-actor! try-serve-openai-span-fast-path! try-serve-openai-zero-gpu-under-pressure!
+  serve-openai-span-turn-actor! try-serve-openai-span-direct! try-serve-openai-zero-gpu-under-pressure!
   default-http-mcone-hole-supervisor reset-default-http-mcone-hole-supervisor!
   compile-mcone-hole-dag-from-openai serve-openai-mcone-turn-actor!
   default-http-fastweight-supervisor reset-default-http-fastweight-supervisor!
@@ -61,7 +61,7 @@
   serve-openai-bitplane-fw-turn-actor! try-match-openai-symbolic-fastweight
   ensure-http-serving-convergence-armed! default-http-serving-convergence-supervisor
   reset-default-http-serving-convergence-supervisor! serve-openai-serving-convergence-turn!
-  (import: "http-five-tier-router.ss") turn-span-compiler-fault-count reset-turn-span-compiler-fault-count!)
+  (import: "../../http-five-tier-router.ss") turn-span-compiler-fault-count reset-turn-span-compiler-fault-count!)
 (def *turn-span-compiler-fault-count* (make-atomic-fxbox 0)) (def (turn-span-compiler-fault-count) => :fixnum (atomic-fxbox-ref *turn-span-compiler-fault-count* (memory-order acquire))) (def (reset-turn-span-compiler-fault-count!) => :void (atomic-fxbox-set! *turn-span-compiler-fault-count* 0 (memory-order release)) (void)) (def (%turn-span-compiler-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *turn-span-compiler-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ============================================================================
@@ -463,7 +463,7 @@
       (values plan summary))))
 
 ;; ============================================================================
-;; 4. Supervised HTTP Span-First Actor Kernel Singleton & Fast-Path Entrypoint
+;; 4. Supervised HTTP Span-First Actor Kernel Singleton & direct path Entrypoint
 ;; ============================================================================
 
 ;; REQ-DELC-66: Lock-free CAS atomic-box supervisor singletons (ZERO mutexes!).
@@ -500,7 +500,7 @@
 (def (serve-openai-span-turn-actor! (sup : span-kernel-supervisor) (treq : span-turn-request)) => span-turn-receipt
   (serve-span-turn-via-actor! sup treq))
 
-;; Unified zero-config HTTP 5-Tier fast-path entrypoint for `/v1/chat/completions`
+;; Unified zero-config HTTP 5-Tier direct path entrypoint for `/v1/chat/completions`
 ;; and `/v1/completions`: compiles the request's 52-bit causal cones & CLOS-MOP
 ;; regime, bypasses in `<1 us` on `ColdNoveltyRegime.`, serves Tier 0 (L0 Exact)
 ;; and Tier 1 (Complete Symbolic Fast-Weight) with ZERO actor hops via
@@ -508,7 +508,7 @@
 ;; Fast-Weight / explicit `hole_template` -> M-Cone hole fill), Tier 3 (Byte-DFA
 ;; forced-span + suffix drafter), and Tier 4 (progressive `.kbp` bit-plane) when
 ;; mounted, and returns `(values served? compiled-plan signal-summary)`.
-(def (try-serve-openai-span-fast-path! resp
+(def (try-serve-openai-span-direct! resp
                                        (is-chat? : :boolean)
                                        (stream? : :boolean)
                                        (req-id : :string)

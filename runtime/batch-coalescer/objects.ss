@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Continuous Batching Micro-Batch Coalescer, RadixTree + Continuum TTL
-;;; Prefix Cache, Autellix PLAS Fast-Path Scheduler, and 152k-Vocab Bitset Masking.
+;;; Prefix Cache, Autellix PLAS direct path Scheduler, and 152k-Vocab Bitset Masking.
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
@@ -100,7 +100,7 @@
         st-ok?
         live-after))))
 
-;;; Verifies Fast-Path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL
+;;; Verifies direct path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL
 ;;; protection against premature LRU eviction + Autellix PLAS vs FIFO speedup.
 (def (run-radix-ttl-and-plas-scenario)
   => radix-plas-report

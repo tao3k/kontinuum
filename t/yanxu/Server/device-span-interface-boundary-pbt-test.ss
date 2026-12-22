@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
         :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         (rename-in (only-in :tao3k/kontinuum/server/http-plane/objects library-roots) (library-roots http-library-roots))
         (rename-in (only-in :tao3k/kontinuum/server/compute-plane/objects library-roots) (library-roots comp-library-roots))
         (rename-in (only-in :tao3k/kontinuum/server/continuation-plane/objects library-roots) (library-roots cont-library-roots))
@@ -161,4 +161,4 @@
       (check (procedure? cir-run-device-residual-scorer!) => #t)
       (check (procedure? cir-render-proof-via-device!) => #t)
       (check (procedure? try-serve-causal-ir-request!) => #t)
-      (check (procedure? try-serve-openai-span-fast-path!) => #t))))
+      (check (procedure? try-serve-openai-span-direct!) => #t))))

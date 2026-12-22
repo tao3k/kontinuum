@@ -75,7 +75,7 @@
           ("wake_signals" 0)
           ("wake_skipped_active" 0)
           ("batched_flushes" (atomic-fxbox-ref *post-batch-flushes* (memory-order acquire)))
-          ("ascii_fastpath_hits" (atomic-fxbox-ref *post-ascii-fast* (memory-order acquire)))
+          ("ascii_direct_hits" (atomic-fxbox-ref *post-ascii-fast* (memory-order acquire)))
           ("inline_fallbacks" (atomic-fxbox-ref *post-inline-fallbacks* (memory-order acquire)))
           ("worker_restarts" (atomic-fxbox-ref *post-worker-restarts* (memory-order acquire)))
           ("worker_stops" (atomic-fxbox-ref *post-worker-stops* (memory-order acquire)))

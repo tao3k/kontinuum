@@ -324,7 +324,7 @@
 
 ;; Fail-closed shutdown gate: rejects late enqueues once shutdown is active
 ;; without mutating the ingress queue or inflating `s.queued-reqs`.
-;; Zero `s.q-mutex` acquisition on BOTH busy fast-path AND sleeping wakeup!
+;; Zero `s.q-mutex` acquisition on BOTH busy direct path AND sleeping wakeup!
 (def (enqueue-request! (st : server-state) (req : gen-req) (lane : :symbol := 'peer))
   => :void
   (using (s st :- server-state)

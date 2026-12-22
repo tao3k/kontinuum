@@ -96,7 +96,7 @@
                 (decl float dtb (ref dt_bias hv))
                 (decl uint act_k (bit-and gate_act (u 1)))
                 (decl bool tree_m (and (!= (bit-and gate_act (u 4)) (u 0)) (<= B (u 8))))
-                ;; Phase 2 (`P2-2c`): separate causal register chunk advance (`adv_s`) from
+                ;; (): separate causal register chunk advance (`adv_s`) from
                 ;; DRAM `S_all` writeback (`write_s`), so `gate_act & 2 != 0` (`gdn_ro = 1`)
                 ;; performs ZERO DRAM `S_all` writes for ALL `B <= 64`!
                 (decl bool adv_s   (and (not tree_m) (or (== (bit-and gate_act (u 2)) (u 0)) (> B (u 8)))))

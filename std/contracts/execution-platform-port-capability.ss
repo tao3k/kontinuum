@@ -91,7 +91,7 @@
       (lp (cdr xs))))
   (make-atomic-box initial-alist))
 
-;; Fast-path `eq?` scan for symbol keys (all platform IDs); `equal?` fallback for general keys.
+;; direct path `eq?` scan for symbol keys (all platform IDs); `equal?` fallback for general keys.
 (def (%alist-assoc-equal key xs)
   (if (symbol? key)
     (let lp ((cur xs))

@@ -47,7 +47,7 @@
   speculative-cold-suffix-wave-admissible?
   exact-pruner-wave-admissible?
   dense-pvm-live-profile
-  spec-tree-topological-fast-path-admissible?
+  spec-tree-topological-direct-admissible?
   stratum-turn-boundaries-admissible?
   stratum-turn-boundary-offset-valid?)
 
@@ -737,14 +737,14 @@
     'direct-proj
     'disabled))
 
-;; Constitutional `54.02` Topological Spec-Tree Fast-Path Gate (`SAC-41`):
+;; Constitutional `54.02` Topological Spec-Tree direct path Gate (`SAC-41`):
 ;; admits O(n) single-pass bitmask ancestor & retraction-cone certification
 ;; (proved bit-for-bit equivalent to `:gerbil-ascent` Semi-Naive Datalog in
 ;; `LiveServingDecodeEfficiencySafety.lean`) strictly when `1 <= n <= 64`,
 ;; `parents[0] == -1`, every `i in [1..n-1]` satisfies `0 <= parents[i] < i`,
 ;; and every retracted seed lies in `[0..n-1]`. Any cyclic, forward-edge, or
 ;; malformed graph fails closed to full `:gerbil-ascent` Datalog.
-(def (spec-tree-topological-fast-path-admissible?
+(def (spec-tree-topological-direct-admissible?
        (n-nodes : :fixnum)
        (root-parent : :fixnum)
        (all-parents-backward? : :boolean)

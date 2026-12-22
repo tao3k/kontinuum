@@ -412,7 +412,7 @@
        (fx= (%get-le32 raw 24) (emmu-disk-store-tokens-per-block st))
        (fx= (%get-le32 raw 28) 0)))
 
-;; Lock-free on-disk integrity check for dedup fast-path: verifies non-following
+;; Lock-free on-disk integrity check for dedup direct path: verifies non-following
 ;; lstat regular file, exact length, header fields/reserved word, and payload SHA-256
 ;; so in-place corrupted `.kslab` files are overwritten/self-healed rather than skipped.
 (def (%valid-kslab-on-disk? (st : emmu-disk-store) (path : :string)
@@ -442,7 +442,7 @@
         (let* ((k32  (subu8vector key-u8 key-off (fx+ key-off 32)))
                (khex (%hex-encode k32))
                (path (%entry-path st khex))
-               ;; Fast-path dedup candidate check under short lock (never calls arena/IO hash).
+               ;; direct path dedup candidate check under short lock (never calls arena/IO hash).
                (fast-tick
                 (with-disk-store-lock (emmu-disk-store-mu st)
                   (if (not (%store-open? st))

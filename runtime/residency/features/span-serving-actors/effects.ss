@@ -375,7 +375,7 @@
 ;; Full compile-time certified serving effect bus uniting:
 ;;   - Zero-capture `'tail-resumptive`: `emit-span`, `resolve-span`, `entropy-gate`, `acquire-lease`
 ;;   - Zero-capture `'abort-only`:      `abort-turn` (fails closed, never resumes `k`)
-;;   - Linear `'one-shot` CAS resume:   `await-gpu-wave` (suspends fiber ONLY on GPU wave)
+;;   - Linear `'one-shot` CAS resume:   `await-gpu-wave` (suspends actor ONLY on GPU wave)
 ;;   - Multi-shot COW `fork-effect-k!`: `fork-actor` (clones continuation cleanly with QSBR pin)
 (def (with-full-span-serving-effects (on-emit    : :procedure)
                                      (on-resolve : :procedure)

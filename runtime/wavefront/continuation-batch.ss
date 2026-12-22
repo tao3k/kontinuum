@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme Actor-Fanout Fiber & Native SRFI-226 Delimited Continuation
+;;; Pure-Scheme Actor-Fanout actor & Native SRFI-226 Delimited Continuation
 ;;; Batch Execution Runtime (`runtime/wavefront/continuation-batch.ss`, ADR-0151).
 ;;;
 ;;; Formal Grounding:
@@ -14,7 +14,7 @@
 ;;;   `kont_mtl_graph_forward_batch`, `kont_mtl_graph_forward_plan` — all purged & forbidden)
 ;;;   with a genuine POO prototype hierarchy + incremental `.+` inheritance + 3-in-1
 ;;;   `json-proto` policy driving only stateless async Metal command-buffer tickets:
-;;;     1. `eff-yield-gpu-ticket!` — non-blocking ticket poll + `(thread-yield!)` fiber overlap
+;;;     1. `eff-yield-gpu-ticket!` — non-blocking ticket poll + `(thread-yield!)` actor overlap
 ;;;     2. `eff-capture-layer-continuation!` — native atomic one-shot SRFI-226 capture at L_exit
 ;;;     3. `eff-resume-batched-tail!` — epoch-fenced, multi-stream-checked, one-shot tail resume
 ;;;     4. `eff-abort-wave!` — `abort-to-control-prompt` releasing active GPU tickets cleanly
@@ -73,7 +73,7 @@
   check-uma-zero-pagefault-budget
   check-platform-memory-budget
   process-major-page-faults
-  ;; Backend-agnostic pure-Scheme async fiber actuator driver (ANY backend, zero C/Metal FFI!)
+  ;; Backend-agnostic pure-Scheme async actor actuator driver (ANY backend, zero C/Metal FFI!)
   make-continuation-forward-fn continuation-batch-fault-count reset-continuation-batch-fault-count!)
 (def *continuation-batch-fault-count* (make-atomic-fxbox 0)) (def (continuation-batch-fault-count) => :fixnum (atomic-fxbox-ref *continuation-batch-fault-count* (memory-order acquire))) (def (reset-continuation-batch-fault-count!) => :void (atomic-fxbox-set! *continuation-batch-fault-count* 0 (memory-order release)) (void)) (def (%continuation-batch-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *continuation-batch-fault-count* 1 (memory-order relaxed)) #f)
 
@@ -90,7 +90,7 @@
         yield-sleep-after:          [Integer default: 128]
         yield-sleep-us:             [Integer default: 50]
         max-inflight-tickets:       [Integer default: 4]
-        overlap-aux-fiber?:         [Bool    default: #t]
+        overlap-aux-actor?:         [Bool    default: #t]
         enable-stochastic-spec?:    [Bool    default: #t]
         prob-scale:                 [Integer default: 1000000]
         ;; Adaptive `0` sentinel: resolve UMA ceiling from live OS hardware telemetry (ZERO hardcoded machine RAM!).
@@ -128,7 +128,7 @@
   (waves-completed
    waves-aborted
    strata-submitted
-   fiber-yields
+   actor-yields
    aux-overlaps
    cont-captures
    cont-resumes
@@ -152,7 +152,7 @@
    waves-completed
    waves-aborted
    strata-submitted
-   fiber-yields
+   actor-yields
    aux-overlaps
    cont-captures
    cont-resumes
@@ -182,7 +182,7 @@
     (%sched-state-waves-completed st)
     (%sched-state-waves-aborted st)
     (%sched-state-strata-submitted st)
-    (%sched-state-fiber-yields st)
+    (%sched-state-actor-yields st)
     (%sched-state-aux-overlaps st)
     (%sched-state-cont-captures st)
     (%sched-state-cont-resumes st)
@@ -344,7 +344,7 @@
 ;; -------------------------------------------------------------------------
 
 (.def (BatchContinuationScheduler. self [DefaultBatchContinuationPolicyJson])
-  ;; Effect 1: Non-blocking poll + Gambit Actor-Fanout cooperative fiber yield + breaker-aware exit.
+  ;; Effect 1: Non-blocking poll + Gambit Actor-Fanout cooperative actor yield + breaker-aware exit.
   .await-ticket!:
   (lambda (st poll-fn wait-fn ticket)
     (let* ((spins  (.@ self poll-spin-iters))
@@ -361,7 +361,7 @@
            ((not (exec-residency-current-ticket-wait-continue? y 0))
             (wait-fn ticket)) ; residency breaker OPEN or yield budget exhausted — drain cleanly
            (else
-            (%sched-state-fiber-yields-set! st (+ (%sched-state-fiber-yields st) 1))
+            (%sched-state-actor-yields-set! st (+ (%sched-state-actor-yields st) 1))
             (if (actor-exec-coop-yield-enabled? 'gpu-ticket-pending)
               (actor-exec-actor-yield!
                 (:- (current-wave-actor-scheduler) kont-actor-scheduler)
@@ -429,7 +429,7 @@
 
   ;; Full wave execution over stateless async GPU actuator callbacks inside delimited prompts.
   ;; Supports:
-  ;;   - optional `aux-thunk` overlapped on a concurrent Actor-Fanout fiber while the GPU executes!
+  ;;   - optional `aux-thunk` overlapped on a concurrent Actor-Fanout actor while the GPU executes!
   ;;   - optional `on-stratum-fn`: `(stratum-idx op-end) -> 'continue | 'abort | 'capture`
   ;;   - optional `exit-op` cut point for live early-exit continuation capture/resume!
   .run-wave!:
@@ -452,7 +452,7 @@
                (strata  (compute-op-strata n-ops op-kind-fn lpcb exit-op))
                (aux-box (make-atomic-box #f))
                (aux-h   (and aux-thunk
-                             (.@ self overlap-aux-fiber?)
+                             (.@ self overlap-aux-actor?)
                              (begin
                                (%sched-state-aux-overlaps-set! st (+ (%sched-state-aux-overlaps st) 1))
                                (default-ws-pool-submit-async!
@@ -528,17 +528,17 @@
 (def EarlyExitContinuationScheduler.
   (.+ StratumSliceScheduler.
       (.o name: "early-exit-continuation-scheduler"
-          overlap-aux-fiber?: #t
+          overlap-aux-actor?: #t
           description: "8L/CB scheduler capturing live one-shot SRFI-226 GPU continuations at L_exit")))
 
 (def OverlapFiberScheduler.
   (.+ BatchContinuationScheduler.
-      (.o name: "overlap-fiber-scheduler"
+      (.o name: "overlap-actor-scheduler"
           layers-per-cb: 0
           poll-spin-iters: 16
           yield-on-pending?: #t
-          overlap-aux-fiber?: #t
-          description: "Single-CB minimum-overhead async ticket scheduler yielding Actor-Fanout fibers")))
+          overlap-aux-actor?: #t
+          description: "Single-CB minimum-overhead async ticket scheduler yielding Actor-Fanout actors")))
 
 ;; Epistemic 120Hz VSync Pareto Micro-Quantum Scheduler:
 ;; Enforces `[800, 1500] us` micro-quanta, `inFlight <= 2`, mandatory streaming
@@ -557,7 +557,7 @@
           jitter-yield-pct-cap: +vsync-jitter-pct-cap+
           poll-spin-iters: 0
           yield-on-pending?: #t
-          overlap-aux-fiber?: #t
+          overlap-aux-actor?: #t
           description: "120Hz VSync Pareto [800,1500]us micro-quantum scheduler with No-Allocate SLC bypass")))
 
 ;; Cooperative zero-spin VSync admission + `> 15%` jitter breath yield helper.
@@ -583,7 +583,7 @@
   (*active-batch-continuation-scheduler*))
 
 ;; -------------------------------------------------------------------------
-;; 7. Backend-Agnostic Async Fiber Actuator Driver (`WaveActuator.`, ADR-0154)
+;; 7. Backend-Agnostic Async actor Actuator Driver (`WaveActuator.`, ADR-0154)
 ;;    Works identically on Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend
 ;;    CANN, Vulkan, CPU SIMD, and deterministic test oracles!
 ;; -------------------------------------------------------------------------

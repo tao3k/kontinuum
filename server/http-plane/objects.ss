@@ -6,6 +6,6 @@
 
 (def module-name 'http-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("epistemic-short-circuit-adapter" "http-five-tier-router" "tile-crucible-serving" "metrics-routes" "byzantine-gossip-wire-serving" "byzantine-gossip-peer-client" "emmu-unified-serving-plane" "turn-span-compiler" "decision-collapse-coordinator" "causal-abduction-bridge" "causal-ir-serving-codec" "causal-ir-serving-state" "causal-ir-serving-executor" "causal-ir-serving-bridge" "decision-head-runtime" "decision-head-eval" "decision-head-adapter" "kontinuum-serve"))
+(def library-roots '("features/short-circuit/bridge" "http-five-tier-router" "tile-crucible-serving" "metrics-routes" "byzantine-gossip-wire-serving" "byzantine-gossip-peer-client" "emmu-unified-serving-plane" "features/turn-span-compiler/compiler" "decision-collapse-coordinator" "causal-abduction-bridge" "causal-ir-serving-codec" "causal-ir-serving-state" "causal-ir-serving-executor" "causal-ir-serving-bridge" "features/decision-head/runtime" "features/decision-head/eval" "features/decision-head/bridge" "kontinuum-serve"))
 (def http-plane-sync-convergence-requirements
   '(REQ-HPSC-1 REQ-HPSC-2 REQ-HPSC-3 REQ-HPSC-4 REQ-HPSC-5 REQ-HPSC-6))

@@ -411,7 +411,7 @@
         (decl uint tn (gid-x)) (decl uint n0 (* tn (u 32)))
         (if (or (>= n0 N) (== B (u 0))) ((return)))
         (local-array float sRed 1024)
-        ;; Stage A: Exact 256t `float4` `fma` + `simd_sum` RMSNorm inverse scale (`0-ULP` = `mg_rmsnorm_b`).
+        ;; Exact 256t `float4` `fma` + `simd_sum` RMSNorm inverse scale (`0-ULP` = `mg_rmsnorm_b`).
         (decl uint n4 (shr K (int 2)))
         (decl float4 s4 (call float4 (f 0.0)))
         (for (decl uint i tid) (< i n4) (+= i (u 256))
@@ -427,7 +427,7 @@
         (barrier)
         (decl float inv (ref sRed (u 0)))
         (barrier)
-        ;; Stage B: Exact `256t` Parallel Dual-Stream `Wg`+`Wu` K-major `Q4_0_GPU` loop (`kp+1` prefetch).
+        ;; Exact `256t` Parallel Dual-Stream `Wg`+`Wu` K-major `Q4_0_GPU` loop (`kp+1` prefetch).
         (decl uint nk64 (shr K (int 6)))
         (decl uint is_u (shr tid (int 7))) (decl uint ltid (bit-and tid (u 127)))
         (decl uint nc4 (bit-and ltid (u 7))) (decl uint kg (shr ltid (int 3)))

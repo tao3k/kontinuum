@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
+;;; Namespace: :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap
 ;;; Feature:   Single-Machine Low-Memory Floor & Dual-Track Co-Residency Bootstrap
 ;;;            (`REQ-DELC-26`):
 ;;;   - Probes real host physical RAM & available headroom via `host-os-probe`.
@@ -46,7 +46,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/http-plane/decision-head-runtime
+        :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-exists? host-storage-file-info)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))

@@ -73,7 +73,7 @@
 
 ;; `ST-5` (`warmShortlistOverlapSafe`): Pure CPU-only (`0` GPU ops, `max_concurrent_device == 1`)
 ;; Actor pre-staging of the `O(V)` ranked bilingual FR-Spec shortlist concurrently with
-;; `Phase 2a` (`tapes`) & `Phase 2b` (`prime`), hiding ~400-600ms of warm latency!
+;; `` (`tapes`) & `` (`prime`), hiding ~400-600ms of warm latency!
 (def (full-rt-wave-session-prestage-dflash-shortlist-async! prog rt-opt (profile-id-opt #f)) => :boolean
   (if (or (not prog) (not rt-opt)
           (concurrent-table-ref +full-rt-dflash-cache+ prog #f)

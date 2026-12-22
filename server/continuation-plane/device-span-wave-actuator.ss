@@ -627,7 +627,7 @@
         (close-device-span-session! sess)
         (proc (DeviceSpanSessionIface sess))))))
 
-;; Lazy session-opener callback for `try-serve-openai-span-fast-path!`:
+;; Lazy session-opener callback for `try-serve-openai-span-direct!`:
 ;; guarantees Tier 0 & Tier 1 hits never allocate KV blocks or run prefill;
 ;; only Tier 2/3 misses invoke this opener and run `proc` under `with-cleanup-fast`
 ;; receiving a platform-agnostic `DeviceSpanSessionIface` handle.

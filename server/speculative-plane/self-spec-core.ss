@@ -85,7 +85,7 @@
 (def %dd-t3-toks             (make-atomic-fxbox 0))
 (def %dd-escalations         (make-atomic-fxbox 0))
 (def %ss-actor-waves         (make-atomic-fxbox 0))
-(def %ss-fiber-yields        (make-atomic-fxbox 0))
+(def %ss-actor-yields        (make-atomic-fxbox 0))
 (def %ss-coda-amortizations      (make-atomic-fxbox 0))
 (def %ss-coda-amortized-rows     (make-atomic-fxbox 0))
 (def %ss-lineage-zero-ms-waves   (make-atomic-fxbox 0))
@@ -100,7 +100,7 @@
 ;; Supervised Actor-Fanout `:std/actor` worker pool for concurrent multi-request fan-out.
 (def %ss-pool-size-box (make-atomic-fxbox 0))
 
-;;; Per-actor / per-fiber isolated scratch context (ZERO shared mutable buffers!).
+;;; Per-actor / per-actor isolated scratch context (ZERO shared mutable buffers!).
 (defstruct spec-actor-ctx
   ((actor-id           : :fixnum)
    pf-buf
@@ -152,7 +152,7 @@
   (atomic-fxbox-set! %dd-t3-toks 0 (memory-order release))
   (atomic-fxbox-set! %dd-escalations 0 (memory-order release))
   (atomic-fxbox-set! %ss-actor-waves 0 (memory-order release))
-  (atomic-fxbox-set! %ss-fiber-yields 0 (memory-order release))
+  (atomic-fxbox-set! %ss-actor-yields 0 (memory-order release))
   (atomic-fxbox-set! %ss-coda-amortizations 0 (memory-order release))
   (atomic-fxbox-set! %ss-coda-amortized-rows 0 (memory-order release))
   (atomic-fxbox-set! %ss-lineage-zero-ms-waves 0 (memory-order release))
@@ -345,7 +345,7 @@
     (cons 'spec-slice-yield
           (actor-exec-tail-handler
             (lambda (payload)
-              (atomic-fxbox-fetch-add! %ss-fiber-yields 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! %ss-actor-yields 1 (memory-order relaxed))
               (on-yield-fn payload)
               'resumed)))))
 
@@ -582,7 +582,7 @@
   (hash ("mode" (self-spec-mode))
         ("waves" (atomic-fxbox-ref %ss-waves (memory-order acquire)))
         ("actor_waves" (atomic-fxbox-ref %ss-actor-waves (memory-order acquire)))
-        ("fiber_yields" (atomic-fxbox-ref %ss-fiber-yields (memory-order acquire)))
+        ("actor_yields" (atomic-fxbox-ref %ss-actor-yields (memory-order acquire)))
         ("coda_amortizations" (atomic-fxbox-ref %ss-coda-amortizations (memory-order acquire)))
         ("coda_amortized_rows" (atomic-fxbox-ref %ss-coda-amortized-rows (memory-order acquire)))
         ("lineage_zero_ms_waves" (atomic-fxbox-ref %ss-lineage-zero-ms-waves (memory-order acquire)))

@@ -39,11 +39,11 @@
     (test-case "2. (residency +scheduler-credit) SchedulerCreditIface fastpath counters & metrics"
       (let ((iface (.@ ResidencySchedulerCreditExports scheduler-credit-iface)))
         (check (SchedulerCreditIface? iface) => #t)
-        (SchedulerCreditIface-fastpath-reset! iface)
+        (SchedulerCreditIface-steady-lane-reset! iface)
         (SchedulerCreditIface-record-plain-fast! iface)
         (SchedulerCreditIface-record-dag-skip! iface)
         (SchedulerCreditIface-record-tuner-skip! iface)
-        (let ((fm (SchedulerCreditIface-fastpath-metrics iface)))
+        (let ((fm (SchedulerCreditIface-steady-lane-metrics iface)))
           (check (hash-table? fm) => #t))))
 
     (test-case "3. Zero retired server/scheduler-plane modules remain on disk"

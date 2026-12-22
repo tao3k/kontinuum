@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
+        :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap)
 
 (export metal-shadow-anchor-convergence-test)
 

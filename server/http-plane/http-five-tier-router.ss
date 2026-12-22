@@ -41,7 +41,7 @@
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
-        "epistemic-short-circuit-adapter.ss")
+        "features/short-circuit/bridge.ss")
 
 (export
   ;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry

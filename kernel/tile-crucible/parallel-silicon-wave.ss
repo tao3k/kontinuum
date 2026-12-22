@@ -462,8 +462,8 @@
             (lp (fx+ i 1)))))
       (let ((seq-wall-ms (flmax 0.001 (fl* (fl- (now-s) t-seq0) 1000.0))))
         ;; --- Architecture B: Lock-Free N:M Green-Thread Atomic Overlapped Pipeline ---
-        ;; Producer green-thread Actors lower & compile Stage L+1 concurrently while
-        ;; GPU Dispatch Actor executes Stage L on live Metal 3 via `release -> acquire` boxes.
+        ;; Producer green-thread Actors lower & compile +1 concurrently while
+        ;; GPU Dispatch Actor executes on live Metal 3 via `release -> acquire` boxes.
         (let* ((ready-boxes (let ((v (make-vector n-stages #f)))
                               (let lp ((i 0))
                                 (when (fx< i n-stages)

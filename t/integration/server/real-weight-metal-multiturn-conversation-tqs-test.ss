@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc)

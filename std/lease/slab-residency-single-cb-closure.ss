@@ -22,7 +22,7 @@
 (import (only-in :clan/poo/object .def))
 
 (export
-  slab-residency-fastpath-bounds-valid?
+  slab-residency-single-cb-bounds-valid?
   slab-headroom-safe-fill-cap
   slab-short-fpv-single-cb-admissible?
   slab-prefill-union-compact-admissible?
@@ -70,7 +70,7 @@
 
 ;; Contract validator for slab residency, Single-CB, headroom, and over-RAM knobs
 ;; mirroring Lean 4 `ectPolicyConfigValid` + `ectExtremeSpeedConfigValid`.
-(def (slab-residency-fastpath-bounds-valid?
+(def (slab-residency-single-cb-bounds-valid?
        (bkl-min-cap-pct : :fixnum)
        (fpv-min-batch : :fixnum)
        (fpv-max-batch : :fixnum)
@@ -352,7 +352,7 @@
        (fx>= min-pct 50)
        (>= (* total-model-bytes 100) (* total-ram-mib 1048576 min-pct))))
 
-;; Phase 3 (`P3-5` Pressure-Gated Near-RAM Clean Page-Cache Preservation Law):
+;; (Pressure-Gated Near-RAM Clean Page-Cache Preservation Law):
 ;; Enforces `MADV_DONTNEED` strictly on Deep Over-RAM (`model >= deep-pct% * RAM`, default `90%`),
 ;; ANY kernel memory pressure (`pressure-level > 0`), ANY swapout activity (`swapout-pps > 0`),
 ;; OR low available headroom (`avail-mib < floor-mib`). On calm Near-RAM (`model < 90% RAM`,
@@ -593,7 +593,7 @@
   (let ((rm (fxmax 0 requested-max)))
     (if over-ram? (fxmin rm (fxmax 0 over-ram-sched-cap)) rm)))
 
-;; Idempotent same-cut reconcile fast-path predicate (Lean 4 `DHT-10`).
+;; Idempotent same-cut reconcile direct path predicate (Lean 4 `DHT-10`).
 (def (slab-reconcile-fast-skip-admissible?
        (same-key? : :boolean)
        (scope-state-dirty? : :boolean)
@@ -692,7 +692,7 @@
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
-  bounds-valid?:             slab-residency-fastpath-bounds-valid?
+  bounds-valid?:             slab-residency-single-cb-bounds-valid?
   headroom-safe-fill-cap:    slab-headroom-safe-fill-cap
   short-fpv-single-cb?:      slab-short-fpv-single-cb-admissible?
   prefill-union-compact?:    slab-prefill-union-compact-admissible?

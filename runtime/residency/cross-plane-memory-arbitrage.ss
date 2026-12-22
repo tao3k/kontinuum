@@ -326,9 +326,9 @@
                     (atomic-box-update! kv-used-b (lambda (cur) (+ cur (kv-span-descriptor-bytes sp))))
                     'registered))))
             ;; Stage 1 -> Stage 2 strictly ordered KV -> Expert arbitrage:
-            ;;   Phase 1a: If `fold-pair` provided & admissible, fold adjacent middle-deep KV layers.
-            ;;   Phase 1b: Run Ascent VoI selector to evict non-anchor, unpinned, Merkle-sealed KV spans.
-            ;;   Phase 1c: Commit KV shrink (`kv_quota -= give`) BEFORE crediting Expert Pool!
+            ;;   If `fold-pair` provided & admissible, fold adjacent middle-deep KV layers.
+            ;;   Run Ascent VoI selector to evict non-anchor, unpinned, Merkle-sealed KV spans.
+            ;;   Commit KV shrink (`kv_quota -= give`) BEFORE crediting Expert Pool!
             ;;   Stage 2: Credit `exp_quota += give` and grow `exp-pool` budget.
             .arbitrage-kv-to-experts!:
               (lambda (req-bytes expert-voi-us-per-mib

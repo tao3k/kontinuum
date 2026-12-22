@@ -292,7 +292,7 @@
          schema)))
 
 ;; Returns `#f` when `cfg` supplies ZERO overrides for any declared `tunable` key
-;; (allowing callers to stay on the zero-overhead `DirectFastEvaluator.` fastpath),
+;; (allowing callers to stay on the zero-overhead `DirectFastEvaluator.` direct path),
 ;; otherwise returns the fail-closed `[lo, hi]` clamped alist from `project-feature-graph-config`.
 (def (%cfg-has-key? cfg (key : :symbol)) => :boolean
   (cond

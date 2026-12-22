@@ -116,7 +116,7 @@
   (atomic-fxbox-fetch-add! *msl-disk-cache-faults* 1 (memory-order relaxed))
   #f)
 
-;; Required fast-path kernel symbols sealed into slot-1 (`batch`) `.kmsl` cache (`AR-10` / `FI-1`).
+;; Required direct path kernel symbols sealed into slot-1 (`batch`) `.kmsl` cache (`AR-10` / `FI-1`).
 ;; If a cached `.kmsl` lacks ANY symbol below, it is auto-invalidated & regenerated from Scheme AST.
 (def +kmsl-required-batch-symbols+
   '("mg_moe_gu_ind_q4_k"

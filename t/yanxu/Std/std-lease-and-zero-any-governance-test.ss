@@ -99,10 +99,10 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/types EmmuKvScopeType)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/interface EmmuKv)
         (only-in :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
-                 scheduler-fastpath-reset!
-                 scheduler-fastpath-record-mutex!
-                 scheduler-fastpath-record-host-us!
-                 scheduler-fastpath-metrics
+                 scheduler-steady-lane-reset!
+                 scheduler-steady-lane-record-mutex!
+                 scheduler-steady-lane-record-host-us!
+                 scheduler-steady-lane-metrics
                  SchedulerFastpathTelemetryCollector.)
         (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
                  build-std-telemetry-prometheus-metrics))
@@ -360,11 +360,11 @@
         (check (> (length (telemetry-prometheus-lines rcol)) 4) => #t)
         (check (lease-ledger-close! rlg) => 2))
       ;; 2. `Server` `scheduler-credit.ss` still-slab fastpath telemetry + `metrics-routes.ss` Prometheus
-      (scheduler-fastpath-reset!)
-      (scheduler-fastpath-record-mutex! #t)
-      (scheduler-fastpath-record-mutex! #t)
-      (scheduler-fastpath-record-host-us! 42)
-      (let* ((m     (scheduler-fastpath-metrics))
+      (scheduler-steady-lane-reset!)
+      (scheduler-steady-lane-record-mutex! #t)
+      (scheduler-steady-lane-record-mutex! #t)
+      (scheduler-steady-lane-record-host-us! 42)
+      (let* ((m     (scheduler-steady-lane-metrics))
              (lines (build-std-telemetry-prometheus-metrics)))
         (check (hash-ref m "q_mutex_skipped") => 2)
         (check (hash-ref m "host_step_us_total") => 42)

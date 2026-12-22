@@ -96,7 +96,7 @@
                  +telemetry-payload-max-bytes+)
         (only-in :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
                  bpat-closed-loop-verify-cap)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
                  ShannonBpatDecodeOptimalityPolicy.
                  shannon-bpat-observer-admissible?
                  shannon-bpat-stability-observer-admissible?

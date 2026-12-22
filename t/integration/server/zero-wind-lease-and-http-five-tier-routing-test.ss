@@ -43,7 +43,7 @@
         :tao3k/kontinuum/server/wire/http-json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         (only-in :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
                  +cir-lifecycle-closed+
                  causal-ir-device-cache-for-runtime
@@ -60,7 +60,7 @@
                  star-root-pool-release-all!
                  star-root-slot-release-fault-count
                  reset-star-root-slot-release-fault-count!)
-        (only-in :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
+        (only-in :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap
                  residency-bootstrap-teardown-fault-count
                  reset-residency-bootstrap-teardown-fault-count!)
         (only-in :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client

@@ -64,7 +64,7 @@
 ;; Guarantees:
 ;;   - `watch-index-collect-candidates` / `watch-index-has-key?` perform a 100%
 ;;     wait-free `ConcurrentTable` acquire load (zero mutex on zero-watcher miss!).
-;;   - Fast-path `add` / non-emptying `remove` touch ONLY `bk.mu` (zero stripe lock).
+;;   - direct path `add` / non-emptying `remove` touch ONLY `bk.mu` (zero stripe lock).
 ;;   - Slow-path bucket install & `concurrent-table-delete!` hold the key's stripe
 ;;     mutex so an old remover can NEVER delete a freshly installed replacement bucket!
 (defstruct watch-bucket

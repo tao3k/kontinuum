@@ -79,12 +79,12 @@
     emit-cb-box:  (make-atomic-box #f)
     typed-cb-box: (make-atomic-box #f)))
 
-;; Fiber-local SRFI-226 dynamic stream sink (strictly per-fiber / per-tenant isolated;
-;; ZERO shared mutable callback slot across concurrent multi-tenant fibers!).
+;; actor-local SRFI-226 dynamic stream sink (strictly per-actor / per-tenant isolated;
+;; ZERO shared mutable callback slot across concurrent multi-tenant actors!).
 (def current-delimited-typed-sink (make-parameter #f))
 
 ;; Unified SRFI-226 typed piece emitter (`kind`: `'reasoning | 'content`):
-;; dispatches strictly to the calling fiber's isolated SRFI-226 delimited prompt!
+;; dispatches strictly to the calling actor's isolated SRFI-226 delimited prompt!
 (def (idwr-eff-emit-typed-piece! streamer kind step-idx tok-id piece-str)
   (let ((tcb (current-delimited-typed-sink)))
     (if (procedure? tcb)
@@ -149,10 +149,10 @@
         (finally
           (atomic-box-set! cb-box prev-cb))))))
 
-;; Multi-Tenant Per-Fiber SRFI-226 Delimited-Control + Single-Word 60-Bit SRFI-230
+;; Multi-Tenant Per-actor SRFI-226 Delimited-Control + Single-Word 60-Bit SRFI-230
 ;; Wait-Free Atomic Reasoning Stream Handler:
 ;;   - Allocates a FRESH per-stream SRFI-226 continuation prompt tag (`stag`) and binds
-;;     `current-delimited-typed-sink` strictly fiber-locally (`0` shared mutable boxes,
+;;     `current-delimited-typed-sink` strictly actor-locally (`0` shared mutable boxes,
 ;;     `0` cross-tenant interference under concurrent Actor / distributed multiplexing!).
 ;;   - Drives Kontinuum's compiled `:gerbil-parser` `streaming-reasoning-parser` in O(1).
 ;;   - On client disconnect, sets SRFI-230 60-bit cancel bit via hardware CAS and fires

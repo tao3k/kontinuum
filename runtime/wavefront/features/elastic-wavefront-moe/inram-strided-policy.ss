@@ -39,8 +39,8 @@
   wavefront-gqa-regshare-queries-per-tg
   wavefront-gqa-regshare-admissible?
   wavefront-dual-bucket-coal-meta-words
-  wavefront-coal-hot-reg-fastpath-admissible?
-  wavefront-coal-hot-pk-reg-fastpath-admissible?
+  wavefront-coal-hot-reg-admissible?
+  wavefront-coal-hot-pk-reg-admissible?
   wavefront-coal-hot-pk-sx-stream-admissible?
   wavefront-coal-hot-pk-w4-admissible?
   wavefront-coal-hot-pk-w4-bk128-admissible?
@@ -380,24 +380,24 @@
         (cb (max 0 file-backed-b)))
     (+ fb pb (min (+ ib sb) cb))))
 
-;; Pure Lean-bound Low-Multiplicity Hot-Expert Zero-Barrier Register Fast-Path Predicate
+;; Pure Lean-bound Low-Multiplicity Hot-Expert Zero-Barrier Register direct path Predicate
 ;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):
 ;; routes `2 <= cnt <= 4` Q4_0 shared experts inside `mg_moe_{gu,down}_ind_hot_amx_q4_0`
 ;; to the zero-barrier register-hoisted FP32 0-ULP zero-shift path (eliminating `BM=8` AMX
 ;; 50-75% zero-padding and `2*ceil(K/32)` SRAM barriers), while preserving `BM=8/16` AMX for `cnt >= 5`.
-(def (wavefront-coal-hot-reg-fastpath-admissible?
+(def (wavefront-coal-hot-reg-admissible?
        (dtype : :symbol)
        (cnt : :fixnum)) => :boolean
   (and (eq? dtype 'q4_0)
        (fx>= cnt 2)
        (fx<= cnt 4)))
 
-;; Pure Lean-bound Default Paired-K Hot-MoE Zero-Barrier Register Fast-Path Predicate
+;; Pure Lean-bound Default Paired-K Hot-MoE Zero-Barrier Register direct path Predicate
 ;; (`ZeroBarrierMagicBiasDecodeRooflineSafety.lean` Thm 13):
 ;; routes `cnt in 2..4` shared experts inside `mg_moe_{gu,down}_ind_hot_pk_f32_{q4_0,q4_k,q5_0,q8_0}`
 ;; to the zero-barrier single-unpack magic-bias FP32 0-ULP path (eliminating `2*ceil(K/64)` SRAM
 ;; barriers and `50-75%` `BM=8` AMX padding waste), keeping Paired-K `BK=64` AMX for `cnt >= 5`.
-(def (wavefront-coal-hot-pk-reg-fastpath-admissible?
+(def (wavefront-coal-hot-pk-reg-admissible?
        (dtype : :symbol)
        (cnt : :fixnum)) => :boolean
   (and (or (eq? dtype 'q4_0)

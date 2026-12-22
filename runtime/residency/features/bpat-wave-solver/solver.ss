@@ -8,12 +8,12 @@
 ;;; SRFI-230 + SRFI-226 Joint Concurrency-Peak (`k*`) & Scale-Invariant Minimax
 ;;; Cold-Tail Offload (`n*_cutoff`) Shannon BPAT Wave Solver:
 ;;;   1. Single-word 60-bit unboxed atomic plan publication (`atomic-fxbox` release/acquire):
-;;;      eliminates multi-field `still` slab torn reads across concurrent wave fibers.
+;;;      eliminates multi-field `still` slab torn reads across concurrent wave actors.
 ;;;   2. Wait-free `atomic-fx-vector` telemetry ring: zero locks, zero D2H sync, zero GC alloc.
 ;;;   3. Scale-invariant closed-form minimax cutoff (`t_dma / max(1, t_simd_per_tok)`) +
 ;;;      exact cross-multiplied discrete Shannon BPAT minimizer over `k in [1..k_mem_max]`
 ;;;      including expected speculative commit `k * E[L_acc(k)]`.
-;;;   4. Anti-thundering-herd CAS fiber admission + `find-crossed-commit-barrier` ordering:
+;;;   4. Anti-thundering-herd CAS actor admission + `find-crossed-commit-barrier` ordering:
 ;;;      guarantees `activeK >= 1` (zero livelock) and zero duplicate SSE emission.
 ;;;   5. Tri-Domain QSBR (`qsbr-tri-domain-reclaimable?`) safe KV-to-expert page lending.
 ;;;   6. Maxwell's Demon observer gate (`<= 900 bps` of actual wave bytes `spine + coldDma`).
@@ -71,7 +71,7 @@
   bpat-wave-bytes-num
   bpat-wave-tokens-den
   bpat-wave-better-ratio?
-  bpat-fiber-park-admissible?
+  bpat-actor-park-admissible?
   bpat-qsbr-lend-safe?
   bpat-observer-within-budget?
   bpat-wave-decode-observer-fork-safe?
@@ -94,7 +94,7 @@
   bpat-wave-telemetry-snapshot
   bpat-solve-right-sized-plan!
   bpat-wave-try-lend-hibernated-slots!
-  bpat-wave-admit-or-park-fiber!
+  bpat-wave-admit-or-park-actor!
   bpat-wave-dispatch-cold-experts!
   bpat-wave-solver-stats)
 
@@ -185,8 +185,8 @@
   (< (* (max 0 num1) (max 1 den2))
      (* (max 0 num2) (max 1 den1))))
 
-;; Anti-thundering-herd CAS fiber parking admissibility guard.
-(def (bpat-fiber-park-admissible?
+;; Anti-thundering-herd CAS actor parking admissibility guard.
+(def (bpat-actor-park-admissible?
        (active-k : :fixnum) (k-star : :fixnum) (commit-barrier-active? : :boolean)) => :boolean
   (and (not commit-barrier-active?)
        (fx> active-k (fxmax 1 k-star))))
@@ -308,8 +308,8 @@
 
 (defstruct bpat-wave-solver
   ((plan-word-b  : :object)   ;; single 60-bit atomic-fxbox (tear-free SRFI-230 publish)
-   (active-k-b   : :object)   ;; atomic-fxbox active wave fiber count (anti-livelock CAS)
-   (parked-k-b   : :object)   ;; atomic-fxbox parked wave fiber count
+   (active-k-b   : :object)   ;; atomic-fxbox active wave actor count (anti-livelock CAS)
+   (parked-k-b   : :object)   ;; atomic-fxbox parked wave actor count
    (tel-vec      : :vector)   ;; wait-free `atomic-fx-vector` telemetry counters
    (max-cutoff   : :fixnum)
    (max-k        : :fixnum))
@@ -448,7 +448,7 @@
 
 ;; Tri-Domain QSBR safe KV-to-expert page lending publication:
 ;; ONLY exposes `new-lent-slots` in the 60-bit plan word once CPU + GPU ticket +
-;; min-parked-fiber epochs have ALL strictly advanced past `hib-epoch`.
+;; min-parked-actor epochs have ALL strictly advanced past `hib-epoch`.
 (def (bpat-wave-try-lend-hibernated-slots!
        (s : bpat-wave-solver)
        (hib-epoch : :fixnum)
@@ -472,12 +472,12 @@
             #t
             (lp)))))))
 
-;; Anti-Thundering-Herd SRFI-226 Fiber Backpressure Gate:
+;; Anti-Thundering-Herd SRFI-226 actor Backpressure Gate:
 ;;   1. Checks `find-crossed-commit-barrier` FIRST (zero duplicate SSE token emission).
 ;;   2. Atomically CAS-decrements `active-k-b` ONLY while `cur > max(1, k*)` (zero livelock!).
 ;;   3. Optionally triggers `credit-plan-hibernation!` on `ledger-opt`, then parks via
 ;;      `actor-exec-actor-yield!` with zero KV tensor copy; returns `'admitted` or `'parked`.
-(def (bpat-wave-admit-or-park-fiber!
+(def (bpat-wave-admit-or-park-actor!
        (s : bpat-wave-solver)
        sched
        req-id
@@ -494,7 +494,7 @@
             #f
             (let lp ()
               (let ((cur (:- (atomic-fxbox-ref ak-b (memory-order acquire)) :fixnum)))
-                (if (not (bpat-fiber-park-admissible? cur k-star #f))
+                (if (not (bpat-actor-park-admissible? cur k-star #f))
                   #f
                   (if (fx= (:- (atomic-fxbox-compare-and-swap! ak-b cur (fx- cur 1) (memory-order acquire-release)) :fixnum) cur)
                     #t

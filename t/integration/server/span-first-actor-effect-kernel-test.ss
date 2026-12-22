@@ -53,7 +53,7 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         (only-in :tao3k/kontinuum/server/wire/http-json string-contains?)
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 
 (export wave-bc-span-kernel-spec-test

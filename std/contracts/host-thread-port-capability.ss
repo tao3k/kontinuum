@@ -82,7 +82,7 @@
   slice-name:   'host.thread
   .contract:    HostThreadContract)
 
-;; ── Native Gambit/OS VM Fast-Path Implementations ──────────────────────────
+;; ── Native Gambit/OS VM direct path Implementations ──────────────────────────
 
 (def (%host-make-thread thunk rest)
   (cond
@@ -382,7 +382,7 @@
 (def (active-host-thread-capability)         (or (active-capability-slice 'host.thread) DefaultHostThreadCap.))
 (def (with-host-thread-capability cap thunk) (with-capability-slice 'host.thread cap thunk))
 
-;; ── Canonical Zero-Overhead Fast-Path Port Wrappers ────────────────────────
+;; ── Canonical Zero-Overhead direct path Port Wrappers ────────────────────────
 
 (def (host-thread-make thunk . rest)
   (let ((cap (active-capability-slice 'host.thread)))

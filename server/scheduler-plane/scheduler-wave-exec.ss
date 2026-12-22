@@ -98,7 +98,7 @@
                                             (if ebs (emmu-bitset-popcount ebs) -1)))))
                       (lp (fx+ idx 1)))))
                 1 (actor-exec-cutoff 'cold-dfa) (actor-exec-pool-workers))
-          (scheduler-fastpath-record-cold-dfa-ws!))
+          (scheduler-steady-lane-record-cold-dfa-ws!))
         (fanout-stage-step-bitsets!
           jobs fanout-bs-vec fanout-pop-vec vocab-size s.tok
           (actor-exec-cutoff 'warm-dfa)
@@ -253,7 +253,7 @@
   (using (s st :- server-state)
     (when dec-async-overlap?
       (when (server-ingress-pending? s)
-        (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
+        (scheduler-steady-lane-record-shadow-drain! (drain-server-ingress! s)))
       (when (pair? s.pending-reqs)
         (kv-disk-prefetch-pending-reqs! s kv-scope-composite-scope-key)))
     (if (not dec-retire-thunk)

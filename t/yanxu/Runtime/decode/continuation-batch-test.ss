@@ -64,7 +64,7 @@
           (let ((ws (wave-scheduler-stats st)))
             (check (continuation-wave-stats-waves-completed ws) => 1)
             (check (continuation-wave-stats-aux-overlaps ws) => 1)
-            (check (> (continuation-wave-stats-fiber-yields ws) 0) => #t)))))
+            (check (> (continuation-wave-stats-actor-yields ws) 0) => #t)))))
 
     (test-case "SRFI-226 one-shot live tail capture & batched resume + double-resume rejected"
       (let* ((st (make-wave-scheduler-state))

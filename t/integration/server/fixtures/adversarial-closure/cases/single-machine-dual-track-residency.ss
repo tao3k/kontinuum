@@ -14,8 +14,8 @@
         :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
+        :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap)
 
 (export single-machine-dual-track-residency-test)
 

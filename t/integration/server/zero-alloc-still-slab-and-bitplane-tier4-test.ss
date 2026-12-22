@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler)
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler)
 
 ;; ============================================================================
 ;; Helpers: In-Memory SSE Writer & Heap-Bytes Sampler

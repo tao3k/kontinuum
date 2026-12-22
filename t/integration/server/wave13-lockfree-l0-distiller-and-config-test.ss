@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/wire/http-json)
 

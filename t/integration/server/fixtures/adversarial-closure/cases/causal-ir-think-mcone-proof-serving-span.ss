@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string))

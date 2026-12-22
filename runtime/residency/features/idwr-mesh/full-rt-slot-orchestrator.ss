@@ -97,7 +97,7 @@
                  create-entropy-certificate-bridge entropy-certificate-bridge-reset!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
                  shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-tape-state
@@ -415,7 +415,7 @@
     (let-values (((t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase)
                   (%feat silence-warm execute-phases!
                     silence-ctrl
-                    ;; Phase 1: Core session open + fast backend attach
+                    ;; Core session open + fast backend attach
                     (lambda ()
                       (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
                         (set! was-warm? (and (full-rt-worker-ctx-rt st)
@@ -436,7 +436,7 @@
                               (set! wplan wp)
                               (set! dfp dp)
                               ;; `ST-5`: Overlap CPU-only `O(V)` ranked FR-Spec shortlist build
-                              ;; (`0` GPU ops, `max_concurrent_device == 1`) with `Phase 2a/2b`!
+                              ;; (`0` GPU ops, `max_concurrent_device == 1`) with `/2b`!
                               (when (and dp wp (eq? (idwr-plan-aux-drafter-kind wp) 'dflash-speculation))
                                 (full-rt-wave-session-prestage-dflash-shortlist-async! prog0 rt0 mname)))
                             (full-rt-ensure-slot-backend-locked! st strat #f
@@ -445,7 +445,7 @@
                                 (atomic-fxbox-ref active-turns-box (memory-order acquire)))
                               inram0?))
                           (set! t-backend-ms (quotient (max 0 (- (full-rt-slot-now-us) t-bk-0)) 1000)))))
-                    ;; Phase 2a: CPU-only wave-session ensure (ALL slots) & single-pass zero-recompile tape prewarm (`CP-6`)
+                    ;; CPU-only wave-session ensure (ALL slots) & single-pass zero-recompile tape prewarm (`CP-6`)
                     (lambda ()
                       (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
                         (when (%same-slot?)
@@ -470,7 +470,7 @@
                                          gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
                                          pruner-enabled?: #t
                                          fast-warm?: #f)))))))))
-                    ;; Phase 2b: Adaptive swap-free GPU warm-prime / bounded Over-RAM Fisher Hot-Core hydrate
+                    ;; Adaptive swap-free GPU warm-prime / bounded Over-RAM Fisher Hot-Core hydrate
                     (lambda ()
                       (let ((ph-yield? #f))
                         (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
@@ -660,7 +660,7 @@
                                               (lambda () (atomic-fxbox-ref active-turns-box (memory-order acquire)))
                                               full-rt-live-avail-ram-mb wmin full-rt-live-swap-pressure)))))))))
                         (if ph-yield? 'yielded 'done)))
-                    ;; Phase 2c: Declarative aux-drafter DFlash attachment + preemptible 4-tok prime (`CE-SW-1`)
+                    ;; Declarative aux-drafter DFlash attachment + preemptible 4-tok prime (`CE-SW-1`)
                     (lambda ()
                       (when (and (not (%should-yield?))
                                  dfp wplan (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))

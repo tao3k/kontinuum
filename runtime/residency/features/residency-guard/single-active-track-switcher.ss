@@ -217,7 +217,7 @@
               ((not cur-id) (values #t 'already-idle))
               ((not (single-active-track-entry? cur-ent)) (values #f 'unknown-track))
               ((fx> (floor-governor-model-borrows (track-switch-coordinator-gov sw) cur-id) 0)
-               ;; Phase 2a: Concurrent wave already holds borrow -> restore active-track & deny!
+               ;; Concurrent wave already holds borrow -> restore active-track & deny!
                (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                  (unless (track-switcher-closed? sw)
                    (set! (track-switch-coordinator-active-track sw) cur-id))
@@ -225,7 +225,7 @@
                    (fx+ (track-switch-coordinator-switches-denied-borrow sw) 1)))
                (values #f 'outgoing-track-borrowed))
               (else
-               ;; Phase 2b: `borrows == 0` AND new waves fenced out -> safe physical hibernate!
+               ;; `borrows == 0` AND new waves fenced out -> safe physical hibernate!
                (let* ((rss0 (%rss-mib-safe))
                       (ok?  (%hibernate-entry! (track-switch-coordinator-gov sw) cur-ent))
                       (rss1 (%rss-mib-safe)))
@@ -248,7 +248,7 @@
             (atomic-fxbox-set! swb 0 (memory-order release))))))))
 
 ;; Atomically switch single-active GPU residency to `target-id`:
-;;   1. O(1) fast-path if already active (`'already-active`).
+;;   1. O(1) direct path if already active (`'already-active`).
 ;;   2. Dekker 2-phase barrier: fence `active-track -> #f`, verify `borrows == 0`,
 ;;      physically hibernate outgoing track OUTSIDE locks (`active -> 0`).
 ;;   3. Refresh live host OS headroom; fail closed (`active == 0`) on non-nominal/critical.

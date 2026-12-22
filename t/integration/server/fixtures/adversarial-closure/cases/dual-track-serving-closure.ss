@@ -39,8 +39,8 @@
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor
-        :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
+        :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
+        :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse)
 
 (export dual-track-serving-closure-test)

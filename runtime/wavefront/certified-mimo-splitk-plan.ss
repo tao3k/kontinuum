@@ -79,7 +79,7 @@
 ;; Certified Collective Split-K middle partition count `P_mid ∈ [1..8]`
 ;; (`<= +certified-mimo-max-mid-splits+ = 15`, `P_tot = P_mid + 1 <= 9 <= 16`,
 ;; Theorem SC-1d & `[RED-NEG-SC-2]`): balances M2 Pro core saturation (`32–64` TGs)
-;; against per-partition Axiom I+ MGF budget (`eps / P_mid`) and Stage C reduce cost.
+;; against per-partition Axiom I+ MGF budget (`eps / P_mid`) and reduce cost.
 (def (certified-mimo-select-mid-splits
        (n-mid : :fixnum) (n-kv : :fixnum) (gsize : :fixnum)
        (B : :fixnum) (head-dim : :fixnum)) => :fixnum
@@ -283,7 +283,7 @@
           (if (or (fx< p-anc 0) (fx< p-mid 0))
             0
             (begin
-              ;; Stage A: Cooperative 8× SRAM KV-Shared Anchor-First (`Sink U Local U Org U Tail`) -> slot `Pm`
+              ;; Cooperative 8× SRAM KV-Shared Anchor-First (`Sink U Local U Org U Tail`) -> slot `Pm`
               (let ((ba (emit-tg! p-anc h-kv ngrp 1 256 1 1
                                   `((0 ,(%h-dev q-bid))
                                     (1 ,(%h-dev k-bid))
@@ -298,7 +298,7 @@
                                     (10 ,sl-pack ,kv-cap ,scale-u32 0)))))
                 (when (and col (fx> B 1))
                   (tape-patch-record-batch-ceil-div! col (fx+ ba 12) gsize 8)))
-              ;; Stage B: `Pm`-Way Split-K Collective Certified Middle + Free-Ride Tightening -> slots `0..Pm-1`
+              ;; `Pm`-Way Split-K Collective Certified Middle + Free-Ride Tightening -> slots `0..Pm-1`
               (let ((bm (emit-tg! p-mid h-kv ngrp Pm 256 1 1
                                   `((0 ,(%h-dev q-bid))
                                     (1 ,(%h-dev k-bid))
@@ -316,7 +316,7 @@
                                     (13 ,scale-u32 ,lidx 0 0)))))
                 (when (and col (fx> B 1))
                   (tape-patch-record-batch-ceil-div! col (fx+ bm 12) gsize 8)))
-              ;; Stage C: Barrier-Free `0-SRAM` LSE Reduce over `Ptot = Pm + 1` partials!
+              ;; Barrier-Free `0-SRAM` LSE Reduce over `Ptot = Pm + 1` partials!
               (let ((br (emit-tg! mb.p-reduce h-q B 1 32 1 1
                                   `((0 ,(%h-dev mb.part-o-bid))
                                     (1 ,(%h-dev mb.part-ml-bid))

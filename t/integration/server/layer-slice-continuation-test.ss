@@ -197,7 +197,7 @@
               ;; Sliced [0, 2) -> Lane B F_RDADVISE -> [2, 4) -> Lane B MADV_DONTNEED
               (c-kont-batch-reset bc-slc)
               (c-kont-batch-push bc-slc seq-slc 0 11 #f)
-              (check (run-sliced-fiber-step! sched eng bc-slc 4 '(2) 0 1 1 (lambda () 0)) => 1)
+              (check (run-sliced-actor-step! sched eng bc-slc 4 '(2) 0 1 1 (lambda () 0)) => 1)
               (check (c-kont-batch-result-token bc-slc 0) => ref-tok)
               (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)
               ;; Post-eviction global tensors (tok_embed, rms_final, lm_head) MUST stay intact!
@@ -208,7 +208,7 @@
                     (ref2-fnv (c-kont-engine-batch-logits-fnv64 eng 0)))
                 (c-kont-batch-reset bc-slc)
                 (c-kont-batch-push bc-slc seq-slc 1 23 #f)
-                (check (run-sliced-fiber-step! sched eng bc-slc 4 '(2) 0 1 1 (lambda () 0)) => 1)
+                (check (run-sliced-actor-step! sched eng bc-slc 4 '(2) 0 1 1 (lambda () 0)) => 1)
                 (check (c-kont-batch-result-token bc-slc 0) => ref2-tok)
                 (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref2-fnv)))
             (let ((sm (layer-slice-continuation-metrics)))
@@ -266,7 +266,7 @@
               ;; Semantic 3-Stage Sliced: [0..4) (Prelude + Hot Core x 3) -> [4..5) -> [5..6)
               (c-kont-batch-reset bc-slc)
               (c-kont-batch-push bc-slc seq-slc 0 11 #f)
-              (check (run-sliced-fiber-step! sched eng bc-slc 6 '(4 5) 0 1 1 (lambda () 0)) => 1)
+              (check (run-sliced-actor-step! sched eng bc-slc 6 '(4 5) 0 1 1 (lambda () 0)) => 1)
               (check (c-kont-batch-result-token bc-slc 0) => ref-tok)
               (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)))
           (lambda ()

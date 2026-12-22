@@ -322,7 +322,7 @@
       (if (> total (u 2048)) ((barrier))))))
 
 ;; ============================================================================
-;; 1b. GPU-Resident 1-CB Bucket Coalescer (`P2-5`: 7 bufs <= 12 ABI!)
+;; 1b. GPU-Resident 1-CB Bucket Coalescer (7 bufs <= 12 ABI!)
 ;;     Reads `e2addr_g` / `e2addr_u` directly on GPU (`0` CPU syncs / `0` wsrc uploads!),
 ;;     enforces Rate-Distortion admission on `root_b` & `C4` (`res_k >= 1`) on non-root
 ;;     rows, and emits `{0, 0, 1}` indirect grids on any `miss_flag != 0` so downstream
@@ -539,7 +539,7 @@
       (if (> total (u 2048)) ((barrier))))))
 
 ;; ============================================================================
-;; 1c. Miss-Flag-Gated Renormalizing K-Reduction (`P2-5`: 5 bufs <= 12 ABI!)
+;; 1c. Miss-Flag-Gated Renormalizing K-Reduction (5 bufs <= 12 ABI!)
 ;;     Sums resident `bk_valid != 0` experts in canonical `k = 0..K-1` order
 ;;     and scales by `tot_w / max(val_w, 1e-12)`.
 ;; ============================================================================

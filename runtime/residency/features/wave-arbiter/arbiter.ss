@@ -144,7 +144,7 @@
 ;; Cooperative denial plan eliminating hot-spin loops:
 ;; returns `(values shed-kv? preempt-level force-drain-lock?)`.
 ;; `force-drain-lock?` is ALWAYS `#t` on denial so the scheduler exits the
-;; `skip-q-lock?` fast-path and cooperatively drains/waits instead of burning CPU.
+;; `skip-q-lock?` direct path and cooperatively drains/waits instead of burning CPU.
 (def (wave-arbiter-denial-plan (deny-reason : :symbol)
                                (active-count : :fixnum)
                                (vsync-cap-us : :fixnum := 8000))

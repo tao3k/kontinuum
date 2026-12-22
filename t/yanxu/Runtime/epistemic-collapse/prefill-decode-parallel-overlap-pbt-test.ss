@@ -16,7 +16,7 @@
         (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/collapse-frontier-cache
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
-                 ics-fast-path-skip-query-scan?
+                 ics-direct-skip-query-scan?
                  create-slot-emmu-org-gql-state
                  slot-emmu-org-gql-prepare-turns!
                  slot-emmu-org-gql-state-focal-mounted
@@ -74,10 +74,10 @@
         (check (collapse-frontier-corpus-seed-sig-matches? cache sig) => #f)))
 
     (test-case "PO-2: ICS fast-path zero-scan predicate and exact single-turn equivalence"
-      (check (ics-fast-path-skip-query-scan? 4000 8192 1 #f) => #t)
-      (check (ics-fast-path-skip-query-scan? 9000 8192 1 #f) => #f)
-      (check (ics-fast-path-skip-query-scan? 4000 8192 1 #t) => #f)
-      (check (ics-fast-path-skip-query-scan? 4000 8192 2 #f) => #f)
+      (check (ics-direct-skip-query-scan? 4000 8192 1 #f) => #t)
+      (check (ics-direct-skip-query-scan? 9000 8192 1 #f) => #f)
+      (check (ics-direct-skip-query-scan? 4000 8192 1 #t) => #f)
+      (check (ics-direct-skip-query-scan? 4000 8192 2 #f) => #f)
       (let* ((st   (create-slot-emmu-org-gql-state))
              (wire (string-append (string (integer->char 1)) "user" (string (integer->char 2))
                                   "Explain Shannon information theory and parallel Actors concisely.")))

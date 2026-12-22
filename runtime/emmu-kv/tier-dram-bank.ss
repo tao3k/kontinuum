@@ -194,7 +194,7 @@
 ;; Offload one live HBM slab block into the DRAM bank with:
 ;;   - atomic `(bid, gen)` live-slab pin (`emmu-slab-retain-if-live-gen!`) so
 ;;     unallocated/freed slabs fail closed and concurrent recycle cannot tear reads
-;;   - fast-path COW mirror dedup + post-read single-winner recheck under `ds.mu`
+;;   - direct path COW mirror dedup + post-read single-winner recheck under `ds.mu`
 (def (%offload-one-block! (a : emmu-slab-arena) (ds : dram-bank-state) (bid : :fixnum))
   (if (or (fx< bid 0) (not (emmu-arena-open? a)))
     #f

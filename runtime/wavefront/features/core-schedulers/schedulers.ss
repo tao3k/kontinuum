@@ -2,15 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; runtime feature contract Pure-Scheme + Pure-Scheme: Fiber-Native Scheme Hierarchical Decision-Tree
+;;; runtime feature contract Pure-Scheme + Pure-Scheme: actor-Native Scheme Hierarchical Decision-Tree
 ;;; Beam Scheduler, O(1)-Hash Radix TTL Prefix Cache & AOT Autellix PLAS Scheduler
 ;;; (`runtime feature module`).
 ;;;
 ;;; Moves control-plane scheduling & millisecond tree-search loops OUT of C
 ;;; (`idwr_emmu_hds.c` and `scheduler.c`) into AOT Gambit-C Scheme:
-;;;   1. `scheme-hds-decide-hier`: Fiber-native (`spawn` + `thread-join!`) O(log K)
+;;;   1. `scheme-hds-decide-hier`: actor-native (`spawn` + `thread-join!`) O(log K)
 ;;;      epistemic beam-2 decision tree search with Null-Option `opt_0` escape and
-;;;      joint probability accumulation — NEVER blocks the Gambit fiber scheduler!
+;;;      joint probability accumulation — NEVER blocks the Gambit actor scheduler!
 ;;;   2. `make-scheme-radix-cache`: O(1) hash-table Radix prefix cache with
 ;;;      Continuum saturating tool-aware TTL guard (strictly beating C `scheduler.c`'s
 ;;;      O(N) linear scan over `entries[]`).
@@ -48,7 +48,7 @@
         scheme-plas-bench-vs-fifo-x100)
 
 ;; ============================================================================
-;; 1. Pure-Scheme: Fiber-Native Scheme Hierarchical Decision-Tree Beam Scheduler
+;; 1. Pure-Scheme: actor-Native Scheme Hierarchical Decision-Tree Beam Scheduler
 ;; ============================================================================
 
 (def HdsBeamPolicyContract
@@ -56,7 +56,7 @@
     tau_escape_milli: [Integer default: 850]
     tau_beam_milli:   [Integer default: 700]
     max_depth:        [Integer default: 16]
-    fiber_parallel:   [Bool    default: #t]))
+    actor_parallel:   [Bool    default: #t]))
 
 (def +default-hds-beam-policy+
   (record-defaults HdsBeamPolicyContract))
@@ -118,9 +118,9 @@
                (else
                 (list (cons (vector-ref ch (fx- b1 1)) (fl* prior p1))))))))))))
 
-;; Fiber-native O(log K) hierarchical epistemic beam-2 tree scheduler.
-;; When `fiber_parallel` is true and `beam-width == 2`, both active branches
-;; execute cooperatively in Gerbil lightweight fibers (`spawn` + `thread-join!`),
+;; actor-native O(log K) hierarchical epistemic beam-2 tree scheduler.
+;; When `actor_parallel` is true and `beam-width == 2`, both active branches
+;; execute cooperatively in Gerbil lightweight actors (`spawn` + `thread-join!`),
 ;; avoiding any blocking C search loop in the Gambit runtime.
 ;; Returns `(values chosen-leaf-id escaped? joint-prob depth-traversed nodes-expanded beam2-triggers)`.
 (def (scheme-hds-decide-hier (root : hds-node)
@@ -129,7 +129,7 @@
   (let* ((tau-esc   (fl/ (exact->inexact (.ref policy 'tau_escape_milli)) 1000.0))
          (tau-beam  (fl/ (exact->inexact (.ref policy 'tau_beam_milli)) 1000.0))
          (max-depth (.ref policy 'max_depth))
-         (par?      (.ref policy 'fiber_parallel)))
+         (par?      (.ref policy 'actor_parallel)))
     (let lp ((beam (list (cons root 1.0)))
              (depth 0)
              (expanded 0)

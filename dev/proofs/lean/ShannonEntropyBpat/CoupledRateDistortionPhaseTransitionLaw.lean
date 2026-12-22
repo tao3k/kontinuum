@@ -299,6 +299,64 @@ theorem entropy_coupled_mtp_rollout_monotone_and_bounded (baseCap : Nat) (hPos :
   omega
 
 -- ---------------------------------------------------------------------------
+-- 4c. Cooldown-Gated MTP Pre/Post-Sync, Zero-GPU Aux Decoupling & Open-Span Snapshot Elision
+-- ---------------------------------------------------------------------------
+
+def mtpKvAligned (basePos mainPos : Nat) : Bool :=
+  mainPos >= 1 && basePos + 1 == mainPos
+
+def mtpB1PreSyncAdmissible
+    (hasSlot mtpInCooldown : Bool)
+    (basePos mainPos lastDrafted maxSeq : Nat) : Bool :=
+  hasSlot && (!mtpInCooldown) && mtpKvAligned basePos mainPos &&
+  lastDrafted == 0 && basePos + 2 < maxSeq
+
+def mtpNonMtpPostSyncAdmissible
+    (hasSlot mtpInCooldown : Bool) (nAcc : Nat) (nonCompact : Bool) : Bool :=
+  hasSlot && (!mtpInCooldown) && nAcc >= 2 && (!nonCompact)
+
+def mtpCooldownPropagatesToZeroGpuAux (splitIndBatchReady : Bool) : Bool :=
+  !splitIndBatchReady
+
+def waveProfitable (tDraftMs tVerifyMs tB1Ms expectedAcc : Nat) : Bool :=
+  tDraftMs + tVerifyMs < expectedAcc * tB1Ms
+
+def openSpanRecurSnapshotRequired (hasRec : Bool) (effVn : Nat) : Bool :=
+  hasRec && (effVn >= 2)
+
+theorem cooldown_presync_and_postsync_zero_zombie_cbs
+    (hasSlot nonCompact : Bool) (basePos mainPos lastDrafted maxSeq nAcc : Nat) :
+    mtpB1PreSyncAdmissible hasSlot true basePos mainPos lastDrafted maxSeq = false ∧
+    mtpNonMtpPostSyncAdmissible hasSlot true nAcc nonCompact = false := by
+  simp [mtpB1PreSyncAdmissible, mtpNonMtpPostSyncAdmissible]
+
+theorem cooldown_skip_fail_closed_kv_alignment
+    (basePos mainPos : Nat) (hAligned : mtpKvAligned basePos mainPos = true) :
+    mtpKvAligned basePos (mainPos + 1) = false := by
+  unfold mtpKvAligned at *
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hAligned
+  rcases hAligned with ⟨_, hEq⟩
+  simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, beq_eq_false_iff_ne]
+  right
+  omega
+
+theorem neural_infeasible_zero_gpu_still_profitable_counterexample :
+    waveProfitable 120 90 75 2 = false ∧
+    waveProfitable 0 90 75 2 = true ∧
+    mtpCooldownPropagatesToZeroGpuAux true = false ∧
+    mtpCooldownPropagatesToZeroGpuAux false = true := by
+  decide
+
+theorem single_token_open_span_zero_blit_multi_token_preserved (hasRec : Bool) (effVn : Nat) :
+    openSpanRecurSnapshotRequired hasRec 1 = false ∧
+    (effVn >= 2 → openSpanRecurSnapshotRequired true effVn = true) := by
+  constructor
+  · cases hasRec <;> decide
+  · intro hGe
+    unfold openSpanRecurSnapshotRequired
+    simp [hGe]
+
+-- ---------------------------------------------------------------------------
 -- 5. Super-Additive Coupled Throughput Bound & Native LeanPoo Certification
 -- ---------------------------------------------------------------------------
 
@@ -384,6 +442,10 @@ theorem coupled_phase_transition_leanpoo_certified
 #print axioms coupled_phase_transition_super_additive
 #print axioms slab_only_bytes_misclassifies_ple_overram_counterexample
 #print axioms effective_backing_bytes_dominates_total_file
+#print axioms cooldown_presync_and_postsync_zero_zombie_cbs
+#print axioms cooldown_skip_fail_closed_kv_alignment
+#print axioms neural_infeasible_zero_gpu_still_profitable_counterexample
+#print axioms single_token_open_span_zero_blit_multi_token_preserved
 #print axioms coupled_phase_transition_leanpoo_certified
 
 #eval IO.println "=== LEANPOO_COUPLED_SHANNON_PHASE_TRANSITION_GREEN ==="

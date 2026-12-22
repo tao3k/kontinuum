@@ -40,7 +40,7 @@
              (fib-fn (lambda () 77)))
         (moe-strata-attach-continuation-registry! reg)
         (moe-strata-attach-current-registry-probe! cur-fn)
-        (moe-strata-attach-fiber-min-epoch-probe! fib-fn)
+        (moe-strata-attach-actor-min-epoch-probe! fib-fn)
 
         (check (eq? (moe-strata-attached-continuation-registry) reg) => #t)
         (let-values (((r c f) (active-strata-qsbr-hooks-values)))
@@ -75,7 +75,7 @@
                      (lambda ()
                        (let lp ((i 0))
                          (when (< i iters)
-                           (moe-strata-attach-fiber-min-epoch-probe!
+                           (moe-strata-attach-actor-min-epoch-probe!
                              (if (even? i) fib-fn #f))
                            (lp (+ i 1)))))))
                (t3 (spawn
@@ -95,7 +95,7 @@
 
         (moe-strata-attach-continuation-registry! #f)
         (moe-strata-attach-current-registry-probe! #f)
-        (moe-strata-attach-fiber-min-epoch-probe! #f)))
+        (moe-strata-attach-actor-min-epoch-probe! #f)))
 
     (test-case "SpecPolicySnapshot lock-free CAS fail-closed digest & monotonic gen"
       (spec-policy-reset!)

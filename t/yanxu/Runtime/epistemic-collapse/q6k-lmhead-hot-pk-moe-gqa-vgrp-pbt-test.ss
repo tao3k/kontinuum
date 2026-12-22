@@ -59,14 +59,14 @@
     (test-case "2. Modularized Coalesced MoE & Hot-PK cnt<=4 zero-barrier register fast-paths"
       (for-each
         (lambda (dt)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 1) => #f)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 2) => #t)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 3) => #f)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 4) => #f)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 5) => #f)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 16) => #f))
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 1) => #f)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 2) => #t)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 3) => #f)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 4) => #f)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 5) => #f)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 16) => #f))
         '(q4_0 q4_k q5_0 q8_0))
-      (check (wavefront-coal-hot-pk-reg-fastpath-admissible? 'q6_k 3) => #f)
+      (check (wavefront-coal-hot-pk-reg-admissible? 'q6_k 3) => #f)
       (for-each
         (lambda (L)
           (let* ((ast (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast L))

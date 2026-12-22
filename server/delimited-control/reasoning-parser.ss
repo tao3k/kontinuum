@@ -237,7 +237,7 @@
    (promote-unclosed-eof? : :boolean)
    ;; Single unboxed 60-bit SRFI-230 atomic control word (`phase2 | cancel1 | epoch12 | r24 | c21`):
    (control-word-atomic   : :t)
-   ;; Fiber-local incremental buffers (strictly owned by one request fiber, 0 shared slots):
+   ;; actor-local incremental buffers (strictly owned by one request actor, 0 shared slots):
    (partial-buf           : :string)
    (reasoning-acc-rev     : :list)
    (leading-content-ws?   : :boolean)

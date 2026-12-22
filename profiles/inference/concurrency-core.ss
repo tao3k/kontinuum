@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; POO-lowered AOT Unified Concurrency & Memory-Envelope Profile Core
-;;; (`profiles/inference/concurrency-core.ss`, ADR-0059 Stage X-1):
+;;; (`profiles/inference/concurrency-core.ss`, ADR-0059 ):
 ;;;
 ;;;   Pure typed Gerbil records, slot schemas, domain/watermark validators,
 ;;;   hot-swap patch appliers, and canonical FNV-64 digest mixers governing:
@@ -12,7 +12,7 @@
 ;;;        async IO/F_RDADVISE lane count, and Continuation VM wave quanta.
 ;;;     2. `memory-envelope-desc` — 4G--5G (`4096--5120 MiB`) unified RAM
 ;;;        budget, monotonic `soft < hard < crit` watermarks, probe cadence,
-;;;        SRFI-226 hard-watermark fiber preemption toggle, and rolling cold-
+;;;        SRFI-226 hard-watermark actor preemption toggle, and rolling cold-
 ;;;        layer window size.
 ;;;
 ;;;   Strictly concrete v0.19 types (ZERO `Any`/`:t`) so this
@@ -128,7 +128,7 @@
     (probe-interval-ms memory-envelope range (10 5000) "ms" exclusive #t
      "Normal-regime unified memory probe throttle interval")
     (preempt-on-hard? memory-envelope boolean (#f #t) "bool" exclusive #t
-     "Suspend low-priority SRFI-226 fibers cleanly when pressure reaches hard watermark")
+     "Suspend low-priority SRFI-226 actors cleanly when pressure reaches hard watermark")
     (rolling-cold-layers memory-envelope range (0 128) "layers" exclusive #t
      "Tail layer count streamed via overlapped F_RDADVISE + MADV_DONTNEED (0 = full hot)")))
 

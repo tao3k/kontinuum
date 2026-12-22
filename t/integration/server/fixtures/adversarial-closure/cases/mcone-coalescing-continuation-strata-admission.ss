@@ -26,8 +26,8 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/server/http-plane/decision-head-eval)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
+        :tao3k/kontinuum/server/http-plane/features/decision-head/eval)
 
 (export mcone-coalescing-continuation-strata-admission-test)
 

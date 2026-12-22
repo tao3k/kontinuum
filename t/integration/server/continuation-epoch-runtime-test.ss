@@ -688,7 +688,7 @@
              (sched (create-kont-actor-scheduler 'kont-test-dual-pin))
              (saved-reg (moe-strata-attached-continuation-registry))
              (ep0   (moe-strata-current-epoch tbl)))
-        (check (live-slice-fiber-min-parked-epoch) => #f)
+        (check (live-slice-actor-min-parked-epoch) => #f)
         ;; Pin expert 0 at ep=1, unpin; pin expert 1 at ep=2, unpin.
         (check (moe-strata-pin-lookahead! tbl 0 '#(0)) => 1)
         (moe-strata-unpin-lookahead! tbl 0 '#(0))
@@ -700,7 +700,7 @@
           (dynamic-wind
             (lambda ()
               (moe-strata-attach-continuation-registry! reg)
-              (moe-strata-attach-fiber-min-epoch-probe!
+              (moe-strata-attach-actor-min-epoch-probe!
                 (lambda () (actor-exec-actor-min-parked-epoch sched))))
             (lambda ()
               ;; Park a Lane-C fiber at `ep1` (=2) and an effect continuation at `ep1+1` (=3).
@@ -732,7 +732,7 @@
                   (check (moe-strata-reclaim-unpinned! tbl) => 1)
                   (abort-effect-k! parked-ek))))
             (lambda ()
-              (moe-strata-attach-fiber-min-epoch-probe! #f)
+              (moe-strata-attach-actor-min-epoch-probe! #f)
               (moe-strata-attach-continuation-registry! saved-reg)))))
       ;; Confirm `actor-exec-with-tail-effect-handlers` & static `with-certified-effects` count `static_prompts`.
       (let* ((before (hash-ref (effect-handler-metrics) "static_prompts"))

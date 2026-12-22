@@ -32,9 +32,9 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge)
 

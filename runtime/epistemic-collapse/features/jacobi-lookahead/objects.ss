@@ -43,7 +43,7 @@
                  dflash-engine-stats)
         (only-in :tao3k/kontinuum/std/decoding/objects
                  postwave-entropy-poll-required?)
-        (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
+        (only-in "decode-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
         "types.ss"
         "engine.ss"
         "device-driver.ss"
@@ -137,6 +137,7 @@
       (pb-attach-dflash! := pb-session-attach-dflash!)
       (pb-attach-entropy-sync! := pb-session-attach-entropy-sync!)
       (pb-attach-b1-prepare! := pb-session-attach-b1-prepare!)
+      (pb-set-pre-multi-token-hook! := pb-session-set-pre-multi-token-hook!)
       (postwave-entropy-poll-required? := postwave-entropy-poll-required?)
       (pb-set-escape-directive! :=
         (lambda (ws ban-toks (ttl 1) (force-tok -1) (delta 14.0))
@@ -156,6 +157,9 @@
       (pb-escape-ood-exhausted? :=
         (lambda (ws)
           (jacobi-device-escape-ood-exhausted? (epistemic-wave-session-jdrv ws))))
+      (pb-mtp-in-cooldown? :=
+        (lambda (ws)
+          (jacobi-device-mtp-in-cooldown? (epistemic-wave-session-jdrv ws))))
       (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)
       (dual-sensor-poll-outcome := jacobi-dual-sensor-poll-outcome)
       (pb-pruner-wave-nonce :=

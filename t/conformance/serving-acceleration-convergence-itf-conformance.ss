@@ -246,9 +246,9 @@
   (%assert-eq! "dense-pvm-direct"     (dense-pvm-live-profile #t #f) 'direct-proj)
   (%assert-eq! "moe-pvm-disabled"     (dense-pvm-live-profile #t #t) 'disabled)
   ;; SAC-41..43: Topological spec-tree fast-path gate & stratum-turn boundary guards
-  (%assert-eq! "spec-fast-ok"         (spec-tree-topological-fast-path-admissible? 8 -1 #t #t) #t)
-  (%assert-eq! "spec-fast-cyc-no"     (spec-tree-topological-fast-path-admissible? 4 -1 #f #t) #f)
-  (%assert-eq! "spec-fast-root-no"    (spec-tree-topological-fast-path-admissible? 4 0 #t #t) #f)
+  (%assert-eq! "spec-fast-ok"         (spec-tree-topological-direct-admissible? 8 -1 #t #t) #t)
+  (%assert-eq! "spec-fast-cyc-no"     (spec-tree-topological-direct-admissible? 4 -1 #f #t) #f)
+  (%assert-eq! "spec-fast-root-no"    (spec-tree-topological-direct-admissible? 4 0 #t #t) #f)
   (%assert-eq! "stratum-bnds-ok"      (stratum-turn-boundaries-admissible? 4 200 16) #t)
   (%assert-eq! "stratum-bnds-1-no"    (stratum-turn-boundaries-admissible? 1 200 16) #f)
   (%assert-eq! "stratum-off-ok"       (stratum-turn-boundary-offset-valid? 64 32 200 1 16) #t)

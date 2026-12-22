@@ -45,7 +45,7 @@
   exec-residency-mcone-stratum-width
   exec-residency-think-step-budget
   exec-residency-ticket-wait-continue?
-  ;; Live state adapter & fast-path helpers
+  ;; Live state adapter & direct path helpers
   execution-residency-state
   exec-residency-current-decode-wave-admit?
   exec-residency-current-decode-gamma

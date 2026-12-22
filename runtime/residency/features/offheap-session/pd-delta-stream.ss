@@ -171,7 +171,7 @@
              (sent-shm? (and (eq? tier 'shm-batch)
                              (with-catch
                                (lambda (e)
-                                 (display "[pd-delta-stream] shm-ring fast-path failed, falling back: " (host-console-error-port))
+                                 (display "[pd-delta-stream] shm-ring direct lane failed, falling back: " (host-console-error-port))
                                  (display-exception e (host-console-error-port))
                                  #f)
                                (lambda ()

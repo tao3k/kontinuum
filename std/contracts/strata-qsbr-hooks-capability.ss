@@ -7,13 +7,13 @@
 ;;;
 ;;; Replaces the blocking `*strata-hook-mu*` FIFO gate and 3 bare `set!`
 ;;; globals (`*strata-parked-cont-reg*`, `*strata-current-reg-probe*`,
-;;; `*strata-fiber-ep-probe*`) in `runtime/emmu-kv/moe-strata-engine.ss` with
+;;; `*strata-actor-ep-probe*`) in `runtime/emmu-kv/moe-strata-engine.ss` with
 ;;; Kontinuum's native `:clan/poo/mop` capability protocol:
 ;;;   - Algebraic slot contracts `(OrFalse StructRecordType)` and
 ;;;     `(OrFalse ProcedureType)` (ZERO `Any`).
 ;;;   - Wait-free single-`acquire` snapshot reads on the hot QSBR reclamation path.
 ;;;   - Lock-free orthogonal CAS updates via `update-capability-slice!` so
-;;;     concurrent attachments of registry vs. fiber-epoch probes never clobber
+;;;     concurrent attachments of registry vs. actor-epoch probes never clobber
 ;;;     each other.
 ;;;   - Actor-scoped `parameterize` overrides via `with-strata-qsbr-hooks-capability`.
 ;;;
@@ -46,7 +46,7 @@
 (define-type StrataQsbrHooksContract
   (.mix (Record continuation-registry:  [(OrFalse StructRecordType)]
                 current-registry-probe: [(OrFalse ProcedureType)]
-                fiber-min-epoch-probe:  [(OrFalse ProcedureType)])
+                actor-min-epoch-probe:  [(OrFalse ProcedureType)])
         CapabilitySliceContract))
 
 (.def (StrataQsbrHooksCap. self [CapabilitySliceBase.])
@@ -54,7 +54,7 @@
   slice-name:             'emmu-kv.strata-qsbr-hooks
   continuation-registry:  #f
   current-registry-probe: #f
-  fiber-min-epoch-probe:  #f
+  actor-min-epoch-probe:  #f
   .contract:              StrataQsbrHooksContract)
 
 (without-observation
@@ -73,7 +73,7 @@
                        registered?:            #t
                        continuation-registry:  cont-reg
                        current-registry-probe: cur-probe
-                       fiber-min-epoch-probe:  fib-probe)
+                       actor-min-epoch-probe:  fib-probe)
                    StrataQsbrHooksCap.)))
     (.call cap .validate!)
     cap))
@@ -103,13 +103,13 @@
     (lambda (cur)
       (let ((cur-reg (and cur (.@ cur continuation-registry)))
             (cur-cur (and cur (.@ cur current-registry-probe)))
-            (cur-fib (and cur (.@ cur fiber-min-epoch-probe))))
+            (cur-fib (and cur (.@ cur actor-min-epoch-probe))))
         (case slot-key
           ((continuation-registry)
            (make-strata-qsbr-hooks-capability 'emmu-kv-strata-qsbr-hooks val cur-cur cur-fib))
           ((current-registry-probe)
            (make-strata-qsbr-hooks-capability 'emmu-kv-strata-qsbr-hooks cur-reg val cur-fib))
-          ((fiber-min-epoch-probe)
+          ((actor-min-epoch-probe)
            (make-strata-qsbr-hooks-capability 'emmu-kv-strata-qsbr-hooks cur-reg cur-cur val))
           (else
            (error "update-strata-qsbr-hooks-slot!: unknown slot" slot-key)))))))
@@ -119,5 +119,5 @@
     (if cap
       (values (.@ cap continuation-registry)
               (.@ cap current-registry-probe)
-              (.@ cap fiber-min-epoch-probe))
+              (.@ cap actor-min-epoch-probe))
       (values #f #f #f))))

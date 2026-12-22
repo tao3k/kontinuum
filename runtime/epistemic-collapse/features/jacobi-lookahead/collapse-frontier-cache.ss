@@ -230,7 +230,7 @@
 
 ;; Wait-free O(1) projected `Std.Decoding` dynamic-config lookup under `'regime-root`:
 ;; hydrates ONCE per regime revision directly from the active POO config spec (ZERO bridge!).
-;; Returns `#f` when no `Std.Decoding` tunable slot is overridden (`DirectFastEvaluator.` fastpath)
+;; Returns `#f` when no `Std.Decoding` tunable slot is overridden (`DirectFastEvaluator.` direct path)
 ;; or a fail-closed `[lo, hi]` clamped alist (`DualLayerContractEvaluator.` path).
 (def (collapse-frontier-cache-decoding-cfg (cache : collapse-frontier-cache)
                                            (compute-cfg-fn : :procedure))

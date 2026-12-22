@@ -78,7 +78,7 @@
                  actor-exec-lane-c-rollback-drop-faults
                  actor-exec-continuation-metrics-alist
                  actor-exec-continuation-scheduler-close!)
-        (only-in :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
+        (only-in :tao3k/kontinuum/server/actor-protocol/engine-direct-lanes
                  engine-companion-teardown-fault-count
                  reset-engine-companion-teardown-fault-count!
                  stop-engine-companion-thread!)

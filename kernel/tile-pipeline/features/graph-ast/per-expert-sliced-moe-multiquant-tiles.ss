@@ -541,7 +541,7 @@
         (decl float wk (ref top_w bk))
         (decl ulong addr (?: (< eid E) (ref e2addr_gu eid) (ul 0)))
         (if (>= fl (u 65536))
-          ;; ZeroUlpExact fast-path: skip O(K^2) greedy mass sort across all 90K+ threads/layer
+          ;; ZeroUlpExact direct path: skip O(K^2) greedy mass sort across all 90K+ threads/layer
           ;; while remaining 100% fail-closed on any missing resident expert!
           ((if (<= wk (f 0.0))
              ((if (and (== ,(.call L .gid-x) (u 0)) (== sg (u 0)) (== lane (u 0)))

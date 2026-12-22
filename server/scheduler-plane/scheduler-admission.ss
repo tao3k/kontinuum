@@ -93,7 +93,7 @@
 (def (scheduler-vsync-admit-wave! (wlen : :fixnum)
                                   (need-dense? : :boolean)
                                   (overlapped-pf? : :boolean)
-                                  (plain-fast-path? : :boolean)
+                                  (plain-direct-lane? : :boolean)
                                   (guard : vsync-pre-wave-guard := (default-vsync-pre-wave-guard)))
   (let* ((est-us  (scheduler-estimate-wave-slice-us wlen need-dense? overlapped-pf?))
          (last-us (atomic-fxbox-ref %sched-last-wave-slice-us (memory-order acquire))))
@@ -103,7 +103,7 @@
         (begin
           (atomic-fxbox-swap! %sched-last-wave-slice-us granted-us (memory-order acquire-release))
           (atomic-fxbox-fetch-add!
-            (if plain-fast-path? %sched-plain-vsync-admits %sched-general-vsync-admits)
+            (if plain-direct-lane? %sched-plain-vsync-admits %sched-general-vsync-admits)
             1 (memory-order relaxed)))
         (atomic-fxbox-fetch-add! %sched-vsync-deferrals 1 (memory-order relaxed)))
       (values ok? granted-us yielded? no-alloc?))))
@@ -182,7 +182,7 @@
             (atomic-fxbox-swap! %last-tuner-tick-ms-b (if (fixnum? now) now 0) (memory-order acquire-release))
             (atomic-fxbox-swap! %last-tuner-active-n-b n-act (memory-order acquire-release))
             (online-profile-tuner-tick! s active now (has-active-vm-programs? s)))
-          (scheduler-fastpath-record-tuner-skip!))
+          (scheduler-steady-lane-record-tuner-skip!))
         (cond
          ((and (fx>= plvl 2) (pair? active) (not (server-shutting-down?)))
           (preempt-low-priority-reqs-on-pressure! active plvl))
@@ -446,7 +446,7 @@
                                      s.engine s.bctx s.deterministic-gemm 1)))
                       (when ticket
                         (when (server-ingress-pending? s)
-                          (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
+                          (scheduler-steady-lane-record-shadow-drain! (drain-server-ingress! s)))
                         (when (pair? s.pending-reqs)
                           (kv-disk-prefetch-pending-reqs! s kv-scope-composite-scope-key)))
                       (let* ((ran (if ticket (await-engine-ticket-coop! s ticket s.bctx) 0))
@@ -477,5 +477,5 @@
                                     (apply-lp (fx+ idx 1) (cdr xs)))))
                               (lambda ()
                                 (when streamed? (fanout-post-egress-flush-signal! s))))))
-                        (scheduler-fastpath-record-plain-fast!)
+                        (scheduler-steady-lane-record-plain-fast!)
                         (values next-act dc-ms)))))))))))))

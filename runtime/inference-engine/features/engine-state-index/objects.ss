@@ -114,7 +114,7 @@
 
 (def EngineStateIndexExports
   (.o (feature := 'engine-state-index)
-      (implementation := 'poo-slot-fastpath-and-lockfree-cow-index)
+      (implementation := 'poo-slot-direct-and-lockfree-cow-index)
       (library := 'tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/interface)
       (base-policy := EngineStateIndexBase.)
       (policy := LockFreeEngineStateIndexPolicy.)

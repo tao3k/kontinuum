@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
-        :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
+        :tao3k/kontinuum/server/actor-protocol/engine-direct-lanes
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
@@ -250,7 +250,7 @@
                                             (actor-tree-runs . ,(atomic-fxbox-ref s.actor-tree-runs (memory-order acquire)))
                                             (actor-branch-spawns . ,(atomic-fxbox-ref s.actor-branch-spawns (memory-order acquire)))
                                             (io-wake-events . ,(atomic-fxbox-ref s.io-wake-events (memory-order acquire)))
-                                            (completion-fastpath-hits . ,(atomic-fxbox-ref s.completion-fastpath-hits (memory-order acquire)))
+                                            (completion-direct-hits . ,(atomic-fxbox-ref s.completion-direct-hits (memory-order acquire)))
                                             (zero-sleep-reclaims . ,(atomic-fxbox-ref s.zero-sleep-reclaims (memory-order acquire)))
                                             (ttl-hits . ,(atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
                                             (reqs-served . ,(atomic-fxbox-ref s.reqs-served (memory-order acquire)))

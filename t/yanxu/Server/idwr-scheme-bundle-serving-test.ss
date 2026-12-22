@@ -16,7 +16,7 @@
 ;;;      - Proves live zero-copy Tier-0 Spine migration (`migrate-layer-spine-slot!`,
 ;;;        `spine-eids-vec` updated in lockstep, post-migration wavefront executes
 ;;;        cleanly with non-zero L2 norm and `nan = 0`!)
-;;;   4. Live Fiber-Native Beam-2 HDS (`bundle-fiber-hds-decide`) epistemic routing.
+;;;   4. Live Fiber-Native Beam-2 HDS (`bundle-actor-hds-decide`) epistemic routing.
 ;;;   5. Live Production `open-mesh-gateway!` (`42.66 GiB` dual-model HTTP gateway)
 ;;;      booting 100% through `SchemeModelBundle.`, serving BOTH models via real
 ;;;      HTTP requests with `model_reload_count = 0`, `peak_phys <= 512 MiB`,
@@ -154,7 +154,7 @@
                                     ((= nid 1) (values (vector 0.05 0.30 0.65) 0.65))
                                     ((= nid 2) (values (vector 0.05 0.67 0.28) 0.67))
                                     (else      (values (vector 0.05 0.95) 0.95))))))
-               (hds   (bundle-fiber-hds-decide b hds-root hds-score))
+               (hds   (bundle-actor-hds-decide b hds-root hds-score))
                (hds-ok? (and (= (%alist-ref hds 'leaf-id) 201)
                              (not (%alist-ref hds 'escaped?))
                              (>= (%alist-ref hds 'beam2) 1)))
@@ -168,7 +168,7 @@
                             (= (.@ mback spine_migrations) 1)
                             (>= (.@ mback hysteresis_skips) 1)
                             (= (.@ mback scheme_wavefront_calls) 2)
-                            (= (.@ mback fiber_hds_calls) 1)))
+                            (= (.@ mback actor_hds_calls) 1)))
                (ma    (memory-audit-4metric (.@ b spine-wf)))
                (phys  (%alist-ref ma 'phys-footprint-mb))
                (mtl   (%alist-ref ma 'mtl-alloc-mb))

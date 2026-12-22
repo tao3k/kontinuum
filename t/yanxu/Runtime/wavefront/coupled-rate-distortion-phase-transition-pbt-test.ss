@@ -83,4 +83,15 @@
       (check (.call RateDistortionContractMixin. mtp-rollout-cap 39322 #t 2400 3) => 1)
       (check (.call RateDistortionContractMixin. mtp-rollout-cap 39322 #f 300 3) => 1)
       (check (.call RateDistortionContractMixin. mtp-rollout-cap 39322 #t 300 2) => 2)
-      (check (.call RateDistortionContractMixin. mtp-rollout-cap 65536 #t 300 3) => 1))))
+      (check (.call RateDistortionContractMixin. mtp-rollout-cap 65536 #t 300 3) => 1))
+
+    (test-case "CRD-ATK-6: Cooldown-gated MTP pre/post-sync, Split-Ind zero-GPU aux decoupling & open-span snapshot elision"
+      (check (.call RateDistortionContractMixin. mtp-b1-presync-admissible? #t #t) => #f)
+      (check (.call RateDistortionContractMixin. mtp-b1-presync-admissible? #t #f) => #t)
+      (check (.call RateDistortionContractMixin. mtp-non-mtp-postsync-admissible? #t #t 4 #f) => #f)
+      (check (.call RateDistortionContractMixin. mtp-non-mtp-postsync-admissible? #t #f 2 #f) => #t)
+      (check (.call RateDistortionContractMixin. mtp-cooldown-propagates-to-zero-gpu-aux? #t) => #f)
+      (check (.call RateDistortionContractMixin. mtp-cooldown-propagates-to-zero-gpu-aux? #f) => #t)
+      (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #t 1) => #f)
+      (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #t 2) => #t)
+      (check (.call RateDistortionContractMixin. open-span-recur-snapshot-required? #f 4) => #f))))

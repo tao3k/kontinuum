@@ -313,7 +313,7 @@
    (wake-ofd         :- :fixnum)
    (engine-actor     :- :object)
    (io-wake-events   :  AtomicFxBox)
-   (completion-fastpath-hits : AtomicFxBox)
+   (completion-direct-hits : AtomicFxBox)
    (zero-sleep-reclaims : AtomicFxBox)
    (actor-tree-runs  :  AtomicFxBox)
    (actor-branch-spawns : AtomicFxBox)

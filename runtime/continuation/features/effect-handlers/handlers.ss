@@ -785,7 +785,7 @@
 (def (try-perform! (tag : :symbol) payload (default-thunk : :procedure))
   (%dispatch-effect tag payload default-thunk))
 
-;; Register effect-handler hooks into lower `runtime/concurrency` fiber lane
+;; Register effect-handler hooks into lower `runtime/concurrency` actor lane
 ;; so `runtime/concurrency` never imports upward into `runtime/continuation`.
 (actor-continuation-lane-register-effect-handlers!
   with-effect-handlers

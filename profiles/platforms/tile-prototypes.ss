@@ -105,7 +105,7 @@
   dispatch-rules: +cuda-sm90-h100-rules+)
 
 ;; Eagerly materialize all POO types and canonical target prototypes at module
-;; load for tear-free multicore reads and O(1) eq? fast-path contract checks.
+;; load for tear-free multicore reads and O(1) eq? direct path contract checks.
 (for-each force-object
           (list KernelRuleListType
                 PositiveSramConstraint

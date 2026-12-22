@@ -36,7 +36,7 @@
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler)
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler)
 
 ;; ============================================================================
 ;; Helpers: In-Memory SSE Sink & Controlled Single-Machine Floor Fixture

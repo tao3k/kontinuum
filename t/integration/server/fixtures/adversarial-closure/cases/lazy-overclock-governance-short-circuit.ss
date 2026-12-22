@@ -236,9 +236,9 @@
         (let ((vm (server-vsync-metrics st)))
           (check (hash-ref vm "invariants_ok" #f) => #t))
         ;; Atomic fastpath sink reset & record work cleanly
-        (scheduler-fastpath-reset!)
-        (scheduler-fastpath-record-plain-fast!)
-        (check (hash-ref (scheduler-fastpath-metrics) "plain_decode_fast_waves" 0) => 1)))
+        (scheduler-steady-lane-reset!)
+        (scheduler-steady-lane-record-plain-fast!)
+        (check (hash-ref (scheduler-steady-lane-metrics) "plain_decode_fast_waves" 0) => 1)))
 
     (test-case "RT-38: Dual-Slot Pipeline atomic single-GPU ownership mutual exclusion under fan-out"
       (let* ((p (create-dual-slot-pipeline))

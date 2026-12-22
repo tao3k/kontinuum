@@ -102,7 +102,7 @@
 (def (llama4-moe-regime-valid? regime) => :boolean
   (if (and (symbol? regime) (hash-get +llama4-allowed-regimes+ regime)) #t #f))
 
-;; O(1) fast-path for canonical profiles; full structural coherence for custom POO extensions.
+;; O(1) direct path for canonical profiles; full structural coherence for custom POO extensions.
 (def (llama4-moe-profile-valid? prof) => :boolean
   (cond
    ((hash-get +llama4-lowered-canonical-lut+ prof) #t)

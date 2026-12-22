@@ -316,7 +316,7 @@
     (let ((crossed (find-crossed-commit-barrier sc.prompt-token)))
       (when crossed
         (%lane-c-add! %lane-c-slot-barriers 1)
-        (raise (make-commit-barrier-error (:- crossed :symbol) 'fiber-yield reason))))
+        (raise (make-commit-barrier-error (:- crossed :symbol) 'actor-yield reason))))
     (let* ((cap-ep    (:- ((%actor-effect-hooks-current-epoch (%effect-hooks))) :fixnum))
            (resources (capture-continuation-resources sc.prompt-token))
            (demand    (capture-frame-demand-descriptor sc.prompt-token resources)))
@@ -423,10 +423,10 @@
             (lp))))))))
 
 ;; Atomically invalidate a parked actor (`dirty = 1, gen + 1`) via 60-bit CAS.
-(def (actor-exec-invalidate-actor! (fiber : suspended-actor)) => :boolean
+(def (actor-exec-invalidate-actor! (actor : suspended-actor)) => :boolean
   (let lp ()
     => :boolean
-    (let* ((cur (suspended-actor-header-word fiber))
+    (let* ((cur (suspended-actor-header-word actor))
            (st  (cont-word-state cur)))
       (cond
        ((fx= st +ACTOR-CONT-CLONING+)
@@ -436,7 +436,7 @@
        ((cont-word-dirty? cur) #t)
        (else
         (let* ((des  (cont-word-mark-dirty cur))
-               (prev (:- (struct-atomic-cas! suspended-actor fiber header cur des acquire-release)
+               (prev (:- (struct-atomic-cas! suspended-actor actor header cur des acquire-release)
                          :fixnum)))
           (if (fx= prev cur)
             (begin
@@ -448,19 +448,19 @@
 ;; inline GC roots, remove from scheduler queue, and resume with `val`.
 ;; Rejects resume fail-closed once `sched` has been closed.
 (def (actor-exec-resume-actor! (sched : kont-actor-scheduler)
-                             (fiber : suspended-actor)
+                             (actor : suspended-actor)
                              val)
   (if (actor-exec-continuation-scheduler-closed? sched)
     (begin
       (%lane-c-add! %lane-c-slot-closed-rejects 1)
       (values 'scheduler-closed #f))
-    (let-values (((status _w) (%claim-actor-header! fiber +ACTOR-CONT-RESUMED+ #t)))
+    (let-values (((status _w) (%claim-actor-header! actor +ACTOR-CONT-RESUMED+ #t)))
       (cond
        ((eq? status 'ok)
-        (let ((proc (:- (struct-atomic-swap! suspended-actor fiber cont #f acquire-release)
+        (let ((proc (:- (struct-atomic-swap! suspended-actor actor cont #f acquire-release)
                         :procedure)))
-          (struct-atomic-set! suspended-actor fiber promote #f release)
-          (%remove-suspended-actor! sched fiber)
+          (struct-atomic-set! suspended-actor actor promote #f release)
+          (%remove-suspended-actor! sched actor)
           (%lane-c-add! %lane-c-slot-resumes 1)
           (let ((outcome (parameterize ((current-wave-actor-scheduler sched))
                            (proc val))))
@@ -472,16 +472,16 @@
 
 ;; Atomically abort a pending actor (`PENDING -> ABORTED`, clean or dirty), scrub
 ;; inline GC roots, remove from queue, and drop affine resources in LIFO order.
-(def (actor-exec-abort-actor! (sched : kont-actor-scheduler) (fiber : suspended-actor))
+(def (actor-exec-abort-actor! (sched : kont-actor-scheduler) (actor : suspended-actor))
   => :boolean
-  (let-values (((status _w) (%claim-actor-header! fiber +ACTOR-CONT-ABORTED+ #f)))
+  (let-values (((status _w) (%claim-actor-header! actor +ACTOR-CONT-ABORTED+ #f)))
     (if (eq? status 'ok)
       (begin
-        (struct-atomic-set! suspended-actor fiber cont #f release)
-        (struct-atomic-set! suspended-actor fiber promote #f release)
-        (%remove-suspended-actor! sched fiber)
+        (struct-atomic-set! suspended-actor actor cont #f release)
+        (struct-atomic-set! suspended-actor actor promote #f release)
+        (%remove-suspended-actor! sched actor)
         (%lane-c-add! %lane-c-slot-aborts 1)
-        (let ((rs (suspended-actor-resources fiber)))
+        (let ((rs (suspended-actor-resources actor)))
           (when (pair? rs)
             (let ((nd (drop-continuation-resources! rs)))
               (%lane-c-add! %lane-c-slot-res-drops nd))))
@@ -491,12 +491,12 @@
 ;; Race-free COW multi-shot clone: verifies scheduler openness under `sc.mu`
 ;; before publishing `dup` and immediately disarms `rollback-rs?` on publish,
 ;; preventing both double-drops and post-close clone resource leaks.
-(def (actor-exec-clone-actor! (sched : kont-actor-scheduler) (fiber : suspended-actor))
+(def (actor-exec-clone-actor! (sched : kont-actor-scheduler) (actor : suspended-actor))
   (if (actor-exec-continuation-scheduler-closed? sched)
     (begin
       (%lane-c-add! %lane-c-slot-closed-rejects 1)
       'scheduler-closed)
-    (let-values (((status locked-w) (%claim-actor-header! fiber +ACTOR-CONT-CLONING+ #t)))
+    (let-values (((status locked-w) (%claim-actor-header! actor +ACTOR-CONT-CLONING+ #t)))
       (cond
        ((eq? status 'invalidated) 'invalidated)
        ((not (eq? status 'ok)) 'already-settled)
@@ -504,8 +504,8 @@
         (let* ((lw (:- locked-w :fixnum))
                (orig-mode (cont-word-mode lw))
                (orig-ep   (cont-word-epoch lw))
-               (rs        (suspended-actor-resources fiber))
-               (dem       (suspended-actor-demand fiber))
+               (rs        (suspended-actor-resources actor))
+               (dem       (suspended-actor-demand actor))
                (rollback-rs? #f)
                (prev-eh    (current-exception-handler)))
           (with-exception-handler
@@ -519,7 +519,7 @@
                         (%lane-c-add! %lane-c-slot-rollback-drop-fault 1)
                         (void))
                       (lambda () (drop-continuation-resources! rs))))
-                  (struct-atomic-fx-set! suspended-actor fiber header
+                  (struct-atomic-fx-set! suspended-actor actor header
                                          (cont-word-promote-pending lw orig-mode)
                                          release)))
               (prev-eh e))
@@ -527,14 +527,14 @@
               (when (pair? rs)
                 (clone-continuation-resources! rs)
                 (set! rollback-rs? #t))
-              (let ((promote-fn (struct-atomic-ref suspended-actor fiber promote acquire))
-                    (proc       (:- (struct-atomic-ref suspended-actor fiber cont acquire)
+              (let ((promote-fn (struct-atomic-ref suspended-actor actor promote acquire))
+                    (proc       (:- (struct-atomic-ref suspended-actor actor cont acquire)
                                     :procedure)))
                 (when (procedure? promote-fn)
                   (promote-fn)
-                  (struct-atomic-set! suspended-actor fiber promote #f release))
+                  (struct-atomic-set! suspended-actor actor promote #f release))
                 (using ((sc sched :- kont-actor-scheduler)
-                        (fb fiber :- suspended-actor))
+                        (fb actor :- suspended-actor))
                   (let* ((fid (:- (atomic-fxbox-fetch-add! sc.next-id 1 (memory-order acquire-release)) :fixnum))
                          (hdr (cont-word-pack +ACTOR-CONT-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 orig-ep))
                          (dup (make-suspended-actor
@@ -546,7 +546,7 @@
                         ;; of `dup` and parent cleanup can NEVER double-drop `rs`.
                         (set! rollback-rs? #f)
                         (%lane-c-add! %lane-c-slot-clones 1)
-                        (struct-atomic-fx-set! suspended-actor fiber header
+                        (struct-atomic-fx-set! suspended-actor actor header
                                                (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
                                                release)
                         dup)
@@ -556,7 +556,7 @@
                           (when (pair? rs)
                             (let ((nd (drop-continuation-resources! rs)))
                               (%lane-c-add! %lane-c-slot-res-drops nd))))
-                        (struct-atomic-fx-set! suspended-actor fiber header
+                        (struct-atomic-fx-set! suspended-actor actor header
                                                (cont-word-promote-pending lw orig-mode)
                                                release)
                         enq-st)))))))))))))

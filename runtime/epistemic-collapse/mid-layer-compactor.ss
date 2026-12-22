@@ -164,7 +164,7 @@
 ;; Execute ONE `0-ULP` Mid-Layer Dead-Branch Compacted Wave (`W -> m` at `L_mid`)!
 ;;   - Runs prefix `[0 .. exit-op)` at full `B = W` with `orig-plan-u8`
 ;;   - Calls `(select-surv-fn prog live-buf live-stride W has-rec?)` -> `surv-idx` (`m <= W`)
-;;     (Also ideal hook for waking P-Core L2 SRFI-226 draft fiber right at `L_mid`!)
+;;     (Also ideal hook for waking P-Core L2 SRFI-226 draft actor right at `L_mid`!)
 ;;   - Validates fail-closed `0-ULP` admissibility (`validate-compaction-survival-set`)
 ;;   - Compacts `[W, stride] -> [m, stride]` (ZERO GPU work if contiguous prefix `0..m-1`!)
 ;;     and uploads remapped `EMMU-KV` `tail-plan-u8` if tree

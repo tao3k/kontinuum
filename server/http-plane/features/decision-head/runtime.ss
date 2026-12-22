@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/http-plane/decision-head-runtime
+;;; Namespace: :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
 ;;; Feature:   Decision-Head serving runtime lifecycle converged directly onto
 ;;;            Gerbil native `:std/sync/atomic` and `:std/sync/mutex-guard`:
 ;;;            wait-free atomic telemetry counters, exact-once CAS policy-epoch
@@ -427,7 +427,7 @@
 
 ;; Exact-once, fault-isolated teardown under native `:std/sync/mutex-guard`.
 ;; Sets atomic `closed-box` immediately so in-flight chat slices and lock-free
-;; fast-path lookups observe closure, then drains every resource under `rt.mu`.
+;; direct path lookups observe closure, then drains every resource under `rt.mu`.
 (def (decision-head-runtime-shutdown! rt)
   (when (decision-head-runtime? rt)
     (let ((prev (atomic-fxbox-compare-and-swap!

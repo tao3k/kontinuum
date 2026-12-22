@@ -44,7 +44,7 @@
 (def +u64-max+ +cache-u64-max+)
 (def +radix-cache-domain-tag+ "radix")
 
-;; Fixnum fast-path avoids 2 bignum comparisons on hot timestamp/hash/TTL calls.
+;; Fixnum direct path avoids 2 bignum comparisons on hot timestamp/hash/TTL calls.
 (def (radix-u64-valid? x) => :boolean
   (if (fixnum? x)
     (fx>= x 0)

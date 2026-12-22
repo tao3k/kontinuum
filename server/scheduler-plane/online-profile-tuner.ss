@@ -146,17 +146,17 @@
     (fxmax 0 sum)))
 
 ;; Lane C SRFI-226 Delimited-Continuation scheduler for live hard-pressure preemption.
-(def %tuner-fiber-sched-ab
+(def %tuner-actor-sched-ab
   (make-atomic-box (create-kont-actor-scheduler 'kont-mem-preempt-prompt)))
 
-(def (%tuner-fiber-sched-ref)
-  (atomic-box-ref %tuner-fiber-sched-ab (memory-order acquire)))
+(def (%tuner-actor-sched-ref)
+  (atomic-box-ref %tuner-actor-sched-ab (memory-order acquire)))
 
 (def (reset-online-profile-tuner!) => :void
   (%init-tuner-state-slab!)
   (atomic-box-set! %tuner-regime-snap-ab (%make-initial-tuner-regime-snapshot) (memory-order release))
   (atomic-box-set! %tuner-metrics-sink-ab (%make-tuner-metrics-sink) (memory-order release))
-  (atomic-box-set! %tuner-fiber-sched-ab
+  (atomic-box-set! %tuner-actor-sched-ab
                    (create-kont-actor-scheduler 'kont-mem-preempt-prompt)
                    (memory-order release))
   (void))
@@ -174,7 +174,7 @@
   (fx> (:- (tuner-state-enabled-ref %tuner-svec %tuner-sbase) :fixnum) 0))
 
 (def (online-tuner-preempted-count) => :fixnum
-  (actor-exec-scheduler-suspended-count (%tuner-fiber-sched-ref)))
+  (actor-exec-scheduler-suspended-count (%tuner-actor-sched-ref)))
 
 ;;; =========================================================================
 ;;; 2. Pure Policy Derivation (Telemetry Tuple -> Target Regime & POO Patch)
@@ -432,8 +432,8 @@
         (lambda ((r :- gen-req))
           (if (or (eq? r anchor) (fx> r.priority-boost 0))
             (set! kept (cons r kept))
-            ;; Suspend `r` inside a genuine SRFI-226 delimited continuation fiber!
-            (let ((sched (%tuner-fiber-sched-ref)))
+            ;; Suspend `r` inside a genuine SRFI-226 delimited continuation actor!
+            (let ((sched (%tuner-actor-sched-ref)))
               (let-values (((st _fb)
                             (actor-exec-run-actor!
                               sched
@@ -461,7 +461,7 @@
           (fx= (online-tuner-preempted-count) 0))
     active
     (let-values (((rc outs)
-                  (actor-exec-drain-mem-preempted! (%tuner-fiber-sched-ref) pressure-level max-resume)))
+                  (actor-exec-drain-mem-preempted! (%tuner-actor-sched-ref) pressure-level max-resume)))
       (if (fx<= rc 0)
         active
         (let ((restored '()))
@@ -485,7 +485,7 @@
     (if (fx<= n 0)
       0
       (let-values (((_rc outs)
-                    (actor-exec-drain-mem-preempted! (%tuner-fiber-sched-ref) 0 (fxmax 64 n))))
+                    (actor-exec-drain-mem-preempted! (%tuner-actor-sched-ref) 0 (fxmax 64 n))))
         (let ((dropped 0))
           (for-each
             (lambda (entry)

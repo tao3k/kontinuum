@@ -359,7 +359,7 @@
         :fixnum)))
 
 ;; Idempotent, policy-revision-fenced, compile-only dyadic prewarm gate.
-;; Fast-path is lock-free when already warm at the current policy revision.
+;; direct path is lock-free when already warm at the current policy revision.
 ;; Post-close calls fail closed without invoking `prewarm-thunk`.
 ;; `prewarm-thunk` executes compile-only PSO & tape synthesis (0 GPU waves)
 ;; and returns `(cons templates-compiled replay-psos-compiled)`.

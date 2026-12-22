@@ -25,7 +25,20 @@ kont_gpu_device_t *kont_gpu_dev_create(void) {
         d->dev   = dev;
         d->queue = [d->dev newCommandQueue];
         d->dummy_buf = [d->dev newBufferWithLength:4096u options:MTLResourceStorageModeShared];
-        if (!d->queue || !d->dummy_buf ||
+        d->poll_state = (kont_gpu_poll_state_t *)calloc(1u, sizeof(*d->poll_state));
+        if (d->poll_state) {
+            atomic_init(&d->poll_state->refs, 1u);
+            for (uint32_t pi = 0u; pi < KONT_WAITFREE_TICKET_SLOTS; ++pi) {
+                atomic_init(&d->poll_state->state[pi], KONT_TICKET_POLL_INVALID);
+                atomic_init(&d->poll_state->gen[pi], 1u);
+            }
+        }
+        d->ticket_lock = OS_UNFAIR_LOCK_INIT;
+        atomic_init(&d->n_active_tickets, 0u);
+        atomic_init(&d->n_quarantined_slots, 0u);
+        atomic_init(&d->submit_epoch, 0ULL);
+        atomic_init(&d->weight_res_dirty_mask, 0u);
+        if (!d->queue || !d->dummy_buf || !d->poll_state ||
             !dev_grow_mmaps_locked(d, KONT_INIT_MMAP_CAP) ||
             !dev_grow_chunks_locked(d, KONT_INIT_CHUNK_CAP) ||
             !dev_grow_bufs_locked(d, KONT_INIT_BUF_CAP) ||
@@ -128,6 +141,13 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
         free(d->dyn_psos); free(d->pso_keys);
         for (uint32_t i = 0u; i < d->cap_tickets; ++i) d->ticket_cbs[i] = nil;
         free(d->ticket_cbs); free(d->ticket_active); free(d->ticket_epochs);
+        if (d->poll_state) {
+            kont_gpu_poll_state_t *ps = d->poll_state;
+            d->poll_state = NULL;
+            if (atomic_fetch_sub_explicit(&ps->refs, 1u, memory_order_acq_rel) == 1u) {
+                free(ps);
+            }
+        }
         d->dummy_buf = nil;
         d->queue = nil;
         d->dev = nil;
@@ -170,7 +190,9 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                                  uint32_t n_dispatches) {
     if (!d || (!tape_bytes && n_dispatches > 0u)) return -1;
     @autoreleasepool {
-        pthread_rwlock_wrlock(&d->lock);
+        /* Dedicated ticket-lock slot reservation (`DeviceActuatorLifecycleSafety.lean`):
+         * ZERO structural `pthread_rwlock_wrlock(&d->lock)` on steady-state submission! */
+        os_unfair_lock_lock(&d->ticket_lock);
         int32_t slot = -1;
         for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
             uint32_t cand = (d->ticket_next + k) % d->cap_tickets;
@@ -186,36 +208,45 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                 slot = (int32_t)old_cap;
                 d->ticket_next = (old_cap + 1u) % d->cap_tickets;
             } else {
-                pthread_rwlock_unlock(&d->lock);
+                os_unfair_lock_unlock(&d->ticket_lock);
                 return -6;
             }
         }
 
+        uint64_t cur_ep = atomic_load_explicit(&d->submit_epoch, memory_order_relaxed);
         if (n_dispatches == 0u) {
             d->ticket_cbs[slot]    = nil;
             d->ticket_active[slot] = KONT_TICKET_LIVE;
-            d->ticket_epochs[slot] = d->submit_epoch;
-            d->n_active_tickets++;
-            pthread_rwlock_unlock(&d->lock);
+            d->ticket_epochs[slot] = cur_ep;
+            atomic_fetch_add_explicit(&d->n_active_tickets, 1u, memory_order_release);
+            if (d->poll_state && (uint32_t)slot < KONT_WAITFREE_TICKET_SLOTS) {
+                atomic_fetch_add_explicit(&d->poll_state->gen[slot], 1u, memory_order_acq_rel);
+                atomic_store_explicit(&d->poll_state->state[slot], KONT_TICKET_POLL_DONE_OK, memory_order_release);
+            }
+            os_unfair_lock_unlock(&d->ticket_lock);
             return slot;
         }
-        /* Reserve slot in `KONT_TICKET_ENCODING` and flush dirty residency sets
-         * under brief `wrlock`, then downgrade to `rdlock` across the entire
-         * read-only tape replay so concurrent Gambit SMP `poll`/`wait` threads
-         * never stall behind tape encoding (`ConcurrentTapeDagAndBlindActuatorLaw`). */
         d->ticket_cbs[slot]    = nil;
         d->ticket_active[slot] = KONT_TICKET_ENCODING;
-        d->ticket_epochs[slot] = d->submit_epoch + 1ULL;
-        d->n_active_tickets++;
-        if (d->weight_res_enabled) {
-            for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
+        d->ticket_epochs[slot] = cur_ep + 1ULL;
+        atomic_fetch_add_explicit(&d->n_active_tickets, 1u, memory_order_release);
+        dev_poll_retire_slot(d, (uint32_t)slot);
+        os_unfair_lock_unlock(&d->ticket_lock);
+
+        if (d->weight_res_enabled &&
+            atomic_load_explicit(&d->weight_res_dirty_mask, memory_order_acquire) != 0u) {
+            pthread_rwlock_wrlock(&d->lock);
+            uint32_t dmask = atomic_exchange_explicit(&d->weight_res_dirty_mask, 0u, memory_order_acq_rel);
+            while (dmask != 0u) {
+                uint32_t sh = (uint32_t)__builtin_ctz(dmask);
+                dmask &= (dmask - 1u);
                 if (d->weight_res_dirty[sh] && d->weight_res_sets[sh]) {
                     [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] commit];
                     d->weight_res_dirty[sh] = 0;
                 }
             }
+            pthread_rwlock_unlock(&d->lock);
         }
-        pthread_rwlock_unlock(&d->lock);
 
         int32_t err = 0;
         id<MTLCommandBuffer> cb = nil;
@@ -367,41 +398,80 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                 }
             }
             if (enc) [enc endEncoding];
-            if (err == 0) [cb commit];
+            if (err == 0) {
+                if (d->poll_state && (uint32_t)slot < KONT_WAITFREE_TICKET_SLOTS) {
+                    kont_gpu_poll_state_t *ps = d->poll_state;
+                    uint32_t uslot = (uint32_t)slot;
+                    uint32_t my_gen = atomic_fetch_add_explicit(&ps->gen[uslot], 1u, memory_order_acq_rel) + 1u;
+                    atomic_store_explicit(&ps->state[uslot], KONT_TICKET_POLL_PENDING, memory_order_release);
+                    atomic_fetch_add_explicit(&ps->refs, 1u, memory_order_relaxed);
+                    [cb addCompletedHandler:^(id<MTLCommandBuffer> done_cb) {
+                        if (atomic_load_explicit(&ps->gen[uslot], memory_order_acquire) == my_gen) {
+                            uint8_t next_st = (done_cb.status == MTLCommandBufferStatusCompleted)
+                                ? KONT_TICKET_POLL_DONE_OK : KONT_TICKET_POLL_DONE_ERR;
+                            uint8_t expected = KONT_TICKET_POLL_PENDING;
+                            atomic_compare_exchange_strong_explicit(
+                                &ps->state[uslot], &expected, next_st,
+                                memory_order_release, memory_order_relaxed);
+                        }
+                        if (atomic_fetch_sub_explicit(&ps->refs, 1u, memory_order_acq_rel) == 1u) {
+                            free(ps);
+                        }
+                    }];
+                }
+                [cb commit];
+            }
         }
         pthread_rwlock_unlock(&d->lock);
 
-        pthread_rwlock_wrlock(&d->lock);
+        os_unfair_lock_lock(&d->ticket_lock);
         if (err != 0) {
             d->ticket_cbs[slot]    = nil;
             d->ticket_active[slot] = KONT_TICKET_FREE;
             d->ticket_epochs[slot] = 0ULL;
-            dev_advance_epoch_and_drain_locked(d);
-            pthread_rwlock_unlock(&d->lock);
+            dev_poll_retire_slot(d, (uint32_t)slot);
+            atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
+            os_unfair_lock_unlock(&d->ticket_lock);
+            if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
+                pthread_rwlock_wrlock(&d->lock);
+                dev_advance_epoch_and_drain_locked(d);
+                pthread_rwlock_unlock(&d->lock);
+            }
             return err;
         }
-        d->submit_epoch++;
+        uint64_t next_ep = atomic_fetch_add_explicit(&d->submit_epoch, 1ULL, memory_order_acq_rel) + 1ULL;
         d->ticket_cbs[slot]    = cb;
         d->ticket_active[slot] = KONT_TICKET_LIVE;
-        d->ticket_epochs[slot] = d->submit_epoch;
-        pthread_rwlock_unlock(&d->lock);
+        d->ticket_epochs[slot] = next_ep;
+        os_unfair_lock_unlock(&d->ticket_lock);
         return slot;
     }
 }
 
+/* Wait-free C11 atomic ticket poll (`DeviceActuatorLifecycleSafety.lean`):
+ * ZERO `pthread_rwlock` acquisitions on slots `< KONT_WAITFREE_TICKET_SLOTS`
+ * so Gambit SMP Scheme Actors never contend with Metal tape encoding. */
 int32_t kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t ticket) {
     if (!d || ticket < 0) return -1;
-    pthread_rwlock_rdlock(&d->lock);
-    if ((uint32_t)ticket >= d->cap_tickets || d->ticket_active[ticket] != KONT_TICKET_LIVE) {
-        pthread_rwlock_unlock(&d->lock);
+    uint32_t ut = (uint32_t)ticket;
+    if (d->poll_state && ut < KONT_WAITFREE_TICKET_SLOTS) {
+        uint8_t ps = atomic_load_explicit(&d->poll_state->state[ut], memory_order_acquire);
+        if (ps == KONT_TICKET_POLL_DONE_OK)  return 1;
+        if (ps == KONT_TICKET_POLL_DONE_ERR) return -3;
+        if (ps == KONT_TICKET_POLL_PENDING)  return 0;
         return -1;
     }
-    if (!d->ticket_cbs[ticket]) {
-        pthread_rwlock_unlock(&d->lock);
+    os_unfair_lock_lock(&d->ticket_lock);
+    if (ut >= d->cap_tickets || d->ticket_active[ut] != KONT_TICKET_LIVE) {
+        os_unfair_lock_unlock(&d->ticket_lock);
+        return -1;
+    }
+    if (!d->ticket_cbs[ut]) {
+        os_unfair_lock_unlock(&d->ticket_lock);
         return 1;
     }
-    MTLCommandBufferStatus st = d->ticket_cbs[ticket].status;
-    pthread_rwlock_unlock(&d->lock);
+    MTLCommandBufferStatus st = d->ticket_cbs[ut].status;
+    os_unfair_lock_unlock(&d->ticket_lock);
     if (st == MTLCommandBufferStatusCompleted) return 1;
     if (st == MTLCommandBufferStatusError) return -3;
     return 0;
@@ -411,39 +481,46 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
     if (!d || ticket < 0) return -1;
     @autoreleasepool {
         id<MTLCommandBuffer> cb = nil;
-        pthread_rwlock_rdlock(&d->lock);
+        os_unfair_lock_lock(&d->ticket_lock);
         if ((uint32_t)ticket >= d->cap_tickets || d->ticket_active[ticket] != KONT_TICKET_LIVE) {
-            pthread_rwlock_unlock(&d->lock);
+            os_unfair_lock_unlock(&d->ticket_lock);
             return -1;
         }
         cb = d->ticket_cbs[ticket];
-        pthread_rwlock_unlock(&d->lock);
         if (!cb) {
-            pthread_rwlock_wrlock(&d->lock);
-            if ((uint32_t)ticket < d->cap_tickets &&
-                d->ticket_active[ticket] == KONT_TICKET_LIVE && !d->ticket_cbs[ticket]) {
-                d->ticket_active[ticket] = KONT_TICKET_FREE;
-                d->ticket_epochs[ticket] = 0ULL;
+            d->ticket_active[ticket] = KONT_TICKET_FREE;
+            d->ticket_epochs[ticket] = 0ULL;
+            dev_poll_retire_slot(d, (uint32_t)ticket);
+            atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
+            os_unfair_lock_unlock(&d->ticket_lock);
+            if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
+                pthread_rwlock_wrlock(&d->lock);
                 dev_advance_epoch_and_drain_locked(d);
+                pthread_rwlock_unlock(&d->lock);
             }
-            pthread_rwlock_unlock(&d->lock);
             return 0;
         }
+        os_unfair_lock_unlock(&d->ticket_lock);
 
-        /* Wait strictly outside structural rwlock */
+        /* Wait strictly outside all locks (`0` structural `pthread_rwlock` ops on steady wait!) */
         if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
         MTLCommandBufferStatus st = cb.status;
 
-        pthread_rwlock_wrlock(&d->lock);
+        os_unfair_lock_lock(&d->ticket_lock);
         if ((uint32_t)ticket < d->cap_tickets &&
             d->ticket_active[ticket] == KONT_TICKET_LIVE && d->ticket_cbs[ticket] == cb) {
             d->ticket_cbs[ticket]    = nil;
             d->ticket_active[ticket] = KONT_TICKET_FREE;
             d->ticket_epochs[ticket] = 0ULL;
-            dev_advance_epoch_and_drain_locked(d);
+            dev_poll_retire_slot(d, (uint32_t)ticket);
+            atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
         }
-        /* CE-PL-10: ZERO synchronous `dev_flush_binary_archive_locked` on hot `wait_ticket`! */
-        pthread_rwlock_unlock(&d->lock);
+        os_unfair_lock_unlock(&d->ticket_lock);
+        if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
+            pthread_rwlock_wrlock(&d->lock);
+            dev_advance_epoch_and_drain_locked(d);
+            pthread_rwlock_unlock(&d->lock);
+        }
         return (st == MTLCommandBufferStatusCompleted) ? 0 : -3;
     }
 }
@@ -455,9 +532,13 @@ void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
             id<MTLCommandBuffer> cb = nil;
             uint32_t found = 0u;
             int has_empty = 0;
-            pthread_rwlock_rdlock(&d->lock);
+            os_unfair_lock_lock(&d->ticket_lock);
             for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
                 if (d->ticket_active[k] == KONT_TICKET_LIVE && !d->ticket_cbs[k]) {
+                    d->ticket_active[k] = KONT_TICKET_FREE;
+                    d->ticket_epochs[k] = 0ULL;
+                    dev_poll_retire_slot(d, k);
+                    atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
                     has_empty = 1;
                 } else if (d->ticket_active[k] == KONT_TICKET_LIVE && d->ticket_cbs[k]) {
                     cb = d->ticket_cbs[k];
@@ -465,31 +546,31 @@ void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
                     break;
                 }
             }
-            pthread_rwlock_unlock(&d->lock);
+            os_unfair_lock_unlock(&d->ticket_lock);
             if (!cb) {
-                if (has_empty) {
+                if (has_empty || atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
                     pthread_rwlock_wrlock(&d->lock);
-                    for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
-                        if (d->ticket_active[k] == KONT_TICKET_LIVE && !d->ticket_cbs[k]) {
-                            d->ticket_active[k] = KONT_TICKET_FREE;
-                            d->ticket_epochs[k] = 0ULL;
-                        }
-                    }
                     dev_advance_epoch_and_drain_locked(d);
                     pthread_rwlock_unlock(&d->lock);
                 }
                 break;
             }
             if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
-            pthread_rwlock_wrlock(&d->lock);
+            os_unfair_lock_lock(&d->ticket_lock);
             if (found < d->cap_tickets &&
                 d->ticket_active[found] == KONT_TICKET_LIVE && d->ticket_cbs[found] == cb) {
                 d->ticket_cbs[found]    = nil;
                 d->ticket_active[found] = KONT_TICKET_FREE;
                 d->ticket_epochs[found] = 0ULL;
-                dev_advance_epoch_and_drain_locked(d);
+                dev_poll_retire_slot(d, found);
+                atomic_fetch_sub_explicit(&d->n_active_tickets, 1u, memory_order_release);
             }
-            pthread_rwlock_unlock(&d->lock);
+            os_unfair_lock_unlock(&d->ticket_lock);
+            if (atomic_load_explicit(&d->n_quarantined_slots, memory_order_acquire) > 0u) {
+                pthread_rwlock_wrlock(&d->lock);
+                dev_advance_epoch_and_drain_locked(d);
+                pthread_rwlock_unlock(&d->lock);
+            }
         }
     }
 }

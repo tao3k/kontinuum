@@ -12,7 +12,7 @@
 ;;;   - `runtime/residency/features/memory-governor/governor.ss`
 ;;;   - `server/emmu-kv-tiering-plane/moe-strata-cache.ss`
 ;;;   - `server/scheduler-plane/kbp-bilinear-decoder.ss`
-;;;   - `server/http-plane/single-machine-residency-bootstrap.ss`
+;;;   - `server/http-plane/features/residency-bootstrap/bootstrap.ss`
 
 (import :std/test
         (only-in :clan/poo/object .call .@)
@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/decoder
-        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
+        :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap)
 
 (export hotpath-low-memory-closure-test)
 

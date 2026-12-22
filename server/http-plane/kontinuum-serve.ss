@@ -58,13 +58,13 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         :tao3k/kontinuum/server/http-plane/metrics-routes
-        :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
-        :tao3k/kontinuum/server/http-plane/decision-head-adapter
-        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
+        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
+        :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
@@ -442,7 +442,7 @@
                                                    (not (sampling-params-needs-host-sampler? sampling))
                                                    (make-server-device-span-session-opener s #f cdfa))))
                                         (let-values (((span-served? _span-plan _span-sig)
-                                                      (try-serve-openai-span-fast-path!
+                                                      (try-serve-openai-span-direct!
                                                         resp is-chat? stream? req-id s.model-name
                                                         prompt-str contract-dig
                                                         (sampling-params-temperature sampling)

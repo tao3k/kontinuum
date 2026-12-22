@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/http-plane/decision-head-eval
+;;; Namespace: :tao3k/kontinuum/server/http-plane/features/decision-head/eval
 ;;; Feature:   Fail-closed Decision-Head request & score-bounds firewall,
 ;;;            lock-free Tier-Zero staged wire-ring lookup, double-checked
 ;;;            native `:std/sync/mutex-guard` Tier-One/Tier-Two evaluator, and
@@ -40,7 +40,7 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
-        :tao3k/kontinuum/server/http-plane/decision-head-runtime
+        :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
@@ -492,7 +492,7 @@
 
 ;; Closed-guarded, 120Hz VSync-paced autoregressive chat generation (`REQ-DELC-63`).
 ;; Strictly ZERO lock-held network I/O and ZERO lock-held `thread-yield!`:
-;;   - Stage 1 acquires `rt.mu` ONLY for state checks, zero-GPU CNL fast-path,
+;;   - Stage 1 acquires `rt.mu` ONLY for state checks, zero-GPU CNL direct path,
 ;;     or initial prompt prefill (`begin-chat`), then releases `rt.mu`.
 ;;   - Stage 2 (when streaming/decoding) runs `execute-decoupled-step-stream!`:
 ;;     each bounded slice (<= `+dh-vsync-chat-check-stride+` tokens) briefly

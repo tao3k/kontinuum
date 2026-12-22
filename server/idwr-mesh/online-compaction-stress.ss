@@ -212,7 +212,7 @@
             (set! peak-act (max peak-act
                                 (or (hash-get w2-m "paged_active_clusters") 0)
                                 (or (hash-get w3-m "paged_active_clusters") 0)))
-            ;; Phase 3A: Guaranteed Post-Compaction Survivor 0-Syscall SSE Recall (Tenant B Domain 1!)
+            ;; Guaranteed Post-Compaction Survivor 0-Syscall SSE Recall (Tenant B Domain 1!)
             (let-values (((st-surv raw-surv) (multitenant-http-post-json!
                                                port "/v1/chat/completions"
                                                (%chat-payload "gemma-4-26b-a4b" "oc-tenant-b-gemma" 2002 (car dom-b) #t 2))))
@@ -223,7 +223,7 @@
                      (spth (or (hash-get ms "path") ""))
                      (see  (if (string=? spth "endo-early-exit") 1 0)))
                 (set! peak-act (max peak-act (or (hash-get ms "paged_active_clusters") 0)))
-                ;; Phase 3B: Post-Compaction Forgetfulness Proof (Tenant A Domain 1 MUST NOT falsely recall!)
+                ;; Post-Compaction Forgetfulness Proof (Tenant A Domain 1 MUST NOT falsely recall!)
                 (let-values (((st-fgt raw-fgt) (multitenant-http-post-json!
                                                  port "/v1/chat/completions"
                                                  (%chat-payload "gemma-4-26b-a4b" "oc-tenant-a-gemma" 1001 (car dom-a) #f 2))))
@@ -231,7 +231,7 @@
                          (frec (or (hash-get mf "paged_recalled") 99))
                          (fact (or (hash-get mf "paged_active_clusters") 99)))
                     (set! peak-act (max peak-act (if (= st-fgt 200) fact 0)))
-                    ;; Phase 3C: Tenant A Qwen Integrity Proof (untouched by blocked cross-tenant compact!)
+                    ;; Tenant A Qwen Integrity Proof (untouched by blocked cross-tenant compact!)
                     (let-values (((st-qa2 _rqa2) (multitenant-http-post-json!
                                                    port "/v1/chat/completions"
                                                    (%chat-payload "qwen4-35b-a3b" "oc-tenant-a-qwen" 1001 qwen-a-prm #f 2))))

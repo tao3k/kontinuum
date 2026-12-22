@@ -11,7 +11,7 @@
 ;;; carry ZERO custom `csrc/ffi-*` imports (`c-kont-*` absent), Kontinuum's
 ;;; compile-time `with-certified-effects` and `with-certified-frame` macros
 ;;; certify:
-;;;   1. Zero-capture `'tail` fast-path routing (Bloom + Affinity + SHA-256 Seal).
+;;;   1. Zero-capture `'tail` direct path routing (Bloom + Affinity + SHA-256 Seal).
 ;;;   2. Zero-capture `'fast-abort` fail-closed failover guards (Quorum + Reconcile).
 ;;;   3. Migration-transparent `'full` resumable peer evacuation with
 ;;;      `opaque-top? = #f`, deterministic FNV-64 `code-digest`, 60-bit atomic

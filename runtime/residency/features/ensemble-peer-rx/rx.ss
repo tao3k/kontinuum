@@ -210,7 +210,7 @@
 ;; 3. Native `spawn-actor` Per-Peer RX Lane Actor 
 ;; ============================================================================
 ;; `rx-counters` layout:
-;;   `#(frames-recv bytes-recv rx-reads rx-raw-slabs rx-raw-direct rx-fast-rpc wire-fastpath-skips)`
+;;   `#(frames-recv bytes-recv rx-reads rx-raw-slabs rx-raw-direct rx-fast-rpc wire-direct path-skips)`
 (def (spawn-channel-rx-actor! (local-actors : ConcurrentTable)
                               (reply-waiters : ConcurrentTable)
                               (fast-rpc-waiters : ConcurrentTable)

@@ -228,7 +228,7 @@
                 (let ((st (ensemble-host-stats c-host))
                       (ast (ensemble-host-stats a-host)))
                   (check (fx>= (%al st 'tx-flushed-frames 0) 96) => #t)
-                  (check (fx> (%al st 'wire-fastpath-skips 0) 96) => #t)
+                  (check (fx> (%al st 'wire-direct-skips 0) 96) => #t)
                   (check (fx< (%al st 'tx-batches 999) (%al st 'tx-flushed-frames 0)) => #t)
                   ;; Symmetric 64 KiB buffered RX coalescing: fewer TLS Reader-read calls than frames!
                   (check (fx> (%al ast 'rx-reads 0) 0) => #t)
@@ -645,7 +645,7 @@
           (check (hash-ref st "pinned_hot" -1) => 0)))
       ;; 2. Live synthetic scheduler + cached kv env + lock-free SSE egress + async Tier-3 disk persist
       (refresh-kv-tiering-env-cache!)
-      (scheduler-fastpath-reset!)
+      (scheduler-steady-lane-reset!)
       (reset-server-shutdown!)
       (let-values (((st m tok arena eng bctx bctx-pf radix disk-dir) (%mk-synth-server-env 64)))
         (dynamic-wind
@@ -672,11 +672,11 @@
                   (check (fx> toks 0) => #t)
                   ;; Verify EOF after done
                   (check (req-pop-event! req) => #f)))
-              (let* ((fp (scheduler-fastpath-metrics))
+              (let* ((fp (scheduler-steady-lane-metrics))
                      (dm (kv-disk-store-metrics))
                      (eg (fanout-post-egress-metrics))
                      (mhash (build-metrics-payload st)))
-                (check (hash-table? (hash-ref mhash "scheduler_fastpath" #f)) => #t)
+                (check (hash-table? (hash-ref mhash "scheduler_steady_lane" #f)) => #t)
                 (check (hash-table? (hash-ref mhash "sse_egress" #f)) => #t)
                 (check (fx> (hash-ref fp "q_mutex_skipped" 0) 0) => #t)
                 (check (fx> (hash-ref fp "plain_decode_fast_waves" 0) 0) => #t)
@@ -686,7 +686,7 @@
                 (check (fx> (hash-ref dm "async_persists_submitted" 0) 0) => #t)
                 (check (fx= (hash-ref dm "async_snaps_released" 0)
                             (hash-ref dm "async_persists_submitted" -1)) => #t)
-                (check (fx> (hash-ref eg "ascii_fastpath_hits" 0) 0) => #t)
+                (check (fx> (hash-ref eg "ascii_direct_hits" 0) 0) => #t)
                 (check (fx> (hash-ref eg "batched_flushes" 0) 0) => #t))
               ;; 2b. Direct wave-batched `nosig` enqueue + single Dekker `flush-signal!` zero lost wakeup
               (let-values (((breq _bplen)

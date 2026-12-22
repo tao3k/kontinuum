@@ -6,7 +6,7 @@
 ;;; (`std/contracts/epistemic-lane-b-observer-capability.ss`).
 ;;;
 ;;; Replaces the local `%epistemic-lane-b-observers-mu` gate + mutable alist box
-;;; in `server/http-plane/epistemic-short-circuit-adapter.ss` with Kontinuum's
+;;; in `server/http-plane/features/short-circuit/bridge.ss` with Kontinuum's
 ;;; native `:clan/poo/mop` capability protocol:
 ;;;   - Open `EpistemicLaneBObserverCap.` prototype inheriting `CapabilitySliceBase.`
 ;;;   - Strict `Record` contract (`observer-id: Symbol`, `on-completion: ProcedureType`)

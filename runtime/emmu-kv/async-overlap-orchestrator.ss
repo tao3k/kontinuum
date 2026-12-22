@@ -212,7 +212,7 @@
       ;; Zero-Bubble Interior Ping-Pong Stages (`2 * N - 1` overlapped stages!)
       (let lp ((L 0 :- :fixnum))
         (when (fx< L nl)
-          ;; Stage A: EMMU(L, MB1) || FFN(L, MB0) in ONE unified Chase-Lev wave!
+          ;; EMMU(L, MB1) || FFN(L, MB0) in ONE unified Chase-Lev wave!
           (dynamic-wave-execute-fanout!
             tot slab-pool
             (lambda (_wid _slab idx)
@@ -220,7 +220,7 @@
                 (emmu-slice-fn! L 1 idx)
                 (ffn-slice-fn! L 0 (fx- idx es))))
             w 1)
-          ;; Stage B: if next layer exists, EMMU(L+1, MB0) || FFN(L, MB1) in ONE wave!
+          ;; if next layer exists, EMMU(L+1, MB0) || FFN(L, MB1) in ONE wave!
           (let ((L1 (fx+ L 1)))
             (when (fx< L1 nl)
               (dynamic-wave-execute-fanout!
@@ -256,14 +256,14 @@
         (fxmin es w) 1)
       (let lp ((L 0 :- :fixnum))
         (when (fx< L nl)
-          ;; Stage A: Async CPU-EMMU(L, MB1) || GPU-VPT FFN(L, MB0)
+          ;; Async CPU-EMMU(L, MB1) || GPU-VPT FFN(L, MB0)
           (let ((h (dynamic-wave-execute-async!
                      es slab-pool
                      (lambda (_wid _slab sidx) (cpu-emmu-slice-fn! L 1 sidx))
                      (fxmin es w) 1)))
             (gpu-ffn-wave-fn! L 0)
             (dynamic-wave-await! h))
-          ;; Stage B: Async CPU-EMMU(L+1, MB0) || GPU-VPT FFN(L, MB1)
+          ;; Async CPU-EMMU(L+1, MB0) || GPU-VPT FFN(L, MB1)
           (let ((L1 (fx+ L 1)))
             (when (fx< L1 nl)
               (let ((h (dynamic-wave-execute-async!

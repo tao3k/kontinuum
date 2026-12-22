@@ -23,7 +23,7 @@
                  pre-wired-expert-slab-driver-split-ind-batch-ready?)
         "../../speculative-roi-gate.ss"
         "types.ss"
-        "shannon-bpat-optimality-policy.ss"
+        "decode-optimality-policy.ss"
         "engine.ss")
 
 (export

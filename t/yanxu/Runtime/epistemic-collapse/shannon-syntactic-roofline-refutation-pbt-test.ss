@@ -29,7 +29,7 @@
                  speculative-roi-gate-sync-overram-infeasible!
                  speculative-roi-gate-skip-rem
                  speculative-roi-gate-backoff-cur)
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-direct-b1-pruner-admitted?
                  jacobi-device-b1-pruner-cert-admissible?
@@ -301,9 +301,9 @@
       (check (< (bpat-wave-bytes-num 2000 3 200 64) (bpat-wave-bytes-num 2000 8 200 64)) => #t)
       (check (>= (bpat-hot-cap 10000 2000 4 200) (bpat-hot-cap 10000 2000 4 500)) => #t)
       ;; 4. Anti-thundering-herd CAS fiber parking + commit-barrier refusal + zero livelock
-      (check (bpat-fiber-park-admissible? 1 1 #f) => #f)
-      (check (bpat-fiber-park-admissible? 4 2 #t) => #f)
-      (check (bpat-fiber-park-admissible? 4 2 #f) => #t)
+      (check (bpat-actor-park-admissible? 1 1 #f) => #f)
+      (check (bpat-actor-park-admissible? 4 2 #t) => #f)
+      (check (bpat-actor-park-admissible? 4 2 #f) => #t)
       (let* ((slv   (create-bpat-wave-solver 2 3 32 32))
              (sched (create-kont-actor-scheduler 'bpat-test-prompt 32)))
         (bpat-wave-solver-enter-wave! slv)
@@ -314,19 +314,19 @@
                       (actor-exec-run-actor! sched 0
                         (lambda ()
                           (with-commit-barrier 'sse-flushed
-                            (lambda () (bpat-wave-admit-or-park-fiber! slv sched "req-barrier")))))))
+                            (lambda () (bpat-wave-admit-or-park-actor! slv sched "req-barrier")))))))
           (check st1 => 'done)
           (check res1 => 'admitted)
           (check (bpat-wave-solver-active-k slv) => 3))
         ;; Outside commit barrier with active-k=3 > k*=2: parks ONCE via SRFI-226 shift, active-k -> 2!
         (let-values (((st2 _fb)
                       (actor-exec-run-actor! sched 0
-                        (lambda () (bpat-wave-admit-or-park-fiber! slv sched "req-park")))))
+                        (lambda () (bpat-wave-admit-or-park-actor! slv sched "req-park")))))
           (check st2 => 'suspended)
           (check (bpat-wave-solver-active-k slv) => 2)
           (check (actor-exec-scheduler-suspended-count sched) => 1))
         ;; Now active-k == k* == 2: next fiber MUST be admitted (anti-thundering-herd, zero livelock!)
-        (check (bpat-wave-admit-or-park-fiber! slv #f "req-stay") => 'admitted)
+        (check (bpat-wave-admit-or-park-actor! slv #f "req-stay") => 'admitted)
         (check (bpat-wave-solver-active-k slv) => 2)
         ;; 5. Tri-Domain QSBR safe KV-to-expert page lending
         (check (bpat-wave-try-lend-hibernated-slots! slv 10 11 10 12 8) => #f)
@@ -1127,13 +1127,13 @@
 
     (test-case "Section 30: Zero-barrier hot-MoE reg fast-path (cnt=2..4), ZeroUlp O(1) GU prologue, & zshift Q4_0 GLU M=4 catalog parity"
       ;; 1. Low-multiplicity hot-expert register fast-path predicate (`2 <= cnt <= 4` Q4_0 only)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 1) => #f)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 2) => #t)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 3) => #t)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 4) => #t)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 5) => #f)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 16) => #f)
-      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_k 3) => #f)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_0 1) => #f)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_0 2) => #t)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_0 3) => #t)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_0 4) => #t)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_0 5) => #f)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_0 16) => #f)
+      (check (wavefront-coal-hot-reg-admissible? 'q4_k 3) => #f)
       ;; 2. ZeroUlpExact O(1) indirect GU fast-prologue predicate
       (check (wavefront-ind-gu-zero-ulp-fast-prologue? 65536) => #t)
       (check (wavefront-ind-gu-zero-ulp-fast-prologue? 52429) => #f)

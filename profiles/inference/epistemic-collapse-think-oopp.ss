@@ -244,7 +244,7 @@
         (sed-tk    (:- (.@ spec sediment-persist-topk-per-layer) :fixnum))
         (or-cap    (:- (.@ spec over-ram-max-cap-pct) :fixnum))
         (or-pm     (:- (.@ spec over-ram-premount-max-cap) :fixnum)))
-    (unless (slab-residency-fastpath-bounds-valid?
+    (unless (slab-residency-single-cb-bounds-valid?
               bkl-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
               pm-flr pm-div pm-tcap pu-cap pu-live ft-cap fc-cap fp-flr
               t1-pct lr-flr scb-live qf-max lm-res qf-flr mb-t1 mb-t2 mb-max or-evict or-res

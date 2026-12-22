@@ -322,7 +322,7 @@
 
 ;; Lock-free, zero-allocation SRFI-230 atomic fixnum spillover signal (`Thm #112`):
 ;; Low 4 bits = clamped `host-pressure` (`0..15`), bits 4..17 = clamped `vpt-demote-bps` (`0..10000`).
-;; Word `0` encodes the healthy fast-path identity (`host-pressure = 0, vpt-demote-bps = 0`).
+;; Word `0` encodes the healthy direct path identity (`host-pressure = 0, vpt-demote-bps = 0`).
 (def *het-spillover-word* (make-atomic-fxbox 0))
 
 (def (pack-het-spillover-signal (host-pressure : :fixnum)

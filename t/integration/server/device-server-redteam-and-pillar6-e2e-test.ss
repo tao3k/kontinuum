@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        :tao3k/kontinuum/server/http-plane/decision-head-adapter)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge)
 
 (export live-metal-server-redteam-and-pillar6-e2e-test)
 

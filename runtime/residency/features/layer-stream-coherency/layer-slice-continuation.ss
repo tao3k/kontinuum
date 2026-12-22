@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage X-2 (ADR-0059 §6 / ADR-0062): Pure SRFI-226 Delimited-Continuation
+;;; (ADR-0059 §6 / ADR-0062): Pure SRFI-226 Delimited-Continuation
 ;;; Layer-Slice Yield, Overlapped Cold-Weight `F_RDADVISE` Prefetch, 92%
-;;; Hard-Watermark Fiber Preemption & Post-Retirement `MADV_DONTNEED` Eviction.
+;;; Hard-Watermark actor Preemption & Post-Retirement `MADV_DONTNEED` Eviction.
 ;;;
 ;;; Zero C business control-flow state machines:
 ;;;   - Declarative slice segments compile in Scheme into explicit
@@ -14,8 +14,8 @@
 ;;;     post-retirement eviction (`MADV_DONTNEED`) execute exclusively on Stage
 ;;;     X-1's Unified Async IO Lane (Lane B, `actor-exec-io-submit!`).
 ;;;   - Cooperative GPU yielding, hot-request interleaving, and 92% hard-watermark
-;;;     preemption/resume execute exclusively on Stage X-1's SRFI-226 Delimited-
-;;;     Continuation Fiber Plane (Lane C, `kont-actor-scheduler`).
+;;;     preemption/resume execute exclusively on 's SRFI-226 Delimited-
+;;;     Continuation actor Plane (Lane C, `kont-actor-scheduler`).
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
@@ -51,13 +51,13 @@
         submit-cold-layer-prefetch!
         submit-cold-layer-evict!
         with-affine-kv-slab
-        make-sliced-step-fiber-thunk
-        run-sliced-fiber-step!
+        make-sliced-step-actor-thunk
+        run-sliced-actor-step!
         execute-sliced-wave!
         make-wave-exec-handler-table
         perform-wave-exec!
         run-cooperative-hot-cold-wave!
-        live-slice-fiber-min-parked-epoch
+        live-slice-actor-min-parked-epoch
         layer-slice-certify-early-exit?
         layer-slice-certify-mcde-early-exit!
         reset-layer-slice-continuation-metrics!
@@ -84,7 +84,7 @@
 (def +KONT-SLICE-EXIT-LOGITS+  8)
 (def +KONT-SLICE-KEEP-GPU-X+   16)
 
-;;; Lock-free telemetry counters for Stage X-2 slice continuation lifecycle.
+;;; Lock-free telemetry counters for layer-slice continuation lifecycle.
 (def %slice-segments-executed   (make-fx-counter 0))
 (def %slice-yields-total        (make-fx-counter 0))
 (def %slice-prefetch-submitted  (make-fx-counter 0))
@@ -111,8 +111,8 @@
     (lambda () (thunk) (void))))
 (def %slice-pressure-denials    (make-fx-counter 0))
 
-;; Dedicated Lane C SRFI-226 scheduler managed via atomic handoff with deterministic close.
-(def (live-slice-fiber-min-parked-epoch)
+;; Dedicated Lane C delimited-continuation scheduler managed via atomic handoff with deterministic close.
+(def (live-slice-actor-min-parked-epoch)
   (actor-exec-actor-min-parked-epoch (layer-stream-active-scheduler)))
 
 (def (reset-layer-slice-continuation-metrics!) => :void
@@ -295,7 +295,7 @@
     (if (and (fx> split-k 0) (fx< split-k n-layers)) (list split-k) '())
     want-logits))
 
-;;; Derive rolling cold-layer cuts directly from Stage X-1's POO MemoryEnvelope
+;;; Derive rolling cold-layer cuts directly from 's POO MemoryEnvelope
 ;;; `rolling-cold-layers` slot (e.g. 64L model with rolling=12 -> `(52)`).
 (def (compute-rolling-cold-cuts (n-layers : :fixnum)
                                 (rolling-cold-layers : :fixnum := -1))
@@ -432,13 +432,13 @@
         bytes))))
 
 ;;; =========================================================================
-;;; 4. Lane C SRFI-226 Delimited-Continuation Sliced Fiber Execution
+;;; 4. Lane C Delimited-Continuation Sliced Actor Execution
 ;;; =========================================================================
 
-;;; Build a pure SRFI-226 delimited-continuation fiber thunk that executes a
+;;; Build a pure delimited-continuation actor thunk that executes a
 ;;; compiled multi-segment slice plan on `eng` + `bctx` inside `sched`:
 ;;;   1. Before each segment: checks 92% hard-watermark preemption gate via
-;;;      `actor-exec-maybe-preempt-on-pressure!` (suspends low-priority fibers
+;;;      `actor-exec-maybe-preempt-on-pressure!` (suspends low-priority actors
 ;;;      cleanly at the exact slice boundary with zero GPU stall).
 ;;;   2. Executes the declarative `[ls, le)` slice via `c-kont-batch-set-layer-slice-plan`
 ;;;      + `c-kont-engine-batch-exec`.
@@ -446,9 +446,9 @@
 ;;;      `MADV_DONTNEED` eviction on Lane B.
 ;;;   4. When another cold segment follows, concurrently submits `F_RDADVISE`
 ;;;      prefetch on Lane B and yields via `actor-exec-actor-yield!` (`'layer-slice`)
-;;;      so hot fibers immediately interleave on Metal GPU!
+;;;      so hot actors immediately interleave on Metal GPU!
 ;;; Returns `(list ran-count evict-completions)` when all segments complete.
-;;; Suspension-transparent affine/COW KV slab bracket across SRFI-226 slice yields:
+;;; Suspension-transparent affine/COW KV slab bracket across delimited slice yields:
 ;;;   - `clone-fn = #f` (default) enforces strict linear ownership (attempting multi-shot
 ;;;     clone fails closed with `continuation-clone-error`, refuting C5 Thm 2 double-free).
 ;;;   - Providing `clone-fn` enables COW refcount conservation across `fork-effect-k!`.
@@ -460,7 +460,7 @@
                           (clone-fn #f))
   (with-continuation-resource id slab clone-fn release-fn thunk))
 
-(def (make-sliced-step-fiber-thunk (sched : kont-actor-scheduler)
+(def (make-sliced-step-actor-thunk (sched : kont-actor-scheduler)
                                    eng
                                    bctx
                                    (n-layers : :fixnum)
@@ -475,7 +475,7 @@
     (lambda ()
       ;; Strictly affine (`clone-fn = #f`) bracket owning `bctx` slice-plan reset and
       ;; in-flight Lane-B prefetch/evict completions (`#(completed? pf-comp ev-comps)`).
-      ;; Guarantees deterministic reset & drain even if the fiber is ABORTED while parked!
+      ;; Guarantees deterministic reset & drain even if the actor is ABORTED while parked!
       (let ((inflight (vector #f #f '())))
         (with-continuation-resource
           'layer-slice-bctx
@@ -577,9 +577,9 @@
     (hash-put! ht 'spec-verify %slice-live-spec-waves)
     ht))
 
-;;; Drive a single sliced fiber to completion via composable SRFI-226 Algebraic
+;;; Drive a single sliced actor to completion via composable SRFI-226 Algebraic
 ;;; Effect Handlers (`with-effect-handlers`, zero `cond eq? reason` trampoline loop).
-(def (run-sliced-fiber-step! (sched : kont-actor-scheduler)
+(def (run-sliced-actor-step! (sched : kont-actor-scheduler)
                              eng
                              bctx
                              (n-layers : :fixnum)
@@ -590,7 +590,7 @@
                              (pressure-probe-fn : :procedure := memory-governor-pressure-code)
                              (on-yield-fn : :procedure := void)
                              (keep-gpu-x? : :boolean := #f))
-  (let* ((thunk (make-sliced-step-fiber-thunk
+  (let* ((thunk (make-sliced-step-actor-thunk
                   sched eng bctx n-layers cuts priority det-gemm want-logits pressure-probe-fn keep-gpu-x?))
          (res (with-certified-effects
                 ((layer-slice (payload k)
@@ -646,7 +646,7 @@
                                 (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
                                 (abort-to-control-prompt err-tok -1))
                               (lambda ()
-                                (run-sliced-fiber-step!
+                                (run-sliced-actor-step!
                                   (layer-stream-active-scheduler) eng bctx n-layers cuts
                                   1 det-gemm want-logits live-probe void #t))))
                           (lambda (v) v))
@@ -714,9 +714,9 @@
             'kont-wave-exec-effect))
         :fixnum)))
 
-;;; Cooperative Hot+Cold multi-fiber wave driver powered purely by SRFI-226
-;;; Algebraic Effect Handlers (`'layer-slice` interleaves one hot fiber while
-;;; Lane B prefetches; `'mem-pressure` drains all hot fibers, clears pressure,
+;;; Cooperative Hot+Cold multi-actor wave driver powered purely by SRFI-226
+;;; Algebraic Effect Handlers (`'layer-slice` interleaves one hot actor while
+;;; Lane B prefetches; `'mem-pressure` drains all hot actors, clears pressure,
 ;;; and resumes the one-shot delimited continuation — zero `cond` trampoline!).
 (def (run-cooperative-hot-cold-wave! (sched : kont-actor-scheduler)
                                      eng
@@ -726,7 +726,7 @@
                                      (hot-thunks : :list)
                                      (pressure-box :~ atomic-box?)
                                      (det-gemm : :fixnum := 1))
-  (let* ((cold-thunk (make-sliced-step-fiber-thunk
+  (let* ((cold-thunk (make-sliced-step-actor-thunk
                        sched eng cold-bctx n-layers cuts 0 det-gemm 1
                        (lambda () (:- (atomic-box-ref pressure-box) :fixnum))))
          (pending-hot hot-thunks)
@@ -740,7 +740,7 @@
                 (set! pending-hot (cdr pending-hot))
                 (let-values (((hst hval) (actor-exec-run-actor! sched 1 ht)))
                   (unless (eq? hst 'done)
-                    (error "Hot priority=1 fiber unexpectedly suspended" hst))
+                    (error "Hot priority=1 actor unexpectedly suspended" hst))
                   (set! hot-results (cons hval hot-results))
                   (set! interleaves (fx+ interleaves 1)))))))
          (drain-all-hot!
@@ -751,7 +751,7 @@
                 (hlp)))))
          (res (with-certified-effects
                 ((layer-slice (payload k)
-                   ;; Interleave hot fiber directly on Metal GPU while Lane B prefetches!
+                   ;; Interleave hot actor directly on Metal GPU while Lane B prefetches!
                    (run-one-hot!)
                    (let ((comp (vector-ref payload 0)))
                      (when (Completion? comp)
@@ -760,7 +760,7 @@
                    (k 'cold-ready))
                  (mem-pressure (_payload k)
                    (set! preempts (fx+ preempts 1))
-                   ;; Drain high-priority hot fibers while low-priority cold continuation is parked
+                   ;; Drain high-priority hot actors while low-priority cold continuation is parked
                    (drain-all-hot!)
                    ;; Drop pressure below hard 92% watermark and resume immediately
                    (atomic-box-set! pressure-box 0)

@@ -87,10 +87,10 @@
     (test-case "4. Hot-MoE Q4_K single-unpack magic-bias & exact cnt==2 fast-path predicate"
       (for-each
         (lambda (dt)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 1) => #f)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 2) => #t)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 3) => #f)
-          (check (wavefront-coal-hot-pk-reg-fastpath-admissible? dt 4) => #f))
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 1) => #f)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 2) => #t)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 3) => #f)
+          (check (wavefront-coal-hot-pk-reg-admissible? dt 4) => #f))
         '(q4_0 q4_k q5_0 q8_0))
       (for-each
         (lambda (L)

@@ -120,7 +120,7 @@
     (let ((fit (:- (quotient 134217728 slice-bytes) :fixnum)))
       (fxmin 48 (fxmax 16 fit)))))
 
-;; Lean 4 `NDB-1`/`NDB-2` + Phase 3 `P3-2`: select largest shared Tier-2 staging capacity
+;; Lean 4 `NDB-1`/`NDB-2` + select largest shared Tier-2 staging capacity
 ;; in `[min-sc .. max-sc]` that keeps total wired MiB strictly within `budget-mib` and
 ;; staging `<= 128 MiB`, expanding GPU-addressable Tier-2 ring slots up to `64` on `<= 2 MiB`
 ;; slices at strictly `0 B` over the `128 MiB` Law `NDB-1` envelope.

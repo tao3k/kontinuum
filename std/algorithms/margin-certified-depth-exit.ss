@@ -11,7 +11,7 @@
 ;;;     suffix-sum tables (`suffix-bound-slab`, `suffix-rec-slab`,
 ;;;     `suffix-us-slab`, `suffix-bytes-slab`) for O(1) exact tail bounds,
 ;;;   - 128B cache-line-isolated `define-still-slab-schema` audit slab +
-;;;     SRFI-230 `atomic-fxbox` lock-free fast-path counters (`LDADD`),
+;;;     SRFI-230 `atomic-fxbox` lock-free direct path counters (`LDADD`),
 ;;;   - Zero-`values`-box register-only hot probes (`mcde-probe-layer-fast`,
 ;;;     `mcde-scan-logits-exit-fast!`, `0.00 B/op`, `dGC=0` across `w=1,4,8`),
 ;;;   - Live bridges to Wave-24 `EpistemicSiliconSynthesisEngine.` (#40),

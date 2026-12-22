@@ -10,7 +10,7 @@
 ;;;     direct and unwrapped — ZERO redundant prototype wrapper macros!
 ;;;   - 4 compact declarative surface forms (`decoding-law`, `decoding-gate-chain`,
 ;;;     `decoding-arbitrate`, `decoding-rule-pack`) expand at compile time into:
-;;;       1. Zero-overhead `(declare (block))` fast-path procedures
+;;;       1. Zero-overhead `(declare (block))` direct path procedures
 ;;;       2. Fail-closed clamped dynamic-config override procedures (`sealed` unreachable!)
 ;;;       3. Bit-identical explain-trace procedures (`DirectFast == ExplainTrace`)
 ;;;       4. Dual-layer contract & formal-audit metadata (`0` sealed parameter leakage)

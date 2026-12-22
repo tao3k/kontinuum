@@ -533,7 +533,7 @@
          h))
       (else (list (cons 'epoch epoch))))))
 
-;; Lock-free atomic CLOS epoch fast-path for `LeasePolicyBase.` (`Std.Protocols`).
+;; Lock-free atomic CLOS epoch direct path for `LeasePolicyBase.` (`Std.Protocols`).
 ;; Steady-state base policy checks a single `atomic-fxbox-ref` (< 10 ns, 0 B/op)
 ;; instead of POO reflection, while any subclass / `.mix` policy or tracked epoch
 ;; bump automatically dispatches full CLOS-MOP `contract-and`.

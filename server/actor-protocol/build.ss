@@ -15,7 +15,7 @@
         "idwr-markov-moe-mesh"
         "portable-checkpoint-actor"
         "tree-repair-actor"
-        "engine-fast-lanes"
+        "engine-direct-lanes"
         "engine-actor"
         "serve-ensemble"
         "cluster-placement"

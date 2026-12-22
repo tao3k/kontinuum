@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+;;; Namespace: :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
 ;;; Feature:   Sealed 5-Route OpenAI Epistemic Short-Circuit Adapter
 ;;;            connecting live HTTP `/v1/chat/completions` and `/v1/completions`
 ;;;            requests to `EpistemicBridgeServingPipeline.`, `FrontierGovernance`,

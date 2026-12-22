@@ -47,7 +47,7 @@
    (generation-box : :t))
   final: #t)
 
-;; Bounded multi-tenant lineage registry with lock-free COW fast-path lookup.
+;; Bounded multi-tenant lineage registry with lock-free COW direct path lookup.
 (defstruct tenant-lineage-registry
   ((max-tenants : :fixnum)
    (mu          : :t)

@@ -139,7 +139,7 @@
           (wave-actor-sched (create-kont-actor-scheduler 'kont-scheduler-core-wave-mux 256))
           (moe-tbl (ensure-default-moe-strata! s.model (memory-governor-budget-mb)))
           (_attach-reg (moe-strata-attach-continuation-registry! (default-continuation-registry)))
-          (_attach-fib (moe-strata-attach-fiber-min-epoch-probe! live-slice-fiber-min-parked-epoch))
+          (_attach-fib (moe-strata-attach-actor-min-epoch-probe! live-slice-actor-min-parked-epoch))
           (_init-cred  (server-credit-ensure! s))
           (moe-tick 0)
           (next-sweep-ms 0)
@@ -234,7 +234,7 @@
                           (residency-wave-guard-execute!
                             (lambda ()
                               (if (and (eq? prev-regime 'decode) (fx>= regime-stable 3))
-                                (scheduler-fastpath-record-dag-skip!)
+                                (scheduler-steady-lane-record-dag-skip!)
                                 (begin
                                   (sync-server-dag-regime! s 'decode)
                                   (if (eq? prev-regime 'decode)
@@ -351,7 +351,7 @@
                                                                    (else                          #f))))
                                                 (when wave-regime
                                                   (if (and (eq? prev-regime wave-regime) (fx>= regime-stable 3))
-                                                    (scheduler-fastpath-record-dag-skip!)
+                                                    (scheduler-steady-lane-record-dag-skip!)
                                                     (begin
                                                       (sync-server-dag-regime! s wave-regime)
                                                       (if (eq? prev-regime wave-regime)
@@ -436,9 +436,9 @@
                       (when (and (or (pair? active) pure-dec-wave?) (> step-gpu-ms 0.0))
                         (let* ((tot-ms (* (- (now-s) step-t0-s) 1000.0))
                                (host-us (inexact->exact (round (* (max 0.0 (- tot-ms step-gpu-ms step-pf-ms)) 1000.0)))))
-                          (scheduler-fastpath-record-host-us! host-us)
+                          (scheduler-steady-lane-record-host-us! host-us)
                           (when pure-dec-wave?
-                            (scheduler-fastpath-record-decode-host-us! host-us))))
+                            (scheduler-steady-lane-record-decode-host-us! host-us))))
                       (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
                       (let* ((arb     (default-wave-residency-arbiter))
                              (rwg-bud (residency-wave-guard-snapshot-budget))
@@ -457,7 +457,7 @@
         (lambda ()
           (scheduler-drain-pending-on-teardown! s active)
           (actor-exec-continuation-scheduler-close! wave-actor-sched)
-          (moe-strata-attach-fiber-min-epoch-probe! #f)
+          (moe-strata-attach-actor-min-epoch-probe! #f)
           (shutdown-default-moe-strata! s.model)
           (shutdown-default-dual-slot-pipeline!))))))
 
@@ -503,7 +503,7 @@
   (let ((h (make-hash-table)))
     (hash-put! h "ingress_guards" (scheduler-ingress-guard-telemetry))
     (hash-put! h "wave_vsync" (scheduler-wave-vsync-metrics))
-    (hash-put! h "fastpath" (scheduler-fastpath-metrics))
+    (hash-put! h "steady_lane" (scheduler-steady-lane-metrics))
     (hash-put! h "coop_wave_mux" (%scheduler-coop-mux-metrics))
     (hash-put! h "superwave_dispatch_cache" (superwave-dispatch-cache-stats))
     h))

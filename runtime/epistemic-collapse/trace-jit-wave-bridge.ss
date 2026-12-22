@@ -503,7 +503,7 @@
 ;; Query the relocatable L2 Trace-JIT cascade (`W_hi = 6` -> Maxwell-gated `W_lo = 4`,
 ;; `Lean Theorems 45 & 48`) WITHOUT mutating caller wave buffers or hit counters.
 ;; Under opt-in `canonical-quotient-zero-ulp`, normalizes anchor windows via `N(t)`
-;; (`%bridge-norm-tok`, ~2 ns fastpath) for strictly monotone hit dominance over raw hashing.
+;; (`%bridge-norm-tok`, ~2 ns direct path) for strictly monotone hit dominance over raw hashing.
 ;; Returns `(values wave-len draft-u32-or-#f tier max-len)` so `DraftFederationArbiter.`
 ;; can arbitrate against `SuffixTreeDrafter` before staging (`FourDimFederationAndComposedPvmClosure.lean`).
 (def (trace-jit-bridge-peek-chain! (bridge : trace-jit-wave-bridge)

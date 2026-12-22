@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/server/http-plane/decision-head-adapter
+        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
         :tao3k/kontinuum/std/testing/scenario-suite-contract
         :tao3k/kontinuum/std/testing/scenario-suite-fixture
         :tao3k/kontinuum/std/testing/scenario-suite-runner)

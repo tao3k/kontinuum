@@ -69,17 +69,17 @@
         SchedulerCreditTelemetryCollector.
         SchedulerFastpathTelemetryCollector.
         server-actor-ingress-metrics
-        scheduler-fastpath-record-mutex!
-        scheduler-fastpath-record-sweep!
-        scheduler-fastpath-record-shadow-drain!
-        scheduler-fastpath-record-cold-dfa-ws!
-        scheduler-fastpath-record-host-us!
-        scheduler-fastpath-record-decode-host-us!
-        scheduler-fastpath-record-plain-fast!
-        scheduler-fastpath-record-dag-skip!
-        scheduler-fastpath-record-tuner-skip!
-        scheduler-fastpath-reset!
-        scheduler-fastpath-metrics
+        scheduler-steady-lane-record-mutex!
+        scheduler-steady-lane-record-sweep!
+        scheduler-steady-lane-record-shadow-drain!
+        scheduler-steady-lane-record-cold-dfa-ws!
+        scheduler-steady-lane-record-host-us!
+        scheduler-steady-lane-record-decode-host-us!
+        scheduler-steady-lane-record-plain-fast!
+        scheduler-steady-lane-record-dag-skip!
+        scheduler-steady-lane-record-tuner-skip!
+        scheduler-steady-lane-reset!
+        scheduler-steady-lane-metrics
         server-vsync-frame-bank
         server-vsync-admit-fg!
         server-vsync-admit-bg!
@@ -313,7 +313,7 @@
       al)
     h))
 
-;; Compiled 128B `still-telemetry-sink` for steady-state scheduler fast-path
+;; Compiled 128B `still-telemetry-sink` for steady-state scheduler direct path
 ;; telemetry (`T_sync` per GPU wave, replacing 13 loose global atomic boxes).
 (def %sched-fp-tags
   '(q-mutex-skipped q-mutex-taken sweeps-skipped sweeps-run
@@ -347,54 +347,54 @@
                 (telemetry-sink-read-slot (%sched-fp-sink) slot)))
     (fxmax 0 sum)))
 
-(def (scheduler-fastpath-record-mutex! (skipped? : :boolean)) => :void
+(def (scheduler-steady-lane-record-mutex! (skipped? : :boolean)) => :void
   (telemetry-sink-record-slot! (%sched-fp-sink)
                                (if skipped? %slot-q-skipped %slot-q-taken) 1)
   (void))
 
-(def (scheduler-fastpath-record-sweep! (skipped? : :boolean)) => :void
+(def (scheduler-steady-lane-record-sweep! (skipped? : :boolean)) => :void
   (telemetry-sink-record-slot! (%sched-fp-sink)
                                (if skipped? %slot-sweep-skip %slot-sweep-run) 1)
   (void))
 
-(def (scheduler-fastpath-record-shadow-drain! (n : :fixnum)) => :void
+(def (scheduler-steady-lane-record-shadow-drain! (n : :fixnum)) => :void
   (when (fx> n 0)
     (telemetry-sink-record-slot! (%sched-fp-sink) %slot-shadow-drain n))
   (void))
 
-(def (scheduler-fastpath-record-cold-dfa-ws!) => :void
+(def (scheduler-steady-lane-record-cold-dfa-ws!) => :void
   (telemetry-sink-record-slot! (%sched-fp-sink) %slot-cold-dfa-ws 1)
   (void))
 
-(def (scheduler-fastpath-record-host-us! (us : :fixnum)) => :void
+(def (scheduler-steady-lane-record-host-us! (us : :fixnum)) => :void
   (let ((sk (%sched-fp-sink)))
     (telemetry-sink-record-slot! sk %slot-host-us (fxmax 0 us))
     (telemetry-sink-record-slot! sk %slot-host-steps 1))
   (void))
 
-(def (scheduler-fastpath-record-decode-host-us! (us : :fixnum)) => :void
+(def (scheduler-steady-lane-record-decode-host-us! (us : :fixnum)) => :void
   (let ((sk (%sched-fp-sink)))
     (telemetry-sink-record-slot! sk %slot-dec-us (fxmax 0 us))
     (telemetry-sink-record-slot! sk %slot-dec-steps 1))
   (void))
 
-(def (scheduler-fastpath-record-plain-fast!) => :void
+(def (scheduler-steady-lane-record-plain-fast!) => :void
   (telemetry-sink-record-slot! (%sched-fp-sink) %slot-plain-fast 1)
   (void))
 
-(def (scheduler-fastpath-record-dag-skip!) => :void
+(def (scheduler-steady-lane-record-dag-skip!) => :void
   (telemetry-sink-record-slot! (%sched-fp-sink) %slot-dag-skip 1)
   (void))
 
-(def (scheduler-fastpath-record-tuner-skip!) => :void
+(def (scheduler-steady-lane-record-tuner-skip!) => :void
   (telemetry-sink-record-slot! (%sched-fp-sink) %slot-tuner-skip 1)
   (void))
 
-(def (scheduler-fastpath-reset!) => :void
+(def (scheduler-steady-lane-reset!) => :void
   (atomic-box-set! %sched-fp-sink-box (%make-sched-fp-sink) (memory-order release))
   (void))
 
-(def (scheduler-fastpath-metrics)
+(def (scheduler-steady-lane-metrics)
   (let* ((us  (%sched-fp-sum %slot-host-us))
          (st  (%sched-fp-sum %slot-host-steps))
          (dus (%sched-fp-sum %slot-dec-us))
@@ -417,7 +417,7 @@
           ("decode_host_step_count" dst)
           ("avg_decode_host_step_us" davg))))
 
-;; `Std.Telemetry` collectors for Scheduler Credit (`lease-stat-slot`) & Fastpath (`still-telemetry-sink`).
+;; `Std.Telemetry` collectors for Scheduler Credit (`lease-stat-slot`) & direct path (`still-telemetry-sink`).
 (.def (SchedulerCreditTelemetryCollector. self [TelemetryCollectorBase.])
   feature-name: 'scheduler-credit-telemetry-collector
   implementation-name: 'still-lease-slab-scheduler-credit-collector
@@ -445,10 +445,10 @@
           SchedulerCreditTelemetryCollector.)))
 
 (.def (SchedulerFastpathTelemetryCollector. self [TelemetryCollectorBase.])
-  feature-name: 'scheduler-fastpath-telemetry-collector
-  implementation-name: 'still-slab-scheduler-fastpath-collector
-  collector-name: 'scheduler-fastpath
-  metric-prefix: "kontinuum_scheduler_fastpath_")
+  feature-name: 'scheduler-steady-lane-telemetry-collector
+  implementation-name: 'still-slab-scheduler-steady-lane-collector
+  collector-name: 'scheduler-steady-lane
+  metric-prefix: "kontinuum_scheduler_steady_lane_")
 
 (.defmethod (telemetry-collect (_c (prototype SchedulerFastpathTelemetryCollector.)))
   (qualifier policy-append)
@@ -535,16 +535,16 @@
   (lambda (_self st) (server-credit-metrics st)))
 (defmethod {actor-ingress-metrics %scheduler-credit-adapter}
   (lambda (_self st) (server-actor-ingress-metrics st)))
-(defmethod {fastpath-reset! %scheduler-credit-adapter}
-  (lambda (_self) (scheduler-fastpath-reset!)))
-(defmethod {fastpath-metrics %scheduler-credit-adapter}
-  (lambda (_self) (scheduler-fastpath-metrics)))
+(defmethod {steady-lane-reset! %scheduler-credit-adapter}
+  (lambda (_self) (scheduler-steady-lane-reset!)))
+(defmethod {steady-lane-metrics %scheduler-credit-adapter}
+  (lambda (_self) (scheduler-steady-lane-metrics)))
 (defmethod {record-plain-fast! %scheduler-credit-adapter}
-  (lambda (_self) (scheduler-fastpath-record-plain-fast!)))
+  (lambda (_self) (scheduler-steady-lane-record-plain-fast!)))
 (defmethod {record-dag-skip! %scheduler-credit-adapter}
-  (lambda (_self) (scheduler-fastpath-record-dag-skip!)))
+  (lambda (_self) (scheduler-steady-lane-record-dag-skip!)))
 (defmethod {record-tuner-skip! %scheduler-credit-adapter}
-  (lambda (_self) (scheduler-fastpath-record-tuner-skip!)))
+  (lambda (_self) (scheduler-steady-lane-record-tuner-skip!)))
 (defmethod {vsync-metrics %scheduler-credit-adapter}
   (lambda (_self st) (server-vsync-metrics st)))
 

@@ -14,8 +14,8 @@
 ;;;   0 (`idle`)         - slot not warmed
 ;;;   1 (`warming-core`) - non-preemptible single-flight core open + fast backend
 ;;;   2 (`warming-aux`)  - cooperatively preemptible optional pre-warm (tapes/dflash/prime)
-;;;   3 (`yielded`)      - Phase 1 ready & clean at pos=0, Phase 2 yielded to live user turn
-;;;   4 (`ready`)        - Phase 1 + Phase 2 complete & clean at pos=0
+;;;   3 (`yielded`)      - ready & clean at pos=0, yielded to live user turn
+;;;   4 (`ready`)        - + complete & clean at pos=0
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -65,7 +65,7 @@
 (def +silence-warm-phase-yielded+ 3)
 (def +silence-warm-phase-ready+   4)
 
-;; Pure Lean-bound preemption predicate: Phase 2 optional warm MUST yield
+;; Pure Lean-bound preemption predicate: optional warm MUST yield
 ;; immediately whenever any live user turn is waiting.
 (def (silence-warm-phase-should-yield? (phase : :fixnum) (live-turn-waiters : :fixnum)) => :boolean
   (and (fx= phase +silence-warm-phase-aux+) (fx> live-turn-waiters 0)))
@@ -293,8 +293,7 @@
       #f)))
 
 ;; Single-flight Silence Warm dispatcher:
-;;   - `run-phases-thunk`: `(lambda () -> result-val)` executing Phase 1 -> yield -> Phase 2
-;;   - `immediate-val-fn`: `(lambda (phase) -> result-val)` producing instant reply for
+;;   - `run-phases-thunk`: `(lambda () -> result-val)` executing -> yield -> ;;   - `immediate-val-fn`: `(lambda (phase) -> result-val)` producing instant reply for
 ;;                         `'hit-ready` / `'coalesce-async` / newly-spawned async warm.
 ;; Returns `(values action result-val)` with strict single-flight coalescing and
 ;; exception propagation to synchronous waiters.
@@ -355,7 +354,7 @@
              (values 'start-warm (runner)))))))))
 
 ;; Transport-agnostic 2-phase preemptible Silence Warm phase sequencer
-;; (`Phase 1 core -> mark-aux -> Yield 1 -> Phase 2a tapes -> Yield 2 -> Phase 2b prime -> Yield 3 -> Phase 2c dflash -> optional Post-Hook Tape Re-Closure`).
+;; (`core -> mark-aux -> Yield 1 -> tapes -> Yield 2 -> prime -> Yield 3 -> dflash -> optional Post-Hook Tape Re-Closure`).
 ;; Strictly enforces `silence-warm-phase2-order-ttft-safe?` (`1 < 2 < 3`),
 ;; `silence-warm-post-hook-reclosure-needed?`, and cooperative preemption with zero RPC/TCP coupling.
 ;; Returns `(values t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase)`.

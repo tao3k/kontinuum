@@ -131,7 +131,7 @@
                                               (path : :string)
                                               (body : :string)
                                               firewall-quarantined?-fn: (fw-q? #f))
-  ;; Fast-path zero-singleton-touch exit on unmatched routes!
+  ;; direct path zero-singleton-touch exit on unmatched routes!
   (if (not (oqd-route-admitted? method path))
     #f
     (cond

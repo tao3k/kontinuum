@@ -42,7 +42,7 @@
         moe-strata-tri-domain-reclaim-ok?
         moe-strata-attach-continuation-registry!
         moe-strata-attached-continuation-registry
-        moe-strata-attach-fiber-min-epoch-probe!
+        moe-strata-attach-actor-min-epoch-probe!
         moe-strata-current-epoch
         moe-spec-window-admissible?
         (struct-out moe-strata-table)

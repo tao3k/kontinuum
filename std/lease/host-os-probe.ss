@@ -378,7 +378,7 @@
 (def (%get-dyn-telemetry-pair st page-b mem-b)
   (let* ((now (host-clock-now-s))
          (cur (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
-    ;; Wait-free fast-path on warm 200ms TTL cache hits (zero gate acquisition).
+    ;; Wait-free direct path on warm 200ms TTL cache hits (zero gate acquisition).
     (if (and (%host-os-dyn-state-dyn-cache cur)
              (%host-os-dyn-state-det-cache cur)
              (<= (- now (%host-os-dyn-state-ts cur)) 0.2))

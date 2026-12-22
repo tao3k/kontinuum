@@ -2,13 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
 ;;;
-;;; Declarative L1 JSON-Prototype POO Policy & Dimensionless Shannon Beyond-Bandwidth
-;;; (`BPAT`) Optimality Predicates (`SB-1..SB-12`).
+;;; Declarative L1 JSON-Prototype POO Policy & Dimensionless Beyond-Bandwidth
+;;; (`BPAT`) Decode Optimality Predicates.
 ;;;
 ;;; Bound 1-to-1 with:
-;;;   - JSON Prototype: `./specs/shannon-bpat-decode-optimality-default.json`
+;;;   - JSON Prototype: `./specs/decode-optimality-default.json`
 ;;;   - Lean 4 Proof:   `dev/proofs/lean/ShannonEntropyBpat/ShannonBpatDecodeOptimality.lean`
 ;;;   - Quint Spec:     `dev/proofs/quint/shannon-entropy-bpat/shannon_bpat_decode_optimality_spec.qnt`
 ;;;   - Attack Catalog: `dev/proofs/attacks/shannon-bpat-decode-optimality-attack.json`
@@ -92,7 +92,7 @@
           (list 'require-zero-silent-fallback      ProtoBool #t))))
 
 (def ShannonBpatDecodeOptimalityPolicy.
-  (json-proto ShannonBpatDecodeOptimalityContract "./specs/shannon-bpat-decode-optimality-default.json"))
+  (json-proto ShannonBpatDecodeOptimalityContract "./specs/decode-optimality-default.json"))
 
 ;; Maxwell's Demon observer/drafter cost ratio bound (`SB-2`): `eta_obs_bps <= max_obs_bps`.
 (def (shannon-bpat-observer-admissible?

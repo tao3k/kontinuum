@@ -106,7 +106,7 @@
     (gdn-hex64 h2)))
 
 ;; Element-wise anti-forgery verification that `A == I_{d_k}` and `B == 0` across all heads
-;; (`ADR-0120` / `REQ-CART-3`, prevents forged `token_count = 0, A != I` fast-path bypass).
+;; (`ADR-0120` / `REQ-CART-3`, prevents forged `token_count = 0, A != I` direct path bypass).
 (def (gdn-cartridge-exact-identity? cart)
   (let* ((nh (gdn-cartridge-n-heads cart))
          (dk (gdn-cartridge-dk cart))

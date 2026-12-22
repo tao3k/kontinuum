@@ -30,5 +30,5 @@
     'decode/core-schedulers-feature
     'core-schedulers
     'decode-core-schedulers
-    'decode-fiber-hds-beam-o1-radix-ttl-and-plas-schedulers
+    'decode-actor-hds-beam-o1-radix-ttl-and-plas-schedulers
     required-export-slot: 'core-schedulers-iface))

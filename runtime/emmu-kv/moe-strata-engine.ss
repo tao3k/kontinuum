@@ -31,7 +31,7 @@
         moe-strata-attach-continuation-registry!
         moe-strata-attached-continuation-registry
         moe-strata-attach-current-registry-probe!
-        moe-strata-attach-fiber-min-epoch-probe!
+        moe-strata-attach-actor-min-epoch-probe!
         moe-strata-current-epoch
         moe-spec-window-admissible?
         (struct-out moe-strata-table)
@@ -89,7 +89,7 @@
        (fx> gpu-fence-ep retire-ep)))
 
 ;; Tri-Domain QSBR reclamation predicate extending dual-quiescent fences with
-;; strict dominance over any live parked continuation or fiber epoch.
+;; strict dominance over any live parked continuation or actor epoch.
 (def (moe-strata-tri-domain-reclaim-ok? (cpu-safe-ep : :fixnum)
                                         (gpu-fence-ep : :fixnum)
                                         (retire-ep : :fixnum)
@@ -111,9 +111,9 @@
     'current-registry-probe (if (procedure? probe) probe #f))
   (void))
 
-(def (moe-strata-attach-fiber-min-epoch-probe! probe) => :void
+(def (moe-strata-attach-actor-min-epoch-probe! probe) => :void
   (update-strata-qsbr-hooks-slot!
-    'fiber-min-epoch-probe (if (procedure? probe) probe #f))
+    'actor-min-epoch-probe (if (procedure? probe) probe #f))
   (void))
 
 (def (%combine-min-epoch a b)
@@ -535,7 +535,7 @@
 
 ;; Deterministic Tri-Domain QSBR reclamation across unpinned hot/warm slots,
 ;; honoring explicit epochs, table-bound fences, bound `lazy-overclock-ctx`,
-;; and parked continuation/fiber epochs.
+;; and parked continuation/actor epochs.
 ;; Fail-closed when `moe-strata-closed?` and attribute skip counters accurately.
 (def (moe-strata-reclaim-unpinned! (t : moe-strata-table)
                                    (reg #f)

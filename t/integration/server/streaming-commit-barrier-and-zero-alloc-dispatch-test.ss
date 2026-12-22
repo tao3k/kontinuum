@@ -28,8 +28,8 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
-        :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler)
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler)
 
 ;; ============================================================================
 ;; Helpers: In-Memory Writer + Adversarial Barrier-Probing SSE Encoder

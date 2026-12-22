@@ -37,7 +37,7 @@
         "objects.ss"
         :tao3k/kontinuum/std/lease/memory-floor-governor
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-birth-effective-burn-rate)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
                  shannon-bpat-resident-breaker-avail shannon-bpat-birth-swapout-rate shannon-bpat-live-swapout-effective)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
@@ -309,7 +309,7 @@
    (swapout-trip-rate    : :fixnum)
    (pageout-trip-rate    : :fixnum)
    (burn-trip-mib-s      : :fixnum)
-   ;; Mutable state protected by `mu` (plus atomic fast-path state/probe latches)
+   ;; Mutable state protected by `mu` (plus atomic direct path state/probe latches)
    (state                : :symbol)   ;; 'closed | 'degraded | 'half-open | 'open
    (trip-reason          : :symbol)   ;; 'none | 'memory-floor | 'kernel-critical | 'swap-velocity | 'burn-velocity | 'latency-slo | 'wave-fault | 'manual
    (last-avail-mib       : :fixnum)

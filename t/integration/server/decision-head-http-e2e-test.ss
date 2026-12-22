@@ -34,7 +34,7 @@
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/http-plane/decision-head-adapter)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge)
 
 (export live-decision-head-http-e2e-test)
 

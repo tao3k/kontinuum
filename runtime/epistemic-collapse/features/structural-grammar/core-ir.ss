@@ -71,7 +71,7 @@
   ;; Pure Lean-bound `SMH-2b` Recurrent + Native MTP Universal Open-Span & `0-ULP` Rewind Laws
   open-span-wave-runner-admissible?
   recurrent-open-span-rewind-action
-  ;; Pure Lean-bound Stage B Recurrent GDN-Snapshot Multi-Field Collapse Laws (`B1`..`B2`)
+  ;; Pure Lean-bound Recurrent GDN-Snapshot Multi-Field Collapse Laws (`B1`..`B2`)
   recur-multi-field-replay-action
   ;; Open-Recursion POO Typed Structured IR Prototypes
   StructuredIrGrammarPrototype.
@@ -205,7 +205,7 @@
     (grouped-shortlist-fused-batch-cap inram-strided? gg-batch-cap lean-batch-cap coal-batch-cap)
     (fxmin lean-batch-cap (fxmax 1 coal-batch-cap))))
 
-;; `SG-8b` + Stage B `B1` (`multiFieldRecurrentWaveAdmissible`):
+;; `SG-8b` + `B1` (`multiFieldRecurrentWaveAdmissible`):
 ;; Multi-field grouped shortlist wave admission for both pure-attention and snapshot-guarded
 ;; recurrent GDN models (`recur-snap-ready? = #t`, `!oopp-compacted?`, `max-batch <= 64`).
 (def (multi-field-grouped-wave-admissible?
@@ -227,7 +227,7 @@
        (fx>= u-cnt 2)
        (fx<= u-cnt sl-max-u)))
 
-;; Stage B `B2` (`recurMultiFieldReplayAction`): exact 0-ULP GDN state conservation action
+;; `B2` (`recurMultiFieldReplayAction`): exact 0-ULP GDN state conservation action
 ;; across full match (`'none`), zero-prefix rewind (`'restore-only`), and partial prefix
 ;; match (`'restore-and-replay`).
 (def (recur-multi-field-replay-action
@@ -281,9 +281,8 @@
        (fx>= branch-nodes (fxmax 2 min-bypass-nodes))))
 
 ;; `SG-9a` (`structuralPhaseCertRank`): phase-scoped certificate rank selector.
-;; Stage B shortlist & forced-prefix delta prefill require `ZeroUlpExact` (`2`) on In-RAM
-;; strided backends (protecting `Row B-1`, `row_j > 0`, and `tap_mh_f16`), whereas Stage C
-;; open-span speculative tree verification restores `clamp(decode-cert-rank, 0, 2)` so
+;; shortlist & forced-prefix delta prefill require `ZeroUlpExact` (`2`) on In-RAM
+;; strided backends (protecting `Row B-1`, `row_j > 0`, and `tap_mh_f16`), whereas ;; open-span speculative tree verification restores `clamp(decode-cert-rank, 0, 2)` so
 ;; `Row 0` stays `0-ULP` exact while `Row 1..B-1` keeps wave-union, 16K `FR-Spec`, and `lane 0` `tau`.
 (def (structural-phase-cert-rank
        (phase-stage : :symbol)
@@ -311,7 +310,7 @@
   (fxmin pos1
          (fx+ pos0 (fx+ 1 (fx+ body-n (fx+ close-toks retained-extra))))))
 
-;; `SG-9c` (`openSpanContiguousChainEncode`): fuse Stage A forced chain + Stage C1 opening `"`
+;; `SG-9c` (`openSpanContiguousChainEncode`): fuse forced chain + Stage C1 opening `"`
 ;; into ONE contiguous BPE encode whenever no verified `tail-ctx` precedes Stage C1.
 (def (open-span-contiguous-chain-encode?
        (is-str? : :boolean)

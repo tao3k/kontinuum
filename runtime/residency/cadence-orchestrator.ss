@@ -586,7 +586,7 @@
 (def (current-cadence-orchestrator)
   (atomic-box-ref *cadence-orchestrator* (memory-order acquire)))
 
-;; Spawn a dedicated off-hot-path control-plane fiber (`INV-ZERO-HOTPATH-CONTROL-STALL`)
+;; Spawn a dedicated off-hot-path control-plane actor (`INV-ZERO-HOTPATH-CONTROL-STALL`)
 ;; over bounded `:std/sync/channel` (ZERO raw mutexes) so GPU decode waves enqueue
 ;; `(bs . us)` non-blockingly in <2 us without ever stalling on POO stages or syscalls.
 (def (%spawn-async-wave-observer orch)
@@ -657,7 +657,7 @@
     (void)))
 
 ;; Strictly idempotent zero-leak teardown (Lean 4 Theorem 4): unregisters wave
-;; observer, stops async control-plane fiber, shuts down all stages in reverse
+;; observer, stops async control-plane actor, shuts down all stages in reverse
 ;; order, and clears `/metrics` provider.
 (def (shutdown-cadence-orchestrator!) => :void
   (with-completion-fifo-gate *cadence-lifecycle-mu*

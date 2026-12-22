@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/http-plane/decision-head-adapter
+;;; Namespace: :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
 ;;; Feature:   Modular 5-route OpenAI live profile-driven Decision-Head HTTP
 ;;;            adapter facade re-exporting native `:std/sync/atomic` &
 ;;;            `:std/sync/mutex-guard` runtime lifecycle (`decision-head-runtime.ss`),
@@ -28,15 +28,15 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
-        :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/server/http-plane/decision-head-eval
+        :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
+        :tao3k/kontinuum/server/http-plane/features/decision-head/eval
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export
-  (import: :tao3k/kontinuum/server/http-plane/decision-head-runtime)
-  (import: :tao3k/kontinuum/server/http-plane/decision-head-eval)
+  (import: :tao3k/kontinuum/server/http-plane/features/decision-head/runtime)
+  (import: :tao3k/kontinuum/server/http-plane/features/decision-head/eval)
   try-serve-decision-head-request!
   make-decision-head-http-mux
   start-decision-head-http-server!

@@ -154,6 +154,31 @@
           ((calm)       (fxmin eff-base 2))
           (else         (fxmin eff-base 1)))))
 
+  ;; Cooldown-gated MTP sidecar pre-sync & post-sync (`CoupledRateDistortionPhaseTransitionLaw.lean`):
+  ;; Suppresses zombie synchronous Over-RAM sidecar `blk.N` command buffers across all
+  ;; cooldown waves while preserving exact inductive alignment when MTP is active.
+  mtp-b1-presync-admissible?:
+    (lambda ((has-slot? : :boolean) (mtp-in-cooldown? : :boolean))
+      (and has-slot? (not mtp-in-cooldown?)))
+
+  mtp-non-mtp-postsync-admissible?:
+    (lambda ((has-slot? : :boolean) (mtp-in-cooldown? : :boolean)
+             (n-acc : :fixnum) (non-compact? : :boolean))
+      (and has-slot? (not mtp-in-cooldown?) (fx>= n-acc 2) (not non-compact?)))
+
+  ;; Asymmetric neural-vs-zero-GPU cooldown decoupling (`CoupledRateDistortionPhaseTransitionLaw.lean`):
+  ;; Under Split-Ind batch verification, an Over-RAM neural sidecar failing ROI on its own
+  ;; draft latency MUST NOT poison zero-GPU CPU structural drafters (`StreamingAst`/`Suffix`/`Trace-JIT`).
+  mtp-cooldown-propagates-to-zero-gpu-aux?:
+    (lambda ((split-ind-batch-ready? : :boolean))
+      (not split-ind-batch-ready?))
+
+  ;; Open-span recurrent snapshot elision (`CoupledRateDistortionPhaseTransitionLaw.lean`):
+  ;; Single-token (`eff-vn <= 1`) open-span waves cannot overshoot, requiring 0 GDN blit CBs.
+  open-span-recur-snapshot-required?:
+    (lambda ((has-rec? : :boolean) (eff-vn : :fixnum))
+      (and has-rec? (fx>= eff-vn 2)))
+
   ;; Source-Channel Compression & Super-Roofline Efficiency Extensions
   ;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1, 2 & 5):
   ;; Composes seamlessly with `RooflineContractMixin.` and any future POO

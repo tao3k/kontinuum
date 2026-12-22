@@ -54,7 +54,7 @@
 (.defgeneric draft-federation-arbitrate (arbiter sx-len sx-branches tj-len tj-tier))
 (.defgeneric draft-federation-arbitrate-depth (arbiter sx-len sx-branches sx-match-depth tj-len tj-tier tj-window))
 
-;; O(1) Maxwell observer fastpath bit-for-bit identical to `arbitrateContextDepth`
+;; O(1) Maxwell observer direct path bit-for-bit identical to `arbitrateContextDepth`
 ;; (`ContextDepthFederationAndMconeIsolation.lean` & `BankedGdnPoolAndSafeQuotientSafety.lean`,
 ;; Theorem 52 & `[RED-NEG 50, 61, 62]`): ~2 ns per decode wave vs CLOS-MOP dynamic dispatch.
 (def (%default-arbitrate-depth (sn : :fixnum) (sb : :fixnum) (sd : :fixnum)

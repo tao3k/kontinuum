@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; EngineActor Companion Binary Fast-Lanes (`server/actor-protocol/engine-fast-lanes.ss`):
+;;; EngineActor Companion Binary Fast-Lanes (`server/actor-protocol/engine-direct-lanes.ss`):
 ;;;   - `<aname>/kv`   : Bit-31 striped raw KV-slab AND Bit-30 same-host `MAP_SHARED`
 ;;;                      `SHM_SLAB_DESC` sink (pins + verifies hardware CRC32C-64
 ;;;                      off-heap with zero `u8vector` copy; auto-recycles on

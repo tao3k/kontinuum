@@ -95,7 +95,7 @@
                  memory-governor-record-reclaimable-cold-bytes!
                  evaluate-memory-pressure-level
                  memory-governor-hard-headroom-mb)
-        (only-in :tao3k/kontinuum/server/http-plane/decision-head-adapter
+        (only-in :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
                  start-decision-head-http-server!
                  decision-head-runtime-shutdown!))
 

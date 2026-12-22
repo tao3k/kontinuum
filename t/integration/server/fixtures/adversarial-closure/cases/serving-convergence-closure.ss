@@ -37,8 +37,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/span-stream
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
-        :tao3k/kontinuum/server/http-plane/decision-head-eval
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/eval
+        :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler)
 
 (export serving-convergence-closure-test)
 

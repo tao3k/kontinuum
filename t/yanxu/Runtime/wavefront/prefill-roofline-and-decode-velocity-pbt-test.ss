@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         :tao3k/kontinuum/std/protocols/syntax
         :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork

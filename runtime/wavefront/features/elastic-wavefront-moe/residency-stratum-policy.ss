@@ -10,7 +10,7 @@
 ;;; composed on `RateDistortionContractMixin.` and bound 1-to-1 with:
 ;;;   - Lean 4:  `dev/proofs/lean/Wavefront/FastPathIntegrityAndOverRamRooflineSafety.lean`
 ;;;   - Quint:   `dev/proofs/quint/wavefront_fastpath_integrity_and_overram_roofline_spec.qnt`
-;;;   - Attack:  `dev/proofs/attacks/wavefront-fastpath-integrity-and-overram-roofline-attack.json`
+;;;   - Attack:  `dev/proofs/attacks/wavefront-direct path-integrity-and-overram-roofline-attack.json`
 ;;;
 ;;; Strictly component-scoped inside `runtime/wavefront/features/elastic-wavefront-moe/`
 ;;; (ZERO `std/` additions, ZERO `Chat`/`Live` naming pollution, ZERO C/FFI).

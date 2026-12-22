@@ -738,12 +738,12 @@
 
     (test-case "19. SAC-41..43 O(n) topological spec-tree fast path, zero-shadow CertBridge & stratum-turn boundaries"
       ;; SAC-41: topological fast-path gate admits backward trees [1..64] and rejects cycles/bad roots/out-of-range
-      (check (spec-tree-topological-fast-path-admissible? 8 -1 #t #t) => #t)
-      (check (spec-tree-topological-fast-path-admissible? 0 -1 #t #t) => #f)
-      (check (spec-tree-topological-fast-path-admissible? 65 -1 #t #t) => #f)
-      (check (spec-tree-topological-fast-path-admissible? 8 0 #t #t) => #f)
-      (check (spec-tree-topological-fast-path-admissible? 8 -1 #f #t) => #f)
-      (check (spec-tree-topological-fast-path-admissible? 8 -1 #t #f) => #f)
+      (check (spec-tree-topological-direct-admissible? 8 -1 #t #t) => #t)
+      (check (spec-tree-topological-direct-admissible? 0 -1 #t #t) => #f)
+      (check (spec-tree-topological-direct-admissible? 65 -1 #t #t) => #f)
+      (check (spec-tree-topological-direct-admissible? 8 0 #t #t) => #f)
+      (check (spec-tree-topological-direct-admissible? 8 -1 #f #t) => #f)
+      (check (spec-tree-topological-direct-admissible? 8 -1 #t #f) => #f)
       ;; Branching tree (0 -> {1, 2}, 1 -> 3, 2 -> {4, 5}) fast path: exact masks, depths, retraction cone, < 5ms!
       (let* ((pars (s32vector -1 0 0 1 2 2))
              (t0   (time->seconds (current-time)))

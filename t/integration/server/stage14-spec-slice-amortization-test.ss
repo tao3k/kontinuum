@@ -268,7 +268,7 @@
             (check (caddr seq) => 'spec-verify-done)
             (check (cadddr seq) => 'hot-2-done))
           (let ((sm (self-spec-metrics)))
-            (check (>= (hash-get sm "fiber_yields") 1) => #t)))))
+            (check (>= (hash-get sm "actor_yields") 1) => #t)))))
     (test-case "Stage XVI-3: Supervised Actor-Fanout `:std/actor` Spec-Actor Pool Lifecycle & Telemetry"
       (reset-self-spec-metrics!)
       (dynamic-wind

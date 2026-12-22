@@ -168,7 +168,7 @@
                => #f)
         (check (and (memq 'borrow-fenced-resource-drain caps) #t) => #t)
         (check (and (memq 'generation-fenced-provider-registry caps) #t) => #t)
-        (check (cdr (assq 'strategy cold)) => 'linear-fastpath-cold-novelty-bypass)
+        (check (cdr (assq 'strategy cold)) => 'linear-direct-cold-novelty-bypass)
         (check (cdr (assq 'strategy recurr)) => 'multi-branch-tree-with-l2-ranker-and-salvage)
         (check (> (cdr (assq 'max-branch-k recurr)) (cdr (assq 'max-branch-k cold))) => #t)
         (check (> (cdr (assq 'max-draft-width recurr)) (cdr (assq 'max-draft-width cold))) => #t)))

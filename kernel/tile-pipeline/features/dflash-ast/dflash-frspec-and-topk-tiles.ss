@@ -282,7 +282,7 @@
           (local-array float sW 2048)
           (local-array float sInvD 64)
           (decl ulong row_bytes (* (call ulong (shr H (int 8))) (ul 210)))
-          ;; Phase 1: Dequantize `32 x 64` Q6_K tile into SRAM `sW[r * 64 + c]`
+          ;; Dequantize `32 x 64` Q6_K tile into SRAM `sW[r * 64 + c]`
           (for (decl uint idx tid) (< idx (u 2048)) (+= idx (u 128))
             (decl uint r (shr idx (int 6)))
             (decl uint c (bit-and idx (u 63)))
@@ -309,7 +309,7 @@
                (decl int q6 (- (call int (bit-or ql_n (shl qh_n (int 4)))) (int 32)))
                (set! (ref sW idx) (* (* d_sb sc) (call float q6))))))
           (barrier)
-          ;; Phase 2: Compute 64 Q4_0 block scales (`2` 32-col blocks x `32` rows) & emit `ws`
+          ;; Compute 64 Q4_0 block scales (`2` 32-col blocks x `32` rows) & emit `ws`
           (if (< tid (u 64))
             ((decl uint kb (shr tid (int 5)))
              (decl uint r  (bit-and tid (u 31)))
@@ -322,7 +322,7 @@
              (set! (ref ws tid) (call half d))
              (set! (ref sInvD tid) (?: (> d (f 1e-12)) (/ (f 1.0) d) (f 0.0)))))
           (barrier)
-          ;; Phase 3: Quantize & pack K-major `Q4_0_GPU` nibbles (exact `DFlashFrSpecPackQ4GpuOp.` layout)
+          ;; Quantize & pack K-major `Q4_0_GPU` nibbles (exact `DFlashFrSpecPackQ4GpuOp.` layout)
           (decl uint nc4   (bit-and tid (u 7)))
           (decl uint kg    (shr tid (int 3)))
           (decl uint k_blk (shr tid (int 6)))

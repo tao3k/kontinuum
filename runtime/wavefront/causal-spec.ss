@@ -20,7 +20,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 spec-tree-topological-fast-path-admissible?)
+                 spec-tree-topological-direct-admissible?)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/causal-expert-analyzer-capability
                  make-causal-expert-analyzer-capability
@@ -197,7 +197,7 @@
                      (let ((r (car rs)))
                        (and (fixnum? r) (fx>= (:- r :fixnum) 0) (fx< (:- r :fixnum) n)
                             (lp (cdr rs))))))))
-        (if (spec-tree-topological-fast-path-admissible? n p0 bw-ok? ret-ok?)
+        (if (spec-tree-topological-direct-admissible? n p0 bw-ok? ret-ok?)
           (let ((cert (%certify-spec-tree-topological-fast parents-s32 n retracted-list)))
             (when key
               (with-completion-fifo-gate %spec-tree-ascent-mu

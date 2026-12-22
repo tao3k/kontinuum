@@ -8,9 +8,9 @@
 ;;;
 ;;; Composes:
 ;;;   - `moe-coalesced-ind-cold-tiles.ss`: `mg_moe_ind_coalesce_b` + COLD `cnt == 1` (`Q4_K`/`Q4_0`/`Q5_0`/`Q8_0`)
-;;;   - `moe-coalesced-ind-hot-amx-tiles.ss`: HOT `cnt >= 2` AMX (`Q4_0` reg fast-path) & `sX` kernels
+;;;   - `moe-coalesced-ind-hot-amx-tiles.ss`: HOT `cnt >= 2` AMX (`Q4_0` reg direct path) & `sX` kernels
 ;;;   - `moe-coalesced-ind-hot-pk-tiles.ss`: HOT `cnt >= 2` Paired-K `BK=64` AMX + `cnt in 2..4`
-;;;     zero-barrier register-hoisted FP32 0-ULP fast-paths (`Q4_K`/`Q4_0`/`Q5_0`/`Q8_0`)
+;;;     zero-barrier register-hoisted FP32 0-ULP direct lanes (`Q4_K`/`Q4_0`/`Q5_0`/`Q8_0`)
 ;;;
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 

@@ -173,11 +173,11 @@
          ,(.call L .local-sync)
          ;; 4-Phase Root-Exact + Parallel Free-Ride + 128-Thread Parallel-Warp Budgeted Union
          ;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorems 12-14):
-         ;;   Phase 1: Lock exact / non-prunable anchor rows (`b = 0` exact under `floor_root = 65536`)
-         ;;   Phase 2: Parallel `tid < B` Zero-DRAM Free-Ride on anchored experts
-         ;;   Phase 3: Zero-atomic 128-thread expert-partitioned gain + binary-tree argmax reduction
+         ;;   Lock exact / non-prunable anchor rows (`b = 0` exact under `floor_root = 65536`)
+         ;;   Parallel `tid < B` Zero-DRAM Free-Ride on anchored experts
+         ;;   Zero-atomic 128-thread expert-partitioned gain + binary-tree argmax reduction
          ;;            (bit-identical tie-breaking to serial scan across all 5 GPU/NPU backends!)
-         ;;   Phase 4: Non-empty positive-mass safety floor (`keep_k >= 1` for every speculative row)
+         ;;   Non-empty positive-mass safety floor (`keep_k >= 1` for every speculative row)
          (if (== (ref tg_miss (u 0)) (u 0))
            ((if (== tid (u 0))
               ((decl uint u_act (u 0))
@@ -198,7 +198,7 @@
                     (set! (ref tg_keep_k b) (u 0)))))
                (set! (ref tg_u_act (u 0)) u_act)))
             ,(.call L .local-sync)
-            ;; Phase 2: Parallel Free-Ride across `b = tid < B`
+            ;; Parallel Free-Ride across `b = tid < B`
             (if (< tid B)
               ((decl uint b tid)
                (if (!= (ref tg_can_prune b) (u 0))
@@ -218,7 +218,7 @@
                   (set! (ref tg_keep_k b) kk)
                   (set! (ref tg_keep_w b) kw)))))
             ,(.call L .local-sync)
-            ;; Phase 3: Single-Warp Zero-Barrier Candidate Fastpath (`nu <= 32`,
+            ;; Single-Warp Zero-Barrier Candidate direct path (`nu <= 32`,
             ;; `HotMoeCoalescedQ4kQ8AndWarpCoalescerLaw.lean` Section 3) + 128t fallback (`nu > 32`).
             (decl uint u_act0 (ref tg_u_act (u 0)))
             (decl uint max_add (?: (== u_cap (u 0)) tot (?: (> u_cap u_act0) (- u_cap u_act0) (u 0))))
@@ -378,7 +378,7 @@
                             (+= (ref tg_keep_k b) (u 1))
                             (+= (ref tg_keep_w b) (ref tg_w (+ base j))))))))))
                  ,(.call L .local-sync))))
-            ;; Phase 4: Non-empty safety floor (zero-overlap row keeps its top-1 resident expert + free-ride)
+            ;; Non-empty safety floor (zero-overlap row keeps its top-1 resident expert + free-ride)
             (if (== tid (u 0))
               ((for (decl uint b (u 0)) (< b B) (++ b)
                  (if (and (!= (ref tg_can_prune b) (u 0)) (== (ref tg_keep_k b) (u 0)))

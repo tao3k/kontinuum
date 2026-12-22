@@ -14,14 +14,15 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
                 pthread_rwlock_unlock(&d->lock);
                 return -1;
             }
-            if (d->n_active_tickets > 0u) {
+            if (atomic_load_explicit(&d->n_active_tickets, memory_order_acquire) > 0u) {
                 d->buf_states[bid] = KONT_SLOT_QUARANTINED;
-                d->buf_retire_epoch[bid] = d->submit_epoch;
+                d->buf_retire_epoch[bid] = atomic_load_explicit(&d->submit_epoch, memory_order_acquire);
+                atomic_fetch_add_explicit(&d->n_quarantined_slots, 1u, memory_order_release);
             } else {
                 if (d->bufs[bid]) {
                     if (d->weight_res_enabled && d->weight_res_sets[0]) {
                         [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] removeAllocation:d->bufs[bid]];
-                        d->weight_res_dirty[0] = 1;
+                        dev_mark_res_dirty_locked(d, 0u);
                     }
                     [d->bufs[bid] setPurgeableState:MTLPurgeableStateEmpty];
                 }
@@ -107,7 +108,7 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
             if (!sb) { pthread_rwlock_unlock(&d->lock); return -3; }
             if (is_dev_res && d->weight_res_enabled && d->weight_res_sets[0]) {
                 [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] addAllocation:sb];
-                d->weight_res_dirty[0] = 1;
+                dev_mark_res_dirty_locked(d, 0u);
             }
             gaddr = (uint64_t)[sb gpuAddress] + (uint64_t)bo;
         }
@@ -144,16 +145,17 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                 pthread_rwlock_unlock(&d->lock);
                 return 0;
             }
-            if (d->n_active_tickets > 0u) {
+            if (atomic_load_explicit(&d->n_active_tickets, memory_order_acquire) > 0u) {
                 d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
-                d->weight_retire_epoch[wid] = d->submit_epoch;
+                d->weight_retire_epoch[wid] = atomic_load_explicit(&d->submit_epoch, memory_order_acquire);
                 d->chunk_states[ci]         = KONT_SLOT_QUARANTINED;
+                atomic_fetch_add_explicit(&d->n_quarantined_slots, 1u, memory_order_release);
             } else {
                 if (d->weight_res_enabled && d->mmap_chunks[ci]) {
                     uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
                     if (d->weight_res_sets[sh]) {
                         [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[ci]];
-                        d->weight_res_dirty[sh] = 1;
+                        dev_mark_res_dirty_locked(d, sh);
                     }
                 }
                 d->mmap_chunks[ci]          = nil;
@@ -330,7 +332,7 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
             uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
             if (d->weight_res_sets[sh]) {
                 [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] addAllocation:tb];
-                d->weight_res_dirty[sh] = 1;
+                dev_mark_res_dirty_locked(d, sh);
             }
         }
         d->chunk_mmaps[ci]          = (uint32_t)ri;

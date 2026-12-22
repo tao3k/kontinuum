@@ -228,7 +228,7 @@
             (lp (cdr xs) (fx+ k 1))))))))
 
 ;; Exact structural equality on `temporal-scope-descriptor` so no-op upserts
-;; never spuriously dirty the `DHT-10` reconcile fast-path.
+;; never spuriously dirty the `DHT-10` reconcile direct path.
 (def (temporal-scope-desc-equal?
        (a : temporal-scope-descriptor) (b : temporal-scope-descriptor)) => :boolean
   (using ((x a :- temporal-scope-descriptor) (y b :- temporal-scope-descriptor))
@@ -250,7 +250,7 @@
          (equal? x.tags y.tags)
          (equal? x.source-ids y.source-ids))))
 
-;; 2x31-bit deterministic key hash for `DHT-10` same-cut reconcile fast-path.
+;; 2x31-bit deterministic key hash for `DHT-10` same-cut reconcile direct path.
 (def (temporal-scope-reconcile-key-hashes
        (req-tenant : :integer) (req-epoch : :fixnum) (req-branch : :fixnum)
        (query-vt : :fixnum) (lead-vt : :fixnum)

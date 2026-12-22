@@ -24,7 +24,7 @@
       (minimax-cold-cutoff := bpat-minimax-cold-cutoff)
       (solve-optimal-k-star := bpat-solve-optimal-k-star)
       (closed-loop-verify-cap := bpat-closed-loop-verify-cap)
-      (fiber-park-admissible? := bpat-fiber-park-admissible?)
+      (actor-park-admissible? := bpat-actor-park-admissible?)
       (qsbr-lend-safe? := bpat-qsbr-lend-safe?)
       (observer-within-budget? := bpat-observer-within-budget?)
       (decode-observer-fork-safe? := bpat-wave-decode-observer-fork-safe?)
@@ -35,7 +35,7 @@
       (leave-wave! := bpat-wave-solver-leave-wave!)
       (solve-plan! := bpat-solve-right-sized-plan!)
       (try-lend-slots! := bpat-wave-try-lend-hibernated-slots!)
-      (admit-or-park! := bpat-wave-admit-or-park-fiber!)
+      (admit-or-park! := bpat-wave-admit-or-park-actor!)
       (dispatch-cold-experts! := bpat-wave-dispatch-cold-experts!)
       (stats := bpat-wave-solver-stats)))
 

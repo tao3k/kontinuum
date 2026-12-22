@@ -11,7 +11,7 @@
 ;;;      non-recurrent idempotency guard, Mode A / Mode B shallow-miss demotion,
 ;;;      GPU resident-mass predicate, unbind-before-free `0ULL`
 ;;;      ordering, and zero-CB completed ticket anti-double-reap safety;
-;;;   3. Cold-boot `.kmsl` disk-cache fast-path gating, slab-pool warm AMX /
+;;;   3. Cold-boot `.kmsl` disk-cache direct path gating, slab-pool warm AMX /
 ;;;      full-file `MADV_WILLNEED` / LM-head pruner isolation, and sound zero-load
 ;;;      Trigger A / Trigger B natural-fork pre-filters.
 ;;;
@@ -479,7 +479,7 @@
 (def (slab-pool-allow-full-file-willneed? (slab-pool-active? : :boolean)) => :boolean
   (not slab-pool-active?))
 
-;; Direct `.kmsl` disk-cache fast-path admissibility (R9): avoids loading 154 shader `.o1`s.
+;; Direct `.kmsl` disk-cache direct path admissibility (R9): avoids loading 154 shader `.o1`s.
 (def (kmsl-fast-proxy-use-disk-cache?
        (full-objects-loaded? : :boolean)
        (base-hit? : :boolean)

@@ -26,7 +26,7 @@
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         (only-in :tao3k/kontinuum/server/wire/http-json
                  read-request-json write-json-response! OK make-quiet-http-log-sink)
-        :tao3k/kontinuum/server/http-plane/decision-head-adapter
+        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
         :tao3k/kontinuum/std/testing/scenario-suite-contract
         :tao3k/kontinuum/std/testing/scenario-suite-fixture
         :tao3k/kontinuum/std/testing/semantic-judge

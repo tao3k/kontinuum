@@ -114,7 +114,7 @@
         (%register-pager-meta! pg idx)
         (values pg (f64vector-ref out-us 0) (u32vector-ref out-hit 0))))))
 
-;; Pure-Scheme cached sparse-pager opener: tries `.kidx` fast-path first,
+;; Pure-Scheme cached sparse-pager opener: tries `.kidx` direct path first,
 ;; otherwise parses GGUF header natively in Scheme and sends pure u64 offset rows.
 (def (gguf-open-sparse-pager-cached (gguf-path : :string) (kidx-path : :string)
                                     (hot-mb : :integer := 512) (ple-mb : :integer := 16))

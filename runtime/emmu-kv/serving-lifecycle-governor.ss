@@ -13,7 +13,7 @@
 ;;;      acyclic DAG initialization rank metadata.
 ;;;   2. Traversal-safe directory path validation (`serving-valid-dir-path?`) and
 ;;;      fail-closed `lstat` no-follow regular-file unlink (`serving-safe-unlink-regular!`).
-;;;   3. Fast-path closed-guard owned-mutex observer dispatch
+;;;   3. direct path closed-guard owned-mutex observer dispatch
 ;;;      (`serving-guarded-observer-dispatch!`) eliminating closed-state lock traffic
 ;;;      and post-close mutation races.
 ;;;   4. Overflow-proof bounded signed decimal token extraction
@@ -50,7 +50,7 @@
   ;; Path safety & lstat no-follow regular-file unlink
   serving-valid-dir-path?
   serving-safe-unlink-regular!
-  ;; Fast-path closed-guard owned-mutex observer dispatch
+  ;; direct path closed-guard owned-mutex observer dispatch
   serving-guarded-observer-dispatch!
   ;; Owned-mutex thunk helper & bounded signed decimal extraction
   serving-with-owned-lock
@@ -107,7 +107,7 @@
       (lambda () (dispose-fn old-val))))
   (void))
 
-;; Wait-free fast-path read; escape-safe owned-mutex double-check on cold start.
+;; Wait-free direct path read; escape-safe owned-mutex double-check on cold start.
 ;; Publishes the new instance with `release` ordering strictly BEFORE advancing
 ;; the monotonic epoch counter.
 (def (serving-cell-get-or-init! (cell : serving-singleton-cell)
@@ -240,7 +240,7 @@
       (else 'rejected-non-regular))))
 
 ;; ============================================================================
-;; 3. Fast-Path Closed-Guard Owned-Mutex Observer Dispatch & Lock Helper
+;; 3. direct path Closed-Guard Owned-Mutex Observer Dispatch & Lock Helper
 ;; ============================================================================
 
 (def (%serving-call-with-fifo-gate (tail-box : AtomicBox) (thunk : :procedure))
@@ -369,7 +369,7 @@
                off-lock-disposal-enabled?: [Bool]
                atomic-paired-state-enabled?: [Bool]
                lstat-safe-unlink-enabled?: [Bool]
-               closed-fast-path-observer-enabled?: [Bool]
+               closed-direct-observer-enabled?: [Bool]
                zero-server-imports-in-runtime?: [Bool]
                summary-tag: [Symbol])
        identity: 'runtime/emmu/serving-lifecycle-contract
@@ -390,7 +390,7 @@
   off-lock-disposal-enabled?: #t
   atomic-paired-state-enabled?: #t
   lstat-safe-unlink-enabled?: #t
-  closed-fast-path-observer-enabled?: #t
+  closed-direct-observer-enabled?: #t
   zero-server-imports-in-runtime?: #t
   summary-tag: 'http-plane-serving-sync-single-authority)
 

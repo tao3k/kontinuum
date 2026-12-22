@@ -65,7 +65,7 @@
         (decl ulong ag (?: (< eid E) (ref e2addr_g eid) (ul 0)))
         (decl ulong au (?: (< eid E) (ref e2addr_u eid) (ul 0)))
         (if (>= fl (u 65536))
-          ;; ZeroUlpExact fast-path: skip O(K) dual-ptr scan & O(K^2) greedy mass sort
+          ;; ZeroUlpExact direct path: skip O(K) dual-ptr scan & O(K^2) greedy mass sort
           ;; while preserving 100% fail-closed miss_flag on any non-resident active expert.
           ((if (<= wk (f 0.0))
              ((if (and (== ,(.call L .gid-x) (u 0)) (== sg (u 0)) (== lane (u 0)))

@@ -249,8 +249,8 @@
                  (not sweep-due?))))
       (if skip-q-lock?
         (begin
-          (scheduler-fastpath-record-mutex! #t)
-          (scheduler-fastpath-record-sweep! #t)
+          (scheduler-steady-lane-record-mutex! #t)
+          (scheduler-steady-lane-record-sweep! #t)
           (values active next-sweep-ms step-t0-s now-step-ms coalesced-this-idle?))
         (let ((cur-t0 step-t0-s)
               (cur-ms now-step-ms)
@@ -258,7 +258,7 @@
               (cur-coal coalesced-this-idle?)
               (cur-active active)
               (need-outside-drain? #f))
-          (scheduler-fastpath-record-mutex! #f)
+          (scheduler-steady-lane-record-mutex! #f)
           ;; Stage 1: Drain ingress and check whether idle sleep is needed (outside `s.q-mutex`!).
           (let ((need-idle-wait? #f))
             (with-completion-fifo-gate s.q-mutex
@@ -350,8 +350,8 @@
                       (set! cur-next-sw
                             (+ now-sw (if (and (fx= (hash-length s.session-seqs) 0)
                                                (fx= (hash-length s.spine-seqs) 0)) 500 250)))
-                      (scheduler-fastpath-record-sweep! #f))
-                    (scheduler-fastpath-record-sweep! #t)))))
+                      (scheduler-steady-lane-record-sweep! #f))
+                    (scheduler-steady-lane-record-sweep! #t)))))
             (set! need-outside-drain?
                   (or (and (null? cur-active) (has-scheduler-exclusive? s))
                       (has-scheduler-wave-quantum? s)))

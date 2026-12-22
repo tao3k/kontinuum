@@ -7,7 +7,7 @@
 ;;;
 ;;; Single-Flight Continuation Forest & Cross-Tenant `<think>` Sub-Tree
 ;;; Memoization (`runtime/residency/features/request-cascade/single-flight-forest.ss`):
-;;;   - Wait-free `ConcurrentTable` memo fast-path + atomic `retract-snap` watermark.
+;;;   - Wait-free `ConcurrentTable` memo direct path + atomic `retract-snap` watermark.
 ;;;   - 64-shard 128B-padded inline `struct-atomic-cas!` leader election & follower
 ;;;     attach (0 mutexes, exact `N -> 1` coalescing, 2-phase memo publish+recheck).
 ;;;   - Strict `opaque-top?` / non-det bypass & `C4 x C2` mode isolation.

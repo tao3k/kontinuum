@@ -170,7 +170,7 @@
             (%handoff-lc-fifo-push! %handoff-lc-fifo-ab lc)
             ctrl)))))
 
-;; Wait-free fast-path protocol read backed by sole `atomic-box`, with mutex-guarded
+;; Wait-free direct path protocol read backed by sole `atomic-box`, with mutex-guarded
 ;; lazy default initialization when unset.
 (def (gateway-state-handoff-proto gw)
   (let* ((lc   (.@ gw lifecycle))

@@ -34,8 +34,8 @@
         "features/epistemic-slot-slab/interface"
         "features/execution-residency/types"
         "features/jacobi-lookahead/types"
-        (gxc: "features/jacobi-lookahead/shannon-bpat-optimality-policy"
-              (extra-inputs: ("runtime/epistemic-collapse/features/jacobi-lookahead/specs/shannon-bpat-decode-optimality-default.json")))
+        (gxc: "features/jacobi-lookahead/decode-optimality-policy"
+              (extra-inputs: ("runtime/epistemic-collapse/features/jacobi-lookahead/specs/decode-optimality-default.json")))
         "eagle-tree-draft-engine"
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
@@ -112,6 +112,7 @@
         "epistemic-context-wave-bridge"
         "features/jacobi-lookahead/draft-federation-arbiter"
         "features/jacobi-lookahead/collapse-frontier-cache"
+        "features/jacobi-lookahead/tree-grammar-session"
         "features/jacobi-lookahead/tree-grammar-driver"
         "features/think-oopp/types"
         "features/think-oopp/policy"

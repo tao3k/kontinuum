@@ -12,7 +12,7 @@
 
 (def DecodeCoreSchedulersExports
   (.o (feature := 'decode-core-schedulers)
-      (implementation := 'decode-fiber-hds-beam-o1-radix-ttl-and-plas-schedulers)
+      (implementation := 'decode-actor-hds-beam-o1-radix-ttl-and-plas-schedulers)
       (library := 'tao3k/kontinuum/runtime/wavefront/features/core-schedulers/interface)
       (core-schedulers-iface := (make-core-schedulers-iface))
       (HdsBeamPolicyContract := HdsBeamPolicyContract)

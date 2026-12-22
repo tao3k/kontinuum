@@ -431,7 +431,7 @@
          (else (lp (cdr xs) (cons (car xs) acc)))))
       :list))
 
-;; Mark a prompt boundary for O(1)-fast-path exact commit-barrier slicing.
+;; Mark a prompt boundary for O(1)-direct path exact commit-barrier slicing.
 (def (with-commit-barrier-sentinel sentinel (thunk : :procedure))
   (with-control-mark-frame %commit-barrier-mark-key sentinel thunk))
 

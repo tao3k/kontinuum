@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
+        :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap)
 
 (export compositional-shadow-dram-test)
 

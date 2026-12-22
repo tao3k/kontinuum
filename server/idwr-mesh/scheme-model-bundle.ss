@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Production Single-Parse `SchemeModelBundle.` +
-;;; Scheme-Owned Dynamic Spine Hysteresis Migration & Fiber-HDS Serving Runtime
+;;; Scheme-Owned Dynamic Spine Hysteresis Migration & actor-HDS Serving Runtime
 ;;; (`server/idwr-mesh/scheme-model-bundle.ss`, `REQ-IDWR-104`, Pure Native EMMU Cache!).
 ;;;
 ;;; Architectural Properties:
@@ -19,7 +19,7 @@
 ;;;      enforces AnchorFloor slot immutability + Hysteresis cooldown in pure Scheme
 ;;;      and dispatches approved swaps into `migrate-layer-spine-slot!` keeping
 ;;;      `spine-eids-vec` in lockstep for `run-spine-lda-wavefront-scheme-planned!`.
-;;;   4. Fiber-Native Beam-2 Hierarchical Epistemic Decision (`scheme-hds-decide-hier`):
+;;;   4. actor-Native Beam-2 Hierarchical Epistemic Decision (`scheme-hds-decide-hier`):
 ;;;      evaluates epistemic routing trees in Scheme without C tree loops.
 
 (export SchemeModelBundleConfig
@@ -30,7 +30,7 @@
         bundle-pin-initial-spine!
         bundle-observe-and-migrate-spine!
         bundle-run-scheme-wavefront!
-        bundle-fiber-hds-decide
+        bundle-actor-hds-decide
         bundle-metrics-record
         scheme-bundle-serving-contract-admitted?)
 
@@ -77,7 +77,7 @@
     spine_migrations:       [Integer]
     hysteresis_skips:       [Integer]
     scheme_wavefront_calls: [Integer]
-    fiber_hds_calls:        [Integer]))
+    actor_hds_calls:        [Integer]))
 
 ;; Base POO prototype extended incrementally via `(:: @ SchemeModelBundle.)`.
 (.def (SchemeModelBundle. self)
@@ -237,9 +237,9 @@
     (atomic-fx-vector-add! st 2 1)
     r))
 
-;; Pure-Scheme Fiber-Native Beam-2 Hierarchical Epistemic Decision (`scheme-hds-decide-hier`).
+;; Pure-Scheme actor-Native Beam-2 Hierarchical Epistemic Decision (`scheme-hds-decide-hier`).
 ;; Returns an alist with `(leaf-id escaped? joint-prob depth expanded beam2)`.
-(def (bundle-fiber-hds-decide b root-node score-fn
+(def (bundle-actor-hds-decide b root-node score-fn
                               (policy +default-hds-beam-policy+))
   (let ((st (.@ b stats-vec)))
     (let-values (((leaf esc? jprob depth exp b2)
@@ -267,7 +267,7 @@
                   spine_migrations:       (atomic-fx-vector-ref st 0)
                   hysteresis_skips:       (atomic-fx-vector-ref st 1)
                   scheme_wavefront_calls: (atomic-fx-vector-ref st 2)
-                  fiber_hds_calls:        (atomic-fx-vector-ref st 3)))))
+                  actor_hds_calls:        (atomic-fx-vector-ref st 3)))))
 
 (def (scheme-bundle-serving-contract-admitted?
        native-only c-ast-ok single-parse-models max-parses-per-model

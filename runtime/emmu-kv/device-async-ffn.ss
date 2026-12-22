@@ -111,11 +111,11 @@
       ;; Steady-state 2*N - 1 true CPU || GPU hardware overlap stages!
       (let lp ((L 0 :- :fixnum))
         (when (fx< L nl)
-          ;; Stage A: GPU executes FFN(L, MB0) on slot 0 || CPU 8 cores execute EMMU(L, MB1)!
+          ;; GPU executes FFN(L, MB0) on slot 0 || CPU 8 cores execute EMMU(L, MB1)!
           (run-emmu-mb! L 1)
           (await-emmu-metal-async-ffn! 0 out0-f32 B-mb M-ffn weaver-domain)
           (submit-emmu-metal-async-ffn! 1 x1-f32 B-mb M-ffn K-dim act-kind weaver-domain weaver-domain)
-          ;; Stage B: GPU executes FFN(L, MB1) on slot 1 || CPU 8 cores execute EMMU(L+1, MB0)!
+          ;; GPU executes FFN(L, MB1) on slot 1 || CPU 8 cores execute EMMU(L+1, MB0)!
           (when (fx< (fx+ L 1) nl)
             (run-emmu-mb! (fx+ L 1) 0)
             (await-emmu-metal-async-ffn! 1 out1-f32 B-mb M-ffn weaver-domain)

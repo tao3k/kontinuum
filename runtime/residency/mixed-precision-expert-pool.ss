@@ -271,14 +271,14 @@
                  slots-ht)
                (values best-k best-s))))
          ;; Reclaim at least `need-bytes` via 2-stage C4 precedence:
-         ;;   Stage A: In-place demote unpinned `q4-hot` / `q2-eora` -> `q2-warm`
+         ;;   In-place demote unpinned `q4-hot` / `q2-eora` -> `q2-warm`
          ;;            (keeps 100% resident hit coverage while freeing 44.4% bytes!).
-         ;;   Stage B: Only if still short, evict unpinned `q2-warm` -> `cold-nvme`.
+         ;;   Only if still short, evict unpinned `q2-warm` -> `cold-nvme`.
          ;; Strictly NEVER touches `rank == 0` floor anchors or `pins > 0` slots!
          (reclaim-for-budget!
            (lambda (need-bytes skip-key)
              (let ((freed 0))
-               ;; Stage A: In-place demotion to `q2-warm`
+               ;; In-place demotion to `q2-warm`
                (let lp-a ()
                  (when (< freed need-bytes)
                    (let-values (((vk vs)
@@ -296,7 +296,7 @@
                            (atomic-box-update! demotions-b (lambda (cur) (+ cur 1)))
                            (set! freed (+ freed saved))
                            (lp-a)))))))
-               ;; Stage B: Evict C4-weakest unpinned resident leaves to `cold-nvme`
+               ;; Evict C4-weakest unpinned resident leaves to `cold-nvme`
                (let lp-b ()
                  (when (< freed need-bytes)
                    (let-values (((vk vs)

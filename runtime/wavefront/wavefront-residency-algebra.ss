@@ -650,7 +650,7 @@
       requested-max over?
       (:- (.@ sp over-ram-scheduled-advise-max-per-layer) :fixnum))))
 
-;; 24. Idempotent same-cut reconcile fast-path admission (Lean 4 `DHT-10`).
+;; 24. Idempotent same-cut reconcile direct path admission (Lean 4 `DHT-10`).
 (def (ect-moe-reconcile-fast-skip-ok?
        (same-key? : :boolean) (scope-state-dirty? : :boolean)
        (prev-zero-drift? : :boolean) (prev-zero-bloat? : :boolean)

@@ -20,8 +20,8 @@
       (server-credit-conserved? := server-credit-conserved?)
       (server-credit-metrics := server-credit-metrics)
       (server-actor-ingress-metrics := server-actor-ingress-metrics)
-      (scheduler-fastpath-reset! := scheduler-fastpath-reset!)
-      (scheduler-fastpath-metrics := scheduler-fastpath-metrics)
+      (scheduler-steady-lane-reset! := scheduler-steady-lane-reset!)
+      (scheduler-steady-lane-metrics := scheduler-steady-lane-metrics)
       (server-vsync-metrics := server-vsync-metrics)))
 
 (def (EnableResidencySchedulerCredit (inherited :~ object?))

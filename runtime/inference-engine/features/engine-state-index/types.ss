@@ -19,8 +19,8 @@
 
 (.def (EngineStateIndexBase. @ [])
   feature-name:        'engine-state-index
-  implementation-name: 'poo-slot-fastpath-and-lockfree-cow-index
-  poo-fastpath-first?: #t
+  implementation-name: 'poo-slot-direct-and-lockfree-cow-index
+  poo-direct-slot-first?: #t
   max-fallback-entries: 4096)
 
 (.def (LockFreeEngineStateIndexPolicy. @ EngineStateIndexBase.)
@@ -31,7 +31,7 @@
     'inference-engine/engine-state-index-feature
     'engine-state-index
     'engine-state-index
-    'poo-slot-fastpath-and-lockfree-cow-index
+    'poo-slot-direct-and-lockfree-cow-index
     required-export-slot: 'policy))
 
 (for-each force-object
@@ -45,7 +45,7 @@
 (defstruct engine-state-index
   ((entries-box  : :t)     ;; atomic-box holding immutable alist `((handle . state) ...)`
    (gen-box      : :t)     ;; atomic-fxbox monotonic generation counter
-   (poo-hits-box : :t)     ;; atomic-fxbox telemetry: fast-path POO slot hits
+   (poo-hits-box : :t)     ;; atomic-fxbox telemetry: direct POO slot hits
    (cow-hits-box : :t)     ;; atomic-fxbox telemetry: fallback COW hits
    (reg-cnt-box  : :t))    ;; atomic-fxbox telemetry: registrations
   id: tao3k/kontinuum#engine-state-index

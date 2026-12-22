@@ -40,7 +40,7 @@
         "../../canonical-quotient-verifier.ss"
         "../../speculative-roi-gate.ss"
         "types.ss"
-        "shannon-bpat-optimality-policy.ss"
+        "decode-optimality-policy.ss"
         "engine.ss"
         "device-driver-state-and-guards.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))

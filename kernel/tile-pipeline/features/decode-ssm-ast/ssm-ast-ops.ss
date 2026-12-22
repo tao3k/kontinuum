@@ -201,7 +201,7 @@
     (finalize-staged-kernel "cascade_super32_pack_q_d256" fn-name head-dim 0 ir #t)))
 
 ;;; =========================================================================
-;;; 7. Stage X-3 (ADR-0061) Pure-AST Raw PTQ1_0 (1.75 bpw) BM=4 TG-LUT Kernels
+;;; 7. (ADR-0061) Pure-AST Raw PTQ1_0 (1.75 bpw) BM=4 TG-LUT Kernels
 ;;;    Eliminates +768 MiB `.q2t` sidecar RAM on 27B (2.5 KiB TG-LUT SRAM,
 ;;;    zero `floor()`, half2 vectorized loads, literal B=1 == B=2..4 exact).
 ;;; =========================================================================

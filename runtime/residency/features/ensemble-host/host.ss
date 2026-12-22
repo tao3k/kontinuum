@@ -128,7 +128,7 @@
    (tx-wake-signals : :t) (tx-wake-skipped : :t) (rx-reads : :t) (tx-raw-slabs : :t)
    (rx-raw-slabs : :t) (tx-fast-rpc : :t) (rx-fast-rpc : :t) (tx-scratch-reuses : :t)
    (tx-direct-writes : :t) (rx-raw-direct : :t) (data-lane-sends : :t)
-   (wire-fastpath-skips : :t) (disconnect-wakeups : :t)
+   (wire-direct-skips : :t) (disconnect-wakeups : :t)
    (disconnect-hook :- :t) (disconnect-pool :- :t) (closed-b : :t) (host-iface : :t))
   final: #t)
 
@@ -152,7 +152,7 @@
   (let* ((msg env.message)
          (safe-env (if (wire-clean-for-encode? msg)
                      (begin
-                       (atomic-fxbox-fetch-add! h.wire-fastpath-skips 1 (memory-order relaxed))
+                       (atomic-fxbox-fetch-add! h.wire-direct-skips 1 (memory-order relaxed))
                        env)
                      (Envelope source:   env.source
                                dest:     env.dest
@@ -649,7 +649,7 @@
         (tx-fast-rpc . ,(r s.tx-fast-rpc)) (rx-fast-rpc . ,(r s.rx-fast-rpc))
         (tx-scratch-reuses . ,(r s.tx-scratch-reuses)) (tx-direct-writes . ,(r s.tx-direct-writes))
         (rx-raw-direct . ,(r s.rx-raw-direct)) (data-lane-sends . ,(r s.data-lane-sends))
-        (wire-fastpath-skips . ,(r s.wire-fastpath-skips))
+        (wire-direct-skips . ,(r s.wire-direct-skips))
         (disconnect-wakeups . ,(r s.disconnect-wakeups))
         (teardown-faults . ,(ensemble-host-teardown-fault-count))
         (connected-peers . ,(concurrent-table-size s.peer-channels))

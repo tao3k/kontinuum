@@ -12,6 +12,7 @@
         "rules"
         "funcs"
         "syntax"
+        "core-laws"
         "objects"
         "features/bpat-governor/types"
         "features/bpat-governor/objects"

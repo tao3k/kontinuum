@@ -16,11 +16,11 @@
 ;;;   1. `kont_gqa_certified_mimo_exact_f16_d{128,256,512}` (`ZeroUlpExactCert.`):
 ;;;      `Q_PER_TG = 16` (`D <= 256`) / `8` (`D = 512`) cooperative SRAM KV-shared
 ;;;      Split-K Flash (`P in [1..16]`), reading `pos0` & `B` from `wave_ctrl`.
-;;;   2. Stage A `kont_gqa_certified_mimo_anc_f16_d{128,256,512}` (`Q_PER_TG = 8`):
+;;;   2. `kont_gqa_certified_mimo_anc_f16_d{128,256,512}` (`Q_PER_TG = 8`):
 ;;;      Cooperative 8× SRAM KV-shared Anchor-First pass (`Sink U LocalPrefix U
 ;;;      OrgContext Causal-Star U ExactTail`), storing `(m_anc, l_anc, O_anc)` at
 ;;;      Split-K slot `P_mid` (`P_tot = P_mid + 1 <= 16`).
-;;;   3. Stage B `kont_gqa_certified_mimo_mid_f16_d{128,256,512}` (`Q_PER_TG = 8`):
+;;;   3. `kont_gqa_certified_mimo_mid_f16_d{128,256,512}` (`Q_PER_TG = 8`):
 ;;;      Split-K (`P_mid in [1..15]`) Collective Certified Super32 Middle pass:
 ;;;      - 1 cooperative TG-SRAM load of `(K_mu, K_var, Crest)` shared across 8
 ;;;        queries (`8×` lower Maxwell's Demon observer DRAM = `1/128` of KV!);
@@ -28,7 +28,7 @@
 ;;;      - Collective TG-wide `any_need` annihilation (`max_q I_q <= sum_q I_q`)
 ;;;        with Free-Ride Tightening (`any_need != 0` evaluates from SRAM at `0`
 ;;;        extra DRAM bytes and `0` skipped-mass debit!).
-;;;   4. Stage C `kont_gqa_certified_mimo_reduce`:
+;;;   4. `kont_gqa_certified_mimo_reduce`:
 ;;;      Barrier-free `0 B` SRAM `simd_shuffle` LSE merge over `P_tot in [2..16]`
 ;;;      partials + optional `gated_q` sigmoid, reading `B` from `wave_ctrl[2]`.
 ;;;
@@ -286,7 +286,7 @@
        ,@(if (= q-per-sg 2) (%cm-exact-slot-store L "B" D cs aB) '()))))
 
 ;; ============================================================================
-;; 2. Stage A: Cooperative 8× SRAM KV-Shared Anchor-First (`Q_PER_TG = 8`)
+;; 2. Cooperative 8× SRAM KV-Shared Anchor-First (`Q_PER_TG = 8`)
 ;; ============================================================================
 
 (def (%emit-cm-anc-kernel L name n-f4)
@@ -446,7 +446,7 @@
              (expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 2))) '(+ loc_anc (u 1)))))))))))
 
 ;; ============================================================================
-;; 3. Stage B: Split-K Collective Certified Super32 Middle + Free-Ride Tightening
+;; 3. Split-K Collective Certified Super32 Middle + Free-Ride Tightening
 ;; ============================================================================
 
 (def (%emit-cm-mid-kernel L name n-f4)
@@ -628,7 +628,7 @@
                ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 1))) 'loc_eval)))))))))))
 
 ;; ============================================================================
-;; 4. Stage C: Barrier-Free `0-SRAM` Split-K LSE Reduce (`P_tot in [2..16]`)
+;; 4. Barrier-Free `0-SRAM` Split-K LSE Reduce (`P_tot in [2..16]`)
 ;; ============================================================================
 
 (def (%emit-cm-reduce-kernel L)

@@ -45,6 +45,9 @@ module coupled_rate_distortion_phase_transition_spec {
   var redundantStageCount: int
   var wave1ColdLockouts: int
   var inversionViolations: int
+  var zombieCooldownCbs: int
+  var sxSkipRem: int
+  var openSpanB1Blits: int
 
   action init = all {
     stratum' = STRATUM_ACTIVE,
@@ -57,6 +60,9 @@ module coupled_rate_distortion_phase_transition_spec {
     redundantStageCount' = 0,
     wave1ColdLockouts' = 0,
     inversionViolations' = 0,
+    zombieCooldownCbs' = 0,
+    sxSkipRem' = 0,
+    openSpanB1Blits' = 0,
   }
 
   action stepStratum = {
@@ -80,6 +86,9 @@ module coupled_rate_distortion_phase_transition_spec {
       redundantStageCount' = redundantStageCount,
       wave1ColdLockouts' = wave1ColdLockouts,
       inversionViolations' = if (badInv) inversionViolations + 1 else inversionViolations,
+      zombieCooldownCbs' = zombieCooldownCbs,
+      sxSkipRem' = sxSkipRem,
+      openSpanB1Blits' = openSpanB1Blits,
     }
   }
 
@@ -97,6 +106,9 @@ module coupled_rate_distortion_phase_transition_spec {
         redundantStageCount' = redundantStageCount,
         wave1ColdLockouts' = wave1ColdLockouts,
         inversionViolations' = inversionViolations,
+        zombieCooldownCbs' = zombieCooldownCbs,
+        sxSkipRem' = sxSkipRem,
+        openSpanB1Blits' = openSpanB1Blits,
       }
     } else {
       val nextObs = obsCnt + 1
@@ -113,6 +125,9 @@ module coupled_rate_distortion_phase_transition_spec {
         redundantStageCount' = redundantStageCount,
         wave1ColdLockouts' = if (w1BadUnstopped) wave1ColdLockouts + 1 else wave1ColdLockouts,
         inversionViolations' = inversionViolations,
+        zombieCooldownCbs' = zombieCooldownCbs,
+        sxSkipRem' = sxSkipRem,
+        openSpanB1Blits' = openSpanB1Blits,
       }
     }
   }
@@ -133,6 +148,9 @@ module coupled_rate_distortion_phase_transition_spec {
       redundantStageCount' = if (redundant) redundantStageCount + 1 else redundantStageCount,
       wave1ColdLockouts' = wave1ColdLockouts,
       inversionViolations' = inversionViolations,
+      zombieCooldownCbs' = zombieCooldownCbs,
+      sxSkipRem' = sxSkipRem,
+      openSpanB1Blits' = openSpanB1Blits,
     }
   }
 
@@ -145,6 +163,9 @@ module coupled_rate_distortion_phase_transition_spec {
   val invNoInversion = inversionViolations == 0
   val invNoWave1ColdLockout = wave1ColdLockouts == 0
   val invNoRedundantTier2Staging = redundantStageCount == 0
+  val invZeroZombieCooldownCbs = zombieCooldownCbs == 0
+  val invAuxDecoupledUnderSplitInd = sxSkipRem == 0
+  val invZeroOpenSpanB1Blits = openSpanB1Blits == 0
   val invBackoffBounded = skipRem >= 0 and skipRem <= maxBackoff
   val invRolloutMonotone =
     rolloutCapOf(STRATUM_ACTIVE, baseCap) <= rolloutCapOf(STRATUM_CALM, baseCap) and
@@ -155,6 +176,9 @@ module coupled_rate_distortion_phase_transition_spec {
     invNoInversion and
     invNoWave1ColdLockout and
     invNoRedundantTier2Staging and
+    invZeroZombieCooldownCbs and
+    invAuxDecoupledUnderSplitInd and
+    invZeroOpenSpanB1Blits and
     invBackoffBounded and
     invRolloutMonotone
 }

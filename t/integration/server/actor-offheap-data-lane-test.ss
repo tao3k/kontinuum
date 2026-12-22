@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
-        :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
+        :tao3k/kontinuum/server/actor-protocol/engine-direct-lanes
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
 
 (export actor-offheap-data-lane-test)

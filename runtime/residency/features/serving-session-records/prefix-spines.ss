@@ -344,7 +344,7 @@
           (wdev s.wake-dev)
           (wbuf %gpu-wake-buf))
       (if (not (fx= (c-kont-engine-ticket-status eng ticket) 0))
-        (atomic-fxbox-fetch-add! s.completion-fastpath-hits 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! s.completion-direct-hits 1 (memory-order relaxed))
         (let wait ()
           (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
             (cond

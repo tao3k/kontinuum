@@ -4,7 +4,7 @@
 ;;;
 ;;; End-to-End Verification Suite for:
 ;;;   1. `ServingTelemetryProviderCap.` (`server/wire/metrics-hooks.ss`)
-;;;   2. `EpistemicLaneBObserverCap.` (`server/http-plane/epistemic-short-circuit-adapter.ss`)
+;;;   2. `EpistemicLaneBObserverCap.` (`server/http-plane/features/short-circuit/bridge.ss`)
 ;;;   3. `EvolutionControllerCap.` (`server/scheduler-plane/cadence-evolution-bootstrap.ss`)
 ;;;   4. Bijective `build.ss` `spec:` completeness across repaired packages.
 

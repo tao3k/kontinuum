@@ -434,7 +434,7 @@
         (inram-recurrent-save-flag (and (gpu-program-wave-save-recur-in? prog) #t) op-end (gpu-prog-op-count prog))))))
 
 ;; Pure CPU-only 1-CB Indirect MoE tape compile/lookup (`ZERO` GPU submits, `ZERO` KV mutations):
-;; shared by live `%submit-indirect-1cb!` and CPU-only `Phase 2a` `pre-wired-inram-strided-prewarm-ind-cache!`.
+;; shared by live `%submit-indirect-1cb!` and CPU-only `` `pre-wired-inram-strided-prewarm-ind-cache!`.
 (def (%compile-or-lookup-indirect-1cb!
        (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder)
        (stg : pre-wired-transient-staging) (lvec : :vector)
@@ -650,7 +650,7 @@
 
 ;; Pure CPU-only `ind-cache` closure (`ZERO` GPU submits, `ZERO` mmap page faults, `ZERO` KV mutation):
 ;; populates 1-CB indirect/coalesced templates across active decode & verify widths and horizons
-;; so Turn-1 starts at ~100% hit rate without paying cold GPU warm-step stalls inside `Phase 2a`.
+;; so Turn-1 starts at ~100% hit rate without paying cold GPU warm-step stalls inside ``.
 (def (pre-wired-inram-strided-prewarm-ind-cache!
        ctx prog (enc : graph-tape-encoder) stg (lvec : :vector)
        (op-start : :fixnum) (op-end : :fixnum)

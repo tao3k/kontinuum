@@ -762,7 +762,7 @@
 
 (defmethod/tracked (engine-specialize (eng (prototype SpeculativeDraftCoordinator.))
                                       (regime (prototype ColdNoveltyServingRegime.)))
-  '((strategy . linear-fastpath-cold-novelty-bypass)
+  '((strategy . linear-direct-cold-novelty-bypass)
     (max-branch-k . 1)
     (max-draft-width . 4)
     (enable-closed-set-ranker . #f)

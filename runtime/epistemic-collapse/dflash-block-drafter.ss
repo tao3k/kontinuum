@@ -29,7 +29,7 @@
         "features/jacobi-lookahead/types.ss"
         "features/jacobi-lookahead/engine.ss"
         "speculative-roi-gate.ss"
-        (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss"
+        (only-in "features/jacobi-lookahead/decode-optimality-policy.ss"
                  shannon-bpat-dflash-canary-backoff-next)
         "dflash-governance-policy.ss"
         "dflash-engine-state.ss"

@@ -326,7 +326,7 @@
               (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
                 (when (Completion? ev) (completion-wait! ev))))))))))
 
-;;; Cooperative Hot+Spec-Slice SRFI-226 Fiber Wave Driver:
+;;; Cooperative Hot+Spec-Slice SRFI-226 actor Wave Driver:
 ;;; Runs a speculative/dynamic-depth thunk inside `with-effect-handlers` while
 ;;; interleaving priority=1 `hot-thunks` directly on every `'spec-slice-yield`
 ;;; effect so short hot requests NEVER starve behind long Looped `T=3` waves!
@@ -343,7 +343,7 @@
                 (set! pending-hot (cdr pending-hot))
                 (let-values (((hst hval) (actor-exec-run-actor! sched 1 ht)))
                   (unless (eq? hst 'done)
-                    (error "Hot priority=1 fiber unexpectedly suspended during spec-slice" hst))
+                    (error "Hot priority=1 actor unexpectedly suspended during spec-slice" hst))
                   (set! hot-results (cons hval hot-results))
                   (set! interleaves (fx+ interleaves 1)))))))
          (handlers (make-default-spec-effect-handlers (lambda (_pay) (run-one-hot!))))

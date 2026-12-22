@@ -187,7 +187,7 @@
          (and (fx>= (fx* cap-per-layer 100) (fx* n-experts c-pct))
               (fx>= (fx* (fxmax 0 live-hot) 100) (fx* cap-per-layer w-pct))))))
 
-;; Pure Lean-bound Split-Ind spine root row (`P2-3`, `splitIndRootRow`):
+;; Pure Lean-bound Split-Ind spine root row (, `splitIndRootRow`):
 ;; B = 1 and read-only speculative decode (`gdn-ro > 0`) keep Row 0 (`0`);
 ;; causal forward/prefix waves (`gdn-ro == 0`, `B >= 2`, including fused shortlist
 ;; prefixes!) protect their tail decision spine row `min(63, B - 1)` under clean floor.

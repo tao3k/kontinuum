@@ -53,7 +53,7 @@
 
 (export
   (struct-out slot-emmu-org-gql-state)
-  ics-fast-path-skip-query-scan?
+  ics-direct-skip-query-scan?
   ics-utf8-skip-exact-encode-admissible?
   ics-salient-archive-bounded?
   slot-emmu-strip-thinking-trace
@@ -547,10 +547,10 @@
                                               acc))))))
                 (lp nts (fx+ iter 1))))))))))
 
-;; Pure Lean-bound ICS zero-scan fast-path predicate (`PO-2`, `icsFastPathSkipScan`):
+;; Pure Lean-bound ICS zero-scan direct path predicate (`PO-2`, `icsFastPathSkipScan`):
 ;; when `tot-est <= budget ∧ not big-doc? ∧ nt <= 1`, deferring query focus/term
 ;; scanning and episodic pair recording is strictly observationally equivalent.
-(def (ics-fast-path-skip-query-scan? (tot-est : :fixnum) (budget : :fixnum)
+(def (ics-direct-skip-query-scan? (tot-est : :fixnum) (budget : :fixnum)
                                      (nt : :fixnum) (big-doc? : :boolean)) => :boolean
   (and (fx<= tot-est budget) (not big-doc?) (fx<= nt 1)))
 
@@ -602,7 +602,7 @@
            (tot-est (if (and (procedure? encode-len-fn) (fx<= est-tot budget) (not big-doc?))
                       (fxmax est-tot (:- (encode-len-fn clean-wire) :fixnum))
                       est-tot)))
-      ;; `PO-2`: On single-turn prompts within budget (`ics-fast-path-skip-query-scan?`),
+      ;; `PO-2`: On single-turn prompts within budget (`ics-direct-skip-query-scan?`),
       ;; skip unused O(L) query-focus/term scanning and multi-turn episodic recording!
       (when (fx> nt 1)
         (ics-branch-record-episodic-pairs! ws clean-ts nids nids max-ep max-sumc))
