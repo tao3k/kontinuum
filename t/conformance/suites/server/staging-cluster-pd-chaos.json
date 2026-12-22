@@ -1,0 +1,21 @@
+{
+  "name": "staging-cluster-pd-chaos",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/pd-staging-handoff.ss",
+    "server/actor-protocol/serve-ensemble.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-cluster-pd-chaos-test.ss"
+  ],
+  "fault": {
+    "anchor": "b3CommittedSlot' = b3StagingSlot,",
+    "mutant": "b3CommittedSlot' = b3CommittedSlot,"
+  }
+}

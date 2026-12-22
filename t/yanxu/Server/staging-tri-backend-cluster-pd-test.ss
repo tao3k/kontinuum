@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 5 Tri-Backend Hardware-Physics & Cluster P/D Adversarial Test Suite
+;;; Tri-Backend Hardware-Physics & Cluster P/D Adversarial Test Suite
 ;;; (`48.05` Apple TB5 `librdma`, `48.06` Linux RoCEv2/IB `libibverbs`,
 ;;;  `48.07` Huawei Ascend DaVinci `UnifiedBus/HIXL/UDMA`, `REQ-USRF-7..9`).
 
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller)
 
-(export staging-phase5-tri-backend-cluster-pd-test)
+(export staging-tri-backend-cluster-pd-test)
 
 (def (%alist-ref al key)
   (let ((p (assq key al)))
@@ -31,8 +31,8 @@
         (lp (fx+ i 1))))
     u))
 
-(def staging-phase5-tri-backend-cluster-pd-test
-  (test-suite "Phase 5 Tri-Backend Hardware-Physics Adaptive Staging & Failover"
+(def staging-tri-backend-cluster-pd-test
+  (test-suite "Tri-Backend Hardware-Physics Adaptive Staging & Failover"
     (dock-blind-interconnect-port-capability!)
 
     ;; 1. 48.05 Apple TB5 (`REQ-USRF-7`): single MR, bridge0 guard, Hot-10 UC QP promotion/eviction.

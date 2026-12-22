@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 6 `librdmacm`-Free Authenticated RDMA/P2P Control-Plane Handshake
+;;; `librdmacm`-Free Authenticated RDMA/P2P Control-Plane Handshake
 ;;; & Multi-Peer Bucket-0 Byzantine CRDT Federation Mesh Adversarial Test Suite
 ;;; (`48.04`, `48.05`, `48.06`, `48.07`).
 
@@ -19,7 +19,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake)
 
-(export staging-phase6-handshake-gossip-federation-test)
+(export staging-handshake-gossip-federation-test)
 
 (def (%alist-ref al k)
   (let ((p (assq k al)))
@@ -36,8 +36,8 @@
     (u32vector-set! bs 0 seed-word0)
     (values coord mesh gs)))
 
-(def staging-phase6-handshake-gossip-federation-test
-  (test-suite "Phase 6: Authenticated RDMA/P2P Handshake & Multi-Peer Byzantine CRDT Federation"
+(def staging-handshake-gossip-federation-test
+  (test-suite "Authenticated RDMA/P2P Handshake & Multi-Peer Byzantine CRDT Federation"
     (dock-blind-interconnect-port-capability!)
 
     ;; 1. Tri-backend `librdmacm`-free handshake admission & fail-closed pre-RTR guards.
@@ -327,4 +327,4 @@
           (close-pd-staging-handoff-coordinator! c3)
           (##gc))))))
 
-(displayln "PHASE6_HANDSHAKE_GOSSIP_FEDERATION_TESTS_DEFINED")
+(displayln "STAGING_HANDSHAKE_GOSSIP_FEDERATION_TESTS_DEFINED")

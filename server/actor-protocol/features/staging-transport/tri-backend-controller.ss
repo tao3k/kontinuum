@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 5 Tri-Backend Hardware-Physics Adaptive Controller
+;;; Tri-Backend Hardware-Physics Adaptive Controller
 ;;; (`server/actor-protocol/features/staging-transport/tri-backend-controller.ss`,
 ;;;  `48.05` Apple TB5 `librdma`, `48.06` Linux RoCEv2/IB `libibverbs`,
 ;;;  `48.07` Huawei Ascend DaVinci P2P `UnifiedBus/HIXL/UDMA`).

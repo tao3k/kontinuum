@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 6 `librdmacm`-Free Authenticated RDMA/P2P Control-Plane Handshake
+;;; `librdmacm`-Free Authenticated RDMA/P2P Control-Plane Handshake
 ;;; & Multi-Peer Bucket-0 Byzantine CRDT Federation Mesh
 ;;; (`server/actor-protocol/features/staging-transport/control-plane-handshake.ss`,
 ;;;  `48.04`, `48.05`, `48.06`, `48.07`).

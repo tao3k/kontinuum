@@ -24,6 +24,7 @@
         "features/staging-transport/pd-staging-handoff"
         "features/staging-transport/tri-backend-controller"
         "features/staging-transport/control-plane-handshake"
+        "features/staging-transport/federation-session"
         "features/staging-transport/interface"
         "serve-ensemble"
         "cluster-placement"

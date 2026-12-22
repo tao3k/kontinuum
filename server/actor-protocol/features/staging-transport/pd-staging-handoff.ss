@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 4 Production Disaggregated P/D Staging Handoff & Profile Resolver
+;;; Disaggregated P/D Staging Handoff & Profile Resolver
 ;;; (`server/actor-protocol/features/staging-transport/pd-staging-handoff.ss`,
 ;;;  `48.02`, `48.04`, `48.05`, `48.06`, `48.07`).
 ;;;

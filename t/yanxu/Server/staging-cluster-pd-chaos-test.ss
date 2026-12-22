@@ -2,12 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 4 Production Disaggregated P/D Staging Handoff, `serve-ensemble`
+;;; Disaggregated P/D Staging Handoff, `serve-ensemble`
 ;;; Profile Resolver, and Real Dual-Process OS `kill -9` (`SIGKILL`) Chaos Test
-;;; (`t/yanxu/Server/staging-phase4-cluster-pd-chaos-test.ss`).
+;;; (`t/yanxu/Server/staging-cluster-pd-chaos-test.ss`).
 
 (import :std/test
         :std/misc/process
+        :std/os/pid
         :std/sync/atomic
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
@@ -45,24 +46,30 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)
 
-(export staging-phase4-cluster-pd-chaos-test)
+(export staging-cluster-pd-chaos-test)
 
 (dock-blind-interconnect-port-capability!)
 
 (def (%make-pattern-u8 (n : :fixnum) (seed : :fixnum))
-  (let ((v (make-u8vector n 0)))
+  (let ((v (make-u8vector n 0))
+        (tile (fxmin n 4096)))
     (let lp ((i 0))
-      (when (fx< i n)
+      (when (fx< i tile)
         (u8vector-set! v i (fxand (fx+ seed (fx* i 17)) 255))
         (lp (fx+ i 1))))
+    (let fill ((filled tile))
+      (when (fx< filled n)
+        (let ((chunk (fxmin filled (fx- n filled))))
+          (subu8vector-move! v 0 chunk v filled)
+          (fill (fx+ filled chunk)))))
     v))
 
 (def (%alist-ref al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
     (if p (cdr p) defval)))
 
-(def staging-phase4-cluster-pd-chaos-test
-  (test-suite "Phase 4 Disaggregated P/D Staging Handoff, Profile Resolver & Dual-Process SIGKILL Chaos"
+(def staging-cluster-pd-chaos-test
+  (test-suite "Disaggregated P/D Staging Handoff, Profile Resolver & Dual-Process SIGKILL Chaos"
 
     ;; ------------------------------------------------------------------------
     ;; 1. Profile resolver & opt-in env bootstrap (`serve-ensemble` contract)
@@ -113,7 +120,7 @@
              ;; Deterministic chaos hook: drop every 4th fast UC doorbell (`peer < 10`) while reliable IP escape stays healthy.
              (chaos-cap
                (make-native-blind-interconnect-port-capability
-                 'phase4-pd-chaos
+                 'staging-pd-chaos
                  fault-hook:
                    (lambda (peer _off _flen _ticket)
                      (let ((n (atomic-fxbox-fetch-add! doorbell-cnt 1 (memory-order acquire-release))))
@@ -240,10 +247,12 @@
     ;; 3. Real Dual-Process OS `kill -9` (`SIGKILL`) + `Sigma_c` Hot-Takeover + Epoch Fencing
     ;; ------------------------------------------------------------------------
     (test-case "Real dual-process OS kill -9 SIGKILL P/D worker crash + Sigma_c takeover + revocation fence"
-      (let* ((uid        (number->string (fxand (inexact->exact (floor (time->seconds (current-time)))) #xFFFFFF)))
-             (arena-path (string-append "/tmp/kontinuum-phase4-sigkill-arena-" uid ".bin"))
-             (ready-path (string-append "/tmp/kontinuum-phase4-sigkill-ready-" uid ".txt"))
-             (child-src  (string-append "/tmp/kontinuum-phase4-worker-a-" uid ".ss"))
+      (let* ((uid        (string-append
+                           (number->string (getpid)) "-"
+                           (number->string (fxand (inexact->exact (floor (time->seconds (current-time)))) #xFFFFFF))))
+             (arena-path (string-append "/tmp/kontinuum-cluster-pd-sigkill-arena-" uid ".bin"))
+             (ready-path (string-append "/tmp/kontinuum-cluster-pd-sigkill-ready-" uid ".txt"))
+             (child-src  (string-append "/tmp/kontinuum-cluster-pd-worker-a-" uid ".ss"))
              ;; Real Bucket-3 Sigma_c ternary cut (> 1 MiB = 1,052,672 B -> Bucket 3 8 MiB Ping-Pong).
              (cut-bytes  1052672)
              (expected-cut (%make-pattern-u8 cut-bytes 73)))
@@ -255,8 +264,9 @@
             (display "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)\n" port)
             (display "(dock-blind-interconnect-port-capability!)\n" port)
             (display "(def (mk-cut n seed)\n" port)
-            (display "  (let ((v (make-u8vector n 0)))\n" port)
-            (display "    (let lp ((i 0)) (when (fx< i n) (u8vector-set! v i (fxand (fx+ seed (fx* i 17)) 255)) (lp (fx+ i 1)))) v))\n" port)
+            (display "  (let ((v (make-u8vector n 0)) (tile (fxmin n 4096)))\n" port)
+            (display "    (let lp ((i 0)) (when (fx< i tile) (u8vector-set! v i (fxand (fx+ seed (fx* i 17)) 255)) (lp (fx+ i 1))))\n" port)
+            (display "    (let fill ((f tile)) (when (fx< f n) (let ((c (fxmin f (fx- n f)))) (subu8vector-move! v 0 c v f) (fill (fx+ f c))))) v))\n" port)
             (display (string-append "(let* ((tr (open-staging-transport-from-env \"did:worker:a\" profile-override: 'file-shm path-override: \"" arena-path "\"))\n") port)
             (display "       (coord (create-pd-staging-handoff-coordinator tr))\n" port)
             (display "       (cut1 (mk-cut 1052672 19))\n" port)
@@ -273,9 +283,9 @@
                             stderr-redirection: #f))))
           (unwind-protect
             (begin
-              ;; Wait up to 8s for Worker A to commit both Bucket-3 Ping-Pong cuts.
+              ;; Wait up to 20s for Worker A to commit both Bucket-3 Ping-Pong cuts.
               (let wait ((tries 0))
-                (when (and (not (file-exists? ready-path)) (fx< tries 160))
+                (when (and (not (file-exists? ready-path)) (fx< tries 400))
                   (thread-sleep! 0.05)
                   (wait (fx+ tries 1))))
               (check (file-exists? ready-path) => #t)

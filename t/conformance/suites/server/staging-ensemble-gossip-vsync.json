@@ -1,5 +1,5 @@
 {
-  "name": "staging-phase3-ensemble-gossip-vsync",
+  "name": "staging-ensemble-gossip-vsync",
   "extends": [
     "native-gxtest",
     "dom-conv",
@@ -13,7 +13,7 @@
     "server/epistemic-plane/features/bucket-zero-gossip/plane-bridge.ss"
   ],
   "implArgs": [
-    "t/yanxu/Server/staging-phase3-ensemble-gossip-vsync-test.ss"
+    "t/yanxu/Server/staging-ensemble-gossip-vsync-test.ss"
   ],
   "fault": {
     "anchor": "crdtSlots' = (if (((riskMnats <= 105) and (msgEpoch >= revocationEpoch))) crdtSlots.union(Set(slotId)) else crdtSlots),",

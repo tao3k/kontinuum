@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 3 Production Integration Test Suite:
+;;; Production Integration Test Suite:
 ;;;   1. Live `EnsembleWireTransport` interface implementation over
 ;;;      `staging-ensemble-wire-transport` (16 peers -> `0..9` fast UC ring,
 ;;;      `10..15` zero-error IP deflection, raw-slab header framing, `recycle-rx-slab!`,
@@ -38,13 +38,13 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter)
 
-(export staging-phase3-ensemble-gossip-vsync-test)
+(export staging-ensemble-gossip-vsync-test)
 
 (def (alist-ref/0 al k)
   (let ((p (assq k al))) (if p (cdr p) 0)))
 
-(def staging-phase3-ensemble-gossip-vsync-test
-  (test-suite "Phase 3: Live EnsembleWireTransport, Shannon-Roofline, VSync & Bucket-0 Gossip Plane"
+(def staging-ensemble-gossip-vsync-test
+  (test-suite "Live EnsembleWireTransport, Shannon-Roofline, VSync & Bucket-0 Gossip Plane"
 
     (test-case "1. Live EnsembleWireTransport interface over 32 MiB Staging Ring (10-QP + recycle + hooks)"
       (dock-blind-interconnect-port-capability!)
@@ -254,4 +254,4 @@
           (check (bucket-zero-admit-mesh-bitset-frame! st-alone frame-stale 0 #f #f 10) => 'revoked-epoch)
           (check (alist-ref/0 (bucket-zero-gossip-stats st-alone) 'revocation-epoch) => 10))))))
 
-(displayln "PHASE3_ENSEMBLE_GOSSIP_VSYNC_TESTS_DEFINED")
+(displayln "STAGING_ENSEMBLE_GOSSIP_VSYNC_TESTS_DEFINED")
