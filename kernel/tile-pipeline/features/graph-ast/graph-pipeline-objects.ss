@@ -160,6 +160,8 @@
     "mg_moe_down_ind_hot_pk_w4_f32_q4_0"
     "mg_moe_down_ind_hot_pk_w4_f32_q4_k"
     "mg_moe_down_ind_hot_pk_w4_f32_q6_k"
+    "mg_moe_gu_ind_hot_reg_q4_k"
+    "mg_moe_down_ind_hot_reg_q8_0"
     "mg_shexp_dn_sx_q5_0_m8"
     "mg_qmm_sx_q5_0_m8"
     "mg_moe_gu_ind_pk_f32_q4_k"

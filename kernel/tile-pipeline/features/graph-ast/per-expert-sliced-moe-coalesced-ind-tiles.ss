@@ -56,4 +56,6 @@
     (%emit-moe-dn-ind-hot-pk-w4-f32 "q5_0" lowering)
     (%emit-moe-dn-ind-hot-pk-w4-f32 "q4_0" lowering)
     (%emit-moe-dn-ind-hot-pk-w4-f32 "q4_k" lowering)
-    (%emit-moe-dn-ind-hot-pk-w4-f32 "q6_k" lowering)))
+    (%emit-moe-dn-ind-hot-pk-w4-f32 "q6_k" lowering)
+    (%emit-moe-gu-ind-hot-reg-q4-k  lowering)
+    (%emit-moe-dn-ind-hot-reg-q8-0  lowering)))

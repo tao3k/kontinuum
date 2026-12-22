@@ -95,7 +95,9 @@
             (set! (ref coal_meta (u 20)) (u 0)) (set! (ref coal_meta (u 21)) (u 0)) (set! (ref coal_meta (u 22)) (u 1))
             (set! (ref coal_meta (u 24)) (u 0)) (set! (ref coal_meta (u 25)) (u 0)) (set! (ref coal_meta (u 26)) (u 1))
             (set! (ref coal_meta (u 1600)) (u 0)) (set! (ref coal_meta (u 1601)) (u 0)) (set! (ref coal_meta (u 1602)) (u 1))
-            (set! (ref coal_meta (u 1604)) (u 0)) (set! (ref coal_meta (u 1605)) (u 0)) (set! (ref coal_meta (u 1606)) (u 1))))
+            (set! (ref coal_meta (u 1604)) (u 0)) (set! (ref coal_meta (u 1605)) (u 0)) (set! (ref coal_meta (u 1606)) (u 1))
+            (set! (ref coal_meta (u 1608)) (u 0)) (set! (ref coal_meta (u 1609)) (u 0)) (set! (ref coal_meta (u 1610)) (u 1))
+            (set! (ref coal_meta (u 1612)) (u 0)) (set! (ref coal_meta (u 1613)) (u 0)) (set! (ref coal_meta (u 1614)) (u 1))))
          (return)))
       ;; Fast exact ZeroUlpExact admission (`floor_root >= 65536 && floor >= 65536`):
       ;; avoids O(K^2) greedy mass sort entirely while remaining 100% fail-closed on miss!
@@ -432,7 +434,9 @@
             (set! (ref coal_meta (u 20)) (u 0)) (set! (ref coal_meta (u 21)) (u 0)) (set! (ref coal_meta (u 22)) (u 1))
             (set! (ref coal_meta (u 24)) (u 0)) (set! (ref coal_meta (u 25)) (u 0)) (set! (ref coal_meta (u 26)) (u 1))
             (set! (ref coal_meta (u 1600)) (u 0)) (set! (ref coal_meta (u 1601)) (u 0)) (set! (ref coal_meta (u 1602)) (u 1))
-            (set! (ref coal_meta (u 1604)) (u 0)) (set! (ref coal_meta (u 1605)) (u 0)) (set! (ref coal_meta (u 1606)) (u 1))))
+            (set! (ref coal_meta (u 1604)) (u 0)) (set! (ref coal_meta (u 1605)) (u 0)) (set! (ref coal_meta (u 1606)) (u 1))
+            (set! (ref coal_meta (u 1608)) (u 0)) (set! (ref coal_meta (u 1609)) (u 0)) (set! (ref coal_meta (u 1610)) (u 1))
+            (set! (ref coal_meta (u 1612)) (u 0)) (set! (ref coal_meta (u 1613)) (u 0)) (set! (ref coal_meta (u 1614)) (u 1))))
          (return)))
       ;; Parallel 128-thread expert count -> deterministic dual-bucket prefix sum -> parallel scatter!
       (for (decl uint e tid) (< e Ee) (+= e (u 128))
@@ -481,7 +485,17 @@
          (set! (ref coal_meta (u 1602)) (u 1))
          (set! (ref coal_meta (u 1604)) (shr (+ H (u 31)) (int 5)))
          (set! (ref coal_meta (u 1605)) nh)
-         (set! (ref coal_meta (u 1606)) (u 1))))
+         (set! (ref coal_meta (u 1606)) (u 1))
+         ;; Disjoint HOT Zero-SRAM 32-lane register-hoisted (`128t`, 4 rows/TG) indirect structs
+         ;; (`HotMoeZeroSramRegisterHoistLaw.lean` Section 1):
+         ;; `+6432B` (`u32[1608..1610]`): GU `{(ff_e+3)>>2, nh, 1}`;
+         ;; `+6448B` (`u32[1612..1614]`): Down `{(H+3)>>2, nh, 1}`.
+         (set! (ref coal_meta (u 1608)) (shr (+ ff_e (u 3)) (int 2)))
+         (set! (ref coal_meta (u 1609)) nh)
+         (set! (ref coal_meta (u 1610)) (u 1))
+         (set! (ref coal_meta (u 1612)) (shr (+ H (u 3)) (int 2)))
+         (set! (ref coal_meta (u 1613)) nh)
+         (set! (ref coal_meta (u 1614)) (u 1))))
       ,(.call L .local-sync)
       (for (decl uint e tid) (< e Ee) (+= e (u 128))
         (decl uint c (ref tg_ecnt e))

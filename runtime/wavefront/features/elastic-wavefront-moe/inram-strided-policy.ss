@@ -44,6 +44,8 @@
   wavefront-coal-hot-pk-sx-stream-admissible?
   wavefront-coal-hot-pk-w4-admissible?
   wavefront-coal-hot-pk-w4-bk128-admissible?
+  wavefront-coal-hot-reg-gu-q4k-admissible?
+  wavefront-coal-hot-reg-dn-q8-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
@@ -431,17 +433,36 @@
        (fx= (fxand ff-e 63) 0)))
 
 ;; Pure Lean-bound Single-Read `BK=128` 4-Warp (`128t`, `10,560 B` SRAM -> `3` TGs/core)
-;; `Q4_K` Hot-MoE Gate+Up indirect dispatch guard (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`):
-;; strictly requires `3 <= B <= 4` and `H % 256 == 0` so narrow `B=3..4` batches get half barriers/headers
-;; while `B=5..8` keeps `5,440 B` (`>= 5` TGs/core) DRAM-latency-hiding occupancy.
+;; `Q4_K` Hot-MoE Gate+Up indirect dispatch guard (`HotMoeZeroSramRegisterHoistLaw.lean` Section 5):
+;; admits `3 <= B <= 8` and `H % 256 == 0` with `uint4` 16B-vectorized contiguous bursts
+;; (halved barriers, halved superblock header loads, and halved scale registers vs `BK=64`).
 (def (wavefront-coal-hot-pk-w4-bk128-admissible?
        (B : :fixnum)
        (H : :fixnum)
        (ff-e : :fixnum)) => :boolean
-  (and (fx>= B 3) (fx<= B 4)
+  (and (fx>= B 3) (fx<= B 8)
        (fx> H 0) (fx> ff-e 0)
        (fx= (fxand H 255) 0)
        (fx= (fxand ff-e 63) 0)))
+
+;; Pure Lean-bound Zero-SRAM, Zero-Barrier 32-Lane Register-Hoisted `B = 2..8`
+;; Hot-MoE Admissibility Predicates (`HotMoeZeroSramRegisterHoistLaw.lean` Section 4):
+;; guarantees `cnt <= B <= 8` register-slot completeness and exact superblock/block alignment.
+(def (wavefront-coal-hot-reg-gu-q4k-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 2) (fx<= B 8)
+       (fx> H 0) (fx= (fxand H 255) 0)
+       (fx> ff-e 0)))
+
+(def (wavefront-coal-hot-reg-dn-q8-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 2) (fx<= B 8)
+       (fx> H 0)
+       (fx> ff-e 0) (fx= (fxand ff-e 31) 0)))
 
 ;; Pure Lean-bound Zero-ULP Indirect MoE Fast-Prologue Predicate
 ;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):
