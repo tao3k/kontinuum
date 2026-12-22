@@ -34,6 +34,7 @@
   inram-shortlist-prewarm-positions
   silence-warm-pre-dflash-fast-warm?
   inram-bg-advise-layer-admissible?
+  inram-bg-advise-launch-admissible?
   dflash-horizon-tail-gain-milli
   decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal-q16

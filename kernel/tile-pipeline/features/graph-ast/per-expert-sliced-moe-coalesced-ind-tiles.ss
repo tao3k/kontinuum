@@ -18,7 +18,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/sxhalf-quant-formats
         "./moe-coalesced-ind-cold-tiles.ss"
         "./moe-coalesced-ind-hot-amx-tiles.ss"
-        "./moe-coalesced-ind-hot-pk-tiles.ss")
+        "./moe-coalesced-ind-hot-pk-tiles.ss"
+        "./moe-coalesced-ind-hot-w4-v16-tiles.ss")
 
 (export emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
 
@@ -57,5 +58,12 @@
     (%emit-moe-dn-ind-hot-pk-w4-f32 "q4_0" lowering)
     (%emit-moe-dn-ind-hot-pk-w4-f32 "q4_k" lowering)
     (%emit-moe-dn-ind-hot-pk-w4-f32 "q6_k" lowering)
+    (%emit-moe-gu-ind-hot-pk-w4-bk128-v16-f32 lowering)
+    (%emit-moe-gu-ind-hot-pk-w4-v16-f32 "q4_0" lowering 5 18)
+    (%emit-moe-dn-ind-hot-pk-w4-v16-f32 "q8_0" lowering)
+    (%emit-moe-dn-ind-hot-pk-w4-v16-f32 "q5_0" lowering)
+    (%emit-moe-dn-ind-hot-pk-w4-v16-f32 "q4_0" lowering)
+    (%emit-moe-dn-ind-hot-pk-w4-v16-f32 "q4_k" lowering)
+    (%emit-moe-dn-ind-hot-pk-w4-v16-f32 "q6_k" lowering)
     (%emit-moe-gu-ind-hot-reg-q4-k  lowering)
     (%emit-moe-dn-ind-hot-reg-q8-0  lowering)))

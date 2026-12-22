@@ -59,6 +59,8 @@
   lmhead-pruner-bounded-ovf-cap
   lmhead-pruner-fused-batch-admissible?
   lmhead-shortlist-amx-admissible?
+  lmhead-shortlist-tile-m
+  router-proj-amx-admissible?
   slab-pool-allow-full-file-willneed?
   kmsl-fast-proxy-use-disk-cache?
   natural-fork-prompt-might-enumerate?
@@ -475,6 +477,25 @@
        (fx> H 0)
        (fx= (bitwise-and H 63) 0)
        (fx>= lmB 1)))
+
+;; Pure Lean-bound Single-Pass `BM = 16` Closed-Set Shortlist Tile-M Selector
+;; (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 2):
+;; selects `BM = 16` for `lmB >= 9` whenever the `v16` shortlist PSO is resolved,
+;; guaranteeing `ceil(lmB / tm) == 1` across all `1 <= lmB <= 16` (halving 88K weight reads).
+(def (lmhead-shortlist-tile-m
+       (lmB : :fixnum)
+       (v16-ready? : :boolean)) => :fixnum
+  (if (and (fx>= lmB 9) v16-ready?) 16 8))
+
+;; Pure Lean-bound FP32 Hardware AMX Router Projection Admission
+;; (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 3):
+;; admits `mg_router_proj_amx_b` (`BM=32, BN=32, BK=32`, 128t) for `B >= 8` and `H % 32 == 0`.
+(def (router-proj-amx-admissible?
+       (B : :fixnum)
+       (H : :fixnum)) => :boolean
+  (and (fx>= B 8)
+       (fx> H 0)
+       (fx= (bitwise-and H 31) 0)))
 
 (def (slab-pool-allow-full-file-willneed? (slab-pool-active? : :boolean)) => :boolean
   (not slab-pool-active?))

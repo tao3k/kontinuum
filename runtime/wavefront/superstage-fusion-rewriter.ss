@@ -23,6 +23,8 @@
         (prefix-in (only-in :tao3k/kontinuum/std/decoding/objects
                             superstage-fusion-batch-admissible?)
                    dec.)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 router-proj-amx-admissible?)
         "unified-wave-compiler.ss"
         "persistent-megakernel-matcher.ss"
         "graph-dispatch-encoder.ss")
@@ -75,6 +77,7 @@
    (p-hc-post-norm       : :fixnum)
    (p-router-proj-b1     : :fixnum)
    (p-router-proj-b      : :fixnum)
+   (p-router-proj-amx    : :fixnum)
    (p-router-sel-b       : :fixnum)
    (p-router-sel-mass    : :fixnum)
    (fusion-plan          : :vector)
@@ -110,6 +113,7 @@
          (p-hcpn     (%resolve-slot1 tenc "mg_hc_post_inject_rmsnorm_b"))
          (p-rproj-b1 (%resolve-slot1 tenc "mg_router_proj_b1"))
          (p-rproj-b  (%resolve-slot1 tenc "mg_router_proj_b"))
+         (p-rproj-ax (%resolve-slot1 tenc "mg_router_proj_amx_b"))
          (p-rsel-b   (%resolve-slot1 tenc "mg_router_sel_b"))
          (p-rsel-m   (%resolve-slot1 tenc "mg_router_sel_mass_b"))
          (ops        (make-vector nops #f))
@@ -318,7 +322,7 @@
                    (lp (fx+ i 1)))))
               (else (lp (fx+ i 1))))))))
     (make-superstage-fusion-bank
-      p-gdn p-mrg p-rdual p-rtri p-hcpn p-rproj-b1 p-rproj-b p-rsel-b p-rsel-m
+      p-gdn p-mrg p-rdual p-rtri p-hcpn p-rproj-b1 p-rproj-b p-rproj-ax p-rsel-b p-rsel-m
       plan n-gdn n-mrg n-rd n-rt n-hcpn 0 0 0 0 0 0 0)))
 
 (def (superstage-fusion-bank-install-rewriter!
@@ -437,21 +441,32 @@
                                          (6 ,(%h-scratch dst-m2)))
                                        `((7 . ,rp)))))
                      (when col (tape-patch-record-batch-mul! col (fx+ bt 8) 1)))
-                   (let ((bp (if (and (fx<= B 2) (fx>= b.p-router-proj-b1 0))
-                               (let ((p (emit-tg! b.p-router-proj-b1 (%ceil-div E 2) B 1 64 1 1
-                                                  `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
-                                                    (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
-                                                  `((5 . ,rp)))))
-                                 (when col (tape-patch-record-batch-mul! col (fx+ p 12) 1))
-                                 p)
-                               (let ((p (emit-tg! b.p-router-proj-b (%ceil-div E 4) (%ceil-div B 8) 1 128 1 1
-                                                  `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
-                                                    (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
-                                                  `((5 . ,rp) (6 ,B)))))
-                                 (when col
-                                   (tape-patch-record-batch-ceil-div! col (fx+ p 12) 1 8)
-                                   (tape-patch-record-batch-mul! col (fx+ p 196) 1))
-                                 p))))
+                   (let ((bp (cond
+                               ((and (fx<= B 2) (fx>= b.p-router-proj-b1 0))
+                                (let ((p (emit-tg! b.p-router-proj-b1 (%ceil-div E 2) B 1 64 1 1
+                                                   `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
+                                                     (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
+                                                   `((5 . ,rp)))))
+                                  (when col (tape-patch-record-batch-mul! col (fx+ p 12) 1))
+                                  p))
+                               ((and (router-proj-amx-admissible? B H) (fx>= b.p-router-proj-amx 0))
+                                (let ((p (emit-tg! b.p-router-proj-amx (%ceil-div E 32) (%ceil-div B 32) 1 128 1 1
+                                                   `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
+                                                     (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
+                                                   `((5 . ,rp) (6 ,B)))))
+                                  (when col
+                                    (tape-patch-record-batch-ceil-div! col (fx+ p 12) 1 32)
+                                    (tape-patch-record-batch-mul! col (fx+ p 196) 1))
+                                  p))
+                               (else
+                                (let ((p (emit-tg! b.p-router-proj-b (%ceil-div E 4) (%ceil-div B 8) 1 128 1 1
+                                                   `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
+                                                     (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
+                                                   `((5 . ,rp) (6 ,B)))))
+                                  (when col
+                                    (tape-patch-record-batch-ceil-div! col (fx+ p 12) 1 8)
+                                    (tape-patch-record-batch-mul! col (fx+ p 196) 1))
+                                  p)))))
                      (when col
                        (tape-patch-record-batch-align! col (fx+ bp 104) (fx* H 4) 256)))
                    (let* ((rbuf (graph-tape-encoder-moe-rho-buf-id tenc))
@@ -512,21 +527,32 @@
                                          (4 ,(%h-scratch dst-m)))
                                        `((5 . ,rp)))))
                      (when col (tape-patch-record-batch-mul! col (fx+ bd 8) 1)))
-                   (let ((bp (if (and (fx<= B 2) (fx>= b.p-router-proj-b1 0))
-                               (let ((p (emit-tg! b.p-router-proj-b1 (%ceil-div E 2) B 1 64 1 1
-                                                  `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
-                                                    (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
-                                                  `((5 . ,rp)))))
-                                 (when col (tape-patch-record-batch-mul! col (fx+ p 12) 1))
-                                 p)
-                               (let ((p (emit-tg! b.p-router-proj-b (%ceil-div E 4) (%ceil-div B 8) 1 128 1 1
-                                                  `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
-                                                    (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
-                                                  `((5 . ,rp) (6 ,B)))))
-                                 (when col
-                                   (tape-patch-record-batch-ceil-div! col (fx+ p 12) 1 8)
-                                   (tape-patch-record-batch-mul! col (fx+ p 196) 1))
-                                 p))))
+                   (let ((bp (cond
+                               ((and (fx<= B 2) (fx>= b.p-router-proj-b1 0))
+                                (let ((p (emit-tg! b.p-router-proj-b1 (%ceil-div E 2) B 1 64 1 1
+                                                   `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
+                                                     (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
+                                                   `((5 . ,rp)))))
+                                  (when col (tape-patch-record-batch-mul! col (fx+ p 12) 1))
+                                  p))
+                               ((and (router-proj-amx-admissible? B H) (fx>= b.p-router-proj-amx 0))
+                                (let ((p (emit-tg! b.p-router-proj-amx (%ceil-div E 32) (%ceil-div B 32) 1 128 1 1
+                                                   `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
+                                                     (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
+                                                   `((5 . ,rp) (6 ,B)))))
+                                  (when col
+                                    (tape-patch-record-batch-ceil-div! col (fx+ p 12) 1 32)
+                                    (tape-patch-record-batch-mul! col (fx+ p 196) 1))
+                                  p))
+                               (else
+                                (let ((p (emit-tg! b.p-router-proj-b (%ceil-div E 4) (%ceil-div B 8) 1 128 1 1
+                                                   `((0 ,mtmp 0) (1 ,(%h-weight w0-r)) (2 ,(%h-weight w3-r))
+                                                     (3 ,mtmp ,log-off) (4 ,(%h-scratch b3-r)))
+                                                   `((5 . ,rp) (6 ,B)))))
+                                  (when col
+                                    (tape-patch-record-batch-ceil-div! col (fx+ p 12) 1 8)
+                                    (tape-patch-record-batch-mul! col (fx+ p 196) 1))
+                                  p)))))
                      (when col
                        (tape-patch-record-batch-align! col (fx+ bp 104) (fx* H 4) 256)))
                    (let* ((rbuf (graph-tape-encoder-moe-rho-buf-id tenc))

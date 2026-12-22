@@ -525,42 +525,50 @@
     (append
       (%mix-verify-catalog LinearStoreEpilogue.
         (list QuantQ4_0. QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K.) profs)
-      ;; High-occupancy `BN=32, 4-warp (128t)` `5,440 B` SRAM (`3` TGs/core, `2x` TG count)
-      ;; AMX verify tiles for `B in 2..8` dense linear projections (`Q5_0`/`Q8_0`/`Q4_K`/`Q6_K`).
+      ;; High-occupancy `BN=32, 4-warp (128t)` compact-SRAM AMX verify tiles for
+      ;; `B in 2..8` (`5,440 B`, `6` TGs/core) and `B in 9..16` (`6,528 B`, `5` TGs/core)
+      ;; dense linear projections (`Q5_0`/`Q8_0`/`Q4_K`/`Q6_K`).
       (apply append
-        (map (lambda (prec-m)
-               (map (lambda (q)
-                      (.cc (.mix prec-m q NarrowVerify8W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
-                        bn: 32 custom-tag: "w4"))
-                    (list QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ6_K.)))
-             (list Fp16HighThroughput. Fp32ZeroUlp.)))
+        (map (lambda (sched)
+               (apply append
+                 (map (lambda (prec-m)
+                        (map (lambda (q)
+                               (.cc (.mix prec-m q sched LinearStoreEpilogue. PairedKVerifyMatrixOp.)
+                                 bn: 32 custom-tag: "w4"))
+                             (list QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ6_K.)))
+                      (list Fp16HighThroughput. Fp32ZeroUlp.))))
+             (list NarrowVerify8W4Schedule. NarrowVerify16W4Schedule.)))
       (%mix-verify-catalog SwiGluEpilogue.
         (list QuantQ4_0. QuantQ8_0. QuantQ4_K.) profs)
       (%mix-verify-catalog WarpArgmaxEpilogue.
         (list QuantQ4_0. QuantQ6_K.) lm-profs)
-      ;; Single-Read Half-Superblock `BK=128, BN=32, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
-      ;; `Q6_K` & `Q4_K` verify MMA tiles (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`
-      ;; + `Q4kBk128SingleReadAndMoeDownLaw.lean` `QK-1`):
-      ;; cuts redundant superblock header loads and K-loop barriers in half.
+      ;; Single-Read Half-Superblock `BK=128, BN=32, 4-warp` (`10,560 B` for `BM=8`,
+      ;; `12,672 B` for `BM=16`) `Q6_K` & `Q4_K` verify MMA tiles:
+      ;; cuts redundant superblock header loads and K-loop barriers in half across `B = 2..16`.
       (apply append
-        (map (lambda (ep)
-               (map (lambda (prec-m)
-                      (.cc (.mix prec-m QuantQ6_K. NarrowVerify8Bk128W4Schedule. ep PairedKVerifyMatrixOp.)
-                        bn: 32 custom-tag: "bk128"))
-                    (list Fp16HighThroughput. Fp32ZeroUlp.)))
-             (list LinearStoreEpilogue. WarpArgmaxEpilogue.)))
+        (map (lambda (sched)
+               (apply append
+                 (map (lambda (ep)
+                        (map (lambda (prec-m)
+                               (.cc (.mix prec-m QuantQ6_K. sched ep PairedKVerifyMatrixOp.)
+                                 bn: 32 custom-tag: "bk128"))
+                             (list Fp16HighThroughput. Fp32ZeroUlp.)))
+                      (list LinearStoreEpilogue. WarpArgmaxEpilogue.))))
+             (list NarrowVerify8Bk128W4Schedule. NarrowVerify16Bk128W4Schedule.)))
       ;; High-occupancy 16-lane coalesced `BK=128, BN=16, 4-warp` (`6,336 B` SRAM -> `5` TGs/core,
       ;; 2 rows/warp = 4x fewer cache lines per warp load; `CoalescedQ4kBn16AndTurnTailHorizonConservationLaw.lean`).
       (map (lambda (prec-m)
              (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
                bn: 16 custom-tag: "bk128"))
            (list Fp16HighThroughput. Fp32ZeroUlp.))
-      ;; Single-pass wide-output `BN=32, BK=128, 4-warp` (`10,560 B` SRAM -> `3` TGs/core,
+      ;; Single-pass wide-output `BN=32, BK=128, 4-warp` (`10,560 B` for `BM=8`, `12,672 B` for `BM=16`,
       ;; exact `tid >> 2` row bijection, zero split-K reduction barrier, mandatory `Fp32ZeroUlp.`
       ;; accumulator so single-warp K-reduction across `K >= 2048` has zero FP16 drift;
-      ;; `StageSlotClosureAndWideTileAmortizationLaw.lean` Section 2).
+      ;; `WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 3).
       (list
         (.cc (.mix Fp32ZeroUlp. QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
+          bn: 32 custom-tag: "bk128_bn32")
+        (.cc (.mix Fp32ZeroUlp. QuantQ4_K. NarrowVerify16Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
           bn: 32 custom-tag: "bk128_bn32"))
       ;; Single-Read Half-Superblock `BK=128, BN=16, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
       ;; dual-weight `Q4_K` SwiGLU verify MMA tiles (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`).
@@ -571,8 +579,10 @@
 
 (def +paired-k-shortlist-op-catalog+
   (list
-    (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify8Pad4Schedule. ClosedSetShortlistEpilogue. PairedKVerifyMatrixOp.)
-    (.mix Fp16HighThroughput. QuantQ6_K. NarrowVerify8Pad4Schedule. ClosedSetShortlistEpilogue. PairedKVerifyMatrixOp.)))
+    (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify8Pad4Schedule.  ClosedSetShortlistEpilogue. PairedKVerifyMatrixOp.)
+    (.mix Fp16HighThroughput. QuantQ6_K. NarrowVerify8Pad4Schedule.  ClosedSetShortlistEpilogue. PairedKVerifyMatrixOp.)
+    (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify16Pad4Schedule. ClosedSetShortlistEpilogue. PairedKVerifyMatrixOp.)
+    (.mix Fp16HighThroughput. QuantQ6_K. NarrowVerify16Pad4Schedule. ClosedSetShortlistEpilogue. PairedKVerifyMatrixOp.)))
 
 (def (%mix-mega-catalog ep quants)
   (apply append

@@ -75,6 +75,8 @@
   NarrowVerify16Pad8Schedule.
   NarrowVerify8W4Schedule.
   NarrowVerify8Bk128W4Schedule.
+  NarrowVerify16W4Schedule.
+  NarrowVerify16Bk128W4Schedule.
   NarrowVerify16Pad0Schedule.
   resolve-schedule-profile-proto)
 
@@ -637,6 +639,8 @@
 (.def (NarrowVerify16Pad8Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-pad8 bm: 16       bk: 64  bank-pad: 8 warps: 8 min-batch: 2  max-batch: 16)
 (.def (NarrowVerify8W4Schedule.      self [ScheduleProfileBase.]) profile-id: 'narrow-verify-8-w4       bm: 8        bk: 64  bank-pad: 4 warps: 4 min-batch: 2  max-batch: 8)
 (.def (NarrowVerify8Bk128W4Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-8-bk128-w4 bm: 8        bk: 128 bank-pad: 4 warps: 4 min-batch: 2  max-batch: 8)
+(.def (NarrowVerify16W4Schedule.      self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-w4       bm: 16       bk: 64  bank-pad: 4 warps: 4 min-batch: 9  max-batch: 16)
+(.def (NarrowVerify16Bk128W4Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-bk128-w4 bm: 16       bk: 128 bank-pad: 4 warps: 4 min-batch: 9  max-batch: 16)
 (.def (NarrowVerify16Pad0Schedule.   self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-pad0    bm: 16       bk: 64  bank-pad: 0 warps: 8 min-batch: 2  max-batch: 16)
 
 (def (resolve-schedule-profile-proto (id : :symbol))
@@ -651,5 +655,7 @@
     ((narrow-verify-16-pad8)    NarrowVerify16Pad8Schedule.)
     ((narrow-verify-8-w4)       NarrowVerify8W4Schedule.)
     ((narrow-verify-8-bk128-w4) NarrowVerify8Bk128W4Schedule.)
+    ((narrow-verify-16-w4)       NarrowVerify16W4Schedule.)
+    ((narrow-verify-16-bk128-w4) NarrowVerify16Bk128W4Schedule.)
     ((narrow-verify-16-pad0)    NarrowVerify16Pad0Schedule.)
     (else #f)))

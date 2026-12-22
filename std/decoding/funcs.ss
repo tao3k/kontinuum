@@ -44,6 +44,7 @@
   inram-shortlist-prewarm-positions
   silence-warm-pre-dflash-fast-warm?
   inram-bg-advise-layer-admissible?
+  inram-bg-advise-launch-admissible?
   dflash-horizon-tail-gain-milli
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
@@ -473,6 +474,24 @@
        (fx= active-turns 0)
        (fx<= pressure-lvl 1)
        (fx<= swapout-rate 0)))
+
+;; Pure Lean-bound Early Single-Flight Interruptible Background `MADV_WILLNEED` Launch Guard
+;; (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 1):
+;; permits launching background SSD read-ahead immediately after core open (overlapping
+;; with CPU-only tape prewarm and auxiliary drafter attach) strictly once per slot open,
+;; failing closed under Over-RAM, slot switch, or live-turn yield.
+(def (inram-bg-advise-launch-admissible?
+       (inram-strided?    : :boolean)
+       (already-launched? : :boolean)
+       (yield-requested?  : :boolean)
+       (same-slot?        : :boolean)
+       (early-phase?      : :boolean := #f)
+       (pressure-lvl      : :fixnum := 0)) => :boolean
+  (and inram-strided?
+       (not already-launched?)
+       (not yield-requested?)
+       same-slot?
+       (or (not early-phase?) (fx<= pressure-lvl 0))))
 
 (def (dflash-horizon-tail-gain-milli (emp-p-milli : :fixnum)) => :fixnum
   (let ((p (fxmax 0 (fxmin 960 emp-p-milli))))

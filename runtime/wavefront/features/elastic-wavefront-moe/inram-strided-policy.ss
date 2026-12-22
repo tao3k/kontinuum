@@ -44,6 +44,8 @@
   wavefront-coal-hot-pk-sx-stream-admissible?
   wavefront-coal-hot-pk-w4-admissible?
   wavefront-coal-hot-pk-w4-bk128-admissible?
+  wavefront-coal-hot-pk-w4-v16-admissible?
+  wavefront-coal-hot-pk-w4-bk128-v16-admissible?
   wavefront-coal-hot-reg-gu-q4k-admissible?
   wavefront-coal-hot-reg-dn-q8-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
@@ -441,6 +443,28 @@
        (H : :fixnum)
        (ff-e : :fixnum)) => :boolean
   (and (fx>= B 3) (fx<= B 8)
+       (fx> H 0) (fx> ff-e 0)
+       (fx= (fxand H 255) 0)
+       (fx= (fxand ff-e 63) 0)))
+
+;; Pure Lean-bound Wide-Verify (`9 <= B <= 16`) 4-Warp (`128t`) Dual-Tier Hot-MoE
+;; indirect dispatch guards (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 4):
+;; strictly disjoint from `3 <= B <= 8`, preserving `128t` `w4_bk128_v16` (`12,672 B` SRAM,
+;; warp-uniform `cnt <= 8` fast-tier vs `9..16`) and `w4_v16` Down (`6,528 B` SRAM, 5 TGs/core).
+(def (wavefront-coal-hot-pk-w4-v16-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 9) (fx<= B 16)
+       (fx> H 0) (fx> ff-e 0)
+       (fx= (fxand H 63) 0)
+       (fx= (fxand ff-e 63) 0)))
+
+(def (wavefront-coal-hot-pk-w4-bk128-v16-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 9) (fx<= B 16)
        (fx> H 0) (fx> ff-e 0)
        (fx= (fxand H 255) 0)
        (fx= (fxand ff-e 63) 0)))

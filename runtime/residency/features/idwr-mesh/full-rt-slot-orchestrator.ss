@@ -51,7 +51,8 @@
                  force-close-cert-authority
                  force-close-notify-bridge?
                  silence-warm-pre-dflash-fast-warm?
-                 inram-bg-advise-layer-admissible?)
+                 inram-bg-advise-layer-admissible?
+                 inram-bg-advise-launch-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -440,7 +441,40 @@
       (%feat silence-warm should-yield-now? silence-ctrl))
     (def (%same-slot?)
       (and (full-rt-worker-ctx-rt st) (fx= (full-rt-worker-ctx-active-slot st) slot)))
-    (let ((prewarm-pass-count 0))
+    (let ((prewarm-pass-count 0)
+          (bg-advise-launched? #f))
+    (def (%maybe-launch-bg-advise! (yielded-now? : :boolean) (early? : :boolean))
+      (let-values (((_swp0 prs0) (full-rt-live-swap-pressure)))
+        (when (inram-bg-advise-launch-admissible? inram0? bg-advise-launched? yielded-now? (%same-slot?) early? prs0)
+        (let* ((rt-bg   (full-rt-worker-ctx-rt st))
+               (prog-bg (and rt-bg (model-session-graph rt-bg)))
+               (pdrv-bg (and prog-bg (pre-wired-expert-slab-driver-for-prog prog-bg)))
+               (pactor  (and pdrv-bg (pre-wired-expert-slab-driver-prefetch-actor pdrv-bg)))
+               (lays-bg (and pdrv-bg (pre-wired-expert-slab-driver-layers pdrv-bg))))
+          (when (and (layer-prefetch-actor? pactor) (vector? lays-bg) (fx> (vector-length lays-bg) 0))
+            (set! bg-advise-launched? #t)
+            (let ((nl (vector-length lays-bg)))
+              (layer-prefetch-actor-publish!
+                (:- pactor layer-prefetch-actor)
+                (lambda ()
+                  (let lp ((li 0))
+                    (when (and (fx< li nl) (%same-slot?))
+                      (let-values (((swp-bg prs-bg) (full-rt-live-swap-pressure)))
+                        (when (inram-bg-advise-layer-admissible?
+                                #t (%should-yield?)
+                                (atomic-fxbox-ref active-turns-box (memory-order acquire))
+                                prs-bg (%live-delta-swapouts swp-bg))
+                          (let* ((lay (vector-ref lays-bg li))
+                                 (ne  (pre-wired-slab-layer-n-experts lay))
+                                 (gb  (* ne (pre-wired-slab-layer-gu-stride lay)))
+                                 (db  (* ne (pre-wired-slab-layer-dn-stride lay))))
+                            (when (> gb 0)
+                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay) gb))
+                            (when (and (pre-wired-slab-layer-split-gu? lay) (> (pre-wired-slab-layer-up-stride lay) 0))
+                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay) (* ne (pre-wired-slab-layer-up-stride lay))))
+                            (when (> db 0)
+                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay) db))
+                            (lp (fx+ li 1)))))))))))))))
     (let-values (((t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase)
                   (%feat silence-warm execute-phases!
                     silence-ctrl
@@ -473,7 +507,10 @@
                                 (and pdrv0 #t) inram0?
                                 (atomic-fxbox-ref active-turns-box (memory-order acquire)))
                               inram0?))
-                          (set! t-backend-ms (quotient (max 0 (- (full-rt-slot-now-us) t-bk-0)) 1000)))))
+                          (set! t-backend-ms (quotient (max 0 (- (full-rt-slot-now-us) t-bk-0)) 1000))
+                          ;; Overlap interruptible In-RAM background `MADV_WILLNEED` with CPU-only
+                          ;; tape compilation & auxiliary drafter warm (`0 ms` sync warm tax!).
+                          (%maybe-launch-bg-advise! (%should-yield?) #t))))
                     ;; CPU-only wave-session ensure (ALL slots) & single-pass zero-recompile tape prewarm (`CP-6`)
                     (lambda ()
                       (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
@@ -723,38 +760,8 @@
                           (if tenc0
                             (:- (object-state-revision (graph-tape-encoder-tape-state tenc0)) :fixnum)
                             -1)))))))
-      ;; `CE-SW-3`: Zero-warm-tax interruptible background single-writer `MADV_WILLNEED`
-      ;; streaming for In-RAM expert layers onto the wait-free `layer-prefetch-actor`
-      ;; (`0 ms` sync warm tax; aborts immediately on live turn arrival or UMA pressure!).
-      (when (and inram0? (not yielded?) (%same-slot?))
-        (let* ((rt-bg   (full-rt-worker-ctx-rt st))
-               (prog-bg (and rt-bg (model-session-graph rt-bg)))
-               (pdrv-bg (and prog-bg (pre-wired-expert-slab-driver-for-prog prog-bg)))
-               (pactor  (and pdrv-bg (pre-wired-expert-slab-driver-prefetch-actor pdrv-bg)))
-               (lays-bg (and pdrv-bg (pre-wired-expert-slab-driver-layers pdrv-bg))))
-          (when (and (layer-prefetch-actor? pactor) (vector? lays-bg) (fx> (vector-length lays-bg) 0))
-            (let ((nl (vector-length lays-bg)))
-              (layer-prefetch-actor-publish!
-                (:- pactor layer-prefetch-actor)
-                (lambda ()
-                  (let lp ((li 0))
-                    (when (and (fx< li nl) (%same-slot?))
-                      (let-values (((swp-bg prs-bg) (full-rt-live-swap-pressure)))
-                        (when (inram-bg-advise-layer-admissible?
-                                #t (%should-yield?)
-                                (atomic-fxbox-ref active-turns-box (memory-order acquire))
-                                prs-bg (%live-delta-swapouts swp-bg))
-                          (let* ((lay (vector-ref lays-bg li))
-                                 (ne  (pre-wired-slab-layer-n-experts lay))
-                                 (gb  (* ne (pre-wired-slab-layer-gu-stride lay)))
-                                 (db  (* ne (pre-wired-slab-layer-dn-stride lay))))
-                            (when (> gb 0)
-                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay) gb))
-                            (when (and (pre-wired-slab-layer-split-gu? lay) (> (pre-wired-slab-layer-up-stride lay) 0))
-                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay) (* ne (pre-wired-slab-layer-up-stride lay))))
-                            (when (> db 0)
-                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay) db))
-                            (lp (fx+ li 1)))))))))))))
+      ;; Fallback launch if early core-open advise was skipped (single-flight no-op if already running).
+      (%maybe-launch-bg-advise! yielded? #f)
       (host-os-detailed-memory-telemetry)
       (let* ((dt  (max 1 (- (full-rt-slot-now-us) t0)))
              (rss (quotient (host-os-port-footprint-kb) 1024)))

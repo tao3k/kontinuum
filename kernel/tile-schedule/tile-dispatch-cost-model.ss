@@ -232,7 +232,8 @@
 
 (def (tile-solver-q4k-bk128-bn32-admissible?
        (bm : :fixnum) (bn : :fixnum) (bk : :fixnum) (warps : :fixnum) (K : :fixnum)) => :boolean
-  (and (fx= bm 8) (fx= bn 32) (fx= bk 128) (fx= warps 4)
+  (and (or (fx= bm 8) (fx= bm 16))
+       (fx= bn 32) (fx= bk 128) (fx= warps 4)
        (fx> K 0) (fx= (fxmodulo K 128) 0)))
 
 ;; Pure Lean-bound Dual-Weight Fused GLU Epilogue Factor (`mmaEpilogueFactorMilli` in
@@ -371,7 +372,7 @@
            (occ-pen    (cond
                          ((and (fx> sram 0) (fx< warps-core min-warps))
                           (/ (exact->inexact min-warps) (exact->inexact (fxmax 1 warps-core))))
-                         ((and mma? (fx= d.staged-weights 1) (fx<= bm 8) (fx>= tgs-core 4))
+                         ((and mma? (fx= d.staged-weights 1) (fx<= bm 16) (fx>= tgs-core 4))
                           0.94)
                          (else 1.0)))
            (dual-w-pen
