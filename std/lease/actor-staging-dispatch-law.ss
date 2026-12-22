@@ -31,7 +31,9 @@
   actor-staging-nonblocking-pinned-carriers
   staging-ring-hit-admissible?
   staging-ring-write-slot-safe?
-  staging-ring-extra-wired-bytes)
+  staging-ring-extra-wired-bytes
+  actor-staging-lookahead-admissible?
+  staging-ring-lookahead-slot-safe?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -191,3 +193,44 @@
   (if nonblocking-bridge?
     0
     (fxmin (fxmax 0 inflight-ops) (fxmax 0 host-procs))))
+
+;; Evidence-gated quiescent cross-layer async `F_NOCACHE` pre-staging admissibility
+;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §10):
+;; strictly requires Direct `F_NOCACHE`, non-resident in Tier-1/Tier-2, forward layer
+;; `li < next-li < n-layers`, bounded miss burst, bounded lookahead cap, and Co-Router
+;; evidence `obs-freq >= min-obs-freq`.
+(def (actor-staging-lookahead-admissible?
+       (direct-nocache? : :boolean)
+       (in-t1? : :boolean)
+       (in-t2? : :boolean)
+       (li : :fixnum)
+       (next-li : :fixnum)
+       (n-layers : :fixnum)
+       (miss-n : :fixnum)
+       (max-base-miss : :fixnum)
+       (la-issued : :fixnum)
+       (la-cap : :fixnum)
+       (obs-freq : :fixnum)
+       (min-obs-freq : :fixnum)) => :boolean
+  (and direct-nocache?
+       (not in-t1?)
+       (not in-t2?)
+       (fx< li next-li)
+       (fx< next-li n-layers)
+       (fx>= miss-n 1)
+       (fx<= miss-n max-base-miss)
+       (fx< la-issued la-cap)
+       (fx>= obs-freq min-obs-freq)))
+
+;; Belady forward-distance & 3-domain QSBR slot safety for speculative lookahead
+;; (`lookahead_prestage_never_evicts_current_or_future_wave_layer`):
+;; never evicts pinned slots, never violates `slot-gpu-ep <= completed-gpu-ep`, and
+;; strictly requires `slot-layer < cur-layer` (empty `-1` or already-passed layer).
+(def (staging-ring-lookahead-slot-safe?
+       (pinned-in-call? : :boolean)
+       (slot-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)
+       (slot-layer : :fixnum)
+       (cur-layer : :fixnum)) => :boolean
+  (and (staging-ring-write-slot-safe? pinned-in-call? slot-gpu-ep completed-gpu-ep)
+       (fx< slot-layer cur-layer)))

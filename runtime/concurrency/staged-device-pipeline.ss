@@ -29,6 +29,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
+        :std/sync/channel
         (only-in :clan/poo/object .def .o .@ object? force-object)
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
@@ -106,14 +107,15 @@
                                 (vector-set! v i (make-atomic-box #f))
                                 (lp (fx+ i 1))))
                             v))
-             (done-vec    (make-vector k #f))
+             (ready-ch    (make-channel (fxmax 1 k)))
              (res-vec     (make-vector k #f))
              (prep-ms-vec (make-vector k 0.0))
              (exec-ms-vec (make-vector k 0.0))
              (dev-act-b   (make-atomic-fxbox 0))
              (dev-peak-b  (make-atomic-fxbox 0))
              ;; Submit Stage 1 onto the persistent Chase-Lev `WSDeque` Actor Pool
-             ;; with chunk-size 1 so workers dynamically steal uneven compile loads.
+             ;; with chunk-size 1 so workers dynamically steal uneven compile loads,
+             ;; signaling completion over `ready-ch` (event-driven, zero spin-yield!).
              (ws-handle
               (default-ws-pool-submit-async!
                 n-workers k
@@ -128,42 +130,34 @@
                              (pdt (fl* (fl- (now-s) pt0) 1000.0)))
                         (atomic-box-set! (vector-ref prep-boxes idx)
                                          (cons pub pdt)
-                                         (memory-order release)))
+                                         (memory-order release))
+                        (channel-put ready-ch idx))
                       (lp (fx+ idx 1)))))
                 1)))
         (unwind-protect
-          ;; Stage 2 Exclusive Single-Lane Device Consumer: out-of-order ready-scan
-          ;; eliminates head-of-line compile stalls while guaranteeing
-          ;; `max_concurrent_device == 1`.
+          ;; Stage 2 Exclusive Single-Lane Device Consumer: event-driven `channel-get`
+          ;; consumes whichever item completes Stage 1 first (`O(1)` instant wakeup,
+          ;; `0%` CPU spin-wait, `max_concurrent_device == 1`).
           (let consume ((done-n 0))
             (when (fx< done-n k)
-              (let scan ((i 0) (prog? #f) (dn done-n))
-                (if (fx>= i k)
-                  (begin
-                    (unless prog? (host-thread-yield!))
-                    (consume dn))
-                  (if (vector-ref done-vec i)
-                    (scan (fx+ i 1) prog? dn)
-                    (let ((slot (atomic-box-ref (vector-ref prep-boxes i) (memory-order acquire))))
-                      (if (not (pair? slot))
-                        (scan (fx+ i 1) prog? dn)
-                        (let* ((pub (car slot))
-                               (pdt (cdr slot))
-                               (st  (car pub))
-                               (pl  (cdr pub))
-                               (it  (vector-ref item-vec i))
-                               (act (fx+ (:- (atomic-fxbox-fetch-add! dev-act-b 1 (memory-order acquire-release)) :fixnum) 1)))
-                          (%record-peak-atomic! dev-peak-b act)
-                          (vector-set! done-vec i #t)
-                          (vector-set! prep-ms-vec i pdt)
-                          (let* ((et0 (now-s))
-                                 (res (unwind-protect
-                                        (execute-fn it i st pl)
-                                        (atomic-fxbox-fetch-add! dev-act-b -1 (memory-order acquire-release))))
-                                 (edt (fl* (fl- (now-s) et0) 1000.0)))
-                            (vector-set! res-vec i res)
-                            (vector-set! exec-ms-vec i edt))
-                          (scan (fx+ i 1) #t (fx+ dn 1))))))))))
+              (let* ((i    (:- (channel-get ready-ch) :fixnum))
+                     (slot (atomic-box-ref (vector-ref prep-boxes i) (memory-order acquire)))
+                     (pub  (car slot))
+                     (pdt  (cdr slot))
+                     (st   (car pub))
+                     (pl   (cdr pub))
+                     (it   (vector-ref item-vec i))
+                     (act  (fx+ (:- (atomic-fxbox-fetch-add! dev-act-b 1 (memory-order acquire-release)) :fixnum) 1)))
+                (%record-peak-atomic! dev-peak-b act)
+                (vector-set! prep-ms-vec i pdt)
+                (let* ((et0 (now-s))
+                       (res (unwind-protect
+                              (execute-fn it i st pl)
+                              (atomic-fxbox-fetch-add! dev-act-b -1 (memory-order acquire-release))))
+                       (edt (fl* (fl- (now-s) et0) 1000.0)))
+                  (vector-set! res-vec i res)
+                  (vector-set! exec-ms-vec i edt))
+                (consume (fx+ done-n 1)))))
           (ws-pool-await-async! ws-handle))
         (let lp ((i 0) (sp 0.0) (se 0.0))
           (if (fx>= i k)

@@ -171,4 +171,24 @@
       ;; Unified SSOT 640 KiB NVMe stripe constant matches Lean proof for Q4_K & Q6_K slices.
       (check +actor-staging-nvme-stripe-bytes+ => 655360)
       (check (actor-staging-stripe-count 589824 +actor-staging-nvme-stripe-bytes+) => 1)
-      (check (actor-staging-stripe-count 860160 +actor-staging-nvme-stripe-bytes+) => 2))))
+      (check (actor-staging-stripe-count 860160 +actor-staging-nvme-stripe-bytes+) => 2))
+
+    (test-case "Evidence-gated quiescent cross-layer async F_NOCACHE lookahead & Belady non-clobber"
+      ;; Admitted iff direct F_NOCACHE, not in T1/T2, forward layer, bounded miss/la, obsFreq >= minObsFreq.
+      (check (actor-staging-lookahead-admissible? #t #f #f 5 6 40 2 4 0 2 2 2) => #t)
+      (check (actor-staging-lookahead-admissible? #f #f #f 5 6 40 2 4 0 2 4 2) => #f)
+      (check (actor-staging-lookahead-admissible? #t #t #f 5 6 40 2 4 0 2 4 2) => #f)
+      (check (actor-staging-lookahead-admissible? #t #f #t 5 6 40 2 4 0 2 4 2) => #f)
+      (check (actor-staging-lookahead-admissible? #t #f #f 5 6 40 2 4 0 2 1 2) => #f)
+      (check (actor-staging-lookahead-admissible? #t #f #f 5 6 40 5 4 0 2 4 2) => #f)
+      (check (actor-staging-lookahead-admissible? #t #f #f 5 6 40 2 4 2 2 4 2) => #f)
+      (check (actor-staging-lookahead-admissible? #t #f #f 39 40 40 1 4 0 2 4 2) => #f)
+      ;; Belady non-clobber: empty (-1) and already-passed layers (< cur-layer) are safe;
+      ;; current or upcoming layers (>= cur-layer), pinned slots, or active GPU epochs are REJECTED!
+      (check (staging-ring-lookahead-slot-safe? #f 10 10 -1 5) => #t)
+      (check (staging-ring-lookahead-slot-safe? #f 10 10 4 5) => #t)
+      (check (staging-ring-lookahead-slot-safe? #f 10 10 5 5) => #f)
+      (check (staging-ring-lookahead-slot-safe? #f 10 10 6 5) => #f)
+      (check (staging-ring-lookahead-slot-safe? #f 10 10 19 5) => #f)
+      (check (staging-ring-lookahead-slot-safe? #t 10 10 2 5) => #f)
+      (check (staging-ring-lookahead-slot-safe? #f 11 10 2 5) => #f))))

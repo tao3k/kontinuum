@@ -283,7 +283,6 @@
            (bf-leave!      (.@ bf leave-wave!))
            (bf-rec-tel!    (.@ bf record-telemetry!))
            (yield!         thread-yield!)
-           (wait-short!    (lambda () (thread-sleep! 0.0004)))
            (t0             (%now-ms))
            (acc            (make-s32vector 64 0))
            (has-rec?       (and e.prog (gpu-prog-has-recurrent? e.prog) #t))
@@ -445,7 +444,7 @@
                                   (make-egress-stage-packet
                                     w-idx toks cap-n ithk? hard-stop?
                                     force-close? e.close-think-tok)
-                                  yield! #f wait-short!)
+                                  yield! #f #f)
                                 (set! s2-ms (fl+ s2-ms (flmax 0.0 (fl- (%now-ms) ts0))))
                                 (lp)))))))))))
             (lambda ()
@@ -615,7 +614,7 @@
                                                 (or (e.broken-fn)
                                                     (e.stop-check-fn)
                                                     (governance-mailbox-stop-requested? gov-mb)))
-                                              wait-short!)
+                                              #f)
                                         (set! produced-toks (fx+ produced-toks tot-n)))
                                       (set! s1-push-ms (fl+ s1-push-ms (flmax 0.0 (fl- (%now-ms) tp-push0))))
                                       (if (or hit-eos?

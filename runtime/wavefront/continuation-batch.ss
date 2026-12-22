@@ -360,15 +360,22 @@
             (lp s y))
            ((not (exec-residency-current-ticket-wait-continue? y 0))
             (wait-fn ticket)) ; residency breaker OPEN or yield budget exhausted — drain cleanly
-           (else
+           ((actor-exec-coop-yield-enabled? 'gpu-ticket-pending)
             (%sched-state-actor-yields-set! st (+ (%sched-state-actor-yields st) 1))
-            (if (actor-exec-coop-yield-enabled? 'gpu-ticket-pending)
-              (actor-exec-actor-yield!
-                (:- (current-wave-actor-scheduler) kont-actor-scheduler)
-                'gpu-ticket-pending
-                (cons ticket poll-fn))
-              (host-thread-yield!))
-            (lp s (+ y 1))))))))
+            (actor-exec-actor-yield!
+              (:- (current-wave-actor-scheduler) kont-actor-scheduler)
+              'gpu-ticket-pending
+              (cons ticket poll-fn))
+            (lp s (+ y 1)))
+           ((= y 0)
+            ;; Single cooperative yield outside an active delimited-control prompt, then
+            ;; delegate directly to event-driven `wait-fn` (`HostWakePipeCap.`) so zero
+            ;; SMP carriers spin-burn waiting on GPU hardware completion.
+            (%sched-state-actor-yields-set! st (+ (%sched-state-actor-yields st) 1))
+            (host-thread-yield!)
+            (lp s 1))
+           (else
+            (wait-fn ticket)))))))
 
   ;; Effect 2: Immediate delimited-control wave abort (zero wasted tail CBs, zero slab leak).
   .abort-wave!:

@@ -81,15 +81,17 @@
 ;; ============================================================================
 
 (defstruct spsc-ring
-  ((slots       : :vector)
-   (cap         : :fixnum)
-   (mask        : :fixnum)
-   (head        : :t)     ;; atomic-fxbox (consumer-owned, monotonic)
-   (tail        : :t)     ;; atomic-fxbox (producer-owned, monotonic)
-   (closed      : :t)     ;; atomic-fxbox (0 = open, 1 = closed)
-   (waiter-flag : :t)     ;; atomic-fxbox (0 = active, 1 = consumer parked)
-   (park-mtx    : :t)     ;; mutex used ONLY on slow-path park/wake
-   (park-cv     : :t))    ;; condition-variable for instant 0-poll wakeup
+  ((slots            : :vector)
+   (cap              : :fixnum)
+   (mask             : :fixnum)
+   (head             : :t)     ;; atomic-fxbox (consumer-owned, monotonic)
+   (tail             : :t)     ;; atomic-fxbox (producer-owned, monotonic)
+   (closed           : :t)     ;; atomic-fxbox (0 = open, 1 = closed)
+   (waiter-flag      : :t)     ;; atomic-fxbox (0 = active, 1 = consumer parked)
+   (prod-waiter-flag : :t)     ;; atomic-fxbox (0 = active, 1 = producer parked)
+   (park-mtx         : :t)     ;; mutex used ONLY on slow-path park/wake
+   (park-cv          : :t)     ;; condition-variable for consumer 0-poll wakeup
+   (space-cv         : :t))    ;; condition-variable for producer 0-poll wakeup
   transparent: #t
   final: #t
   id: tao3k/kontinuum/std/algorithms#spsc-ring)
@@ -104,14 +106,24 @@
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
       (make-mutex 'spsc-ring-park)
-      (make-condition-variable 'spsc-ring-cv))))
+      (make-condition-variable 'spsc-ring-cv)
+      (make-condition-variable 'spsc-ring-space-cv))))
 
 (def (%spsc-ring-wake-if-parked! (rg : spsc-ring)) => :void
   ;; Fast path: single acquire load (`~1 ns`, zero mutex lock when consumer active).
   (when (not (fx= (atomic-fxbox-ref rg.waiter-flag (memory-order acquire)) 0))
     (mutex-lock! rg.park-mtx)
     (condition-variable-signal! rg.park-cv)
+    (mutex-unlock! rg.park-mtx))
+  (void))
+
+(def (%spsc-ring-wake-prod-if-parked! (rg : spsc-ring)) => :void
+  ;; Fast path: single acquire load (`~1 ns`, zero mutex lock when producer active).
+  (when (not (fx= (atomic-fxbox-ref rg.prod-waiter-flag (memory-order acquire)) 0))
+    (mutex-lock! rg.park-mtx)
+    (condition-variable-signal! rg.space-cv)
     (mutex-unlock! rg.park-mtx))
   (void))
 
@@ -130,6 +142,7 @@
     (atomic-fxbox-set! rg.closed 1 (memory-order release))
     (mutex-lock! rg.park-mtx)
     (condition-variable-broadcast! rg.park-cv)
+    (condition-variable-broadcast! rg.space-cv)
     (mutex-unlock! rg.park-mtx))
   (void))
 
@@ -163,9 +176,11 @@
                (item (vector-ref rg.slots idx)))
           (vector-set! rg.slots idx #f)
           (atomic-fxbox-set! rg.head (fx+ h 1) (memory-order release))
+          (%spsc-ring-wake-prod-if-parked! rg)
           item)))))
 
-;; Bounded-spin producer push with cooperative yield/backoff and optional abort check.
+;; Event-driven producer push: wait-free fast path -> brief cooperative yield ->
+;; lost-wakeup-free Dekker/futex park on `space-cv` (0 `thread-sleep!`, 0% CPU idle).
 ;; Returns `#t` if pushed, `#f` if ring closed or `(stop-fn)` returned `#t`.
 (def (spsc-ring-push-spin!
        (r : spsc-ring)
@@ -173,16 +188,40 @@
        (yield-fn : :procedure)
        (stop-fn #f)
        (wait-fn #f)) => :boolean
-  (let lp ((spins 0 :- :fixnum))
-    (cond
-      ((spsc-ring-try-push! r item) #t)
-      ((spsc-ring-closed? r) #f)
-      ((and (procedure? stop-fn) (stop-fn)) #f)
-      (else
-        (if (and (procedure? wait-fn) (fx>= spins 16))
-          (wait-fn)
-          (yield-fn))
-        (lp (fx+ spins 1))))))
+  (using (rg r :- spsc-ring)
+    (let lp ((spins 0 :- :fixnum))
+      (cond
+        ((spsc-ring-try-push! rg item) #t)
+        ((spsc-ring-closed? rg) #f)
+        ((and (procedure? stop-fn) (stop-fn)) #f)
+        ((fx< spins 4)
+         (yield-fn)
+         (lp (fx+ spins 1)))
+        ((procedure? wait-fn)
+         (wait-fn)
+         (lp spins))
+        (else
+         ;; Lost-wakeup-free Dekker/futex park under `park-mtx`:
+         ;; publish `prod-waiter-flag=1` (release) BEFORE re-checking `try-push!`/`closed`.
+         (mutex-lock! rg.park-mtx)
+         (atomic-fxbox-set! rg.prod-waiter-flag 1 (memory-order release))
+         (cond
+           ((spsc-ring-try-push! rg item)
+            (atomic-fxbox-set! rg.prod-waiter-flag 0 (memory-order relaxed))
+            (mutex-unlock! rg.park-mtx)
+            #t)
+           ((or (spsc-ring-closed? rg)
+                (and (procedure? stop-fn) (stop-fn)))
+            (atomic-fxbox-set! rg.prod-waiter-flag 0 (memory-order relaxed))
+            (mutex-unlock! rg.park-mtx)
+            #f)
+           (else
+            (if (procedure? stop-fn)
+              (mutex-unlock! rg.park-mtx rg.space-cv
+                             (seconds->time (fl+ (time->seconds (current-time)) 0.005)))
+              (mutex-unlock! rg.park-mtx rg.space-cv))
+            (atomic-fxbox-set! rg.prod-waiter-flag 0 (memory-order relaxed))
+            (lp 0))))))))
 
 ;; Consumer pop: wait-free fast path -> brief cooperative yield -> event-driven
 ;; zero-polling condvar park (0% CPU idle, instant wakeup on push/close).

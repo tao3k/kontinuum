@@ -96,24 +96,46 @@
                             (pre-wired-transient-plan-layer-wave!
                               stg pool li non-t1 ep fal batch: B is-prefill?: #f fused-spine?: #f)))
                 (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
-                (when (pair? trans-e)
-                  (pre-wired-split-stage-chunk-with-preadvise!
-                    stg sup #t
-                    (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
-                    (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
-                    (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
-                    li trans-e (pre-wired-pool-state-completed-epoch pool) pool)
-                  (pre-wired-transient-mark-stage-submitted! stg ep))
-                (pre-wired-pool-mark-wave-submitted! pool li res-e ep)
-                ;; Train immediate `(li-1) -> li` transition for `root-b` across decode batch widths
-                ;; and publish `MADV_WILLNEED` on Near-RAM strictly BEFORE resuming GPU CB `Plan(li)..L39`.
-                (when (fx<= B 8)
-                  (let* ((rb     (fxmax 0 (fxmin (fx- B 1) root-b)))
-                         (rbase  (fx* rb K))
-                         (top1-0 (let ((e0 (u32vector-ref ids rbase))) (if (and (fx>= e0 0) (fx< e0 E)) e0 -1))))
+                (let* ((lays   (pre-wired-expert-slab-driver-layers drv))
+                       (nl     (vector-length lays))
+                       (rb     (fxmax 0 (fxmin (fx- B 1) root-b)))
+                       (rbase  (fx* rb K))
+                       (top1-0 (if (fx<= B 8)
+                                 (let ((e0 (u32vector-ref ids rbase)))
+                                   (if (and (fx>= e0 0) (fx< e0 E)) e0 -1))
+                                 -1))
+                       ;; Build evidence-gated Co-Router `li -> li + 1` lookahead descriptor
+                       ;; strictly BEFORE calling `pre-wired-split-stage-chunk-with-preadvise!`
+                       ;; so `li + 1` cold experts ride the exact same parallel async `F_NOCACHE` wave.
+                       (la-spec
+                         (and (pair? trans-e)
+                              (fx<= B 8)
+                              (fx>= top1-0 0)
+                              (fx< (fx+ li 1) nl)
+                              (pre-wired-transient-staging-cold-dontneed? stg)
+                              (let* ((nli   (fx+ li 1))
+                                     (nlay  (:- (vector-ref lays nli) pre-wired-slab-layer))
+                                     (preds (pre-wired-pool-corouter-predict-confident pool li top1-0 2 2)))
+                                (and (pair? preds)
+                                     (pre-wired-slab-layer-split-gu? nlay)
+                                     (vector nli nl preds
+                                             (pre-wired-slab-layer-gu-base-off nlay)
+                                             (pre-wired-slab-layer-up-base-off nlay)
+                                             (pre-wired-slab-layer-dn-base-off nlay)))))))
+                  (when (pair? trans-e)
+                    (pre-wired-split-stage-chunk-with-preadvise!
+                      stg sup #t
+                      (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
+                      (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
+                      (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
+                      li trans-e (pre-wired-pool-state-completed-epoch pool) pool la-spec)
+                    (pre-wired-transient-mark-stage-submitted! stg ep))
+                  (pre-wired-pool-mark-wave-submitted! pool li res-e ep)
+                  ;; Train immediate `(li-1) -> li` transition for `root-b` across decode batch widths
+                  ;; and publish `MADV_WILLNEED` on Near-RAM strictly BEFORE resuming GPU CB `Plan(li)..L39`.
+                  (when (fx<= B 8)
                     (when (fx> li 0)
-                      (let* ((lays (pre-wired-expert-slab-driver-layers drv))
-                             (play (:- (vector-ref lays (fx- li 1)) pre-wired-slab-layer))
+                      (let* ((play (:- (vector-ref lays (fx- li 1)) pre-wired-slab-layer))
                              (p1   (make-u32vector 1 0)))
                         (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids play) rbase p1 1)
                         (let ((pe (u32vector-ref p1 0))

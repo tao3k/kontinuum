@@ -50,6 +50,7 @@
   pre-wired-pool-drain-all!
   pre-wired-pool-corouter-observe!
   pre-wired-pool-corouter-predict
+  pre-wired-pool-corouter-predict-confident
   pre-wired-pool-certify
   pre-wired-pool-stats
   pre-wired-pool-policy-slot-dependencies)
@@ -594,6 +595,37 @@
             (let ((eid (caar xs)))
               (if (fx< (s32vector-ref e2s eid) 0)
                 (lp (cdr xs) (fx+ cnt 1) (cons eid acc))
+                (lp (cdr xs) cnt acc)))))))))
+
+;; Predict up to `max-k` evidence-gated `(eid . freq)` non-Tier-1 experts at
+;; `layer-idx + 1` given `top1` at `layer-idx` with observed transition count
+;; `freq >= min-freq` (sorted by descending frequency, `O(1)` over top-12 table).
+(def (pre-wired-pool-corouter-predict-confident
+       (p : pre-wired-pool-state)
+       (layer-idx : :fixnum)
+       (top1-eid : :fixnum)
+       (min-freq : :fixnum := 2)
+       (max-k : :fixnum := 2)) => :list
+  (let ((crv (pre-wired-pool-state-corouter-vec p))
+        (nl  (pre-wired-pool-state-n-layers p))
+        (k   (fxmax 0 max-k))
+        (mf  (fxmax 1 min-freq)))
+    (if (or (fx<= k 0)
+            (fx< layer-idx 0) (fx>= layer-idx (vector-length crv))
+            (fx>= (fx+ layer-idx 1) nl)
+            (fx< top1-eid 0) (fx>= top1-eid (pre-wired-pool-state-n-experts p)))
+      '()
+      (let* ((al   (vector-ref (:- (vector-ref crv layer-idx) :vector) top1-eid))
+             (e2s  (:- (vector-ref (pre-wired-pool-state-e2s-vec p) (fx+ layer-idx 1)) :s32vector))
+             (desc (reverse (%sort-expert-freqs al))))
+        (let lp ((xs desc) (cnt 0) (acc '()))
+          (if (or (null? xs) (fx>= cnt k))
+            (reverse acc)
+            (let* ((pr   (car xs))
+                   (eid  (:- (car pr) :fixnum))
+                   (freq (:- (cdr pr) :fixnum)))
+              (if (and (fx>= freq mf) (fx< (s32vector-ref e2s eid) 0))
+                (lp (cdr xs) (fx+ cnt 1) (cons pr acc))
                 (lp (cdr xs) cnt acc)))))))))
 
 ;; ============================================================================

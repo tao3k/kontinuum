@@ -733,11 +733,99 @@ theorem nvme_640k_stripe_cover_q4k_and_q6k :
     (stripeSpan 860160 655360 0).2 + (stripeSpan 860160 655360 1).2 = 860160 := by
   decide
 
+-- ============================================================================
+-- 10. Evidence-Gated Quiescent Cross-Layer Async `F_NOCACHE` Pre-Staging
+-- ============================================================================
+
+/-- Pure admissibility predicate for bundling Co-Router-predicted `(nextLi, eid)`
+    cold experts into layer `li`'s quiescent async `F_NOCACHE` miss-resume wave:
+    requires Direct `F_NOCACHE` (`0 B` page-cache bloat), not already in Tier-1/Tier-2,
+    strictly forward layer `li < nextLi < nLayers`, bounded base miss burst, bounded
+    lookahead cap, and Evidence frequency `obsFreq >= minObsFreq`. -/
+def lookaheadPrestageAdmissible
+    (directNocache inT1 inT2 : Bool)
+    (li nextLi nLayers missN maxBaseMiss laIssued laCap obsFreq minObsFreq : Nat) : Bool :=
+  directNocache &&
+  !inT1 &&
+  !inT2 &&
+  decide (li < nextLi) &&
+  decide (nextLi < nLayers) &&
+  decide (1 ≤ missN) &&
+  decide (missN ≤ maxBaseMiss) &&
+  decide (laIssued < laCap) &&
+  decide (minObsFreq ≤ obsFreq)
+
+/-- Belady forward-distance & 3-domain QSBR slot safety for speculative lookahead:
+    slot `s` must NOT be pinned by the current layer's misses/hits, must satisfy
+    `slotGpuEp <= completedGpuEp`, AND must be either empty (`slotLayer < 0`) or
+    belong to an already-passed layer (`slotLayer < curLayer`), guaranteeing ZERO
+    clobbering of any Tier-2 slot needed by layers `curLayer .. nLayers - 1`. -/
+def lookaheadRingSlotSafe
+    (pinnedInCall : Bool)
+    (slotGpuEp completedGpuEp : Nat)
+    (slotLayer : Int)
+    (curLayer : Nat) : Bool :=
+  !pinnedInCall &&
+  decide (slotGpuEp ≤ completedGpuEp) &&
+  decide (slotLayer < (curLayer : Int))
+
+/-- Belady non-clobber theorem: any admitted lookahead Tier-2 victim slot strictly
+    precedes every current or upcoming layer `u >= curLayer` in the active wave. -/
+theorem lookahead_prestage_never_evicts_current_or_future_wave_layer
+    (pinned : Bool) (slotEp compEp curLayer upcomingLayer : Nat) (slotLayer : Int)
+    (hSafe : lookaheadRingSlotSafe pinned slotEp compEp slotLayer curLayer = true)
+    (hUp : curLayer ≤ upcomingLayer) :
+    pinned = false ∧
+    slotEp ≤ compEp ∧
+    slotLayer ≠ (upcomingLayer : Int) := by
+  unfold lookaheadRingSlotSafe at hSafe
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hSafe
+  rcases hSafe with ⟨⟨hPin, hEp⟩, hLt⟩
+  refine ⟨hPin, hEp, ?_⟩
+  omega
+
+/-- Evidence & Direct `F_NOCACHE` discipline: rejects page-cache-polluting non-direct
+    reads, already-resident Tier-1/Tier-2 experts, and low-evidence transitions
+    (`obsFreq < minObsFreq`). -/
+theorem lookahead_prestage_requires_direct_nocache_and_evidence
+    (li nextLi nLayers missN maxBaseMiss laIssued laCap obsFreq minObsFreq : Nat)
+    (hLowEv : obsFreq < minObsFreq) :
+    lookaheadPrestageAdmissible false false false li nextLi nLayers missN maxBaseMiss laIssued laCap obsFreq minObsFreq = false ∧
+    lookaheadPrestageAdmissible true true false li nextLi nLayers missN maxBaseMiss laIssued laCap minObsFreq minObsFreq = false ∧
+    lookaheadPrestageAdmissible true false true li nextLi nLayers missN maxBaseMiss laIssued laCap minObsFreq minObsFreq = false ∧
+    lookaheadPrestageAdmissible true false false li nextLi nLayers missN maxBaseMiss laIssued laCap obsFreq minObsFreq = false := by
+  unfold lookaheadPrestageAdmissible
+  have hNotLe : ¬ (minObsFreq ≤ obsFreq) := by omega
+  simp [hNotLe]
+
+/-- Adversarial Counterexample 11: Evicting a Tier-2 slot belonging to the current
+    or a future layer (`slotLayer >= curLayer`) violates `lookaheadRingSlotSafe`. -/
+theorem counterexample_blind_lookahead_clobbers_upcoming_layer
+    (slotEp compEp curLayer futureOffset : Nat) :
+    lookaheadRingSlotSafe false slotEp compEp ((curLayer + futureOffset : Nat) : Int) curLayer = false := by
+  unfold lookaheadRingSlotSafe
+  simp only [Bool.not_false, Bool.true_and, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  right
+  omega
+
+/-- Net wave latency reduction when quiescent batched lookahead eliminates a GPU CB
+    halt (`cbHaltCost > laExtraIoCost`), with `0` pinned SMP carriers. -/
+theorem lookahead_prestage_cb_break_elimination_net_savings
+    (baseWaveUs cbHaltUs laExtraIoUs inflightStripes hostProcs : Nat)
+    (hSave : laExtraIoUs < cbHaltUs) :
+    baseWaveUs + laExtraIoUs < baseWaveUs + cbHaltUs ∧
+    pinnedSmpCarriers inflightStripes hostProcs true = 0 := by
+  exact ⟨by omega, rfl⟩
+
 #print axioms counterexample_1to1_core_cap_narrows_nm_actor_protocol
 #print axioms nonblocking_bridge_zero_smp_carrier_pinning
 #print axioms stripe_spans_pairwise_disjoint_and_bounded
 #print axioms wake_pipe_release_before_notify_zero_lost_wakeup
 #print axioms unified_nm_subsystems_zero_pinned_carriers
 #print axioms nvme_640k_stripe_cover_q4k_and_q6k
+#print axioms lookahead_prestage_never_evicts_current_or_future_wave_layer
+#print axioms lookahead_prestage_requires_direct_nocache_and_evidence
+#print axioms counterexample_blind_lookahead_clobbers_upcoming_layer
+#print axioms lookahead_prestage_cb_break_elimination_net_savings
 
 end Kontinuum.ShannonEntropyBpat.ActorStagingAndDelimitedContinuationOverlapLaw

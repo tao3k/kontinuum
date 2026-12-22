@@ -22,7 +22,9 @@
                  +actor-staging-nvme-stripe-bytes+
                  actor-staging-stripe-count
                  staging-ring-hit-admissible?
-                 staging-ring-write-slot-safe?)
+                 staging-ring-write-slot-safe?
+                 actor-staging-lookahead-admissible?
+                 staging-ring-lookahead-slot-safe?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in :tao3k/kontinuum/std/ops/control-ops current-commit-barrier-depth)
         (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
@@ -311,7 +313,8 @@
        (li : :fixnum)
        (chunk-eids : :list)
        (completed-epoch : :fixnum)
-       (pool-opt #f)) => :s32vector
+       (pool-opt #f)
+       (lookahead-spec #f)) => :s32vector
   (let* ((cnt (length chunk-eids))
          (sc  (pre-wired-transient-staging-stage-cap stg))
          (has-up? (and sp? (pre-wired-split-up-staging? sup-opt))))
@@ -449,28 +452,107 @@
                                     e s kind rc))))))
                 (if direct?
                   ;; True N:M non-blocking async Direct `F_NOCACHE` sub-stripe staging
-                  ;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §9):
+                  ;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §9-§10):
                   ;; splits each `(gate, up, down)` slice into `640 KiB` NVMe-aligned stripes
                   ;; via unified `gpu-prog-copy-mmap-stripes-async!` (unbounded by SMP carrier
-                  ;; count `M`, ZERO global `dispatch-mu` lock, ZERO SMP carrier pinning!).
+                  ;; count `M`, ZERO global `dispatch-mu` lock, ZERO SMP carrier pinning!),
+                  ;; and optionally bundles up to `2` evidence-gated Co-Router lookahead cold
+                  ;; experts for `li + 1` into the exact same parallel NVMe wave (`0 B` page
+                  ;; cache bloat, Belady `slot-layer < li` non-clobber!).
                   (let* ((st-sz  +actor-staging-nvme-stripe-bytes+)
-                         (ng     (actor-staging-stripe-count fgs st-sz))
-                         (nu     (actor-staging-stripe-count fus st-sz))
-                         (nd     (actor-staging-stripe-count fds st-sz))
-                         (max-io (fx* miss-n (fx+ ng (fx+ nu nd))))
-                         (tks    (make-s32vector (fxmax 1 max-io) -1))
-                         (n-tks  0))
-                    (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
-                      (let ((e (s32vector-ref miss-e i))
-                            (s (s32vector-ref miss-s i)))
-                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
-                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ up-base-off (* e fus)) sup (* s us) fus tks n-tks st-sz))
-                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
-                    (when (fx> n-tks 0)
-                      (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
-                        (when (not (fx= arc 0))
-                          (error "pre-wired-split-stage-chunk-with-preadvise!: async direct staging failed"
-                                 li n-tks arc)))))
+                         (la-nli (if (and (vector? lookahead-spec) (fx>= (vector-length lookahead-spec) 6))
+                                   (:- (vector-ref lookahead-spec 0) :fixnum) -1))
+                         (la-nl  (if (fx>= la-nli 0) (:- (vector-ref lookahead-spec 1) :fixnum) 0))
+                         (la-al  (if (fx>= la-nli 0) (vector-ref lookahead-spec 2) '()))
+                         (la-gb  (if (fx>= la-nli 0) (vector-ref lookahead-spec 3) 0))
+                         (la-ub  (if (fx>= la-nli 0) (vector-ref lookahead-spec 4) 0))
+                         (la-db  (if (fx>= la-nli 0) (vector-ref lookahead-spec 5) 0))
+                         (la-e   (make-s32vector 2 0))
+                         (la-s   (make-s32vector 2 0))
+                         (la-n   0)
+                         (la-fgs (if (and (fx>= la-nli 0) (fx< la-nli la-nl))
+                                   (pre-wired-transient-layer-gu-stride stg la-nli) 0))
+                         (la-fds (if (and (fx>= la-nli 0) (fx< la-nli la-nl))
+                                   (pre-wired-transient-layer-dn-stride stg la-nli) 0))
+                         (la-fus (if (and (fx>= la-nli 0) (fx< la-nli (vector-length uv)))
+                                   (vector-ref uv la-nli) 0)))
+                    ;; Select up to 2 Belady-safe, evidence-gated `li + 1` lookahead slots.
+                    (when (and pool-opt (pair? la-al) (fx>= la-nli 0) (fx< la-nli la-nl)
+                               (> la-fgs 0) (> la-fus 0) (> la-fds 0)
+                               (fx<= miss-n 4))
+                      (let ((lhand (pre-wired-transient-staging-ring-clock-hand stg)))
+                        (for-each
+                          (lambda (pr)
+                            (when (pair? pr)
+                              (let* ((cand-e (:- (car pr) :fixnum))
+                                     (cand-f (:- (cdr pr) :fixnum))
+                                     (in-t1? (fx>= (pre-wired-pool-lookup-slot pool-opt la-nli cand-e) 0))
+                                     (in-t2? (let ck ((s 0))
+                                               (cond ((fx>= s sc) #f)
+                                                     ((staging-ring-hit-admissible?
+                                                        (s32vector-ref rlayer s) (s32vector-ref reid s) la-nli cand-e) #t)
+                                                     (else (ck (fx+ s 1)))))))
+                                (when (actor-staging-lookahead-admissible?
+                                        #t in-t1? in-t2? li la-nli la-nl miss-n 4 la-n 2 cand-f 2)
+                                  (let lscan ((tries 0) (cur lhand))
+                                    (when (fx< tries sc)
+                                      (if (staging-ring-lookahead-slot-safe?
+                                            (not (fx= (u8vector-ref pinned cur) 0))
+                                            (s32vector-ref rep cur)
+                                            completed-epoch
+                                            (s32vector-ref rlayer cur)
+                                            li)
+                                        (begin
+                                          (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur)
+                                          (u8vector-set! pinned cur 1)
+                                          (s32vector-set! rlayer cur la-nli)
+                                          (s32vector-set! reid cur cand-e)
+                                          (s32vector-set! la-e la-n cand-e)
+                                          (s32vector-set! la-s la-n cur)
+                                          (set! la-n (fx+ la-n 1))
+                                          (when (fx< used-n sc)
+                                            (s32vector-set! rused used-n cur)
+                                            (set! used-n (fx+ used-n 1)))
+                                          (set! lhand (fxremainder (fx+ cur 1) sc)))
+                                        (lscan (fx+ tries 1) (fxremainder (fx+ cur 1) sc)))))))))
+                          la-al)
+                        (when (fx> la-n 0)
+                          (set! (pre-wired-transient-staging-ring-clock-hand stg) lhand)
+                          (set! (pre-wired-transient-staging-ring-used-cnt stg) used-n))))
+                    (let* ((ng     (actor-staging-stripe-count fgs st-sz))
+                           (nu     (actor-staging-stripe-count fus st-sz))
+                           (nd     (actor-staging-stripe-count fds st-sz))
+                           (lng    (if (fx> la-n 0) (actor-staging-stripe-count la-fgs st-sz) 0))
+                           (lnu    (if (fx> la-n 0) (actor-staging-stripe-count la-fus st-sz) 0))
+                           (lnd    (if (fx> la-n 0) (actor-staging-stripe-count la-fds st-sz) 0))
+                           (max-io (fx+ (fx* miss-n (fx+ ng (fx+ nu nd)))
+                                        (fx* la-n (fx+ lng (fx+ lnu lnd)))))
+                           (tks    (make-s32vector (fxmax 1 max-io) -1))
+                           (n-tks  0))
+                      (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
+                        (let ((e (s32vector-ref miss-e i))
+                              (s (s32vector-ref miss-s i)))
+                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
+                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ up-base-off (* e fus)) sup (* s us) fus tks n-tks st-sz))
+                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
+                      (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
+                        (let ((e (s32vector-ref la-e i))
+                              (s (s32vector-ref la-s i)))
+                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-gb (* e la-fgs)) sgu (* s gs) la-fgs tks n-tks st-sz))
+                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-ub (* e la-fus)) sup (* s us) la-fus tks n-tks st-sz))
+                          (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ la-db (* e la-fds)) sdn (* s ds) la-fds tks n-tks st-sz))))
+                      (when (fx> n-tks 0)
+                        (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
+                          (when (not (fx= arc 0))
+                            (error "pre-wired-split-stage-chunk-with-preadvise!: async direct staging failed"
+                                   li n-tks arc))))
+                      ;; Publish `e2addr[la-nli]` strictly AFTER async DMA release completion (`0` torn reads!).
+                      (when (and pool-opt (fx> la-n 0))
+                        (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
+                          (pre-wired-split-sync-ind-t2-bind-slot!
+                            stg-up prog pool-opt (s32vector-ref la-s i) la-nli (s32vector-ref la-e i)))
+                        (set! (pre-wired-transient-staging-madvise-prefetches stg)
+                          (fx+ (pre-wired-transient-staging-madvise-prefetches stg) la-n)))))
                   (if (fx<= eff-w 1)
                     (let lp ((t 0))
                       (when (fx< t n-slices)

@@ -53,6 +53,20 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     lastGpuEp <= doneGpuEp and
     (cState != 1 or pEp > sEp)
 
+  pure def lookaheadPrestageAdmissible(directNc: bool, inT1: bool, inT2: bool,
+                                       li: int, nextLi: int, nLayers: int,
+                                       missN: int, maxBaseMiss: int,
+                                       laIssued: int, laCap: int,
+                                       obsFreq: int, minObsFreq: int): bool =
+    directNc and not(inT1) and not(inT2) and
+    li < nextLi and nextLi < nLayers and
+    missN >= 1 and missN <= maxBaseMiss and
+    laIssued < laCap and obsFreq >= minObsFreq
+
+  pure def lookaheadRingSlotSafe(pinned: bool, slotEp: int, doneEp: int,
+                                 slotLayer: int, curLayer: int): bool =
+    not(pinned) and slotEp <= doneEp and slotLayer < curLayer
+
   action init = all {
     stageCap' = 16,
     hostProcs' = 8,
@@ -417,6 +431,47 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     }
   }
 
+  // Quiescent cross-layer async `F_NOCACHE` lookahead pre-staging batch:
+  // bundles evidence-gated `li + 1` cold experts into the same non-blocking NVMe
+  // stripe wave as `li`'s misses while enforcing Belady non-clobber (`slotLayer < li`).
+  action stepQuiescentLookaheadBatch = {
+    nondet li = oneOf(Set(0, 5, 19, 38))
+    nondet missN = oneOf(Set(1, 2, 3, 4))
+    nondet laN = oneOf(Set(1, 2))
+    nondet obsFreq = oneOf(Set(2, 4, 8))
+    nondet vicLayer = oneOf(Set(-1, 0, 4, 18))
+    val nAct = (missN + laN) * 4
+    all {
+      completedGpuEp == lastStageGpuEp,
+      lookaheadPrestageAdmissible(true, false, false, li, li + 1, 40, missN, 4, 0, 2, obsFreq, 2),
+      lookaheadRingSlotSafe(false, completedGpuEp, completedGpuEp, vicLayer, li),
+      asyncIoInflight + nAct <= maxAsyncIoSlots,
+      stageCap' = stageCap,
+      hostProcs' = hostProcs,
+      innerStripes' = innerStripes,
+      evictMutatesVmMap' = evictMutatesVmMap,
+      chunkLen' = chunkLen,
+      activeWorkers' = activeWorkers,
+      remainingTensors' = remainingTensors,
+      workerReleasePublished' = workerReleasePublished,
+      joinAcquireFenced' = joinAcquireFenced,
+      stagedEpoch' = stagedEpoch,
+      lastStageGpuEp' = lastStageGpuEp,
+      completedGpuEp' = completedGpuEp,
+      gpuReadsTornBytes' = gpuReadsTornBytes,
+      warAliasingDetected' = false,
+      contState' = contState,
+      contInvocations' = contInvocations,
+      commitBarrierActive' = commitBarrierActive,
+      parkedActorEpoch' = parkedActorEpoch,
+      duplicateTokensEmitted' = duplicateTokensEmitted,
+      overlapWavesCompleted' = overlapWavesCompleted,
+      logicalActors' = logicalActors + nAct,
+      asyncIoInflight' = asyncIoInflight + nAct,
+      pinnedSmpCarriers' = 0,
+    }
+  }
+
   action step = any {
     stepReconfigureHostTopology,
     stepDispatchActorStaging,
@@ -429,6 +484,7 @@ module actor_staging_and_delimited_continuation_overlap_spec {
     stepDelimitedAbort,
     stepSubmitAsyncNmActorBatch,
     stepCompleteAsyncNmIo,
+    stepQuiescentLookaheadBatch,
   }
 
   val invAdaptiveWorkerBounds =
