@@ -29,6 +29,9 @@
   tile-solver-lmhead-tg-overhead-penalty
   tile-solver-paired-k-divisible?
   tile-solver-q4k-superblock-reread-factor
+  tile-solver-narrow-bn16-tg-penalty
+  tile-solver-q4k-bk128-bn32-sram-bytes
+  tile-solver-q4k-bk128-bn32-admissible?
   tile-solver-zshift-coal-factor
   tile-descriptor-predict-us)
 
@@ -206,6 +209,31 @@
       1.12
       1.0)))
 
+;; Pure Lean-bound narrow `BN <= 16` threadgroup-fragmentation & redundant-`sX`
+;; penalty (`StageSlotClosureAndWideTileAmortizationLaw.lean` Section 2):
+;; accounts for `2x` (`staged-w = 1`) and `4x` (`staged-w >= 2`) redundant activation
+;; loads and TG scheduling overhead on large `N >= 1024` matrix projections while
+;; keeping small-`N` (`N < 1024`) and non-matrix kernels strictly unpenalized.
+(def (tile-solver-narrow-bn16-tg-penalty
+       (uses-matrix? : :boolean)
+       (bn : :fixnum)
+       (staged-w : :fixnum)
+       (N : :fixnum)) => :flonum
+  (if (and uses-matrix? (fx> bn 0) (fx<= bn 16) (fx>= N 1024))
+    (if (fx>= staged-w 2) 1.45 1.20)
+    1.0))
+
+;; Pure Lean-bound SRAM footprint & admissibility for single-pass `BN=32, BK=128, 4-warp`
+;; `Q4_K` linear verify tiles (`10,560 B` SRAM -> `3` TGs/core, zero split-K barrier).
+(def (tile-solver-q4k-bk128-bn32-sram-bytes
+       (bm : :fixnum) (bn : :fixnum) (bk : :fixnum) (bank-pad : :fixnum)) => :fixnum
+  (fx* 2 (fx* (fx+ bm bn) (fx+ bk bank-pad))))
+
+(def (tile-solver-q4k-bk128-bn32-admissible?
+       (bm : :fixnum) (bn : :fixnum) (bk : :fixnum) (warps : :fixnum) (K : :fixnum)) => :boolean
+  (and (fx= bm 8) (fx= bn 32) (fx= bk 128) (fx= warps 4)
+       (fx> K 0) (fx= (fxmodulo K 128) 0)))
+
 ;; Pure Lean-bound Dual-Weight Superblock-Staged Hoisted-GEMV Calibration (`SL-3`).
 (def (tile-solver-zshift-coal-factor
        (is-zshift? : :boolean) (staged-w : :fixnum)
@@ -280,7 +308,9 @@
                         (else 1.0)))
            (sb-reread (tile-solver-q4k-superblock-reread-factor
                         mma? dt d.staged-weights bk K bn N cus))
-           (w-bytes   (* w-mult pass-w nf kf bpw coal-pen spill-pen sb-reread))
+           (bn16-pen  (tile-solver-narrow-bn16-tg-penalty
+                        mma? bn d.staged-weights N))
+           (w-bytes   (* w-mult pass-w nf kf bpw coal-pen spill-pen sb-reread bn16-pen))
            (t-w       (/ (* w-bytes 1e-3) bw-gbps))
            (staged?      (tile-kernel-descriptor-requires-half-staging? desc))
            (warps        (max 1 (tile-kernel-descriptor-warps-per-tg desc)))

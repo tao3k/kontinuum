@@ -166,6 +166,9 @@
   inram-ind-cache-b1-pruner-admissible?
   shortlist-prewarm-mode-tag-required?
   inram-prefill-effective-cert-rank
+  inram-ind-cache-prefill-stage-slots
+  inram-prefill-chunk-stage-slot
+  inram-prefill-slot-closure-complete?
   BpatGovernorRulePack.
   DflashRulePack.
   Eagle3RulePack.

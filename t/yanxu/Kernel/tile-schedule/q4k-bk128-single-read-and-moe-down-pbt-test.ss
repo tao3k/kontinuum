@@ -97,12 +97,12 @@
              (p4lm (solve-tile-dispatch-plan prof 'lm-head 'q6_k 4 262144 2816 #t #f))
              (p704 (solve-tile-dispatch-plan prof 'linear 'q4_k 8 2816 704  #t #f)))
         (check (and p4   (tile-dispatch-plan-pso-name p4))   => "mg_qmm_zshift_q4_k_m4")
-        (check (and p8q  (tile-dispatch-plan-pso-name p8q))  => "mg_qmm_pk_v8_f16_q4_k_bk128")
-        (check (and p8k  (tile-dispatch-plan-pso-name p8k))  => "mg_qmm_pk_v8_f16_q4_k_bk128")
-        (check (and p8o  (tile-dispatch-plan-pso-name p8o))  => "mg_qmm_pk_v8_f16_q4_k_bk128")
-        (check (and p8g  (tile-dispatch-plan-pso-name p8g))  => "mg_glu_pk_v8_f16_q4_k_bk128")
+        (check (and p8q  (tile-dispatch-plan-pso-name p8q))  => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
+        (check (and p8k  (tile-dispatch-plan-pso-name p8k))  => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
+        (check (and p8o  (tile-dispatch-plan-pso-name p8o))  => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
+        (check (and p8g  (tile-dispatch-plan-pso-name p8g))  => "mg_glu_pk_v8_f16_q4_k")
         (check (and p4lm (tile-dispatch-plan-pso-name p4lm)) => "mg_lmhead_pk_v8_f32_q6_k")
-        (check (and p704 (not (string=? (tile-dispatch-plan-pso-name p704) "mg_qmm_pk_v8_f16_q4_k_bk128"))) => #t)))
+        (check (and p704 (not (string=? (tile-dispatch-plan-pso-name p704) "mg_qmm_pk_v8_f32_q4_k_bk128_bn32"))) => #t)))
 
     (test-case "QK-3: Coalesced K-Quant MoE Down coverage, Hot-MoE w4 BK=128 guard & KMSL symbols"
       (for-each (lambda (dt) (check (wavefront-moe-down-coalesced-supported? dt) => #t))

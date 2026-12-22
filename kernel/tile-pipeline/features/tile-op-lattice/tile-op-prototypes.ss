@@ -555,6 +555,13 @@
              (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
                bn: 16 custom-tag: "bk128"))
            (list Fp16HighThroughput. Fp32ZeroUlp.))
+      ;; Single-pass wide-output `BN=32, BK=128, 4-warp` (`10,560 B` SRAM -> `3` TGs/core,
+      ;; exact `tid >> 2` row bijection, zero split-K reduction barrier, mandatory `Fp32ZeroUlp.`
+      ;; accumulator so single-warp K-reduction across `K >= 2048` has zero FP16 drift;
+      ;; `StageSlotClosureAndWideTileAmortizationLaw.lean` Section 2).
+      (list
+        (.cc (.mix Fp32ZeroUlp. QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
+          bn: 32 custom-tag: "bk128_bn32"))
       ;; Single-Read Half-Superblock `BK=128, BN=16, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
       ;; dual-weight `Q4_K` SwiGLU verify MMA tiles (`Pillar7Bk128DualWeightTilePhysicsAndAstRescueLaw.lean`).
       (map (lambda (prec-m)

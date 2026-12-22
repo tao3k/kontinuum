@@ -225,6 +225,7 @@
     "mg_qmm_pk_v8_f16_q4_k_w4"
     "mg_qmm_pk_v8_f16_q4_k_bk128"
     "mg_qmm_pk_v8_f32_q4_k_bk128"
+    "mg_qmm_pk_v8_f32_q4_k_bk128_bn32"
     "mg_glu_pk_v8_f16_q4_k_bk128"
     "mg_glu_pk_v8_f32_q4_k_bk128"
     "mg_qmm_pk_v8_f16_q5_0_w4"

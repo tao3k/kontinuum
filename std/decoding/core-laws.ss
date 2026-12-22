@@ -936,3 +936,22 @@
   (if (and (not lm?) (fx= op-end nops))
     2
     raw-rank))
+
+;; Pure Lean-bound double-buffered `stage-slot = 0/1` dyadic prefill closure laws
+;; (`StageSlotClosureAndWideTileAmortizationLaw.lean` Section 1):
+;; async dyadic small-delta prefill ping-pongs `stage-slot` `0 <-> 1` across consecutive
+;; chunks, so In-RAM `ind-cache` prewarm MUST close both slots `{0, 1}` to avoid cold
+;; misses on every odd-indexed chunk.
+(def (inram-ind-cache-prefill-stage-slots
+       (inram-strided? : :boolean)) => :list
+  (if inram-strided? '(0 1) '(0)))
+
+(def (inram-prefill-chunk-stage-slot
+       (chunk-idx : :fixnum)) => :fixnum
+  (bitwise-and (fxmax 0 chunk-idx) 1))
+
+(def (inram-prefill-slot-closure-complete?
+       (inram-strided? : :boolean)
+       (slot0-prewarmed? : :boolean)
+       (slot1-prewarmed? : :boolean)) => :boolean
+  (and slot0-prewarmed? (or (not inram-strided?) slot1-prewarmed?)))
