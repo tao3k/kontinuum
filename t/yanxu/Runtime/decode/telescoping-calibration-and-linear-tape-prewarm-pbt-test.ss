@@ -114,6 +114,6 @@
         (check (silence-warm-linear-plan-prewarm-admissible? bw) => #t))
       (check (silence-warm-linear-plan-prewarm-admissible? 9) => #f)
       (check (silence-warm-linear-plan-prewarm-admissible? 16) => #f)
-      ;; Shortlist prewarm covers all odd & even widths 2..8 and all 3 KV horizons
+      ;; Shortlist prewarm covers all odd & even widths 2..8 and all 5 dyadic Split-K horizons
       (check (silence-warm-shortlist-prewarm-widths) => '(2 3 4 5 6 7 8))
-      (check (silence-warm-shortlist-prewarm-positions) => '(0 256 1088)))))
+      (check (silence-warm-shortlist-prewarm-positions) => '(0 256 520 1088 2048)))))

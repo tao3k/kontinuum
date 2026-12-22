@@ -21,6 +21,7 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/decoding/objects dyadic-splitk-floor)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
                  emit-gqa-super-topm-f16-msl)
         "device-program.ss"
@@ -84,7 +85,8 @@
        (let ((want (cond ((fx>= (fx* base-tgs 2) 32) 2)
                          ((fx>= (fx* base-tgs 4) 32) 4)
                          (else 8))))
-         (fxmin cap-p (fxmax 1 (fxmin want (fxquotient seq-len 128))))))
+         (dyadic-splitk-floor
+           (fxmin cap-p (fxmax 1 (fxmin want (fxquotient seq-len 128)))))))
       (else
        (let* ((target-tgs (if (or (fx>= seq-len 8192)
                                   (and (fx<= q-per-tg 8) (fx>= seq-len 2048)))
@@ -94,7 +96,8 @@
                           ((fx>= (fx* base-tgs 4) target-tgs) 4)
                           ((fx>= (fx* base-tgs 8) target-tgs) 8)
                           (else 16))))
-         (fxmin cap-p (fxmax 1 (fxmin want (fxquotient seq-len 128)))))))))
+         (dyadic-splitk-floor
+           (fxmin cap-p (fxmax 1 (fxmin want (fxquotient seq-len 128))))))))))
 
 (defstruct mimo-flash-layer-slot
   ((layer-idx       : :fixnum)

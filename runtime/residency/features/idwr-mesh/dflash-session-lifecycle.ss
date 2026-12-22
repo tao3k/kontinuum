@@ -30,11 +30,12 @@
                  model-session-vocab-size
                  model-session-eos-ids)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos
+                 gpu-prog-pos gpu-prog-op-count
                  gpu-program-last-plan-linear?
                  gpu-program-last-plan-linear?-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder? graph-tape-set-shortlist! graph-tape-clear-shortlist!
+                 graph-tape-encoder-pre-submit-hook graph-tape-run-pre-submit!
                  graph-tape-encoder-cache-hits graph-tape-encoder-cache-hits-set!
                  graph-tape-encoder-cache-misses graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
@@ -218,7 +219,10 @@
                                 (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
                                 (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
-                                (sl-pos       ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions))))
+                                (sl-pos-raw   ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions)))
+                                (sl-pos       (if cs32
+                                                sl-pos-raw
+                                                (filter (lambda (p) (not (fx= p 256))) sl-pos-raw))))
                            (dynamic-wind
                              (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()
@@ -238,7 +242,13 @@
                                                    (if (and cs32 (procedure? with-mode!)
                                                             (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
                                                      (with-mode! cs32 tenc #t lin? bw pos-h body)
-                                                     (body)))))
+                                                     (if (graph-tape-encoder-pre-submit-hook tenc)
+                                                       (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+                                                         (dynamic-wind
+                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h #t 0))
+                                                           body
+                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))
+                                                       (body))))))
                                              '(#f #t))))
                                        sl-widths)))
                                  sl-pos))

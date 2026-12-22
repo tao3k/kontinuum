@@ -100,7 +100,7 @@
         (check (and p8q  (tile-dispatch-plan-pso-name p8q))  => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
         (check (and p8k  (tile-dispatch-plan-pso-name p8k))  => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
         (check (and p8o  (tile-dispatch-plan-pso-name p8o))  => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
-        (check (and p8g  (tile-dispatch-plan-pso-name p8g))  => "mg_glu_pk_v8_f16_q4_k")
+        (check (and p8g  (tile-dispatch-plan-pso-name p8g))  => "mg_glu_pk_v8_f32_q4_k")
         (check (and p4lm (tile-dispatch-plan-pso-name p4lm)) => "mg_lmhead_pk_v8_f32_q6_k")
         (check (and p704 (not (string=? (tile-dispatch-plan-pso-name p704) "mg_qmm_pk_v8_f32_q4_k_bk128_bn32"))) => #t)))
 

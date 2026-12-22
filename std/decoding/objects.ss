@@ -18,6 +18,8 @@
   +cal-obs-floor+
   +prefetch-static-h-cap-mbits+
   decoding-ratio-bps
+  dyadic-splitk-floor
+  resolve-tau-observation-cert-rank
   decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal-q16
   hw-tau-bucket

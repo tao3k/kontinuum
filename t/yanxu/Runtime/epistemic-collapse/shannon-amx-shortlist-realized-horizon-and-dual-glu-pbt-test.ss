@@ -71,5 +71,5 @@
              (p4  (solve-tile-dispatch-plan hw 'gated-linear-unit 'q4_k 4 2112 2816 #t #f))
              (q4  (solve-tile-dispatch-plan hw 'linear            'q4_k 4 4096 2816 #t #f)))
         (check (tile-dispatch-plan-pso-name p2) => "mg_glu_zshift_q4_k_m2")
-        (check (tile-dispatch-plan-pso-name p4) => "mg_glu_pk_v8_f16_q4_k")
+        (check (tile-dispatch-plan-pso-name p4) => "mg_glu_pk_v8_f32_q4_k")
         (check (tile-dispatch-plan-pso-name q4) => "mg_qmm_zshift_q4_k_m4")))))

@@ -691,7 +691,11 @@
                   (for-each
                     (lambda (ck)
                       (let-values (((fl-root fl-spec wu?)
-                                    (wavefront-inram-asymmetric-row-floors #t ck B (if (eq? ck 'bounded-kl) 39322 +ir-q16-exact+))))
+                                    (wavefront-inram-asymmetric-row-floors
+                                      #t ck B
+                                      (cond ((eq? ck 'bounded-kl) 39322)
+                                            ((eq? ck 'argmax-invariant) 52431)
+                                            (else +ir-q16-exact+)))))
                         (let* ((kmin     (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
                                (base-pct (wavefront-inram-effective-union-cap-pct))
                                (ck-rank  (cond ((eq? ck 'zero-ulp-exact) 2) ((eq? ck 'argmax-invariant) 1) (else 0)))

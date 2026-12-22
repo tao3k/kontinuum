@@ -215,7 +215,7 @@
   '(2 3 4 5 6 7 8))
 
 (def (silence-warm-shortlist-prewarm-positions) => :list
-  '(0 256 1088))
+  '(0 256 520 1088 2048))
 
 ;; Pure Lean-bound Coherent Localized In-RAM Prime Token Cycle (`CE-SW-2` in
 ;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):

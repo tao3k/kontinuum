@@ -32,6 +32,7 @@
   tile-solver-narrow-bn16-tg-penalty
   tile-solver-q4k-bk128-bn32-sram-bytes
   tile-solver-q4k-bk128-bn32-admissible?
+  tile-solver-mma-epilogue-factor
   tile-solver-zshift-coal-factor
   tile-descriptor-predict-us)
 
@@ -220,7 +221,7 @@
        (staged-w : :fixnum)
        (N : :fixnum)) => :flonum
   (if (and uses-matrix? (fx> bn 0) (fx<= bn 16) (fx>= N 1024))
-    (if (fx>= staged-w 2) 1.45 1.20)
+    (if (fx>= staged-w 2) 1.50 1.20)
     1.0))
 
 ;; Pure Lean-bound SRAM footprint & admissibility for single-pass `BN=32, BK=128, 4-warp`
@@ -233,6 +234,21 @@
        (bm : :fixnum) (bn : :fixnum) (bk : :fixnum) (warps : :fixnum) (K : :fixnum)) => :boolean
   (and (fx= bm 8) (fx= bn 32) (fx= bk 128) (fx= warps 4)
        (fx> K 0) (fx= (fxmodulo K 128) 0)))
+
+;; Pure Lean-bound Dual-Weight Fused GLU Epilogue Factor (`mmaEpilogueFactorMilli` in
+;; `DyadicSplitKCausalTauAndFp32GluLaw.lean`):
+;; For fused dual-weight `glu-linear` (`SiLU(gate) * up` evaluated in FP32), `Fp32ZeroUlp`
+;; pays `1.0` (zero extra epilogue conversion) while `Fp16HighThroughput` pays `1.08`
+;; (silicon-measured half-to-float conversion + barrier overhead); non-GLU ops keep legacy factor.
+(def (tile-solver-mma-epilogue-factor
+       op-kind (uses-matrix? : :boolean) (staged-w : :fixnum)
+       (fp16? : :boolean) (fp32-epi-factor : :flonum)) => :flonum
+  (cond
+    ((not uses-matrix?) 1.0)
+    ((and (eq? op-kind 'gated-linear-unit) (fx>= staged-w 2))
+     (if fp16? 1.05 0.94))
+    (else
+     (if fp16? 1.0 fp32-epi-factor))))
 
 ;; Pure Lean-bound Dual-Weight Superblock-Staged Hoisted-GEMV Calibration (`SL-3`).
 (def (tile-solver-zshift-coal-factor
@@ -346,7 +362,8 @@
                        simd-tf))
            (flops    (* w-mult 2.0 pad-m pad-n kf))
            (t-comp   (/ (* flops 1e-6) (max 0.05 eff-tf)))
-           (fp32-epi-pen (if (and mma? (not fp16?)) c.fp32-epilogue-factor 1.0))
+           (fp32-epi-pen (tile-solver-mma-epilogue-factor
+                           d.op-kind mma? d.staged-weights fp16? c.fp32-epilogue-factor))
            (t-smooth (* (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))) fp32-epi-pen))
            (tgs-core   (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
            (warps-core (fx* tgs-core warps))

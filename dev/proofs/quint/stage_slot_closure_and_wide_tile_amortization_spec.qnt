@@ -22,7 +22,7 @@ module stage_slot_closure_and_wide_tile_amortization_spec {
 
   pure def narrowBn16PenaltyPct(usesMatrix: bool, bn: int, stagedW: int, nDim: int): int =
     if (usesMatrix and bn > 0 and bn <= 16 and nDim >= 1024)
-      (if (stagedW >= 2) 145 else 120)
+      (if (stagedW >= 2) 150 else 120)
     else
       100
 

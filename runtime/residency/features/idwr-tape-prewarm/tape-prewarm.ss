@@ -41,8 +41,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  prefill-audit-exact? set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-                 graph-tape-encoder graph-tape-compile-or-patch-range!
-                 graph-tape-encoder-tape-cache
+                 graph-tape-encoder graph-tape-encoder? graph-tape-compile-or-patch-range!
+                 graph-tape-encoder-tape-cache graph-tape-encoder-pre-submit-hook
+                 graph-tape-run-pre-submit!
                  graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan
@@ -183,11 +184,21 @@
 ;; Compile-only `CertifiedSuper32` mode-tag wrapper (`Law 21 Theorem ZR-1b`):
 ;; temporarily exposes exact `Super32` + `Split-K` `rw-tag` state during
 ;; `mimo-coalescer-prewarm-tapes!` with ZERO GPU submits and ZERO KV mutation.
+(def (%with-prewarm-presubmit-sync! tenc (nops : :fixnum) (bw : :fixnum) (pos-h : :fixnum) (run-lm? : :boolean) thunk)
+  (if (and (graph-tape-encoder? tenc) (graph-tape-encoder-pre-submit-hook tenc))
+    (dynamic-wind
+      (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h run-lm? 0))
+      thunk
+      (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0)))
+    (thunk)))
+
 (def (slot-super32-with-prewarm-mode!
        (bk : certified-super32-bank) (tenc : graph-tape-encoder)
        (run-lm? : :boolean) (lin-b1? : :boolean) (bw : :fixnum) (pos-h : :fixnum) thunk)
   (using (b bk :- certified-super32-bank)
-    (let* ((old-lm b.active-run-lm?) (old-lin b.last-b1-linear?)
+    (%with-prewarm-presubmit-sync! tenc (:- (gpu-prog-op-count b.prog) :fixnum) bw pos-h run-lm?
+      (lambda ()
+        (let* ((old-lm b.active-run-lm?) (old-lin b.last-b1-linear?)
            (old-p0 b.active-pos0)    (old-sl b.active-seq-len) (old-b b.active-batch)
            (old-pl (gpu-program-last-plan-linear? b.prog))
            (old-fl (gpu-prog-emuu-kv-valid-prefix-floor b.prog))
@@ -244,7 +255,7 @@
               (do ((k 0 (fx+ k 1))) ((fx>= k 5))
                 (u32vector-set! (certified-mimo-splitk-bundle-cls-p-ex mb) k (u32vector-ref cex k))
                 (u32vector-set! (certified-mimo-splitk-bundle-cls-p-mid mb) k (u32vector-ref cmid k)))))
-          (certified-super32-bank-sync-rw-tag! bk tenc old-lm))))))
+          (certified-super32-bank-sync-rw-tag! bk tenc old-lm))))))))
 
 ;; Compile-only Law 21 stratified dyadic prefill + mode-tagged decode + M-Cone prewarm.
 ;;   - `full-splitk? = #t` (`/warm` or post-upgrade): compiles full Split-K (`1088`/`1536`),
@@ -324,14 +335,15 @@
                                               (set! ncmp (fx+ ncmp 1))))))))))
                             (if cs32
                               (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw pos-h body)
-                              (body))))))
+                              (%with-prewarm-presubmit-sync! tenc nops bw pos-h lm-last? body))))))
                   (gpu-prog-set-stage-slot! prog 0)
                   (set! (gpu-program-wave-save-recur-in? prog) #f)
                   (set! (gpu-program-wave-gdn-readonly? prog) 0)
-                  ;; Decode/verify widths across bypass (`pos=0`), Super32 (`pos=256`), and Split-K (`pos=1088`).
-                  ;; In `fast-warm?` mode (interactive `/v1/models/warm`), compile the Turn-1 hot spine
-                  ;; synchronously and let rare widths/horizons compile lazily on first hit.
-                  (let ((dec-pos   (if fast-warm? '(0 256) '(0 256 1088)))
+                  ;; Decode/verify widths across bypass (`pos=0`), Super32 (`pos=256`, only when `cs32` active),
+                  ;; and dyadic Split-K (`pos=520, 1088`).
+                  (let ((dec-pos   (if fast-warm?
+                                     (if cs32 '(0 256) '(0))
+                                     (if cs32 '(0 256 520 1088) '(0 520 1088))))
                         (dec-specs (if fast-warm?
                                      '((1 #f #t) (1 #t #t) (2 #f #t) (4 #f #t) (8 #f #t))
                                      '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t)))))
@@ -346,7 +358,7 @@
                   ;; where `mimo-flash-select-splits` promotes `target-tgs` from 64 -> 128 on 3K-4K+ turns)
                   ;; while staying strictly below the 256 entries/layer tape-cache cap.
                   (unless fast-warm?
-                    (let ((sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                    (let ((sk-horizons (if (or (gpu-prog-has-recurrent? prog) (not cs32)) '(2048) '(1536 2048))))
                       (for-each
                         (lambda (pos-h)
                           (for-each
@@ -467,8 +479,10 @@
                   ;; pre-stitches 1-CB indirect/coalesced templates across active decode & verify widths
                   ;; and BOTH `comp? = #f` and `comp? = #t` (OOPP) + Split-K horizons (`CE-SW-5`)
                   ;; so post-4K/8K OOPP Wave-0 starts at 0 cold `ind-cache` misses!
-                  (let* ((ind-pos    (if fast-warm? '(0 256) '(0 256 1088)))
-                         (sk-ind-pos (if fast-warm? '() (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                  (let* ((ind-pos    (if fast-warm?
+                                       (if cs32 '(0 256) '(0))
+                                       (if cs32 '(0 256 520 1088) '(0 520 1088))))
+                         (sk-ind-pos (if fast-warm? '() (if (or (gpu-prog-has-recurrent? prog) (not cs32)) '(2048) '(1536 2048))))
                          (ind-bws    (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 12 16)))
                          (sk-bws     '(1 2 4 8))
                          (prewarm-ind-band!
@@ -484,7 +498,7 @@
                                                              (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv tenc (list bw) (list pos-h)))))))
                                                  (if cs32
                                                    (slot-super32-with-prewarm-mode! cs32 tenc #t lin? bw pos-h body)
-                                                   (body))))))
+                                                   (%with-prewarm-presubmit-sync! tenc nops bw pos-h #t body))))))
                                        (compile-one! #f)
                                        ;; Cover all linear-chain verify widths `1 <= bw <= 8`
                                        ;; (`TelescopingCalibrationAndLinearTapePrewarmLaw.lean` Section 2).

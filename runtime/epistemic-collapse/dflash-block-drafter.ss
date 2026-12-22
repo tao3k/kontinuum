@@ -15,6 +15,7 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/decoding/objects resolve-tau-observation-cert-rank)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/wavefront/device-program
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
@@ -336,10 +337,13 @@
 
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
-                                      (cold-tape? : :boolean)) => :void
+                                      (cold-tape? : :boolean)
+                                      (exec-cert-rank-opt : :fixnum := -1)) => :void
   (using (e eng :- dflash-block-engine)
     (when (and (not cold-tape?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
-      (let ((rk (%dflash-active-cert-rank e.prog)))
+      (let ((rk (resolve-tau-observation-cert-rank
+                  exec-cert-rank-opt
+                  (%dflash-active-cert-rank e.prog))))
         (when (fx>= rk 0)
           (let* ((ir? (%dflash-inram-strided? e.prog))
                  (cr? (%dflash-coal-ready? e.prog))

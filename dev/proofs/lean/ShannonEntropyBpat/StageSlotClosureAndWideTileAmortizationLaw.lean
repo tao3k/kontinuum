@@ -103,7 +103,7 @@ def singleTilePerWarpMmaExact (bm bn warps : Nat) : Bool :=
 /-- Narrow `BN <= 16` threadgroup-fragmentation & redundant-`sX` penalty (in percent, `100 = 1.00x`). -/
 def narrowBn16TgPenaltyPct (usesMatrix : Bool) (bn stagedW nDim : Nat) : Nat :=
   if usesMatrix && bn > 0 && bn ≤ 16 && nDim ≥ 1024 then
-    if stagedW ≥ 2 then 145 else 120
+    if stagedW ≥ 2 then 150 else 120
   else
     100
 

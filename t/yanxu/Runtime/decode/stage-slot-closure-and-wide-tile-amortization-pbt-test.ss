@@ -84,7 +84,7 @@
 
     (test-case "Narrow BN=16 TG penalty selects BN=32 BK=128 for Q4_K LINEAR and BN=64 for Q4_K SwiGLU"
       (check (tile-solver-narrow-bn16-tg-penalty #t 16 1 2560) => 1.20)
-      (check (tile-solver-narrow-bn16-tg-penalty #t 16 2 2048) => 1.45)
+      (check (tile-solver-narrow-bn16-tg-penalty #t 16 2 2048) => 1.50)
       (check (tile-solver-narrow-bn16-tg-penalty #t 32 1 2560) => 1.0)
       (check (tile-solver-narrow-bn16-tg-penalty #t 64 2 2048) => 1.0)
       (check (tile-solver-narrow-bn16-tg-penalty #t 16 1 512)  => 1.0)
@@ -95,6 +95,6 @@
              (p4-glu (solve-tile-dispatch-plan prof 'gated-linear-unit 'q4_k 4 2048 2560 #t #f))
              (p8-q6k (solve-tile-dispatch-plan prof 'linear 'q6_k 8 2560 2560 #t #f)))
         (check (and p8-lin (tile-dispatch-plan-pso-name p8-lin)) => "mg_qmm_pk_v8_f32_q4_k_bk128_bn32")
-        (check (and p8-glu (tile-dispatch-plan-pso-name p8-glu)) => "mg_glu_pk_v8_f16_q4_k")
+        (check (and p8-glu (tile-dispatch-plan-pso-name p8-glu)) => "mg_glu_pk_v8_f32_q4_k")
         (check (and p4-glu (not (string=? (tile-dispatch-plan-pso-name p4-glu) "mg_glu_pk_v8_f16_q4_k_bk128"))) => #t)
         (check (and p8-q6k (tile-dispatch-plan-pso-name p8-q6k)) => "mg_qmm_pk_v8_f16_q6_k_bk128")))))

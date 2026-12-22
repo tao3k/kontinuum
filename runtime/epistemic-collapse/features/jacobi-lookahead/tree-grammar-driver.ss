@@ -919,7 +919,8 @@
                                 (dflash-engine-observe-cert-tau!
                                   s.dflash-opt eff-vn w-ms
                                   (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
-                                  cold-tape?)
+                                  cold-tape?
+                                  crk)
                                 (when (eq? draft-src 'dflash)
                                   (dflash-engine-roi-observe!
                                     s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn)))

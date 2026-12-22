@@ -28,6 +28,8 @@
   ratio-bps-fx
   renewal-reward-dominates?
   bucket-ceil-pow2-fx
+  dyadic-splitk-floor
+  resolve-tau-observation-cert-rank
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -314,3 +316,25 @@
           ((%cfg-has-key? cfg (decoding-tunable-spec-name (:- (car xs) decoding-tunable-spec)))
            (project-feature-graph-config features cfg))
           (else (lp (cdr xs))))))))
+
+;; Pure Lean-bound Dyadic Split-K Partition Floor (`dyadicSplitKFloor` in
+;; `DyadicSplitKCausalTauAndFp32GluLaw.lean`):
+;; quantizes any positive split count onto the closed dyadic lattice `{1, 2, 4, 8, 16}`,
+;; preserving `P <= min(16, maxSplits)` and `>= 128` tokens/split while eliminating all
+;; 10 non-power-of-two cache-thrashing split counts (`5..7, 9..15`).
+(def (dyadic-splitk-floor (p : :fixnum)) => :fixnum
+  (cond
+    ((fx>= p 16) 16)
+    ((fx>= p 8)  8)
+    ((fx>= p 4)  4)
+    ((fx>= p 2)  2)
+    (else        1)))
+
+;; Pure Lean-bound Pre-Execution Causal Certificate Attribution for `tau(B)`
+;; (`resolveTauObservationCertRank` in `DyadicSplitKCausalTauAndFp32GluLaw.lean`):
+;; attributes a completed verify wave strictly to its pre-execution certificate rank
+;; when supplied (`exec-rank-opt >= 0`), invariant to post-wave entropy-sync morphing.
+(def (resolve-tau-observation-cert-rank
+       (exec-rank-opt : :fixnum)
+       (live-rank     : :fixnum)) => :fixnum
+  (if (fx>= exec-rank-opt 0) exec-rank-opt live-rank))
