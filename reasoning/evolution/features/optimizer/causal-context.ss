@@ -26,7 +26,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/encoding/json
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
@@ -675,15 +675,32 @@
             ("axes" axes-js) ("causal_frontier" frontier)))))
 
 (def (causal-opt-stratum1-delta-json-payload (sess : opt-session) (rec : opt-step-record)) => :string
-  (let* ((rep (opt-step-record-report rec)) (inc-rep (opt-session-incumbent-report sess))
-         (lsess (opt-session-lineage-session sess))
+  (let* ((spec    (opt-session-spec sess))
+         (base-rep (opt-session-baseline-report sess))
+         (rep     (opt-step-record-report rec))
+         (inc-rep (opt-session-incumbent-report sess))
+         (lsess   (opt-session-lineage-session sess))
+         (unf-b   (let ((u (.@ spec logical-unfused-bytes)))
+                    (if (and (integer? u) (> u 0)) u (OperatorEvalReport-memory-bytes base-rep))))
+         (inc-b   (max 1 (OperatorEvalReport-memory-bytes inc-rep)))
+         (inc-bw  (exact->inexact (OperatorEvalReport-achieved-gb-s inc-rep)))
+         (inc-us  (exact->inexact (OperatorEvalReport-latency-us inc-rep)))
+         (pk-bw   (exact->inexact (.@ spec peak-bandwidth-gb-s)))
+         (flops   (.@ spec workload-flops))
+         (h-min   (.@ spec entropy-floor-bytes))
          (frontier (map %move->json-obj (causal-optimizer-action-frontier sess))))
     (json->string
       (hash ("stratum" 1) ("iteration" (opt-step-record-iteration rec))
             ("outcome" (if (opt-step-record-promoted? rec) "PROMOTED" "REJECTED"))
             ("lat_us" (OperatorEvalReport-latency-us rep))
             ("active_incumbent_id" (opt-session-incumbent-node-id sess))
-            ("active_incumbent_lat_us" (OperatorEvalReport-latency-us inc-rep))
+            ("active_incumbent_lat_us" inc-us)
+            ("ceiling_regime" (symbol->string (classify-operator-ceiling-regime spec inc-rep)))
+            ("roofline_tier" (symbol->string (.call spec roofline-tier flops inc-b inc-bw)))
+            ("hier_roofline_pct" (.call spec hierarchical-roofline-pct flops inc-b inc-us inc-bw))
+            ("shannon_gain" (.call spec shannon-compression-gain unf-b inc-b))
+            ("shannon_super_roofline_mult" (.call spec shannon-super-roofline-multiplier unf-b inc-b inc-bw pk-bw))
+            ("shannon_channel_eff_pct" (.call spec shannon-channel-efficiency-pct h-min inc-b))
             ("retracted_incumbents" (causal-opt-retracted-incumbents sess))
             ("dred_retracted_taboos" (causal-opt-retracted-taboos sess))
             ("lineage_immortal_bans" (if (causal-lineage-session? lsess) (hash-length (causal-lineage-session-immortal-bans lsess)) 0))

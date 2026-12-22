@@ -142,6 +142,62 @@
     (lambda ((cur-n : :fixnum) (verify-cap : :fixnum))
       (fxmax 0 (fx- verify-cap cur-n)))
 
+  ;; Source-Channel Compression & Super-Roofline Efficiency Extensions
+  ;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1, 2 & 5):
+  ;; Composes seamlessly with `RooflineContractMixin.` and any future POO
+  ;; `ContractProtocolMixin.` via standard C4 inheritance.
+  logical-unfused-bytes: 0
+  entropy-floor-bytes:   0
+  logical-bits-per-elem: 32.0
+  shannon-headroom-eps:  0.10
+
+  shannon-coding-gain:
+    (lambda (bits-per-elem)
+      (let* ((b-eff (flmax 1.0 (exact->inexact bits-per-elem)))
+             (b-ref (flmax b-eff (exact->inexact (.@ self logical-bits-per-elem)))))
+        (fl/ b-ref b-eff)))
+
+  shannon-compression-gain:
+    (lambda (logical-unfused-bytes physical-bytes)
+      (let ((unf  (max 0 logical-unfused-bytes))
+            (phys (max 0 physical-bytes)))
+        (if (and (> phys 0) (>= unf phys))
+          (flmax 1.0 (fl/ (exact->inexact unf) (exact->inexact phys)))
+          1.0)))
+
+  shannon-effective-bandwidth-gb-s:
+    (lambda (logical-unfused-bytes physical-bytes achieved-gb-s)
+      (fl* (.call self shannon-compression-gain logical-unfused-bytes physical-bytes)
+           (exact->inexact achieved-gb-s)))
+
+  shannon-super-roofline-multiplier:
+    (lambda (logical-unfused-bytes physical-bytes achieved-gb-s peak-dram-bw-gb-s)
+      (fl/ (.call self shannon-effective-bandwidth-gb-s logical-unfused-bytes physical-bytes achieved-gb-s)
+           (flmax 1e-6 (exact->inexact peak-dram-bw-gb-s))))
+
+  shannon-channel-efficiency-pct:
+    (lambda (entropy-floor-bytes physical-bytes)
+      (let ((h-min (max 0 entropy-floor-bytes))
+            (phys  (max 0 physical-bytes)))
+        (if (and (> phys 0) (> h-min 0))
+          (flmin 100.0 (fl* 100.0 (fl/ (exact->inexact (min phys h-min)) (exact->inexact phys))))
+          100.0)))
+
+  shannon-headroom:
+    (lambda (entropy-floor-bytes physical-bytes)
+      (let ((h-min (max 0 entropy-floor-bytes))
+            (phys  (max 0 physical-bytes)))
+        (if (and (> phys 0) (> h-min 0) (> phys h-min))
+          (flmax 0.0 (flmin 1.0 (fl/ (exact->inexact (- phys h-min)) (exact->inexact phys))))
+          0.0)))
+
+  rate-distortion-admissible?:
+    (lambda (max-abs-err distortion-budget nan-inf-count)
+      (let ((err (exact->inexact max-abs-err))
+            (bud (exact->inexact distortion-budget)))
+        (if (and (fx= nan-inf-count 0) (finite? err) (fl<= err bud))
+          #t #f)))
+
   assert-rate-distortion-contract!:
     (lambda ()
       (unless (rate-distortion-contract-valid? self)

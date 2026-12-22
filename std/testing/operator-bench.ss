@@ -28,6 +28,9 @@
         :std/test/base
         (only-in :clan/poo/object .def .o .@ .call object? force-object)
         (only-in :clan/poo/type define-type Type. Record Bool Symbol List element?)
+        (only-in :tao3k/kontinuum/std/contracts/objects
+                 RooflineContractMixin.
+                 RateDistortionContractMixin.)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
@@ -53,6 +56,7 @@
   operator-config-ref
   ;; Evaluation, non-regression gate & factor attribution
   classify-operator-bottleneck
+  classify-operator-ceiling-regime
   operator-spec-two-stage?
   prepare-operator-candidate
   measure-operator-candidate
@@ -77,7 +81,7 @@
   (let ((ht (make-hash-table-eq)))
     (for-each (lambda (k) (hash-put! ht k #t))
               '(fusion transcendental memory-caching vectorization
-                occupancy pipeline-sync tiling))
+                occupancy pipeline-sync tiling shannon-coding))
     ht))
 
 (def (operator-factor-kind-known? k) => :boolean
@@ -274,6 +278,40 @@
       ((fl>= bw-ratio 0.70) 'memory-bandwidth-bound)
       (else                 'compute-or-latency-bound))))
 
+;; Composable Theoretical Ceiling Bottleneck Classifier
+;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1-4):
+;; Delegates directly to `spec`'s inherited `Std.Contracts` POO mixins
+;; (`RooflineContractMixin.` + `RateDistortionContractMixin.`) — zero duplicated
+;; math and open to future POO contract mixins!
+(def (classify-operator-ceiling-regime spec report)
+  (let* ((peak-bw  (flmax 1e-6 (exact->inexact (.@ spec peak-bandwidth-gb-s))))
+         (flops    (.@ spec workload-flops))
+         (h-floor  (.@ spec entropy-floor-bytes))
+         (phys-b   (max 1 (OperatorEvalReport-memory-bytes report)))
+         (lat-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us report))))
+         (gb-s     (exact->inexact (OperatorEvalReport-achieved-gb-s report)))
+         (tier     (.call spec roofline-tier flops phys-b gb-s))
+         (rf-hr    (.call spec roofline-headroom flops phys-b lat-us gb-s))
+         (sh-hr    (.call spec shannon-headroom h-floor phys-b))
+         (rf-eps   (exact->inexact (.@ spec roofline-headroom-eps)))
+         (sh-eps   (exact->inexact (.@ spec shannon-headroom-eps)))
+         (base-reg (classify-operator-bottleneck report peak-bw)))
+    (cond
+      ((memq base-reg '(launch-fusion-bound npu-pipe-sync-bound sfu-transcendental-bound register-reread-bound))
+       base-reg)
+      ((and (fl<= rf-hr (flmax rf-eps 0.20)) (fl> sh-hr sh-eps))
+       'dram-wall-shannon-headroom)
+      ((and (fl<= rf-hr rf-eps) (fl<= sh-hr sh-eps))
+       'theoretical-ceiling-saturated)
+      ((eq? tier 'compute-ridge)
+       'compute-ridge-bound)
+      ((eq? tier 'l2-cache-super-dram)
+       'l2-cache-super-roofline)
+      ((fl<= rf-hr 0.30)
+       'memory-bandwidth-bound)
+      (else
+       'compute-or-latency-bound))))
+
 (def (check-operator-non-regression spec baseline-rep incumbent-rep cand-rep)
   (let* ((max-err-lim (exact->inexact (.@ spec max-abs-err-budget)))
          (min-nr      (exact->inexact (.@ spec min-non-regression-ratio)))
@@ -344,21 +382,23 @@
 
 (def (%regime-matches-kind? regime kind)
   (case regime
-    ((launch-fusion-bound)      (eq? kind 'fusion))
-    ((sfu-transcendental-bound) (eq? kind 'transcendental))
-    ((register-reread-bound)    (or (eq? kind 'memory-caching) (eq? kind 'fusion)))
-    ((npu-pipe-sync-bound)      (or (eq? kind 'pipeline-sync) (eq? kind 'tiling)))
-    ((memory-bandwidth-bound)   (or (eq? kind 'memory-caching) (eq? kind 'vectorization) (eq? kind 'fusion)))
-    (else                       (or (eq? kind 'occupancy) (eq? kind 'tiling)))))
+    ((launch-fusion-bound)        (eq? kind 'fusion))
+    ((sfu-transcendental-bound)   (eq? kind 'transcendental))
+    ((register-reread-bound)      (or (eq? kind 'memory-caching) (eq? kind 'fusion)))
+    ((npu-pipe-sync-bound)        (or (eq? kind 'pipeline-sync) (eq? kind 'tiling)))
+    ((dram-wall-shannon-headroom) (or (eq? kind 'shannon-coding) (eq? kind 'memory-caching) (eq? kind 'fusion)))
+    ((compute-ridge-bound)        (or (eq? kind 'tiling) (eq? kind 'transcendental) (eq? kind 'shannon-coding)))
+    ((l2-cache-super-roofline)    (or (eq? kind 'shannon-coding) (eq? kind 'vectorization) (eq? kind 'occupancy)))
+    ((memory-bandwidth-bound)     (or (eq? kind 'shannon-coding) (eq? kind 'memory-caching) (eq? kind 'vectorization) (eq? kind 'fusion)))
+    (else                         (or (eq? kind 'occupancy) (eq? kind 'tiling)))))
 
 ;; Analyzes all observed `OperatorEvalReport` trials relative to `incumbent-rep`
 ;; and `spec`'s declared `factor-axes`. Returns a list of `OperatorFactorAttribution`
 ;; records sorted by descending optimization headroom.
 (def (diagnose-operator-factors spec incumbent-rep history-reports)
   (let* ((axes    (.@ spec factor-axes))
-         (peak-bw (exact->inexact (.@ spec peak-bandwidth-gb-s)))
          (err-lim (exact->inexact (.@ spec max-abs-err-budget)))
-         (regime  (classify-operator-bottleneck incumbent-rep peak-bw))
+         (regime  (classify-operator-ceiling-regime spec incumbent-rep))
          (inc-cfg (OperatorEvalReport-config-alist incumbent-rep))
          (inc-us  (flmax 1e-6 (OperatorEvalReport-latency-us incumbent-rep)))
          (all-reps (cons incumbent-rep history-reports)))
@@ -550,7 +590,7 @@
       (lambda ()
         (.call spec .evaluate-candidate cfg)))))
 
-(.def (OperatorVerificationSpec. self [])
+(.def (OperatorVerificationSpec. self [RooflineContractMixin. RateDistortionContractMixin.])
   operator-name: 'unspecified-operator
   backend: 'apple-metal
   baseline-config: '()
@@ -558,8 +598,7 @@
   max-abs-err-budget: 1e-4
   min-non-regression-ratio: 0.97
   min-improvement-ratio: 1.02
-  peak-bandwidth-gb-s: 150.0
-  peak-tflops: 10.0
+  .config-bits-per-elem: (lambda (_cfg) (.@ self logical-bits-per-elem))
 
   .prepare-candidate: #f
   .measure-candidate: #f
@@ -610,6 +649,7 @@
         check-non-regression:   check-operator-non-regression
         diagnose-factors:       diagnose-operator-factors
         classify-bottleneck:    classify-operator-bottleneck
+        classify-ceiling-regime: classify-operator-ceiling-regime
         format-report:          format-operator-diagnostic-report
         config-valid?:          operator-config-valid?
         config-merge:           operator-config-merge

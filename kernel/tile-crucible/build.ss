@@ -31,6 +31,7 @@
         "s-tile-lang-metal-coupled-spec"
         "s-tile-lang-superwave-specs"
         "s-tile-lang-joint-arena-spec"
+        "s-tile-lang-shannon-metal-spec"
         "s-tile-lang-crystallize"
         "s-tile-lang-champion-registry"
         "s-tile-lang-champion-hotbind"

@@ -234,7 +234,15 @@
   min-non-regression-ratio: 0.98
   min-improvement-ratio: 1.05
   peak-bandwidth-gb-s: 1600.0
+  peak-cache-bandwidth-gb-s: 6400.0
   peak-tflops: 400.0
+  workload-flops: 4294967296
+  logical-unfused-bytes: 18874368
+  entropy-floor-bytes: 7340032
+  logical-bits-per-elem: 16.0
+  .config-bits-per-elem:
+    (lambda (cfg)
+      (exact->inexact (quant-dtype->bits (operator-config-ref cfg 'quant-prologue 'fp16))))
   baseline-config: '((arena-mode . unfused-hbm-roundtrip)
                      (handoff-tier . hbm-flush)
                      (topology . fused)
@@ -258,8 +266,8 @@
         'double-buffer '(1 2) 1 'pipeline-sync
         "Ping-pong stages (1 vs 2; doubles UB/L1 pressure, unlocks MTE/Cube overlap)")
       (make-operator-factor-axis
-        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
-        "Stage 1 weight quantization (FP16 vs Q4_0 vs Q2_LM64 8x weight HBM cut)")
+        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'shannon-coding
+        "Stage 1 Shannon source-coding weight quantization (FP16 vs Q4_0 vs Q2_LM64 8x coding gain)")
       (make-operator-factor-axis
         'epilogue '(silu silu-vrec-nr exp2-poly) 'silu 'transcendental
         "Stage 1 vector epilogue (SFU silu vs 0-ULP silu-vrec-nr / exp2-poly)")
@@ -720,7 +728,13 @@
   min-non-regression-ratio: 0.96
   min-improvement-ratio: 1.03
   peak-bandwidth-gb-s: 150.0
+  peak-cache-bandwidth-gb-s: 450.0
   peak-tflops: 10.0
+  workload-flops: 58720256
+  logical-unfused-bytes: 117456896
+  entropy-floor-bytes: 67125248
+  logical-bits-per-elem: 32.0
+  .config-bits-per-elem: (lambda (_cfg) 32.0)
   baseline-config: '((arena-mode . unfused-uma-roundtrip)
                      (silu-mode . exp)
                      (vec-width . 1)

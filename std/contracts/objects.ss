@@ -19,12 +19,14 @@
         :tao3k/kontinuum/std/types/objects
         "types.ss"
         "protocols.ss"
-        "rate-distortion.ss")
+        "rate-distortion.ss"
+        "roofline.ss")
 
 (export
   (import: "types.ss")
   (import: "protocols.ss")
   (import: "rate-distortion.ss")
+  (import: "roofline.ss")
   AlgorithmEngineBase.
   AlgorithmEngineClass
   engine-describe

@@ -383,7 +383,11 @@
   min-non-regression-ratio: 0.96
   min-improvement-ratio: 1.03
   peak-bandwidth-gb-s: 150.0
+  peak-cache-bandwidth-gb-s: 450.0
   peak-tflops: 10.0
+  workload-flops: 5242880
+  logical-unfused-bytes: 8388608
+  entropy-floor-bytes: 8388608
   baseline-config: '((exp-mode . exp) (tg-size . 256) (unroll . 1))
   factor-axes:
     (list
