@@ -1,0 +1,137 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Complex Epistemic Graph Loop Halting, Multi-Obligation Dependency DAG,
+;;; Multi-Dimensional Metric Matrix & Double-Fault Self-Healing Red-Blue PBT
+;;; (`t/yanxu/Reasoning/evolution/epistemic-graph-loop-matrix-pbt-test.ss`).
+
+(import :std/test
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
+        :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-champion-registry
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-champion-hotbind
+        :tao3k/kontinuum/reasoning/evolution/optimizer)
+
+(export epistemic-graph-loop-matrix-pbt-test)
+
+(def epistemic-graph-loop-matrix-pbt-test
+  (test-suite "Complex Epistemic Graph Loop, 5-Obligation DAG & Metric Matrix PBT"
+
+    (test-case "1. 5-Obligation Dependency DAG forbids partial halt until BOTH 30x speedup AND >=55% HBM cut discharge"
+      (let* ((spec STileJointDecoderArenaAscendSpec.)
+             (sess (create-opt-session spec)))
+        ;; Reach 31.22x at 14 MiB (ONLY 22.2% HBM cut -> fails >=55% `ob-hbm-compression`!)
+        (opt-step! sess (make-opt-proposal 't1 '((arena-mode . persistent-colored) (handoff-tier . l1-resident) (m-tile . 64)) "s1" "" #t))
+        (opt-step! sess (make-opt-proposal 't2 '((topology . tri-core) (double-buffer . 2) (n-tile . 128)) "s2" "" #t))
+        ;; Verify 5-obligation Orgize AST turn packet builds cleanly & Zone-1 digest is stable
+        (let-values (((_os0 pkt0)
+                      (opt-session->lab-turn-packet sess target-speedup: 30.0 target-hbm-cut-pct: 55.0 max-launches: 1)))
+          (check (string? (.@ pkt0 zone1-prefix-digest)) => #t)
+          ;; Run Epistemic Graph Loop: MUST NOT halt on partial 4/5 discharge; Basin Refinement
+          ;; MUST push `quant-prologue=q2_lm64 + epilogue=exp2-poly` -> 61.1% HBM cut (7 MiB) & 31.23x!
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop!
+                          sess KernelFactorGuidedOptimizer.
+                          target-speedup: 30.0
+                          target-hbm-cut-pct: 55.0
+                          max-launches: 1
+                          deterministic-first?: #t
+                          safety-fuse-cap: 20)))
+            (let-values (((_os1 pkt1)
+                          (opt-session->lab-turn-packet sess target-speedup: 30.0 target-hbm-cut-pct: 55.0 max-launches: 1)))
+              (let ((m (opt-evaluate-metric-matrix
+                         spec (opt-session-incumbent-config sess) (opt-session-baseline-report sess)
+                         samples: 2 discharged-obligations: 5 total-obligations: 5)))
+                (check (.@ rcpt converged?) => #t)
+                (check (.@ rcpt halt-decision) => 'obligation-discharged)
+                ;; Must have taken >= 1 step past 31.22x/14MiB to satisfy `ob-hbm-compression`!
+                (check (fx>= (.@ rcpt total-steps) 1) => #t)
+                (check (fl>= (.@ m hbm-reduction-pct) 55.0) => #t)
+                (check (fl>= (.@ m speedup-vs-base) 30.0) => #t)
+                (check (fx= (.@ m launch-count) 1) => #t)
+                (check (string=? (.@ pkt0 zone1-prefix-digest) (.@ pkt1 zone1-prefix-digest)) => #t)))))))
+
+    (test-case "2. Unreachable 100x SLA climbs to 31.23x basin and halts scientifically via plateau/fixed-point (NOT fuse)"
+      (let* ((spec STileJointDecoderArenaAscendSpec.)
+             (sess (create-opt-session spec)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 100.0
+                        gain-epsilon: 0.01
+                        min-basin-steps: 2
+                        plateau-window: 2
+                        deterministic-first?: #t
+                        safety-fuse-cap: 40)))
+          (let ((m (opt-evaluate-metric-matrix
+                     spec (opt-session-incumbent-config sess) (opt-session-baseline-report sess)
+                     samples: 2)))
+            (check (.@ rcpt converged?) => #t)
+            (check (and (memq (.@ rcpt halt-decision)
+                              '(lyapunov-plateau-verified frontier-quiescent-fixed-point)) #t) => #t)
+            (check (fx< (.@ rcpt total-steps) 25) => #t)
+            (check (fl>= (.@ m speedup-vs-base) 30.0) => #t)))))
+
+    (test-case "3. Live Apple Metal 3 Multi-Sample Metric Matrix (p50/p95/p99, jitter, HBM cut, 0-ULP parity)"
+      (let* ((mspec STileJointMetalTwoStageArenaSpec.)
+             (b-rep (evaluate-operator-candidate mspec '()))
+             (c-opt '((arena-mode . persistent-reg-arena) (silu-mode . exp2-clamped)
+                      (vec-width . 4) (tg-size . 512) (weight-cache . smem-w) (reduce-mode . smem-tree)))
+             (m     (opt-evaluate-metric-matrix mspec c-opt b-rep samples: 3 discharged-obligations: 5 total-obligations: 5)))
+        (check (fl> (.@ m p50-us) 0.0) => #t)
+        (check (fl<= (.@ m p50-us) (.@ m p95-us)) => #t)
+        (check (fl<= (.@ m p95-us) (.@ m p99-us)) => #t)
+        (check (fl>= (.@ m tail-jitter-ratio) 1.0) => #t)
+        (check (fl> (.@ m speedup-vs-base) 1.50) => #t)
+        (check (fl> (.@ m hbm-reduction-pct) 40.0) => #t)
+        (check (fx= (.@ m launch-count) 1) => #t)
+        (check (fx= (.@ m nan-inf-count) 0) => #t)
+        (check (fl<= (.@ m max-abs-err) 3.0e-4) => #t)
+        (release-joint-metal-arena-gpu-fixtures!)))
+
+    (test-case "4. Cascading Double-Fault Self-Healing (Circuit-Breaker + 64KiB Tightening) & Cedar Veto"
+      (let* ((spec176 (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 180224))
+             (spec64  (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 65536))
+             (sess    (create-opt-session spec176)))
+        ;; 4a. Cedar governance revocation blocks immediately with 0 steps!
+        (let-values (((_s0 rcpt-gov _sum0)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 10.0 cedar-grant-live?: #f)))
+          (check (.@ rcpt-gov converged?) => #f)
+          (check (.@ rcpt-gov halt-decision) => 'blocked-on-governance)
+          (check (fx= (.@ rcpt-gov total-steps) 0) => #t))
+        ;; 4b. Converge on 176KiB -> Fault 1: Circuit-Breaker quarantine -> Heal -> Fault 2: 64KiB tighten -> Re-converge!
+        (let-values (((_s1 rcpt1 _sum1)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 10.0 deterministic-first?: #t safety-fuse-cap: 20)))
+          (let ((bad-cfg (opt-session-incumbent-config sess)))
+            (let-values (((reop1? st1 imp1 _c1)
+                          (opt-reopen-graph-loop-on-circuit-breaker!
+                            rcpt1 sess bad-cfg 5 15 target-speedup: 3.0 deterministic-first?: #t)))
+              (check reop1? => #t)
+              (check (and (member "ev-goal-certified" (.@ imp1 affected-node-ids)) #t) => #t)
+              (let-values (((_s2 rcpt2 _sum2)
+                            (opt-run-epistemic-graph-loop!
+                              sess KernelFactorGuidedOptimizer.
+                              target-speedup: 3.0 deterministic-first?: #t safety-fuse-cap: 20 initial-state: st1)))
+                (check (.@ rcpt2 converged?) => #t)
+                (check (not (equal? (opt-session-incumbent-config sess) bad-cfg)) => #t)
+                ;; Fault 2: Hardware UB cap tightened 176KiB -> 64KiB!
+                (let-values (((reop2? st2 _c2)
+                              (opt-reopen-graph-loop-on-perturbation!
+                                rcpt2 sess spec64 '("ascend-ub-cap") "ascend-ub-cap" 15 25
+                                constraint-label: "cascade-ub-64kib" target-speedup: 3.0 deterministic-first?: #t)))
+                  (check reop2? => #t)
+                  (check (.@ st2 reopen-count) => 2)
+                  (let-values (((_s3 rcpt3 _sum3)
+                                (opt-run-epistemic-graph-loop!
+                                  sess KernelFactorGuidedOptimizer.
+                                  target-speedup: 3.0 deterministic-first?: #t safety-fuse-cap: 20 initial-state: st2)))
+                    (check (.@ rcpt3 converged?) => #t)
+                    (check (fx= (.@ rcpt3 reopen-count) 2) => #t)))))))))))

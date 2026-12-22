@@ -51,6 +51,9 @@
   dispatcher-end-turn!
   dispatcher-stage-promotion!
   dispatcher-stage-constraint-revision!
+  dispatcher-record-turn-telemetry!
+  dispatcher-quarantined?
+  dispatcher-quarantined-digests
   dispatcher-active-champion
   dispatcher-status
   persist-champion-registry-bundle!
@@ -112,12 +115,35 @@
 ;; ---------------------------------------------------------------------------
 
 (def (create-quiescent-champion-dispatcher reg)
-  (.o registry:           reg
-      live-snapshot-box:  (make-atomic-box (%hb-build-live-snapshot reg))
-      in-flight-box:      (make-atomic-fxbox 0)
-      staged-ops-box:     (make-atomic-box '())
-      deferred-count-box: (make-atomic-fxbox 0)
-      commit-count-box:   (make-atomic-fxbox 0)))
+  (.o registry:                 reg
+      live-snapshot-box:        (make-atomic-box (%hb-build-live-snapshot reg))
+      in-flight-box:            (make-atomic-fxbox 0)
+      staged-ops-box:           (make-atomic-box '())
+      quarantine-digests-box:   (make-atomic-box '())
+      telemetry-tripped-box:    (make-atomic-fxbox 0)
+      deferred-count-box:       (make-atomic-fxbox 0)
+      commit-count-box:         (make-atomic-fxbox 0)))
+
+(def (dispatcher-quarantined-digests disp)
+  (atomic-box-ref (.@ disp quarantine-digests-box) (memory-order acquire)))
+
+(def (dispatcher-quarantined? disp (source-digest : :string)) => :boolean
+  (if (let lp ((xs (atomic-box-ref (.@ disp quarantine-digests-box) (memory-order acquire))))
+        (cond ((null? xs) #f)
+              ((string=? (car xs) source-digest) #t)
+              (else (lp (cdr xs)))))
+    #t #f))
+
+(def (%hb-quarantine-digest! disp (source-digest : :string)) => :void
+  (let ((qbox (.@ disp quarantine-digests-box)))
+    (let lp ()
+      (let ((cur (atomic-box-ref qbox (memory-order acquire))))
+        (unless (member source-digest cur)
+          (unless (eq? (atomic-box-compare-and-swap!
+                         qbox cur (cons source-digest cur) (memory-order acquire-release))
+                       cur)
+            (lp))))))
+  (void))
 
 (def (%hb-publish-live-snapshot! disp)
   (let* ((reg  (.@ disp registry))
@@ -142,14 +168,24 @@
   (let ((snap (atomic-box-ref (.@ disp live-snapshot-box) (memory-order acquire))))
     (%hb-alist-get (cdr snap) (%hb-key op bk))))
 
-(def (%hb-apply-staged-op! reg op-vec)
+(def (%hb-apply-staged-op! disp reg op-vec)
   (case (vector-ref op-vec 0)
     ((promote)
-     (champion-registry-promote! reg (vector-ref op-vec 1) (vector-ref op-vec 2)
-                                 require-reproducible?: #t))
+     (let ((art (vector-ref op-vec 2)))
+       (if (dispatcher-quarantined? disp (.@ art kernel-source-digest))
+         (list (cons 'admitted? #f) (cons 'reason 'champion-quarantined)
+               (cons 'kernel-source-digest (.@ art kernel-source-digest)))
+         (champion-registry-promote! reg (vector-ref op-vec 1) art
+                                     require-reproducible?: #t))))
     ((revise)
      (champion-registry-revise-constraint! reg (vector-ref op-vec 1)
                                            constraint-label: (vector-ref op-vec 2)))
+    ((circuit-break)
+     (let ((res (champion-registry-rollback-excluding-digests!
+                  reg (vector-ref op-vec 1) (vector-ref op-vec 2)
+                  (dispatcher-quarantined-digests disp))))
+       (cons (cons 'circuit-breaker-reason (vector-ref op-vec 4))
+             (cons (cons 'quarantined-digest (vector-ref op-vec 3)) res))))
     (else (list (cons 'admitted? #f) (cons 'reason 'unknown-staged-op)))))
 
 (def (%hb-drain-if-quiescent! disp)
@@ -158,7 +194,7 @@
       (if (null? ops)
         (list (cons 'quiescent-drained? #f) (cons 'committed-ops 0) (cons 'results '()))
         (let* ((reg     (.@ disp registry))
-               (results (map (lambda (opv) (%hb-apply-staged-op! reg opv)) ops))
+               (results (map (lambda (opv) (%hb-apply-staged-op! disp reg opv)) ops))
                (live-ep (%hb-publish-live-snapshot! disp)))
           (list (cons 'quiescent-drained? #t)
                 (cons 'committed-ops (length ops))
@@ -196,6 +232,10 @@
       ((not (verify-crystallized-champion-reproducible? spec artifact))
        (list (cons 'staged? #f) (cons 'committed? #f)
              (cons 'reason 'source-or-reproducibility-verification-failed)))
+      ((dispatcher-quarantined? disp (.@ artifact kernel-source-digest))
+       (list (cons 'staged? #f) (cons 'committed? #f)
+             (cons 'reason 'champion-quarantined)
+             (cons 'kernel-source-digest (.@ artifact kernel-source-digest))))
       ((fx< (.@ artifact constraint-rev)
             (champion-registry-constraint-rev reg (.@ spec operator-name) (.@ spec backend)))
        (list (cons 'staged? #f) (cons 'committed? #f) (cons 'reason 'stale-constraint-rev)))
@@ -230,6 +270,69 @@
            (ep  (%hb-publish-live-snapshot! disp)))
       (cons (cons 'staged? #f) (cons (cons 'committed? #t) (cons (cons 'live-epoch ep) res))))))
 
+;; Runtime Telemetry Circuit-Breaker & Permanent Digest Quarantine
+;; (Lean Theorem 3 in `AttributionSynergyAndCircuitBreakerSafety.lean`):
+;;   - Evaluates live silicon telemetry (`observed-us`, `parity-ok?`, `nan-inf-count`)
+;;     against the active champion's `max-allowed-us` ceiling.
+;;   - On anomaly (`nan-inf > 0` OR `not parity-ok?` OR `observed-us > max-allowed-us`):
+;;       1. Permanently quarantines the active champion's `kernel-source-digest`,
+;;       2. If `in-flight-turns > 0`, stages a zero-tear quiescent rollback without
+;;          mutating `live-snapshot-box` mid-turn,
+;;       3. If `in-flight-turns == 0`, immediately rolls back to the fastest verified
+;;          non-quarantined historical champion (or safe `'fallback-baseline`) and
+;;          publishes a fresh immutable snapshot.
+(def (dispatcher-record-turn-telemetry!
+       disp (op : :symbol) (bk : :symbol) (observed-us : :real)
+       parity-ok?: (parity-ok? : :boolean := #t)
+       nan-inf-count: (nan-inf-count : :fixnum := 0)
+       regression-ratio: (regression-ratio : :real := 1.35)
+       max-allowed-us: (explicit-max-us : :t := #f))
+  (let ((act (dispatcher-active-champion disp op bk)))
+    (if (not act)
+      (list (cons 'tripped? #f) (cons 'reason 'no-active-champion))
+      (let* ((obs      (exact->inexact observed-us))
+             (base-u   (exact->inexact (.@ act baseline-us)))
+             (max-u    (if (real? explicit-max-us)
+                         (exact->inexact explicit-max-us)
+                         (fl* base-u (exact->inexact regression-ratio))))
+             (reason   (cond
+                         ((fx> nan-inf-count 0) 'runtime-nan-inf-anomaly)
+                         ((not parity-ok?)      'runtime-parity-breach)
+                         ((or (not (finite? obs)) (fl<= obs 0.0) (fl> obs max-u))
+                          'runtime-latency-regression)
+                         (else #f))))
+        (if (not reason)
+          (list (cons 'tripped? #f)
+                (cons 'reason 'healthy)
+                (cons 'observed-us obs)
+                (cons 'max-allowed-us max-u)
+                (cons 'active-proto (.@ act proto-name)))
+          (let ((dig (.@ act kernel-source-digest)))
+            (%hb-quarantine-digest! disp dig)
+            (atomic-fxbox-fetch-add! (.@ disp telemetry-tripped-box) 1 (memory-order acquire-release))
+            (if (fx> (atomic-fxbox-ref (.@ disp in-flight-box) (memory-order acquire)) 0)
+              (begin
+                (%hb-cas-push-staged! (.@ disp staged-ops-box)
+                                      (vector 'circuit-break op bk dig reason))
+                (atomic-fxbox-fetch-add! (.@ disp deferred-count-box) 1 (memory-order acquire-release))
+                (list (cons 'tripped? #t)
+                      (cons 'staged? #t)
+                      (cons 'committed? #f)
+                      (cons 'reason reason)
+                      (cons 'quarantined-digest dig)
+                      (cons 'demoted-proto (.@ act proto-name))
+                      (cons 'in-flight-turns
+                            (atomic-fxbox-ref (.@ disp in-flight-box) (memory-order acquire)))))
+              (let* ((rb (champion-registry-rollback-excluding-digests!
+                           (.@ disp registry) op bk (dispatcher-quarantined-digests disp)))
+                     (ep (%hb-publish-live-snapshot! disp)))
+                (cons (cons 'tripped? #t)
+                      (cons (cons 'staged? #f)
+                            (cons (cons 'committed? #t)
+                                  (cons (cons 'reason reason)
+                                        (cons (cons 'quarantined-digest dig)
+                                              (cons (cons 'live-epoch ep) rb))))))))))))))
+
 (def (dispatcher-status disp) => :list
   (let ((snap (atomic-box-ref (.@ disp live-snapshot-box) (memory-order acquire))))
     (list (cons 'in-flight-turns (atomic-fxbox-ref (.@ disp in-flight-box) (memory-order acquire)))
@@ -237,7 +340,9 @@
           (cons 'live-epoch (car snap))
           (cons 'active-slot-count (length (cdr snap)))
           (cons 'total-commits (atomic-fxbox-ref (.@ disp commit-count-box) (memory-order acquire)))
-          (cons 'zero-tear-deferred-count (atomic-fxbox-ref (.@ disp deferred-count-box) (memory-order acquire))))))
+          (cons 'zero-tear-deferred-count (atomic-fxbox-ref (.@ disp deferred-count-box) (memory-order acquire)))
+          (cons 'quarantined-count (length (dispatcher-quarantined-digests disp)))
+          (cons 'circuit-breaker-trips (atomic-fxbox-ref (.@ disp telemetry-tripped-box) (memory-order acquire))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Cold-Boot Crash-Atomic Disk Bundle Persistence & Tamper-Closed Reload
@@ -465,9 +570,12 @@
   turn-lookup:              dispatcher-turn-lookup
   turn-epoch:               dispatcher-turn-epoch
   end-turn!:                dispatcher-end-turn!
-  stage-promotion!:         dispatcher-stage-promotion!
+  stage-promotion!:           dispatcher-stage-promotion!
   stage-constraint-revision!: dispatcher-stage-constraint-revision!
-  active-champion:          dispatcher-active-champion
+  record-turn-telemetry!:     dispatcher-record-turn-telemetry!
+  quarantined?:               dispatcher-quarantined?
+  quarantined-digests:        dispatcher-quarantined-digests
+  active-champion:            dispatcher-active-champion
   status:                   dispatcher-status
   persist-bundle!:          persist-champion-registry-bundle!
   reload-bundle!:           reload-champion-registry-from-bundle!)

@@ -13,16 +13,37 @@
 
 (import :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
-        "objects.ss")
+        "objects.ss"
+        "graph-loop-projection.ss")
 
 (export
   run-s-tile-operator-optimization!
   run-s-tile-operator-parallel-wave!)
 
-(def (run-s-tile-operator-optimization! spec proposer (max-iters : :fixnum := 6))
-  (let* ((sess (create-opt-session spec))
-         (hist (opt-run-loop! sess proposer max-iters)))
-    (values sess hist (opt-session-summary sess))))
+;; Driven by `agentic-ai-lab`'s Epistemic Graph Loop (ASCENT obligation discharge,
+;; Kleene frontier fixed-point, zero-headroom Lyapunov plateau, oscillation guard)
+;; instead of a hardcoded `max-iters` imperative loop (`safety-fuse` is purely a
+;; DoS upper bound).
+(def (run-s-tile-operator-optimization!
+       spec proposer
+       (safety-fuse : :fixnum := 32)
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       headroom-epsilon: (headroom-epsilon : :real := 0.02)
+       plateau-window: (plateau-window : :fixnum := 2)
+       deterministic-first?: (det-first? : :boolean := #f))
+  (let ((sess (create-opt-session spec)))
+    (let-values (((s rcpt summary)
+                  (opt-run-epistemic-graph-loop!
+                   sess proposer
+                   target-speedup: target-speedup
+                   target-roofline-pct: target-roofline-pct
+                   headroom-epsilon: headroom-epsilon
+                   plateau-window: plateau-window
+                   safety-fuse-cap: safety-fuse
+                   deterministic-first?: det-first?)))
+      (values s (reverse (opt-session-history-rev s))
+              (cons (cons 'epistemic-loop-receipt rcpt) summary)))))
 
 ;; Composes the 3 orthogonal layers with zero boundary conflation:
 ;;   1. Proposer / Agent Core (`optimizer-propose-batch` on `proposer`) selects K candidates

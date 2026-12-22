@@ -40,6 +40,7 @@
   champion-registry-constraint-rev
   champion-registry-history
   champion-registry-rollback!
+  champion-registry-rollback-excluding-digests!
   champion-registry-revise-constraint!
   champion-registry-active-artifacts
   champion-registry-snapshot-json
@@ -210,6 +211,69 @@
                              (list (cons 'rolled-back? #t)
                                    (cons 'restored-proto (.@ prev proto-name))
                                    (cons 'status 'restored-historical-champion)))))))))))
+      (if ok?
+        (cons (cons 'registry-epoch (%reg-bump-epoch! reg)) info)
+        info))))
+
+(def (%reg-digest-excluded? (dig : :string) (excluded : :list)) => :boolean
+  (if (let lp ((xs excluded))
+        (cond ((null? xs) #f)
+              ((and (string? (car xs)) (string=? (car xs) dig)) #t)
+              (else (lp (cdr xs)))))
+    #t #f))
+
+;; Atomically demotes the active champion for `(op, bk)` and restores the fastest
+;; historical champion whose `kernel-source-digest` is NOT in `excluded-digests`
+;; (or `#f` `'fallback-baseline` if none remain). Used by the runtime telemetry
+;; circuit-breaker (Lean Theorem 3 in `AttributionSynergyAndCircuitBreakerSafety.lean`).
+(def (champion-registry-rollback-excluding-digests!
+       reg (op : :symbol) (bk : :symbol) (excluded-digests : :list))
+  (let ((k   (%reg-key op bk))
+        (box (.@ reg state-box)))
+    (let-values
+        (((ok? info)
+          (%reg-cas-update! box
+            (lambda (cur-al)
+              (let ((slot (%reg-alist-get cur-al k)))
+                (if (not slot)
+                  (values cur-al #f (list (cons 'rolled-back? #f) (cons 'reason 'slot-not-found)))
+                  (let* ((prev-act (champion-slot-active-artifact slot))
+                         (prev-h   (champion-slot-history slot))
+                         (all-h    (if prev-act (cons prev-act prev-h) prev-h))
+                         (safe-h   (let lp ((xs all-h) (acc '()))
+                                     (if (null? xs)
+                                       (reverse acc)
+                                       (let ((a (car xs)))
+                                         (if (and (object? a)
+                                                  (not (%reg-digest-excluded?
+                                                         (.@ a kernel-source-digest)
+                                                         excluded-digests)))
+                                           (lp (cdr xs) (cons a acc))
+                                           (lp (cdr xs) acc))))))
+                         (best     (let lp ((xs safe-h) (b #f) (b-us 1.0e18))
+                                     (if (null? xs)
+                                       b
+                                       (let* ((a (car xs))
+                                              (u (exact->inexact (.@ a champion-us))))
+                                         (if (fl< u b-us) (lp (cdr xs) a u) (lp (cdr xs) b b-us))))))
+                         (rest-h   (if best
+                                     (let lp ((xs all-h) (acc '()))
+                                       (cond ((null? xs) (reverse acc))
+                                             ((eq? (car xs) best) (lp (cdr xs) acc))
+                                             (else (lp (cdr xs) (cons (car xs) acc)))))
+                                     all-h))
+                         (slot1    (make-champion-slot
+                                     op bk (champion-slot-active-constraint-rev slot) best rest-h)))
+                    (values (%reg-alist-put cur-al k slot1)
+                            #t
+                            (list (cons 'rolled-back? #t)
+                                  (cons 'demoted-proto (and prev-act (.@ prev-act proto-name)))
+                                  (cons 'restored-proto (and best (.@ best proto-name)))
+                                  (cons 'restored-source-digest
+                                        (and best (.@ best kernel-source-digest)))
+                                  (cons 'status (if best
+                                                  'circuit-breaker-restored-safe-history
+                                                  'fallback-baseline)))))))))))
       (if ok?
         (cons (cons 'registry-epoch (%reg-bump-epoch! reg)) info)
         info))))

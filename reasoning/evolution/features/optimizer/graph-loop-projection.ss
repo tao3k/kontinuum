@@ -1,0 +1,508 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Kontinuum `Reasoning.Evolution` Epistemic Graph-Loop Projection
+;;; (`reasoning/evolution/features/optimizer/graph-loop-projection.ss`).
+;;;
+;;; Consumes `tao3k/agentic-ai-lab/modules/graph-engine/interface` via ONE single
+;;; uniform prefix import (`ge.`), replacing hardcoded `max-iters` loops with
+;;; ASCENT obligation-discharge, Kleene frontier fixed-point, verified zero-headroom
+;;; Lyapunov plateau, state-digest oscillation detection, and bitemporal causal-cone
+;;; selective re-opening (`EpistemicGraphLoopHaltingSafety.lean` Theorems 1–4).
+;;;
+;;; Strictly Layer 6 (`Reasoning.evolution`): ZERO `runtime/*` or `kernel/*`
+;;; imports, ZERO C/FFI, ZERO `Any`, ZERO raw mutexes.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .@ .ref)
+        (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
+        (prefix-in :tao3k/agentic-ai-lab/modules/temporal-causality/interface tc.)
+        :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        "types.ss"
+        "causal-context.ss"
+        "constraint-revision.ss"
+        "objects.ss")
+
+(export
+  opt-session->obligation-graph
+  opt-session->lab-turn-packet
+  opt-evaluate-metric-matrix
+  opt-run-epistemic-graph-loop!
+  opt-reopen-graph-loop-on-perturbation!
+  opt-reopen-graph-loop-on-circuit-breaker!
+  graph-loop-projection-sealed?)
+
+(def (%glp-max-headroom (attrs : :list))
+  (let lp ((xs attrs) (m 0.0))
+    (if (null? xs)
+      m
+      (let* ((a  (car xs))
+             (sc (OperatorFactorAttribution-headroom-score a))
+             (v  (if (real? sc) (exact->inexact sc) 0.0)))
+        (lp (cdr xs) (flmax m v))))))
+
+(def (%glp-find-det-move (frontier : :list))
+  (let lp ((ms frontier))
+    (cond ((null? ms) #f)
+          ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized)
+           (car ms))
+          (else (lp (cdr ms))))))
+
+(def (%glp-lyapunov-measure (rep : OperatorEvalReport))
+  (cons (exact->inexact (OperatorEvalReport-latency-us rep))
+        (+ (OperatorEvalReport-memory-bytes rep)
+           (OperatorEvalReport-launch-count rep))))
+
+(def (%glp-correctness-clean? (rep : OperatorEvalReport)) => :boolean
+  (let ((lat (OperatorEvalReport-latency-us rep)))
+    (if (and (OperatorEvalReport-compile-ok? rep)
+             (OperatorEvalReport-parity-ok? rep)
+             (fx= (OperatorEvalReport-nan-inf-count rep) 0)
+             (real? lat) (finite? lat)
+             (fl> (exact->inexact lat) 0.0))
+      #t #f)))
+
+(def (%glp-report-clean? (rep : OperatorEvalReport)) => :boolean
+  (and (%glp-correctness-clean? rep)
+       (OperatorEvalReport-audit-ok? rep)))
+
+(def +opt-goal-obligation-ids+
+  '("ob-correctness-0ulp"
+    "ob-sram-pipe-envelope"
+    "ob-hbm-compression"
+    "ob-roofline-sla"
+    "ob-apex-release"))
+
+(def (%glp-sort-fl (xs : :list))
+  (let lp ((rem xs) (acc '()))
+    (if (null? rem)
+      (reverse acc)
+      (let pick ((ys (cdr rem)) (m (car rem)))
+        (if (null? ys)
+          (lp (let rm ((zs rem) (out '()) (done? #f))
+                (cond ((null? zs) (reverse out))
+                      ((and (not done?) (fl= (car zs) m)) (rm (cdr zs) out #t))
+                      (else (rm (cdr zs) (cons (car zs) out) done?))))
+              (cons m acc))
+          (pick (cdr ys) (if (fl< (car ys) m) (car ys) m)))))))
+
+(def (%glp-percentile (sorted : :list) (pct : :flonum))
+  (let ((n (length sorted)))
+    (if (fx= n 0)
+      0.0
+      (let ((idx (fxmin (fx- n 1)
+                        (fxmax 0 (inexact->exact (floor (fl* pct (exact->inexact (fx- n 1)))))))))
+        (list-ref sorted idx)))))
+
+;; Multi-Sample Production Metric Matrix Evaluator (`ge.EpistemicMetricSnapshot.`):
+;; Measures real p50/p95/p99 latency distribution & tail jitter ratio alongside
+;; roofline utilization, HBM compression %, launches, 0-ULP error, and pipe bubble %.
+(def (opt-evaluate-metric-matrix
+       spec (cfg : :list) (baseline-rep : OperatorEvalReport)
+       samples: (samples : :fixnum := 3)
+       discharged-obligations: (disch-n : :fixnum := 0)
+       total-obligations: (total-n : :fixnum := 5))
+  (let* ((reps    (let lp ((k (fxmax 1 samples)) (acc '()))
+                    (if (fx<= k 0)
+                      (reverse acc)
+                      (lp (fx- k 1) (cons (evaluate-operator-candidate spec cfg) acc)))))
+         (lats    (%glp-sort-fl (map (lambda (r) (exact->inexact (OperatorEvalReport-latency-us r))) reps)))
+         (p50     (%glp-percentile lats 0.50))
+         (p95     (%glp-percentile lats 0.95))
+         (p99     (%glp-percentile lats 0.99))
+         (rep0    (car reps))
+         (base-us (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us baseline-rep))))
+         (base-m  (max 1 (OperatorEvalReport-memory-bytes baseline-rep)))
+         (cand-m  (OperatorEvalReport-memory-bytes rep0))
+         (hbm-cut (fl* 100.0 (fl/ (exact->inexact (- base-m cand-m)) (exact->inexact base-m))))
+         (peak-bw (flmax 1e-6 (exact->inexact (.@ spec peak-bandwidth-gb-s))))
+         (gb-s    (if (fl> p50 1e-6)
+                    (fl/ (exact->inexact cand-m) (fl* p50 1000.0))
+                    (exact->inexact (OperatorEvalReport-achieved-gb-s rep0))))
+         (eff-gb  (flmax gb-s (exact->inexact (OperatorEvalReport-achieved-gb-s rep0))))
+         (util    (fl* 100.0 (fl/ eff-gb peak-bw)))
+         (sp      (if (fl> p50 1e-6) (fl/ base-us p50) 0.0))
+         (max-err (let lp ((xs reps) (m 0.0))
+                    (if (null? xs) m
+                      (lp (cdr xs) (flmax m (exact->inexact (OperatorEvalReport-max-abs-err (car xs))))))))
+         (bad-n   (let lp ((xs reps) (s 0))
+                    (if (null? xs) s
+                      (lp (cdr xs) (fx+ s (OperatorEvalReport-nan-inf-count (car xs))))))))
+    (ge.make-epistemic-metric-snapshot
+     p50-us: p50 p95-us: p95 p99-us: p99
+     speedup-vs-base: sp
+     achieved-gb-s: eff-gb
+     roofline-util-pct: util
+     memory-bytes: cand-m
+     hbm-reduction-pct: hbm-cut
+     launch-count: (OperatorEvalReport-launch-count rep0)
+     max-abs-err: max-err
+     nan-inf-count: bad-n
+     pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct rep0)
+     sfu-op-count: (OperatorEvalReport-sfu-op-count rep0)
+     reg-reread-count: (OperatorEvalReport-reg-reread-count rep0)
+     discharged-obligations: disch-n
+     total-obligations: total-n)))
+
+;; Project live `opt-session` state into `agentic-ai-lab`'s 5-Obligation Dependency
+;; DAG (`ob-correctness-0ulp`, `ob-sram-pipe-envelope`, `ob-hbm-compression`,
+;; `ob-roofline-sla` -> `ob-apex-release`) per Lean Theorem 5!
+(def (opt-session->obligation-graph
+       (sess : opt-session)
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       max-launches: (max-launches : :t := #f)
+       max-pipe-bubble-pct: (max-pipe-bubble-pct : :t := #f)
+       deterministic-first?: (det-first? : :boolean := #f)
+       max-frontier-moves: (max-moves : :fixnum := 12))
+  (let* ((spec     (opt-session-spec sess))
+         (base-rep (opt-session-baseline-report sess))
+         (inc-rep  (opt-session-incumbent-report sess))
+         (base-us  (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us base-rep))))
+         (inc-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
+         (sp       (fl/ base-us inc-us))
+         (base-m   (max 1 (OperatorEvalReport-memory-bytes base-rep)))
+         (inc-m    (OperatorEvalReport-memory-bytes inc-rep))
+         (hbm-cut  (fl* 100.0 (fl/ (exact->inexact (- base-m inc-m)) (exact->inexact base-m))))
+         (peak-bw  (flmax 1e-6 (exact->inexact (.@ spec peak-bandwidth-gb-s))))
+         (util-pct (fl* 100.0 (fl/ (exact->inexact (OperatorEvalReport-achieved-gb-s inc-rep)) peak-bw)))
+         (corr-ok? (%glp-correctness-clean? inc-rep))
+         (sram-ok? (and corr-ok?
+                        (OperatorEvalReport-audit-ok? inc-rep)
+                        (if (real? max-pipe-bubble-pct)
+                          (fl<= (exact->inexact (OperatorEvalReport-pipe-bubble-pct inc-rep))
+                                (exact->inexact max-pipe-bubble-pct))
+                          #t)))
+         (clean?   (and corr-ok? sram-ok?))
+         (hbm-ok?  (and clean?
+                        (if (real? target-hbm-cut-pct)
+                          (fl>= hbm-cut (exact->inexact target-hbm-cut-pct))
+                          #t)
+                        (if (fixnum? max-launches)
+                          (fx<= (OperatorEvalReport-launch-count inc-rep) max-launches)
+                          #t)))
+         (sla-ok?  (and clean?
+                        (or (and (real? target-speedup)
+                                 (fl>= sp (exact->inexact target-speedup)))
+                            (and (real? target-roofline-pct)
+                                 (fl>= util-pct (exact->inexact target-roofline-pct))))))
+         (apex-ok? (and clean? sram-ok? hbm-ok? sla-ok?))
+         (attrs    (diagnose-operator-factors spec inc-rep (opt-session-eval-reports-rev sess)))
+         (max-hr   (%glp-max-headroom attrs))
+         (front    (causal-optimizer-action-frontier sess max-moves: max-moves))
+         (f-cnt    (length front))
+         (det-mv   (and det-first? (%glp-find-det-move front)))
+         (iter     (opt-session-iteration sess))
+         (mk-ev    (lambda (id pay)
+                     (ge.make-evidence-fact id pay cut: (+ iter 1)
+                                            origin-tier: 'observed-fact endorsed?: #t)))
+         (evs      (let ((acc (list (ge.make-evidence-fact
+                                     (string-append "ev-inc-" (number->string iter))
+                                     (list (cons 'latency-us inc-us) (cons 'speedup sp) (cons 'hbm-cut hbm-cut))
+                                     cut: (+ iter 1) origin-tier: 'observed-fact endorsed?: clean?))))
+                     (when corr-ok? (set! acc (cons (mk-ev "ev-correctness-0ulp" (list (cons 'err (OperatorEvalReport-max-abs-err inc-rep)))) acc)))
+                     (when sram-ok? (set! acc (cons (mk-ev "ev-sram-pipe-ok" (list (cons 'bubble (OperatorEvalReport-pipe-bubble-pct inc-rep)))) acc)))
+                     (when hbm-ok?  (set! acc (cons (mk-ev "ev-hbm-compressed" (list (cons 'hbm-cut hbm-cut) (cons 'launches (OperatorEvalReport-launch-count inc-rep)))) acc)))
+                     (when sla-ok?  (set! acc (cons (mk-ev "ev-roofline-sla" (list (cons 'speedup sp) (cons 'util-pct util-pct))) acc)))
+                     (when apex-ok? (set! acc (cons (mk-ev "ev-goal-certified" (list (cons 'speedup sp) (cons 'hbm-cut hbm-cut) (cons 'util-pct util-pct))) acc)))
+                     acc))
+         (det-ts   (if (and det-mv (not apex-ok?))
+                     (list (ge.make-deterministic-task-node
+                            (string-append "det-attr-" (number->string iter))
+                            "ob-apex-release"
+                            "ev-goal-certified"
+                            'attribution-composite-eval
+                            (causal-frontier-move-overrides det-mv)
+                            effect-class: 'pure-cas))
+                     '()))
+         (holes    (if (and (fx> f-cnt 0) (not apex-ok?))
+                     (list (ge.make-synthesis-hole
+                            (string-append "hole-opt-" (number->string iter))
+                            "ob-apex-release"
+                            description: "Select next closed-set causal frontier move"))
+                     '()))
+         (graph    (ge.make-obligation-graph
+                    (string-append "opt-graph:" (symbol->string (.@ spec operator-name)))
+                    obligations:
+                    (list (ge.make-obligation "ob-correctness-0ulp"
+                            title: "Compile, CST audit, 0-ULP parity, 0 NaN/Inf"
+                            required-evidence-ids: '("ev-correctness-0ulp"))
+                          (ge.make-obligation "ob-sram-pipe-envelope"
+                            title: "Bounded SRAM pools and pipeline sync envelope"
+                            required-evidence-ids: '("ev-sram-pipe-ok"))
+                          (ge.make-obligation "ob-hbm-compression"
+                            title: "HBM traffic compression & single-launch arena"
+                            required-evidence-ids: '("ev-hbm-compressed")
+                            depends-on: '("ob-correctness-0ulp" "ob-sram-pipe-envelope"))
+                          (ge.make-obligation "ob-roofline-sla"
+                            title: "Target speedup / roofline utilization SLA"
+                            required-evidence-ids: '("ev-roofline-sla")
+                            depends-on: '("ob-correctness-0ulp" "ob-sram-pipe-envelope"))
+                          (ge.make-obligation "ob-apex-release"
+                            title: "All production release obligations satisfied"
+                            required-evidence-ids: '("ev-goal-certified")
+                            depends-on: '("ob-hbm-compression" "ob-roofline-sla")))
+                    evidence: evs
+                    det-tasks: det-ts
+                    synthesis-holes: holes
+                    cut: (+ iter 1))))
+    (values graph max-hr f-cnt (%glp-lyapunov-measure inc-rep) det-mv)))
+
+(def (%glp-build-loop-state
+       (sess : opt-session)
+       target-speedup target-roofline-pct target-hbm-cut-pct max-launches det-first? max-moves
+       (prev-epoch : :fixnum := 0) (prev-reopens : :fixnum := 0))
+  (let-values (((g hr fcnt lyap det-mv)
+                (opt-session->obligation-graph
+                 sess
+                 target-speedup: target-speedup
+                 target-roofline-pct: target-roofline-pct
+                 target-hbm-cut-pct: target-hbm-cut-pct
+                 max-launches: max-launches
+                 deterministic-first?: det-first?
+                 max-frontier-moves: max-moves)))
+    (ge.make-epistemic-loop-state
+     g
+     payload: (cons sess det-mv)
+     lyapunov-measure: lyap
+     max-remaining-headroom: hr
+     frontier-remaining-count: fcnt
+     perturbation-epoch: prev-epoch
+     reopen-count: prev-reopens)))
+
+(def (%glp-session-state-digest st)
+  (let* ((pay  (.ref st 'payload))
+         (sess (if (pair? pay) (car pay) pay)))
+    (list 'opt-epistemic-state.v1
+          (.ref st 'perturbation-epoch)
+          (opt-session-incumbent-config sess)
+          (hash-length (opt-session-tried-configs-ht sess))
+          (hash-length (opt-session-taboo-ht sess))
+          (.ref st 'frontier-remaining-count))))
+
+(def (opt-run-epistemic-graph-loop!
+       (sess : opt-session)
+       proposer
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       max-launches: (max-launches : :t := #f)
+       headroom-epsilon: (headroom-epsilon : :real := 0.02)
+       gain-epsilon: (gain-epsilon : :real := 0.005)
+       min-basin-steps: (min-basin-steps : :fixnum := 0)
+       plateau-window: (plateau-window : :fixnum := 2)
+       safety-fuse-cap: (safety-fuse-cap : :fixnum := 32)
+       deterministic-first?: (det-first? : :boolean := #f)
+       max-frontier-moves: (max-moves : :fixnum := 12)
+       cedar-grant-live?: (cedar-grant-live? : :boolean := #t)
+       initial-state: (explicit-state : :t := #f))
+  (let* ((policy (ge.make-epistemic-loop-policy
+                  goal-obligation-ids: +opt-goal-obligation-ids+
+                  headroom-epsilon: headroom-epsilon
+                  gain-epsilon: gain-epsilon
+                  min-basin-steps: min-basin-steps
+                  plateau-window: plateau-window
+                  safety-fuse-cap: safety-fuse-cap))
+         (st0    (or explicit-state
+                     (%glp-build-loop-state
+                      sess target-speedup target-roofline-pct target-hbm-cut-pct max-launches det-first? max-moves)))
+         (rcpt   (ge.run-epistemic-graph-loop!
+                  st0 policy
+                  state-digest-fn: %glp-session-state-digest
+                  cedar-grant-live?: cedar-grant-live?
+                  det-step-fn:
+                  (lambda (st _frontier)
+                    (let* ((pay    (.ref st 'payload))
+                           (s      (car pay))
+                           (det-mv (cdr pay)))
+                      (when det-mv
+                        (opt-step! s (make-opt-proposal
+                                      'epistemic-deterministic-attribution
+                                      (causal-frontier-move-overrides det-mv)
+                                      "deterministic-first-attribution-composite" "" #t)))
+                      (%glp-build-loop-state
+                       s target-speedup target-roofline-pct target-hbm-cut-pct max-launches det-first? max-moves
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count))))
+                  synth-step-fn:
+                  (lambda (st _frontier)
+                    (let* ((pay  (.ref st 'payload))
+                           (s    (car pay))
+                           (prop (optimizer-propose-next proposer s)))
+                      (opt-step! s prop)
+                      (%glp-build-loop-state
+                       s target-speedup target-roofline-pct target-hbm-cut-pct max-launches det-first? max-moves
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count)))))))
+    (values sess rcpt (opt-session-summary sess))))
+
+;; Delegate Multi-Obligation Org-as-Context & Two-Zone KV-Prefix-Stable Turn Packet
+;; directly to `agentic-ai-lab`'s official Orgize-AST Context System!
+(def (opt-session->lab-turn-packet
+       (sess : opt-session)
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       max-launches: (max-launches : :t := #f))
+  (let* ((spec     (opt-session-spec sess))
+         (op-s     (symbol->string (.@ spec operator-name)))
+         (bk-s     (symbol->string (.@ spec backend)))
+         (iter     (opt-session-iteration sess))
+         (org-doc  (ge.make-multi-obligation-goal-org-document
+                    (string-append "doc-opt-" op-s)
+                    (string-append "Operator Evolution DAG " op-s " (" bk-s ")")
+                    '(("ob-correctness-0ulp" "0-ULP Parity & CST Audit" "ev-correctness-0ulp" ()
+                       "Compile cleanly, pass CST/pipe/SRAM audit, 0 NaN/Inf, IEEE-754 parity.")
+                      ("ob-sram-pipe-envelope" "SRAM & Pipe Sync Envelope" "ev-sram-pipe-ok" ()
+                       "Respect physical on-chip SRAM pool budgets and keep pipe bubbles bounded.")
+                      ("ob-hbm-compression" "HBM Compression & Arena Fusion" "ev-hbm-compressed"
+                       ("ob-correctness-0ulp" "ob-sram-pipe-envelope")
+                       "Achieve required HBM byte reduction and single-launch persistent handoff.")
+                      ("ob-roofline-sla" "Roofline Speedup SLA" "ev-roofline-sla"
+                       ("ob-correctness-0ulp" "ob-sram-pipe-envelope")
+                       "Achieve target speedup or roofline bandwidth utilization.")
+                      ("ob-apex-release" "Certified Production Release" "ev-goal-certified"
+                       ("ob-hbm-compression" "ob-roofline-sla")
+                       "All coupled release obligations simultaneously satisfied."))
+                    project-id: "kontinuum")))
+    (let-values (((g _hr _fcnt _lyap _det)
+                  (opt-session->obligation-graph
+                   sess
+                   target-speedup: target-speedup
+                   target-roofline-pct: target-roofline-pct
+                   target-hbm-cut-pct: target-hbm-cut-pct
+                   max-launches: max-launches)))
+      (ge.make-epistemic-context-turn-packet
+       (string-append op-s ".org")
+       org-doc
+       evidence: (.ref g 'evidence)
+       cut: (+ iter 1)
+       generation: (+ iter 1)))))
+
+;; Selective Bitemporal Perturbation Re-Opening (Lean Theorem 4):
+;; Delegates directly to `agentic-ai-lab`'s `ge.epistemic-loop-record-perturbation-impact`
+;; (powered by `tc.agentic-ai-lab-structural-impact-analyze` + `tc.agentic-ai-lab-bitemporal-cone-assess`).
+(def (opt-reopen-graph-loop-on-perturbation!
+       prev-receipt
+       (sess : opt-session)
+       new-spec
+       (dependency-subjects : :list)
+       (mutation-subject : :string)
+       (sealed-vt : :fixnum)
+       (query-vt : :fixnum)
+       constraint-label: (label : :string := "hardware-constraint-revised")
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       max-launches: (max-launches : :t := #f)
+       deterministic-first?: (det-first? : :boolean := #f)
+       max-frontier-moves: (max-moves : :fixnum := 12))
+  (let* ((prev-st  (.ref prev-receipt 'final-state))
+         (mut      (ge.make-org-bitemporal-mutation
+                    (string-append "mut:" mutation-subject ":" (number->string query-vt))
+                    mutation-subject query-vt query-vt))
+         (cone-id  (string-append "cone:" (symbol->string (.@ new-spec operator-name))))
+         (all-subs (let ((base (if (member "ev-goal-certified" dependency-subjects)
+                                 dependency-subjects
+                                 (append dependency-subjects '("ev-goal-certified")))))
+                     (if (member mutation-subject base) base (cons mutation-subject base))))
+         (edges    (map (lambda (s) (list "ev-goal-certified" s 'depends-on))
+                        dependency-subjects)))
+    (let-values (((dirty? _raw-reop impact cone)
+                  (ge.epistemic-loop-record-perturbation-impact
+                   prev-st cone-id all-subs edges (list mutation-subject)
+                   sealed-vt sealed-vt query-vt query-vt (list mut))))
+      (if (not (and dirty? (member "ev-goal-certified" (.ref impact 'affected-node-ids))))
+        (values #f prev-st cone)
+        (begin
+          (opt-session-revise-constraint! sess new-spec constraint-label: label)
+          (let-values (((g hr fcnt lyap det-mv)
+                        (opt-session->obligation-graph
+                         sess
+                         target-speedup: target-speedup
+                         target-roofline-pct: target-roofline-pct
+                         target-hbm-cut-pct: target-hbm-cut-pct
+                         max-launches: max-launches
+                         deterministic-first?: det-first?
+                         max-frontier-moves: max-moves)))
+            (let-values (((reop? next-st _imp2 cone2)
+                          (ge.epistemic-loop-record-perturbation-impact
+                           prev-st cone-id all-subs edges (list mutation-subject)
+                           sealed-vt sealed-vt query-vt query-vt (list mut)
+                           retracted-evidence-ids: '("ev-goal-certified")
+                           new-payload: (cons sess det-mv)
+                           new-graph: g
+                           new-headroom: hr
+                           new-frontier-count: fcnt
+                           new-lyapunov: lyap)))
+              (values reop? next-st cone2))))))))
+
+;; Autonomous Self-Healing on Runtime Telemetry Circuit-Breaker Trip:
+;; When `STileQuiescentDispatcher.` quarantines a faulty champion mid-serving:
+;;   1. Permanently bans the faulty config in Lineage `noneOf` + `tried-configs-ht`,
+;;   2. Rolls back `opt-session` incumbent to baseline (or surviving safe report),
+;;   3. Emits a `tc.`/`ge.` bitemporal perturbation over `("runtime-circuit-breaker" -> "ev-goal-certified")`,
+;;   4. Selectively reopens the Epistemic Graph Loop so the LLM autonomously
+;;      synthesizes a fresh, non-quarantined replacement champion!
+(def (opt-reopen-graph-loop-on-circuit-breaker!
+       prev-receipt
+       (sess : opt-session)
+       (quarantined-cfg : :list)
+       (sealed-vt : :fixnum)
+       (query-vt : :fixnum)
+       fallback-report: (fallback-rep : :t := #f)
+       target-speedup: (target-speedup : :t := #f)
+       target-roofline-pct: (target-roofline-pct : :t := #f)
+       target-hbm-cut-pct: (target-hbm-cut-pct : :t := #f)
+       max-launches: (max-launches : :t := #f)
+       deterministic-first?: (det-first? : :boolean := #f)
+       max-frontier-moves: (max-moves : :fixnum := 12))
+  (let* ((spec    (opt-session-spec sess))
+         (prev-st (.ref prev-receipt 'final-state))
+         (lsess   (opt-session-lineage-session sess))
+         (fb-rep  (or fallback-rep (opt-session-baseline-report sess)))
+         (fb-cfg  (OperatorEvalReport-config-alist fb-rep))
+         (mut     (ge.make-org-bitemporal-mutation
+                   (string-append "mut:circuit-breaker:" (number->string query-vt))
+                   "runtime-circuit-breaker" query-vt query-vt))
+         (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
+    ;; 1. Permanently ban quarantined config in Lineage `noneOf` & session tried set
+    (when (causal-lineage-session? lsess)
+      (causal-lineage-ban-fingerprint!
+       lsess (causal-opt-cfg-fp60 quarantined-cfg 0) "runtime-circuit-breaker-quarantined"))
+    (hash-put! (opt-session-tried-configs-ht sess)
+               (call-with-output-string (lambda (p) (write quarantined-cfg p))) #t)
+    ;; 2. Roll back active incumbent to verified safe fallback
+    (set! (opt-session-incumbent-report sess) fb-rep)
+    (set! (opt-session-incumbent-config sess) fb-cfg)
+    ;; 3. Re-project ObligationGraph & selectively reopen via `agentic-ai-lab` impact analysis
+    (let-values (((g hr fcnt lyap det-mv)
+                  (opt-session->obligation-graph
+                   sess
+                   target-speedup: target-speedup
+                   target-roofline-pct: target-roofline-pct
+                   target-hbm-cut-pct: target-hbm-cut-pct
+                   max-launches: max-launches
+                   deterministic-first?: det-first?
+                   max-frontier-moves: max-moves)))
+      (let-values (((reop? next-st impact cone)
+                    (ge.epistemic-loop-record-perturbation-impact
+                     prev-st
+                     cone-id
+                     '("runtime-circuit-breaker" "active-champion" "ev-goal-certified")
+                     '(("active-champion" "runtime-circuit-breaker" depends-on)
+                       ("ev-goal-certified" "active-champion" depends-on))
+                     '("runtime-circuit-breaker")
+                     sealed-vt sealed-vt query-vt query-vt
+                     (list mut)
+                     retracted-evidence-ids: '("ev-goal-certified")
+                     new-payload: (cons sess det-mv)
+                     new-graph: g
+                     new-headroom: hr
+                     new-frontier-count: fcnt
+                     new-lyapunov: lyap)))
+        (values reop? next-st impact cone)))))
+
+(def (graph-loop-projection-sealed?) => :boolean #t)

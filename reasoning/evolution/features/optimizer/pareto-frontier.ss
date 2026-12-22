@@ -31,7 +31,7 @@
   pareto-point-dominates?
   pareto-compute-frontier-archive
   pareto-session-frontier-summary
-  pareto-generate-coupled-three-factor-moves
+  pareto-generate-attribution-frontier-moves
   pareto-frontier-sealed?)
 
 (def (%pf-sexpr->str x) => :string
@@ -72,8 +72,9 @@
            (c-lch (OperatorEvalReport-launch-count cand-rep))
            (i-lch (OperatorEvalReport-launch-count inc-rep)))
        (if (and (fl<= c-lat i-lat)
-                (< c-mem i-mem)
-                (< c-lch i-lch))
+                (<= c-mem i-mem)
+                (<= c-lch i-lch)
+                (or (< c-mem i-mem) (< c-lch i-lch)))
          (values #t 'pareto-structural-collapse)
          (values #f 'not-dominated))))))
 
@@ -145,67 +146,307 @@
           (cons 'incumbent-on-frontier? inc-on?)
           (cons 'pareto-points pts))))
 
-;; Domain-agnostic coupled 3-factor arena-synergy move generator (Lean Theorem 5):
-;; Pairs extreme untried non-taboo values across physics-coupled kind triples
-;; `(fusion x memory-caching x tiling)`, `(fusion x memory-caching x pipeline-sync)`,
-;; `(fusion x occupancy x vectorization)`, `(memory-caching x tiling x pipeline-sync)`.
+;; ---------------------------------------------------------------------------
+;; Attribution-Guided & Bottleneck-Conditioned Multi-Factor Synergy Synthesis
+;; (Lean Theorems 1, 2 & 4 in `AttributionSynergyAndCircuitBreakerSafety.lean`)
+;; ---------------------------------------------------------------------------
+
+(def (%pf-attr-by-name attrs nm)
+  (let lp ((xs attrs))
+    (cond ((null? xs) #f)
+          ((eq? (OperatorFactorAttribution-factor-name (car xs)) nm) (car xs))
+          (else (lp (cdr xs))))))
+
+(def (%pf-attr-headroom attrs nm)
+  (let ((a (%pf-attr-by-name attrs nm)))
+    (if (and a (real? (OperatorFactorAttribution-headroom-score a)))
+      (exact->inexact (OperatorFactorAttribution-headroom-score a))
+      0.0)))
+
+(def (%pf-axis-list-remove-eq xs target)
+  (let lp ((ys xs) (out '()))
+    (cond ((null? ys) (reverse out))
+          ((eq? (car ys) target) (append (reverse out) (cdr ys)))
+          (else (lp (cdr ys) (cons (car ys) out))))))
+
+(def (%pf-rank-axes-by-headroom (axes : :list) attrs)
+  (let lp ((rem axes) (acc '()))
+    (if (null? rem)
+      (reverse acc)
+      (let pick ((xs (cdr rem)) (b (car rem))
+                 (bsc (%pf-attr-headroom attrs (OperatorFactorAxis-name (car rem)))))
+        (if (null? xs)
+          (lp (%pf-axis-list-remove-eq rem b) (cons b acc))
+          (let ((sc (%pf-attr-headroom attrs (OperatorFactorAxis-name (car xs)))))
+            (if (fl> sc bsc) (pick (cdr xs) (car xs) sc) (pick (cdr xs) b bsc))))))))
+
+;; Select highest-leverage untried non-taboo value for an axis WITHOUT
+;; downgrading axes that have ALREADY moved off baseline to an empirically
+;; winning value (fixes naive `(reverse domain)` regression trap!).
+(def (%pf-smart-axis-val ax inc-cfg attrs taboo-fn)
+  (let* ((nm     (OperatorFactorAxis-name ax))
+         (dom    (OperatorFactorAxis-domain ax))
+         (defv   (OperatorFactorAxis-default-value ax))
+         (cur    (operator-config-ref inc-cfg nm defv))
+         (attr   (%pf-attr-by-name attrs nm))
+         (atabs  (if attr (OperatorFactorAttribution-taboo-values attr) '()))
+         (bad?   (lambda (v)
+                   (or (taboo-fn nm v)
+                       (and (member v atabs) #t))))
+         (best-v (and attr (OperatorFactorAttribution-best-value attr)))
+         (verd   (and attr (OperatorFactorAttribution-verdict attr))))
+    (cond
+      ;; 1. Empirical winner from prior trials that strictly beats/differs from `cur`
+      ((and best-v (not (equal? best-v cur)) (member best-v dom) (not (bad? best-v))
+            (not (eq? verd 'taboo-regression)))
+       best-v)
+      ;; 2. Already moved off baseline & empirically proven/best -> DO NOT downgrade!
+      ((and (not (equal? cur defv))
+            (or (not attr)
+                (eq? verd 'proven-gain)
+                (equal? best-v cur)))
+       #f)
+      ;; 3. Axis explored and neutral/regressing at non-default -> leave anchored
+      ((and (equal? cur defv) (eq? verd 'taboo-regression))
+       #f)
+      ;; 4. Otherwise pick highest non-default, non-cur, non-taboo value in domain
+      (else
+       (let ((non-def (let lp ((vs (reverse dom)))
+                        (cond ((null? vs) #f)
+                              ((or (equal? (car vs) cur)
+                                   (equal? (car vs) defv)
+                                   (bad? (car vs)))
+                               (lp (cdr vs)))
+                              (else (car vs))))))
+         (or non-def
+             (let lp ((vs (reverse dom)))
+               (cond ((null? vs) #f)
+                     ((or (equal? (car vs) cur) (bad? (car vs))) (lp (cdr vs)))
+                     (else (car vs))))))))))
+
+;; Bottleneck-Conditioned Kind-Triple & Kind-Pair Priority Ordering (Lean Theorems 1 & 2):
+(def (%pf-ordered-kind-triples (inc-rep : OperatorEvalReport) (peak-bw : :real))
+  (let* ((sfu?    (fx> (OperatorEvalReport-sfu-op-count inc-rep) 0))
+         (reread? (fx> (OperatorEvalReport-reg-reread-count inc-rep) 0))
+         (regime  (classify-operator-bottleneck inc-rep peak-bw)))
+    (cond
+      ((and sfu? (not reread?))
+       '((fusion transcendental pipeline-sync)
+         (fusion transcendental occupancy)
+         (pipeline-sync transcendental tiling)
+         (fusion memory-caching tiling)
+         (fusion occupancy vectorization)
+         (transcendental occupancy vectorization)
+         (fusion memory-caching pipeline-sync)
+         (memory-caching tiling pipeline-sync)))
+      ((eq? regime 'npu-pipe-sync-bound)
+       '((pipeline-sync transcendental tiling)
+         (fusion memory-caching tiling)
+         (fusion memory-caching pipeline-sync)
+         (fusion transcendental pipeline-sync)
+         (memory-caching tiling pipeline-sync)
+         (fusion transcendental occupancy)
+         (fusion occupancy vectorization)))
+      (else
+       '((fusion memory-caching tiling)
+         (fusion transcendental pipeline-sync)
+         (fusion transcendental occupancy)
+         (pipeline-sync transcendental tiling)
+         (fusion memory-caching pipeline-sync)
+         (memory-caching tiling pipeline-sync)
+         (fusion occupancy vectorization)
+         (transcendental occupancy vectorization))))))
+
+(def (%pf-ordered-kind-pairs (inc-rep : OperatorEvalReport) (peak-bw : :real))
+  (let* ((sfu?    (fx> (OperatorEvalReport-sfu-op-count inc-rep) 0))
+         (reread? (fx> (OperatorEvalReport-reg-reread-count inc-rep) 0))
+         (regime  (classify-operator-bottleneck inc-rep peak-bw)))
+    (cond
+      ((and sfu? (not reread?))
+       '((fusion . transcendental)
+         (fusion . pipeline-sync)
+         (fusion . occupancy)
+         (transcendental . occupancy)
+         (pipeline-sync . tiling)
+         (fusion . memory-caching)
+         (memory-caching . tiling)
+         (occupancy . vectorization)))
+      ((eq? regime 'npu-pipe-sync-bound)
+       '((pipeline-sync . tiling)
+         (fusion . memory-caching)
+         (memory-caching . tiling)
+         (fusion . transcendental)
+         (fusion . occupancy)
+         (occupancy . vectorization)))
+      (else
+       '((fusion . memory-caching)
+         (memory-caching . tiling)
+         (fusion . transcendental)
+         (fusion . occupancy)
+         (pipeline-sync . tiling)
+         (occupancy . vectorization))))))
+
+;; Single Unified Attribution-Guided & Bottleneck-Conditioned Multi-Factor
+;; Frontier Synthesizer (Lean Theorems 1, 2, 4 & 5 — ZERO legacy blind loops!):
+;;   1. Empirically-anchored `'attribution-synthesized` composite move,
+;;   2. Bottleneck-conditioned non-downgrading `'synergistic-three-factor` moves,
+;;   3. Bottleneck-conditioned non-downgrading `'synergistic-two-factor` moves.
 ;; Returns `(values new-moves-rev next-cnt)`.
-(def (pareto-generate-coupled-three-factor-moves
-       (axes : :list) (inc-cfg : :list)
+(def (pareto-generate-attribution-frontier-moves
+       (axes : :list) (inc-cfg : :list) (attrs : :list)
+       (inc-rep : OperatorEvalReport) (peak-bw : :real) (reports : :list)
        tried-fn taboo-fn seen-cfg
-       (start-cnt : :fixnum) (max-moves : :fixnum) (triple-budget : :fixnum := 3))
-  (let* ((hi-val (lambda (ax)
-                   (let ((nm  (OperatorFactorAxis-name ax))
-                         (cur (operator-config-ref inc-cfg (OperatorFactorAxis-name ax) #f)))
-                     (let lp ((vs (reverse (OperatorFactorAxis-domain ax))))
-                       (cond ((null? vs) #f)
-                             ((or (equal? (car vs) cur) (taboo-fn nm (car vs))) (lp (cdr vs)))
-                             (else (car vs)))))))
-         (limit  (fxmin max-moves (fx+ start-cnt triple-budget)))
+       (start-cnt : :fixnum) (max-moves : :fixnum))
+  (let* ((ranked (%pf-rank-axes-by-headroom axes attrs))
+         (rev-ax (reverse axes))
          (cnt    start-cnt)
-         (out    '()))
+         (out    '())
+         (emit!  (lambda (ovs score kind cap)
+                   (when (and (fx< cnt cap) (pair? ovs) (pair? (cdr ovs)))
+                     (let* ((cand-cfg (operator-config-merge axes inc-cfg ovs))
+                            (ckey     (%pf-sexpr->str cand-cfg)))
+                       (unless (or (hash-key? seen-cfg ckey) (tried-fn cand-cfg))
+                         (hash-put! seen-cfg ckey #t)
+                         (set! cnt (fx+ cnt 1))
+                         (set! out
+                               (cons (make-causal-frontier-move
+                                       (string-append "M" (number->string cnt))
+                                       ovs cand-cfg score kind)
+                                     out))))))))
+    ;; Stage 1: Attribution-synthesized composite + Basin Refinement (budget = 1)
+    (let ((comp-cap (fxmin max-moves (fx+ cnt 1))))
+      ;; 1a. Combine empirically best attribution values (`best-value != cur`)
+      (let ((best-ovs '()))
+        (for-each
+          (lambda (ax)
+            (let* ((nm   (OperatorFactorAxis-name ax))
+                   (dom  (OperatorFactorAxis-domain ax))
+                   (cur  (operator-config-ref inc-cfg nm (OperatorFactorAxis-default-value ax)))
+                   (attr (%pf-attr-by-name attrs nm))
+                   (bv   (and attr (OperatorFactorAttribution-best-value attr)))
+                   (atab (if attr (OperatorFactorAttribution-taboo-values attr) '())))
+              (when (and bv (not (equal? bv cur)) (member bv dom)
+                         (not (taboo-fn nm bv)) (not (member bv atab))
+                         (not (eq? (OperatorFactorAttribution-verdict attr) 'taboo-regression)))
+                (set! best-ovs (cons (cons nm bv) best-ovs)))))
+          axes)
+        (emit! (reverse best-ovs) 1.40 'attribution-synthesized comp-cap))
+      ;; 1b. Basin Refinement: once incumbent reaches single-launch fusion (`launch-count == 1`),
+      ;;     jointly optimize any remaining default-valued axes (e.g. quant-prologue + epilogue
+      ;;     on Ascend, or vec-width + weight-cache on Metal 3 after high occupancy is active!)
+      (when (and (fx< cnt comp-cap) (fx= (OperatorEvalReport-launch-count inc-rep) 1))
+        (let ((rem-def (let lp ((xs ranked) (acc '()) (n 0))
+                         (if (or (null? xs) (fx>= n 3))
+                           (reverse acc)
+                           (let* ((ax   (car xs))
+                                  (nm   (OperatorFactorAxis-name ax))
+                                  (defv (OperatorFactorAxis-default-value ax))
+                                  (cur  (operator-config-ref inc-cfg nm defv))
+                                  (v    (and (equal? cur defv)
+                                             (%pf-smart-axis-val ax inc-cfg attrs taboo-fn))))
+                             (if v
+                               (lp (cdr xs) (cons (cons nm v) acc) (fx+ n 1))
+                               (lp (cdr xs) acc n)))))))
+          (emit! rem-def 1.38 'attribution-synthesized comp-cap)))
+      ;; 1c. Combine top-3 headroom unexplored non-downgrading axes
+      (when (fx< cnt comp-cap)
+        (let ((top-ovs (let lp ((xs ranked) (acc '()) (n 0))
+                         (if (or (null? xs) (fx>= n 3))
+                           (reverse acc)
+                           (let* ((ax (car xs))
+                                  (nm (OperatorFactorAxis-name ax))
+                                  (v  (%pf-smart-axis-val ax inc-cfg attrs taboo-fn)))
+                             (if v
+                               (lp (cdr xs) (cons (cons nm v) acc) (fx+ n 1))
+                               (lp (cdr xs) acc n)))))))
+          (emit! top-ovs 1.35 'attribution-synthesized comp-cap)))
+      ;; 1c. Pair incumbent with winning non-incumbent Pareto archive deltas
+      (when (and (fx< cnt comp-cap) (pair? reports))
+        (for-each
+          (lambda (r)
+            (when (fx< cnt comp-cap)
+              (let* ((rcfg (OperatorEvalReport-config-alist r))
+                     (diff (let lp ((xs axes) (acc '()))
+                             (if (null? xs)
+                               (reverse acc)
+                               (let* ((nm (OperatorFactorAxis-name (car xs)))
+                                      (cv (operator-config-ref inc-cfg nm #f))
+                                      (rv (operator-config-ref rcfg nm #f)))
+                                 (if (and rv (not (equal? rv cv)) (not (taboo-fn nm rv)))
+                                   (lp (cdr xs) (cons (cons nm rv) acc))
+                                   (lp (cdr xs) acc)))))))
+                (emit! diff 1.32 'attribution-synthesized comp-cap))))
+          (pareto-compute-frontier-archive reports))))
+    ;; Stage 2: Bottleneck-conditioned non-downgrading coupled 3-factor moves (budget = 2)
+    (let ((tri-cap (fxmin max-moves (fx+ cnt 2))))
+      (for-each
+        (lambda (kt)
+          (when (fx< cnt tri-cap)
+            (let ((k1 (car kt)) (k2 (cadr kt)) (k3 (caddr kt)))
+              (for-each
+                (lambda (ax1)
+                  (when (and (fx< cnt tri-cap) (eq? (OperatorFactorAxis-kind ax1) k1))
+                    (let ((v1 (%pf-smart-axis-val ax1 inc-cfg attrs taboo-fn)))
+                      (when v1
+                        (for-each
+                          (lambda (ax2)
+                            (when (and (fx< cnt tri-cap) (eq? (OperatorFactorAxis-kind ax2) k2)
+                                       (not (eq? (OperatorFactorAxis-name ax1) (OperatorFactorAxis-name ax2))))
+                              (let ((v2 (%pf-smart-axis-val ax2 inc-cfg attrs taboo-fn)))
+                                (when v2
+                                  (for-each
+                                    (lambda (ax3)
+                                      (when (and (fx< cnt tri-cap) (eq? (OperatorFactorAxis-kind ax3) k3)
+                                                 (not (eq? (OperatorFactorAxis-name ax3) (OperatorFactorAxis-name ax1)))
+                                                 (not (eq? (OperatorFactorAxis-name ax3) (OperatorFactorAxis-name ax2))))
+                                        (let ((v3 (%pf-smart-axis-val ax3 inc-cfg attrs taboo-fn)))
+                                          (when v3
+                                            (emit! (list (cons (OperatorFactorAxis-name ax1) v1)
+                                                         (cons (OperatorFactorAxis-name ax2) v2)
+                                                         (cons (OperatorFactorAxis-name ax3) v3))
+                                                   1.28 'synergistic-three-factor tri-cap)))))
+                                    rev-ax)))))
+                          ranked)))))
+                ranked))))
+        (%pf-ordered-kind-triples inc-rep peak-bw)))
+    ;; Stage 3: Bottleneck-conditioned non-downgrading coupled 2-factor moves (fill to max-moves)
     (for-each
-      (lambda (kt)
-        (when (fx< cnt limit)
-          (let ((k1 (car kt)) (k2 (cadr kt)) (k3 (caddr kt)))
-            (for-each
-              (lambda (ax1)
-                (when (and (fx< cnt limit) (eq? (OperatorFactorAxis-kind ax1) k1))
-                  (let ((v1 (hi-val ax1)))
-                    (when v1
-                      (for-each
-                        (lambda (ax2)
-                          (when (and (fx< cnt limit) (eq? (OperatorFactorAxis-kind ax2) k2)
-                                     (not (eq? (OperatorFactorAxis-name ax1) (OperatorFactorAxis-name ax2))))
-                            (let ((v2 (hi-val ax2)))
-                              (when v2
-                                (for-each
-                                  (lambda (ax3)
-                                    (when (and (fx< cnt limit) (eq? (OperatorFactorAxis-kind ax3) k3)
-                                               (not (eq? (OperatorFactorAxis-name ax3) (OperatorFactorAxis-name ax1)))
-                                               (not (eq? (OperatorFactorAxis-name ax3) (OperatorFactorAxis-name ax2))))
-                                      (let ((v3 (hi-val ax3)))
-                                        (when v3
-                                          (let* ((ovs (list (cons (OperatorFactorAxis-name ax1) v1)
-                                                            (cons (OperatorFactorAxis-name ax2) v2)
-                                                            (cons (OperatorFactorAxis-name ax3) v3)))
-                                                 (cand-cfg (operator-config-merge axes inc-cfg ovs))
-                                                 (ckey (%pf-sexpr->str cand-cfg)))
-                                            (unless (or (hash-key? seen-cfg ckey) (tried-fn cand-cfg))
-                                              (hash-put! seen-cfg ckey #t)
-                                              (set! cnt (fx+ cnt 1))
-                                              (set! out
-                                                    (cons (make-causal-frontier-move
-                                                            (string-append "M" (number->string cnt))
-                                                            ovs cand-cfg 1.25 'synergistic-three-factor)
-                                                          out))))))))
-                                  (reverse axes))))))
-                        axes)))))
-              axes))))
-      '((fusion memory-caching tiling)
-        (fusion memory-caching pipeline-sync)
-        (fusion occupancy vectorization)
-        (memory-caching tiling pipeline-sync)))
+      (lambda (kp)
+        (when (fx< cnt max-moves)
+          (for-each
+            (lambda (ax1)
+              (when (and (fx< cnt max-moves) (eq? (OperatorFactorAxis-kind ax1) (car kp)))
+                (let ((v1 (%pf-smart-axis-val ax1 inc-cfg attrs taboo-fn)))
+                  (when v1
+                    (for-each
+                      (lambda (ax2)
+                        (when (and (fx< cnt max-moves) (eq? (OperatorFactorAxis-kind ax2) (cdr kp))
+                                   (not (eq? (OperatorFactorAxis-name ax1) (OperatorFactorAxis-name ax2))))
+                          (let ((v2 (%pf-smart-axis-val ax2 inc-cfg attrs taboo-fn)))
+                            (when v2
+                              (emit! (list (cons (OperatorFactorAxis-name ax1) v1)
+                                           (cons (OperatorFactorAxis-name ax2) v2))
+                                     1.18 'synergistic-two-factor max-moves)))))
+                      rev-ax)))))
+            ranked)))
+      (%pf-ordered-kind-pairs inc-rep peak-bw))
+    ;; Stage 4: Remaining high-headroom non-downgrading pairs across ranked axes
+    (when (fx< cnt max-moves)
+      (let lp-i ((xs ranked))
+        (when (and (pair? xs) (fx< cnt max-moves))
+          (let* ((ax1 (car xs))
+                 (v1  (%pf-smart-axis-val ax1 inc-cfg attrs taboo-fn)))
+            (when v1
+              (let lp-j ((ys (cdr xs)))
+                (when (and (pair? ys) (fx< cnt max-moves))
+                  (let* ((ax2 (car ys))
+                         (v2  (%pf-smart-axis-val ax2 inc-cfg attrs taboo-fn)))
+                    (when v2
+                      (emit! (list (cons (OperatorFactorAxis-name ax1) v1)
+                                   (cons (OperatorFactorAxis-name ax2) v2))
+                             1.10 'synergistic-two-factor max-moves)))
+                  (lp-j (cdr ys))))))
+          (lp-i (cdr xs)))))
     (values out cnt)))
 
 (def (pareto-frontier-sealed?) => :boolean #t)

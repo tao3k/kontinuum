@@ -292,9 +292,12 @@
       (check (s-tile-lang-crystallize-sealed?) => #t)
       (let* ((sess  (create-opt-session STileCoupledQuantRingGemmAscendSpec.))
              (front (causal-optimizer-action-frontier sess max-moves: 12))
-             (syn2  (filter (lambda (m) (eq? (causal-frontier-move-move-kind m) 'synergistic-two-factor)) front)))
-        ;; Cross-kind synergistic 2-factor moves surface high-leverage coupled pairs (`tri-core + q2_lm64`, `interval-graph + n-tile=128`)!
-        (check (fx>= (length syn2) 2) => #t)
+             (synm  (filter (lambda (m)
+                              (memq (causal-frontier-move-move-kind m)
+                                    '(attribution-synthesized synergistic-three-factor synergistic-two-factor)))
+                            front)))
+        ;; Unified attribution-guided multi-factor frontier surfaces high-leverage coupled moves!
+        (check (fx>= (length synm) 3) => #t)
         ;; Hit cliff first (`n-tile=128` under `db=2 m=64 k=64 naive-flat`) -> explicit saddle-escape pair proposes `(interval-graph, n-tile=128)`!
         (opt-step! sess (make-opt-proposal 'test '((double-buffer . 2) (m-tile . 64) (k-tile . 64)) "widen" "" #t))
         (opt-step! sess (make-opt-proposal 'test '((n-tile . 128)) "cliff" "" #t))
@@ -589,4 +592,190 @@
         (check (OperatorEvalReport-launch-count ch-r) => 1)
         (check (fl> sp 30.0) => #t)
         (check (cdr (assq 'incumbent-on-frontier? pf)) => #t)
-        (check (fx>= (cdr (assq 'frontier-size pf)) 1) => #t)))))
+        (check (fx>= (cdr (assq 'frontier-size pf)) 1) => #t)))
+
+    (test-case "15. Runtime Telemetry Circuit-Breaker, Zero-Tear Rollback & Permanent Quarantine (Lean Theorem 3)"
+      (let* ((reg   (create-s-tile-champion-registry 'circuit-breaker-pbt-reg))
+             (spec  STileJointDecoderArenaAscendSpec.)
+             (b-rep (evaluate-operator-candidate spec '()))
+             (c-s   '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                      (topology . tri-core) (double-buffer . 1) (quant-prologue . q2_lm64)
+                      (epilogue . silu-vrec-nr) (m-tile . 16) (n-tile . 64)))
+             (a-s   (crystallize-s-tile-lang-champion spec c-s (evaluate-operator-candidate spec c-s) b-rep))
+             (c-w   '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                      (topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                      (epilogue . exp2-poly) (m-tile . 64) (n-tile . 128)))
+             (a-w   (crystallize-s-tile-lang-champion spec c-w (evaluate-operator-candidate spec c-w) b-rep))
+             (gref  (lambda (al k) (cdr (assq k al))))
+             (_p1   (champion-registry-promote! reg spec a-s))
+             (_p2   (champion-registry-promote! reg spec a-w))
+             (disp  (create-quiescent-champion-dispatcher reg))
+             (t1    (dispatcher-begin-turn! disp))
+             (t2    (dispatcher-begin-turn! disp)))
+        ;; Healthy telemetry does NOT trip circuit breaker
+        (let ((ok-res (dispatcher-record-turn-telemetry!
+                        disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu 125.0
+                        parity-ok?: #t nan-inf-count: 0)))
+          (check (gref ok-res 'tripped?) => #f)
+          (check (gref ok-res 'reason) => 'healthy))
+        ;; Mid-turn NaN/Inf anomaly on `a-w` -> quarantined immediately, rollback deferred!
+        (let ((trip1 (dispatcher-record-turn-telemetry!
+                       disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu 130.0
+                       parity-ok?: #t nan-inf-count: 2)))
+          (check (gref trip1 'tripped?) => #t)
+          (check (gref trip1 'staged?) => #t)
+          (check (gref trip1 'committed?) => #f)
+          (check (gref trip1 'reason) => 'runtime-nan-inf-anomaly)
+          (check (dispatcher-quarantined? disp (.@ a-w kernel-source-digest)) => #t)
+          ;; Zero torn reads: BOTH in-flight turns & live active snapshot still see `a-w`!
+          (check (.@ (dispatcher-turn-lookup t1 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-w proto-name))
+          (check (.@ (dispatcher-turn-lookup t2 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-w proto-name))
+          (check (.@ (dispatcher-active-champion disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-w proto-name))
+          ;; Drain turn 1 -> still 1 in flight, must not drain yet
+          (check (gref (dispatcher-end-turn! disp) 'quiescent-drained?) => #f)
+          ;; Drain turn 2 -> quiescent atomic rollback to verified non-quarantined `a-s`!
+          (let ((e2 (dispatcher-end-turn! disp)))
+            (check (gref e2 'quiescent-drained?) => #t)
+            (check (.@ (dispatcher-active-champion disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                   => (.@ a-s proto-name)))
+          ;; Fail-closed re-promotion ban: `a-w` CANNOT be re-promoted once quarantined!
+          (let ((reprom (dispatcher-stage-promotion! disp spec a-w)))
+            (check (gref reprom 'staged?) => #f)
+            (check (gref reprom 'committed?) => #f)
+            (check (gref reprom 'reason) => 'champion-quarantined))
+          ;; Quiescent parity breach on `a-s` -> immediate atomic fallback to `#f` baseline
+          (let* ((trip2 (dispatcher-record-turn-telemetry!
+                          disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu 180.0
+                          parity-ok?: #f nan-inf-count: 0))
+                 (st    (dispatcher-status disp)))
+            (check (gref trip2 'tripped?) => #t)
+            (check (gref trip2 'committed?) => #t)
+            (check (gref trip2 'status) => 'fallback-baseline)
+            (check (dispatcher-active-champion disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu) => #f)
+            (check (gref st 'quarantined-count) => 2)
+            (check (gref st 'circuit-breaker-trips) => 2)))))
+
+    (test-case "16. Bottleneck-Conditioned Synergy Avoids Metal 3 smem-w Trap (Lean Theorems 1 & 2)"
+      (let* ((spec    STileJointMetalTwoStageArenaSpec.)
+             (sess    (create-opt-session spec))
+             (base-us (OperatorEvalReport-latency-us (opt-session-baseline-report sess)))
+             (front   (causal-optimizer-action-frontier sess max-moves: 12))
+             (m3      (let lp ((ms front))
+                        (cond ((null? ms) #f)
+                              ((eq? (causal-frontier-move-move-kind (car ms)) 'synergistic-three-factor)
+                               (car ms))
+                              (else (lp (cdr ms)))))))
+        (check (and m3 #t) => #t)
+        ;; First bottleneck-conditioned 3-factor Metal 3 move MUST NOT force `weight-cache=smem-w`!
+        (check (assq 'weight-cache (causal-frontier-move-overrides m3)) => #f)
+        (let* ((rec (opt-step! sess
+                      (make-opt-proposal 'b6-metal3-test
+                        (causal-frontier-move-overrides m3)
+                        "bottleneck-conditioned-metal3-3f" "" #t)))
+               (rep (opt-step-record-report rec))
+               (sp  (fl/ (exact->inexact base-us) (exact->inexact (OperatorEvalReport-latency-us rep)))))
+          (check (opt-step-record-promoted? rec) => #t)
+          (check (OperatorEvalReport-parity-ok? rep) => #t)
+          (check (OperatorEvalReport-launch-count rep) => 1)
+          (check (fl> sp 1.50) => #t))))
+
+    (test-case "17. Attribution Composite & Non-Downgrading Multi-Round Ascend Convergence (Lean Theorems 1 & 4)"
+      (let* ((spec    STileJointDecoderArenaAscendSpec.)
+             (sess    (create-opt-session spec))
+             (base-us (OperatorEvalReport-latency-us (opt-session-baseline-report sess)))
+             (f0      (causal-optimizer-action-frontier sess max-moves: 12))
+             (has-c0? (let lp ((ms f0))
+                        (cond ((null? ms) #f)
+                              ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized) #t)
+                              (else (lp (cdr ms))))))
+             (m0      (let lp ((ms f0))
+                        (cond ((null? ms) #f)
+                              ((eq? (causal-frontier-move-move-kind (car ms)) 'synergistic-three-factor) (car ms))
+                              (else (lp (cdr ms)))))))
+        (check has-c0? => #t)
+        (check (and m0 #t) => #t)
+        ;; Round 1: Apply frontier's first 3-factor move (`persistent-colored + l1-resident + n-tile=128`)
+        (let ((r1 (opt-step! sess (make-opt-proposal 'b6-ascend-r1 (causal-frontier-move-overrides m0) "r1" "" #t))))
+          (check (opt-step-record-promoted? r1) => #t)
+          ;; Round 2 frontier MUST NOT downgrade already-promoted `arena-mode` or `handoff-tier`!
+          (let* ((f1 (causal-optimizer-action-frontier sess max-moves: 12))
+                 (m1 (let lp ((ms f1))
+                       (cond ((null? ms) #f)
+                             ((eq? (causal-frontier-move-move-kind (car ms)) 'synergistic-three-factor) (car ms))
+                             (else (lp (cdr ms)))))))
+            (check (and m1 #t) => #t)
+            (check (assq 'arena-mode (causal-frontier-move-overrides m1)) => #f)
+            (check (assq 'handoff-tier (causal-frontier-move-overrides m1)) => #f)
+            (let* ((r2 (opt-step! sess (make-opt-proposal 'b6-ascend-r2 (causal-frontier-move-overrides m1) "r2" "" #t)))
+                   (f2 (causal-optimizer-action-frontier sess max-moves: 12))
+                   (m2 (let lp ((ms f2))
+                         (cond ((null? ms) #f)
+                               ((memq (causal-frontier-move-move-kind (car ms))
+                                      '(attribution-synthesized synergistic-three-factor))
+                                (car ms))
+                               (else (lp (cdr ms))))))
+                   (r3 (and m2 (opt-step! sess (make-opt-proposal 'b6-ascend-r3
+                                                 (causal-frontier-move-overrides m2) "r3" "" #t))))
+                   (inc-us (OperatorEvalReport-latency-us (opt-session-incumbent-report sess)))
+                   (sp     (fl/ (exact->inexact base-us) (exact->inexact inc-us))))
+              (check (opt-step-record-promoted? r2) => #t)
+              (check (and r3 (opt-step-record-promoted? r3)) => #t)
+              ;; 3 automatic frontier-selected moves hit > 30x certified speedup (`120.62 us`)!
+              (check (fl> sp 30.0) => #t))))))
+
+    (test-case "18. Agentic-AI-Lab Epistemic Graph Loop Halting & Bitemporal Selective Reopen (Lean Theorems 1–4)"
+      (check (graph-loop-projection-sealed?) => #t)
+      (let* ((spec176 (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 180224))
+             (spec64  (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 65536))
+             (sess    (create-opt-session spec176)))
+        ;; 18a. Deterministic-First + Obligation-Discharged halts scientifically with 0 oracle calls!
+        (let-values (((_s1 rcpt1 _sum1)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 10.0
+                        deterministic-first?: #t
+                        safety-fuse-cap: 20)))
+          (check (.@ rcpt1 converged?) => #t)
+          (check (.@ rcpt1 halt-decision) => 'obligation-discharged)
+          (check (fx= (.@ rcpt1 oracle-steps) 0) => #t)
+          (check (fx>= (.@ rcpt1 deterministic-steps) 1) => #t)
+          (check (fx< (.@ rcpt1 total-steps) 10) => #t)
+          ;; 18b. Clean bitemporal mutation on unrelated subject MUST NOT reopen!
+          (let-values (((reop-clean? _st-c _cone-c)
+                        (opt-reopen-graph-loop-on-perturbation!
+                          rcpt1 sess spec176 '("ascend-ub-cap") "unrelated-subject" 5 10)))
+            (check reop-clean? => #f))
+          ;; 18c. Dirty bitemporal mutation tightening UB 176KiB -> 64KiB MUST selectively reopen!
+          (let-values (((reop-dirty? st-reop _cone-d)
+                        (opt-reopen-graph-loop-on-perturbation!
+                          rcpt1 sess spec64 '("ascend-ub-cap") "ascend-ub-cap" 5 20
+                          constraint-label: "bitemporal-ub-64kib"
+                          target-speedup: 3.0
+                          deterministic-first?: #t)))
+            (check reop-dirty? => #t)
+            (check (.@ st-reop perturbation-epoch) => 1)
+            (check (.@ st-reop reopen-count) => 1)
+            (let-values (((_s2 rcpt2 _sum2)
+                          (opt-run-epistemic-graph-loop!
+                            sess KernelFactorGuidedOptimizer.
+                            target-speedup: 3.0
+                            deterministic-first?: #t
+                            safety-fuse-cap: 20
+                            initial-state: st-reop)))
+              (check (.@ rcpt2 converged?) => #t)
+              (check (.@ rcpt2 halt-decision) => 'obligation-discharged)
+              (check (fx= (.@ rcpt2 reopen-count) 1) => #t)
+              ;; 18d. Agentic-AI-Lab OrgContextSession Two-Zone KV-Prefix invariance + Circuit-Breaker reopen!
+              (let-values (((_os1 pkt1) (opt-session->lab-turn-packet sess target-speedup: 3.0))
+                           ((reop-cb? st-cb imp-cb _cone-cb)
+                            (opt-reopen-graph-loop-on-circuit-breaker!
+                              rcpt2 sess (opt-session-incumbent-config sess) 20 30 target-speedup: 3.0))
+                           ((_os2 pkt2) (opt-session->lab-turn-packet sess target-speedup: 3.0)))
+                (check (string? (.@ pkt1 zone1-prefix-digest)) => #t)
+                (check (string=? (.@ pkt1 zone1-prefix-digest) (.@ pkt2 zone1-prefix-digest)) => #t)
+                (check reop-cb? => #t)
+                (check (and (member "ev-goal-certified" (.@ imp-cb affected-node-ids)) #t) => #t)
+                (check (.@ st-cb reopen-count) => 2)))))))))

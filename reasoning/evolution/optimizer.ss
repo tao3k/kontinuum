@@ -11,11 +11,13 @@
 
 (import "./features/optimizer/objects.ss"
         "./features/optimizer/constraint-revision.ss"
+        "./features/optimizer/graph-loop-projection.ss"
         "./features/optimizer/wave-runner.ss"
         "./features/optimizer/superwave-mixin.ss")
 
 (export
   (import: "./features/optimizer/objects.ss")
   (import: "./features/optimizer/constraint-revision.ss")
+  (import: "./features/optimizer/graph-loop-projection.ss")
   (import: "./features/optimizer/wave-runner.ss")
   (import: "./features/optimizer/superwave-mixin.ss"))

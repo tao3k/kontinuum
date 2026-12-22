@@ -452,6 +452,14 @@
     mount: YuanxuModules
     (json-schema)
 
+  ;; ── External Agentic-AI-Lab Libraries (TemporalCausality + Context System + GraphEngine) ──
+  :load-modules (from: :tao3k/agentic-ai-lab/init ModulesSource)
+    mode: explicit
+    mount: AgenticLabModules
+    (temporal-causality)
+    (ai-agentic-context)
+    (graph-engine)
+
   ;; ── Yuanxu-Managed LLM-Task, Metal Hardware & E2E Benchmarks ──
   ;; Strictly excluded from top-level production builds via `.make-spec-without`
   ;; in `build.ss` and compiled on demand via `build.ss --benchmarks`
