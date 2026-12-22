@@ -1,0 +1,21 @@
+{
+  "name": "staging-transport-and-bucket-zero-gossip",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/objects.ss",
+    "server/epistemic-plane/features/bucket-zero-gossip/objects.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-transport-and-bucket-zero-gossip-test.ss"
+  ],
+  "fault": {
+    "anchor": "all { riskLcbMnats <= 105,",
+    "mutant": "all { riskLcbMnats <= 200,"
+  }
+}

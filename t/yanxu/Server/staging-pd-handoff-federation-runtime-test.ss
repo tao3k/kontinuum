@@ -66,7 +66,8 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/hardware-capability-probe
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-gossip-cadence)
 
 (export staging-pd-handoff-federation-runtime-test)
 
@@ -332,16 +333,18 @@
                       (lambda ()
                         (set! hdl (start-serve-ensemble-listener! st))))))
                 (check (serve-ensemble-handle? hdl) => #t)
-                (let ((hw (serve-ensemble-handle-staging-hardware-probe hdl))
-                      (cp (serve-ensemble-handle-staging-control-plane hdl))
-                      (fs (serve-ensemble-handle-staging-federation-session hdl))
-                      (ca (serve-ensemble-handle-staging-control-actor hdl)))
+                (let ((hw  (serve-ensemble-handle-staging-hardware-probe hdl))
+                      (cp  (serve-ensemble-handle-staging-control-plane hdl))
+                      (fs  (serve-ensemble-handle-staging-federation-session hdl))
+                      (ca  (serve-ensemble-handle-staging-control-actor hdl))
+                      (cad (serve-ensemble-handle-staging-federation-cadence hdl)))
                   (check (staging-hardware-capability? hw) => #t)
                   (check (staging-hardware-capability-selected-backend hw) => 'apple-tb5)
                   (check (staging-hardware-capability-iface-name hw) => "rdma_en0")
                   (check (staging-control-plane-registry? cp) => #t)
                   (check (staging-federation-session? fs) => #t)
                   (check (staging-control-actor? ca) => #t)
+                  (check (staging-federation-cadence-state? cad) => #t)
 
                   ;; Connect remote mTLS peer and auto-bootstrap canonical offer from hardware probe.
                   (let ((srv-addr (host-transport-string->address (serve-ensemble-handle-listen-addr hdl)))
@@ -354,13 +357,19 @@
                       (check sent => 1)
                       (check (%wait-until (lambda () (federation-peer-authenticated? fs did-peer))) => #t)))
 
-                  ;; Verify live `/health` telemetry exposes hardware-probe, control-plane, federation-session & control-actor.
+                  ;; Fire federation cadence tick on live serve-ensemble handle -> broadcasts Bucket-0 gossip!
+                  (let-values (((b-sent g-sent) (staging-federation-cadence-tick! cad)))
+                    (check b-sent => 0)
+                    (check g-sent => 1))
+
+                  ;; Verify live `/health` telemetry exposes hardware-probe, control-plane, federation-session, control-actor & federation-cadence.
                   (let* ((health (current-ensemble-health-payload))
                          (st-al  (and (hash-table? health) (hash-get health "staging_transport")))
                          (hw-al  (%alist-ref st-al 'hardware-probe))
                          (cp-al  (%alist-ref st-al 'control-plane))
                          (fs-al  (%alist-ref st-al 'federation-session))
-                         (ca-al  (%alist-ref st-al 'control-actor)))
+                         (ca-al  (%alist-ref st-al 'control-actor))
+                         (cd-al  (%alist-ref st-al 'federation-cadence)))
                     (check (hash-table? health) => #t)
                     (check (pair? st-al) => #t)
                     (check (%alist-ref hw-al 'selected-backend) => 'apple-tb5)
@@ -372,7 +381,10 @@
                     (check (%alist-ref fs-al 'local-did) => (serve-ensemble-handle-did hdl))
                     (check (%alist-ref ca-al 'offers-admitted) => 1)
                     (check (%alist-ref ca-al 'offers-reciprocated) => 1)
-                    (check (%alist-ref ca-al 'disconnect-failovers) => 0))
+                    (check (%alist-ref ca-al 'disconnect-failovers) => 0)
+                    (check (%alist-ref cd-al 'ticks) => 1)
+                    (check (%alist-ref cd-al 'gossip-rounds) => 1)
+                    (check (%alist-ref cd-al 'gossip-frames-sent) => 1))
 
                   ;; Live mTLS disconnect fires wired disconnect failover hook automatically on serve-ensemble!
                   (ensemble-host-disconnect-peer! (serve-ensemble-handle-ehost hdl) did-peer)
@@ -389,6 +401,7 @@
                   (check (serve-ensemble-handle-staging-control-plane hdl) => #f)
                   (check (serve-ensemble-handle-staging-federation-session hdl) => #f)
                   (check (serve-ensemble-handle-staging-control-actor hdl) => #f)
+                  (check (serve-ensemble-handle-staging-federation-cadence hdl) => #f)
                   (check (hash-get (current-ensemble-health-payload) "enabled") => #f)
                   (set! hdl #f)))
               (begin

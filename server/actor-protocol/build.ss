@@ -27,6 +27,7 @@
         "features/staging-transport/federation-session"
         "features/staging-transport/hardware-capability-probe"
         "features/staging-transport/ensemble-control-actor"
+        "features/staging-transport/federation-gossip-cadence"
         "features/staging-transport/interface"
         "serve-ensemble"
         "cluster-placement"

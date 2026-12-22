@@ -41,6 +41,10 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
+        (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
+                 byzantine-mesh-create)
+        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+                 create-bucket-zero-gossip-state)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
                  staging-ensemble-wire-transport?
                  close-staging-ensemble-wire-transport!
@@ -65,6 +69,11 @@
                  attach-staging-disconnect-failover-hook!
                  stop-staging-control-actor!
                  staging-control-actor-snapshot)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-gossip-cadence
+                 staging-federation-cadence-state?
+                 create-staging-federation-cadence-state
+                 make-staging-federation-cadence-stage
+                 staging-federation-cadence-snapshot)
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
@@ -81,6 +90,7 @@
         serve-ensemble-handle-staging-control-plane
         serve-ensemble-handle-staging-federation-session
         serve-ensemble-handle-staging-control-actor
+        serve-ensemble-handle-staging-federation-cadence
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
@@ -93,6 +103,7 @@
 (def %serve-ensemble-control-plane-ct (make-concurrent-table 32 eq? eq?-hash))
 (def %serve-ensemble-federation-session-ct (make-concurrent-table 32 eq? eq?-hash))
 (def %serve-ensemble-control-actor-ct (make-concurrent-table 32 eq? eq?-hash))
+(def %serve-ensemble-federation-cadence-ct (make-concurrent-table 32 eq? eq?-hash))
 
 (def (serve-ensemble-teardown-fault-count) => :fixnum
   (:- (atomic-fxbox-ref %serve-ensemble-teardown-faults-b (memory-order acquire)) :fixnum))
@@ -135,6 +146,9 @@
 
 (def (serve-ensemble-handle-staging-control-actor (hdl : serve-ensemble-handle))
   (concurrent-table-ref %serve-ensemble-control-actor-ct hdl #f))
+
+(def (serve-ensemble-handle-staging-federation-cadence (hdl : serve-ensemble-handle))
+  (concurrent-table-ref %serve-ensemble-federation-cadence-ct hdl #f))
 (def (alist-get/se al k (defval 0))
   (let ((p (and (list? al) (assq k al))))
     (if p (cdr p) defval)))
@@ -188,11 +202,19 @@
                                 (staging-control-plane-registry? st-cp)
                                 (create-staging-federation-session
                                   did
-                                  (create-pd-staging-handoff-coordinator st-tr)
+                                  (create-pd-staging-handoff-coordinator
+                                    st-tr
+                                    gossip-state: (create-bucket-zero-gossip-state 64 1)
+                                    epistemic-mesh: (byzantine-mesh-create did 3 1 2048))
                                   st-cp)))
                    (st-ca  (and (staging-federation-session? st-fs)
                                 (spawn-staging-control-actor!
                                   ehost st-fs local-hw-cap: st-hw)))
+                   (st-cad (and (staging-federation-session? st-fs)
+                                (create-staging-federation-cadence-state
+                                  ehost st-fs
+                                  local-hw-cap: st-hw
+                                  static-peers: (parse-ensemble-federated-peers-env))))
                    (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact st-tr)))
               (when (staging-hardware-capability? st-hw)
                 (concurrent-table-set! %serve-ensemble-hardware-probe-ct hdl st-hw))
@@ -203,12 +225,17 @@
               (when (staging-control-actor? st-ca)
                 (concurrent-table-set! %serve-ensemble-control-actor-ct hdl st-ca)
                 (attach-staging-disconnect-failover-hook! ehost st-ca))
+              (when (staging-federation-cadence-state? st-cad)
+                (concurrent-table-set! %serve-ensemble-federation-cadence-ct hdl st-cad))
               (when (and sinbox (current-cadence-orchestrator))
                 (.call (current-cadence-orchestrator) .register-stage!
                        (.mix (.o name: 'federated-inbox-observer
                                  trigger-every: 0
                                  .snapshot: (lambda () (inbox-stats sinbox)))
                              CadenceStageProto.)))
+              (when (and (staging-federation-cadence-state? st-cad) (current-cadence-orchestrator))
+                (.call (current-cadence-orchestrator) .register-stage!
+                       (make-staging-federation-cadence-stage st-cad)))
               (register-ensemble-health-provider!
                 (lambda ()
                   (let ((est (ensemble-host-stats ehost)))
@@ -237,6 +264,9 @@
                                  '())
                                (if (staging-control-actor? st-ca)
                                  `((control-actor . ,(staging-control-actor-snapshot st-ca)))
+                                 '())
+                               (if (staging-federation-cadence-state? st-cad)
+                                 `((federation-cadence . ,(staging-federation-cadence-snapshot st-cad)))
                                  '()))
                              #f))))))
               hdl)))))))
@@ -250,7 +280,9 @@
     (using (h hdl :- serve-ensemble-handle)
       (when (current-cadence-orchestrator)
         (%ensemble-teardown-step! "unregister-cadence-stage"
-          (lambda () (.call (current-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer))))
+          (lambda () (.call (current-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer)))
+        (%ensemble-teardown-step! "unregister-staging-cadence-stage"
+          (lambda () (.call (current-cadence-orchestrator) .unregister-stage! 'staging-federation-cadence))))
       (when h.gossip-actor
         (%ensemble-teardown-step! "stop-gossip-actor"
           (lambda () (stop-federated-strategy-gossip-actor! h.gossip-actor))))
@@ -265,6 +297,7 @@
         (when (staging-control-actor? st-ca)
           (%ensemble-teardown-step! "stop-staging-control-actor"
             (lambda () (stop-staging-control-actor! st-ca)))))
+      (concurrent-table-delete! %serve-ensemble-federation-cadence-ct hdl)
       (concurrent-table-delete! %serve-ensemble-control-actor-ct hdl)
       (concurrent-table-delete! %serve-ensemble-federation-session-ct hdl)
       (concurrent-table-delete! %serve-ensemble-control-plane-ct hdl)

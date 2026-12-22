@@ -24,8 +24,11 @@
 (import :std/encoding/json
         :std/sync/atomic
         :std/sync/concurrent
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 staging-bucket-frame-bytes)
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
+        "./pd-staging-handoff.ss"
         "./control-plane-handshake.ss"
         "./federation-session.ss"
         "./hardware-capability-probe.ss")
@@ -35,6 +38,7 @@
   +staging-offer-wire-tag+
   +staging-offer-ack-wire-tag+
   +staging-revoke-wire-tag+
+  +staging-gossip-wire-tag+
   (struct-out staging-revoke-notice)
   (struct-out staging-control-actor)
   staging-offer->json-bytes
@@ -53,6 +57,7 @@
 (def +staging-offer-wire-tag+             "staging-offer-v1")
 (def +staging-offer-ack-wire-tag+         "staging-offer-ack-v1")
 (def +staging-revoke-wire-tag+            "staging-revoke-v1")
+(def +staging-gossip-wire-tag+            "staging-gossip-v1")
 
 (def %staging-ctrl-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -79,6 +84,8 @@
    (revokes-applied-af      : AtomicFxBox)
    (disconnect-failovers-af : AtomicFxBox)
    (revokes-broadcast-af    : AtomicFxBox)
+   (gossip-admitted-af      : AtomicFxBox)
+   (gossip-rejected-af      : AtomicFxBox)
    (malformed-af            : AtomicFxBox)
    (unknown-tag-af          : AtomicFxBox))
   id: tao3k/kontinuum#staging-control-actor
@@ -299,6 +306,8 @@
          (revokes-ok  (make-atomic-fxbox 0))
          (disc-fo     (make-atomic-fxbox 0))
          (rev-bcast   (make-atomic-fxbox 0))
+         (gossip-ok   (make-atomic-fxbox 0))
+         (gossip-rej  (make-atomic-fxbox 0))
          (malformed   (make-atomic-fxbox 0))
          (unknown-tag (make-atomic-fxbox 0))
          (bact
@@ -339,6 +348,30 @@
                              (atomic-fxbox-fetch-add! revokes-ok 1 (memory-order acquire-release))
                              (when (procedure? on-event!)
                                (on-event! 'revoke rep)))))))
+                    ((string=? tag +staging-gossip-wire-tag+)
+                     (let ((sender-did (raw-slab-peer-did msg)))
+                       (cond
+                         ((not (and (string? sender-did)
+                                    (fx> (string-length sender-did) 0)
+                                    (federation-peer-authenticated? fsess sender-did)))
+                          (atomic-fxbox-fetch-add! gossip-rej 1 (memory-order acquire-release))
+                          (when (procedure? on-event!)
+                            (on-event! 'gossip (cons sender-did 'unauthenticated-peer))))
+                         ((fx< (u8vector-length raw) (staging-bucket-frame-bytes 0))
+                          (atomic-fxbox-fetch-add! malformed 1 (memory-order acquire-release)))
+                         (else
+                          (let* ((cp     (staging-federation-session-control-plane fsess))
+                                 (min-ep (atomic-fxbox-ref
+                                           (staging-control-plane-registry-min-rev-epoch-af cp)
+                                           (memory-order acquire)))
+                                 (rc     (pd-staging-admit-gossip-frame!
+                                           (staging-federation-session-coordinator fsess)
+                                           raw 0 min-ep)))
+                            (if (eq? rc 'admitted)
+                              (atomic-fxbox-fetch-add! gossip-ok 1 (memory-order acquire-release))
+                              (atomic-fxbox-fetch-add! gossip-rej 1 (memory-order acquire-release)))
+                            (when (procedure? on-event!)
+                              (on-event! 'gossip (cons sender-did rc))))))))
                     (else
                      (atomic-fxbox-fetch-add! unknown-tag 1 (memory-order acquire-release)))))))
             actor-host: ah
@@ -346,7 +379,7 @@
     (make-staging-control-actor
       actor-name fsess bact local-hw-cap recip-ct stopped-af
       offers-rx offers-ok offers-rej offers-rec revokes-ok disc-fo rev-bcast
-      malformed unknown-tag)))
+      gossip-ok gossip-rej malformed unknown-tag)))
 
 ;; Attach a live mTLS peer-disconnect failover cascade hook to `ehost`:
 ;;   1. Fires only while `ctrl` is active and `peer-did` had an authenticated session.
@@ -424,5 +457,7 @@
       (revokes-applied      . ,(atomic-fxbox-ref c.revokes-applied-af (memory-order acquire)))
       (disconnect-failovers . ,(atomic-fxbox-ref c.disconnect-failovers-af (memory-order acquire)))
       (revokes-broadcast    . ,(atomic-fxbox-ref c.revokes-broadcast-af (memory-order acquire)))
+      (gossip-admitted      . ,(atomic-fxbox-ref c.gossip-admitted-af (memory-order acquire)))
+      (gossip-rejected      . ,(atomic-fxbox-ref c.gossip-rejected-af (memory-order acquire)))
       (malformed-rejected   . ,(atomic-fxbox-ref c.malformed-af (memory-order acquire)))
       (unknown-tag-ignored  . ,(atomic-fxbox-ref c.unknown-tag-af (memory-order acquire))))))

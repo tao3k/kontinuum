@@ -262,14 +262,19 @@
           (check (staging-sigma-recovery-commit-gen rec2) => 2)
           (check (staging-sigma-recovery-slot-bit rec2) => 0)
           (check (equal? (staging-sigma-recovery-payload-u8 rec2) p2) => #t))
-        ;; Also publish gen 3 into slot 1 so slot 1 > slot 0 is verified in both directions!
-        (let ((p3 (make-pattern-u8 len-p 33)))
+        ;; Also publish gen 3 into slot 1 so slot 1 > slot 0 is verified in both directions,
+        ;; AND verify fail-closed out-of-bounds `sigma-len > u8vector-length` rejection vs valid sub-slice!
+        (let ((p3 (make-pattern-u8 len-p 33))
+              (p4-wide (make-pattern-u8 (fx+ len-p 64) 44)))
+          (check (staging-transport-publish-sigma-cut! ep-pp 0 1 (staging-encode-epoch-seq 4 99) 30 p3 (fx+ len-p 1) 5 6) => -1)
           (check (staging-transport-publish-sigma-cut! ep-pp 0 1 (staging-encode-epoch-seq 4 3) 30 p3 len-p 5 6) => 3)
           (let ((rec3 (staging-transport-recover-sigma-cut ep-pp)))
             (check (staging-sigma-recovery-status rec3) => 'recovered)
             (check (staging-sigma-recovery-commit-gen rec3) => 3)
             (check (staging-sigma-recovery-slot-bit rec3) => 1)
-            (check (equal? (staging-sigma-recovery-payload-u8 rec3) p3) => #t)))
+            (check (equal? (staging-sigma-recovery-payload-u8 rec3) p3) => #t))
+          ;; Valid sub-slice (`sigma-len < u8vector-length`) succeeds cleanly as gen 4.
+          (check (staging-transport-publish-sigma-cut! ep-pp 0 1 (staging-encode-epoch-seq 4 4) 30 p4-wide len-p 5 6) => 4))
         (close-staging-transport-endpoint! ep-pp)
         (##gc))
       ;; 7b. Real dual-process OS SIGKILL (`kill -9`) mid-write to inactive slot.

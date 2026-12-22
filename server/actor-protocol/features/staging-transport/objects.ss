@@ -203,34 +203,37 @@
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
        (reason-status : :symbol)) => staging-tx-receipt
   (using (ep e :- staging-transport-endpoint)
-    (let* ((off   (staging-arena-acquire-tx-offset! ep.geometry bucket-cls))
-           (flen  (staging-bucket-frame-bytes bucket-cls))
-           (tkt   (oneshot-ticket-acquire! ep.ticket-bank)))
-      (if (or (fx< off 0) (fx< tkt 0)
-              (not (%write-capsule-into-endpoint!
-                     ep.ip-escape-ep ep.scratch-hdr off bucket-cls kind peer-slot
-                     ucan-slot epoch-seq risk-mnats payload-u8 payload-len
-                     merkle-spine-lo merkle-dirty-lo 0)))
-        (begin
-          (when (fx>= tkt 0) (oneshot-ticket-release! ep.ticket-bank tkt))
-          (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq))
-        (let ((rc (interconnect-ep-post-doorbell! ep.ip-escape-ep bucket-cls peer-slot off flen tkt)))
-          (if (not (fx= rc +interconnect-status-ok+))
-            (begin
-              (oneshot-ticket-release! ep.ticket-bank tkt)
-              (make-staging-tx-receipt 'fail-closed-ip-ring 'rejected bucket-cls off flen epoch-seq))
-            (begin
-              ;; Drain IP escape completion linearly via ticket bank.
-              (oneshot-ticket-harvest-batch!
-                ep.ticket-bank
-                (lambda (lim tkts sts) (interconnect-ep-harvest! ep.ip-escape-ep lim tkts sts))
-                +interconnect-max-harvest-budget+)
-              (let ((cqe (oneshot-ticket-consume-status! ep.ticket-bank tkt)))
-                (if (fx= cqe +interconnect-status-ok+)
-                  (make-staging-tx-receipt reason-status 'ip-escape bucket-cls off flen epoch-seq)
+    (let* ((off  (staging-arena-acquire-tx-offset! ep.geometry bucket-cls))
+           (flen (staging-bucket-frame-bytes bucket-cls)))
+      (if (fx< off 0)
+        (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
+        (let ((tkt (oneshot-ticket-acquire! ep.ticket-bank)))
+          (if (fx< tkt 0)
+            (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
+            (if (not (%write-capsule-into-endpoint!
+                       ep.ip-escape-ep ep.scratch-hdr off bucket-cls kind peer-slot
+                       ucan-slot epoch-seq risk-mnats payload-u8 payload-len
+                       merkle-spine-lo merkle-dirty-lo 0))
+              (begin
+                (oneshot-ticket-release! ep.ticket-bank tkt)
+                (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq))
+              (let ((rc (interconnect-ep-post-doorbell! ep.ip-escape-ep bucket-cls peer-slot off flen tkt)))
+                (if (not (fx= rc +interconnect-status-ok+))
                   (begin
                     (oneshot-ticket-release! ep.ticket-bank tkt)
-                    (make-staging-tx-receipt 'fail-closed-ip-cqe 'rejected bucket-cls off flen epoch-seq)))))))))))
+                    (make-staging-tx-receipt 'fail-closed-ip-ring 'rejected bucket-cls off flen epoch-seq))
+                  (begin
+                    ;; Drain IP escape completion linearly via ticket bank.
+                    (oneshot-ticket-harvest-batch!
+                      ep.ticket-bank
+                      (lambda (lim tkts sts) (interconnect-ep-harvest! ep.ip-escape-ep lim tkts sts))
+                      +interconnect-max-harvest-budget+)
+                    (let ((cqe (oneshot-ticket-consume-status! ep.ticket-bank tkt)))
+                      (if (fx= cqe +interconnect-status-ok+)
+                        (make-staging-tx-receipt reason-status 'ip-escape bucket-cls off flen epoch-seq)
+                        (begin
+                          (oneshot-ticket-release! ep.ticket-bank tkt)
+                          (make-staging-tx-receipt 'fail-closed-ip-cqe 'rejected bucket-cls off flen epoch-seq))))))))))))))
 
 ;; Top-level Ensemble capsule TX fusing:
 ;;   Law-3 pre-gate + 10-QP overflow deflection + UC silent-drop idempotent escape.
@@ -252,54 +255,59 @@
          (make-staging-tx-receipt 'fail-closed-law3 'rejected b-cls -1 (staging-bucket-frame-bytes b-cls) epoch-seq))
         (else
          (let* ((flen (staging-bucket-frame-bytes b-cls))
-                (off  (staging-arena-acquire-tx-offset! e.geometry b-cls))
-                (tkt  (oneshot-ticket-acquire! e.ticket-bank)))
-           (if (or (fx< off 0) (fx< tkt 0))
+                (off  (staging-arena-acquire-tx-offset! e.geometry b-cls)))
+           (if (fx< off 0)
              (begin
-               (when (fx>= tkt 0) (oneshot-ticket-release! e.ticket-bank tkt))
                (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
                (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                      payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
                                      'ok-ip-deflected))
-             (begin
-               (%write-capsule-into-endpoint!
-                 e.fast-ep e.scratch-hdr off b-cls kind peer-slot
-                 ucan-slot epoch-seq risk-mnats payload-u8 payload-len
-                 merkle-spine-lo merkle-dirty-lo 0)
-               (let ((rc (interconnect-ep-post-doorbell! e.fast-ep b-cls peer-slot off flen tkt)))
-                 (cond
-                   ((fx= rc +interconnect-status-ok+)
-                    (oneshot-ticket-harvest-batch!
-                      e.ticket-bank
-                      (lambda (lim tkts sts) (interconnect-ep-harvest! e.fast-ep lim tkts sts))
-                      +interconnect-max-harvest-budget+)
-                    (let ((cqe (oneshot-ticket-consume-status! e.ticket-bank tkt)))
-                      (cond
-                        ((fx= cqe +interconnect-status-ok+)
-                         (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
-                         (make-staging-tx-receipt 'ok-fast 'fast-ring b-cls off flen epoch-seq))
-                        ;; UC silent frame drop -> idempotent instant escape preserving `epoch_seq`.
-                        ((fx= cqe +interconnect-status-uc-dropped+)
-                         (atomic-fxbox-fetch-add! e.ip-escape-uc-af 1 (memory-order relaxed))
-                         (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
-                                               payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
-                                               'ok-ip-escaped))
-                        (else
-                         (oneshot-ticket-release! e.ticket-bank tkt)
-                         (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
-                         (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq)))))
-                   ;; Apple TB5 10-QP overflow (`peer-slot >= 10`) or ring full -> zero-error IP deflection.
-                   ((or (fx= rc +interconnect-status-qp-cap-evict+)
-                        (fx= rc +interconnect-status-ring-full+))
-                    (oneshot-ticket-release! e.ticket-bank tkt)
-                    (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
-                    (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
-                                          payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
-                                          'ok-ip-deflected))
-                   (else
-                    (oneshot-ticket-release! e.ticket-bank tkt)
-                    (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
-                    (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq))))))))))))
+             (let ((tkt (oneshot-ticket-acquire! e.ticket-bank)))
+               (if (fx< tkt 0)
+                 (begin
+                   (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
+                   (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+                                         payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
+                                         'ok-ip-deflected))
+                 (begin
+                   (%write-capsule-into-endpoint!
+                     e.fast-ep e.scratch-hdr off b-cls kind peer-slot
+                     ucan-slot epoch-seq risk-mnats payload-u8 payload-len
+                     merkle-spine-lo merkle-dirty-lo 0)
+                   (let ((rc (interconnect-ep-post-doorbell! e.fast-ep b-cls peer-slot off flen tkt)))
+                     (cond
+                       ((fx= rc +interconnect-status-ok+)
+                        (oneshot-ticket-harvest-batch!
+                          e.ticket-bank
+                          (lambda (lim tkts sts) (interconnect-ep-harvest! e.fast-ep lim tkts sts))
+                          +interconnect-max-harvest-budget+)
+                        (let ((cqe (oneshot-ticket-consume-status! e.ticket-bank tkt)))
+                          (cond
+                            ((fx= cqe +interconnect-status-ok+)
+                             (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
+                             (make-staging-tx-receipt 'ok-fast 'fast-ring b-cls off flen epoch-seq))
+                            ;; UC silent frame drop -> idempotent instant escape preserving `epoch_seq`.
+                            ((fx= cqe +interconnect-status-uc-dropped+)
+                             (atomic-fxbox-fetch-add! e.ip-escape-uc-af 1 (memory-order relaxed))
+                             (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+                                                   payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
+                                                   'ok-ip-escaped))
+                            (else
+                             (oneshot-ticket-release! e.ticket-bank tkt)
+                             (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
+                             (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq)))))
+                       ;; Apple TB5 10-QP overflow (`peer-slot >= 10`) or ring full -> zero-error IP deflection.
+                       ((or (fx= rc +interconnect-status-qp-cap-evict+)
+                            (fx= rc +interconnect-status-ring-full+))
+                        (oneshot-ticket-release! e.ticket-bank tkt)
+                        (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
+                        (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+                                              payload-u8 payload-len merkle-spine-lo merkle-dirty-lo
+                                              'ok-ip-deflected))
+                       (else
+                        (oneshot-ticket-release! e.ticket-bank tkt)
+                        (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
+                        (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq))))))))))))))
 
 ;; Idempotent RX ingress admission with Law-3 Fail-Closed isolation of Plane A.
 (def (staging-transport-admit-rx-frame!

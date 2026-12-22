@@ -82,11 +82,20 @@
                     (check (staging-tx-receipt-status rcpt) => 'ok-ip-deflected)
                     (check (staging-tx-receipt-route rcpt) => 'ip-escape)))))
             (lp (fx+ i 1))))
-        ;; Verify zero-alloc scratch reuse (`tx-scratch-u8` holds last small-slab prefix) AND
+        ;; Verify zero-alloc scratch reuse (`tx-scratch-u8` holds last small-slab prefix,
+        ;; distinct FNV32 tag hash, and exact payload bytes copied after 16B header) AND
         ;; oversize >64 KiB Bucket-2 raw-slab send (`70000 B` -> dynamically framed into Bucket 2).
-        (let ((scr (staging-ensemble-wire-transport-tx-scratch-u8 tr))
-              (big-slab (make-u8vector 70000 #x4B)))
+        (let* ((scr (staging-ensemble-wire-transport-tx-scratch-u8 tr))
+               (tag-h1 (list (u8vector-ref scr 8) (u8vector-ref scr 9)
+                             (u8vector-ref scr 10) (u8vector-ref scr 11)))
+               (big-slab (make-u8vector 70000 #x4B)))
           (check (u8vector-ref scr 0) => 7) ; stream-id = 7 written in-place into scratch
+          (check (u8vector-ref scr 16) => (u8vector-ref small-slab 0))
+          (check (u8vector-ref scr 31) => (u8vector-ref small-slab 15))
+          (EnsembleWireTransport-send-raw-slab! tx "did:key:peer-0" "kontinuum-engine" "kv-alt1" 7 0 small-slab)
+          (let ((tag-h2 (list (u8vector-ref scr 8) (u8vector-ref scr 9)
+                              (u8vector-ref scr 10) (u8vector-ref scr 11))))
+            (check (not (equal? tag-h1 tag-h2)) => #t))
           (EnsembleWireTransport-send-raw-slab! tx "did:key:peer-0" "kontinuum-engine" "kv-b2" 9 3 big-slab)
           (let ((r-b2 (staging-wire-transport-last-receipt tr)))
             (check (staging-tx-receipt-status r-b2) => 'ok-fast)
@@ -96,9 +105,9 @@
         ;; Verify stats & disconnect hook.
         (let ((st (staging-wire-transport-stats tr)))
           (check (alist-ref/0 st 'assigned-peers) => 16)
-          (check (alist-ref/0 st 'raw-slabs-sent) => 17)
+          (check (alist-ref/0 st 'raw-slabs-sent) => 18)
           (check (alist-ref/0 st 'rx-slabs-recycled) => 1)
-          (check (alist-ref/0 st 'fast-tx) => 11)
+          (check (alist-ref/0 st 'fast-tx) => 12)
           (check (alist-ref/0 st 'ip-deflected-qp) => 6))
         (EnsembleWireTransport-disconnect-peer! tx "did:key:peer-15")
         (check disconnected => '("did:key:peer-15"))
