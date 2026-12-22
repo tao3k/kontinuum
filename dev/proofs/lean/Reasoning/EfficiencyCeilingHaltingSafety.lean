@@ -1104,4 +1104,244 @@ theorem fail_closed_cross_operator_silicon_law_transfer_soundness
     simp only [Bool.and_eq_true] at hProm
     exact hProm
 
+-- =========================================================================
+-- Attacks 10a, 10b, 10c & Theorem 19:
+-- Median-of-3 Near-Ceiling Confirmation & Nearest-Rank Upper-Tail Soundness
+-- (`reasoning/evolution/features/optimizer/graph-loop-projection.ss`,
+-- directly fixing live Wave 4 S4 `safety-fuse-tripped` at 97.72% DRAM!)
+-- =========================================================================
+
+def median3 (a b c : Nat) : Nat :=
+  if a ≤ b then
+    if b ≤ c then b else if a ≤ c then c else a
+  else
+    if a ≤ c then a else if b ≤ c then c else b
+
+def max3 (a b c : Nat) : Nat :=
+  max a (max b c)
+
+structure CeilingConfirmProbe where
+  h1       : Nat  -- Probe 1 observed ceiling headroom (milli-units)
+  h2       : Nat  -- Probe 2 observed ceiling headroom (milli-units)
+  h3       : Nat  -- Probe 3 observed ceiling headroom (milli-units)
+  eps      : Nat  -- Ceiling saturation epsilon (e.g. 100 = 0.10)
+  err1     : Nat  -- Probe 1 observed RD error (milli-units)
+  err2     : Nat  -- Probe 2 observed RD error (milli-units)
+  err3     : Nat  -- Probe 3 observed RD error (milli-units)
+  rdBudget : Nat  -- Spec RD error budget (milli-units)
+  deriving DecidableEq, Repr
+
+/-- Naive single-probe ceiling check: misses true ceiling whenever Probe 1
+    suffers a transient GPU contention spike (`h1 = 172m > 100m`), causing S4
+    to loop until `safety-fuse-tripped` despite 97.72% steady-state DRAM! -/
+def naiveSingleProbeCeiling (p : CeilingConfirmProbe) : Bool :=
+  decide (p.h1 ≤ p.eps) && decide (p.err1 ≤ p.rdBudget)
+
+/-- Naive min-of-3 ceiling check: falsely certifies theoretical ceiling when a
+    single lucky cache/timer glitch (`h1 = 20m`) occurs on an unsaturated kernel! -/
+def naiveMinOfThreeCeiling (p : CeilingConfirmProbe) : Bool :=
+  decide (min p.h1 (min p.h2 p.h3) ≤ p.eps) && decide (p.err1 ≤ p.rdBudget)
+
+/-- Median-of-3 Near-Ceiling Confirmation with Fail-Closed Max-Error Aggregation:
+    uses exact order-statistic median (`median3`) for latency headroom AND
+    worst-case `max3` for RD admissibility! -/
+def median3CeilingConfirmed (p : CeilingConfirmProbe) : Bool :=
+  decide (median3 p.h1 p.h2 p.h3 ≤ p.eps) &&
+  decide (max3 p.err1 p.err2 p.err3 ≤ p.rdBudget)
+
+/-- Old `%glp-percentile` floor formula `(floor (0.99 * (n - 1)))`: on `n = 3`,
+    computes `198 / 100 = 1`, silently collapsing `p99` onto `p50` (median)! -/
+def naiveFloorP99Idx (n : Nat) : Nat :=
+  (99 * (n - 1)) / 100
+
+/-- Nearest-Rank Upper-Tail Percentile index `ceil(0.99 * n) - 1`: on `n = 3`,
+    computes `2` (the exact conservative worst-case upper tail `max3`)! -/
+def nearestRankP99Idx (n : Nat) : Nat :=
+  if n = 0 then 0 else min (n - 1) (((99 * n + 99) / 100) - 1)
+
+def s4ContentionSpikeWitness : CeilingConfirmProbe :=
+  { h1 := 172, h2 := 23, h3 := 25, eps := 100,
+    err1 := 0, err2 := 0, err3 := 0, rdBudget := 1 }
+
+def optimisticGlitchWitness : CeilingConfirmProbe :=
+  { h1 := 20, h2 := 254, h3 := 260, eps := 100,
+    err1 := 0, err2 := 0, err3 := 0, rdBudget := 1 }
+
+/-- Attack 10a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive single-probe ceiling detection using the live S4 contention
+    spike witness (`h1=172m, h2=23m, h3=25m, eps=100m`). -/
+theorem naive_single_probe_misses_true_ceiling_under_contention_refuted :
+    ¬ (∀ p : CeilingConfirmProbe,
+      (median3CeilingConfirmed p == naiveSingleProbeCeiling p) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [s4ContentionSpikeWitness]
+    median3CeilingConfirmed
+    naiveSingleProbeCeiling
+    (fun _ a b => a == b)
+    s4ContentionSpikeWitness rfl
+
+/-- Attack 10b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive min-of-3 ceiling detection using a single optimistic glitch
+    witness (`h1=20m, h2=254m, h3=260m, eps=100m`). -/
+theorem naive_min_of_three_falsely_certifies_unsaturated_ceiling_refuted :
+    ¬ (∀ p : CeilingConfirmProbe,
+      (median3CeilingConfirmed p == naiveMinOfThreeCeiling p) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [optimisticGlitchWitness]
+    median3CeilingConfirmed
+    naiveMinOfThreeCeiling
+    (fun _ a b => a == b)
+    optimisticGlitchWitness rfl
+
+/-- Attack 10c (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive floor-indexed `p99` on `n = 3` samples (which silently collapsed
+    `p99` to index `1 = p50` instead of worst-case tail index `2`)! -/
+theorem naive_floor_p99_collapses_tail_on_three_samples_refuted :
+    ¬ (∀ n : Nat, (nearestRankP99Idx n == naiveFloorP99Idx n) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [3]
+    nearestRankP99Idx
+    naiveFloorP99Idx
+    (fun _ a b => a == b)
+    3 rfl
+
+/-- Theorem 19: Median-of-3 Near-Ceiling Confirmation & Upper-Tail Soundness:
+    (a) Contention resilience: any 2-of-3 saturated probes with all 3 RD-clean
+        certify `median3CeilingConfirmed = true`,
+    (b) Optimistic glitch immunity: any 2-of-3 unsaturated probes (`> eps`)
+        NEVER falsely certify `median3CeilingConfirmed = true`,
+    (c) Fail-closed RD safety: any single RD breach (`err_i > rdBudget`) forces
+        `median3CeilingConfirmed = false`,
+    (d) Exact 3-sample upper-tail index: `nearestRankP99Idx 3 = 2` (never collapses to median). -/
+theorem median3_ceiling_confirmation_soundness
+    (p : CeilingConfirmProbe) :
+    (((p.h1 ≤ p.eps ∧ p.h2 ≤ p.eps) ∨ (p.h1 ≤ p.eps ∧ p.h3 ≤ p.eps) ∨ (p.h2 ≤ p.eps ∧ p.h3 ≤ p.eps)) →
+      p.err1 ≤ p.rdBudget → p.err2 ≤ p.rdBudget → p.err3 ≤ p.rdBudget →
+      median3CeilingConfirmed p = true) ∧
+    (((p.h1 > p.eps ∧ p.h2 > p.eps) ∨ (p.h1 > p.eps ∧ p.h3 > p.eps) ∨ (p.h2 > p.eps ∧ p.h3 > p.eps)) →
+      median3CeilingConfirmed p = false) ∧
+    ((p.err1 > p.rdBudget ∨ p.err2 > p.rdBudget ∨ p.err3 > p.rdBudget) →
+      median3CeilingConfirmed p = false) ∧
+    nearestRankP99Idx 3 = 2 := by
+  refine ⟨?_, ?_, ?_, rfl⟩
+  · intro hTwo hE1 hE2 hE3
+    unfold median3CeilingConfirmed median3 max3
+    have hMed :
+        (if p.h1 ≤ p.h2 then
+          if p.h2 ≤ p.h3 then p.h2 else if p.h1 ≤ p.h3 then p.h3 else p.h1
+        else
+          if p.h1 ≤ p.h3 then p.h1 else if p.h2 ≤ p.h3 then p.h3 else p.h2) ≤ p.eps := by
+      rcases hTwo with ⟨hA, hB⟩ | ⟨hA, hB⟩ | ⟨hA, hB⟩ <;>
+        split <;> split <;> first | omega | (split <;> omega)
+    have hErr : max p.err1 (max p.err2 p.err3) ≤ p.rdBudget := by omega
+    simp [decide_eq_true hMed, decide_eq_true hErr]
+  · intro hTwoHi
+    unfold median3CeilingConfirmed median3
+    have hMedGt :
+        (if p.h1 ≤ p.h2 then
+          if p.h2 ≤ p.h3 then p.h2 else if p.h1 ≤ p.h3 then p.h3 else p.h1
+        else
+          if p.h1 ≤ p.h3 then p.h1 else if p.h2 ≤ p.h3 then p.h3 else p.h2) > p.eps := by
+      rcases hTwoHi with ⟨hA, hB⟩ | ⟨hA, hB⟩ | ⟨hA, hB⟩ <;>
+        split <;> split <;> first | omega | (split <;> omega)
+    have hF : decide ((if p.h1 ≤ p.h2 then
+          if p.h2 ≤ p.h3 then p.h2 else if p.h1 ≤ p.h3 then p.h3 else p.h1
+        else
+          if p.h1 ≤ p.h3 then p.h1 else if p.h2 ≤ p.h3 then p.h3 else p.h2) ≤ p.eps) = false :=
+      decide_eq_false (by omega)
+    simp [hF]
+  · intro hBadE
+    unfold median3CeilingConfirmed max3
+    have hEF : decide (max p.err1 (max p.err2 p.err3) ≤ p.rdBudget) = false :=
+      decide_eq_false (by omega)
+    simp [hEF]
+
+-- =========================================================================
+-- Attacks 11a, 11b & Theorem 20:
+-- Pareto-Stratified All-Sealed-Trial Silicon Law Harvesting Soundness
+-- (`reasoning/evolution/features/optimizer/silicon-law-transfer.ss`,
+-- enabling verified S1 -> S4 lossless Metal 3 structural law transfer!)
+-- =========================================================================
+
+structure TrialHarvestSample where
+  t1Sealed            : Bool  -- Earlier lossless trial has Rank-3 SHA-256 seal
+  t1ErrMilli          : Nat   -- Earlier trial measured error (e.g. 0m on FP32)
+  t2Sealed            : Bool  -- Final incumbent trial has Rank-3 SHA-256 seal
+  t2ErrMilli          : Nat   -- Final incumbent measured error (e.g. 50m on int8)
+  targetRdBudgetMilli : Nat   -- Target RD budget (e.g. 1m on FP32 S4)
+  deriving DecidableEq, Repr
+
+/-- Naive incumbent-only harvester (Wave 4): inspects ONLY final incumbent `t2`,
+    tainting lossless structural laws proven in `t1` with `t2`'s quantization error! -/
+def naiveIncumbentOnlyHarvestAdmits (s : TrialHarvestSample) : Bool :=
+  s.t2Sealed && decide (s.t2ErrMilli ≤ s.targetRdBudgetMilli)
+
+/-- Naive error-stripping harvester (UNSAFE): strips quantization error off non-coding
+    axes WITHOUT any Rank-3 sealed low-error trial witness! -/
+def naiveErrorStrippingHarvestAdmits (s : TrialHarvestSample) : Bool :=
+  s.t2Sealed
+
+/-- Pareto-Stratified All-Sealed-Trial Harvester (Wave 5): admits a structural law
+    for a target iff at least one Rank-3 SHA-256 sealed trial empirically observed
+    that axis within `targetRdBudgetMilli` (ZERO error fabrication!). -/
+def paretoStratifiedTrialHarvestAdmits (s : TrialHarvestSample) : Bool :=
+  (s.t1Sealed && decide (s.t1ErrMilli ≤ s.targetRdBudgetMilli)) ||
+  (s.t2Sealed && decide (s.t2ErrMilli ≤ s.targetRdBudgetMilli))
+
+def s1ToS4LosslessStructuralWitness : TrialHarvestSample :=
+  { t1Sealed := true, t1ErrMilli := 0,
+    t2Sealed := true, t2ErrMilli := 50,
+    targetRdBudgetMilli := 1 }
+
+def unverifiedLossyTranscendentalWitness : TrialHarvestSample :=
+  { t1Sealed := false, t1ErrMilli := 50,
+    t2Sealed := true, t2ErrMilli := 20,
+    targetRdBudgetMilli := 1 }
+
+/-- Attack 11a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves incumbent-only harvesting using the live S1 -> S4 lossless Metal 3
+    structural law witness (`t1Err=0 <= 1`, `t2Err=50 > 1`). -/
+theorem naive_incumbent_only_harvest_falsely_vetoes_s1_to_s4_refuted :
+    ¬ (∀ s : TrialHarvestSample,
+      (paretoStratifiedTrialHarvestAdmits s == naiveIncumbentOnlyHarvestAdmits s) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [s1ToS4LosslessStructuralWitness]
+    paretoStratifiedTrialHarvestAdmits
+    naiveIncumbentOnlyHarvestAdmits
+    (fun _ a b => a == b)
+    s1ToS4LosslessStructuralWitness rfl
+
+/-- Attack 11b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive error-stripping without a Rank-3 low-error trial witness. -/
+theorem naive_error_stripping_admits_unverified_lossy_axis_refuted :
+    ¬ (∀ s : TrialHarvestSample,
+      (paretoStratifiedTrialHarvestAdmits s == naiveErrorStrippingHarvestAdmits s) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [unverifiedLossyTranscendentalWitness]
+    paretoStratifiedTrialHarvestAdmits
+    naiveErrorStrippingHarvestAdmits
+    (fun _ a b => a == b)
+    unverifiedLossyTranscendentalWitness rfl
+
+/-- Theorem 20: Pareto-Stratified All-Sealed-Trial Harvesting Soundness:
+    (a) Zero-Fabrication RD Soundness: every admitted law is backed by an actual
+        Rank-3 SHA-256 sealed trial whose measured error was `≤ targetRdBudgetMilli`,
+    (b) Lossless Transfer Completeness: any Rank-3 sealed lossless trial `t1` is
+        preserved and admitted by strict FP32 targets even after `t2` ascends to lossy coding. -/
+theorem pareto_stratified_all_sealed_trial_harvest_soundness
+    (s : TrialHarvestSample) :
+    (paretoStratifiedTrialHarvestAdmits s = true →
+      (s.t1Sealed = true ∧ s.t1ErrMilli ≤ s.targetRdBudgetMilli) ∨
+      (s.t2Sealed = true ∧ s.t2ErrMilli ≤ s.targetRdBudgetMilli)) ∧
+    (s.t1Sealed = true → s.t1ErrMilli ≤ s.targetRdBudgetMilli →
+      paretoStratifiedTrialHarvestAdmits s = true) := by
+  refine ⟨?_, ?_⟩
+  · intro hAdm
+    unfold paretoStratifiedTrialHarvestAdmits at hAdm
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hAdm
+    exact hAdm
+  · intro hS1 hE1
+    unfold paretoStratifiedTrialHarvestAdmits
+    simp [hS1, decide_eq_true hE1]
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

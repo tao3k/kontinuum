@@ -7,7 +7,7 @@
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-graph-loop-matrix-pbt-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .o)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
@@ -521,4 +521,169 @@
             (check (.@ rcpt-d oracle-steps) => 0)
             (check (= (.@ rcpt-d deterministic-steps) 1) => #t)
             (check (> (cdr (assq 'admitted-count (silicon-law-registry-telemetry reg))) 0) => #t)))))
+
+    (test-case "12. Median-of-3 Near-Ceiling Confirmation & Nearest-Rank Upper-Tail p99 (Thm 19)"
+      ;; 12a. Build a synthetic mock spec whose 1st evaluation of the winning config suffers
+      ;;      a transient contention spike (172m headroom > eps=100m), while probes 2 & 3
+      ;;      measure true 97.5% DRAM roofline (25m headroom <= 100m) + 1 probe has higher tail!
+      ;;      Verify BOTH:
+      ;;        (i) `opt-evaluate-metric-matrix ... samples: 3` computes exact nearest-rank
+      ;;            `p99 = max(s1, s2, s3) > p50 = median(s1, s2, s3)` (NEVER collapses `p99` to `p50`!),
+      ;;        (ii) `opt-run-epistemic-graph-loop!` with `enable-ceiling-halt?: #t` rescues
+      ;;             the single contention spike via Median-of-3 confirmation and halts cleanly
+      ;;             with `theoretical-ceiling-verified` (0 `safety-fuse-tripped`)!
+      (let* ((calls 0)
+             (base-spec STileJointDecoderArenaAscendSpec.)
+             (spike-spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave5ContentionCeilingMock.
+                   backend: 'ascend-910c
+                   max-abs-err-budget: 1.0e-4
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 150.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   peak-tflops: 10.0
+                   workload-flops: 1000000
+                   logical-unfused-bytes: 120000000
+                   entropy-floor-bytes: 60000000
+                   logical-bits-per-elem: 32.0
+                   baseline-config: '((arena-mode . unfused))
+                   factor-axes:
+                   (list (make-operator-factor-axis
+                           'arena-mode '(unfused persistent) 'unfused 'fusion "arena"))
+                   .config-bits-per-elem: (lambda (_c) 32.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let ((am (operator-config-ref cfg 'arena-mode 'unfused)))
+                       (if (eq? am 'unfused)
+                         (make-operator-eval-report 'Wave5ContentionCeilingMock. 'ascend-910c cfg
+                           compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                           max-abs-err: 0.0 nan-inf-count: 0
+                           latency-us: 1000.0 tail-latency-us: 1020.0
+                           achieved-gb-s: 120.0 memory-bytes: 120000000 launch-count: 2)
+                         (begin
+                           (set! calls (+ calls 1))
+                           ;; Probe 1 (initial single probe): contention spike 483us (124.2 GB/s = 82.8% -> h=172m > 100m)
+                           ;; Probes 2,3,4 (Median-of-3 confirm): 410us, 412us, 460us -> median=412us (145.6 GB/s = 97.1% -> h=29m <= 100m), p99=460us!
+                           (let* ((lat (cond ((= calls 1) 483.0)
+                                             ((= calls 2) 410.0)
+                                             ((= calls 3) 412.0)
+                                             (else        460.0)))
+                                  (bw  (/ 60000000.0 (* lat 1000.0))))
+                             (make-operator-eval-report 'Wave5ContentionCeilingMock. 'ascend-910c cfg
+                               compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                               max-abs-err: 0.0 nan-inf-count: 0
+                               latency-us: lat tail-latency-us: lat
+                               achieved-gb-s: bw memory-bytes: 60000000 launch-count: 1)))))))))
+        ;; Test 12a(i): Nearest-Rank p99 on 3 distinct samples MUST be strictly > p50!
+        (set! calls 1) ;; so next 3 calls return 410.0, 412.0, 460.0
+        (let* ((b-rep (evaluate-operator-candidate spike-spec '((arena-mode . unfused))))
+               (m3    (opt-evaluate-metric-matrix spike-spec '((arena-mode . persistent)) b-rep samples: 3)))
+          (check (= (.@ m3 p50-us) 412.0) => #t)
+          (check (= (.@ m3 p99-us) 460.0) => #t)
+          (check (> (.@ m3 tail-jitter-ratio) 1.10) => #t))
+        ;; Test 12a(ii): Live loop rescues Probe 1 contention spike via Median-of-3 confirmation!
+        (set! calls 0)
+        (let* ((s12 (create-opt-session spike-spec))
+               (proposer (make-superwave-human-optimizer
+                           callback-fn: (lambda (_s _d) '((arena-mode . persistent))))))
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop!
+                          s12 proposer
+                          target-speedup: 99.0
+                          ceiling-headroom-eps: 0.10
+                          enable-ceiling-halt?: #t
+                          min-basin-steps: 1 plateau-window: 2 safety-fuse-cap: 6)))
+            (check (.@ rcpt halt-decision) => 'theoretical-ceiling-verified)
+            (check (.@ rcpt halt-reason) => 'all-epistemic-bounds-saturated)))))
+
+    (test-case "13. Pareto-Stratified All-Sealed-Trial Law Harvesting (Thm 20 — S1 -> S4 Transfer)"
+      ;; Session evaluates Trial 1 (lossless FP32 persistent-reg-arena, err=0.0, Rank-3 SHA-256)
+      ;; then ascends to Trial 2 (lossy int8-affine, err=0.05, Rank-3 SHA-256).
+      ;; Harvesting MUST preserve Trial 1's lossless structural law (`err=0.0`) so strict FP32
+      ;; target (`rd-budget = 3e-4`) ADMITS `persistent-reg-arena` while VETOING `int8-affine`!
+      (let* ((reg (create-silicon-law-registry))
+             (src-spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave5SrcMetalMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 0.12
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 150.0
+                   baseline-config: '((arena-mode . unfused) (coding-mode . fp32))
+                   factor-axes:
+                   (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "a")
+                         (make-operator-factor-axis 'coding-mode '(fp32 int8) 'fp32 'shannon-coding "c"))
+                   .config-bits-per-elem:
+                   (lambda (c) (if (eq? (operator-config-ref c 'coding-mode 'fp32) 'int8) 8.0 32.0))
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let ((am (operator-config-ref cfg 'arena-mode 'unfused))
+                           (cm (operator-config-ref cfg 'coding-mode 'fp32)))
+                       (cond
+                         ((and (eq? am 'persistent) (eq? cm 'int8))
+                          (make-operator-eval-report 'Wave5SrcMetalMock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                            max-abs-err: 0.05 nan-inf-count: 0
+                            latency-us: 110.0 tail-latency-us: 115.0
+                            achieved-gb-s: 150.0 memory-bytes: 16500000 launch-count: 1))
+                         ((eq? am 'persistent)
+                          (make-operator-eval-report 'Wave5SrcMetalMock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                            max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 450.0 tail-latency-us: 460.0
+                            achieved-gb-s: 145.0 memory-bytes: 65000000 launch-count: 1))
+                         (else
+                          (make-operator-eval-report 'Wave5SrcMetalMock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                            max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 900.0 tail-latency-us: 910.0
+                            achieved-gb-s: 120.0 memory-bytes: 115000000 launch-count: 2)))))))
+             (dst-fp32-spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave5DstFp32MetalMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 3.0e-4
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 150.0
+                   baseline-config: '((arena-mode . unfused) (coding-mode . fp32))
+                   factor-axes:
+                   (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "a")
+                         (make-operator-factor-axis 'coding-mode '(fp32 int8) 'fp32 'shannon-coding "c"))
+                   .config-bits-per-elem: (lambda (_c) 32.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let ((am (operator-config-ref cfg 'arena-mode 'unfused)))
+                       (make-operator-eval-report 'Wave5DstFp32MetalMock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                         max-abs-err: 0.0 nan-inf-count: 0
+                         latency-us: (if (eq? am 'persistent) 450.0 900.0)
+                         tail-latency-us: (if (eq? am 'persistent) 460.0 910.0)
+                         achieved-gb-s: (if (eq? am 'persistent) 145.0 120.0)
+                         memory-bytes: (if (eq? am 'persistent) 65000000 115000000)
+                         launch-count: (if (eq? am 'persistent) 1 2))))))
+             (s-src (create-opt-session src-spec))
+             (s-dst (create-opt-session dst-fp32-spec)))
+        ;; Trial 1: lossless FP32 structural win -> Rank-3 SHA-256 sealed
+        (opt-step! s-src (make-opt-proposal 't1 '((arena-mode . persistent)) "lossless-arena" "" #t))
+        ;; Trial 2: lossy int8 incumbent -> Rank-3 SHA-256 sealed (err=0.05)
+        (opt-step! s-src (make-opt-proposal 't2 '((coding-mode . int8)) "lossy-int8" "" #t))
+        (let ((h (silicon-law-registry-harvest-session! reg s-src)))
+          (check (>= h 2) => #t))
+        ;; Strict FP32 destination MUST admit `arena-mode=persistent` AND veto `coding-mode=int8`!
+        (let* ((tmoves (silicon-law-project-transfer-moves reg s-dst 3))
+               (tel    (silicon-law-registry-telemetry reg)))
+          (check (pair? tmoves) => #t)
+          (check (causal-frontier-move-overrides (car tmoves)) => '((arena-mode . persistent)))
+          (check (> (cdr (assq 'admitted-count tel)) 0) => #t)
+          (check (> (cdr (assq 'vetoed-rd-count tel)) 0) => #t))))
   ))

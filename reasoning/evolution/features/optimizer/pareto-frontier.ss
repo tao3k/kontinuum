@@ -338,14 +338,17 @@
   (let* ((cnt     start-cnt)
          (out     '())
          (esc-cap (fxmin max-moves (fx+ start-cnt 4)))
-         ;; Prefer non-fusion tuning axes (occupancy/vectorization/tiling/...) first
+         ;; Prefer orthogonal microarchitectural tuning axes (occupancy/vectorization/tiling/...)
+         ;; before structural gain classes (`fusion`, `shannon-coding`, `transcendental`)!
          (non-fus (let lp ((xs ordered-axes) (acc '()))
                     (cond ((null? xs) (reverse acc))
-                          ((eq? (OperatorFactorAxis-kind (car xs)) 'fusion) (lp (cdr xs) acc))
+                          ((memq (OperatorFactorAxis-kind (car xs)) '(fusion shannon-coding transcendental))
+                           (lp (cdr xs) acc))
                           (else (lp (cdr xs) (cons (car xs) acc))))))
          (fus-ax  (let lp ((xs ordered-axes) (acc '()))
                     (cond ((null? xs) (reverse acc))
-                          ((eq? (OperatorFactorAxis-kind (car xs)) 'fusion) (lp (cdr xs) (cons (car xs) acc)))
+                          ((memq (OperatorFactorAxis-kind (car xs)) '(fusion shannon-coding transcendental))
+                           (lp (cdr xs) (cons (car xs) acc)))
                           (else (lp (cdr xs) acc)))))
          (esc-axes (append non-fus fus-ax)))
     (for-each
@@ -362,8 +365,10 @@
                     (lambda (v2)
                       (when (and (fx< cnt esc-cap)
                                  (not (equal? v2 cur2))
-                                 ;; Never downgrade an active fused arena back to unfused default
-                                 (not (and (eq? k2 'fusion) (not (equal? cur2 def2)) (equal? v2 def2)))
+                                 ;; Never downgrade active structural gain classes back to baseline default
+                                 (not (and (memq k2 '(fusion shannon-coding transcendental))
+                                           (not (equal? cur2 def2))
+                                           (equal? v2 def2)))
                                  (not (taboo-fn nm2 v2)))
                         (let* ((ovs   (list (cons nm1 v1) (cons nm2 v2)))
                                (cand2 (operator-config-merge axes inc-cfg ovs))

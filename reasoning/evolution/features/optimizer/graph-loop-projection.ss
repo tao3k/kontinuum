@@ -176,12 +176,15 @@
               (cons m acc))
           (pick (cdr ys) (if (fl< (car ys) m) (car ys) m)))))))
 
+;; Nearest-Rank Percentile (`EfficiencyCeilingHaltingSafety.lean` Theorem 19d):
+;; For `n = 3`, `pct = 0.50 -> idx 1` (exact `median3`) and `pct = 0.99 -> idx 2`
+;; (exact conservative upper-tail `max3`, never collapsing `p99` onto `p50`!).
 (def (%glp-percentile (sorted : :list) (pct : :flonum))
   (let ((n (length sorted)))
     (if (fx= n 0)
       0.0
       (let ((idx (fxmin (fx- n 1)
-                        (fxmax 0 (inexact->exact (floor (fl* pct (exact->inexact (fx- n 1)))))))))
+                        (fxmax 0 (fx- (inexact->exact (ceiling (fl* pct (exact->inexact n)))) 1)))))
         (list-ref sorted idx)))))
 
 ;; Multi-Sample Production Metric Matrix Evaluator (`ge.EpistemicMetricSnapshot.`):
@@ -354,13 +357,50 @@
                     cut: (+ iter 1))))
     (values graph max-hr f-cnt (%glp-lyapunov-measure inc-rep) det-mv snap)))
 
+;; Median-of-3 Near-Ceiling Confirmation (`EfficiencyCeilingHaltingSafety.lean` Theorem 19):
+;; When `enable-ceiling-halt?: #t` and an admissible incumbent sits in the
+;; near-ceiling contention ambiguity band (`hierarchical-roofline` is the sole
+;; binding bound with `h_roof <= max(0.28, 2.5 * ceil-eps)`), re-confirm ONCE
+;; per incumbent config digest using 3-sample median `p50` + conservative worst-case
+;; `p99` & `max-abs-err` (`opt-evaluate-metric-matrix ... samples: 3`).
+;; Eliminates single-probe GPU contention misses (S4) WITHOUT optimistic `min` bias!
+(def (%glp-maybe-confirm-ceiling-snapshot!
+       (sess : opt-session) snap confirm-ht ceil-eps)
+  (if (or (not (hash-table? confirm-ht))
+          (fx<= (opt-session-iteration sess) 0))
+    snap
+    (let* ((inc-cfg (opt-session-incumbent-config sess))
+           (cdig    (causal-opt-cfg-digest inc-cfg))
+           (cached  (hash-get confirm-ht cdig)))
+      (if cached
+        cached
+        (let* ((ca (ge.assess-epistemic-ceilings snap headroom-eps-override: ceil-eps))
+               (eps-v (exact->inexact (if (real? ceil-eps) ceil-eps 0.10)))
+               (band  (flmax 0.28 (fl* 2.5 eps-v))))
+          (if (and (.ref ca 'all-admissible?)
+                   (not (.ref ca 'all-saturated?))
+                   (eq? (.ref ca 'binding-bound-id) 'hierarchical-roofline)
+                   (fl<= (exact->inexact (.ref ca 'max-remaining-headroom)) band))
+            (let ((confirmed (opt-evaluate-metric-matrix
+                              (opt-session-spec sess)
+                              inc-cfg
+                              (opt-session-baseline-report sess)
+                              samples: 3
+                              discharged-obligations: 0
+                              total-obligations: 7)))
+              (hash-put! confirm-ht cdig confirmed)
+              confirmed)
+            snap))))))
+
 (def (%glp-build-loop-state
        (sess : opt-session)
        target-speedup target-roofline-pct target-hbm-cut-pct
        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
        (prev-epoch : :fixnum := 0) (prev-reopens : :fixnum := 0)
-       (law-reg : :t := #f))
-  (let-values (((g hr fcnt lyap det-mv snap)
+       (law-reg : :t := #f)
+       (confirm-ht : :t := #f)
+       (ceil-eps : :t := #f))
+  (let-values (((g hr fcnt lyap det-mv raw-snap)
                 (opt-session->obligation-graph
                  sess
                  target-speedup: target-speedup
@@ -373,15 +413,16 @@
                  deterministic-first?: det-first?
                  max-frontier-moves: max-moves
                  silicon-law-registry: law-reg)))
-    (ge.make-epistemic-loop-state
-     g
-     payload: (cons sess det-mv)
-     lyapunov-measure: lyap
-     max-remaining-headroom: hr
-     frontier-remaining-count: fcnt
-     perturbation-epoch: prev-epoch
-     reopen-count: prev-reopens
-     metric-snapshot: snap)))
+    (let ((snap (%glp-maybe-confirm-ceiling-snapshot! sess raw-snap confirm-ht ceil-eps)))
+      (ge.make-epistemic-loop-state
+       g
+       payload: (cons sess det-mv)
+       lyapunov-measure: lyap
+       max-remaining-headroom: hr
+       frontier-remaining-count: fcnt
+       perturbation-epoch: prev-epoch
+       reopen-count: prev-reopens
+       metric-snapshot: snap))))
 
 (def (%glp-session-state-digest st)
   (let* ((pay  (.ref st 'payload))
@@ -430,11 +471,12 @@
                   safety-fuse-cap: safety-fuse-cap
                   max-det-non-improving: max-det-non-improving
                   max-stutter-steps: max-stutter-steps))
+         (confirm-ht (and enable-ceil? (make-hash-table)))
          (st0    (or explicit-state
                      (%glp-build-loop-state
                       sess target-speedup target-roofline-pct target-hbm-cut-pct
                       target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                      0 0 law-reg)))
+                      0 0 law-reg confirm-ht ceiling-eps)))
          (rcpt   (ge.run-epistemic-graph-loop!
                   st0 policy
                   state-digest-fn: %glp-session-state-digest
@@ -457,7 +499,7 @@
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
                        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg)))
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps)))
                   synth-step-fn:
                   (lambda (st _frontier)
                     (let* ((pay  (.ref st 'payload))
@@ -468,7 +510,7 @@
                       (%glp-build-loop-state
                        s target-speedup target-roofline-pct target-hbm-cut-pct
                        target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg))))))
+                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps))))))
     (values sess rcpt (opt-session-summary sess))))
 
 ;; Delegate Multi-Obligation Org-as-Context & Two-Zone KV-Prefix-Stable Turn Packet

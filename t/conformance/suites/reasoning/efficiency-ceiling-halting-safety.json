@@ -21,10 +21,10 @@
   "adversarialGoals": [
     {
       "name": "live-s1-s7-adversarial-corners",
-      "predicate": "inadmissibleTakeoversBlocked >= 1 and saddleEscapeWins >= 1 and transientSpikesFiltered >= 1 and persistentJittersRejected >= 1 and falsePlateausBlocked >= 1 and zeroLlmDetWins >= 1 and detToOracleHandoffs >= 1 and fourthBoundVetoes >= 1 and stutterRecoveries >= 1 and stutterLivelocksBlocked >= 1 and mode0DredEvictions >= 1 and reopenEpochStepsReset >= 1 and openHeadroomContinuations >= 1 and openHeadroomBasinHalts >= 1 and crossOpTransferAdmissions >= 1 and crossOpTransferVetoes >= 1",
+      "predicate": "inadmissibleTakeoversBlocked >= 1 and saddleEscapeWins >= 1 and transientSpikesFiltered >= 1 and persistentJittersRejected >= 1 and falsePlateausBlocked >= 1 and zeroLlmDetWins >= 1 and detToOracleHandoffs >= 1 and fourthBoundVetoes >= 1 and stutterRecoveries >= 1 and stutterLivelocksBlocked >= 1 and mode0DredEvictions >= 1 and reopenEpochStepsReset >= 1 and openHeadroomContinuations >= 1 and openHeadroomBasinHalts >= 1 and crossOpTransferAdmissions >= 1 and crossOpTransferVetoes >= 1 and medianCeilingConfirmations >= 1 and optimisticGlitchesRejected >= 1 and paretoLosslessLawTransfers >= 1 and unverifiedLossyLawsBlocked >= 1",
       "mode": "reach",
-      "maxSamples": 1000,
-      "maxSteps": 45
+      "maxSamples": 1500,
+      "maxSteps": 60
     },
     {
       "name": "efficiency-ceiling-halting-master-safety",

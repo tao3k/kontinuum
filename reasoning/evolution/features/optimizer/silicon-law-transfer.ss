@@ -114,26 +114,24 @@
          (p99  (if (fl> tail 0.0) (flmax p50 tail) p50)))
     (fl/ p99 p50)))
 
-;; Find minimum empirically observed error across all passing, Rank-3 evidence-sealed
-;; reports in `reports` that exercised `(axis-name . axis-val)`.
-;; For lossy `'shannon-coding` axes, NEVER underestimate below the incumbent report's
-;; observed distortion if the incumbent itself is using `(axis-name . axis-val)`.
-(def (%sl-empirical-min-error
-       (reports : :list) (inc-rep : OperatorEvalReport)
-       (axis-name : :symbol) (axis-kind : :symbol) axis-val) => :flonum
-  (let ((inc-err (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))))
-    (if (eq? axis-kind 'shannon-coding)
-      inc-err
-      (let lp ((xs reports) (best inc-err))
-        (if (null? xs)
-          best
-          (let ((r (car xs)))
-            (if (and (OperatorEvalReport? r)
-                     (%sl-report-passing? r)
-                     (equal? (operator-config-ref (OperatorEvalReport-config-alist r) axis-name #f)
-                             axis-val))
-              (lp (cdr xs) (flmin best (exact->inexact (OperatorEvalReport-max-abs-err r))))
-              (lp (cdr xs) best))))))))
+;; Extract verified Rank-3 SHA-256 evidence seal digest for an exact trial config
+;; from `causal-lineage-session-estore` (fail-closed: returns `#f` unless taint-clean,
+;; 0-ULP/parity clean, and backed by a non-empty SHA-256 digest).
+(def (%sl-extract-seal-digest es (cfg : :list))
+  (let* ((qdig  (causal-opt-cfg-fp60 cfg))
+         (cdig  (causal-opt-cfg-digest cfg))
+         (entry (evidence-store-get es qdig cdig)))
+    (and (evidence-entry? entry)
+         (evidence-entry-taint-clean? entry)
+         (evidence-entry-from-0ulp? entry)
+         (let ((cd (evidence-entry-calibration-digest entry))
+               (mc (evidence-entry-memory-candidate entry)))
+           (cond
+             ((and (string? cd) (fx> (string-length cd) 0)) cd)
+             ((object? mc)
+              (let ((pd (.ref mc 'payload-digest)))
+                (and (string? pd) (fx> (string-length pd) 0) pd)))
+             (else #f))))))
 
 (def (create-silicon-law-registry) => silicon-law-registry
   (make-silicon-law-registry
@@ -169,11 +167,14 @@
     (with-completion-fifo-gate r.mx
       (hash-values r.laws-ht))))
 
-;; Harvest Rank-3 evidence-sealed hardware laws from a completed `opt-session`.
-;; Requires:
-;;   1. Incumbent strictly passes compile/audit/parity & beats baseline (`inc-us < base-us`),
-;;   2. Incumbent has a verified `evidence-entry` in `causal-lineage-session-estore`
-;;      with a non-empty SHA-256 `calibration-digest`,
+;; Harvest Rank-3 evidence-sealed hardware laws across ALL passing, improving
+;; trials in an `opt-session` (Pareto-Stratified All-Sealed-Trial Harvesting,
+;; `EfficiencyCeilingHaltingSafety.lean` Theorem 20):
+;;   1. Every harvested law is backed by an individual passing trial `r` (`lat < base / 1.01`)
+;;      with its OWN verified Rank-3 SHA-256 `evidence-entry` in `causal-lineage-session-estore`,
+;;   2. Stamped with THAT exact trial's measured `max-abs-err` and `tail-jitter-ratio`
+;;      (ZERO error stripping/fabrication — while preserving earlier lossless FP32
+;;      structural witnesses even if a later incumbent ascends to lossy coding!),
 ;;   3. Only non-default axes whose factor attribution verdict is NOT `'taboo-regression`.
 ;; Returns number of laws harvested/upgraded.
 (def (silicon-law-registry-harvest-session!
@@ -185,55 +186,46 @@
          (axes     (.@ spec factor-axes))
          (base-rep (opt-session-baseline-report sess))
          (inc-rep  (opt-session-incumbent-report sess))
-         (inc-cfg  (opt-session-incumbent-config sess))
          (lsess    (opt-session-lineage-session sess))
-         (base-us  (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us base-rep))))
-         (inc-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
-         (gain     (fl/ base-us inc-us)))
-    (if (not (and (%sl-report-passing? inc-rep)
-                  (fl> gain 1.01)
-                  (causal-lineage-session? lsess)))
+         (base-us  (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us base-rep)))))
+    (if (not (causal-lineage-session? lsess))
       0
-      (let* ((es    (causal-lineage-session-estore lsess))
-             (qdig  (causal-opt-cfg-fp60 inc-cfg))
-             (cdig  (causal-opt-cfg-digest inc-cfg))
-             (entry (evidence-store-get es qdig cdig))
-             (seal-dig
-               (and (evidence-entry? entry)
-                    (evidence-entry-taint-clean? entry)
-                    (evidence-entry-from-0ulp? entry)
-                    (let ((cd (evidence-entry-calibration-digest entry))
-                          (mc (evidence-entry-memory-candidate entry)))
-                      (cond
-                        ((and (string? cd) (fx> (string-length cd) 0)) cd)
-                        ((object? mc) (.ref mc 'payload-digest))
-                        (else #f))))))
-        (if (not (and (string? seal-dig) (fx> (string-length seal-dig) 0)))
-          0
-          (let* ((attrs    (diagnose-operator-factors spec inc-rep (opt-session-eval-reports-rev sess)))
-                 (inc-jr   (%sl-report-jitter inc-rep))
-                 (reports  (opt-session-eval-reports-rev sess))
-                 (added    0))
-            (for-each
-              (lambda (ax)
-                (let* ((nm   (OperatorFactorAxis-name ax))
-                       (kind (OperatorFactorAxis-kind ax))
-                       (defv (OperatorFactorAxis-default-value ax))
-                       (val  (operator-config-ref inc-cfg nm defv))
-                       (attr (%sl-find-attr attrs nm))
-                       (verd (and attr (OperatorFactorAttribution-verdict attr))))
-                  (when (and (not (equal? val defv))
-                             (not (eq? verd 'taboo-regression)))
-                    (let* ((obs-err (%sl-empirical-min-error reports inc-rep nm kind val))
-                           (lid     (string-append "LAW:" (symbol->string bk-sym) ":"
-                                                   (symbol->string nm) "=" (%sl-sexpr->str val)))
-                           (law     (make-silicon-law-record
-                                      lid op-sym bk-sym nm kind val
-                                      gain obs-err inc-jr 3 seal-dig cdig)))
-                      (when (silicon-law-registry-add! reg law)
-                        (set! added (fx+ added 1)))))))
-              axes)
-            added))))))
+      (let* ((es      (causal-lineage-session-estore lsess))
+             (reports (opt-session-eval-reports-rev sess))
+             (attrs   (diagnose-operator-factors spec inc-rep reports))
+             (added   0))
+        (for-each
+          (lambda (r)
+            (when (and (OperatorEvalReport? r) (%sl-report-passing? r))
+              (let* ((r-us (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us r))))
+                     (gain (fl/ base-us r-us)))
+                (when (fl> gain 1.01)
+                  (let* ((rcfg     (OperatorEvalReport-config-alist r))
+                         (seal-dig (%sl-extract-seal-digest es rcfg)))
+                    (when (and (string? seal-dig) (fx> (string-length seal-dig) 0))
+                      (let ((cdig    (causal-opt-cfg-digest rcfg))
+                            (obs-err (exact->inexact (OperatorEvalReport-max-abs-err r)))
+                            (obs-jr  (%sl-report-jitter r)))
+                        (for-each
+                          (lambda (ax)
+                            (let* ((nm   (OperatorFactorAxis-name ax))
+                                   (kind (OperatorFactorAxis-kind ax))
+                                   (defv (OperatorFactorAxis-default-value ax))
+                                   (val  (operator-config-ref rcfg nm defv))
+                                   (attr (%sl-find-attr attrs nm))
+                                   (verd (and attr (OperatorFactorAttribution-verdict attr))))
+                              (when (and (not (equal? val defv))
+                                         (not (eq? verd 'taboo-regression)))
+                                (let* ((lid (string-append "LAW:" (symbol->string bk-sym) ":"
+                                                           (symbol->string nm) "=" (%sl-sexpr->str val)))
+                                       (law (make-silicon-law-record
+                                              lid op-sym bk-sym nm kind val
+                                              gain obs-err obs-jr 3 seal-dig cdig)))
+                                  (when (silicon-law-registry-add! reg law)
+                                    (set! added (fx+ added 1)))))))
+                          axes))))))))
+          reports)
+        added))))
 
 ;; 5-Gate Fail-Closed Transfer Admission Predicate (Lean Theorem 18):
 ;; Returns `(values admissible? reason-sym)`.
