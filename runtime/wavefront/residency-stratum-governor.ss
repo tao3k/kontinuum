@@ -96,7 +96,8 @@
 (def (%expected-gg-dn-name (dt : :fixnum))
   (case dt ((2) "mg_moe_dn_camx_wave_q4_0") ((6) "mg_moe_dn_camx_wave_q5_0")
            ((8) "mg_moe_dn_camx_wave_q8_0") ((12) "mg_moe_dn_camx_wave_q4_k")
-           ((13) "mg_moe_dn_camx_wave_q5_k") ((14) "mg_moe_dn_camx_wave_q6_k") (else #f)))
+           ((13) "mg_moe_dn_camx_wave_q5_k") ((14) "mg_moe_dn_camx_wave_q6_k")
+           ((23) "mg_moe_dn_camx_wave_iq4xs") (else #f)))
 
 (def (%add-unique (x : :string) (xs : :list))
   (if (member x xs) xs (cons x xs)))
@@ -129,6 +130,9 @@
         (chk! "mg_gdn_conv1d_silu_b_gated")
         (chk! "mg_gdn_recurrence_b1")
         (chk! "mg_gdn_recurrence_b1_gated")
+        (chk! "mg_gdn_recurrence_narrow_b_gated")
+        (chk! "mg_gdn_recurrence_b_gated")
+        (chk! "mg_gdn_recurrence_c16_b_gated")
         (when has-ple?
           (chk! "mg_ple_gate_and_conv_b")
           (chk! "mg_ple_gate_and_conv_b_gated")))

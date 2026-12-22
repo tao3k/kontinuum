@@ -401,7 +401,13 @@ static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
     for (uint32_t i = 0u; i < d->n_bufs; ++i) {
         if (d->buf_states[i] == KONT_SLOT_QUARANTINED &&
             d->buf_retire_epoch[i] <= d->completed_epoch) {
-            if (d->bufs[i]) [d->bufs[i] setPurgeableState:MTLPurgeableStateEmpty];
+            if (d->bufs[i]) {
+                if (d->weight_res_enabled && d->weight_res_sets[0]) {
+                    [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] removeAllocation:d->bufs[i]];
+                    d->weight_res_dirty[0] = 1;
+                }
+                [d->bufs[i] setPurgeableState:MTLPurgeableStateEmpty];
+            }
             d->bufs[i] = nil;
             d->buf_states[i] = KONT_SLOT_FREE;
             d->buf_retire_epoch[i] = 0ULL;

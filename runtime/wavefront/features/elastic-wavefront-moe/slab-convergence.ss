@@ -57,6 +57,7 @@
   split-ind-wave-end-cooldown
   split-ind-oopp-sb-cache-admissible?
   split-ind-batch-cold-compile-observed?
+  split-ind-root-row
   SlabConvergenceContract
   SlabConvergencePolicy.
   ChatWaveConvergenceContract
@@ -92,7 +93,7 @@
        (fx= batch 1)
        (fx<= cooldown-left 0)
        (live-single-cb-b1-cert-admissible?
-         batch cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
+         (fxmin 16 batch) cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
 
 ;; Generalized Recurrent-Safe Split-MoE Single-CB admission for `B in 1..8`
 ;; (`PhaseADeterministicLeverageSafety.lean`):
@@ -110,10 +111,10 @@
        split-ind-ready?
        (or (not has-recurrent?) gated-rec-ready?)
        (fx>= batch 1)
-       (fx<= batch (fxmin 8 max-ind-b))
+       (fx<= batch (fxmin 64 max-ind-b))
        (fx<= cooldown-left 0)
        (live-single-cb-b1-cert-admissible?
-         batch cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
+         (fxmin 16 batch) cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
 
 ;; Asymmetric row floor for 1-CB Split-Indirect (`splitIndRowFloorQ16`):
 ;; preserves `65536/65536` across ALL rows under `zero-ulp-exact`, keeps Row 0 at
@@ -165,16 +166,18 @@
        (cap-per-layer : :fixnum) (n-experts : :fixnum)
        (top-k : :fixnum) (live-hot : :fixnum) (cooldown-left : :fixnum)
        (checkpointed-min-pct : :fixnum := 28)
-       (hot-warm-min-pct : :fixnum := 50)) => :boolean
+       (hot-warm-min-pct : :fixnum := 50)
+       (gated-batch-rec-ready? : :boolean := #f)) => :boolean
   (and (not closed?)
        split-ind-ready?
        (or (not has-recurrent?) gated-rec-ready?)
        has-save-res-checkpoint?
        (fx>= batch 1)
-       (fx<= batch max-ind-b)
+       (fx<= batch (fxmin 64 max-ind-b))
        (or (fx= batch 1)
-           (and (fx<= batch 8)
-                (or (not has-recurrent?) (fx> gdn-ro-mode 0))))
+           (or (not has-recurrent?)
+               (fx> gdn-ro-mode 0)
+               gated-batch-rec-ready?))
        (fx<= cooldown-left 0)
        (fx> n-experts 0)
        (fx> top-k 0)
@@ -183,6 +186,15 @@
              (w-pct (fxmax 25 (fxmin 100 hot-warm-min-pct))))
          (and (fx>= (fx* cap-per-layer 100) (fx* n-experts c-pct))
               (fx>= (fx* (fxmax 0 live-hot) 100) (fx* cap-per-layer w-pct))))))
+
+;; Pure Lean-bound Split-Ind spine root row (`P2-3`, `splitIndRootRow`):
+;; B = 1 and read-only speculative decode (`gdn-ro > 0`) keep Row 0 (`0`);
+;; causal forward/prefix waves (`gdn-ro == 0`, `B >= 2`, including fused shortlist
+;; prefixes!) protect their tail decision spine row `min(63, B - 1)` under clean floor.
+(def (split-ind-root-row (batch : :fixnum) (gdn-ro : :fixnum) (_shortlist-len : :fixnum)) => :fixnum
+  (if (and (fx= gdn-ro 0) (fx>= batch 2))
+    (fxmin 63 (fx- batch 1))
+    0))
 
 ;; 3-tensor unbind-before-free safety (`GdnSingleCbRecurrentExactness.lean` S4).
 (def (live-recurrent-split-unbind-order-safe?

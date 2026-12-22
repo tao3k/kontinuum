@@ -1,0 +1,107 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yanxu PBT for Phase 2 (`Tier2DirectSplitIndAndBatch1CbLaw.lean`):
+;;;   - P2-1: Unified Tier-1 ∪ Tier-2 ring direct addressing exports & API
+;;;   - P2-2: Miss-flag-gated B <= 64 recurrent 1-CB admission & AST emission
+;;;   - P2-3: Generalized meta_pack root_b bijection & prefill spine protection
+
+(import :std/test
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
+        :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra)
+
+(export tier2-direct-split-ind-and-batch-1cb-pbt-test)
+
+(def tier2-direct-split-ind-and-batch-1cb-pbt-test
+  (test-suite "Phase 2: Tier-2 Direct Split-Ind 1-CB & Gated Batch-64 Recurrent 1-CB"
+
+    (test-case "P2-2: Batch-64 admission gate honors max-ind-b <= 64 and gated-batch-rec-ready?"
+      ;; Standard batch admission scales to B <= 64 when max-ind-b = 64, fail-closed on B > 64 or B > max-ind-b
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 40 64 100 256 39322 0 28 75) => #t)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 64 64 100 256 39322 0 28 75) => #t)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 65 64 100 256 39322 0 28 75) => #f)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 9 8 100 256 39322 0 28 75) => #f)
+      ;; Over-RAM checkpointed Mode-B: B > 1 with gdn-ro = 0 REQUIRES gated-batch-rec-ready? = #t
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 40 64 0 100 256 8 100 0 28 50 #f) => #f)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 40 64 0 100 256 8 100 0 28 50 #t) => #t)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 64 64 0 100 256 8 100 0 28 50 #t) => #t)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 65 64 0 100 256 8 100 0 28 50 #t) => #f)
+      ;; Read-only GDN (gdn-ro = 1) admitted up to 64 without mutating gated-batch kernel
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 40 64 1 100 256 8 100 0 28 50 #f) => #t))
+
+    (test-case "P2-3: split-ind-root-row & meta_pack bitfield bijection"
+      ;; B = 1 and read-only speculative decode (gdn-ro > 0) always pin root_b = 0
+      (check (split-ind-root-row 1 0 0) => 0)
+      (check (split-ind-root-row 8 1 0) => 0)
+      ;; Causal forward/prefix waves (gdn-ro = 0, B >= 2) protect tail spine row B - 1
+      (check (split-ind-root-row 2 0 0) => 1)
+      (check (split-ind-root-row 5 0 64) => 4)
+      (check (split-ind-root-row 40 0 64) => 39)
+      (check (split-ind-root-row 40 0 0) => 39)
+      (check (split-ind-root-row 64 0 0) => 63)
+      ;; Exhaustive bitfield bijection across strata
+      (for-each
+        (lambda (li)
+          (for-each
+            (lambda (kmin)
+              (for-each
+                (lambda (rb)
+                  (for-each
+                    (lambda (act)
+                      (let ((mp (fxior (fxarithmetic-shift-left li 16)
+                                       (fxior (fxarithmetic-shift-left (fxand kmin 255) 8)
+                                              (fxior (fxarithmetic-shift-left (fxand rb 63) 2)
+                                                     (fxand act 3))))))
+                        (check (fxand mp 3) => act)
+                        (check (fxand (fxarithmetic-shift-right mp 2) 63) => rb)
+                        (check (fxand (fxarithmetic-shift-right mp 8) 255) => kmin)
+                        (check (fxarithmetic-shift-right mp 16) => li)))
+                    '(0 1 2 3)))
+                '(0 1 7 39 63)))
+            '(1 2 3 8)))
+        '(0 19 39 63)))
+
+    (test-case "P2-2/P2-3: Metal AST emits gated batch GDN kernels & generalized root_b split-ind"
+      (let* ((wy-ast (emit-hc-ssm-gdn-wy-ast))
+             (names  (map cadr wy-ast))
+             (sp-ast (emit-per-expert-sliced-moe-split-ind-tiles-ast)))
+        (check (and (memq 'mg_gdn_recurrence_b names) #t) => #t)
+        (check (and (memq 'mg_gdn_recurrence_b_gated names) #t) => #t)
+        (check (and (memq 'mg_gdn_recurrence_c16_b names) #t) => #t)
+        (check (and (memq 'mg_gdn_recurrence_c16_b_gated names) #t) => #t)
+        (check (and (member "mg_gdn_recurrence_b_gated" (kmsl-required-batch-symbols)) #t) => #t)
+        (check (and (member "mg_gdn_recurrence_c16_b_gated" (kmsl-required-batch-symbols)) #t) => #t)
+        (check (and (member "mg_moe_coalesce_res_1cb" (kmsl-required-batch-symbols)) #t) => #t)
+        (check (and (member "mg_moe_reduce_k_renorm_f32" (kmsl-required-batch-symbols)) #t) => #t)
+        (check (pair? sp-ast) => #t)))
+
+    (test-case "P2-1: Tier-2 direct Split-Ind attachment & S4 unbind/bind fail closed on #f"
+      (check (expert-slab-split-ind-attach-t2-ring! #f #f 16 0 1 2 1024 1024 1024) => #f)
+      (check (pre-wired-split-attach-t2-ring! #f #f #f) => #f)
+      (expert-slab-split-ind-t2-unbind-slot! #f #f #f 0)
+      (expert-slab-split-ind-t2-bind-slot! #f #f #f 0 0 0)
+      (check #t => #t))
+
+    (test-case "P2-5 & P2-7: Gated narrow-b / iq4xs symbols & spec-row zero-cold pruning"
+      (check (and (member "mg_gdn_recurrence_narrow_b_gated" (kmsl-required-batch-symbols)) #t) => #t)
+      (check (and (member "mg_moe_dn_camx_wave_iq4xs" (kmsl-required-batch-symbols)) #t) => #t)
+      (check (and (member "mg_moe_coalesce_res_1cb" (kmsl-required-batch-symbols)) #t) => #t)
+      (check (and (member "mg_moe_reduce_k_renorm_f32" (kmsl-required-batch-symbols)) #t) => #t)
+      ;; Speculative row with >= 1 resident expert drops all cold experts (0 cold DMA) and preserves weight mass
+      (let ((e2s (s32vector 0 -1 1 -1 -1 -1 -1 -1)))
+        (let-values (((ke kw zw cd ren?) (ect-moe-spec-row-resident-prune '(0 1 2 3) '(0.2 0.5 0.1 0.2) e2s)))
+          (check ke => '(0 2))
+          (check cd => 2)
+          (check ren? => #t)
+          (check (< (abs (- (+ (car kw) (cadr kw)) 1.0)) 1e-5) => #t))
+        ;; Speculative row with 0 resident experts falls back to Top-1 (non-degenerate)
+        (let-values (((ke kw zw cd ren?) (ect-moe-spec-row-resident-prune '(1 3 4) '(0.2 0.5 0.3) e2s)))
+          (check ke => '(3))
+          (check cd => 2)
+          (check (< (abs (- (car kw) 1.0)) 1e-5) => #t))))))

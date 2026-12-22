@@ -34,6 +34,7 @@
 
 (export
   ect-moe-b1-prune-row
+  ect-moe-spec-row-resident-prune
   ect-moe-decode-wave-freeride-recover!
   ect-moe-fpv-compact-eligible?
   ect-moe-fpv-prefix-compact!
@@ -143,6 +144,43 @@
                         (lp (cdr es) (cdr ws) (cons p valid) zw (fl+ tot w) (fx+ vn 1) p w)
                         (lp (cdr es) (cdr ws) (cons p valid) zw (fl+ tot w) (fx+ vn 1) t1-p t1-w)))
                     (lp (cdr es) (cdr ws) valid (fx+ zw 1) tot vn t1-p t1-w)))))))))))
+
+;; 1a-ii. Speculative-Row Zero-Cold-Amplification Parity (`P2-7`):
+;; Under `BoundedKl` (`raw-floor-q16 < 52429`) on decode speculative rows `b >= 1`,
+;; keeps ALL Tier-1 resident routed experts (`0` cold DMA!) whenever `res_k >= 1`
+;; (matching GPU `Split-Ind` `C4` 1:1), falling back to `top1` strictly when `res_k == 0`.
+;; Followed by `ect-moe-decode-wave-freeride-recover!` which free-rides Row 0's cold union `C_0`.
+(def (ect-moe-spec-row-resident-prune
+       (eids : :list) (wlst : :list) (e2s-s32 : :s32vector))
+  (let ((e2s-len (s32vector-length e2s-s32)))
+    (let lp ((es eids) (ws wlst) (zw 0) (vn 0) (tot 0.0)
+             (re '()) (rw '()) (rsum 0.0) (rn 0) (t1-e -1) (t1-w -1.0))
+      (if (or (null? es) (null? ws))
+        (cond
+          ((fx<= vn 0) (values '() '() zw 0 #f))
+          ((fx> rn 0)
+           (let ((dropped (fx- vn rn)))
+             (if (fx<= dropped 0)
+               (values (reverse re) (reverse rw) zw 0 #f)
+               (let ((sc (if (fl> rsum 0.0) (fl/ tot rsum) 1.0)))
+                 (values (reverse re)
+                         (map (lambda (w) (fl* (:- w :flonum) sc)) (reverse rw))
+                         zw dropped #t)))))
+          (else
+           (let ((dropped (fxmax 0 (fx- vn 1))))
+             (values (list t1-e) (list tot) zw dropped (fx> dropped 0)))))
+        (let ((e (car es)) (w (car ws)))
+          (if (and (fixnum? e) (fx>= e 0) (flonum? w) (flfinite? w) (fl> w 0.0))
+            (let* ((res? (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0)))
+                   (nt1e (if (fl> w t1-w) e t1-e))
+                   (nt1w (if (fl> w t1-w) w t1-w)))
+              (lp (cdr es) (cdr ws) zw (fx+ vn 1) (fl+ tot w)
+                  (if res? (cons e re) re)
+                  (if res? (cons w rw) rw)
+                  (if res? (fl+ rsum w) rsum)
+                  (if res? (fx+ rn 1) rn)
+                  nt1e nt1w))
+            (lp (cdr es) (cdr ws) (fx+ zw 1) vn tot re rw rsum rn t1-e t1-w)))))))
 
 ;; 1b. Zero-Byte Over-RAM Decode Wave-Union Free-Ride Mass Recovery
 ;; (`AboveShannonFrechetHorizonMtpCoherenceAndFreerideLaw.lean` Theorems 10-12):

@@ -48,7 +48,8 @@
             (.call L .const-arg 'uint 'meta_pack 14))
       `(,(.call L .local-arr 'float 'sh_g 4)
         (if (!= (ref miss_flag (u 0)) (u 0)) ((return)))
-        (decl uint act_kind  (bit-and meta_pack (u 255)))
+        (decl uint act_kind  (bit-and meta_pack (u 3)))
+        (decl uint root_b    (bit-and (shr meta_pack (int 2)) (u 63)))
         (decl uint k_min     (bit-and (shr meta_pack (int 8)) (u 255)))
         (decl uint layer_idx (shr meta_pack (int 16)))
         (decl uint r0 (* ,(.call L .gid-x) (u 4)))
@@ -57,7 +58,8 @@
         (decl uint b (/ bk K))
         (decl uint k (% bk K))
         (decl uint base (* b K))
-        (decl uint fl (?: (== b (u 0)) floor_root_q16 floor_q16))
+        (decl bool is_root (== b root_b))
+        (decl uint fl (?: is_root floor_root_q16 floor_q16))
         (decl uint eid (ref top_ids bk))
         (decl float wk (ref top_w bk))
         (decl ulong ag (?: (< eid E) (ref e2addr_g eid) (ul 0)))
@@ -92,18 +94,18 @@
            ;;   - Execution (`fl_keep = max(fl, 39322)`, `k_keep_r0 = max(k_min, 3)`): retains 100% of
            ;;     resident Tier-1 experts whenever `res_w < fl_keep` (`0` resident mass discarded!).
            (decl uint fl_admit (?: (>= fl (u 52429)) fl
-                                   (?: (>= fl (u 42598)) (?: (== b (u 0)) (u 39322) (shr fl (int 1)))
-                                       (?: (>= fl (u 39322)) (?: (== b (u 0)) (u 32768) (shr fl (int 1)))
-                                           (?: (== b (u 0)) (u 16384) fl)))))
-           (decl uint k_admit  (?: (== b (u 0)) k_min (?: (>= fl (u 52429)) k_min (u 1))))
-           (decl uint t1_ok    (?: (== b (u 0)) top1_res (u 1)))
+                                   (?: (>= fl (u 42598)) (?: is_root (u 39322) (shr fl (int 1)))
+                                       (?: (>= fl (u 39322)) (?: is_root (u 32768) (shr fl (int 1)))
+                                           (?: is_root (u 16384) fl)))))
+           (decl uint k_admit  (?: is_root k_min (?: (>= fl (u 52429)) k_min (u 1))))
+           (decl uint t1_ok    (?: is_root top1_res (u 1)))
            (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_admit) (> res_k (u 0)) (> tot_w (f 0.0))
                                         (>= (* res_w (f 65536.0)) (* tot_w (call float fl)))) (u 1) (u 0)))
-           ;; Stage C `C4` (`splitIndSpecRowZeroHaltAdmit`): under `BoundedKl` (`fl < 52429`),
-           ;; speculative verification rows (`b > 0`) with at least 1 resident Tier-1 expert
-           ;; (`res_k >= 1`) NEVER halt the 40-layer 1-CB (executing 100% of resident mass);
-           ;; Row 0 (`b == 0`), `res_k == 0`, & `ZeroUlpExact`/`ArgmaxInvariant` stay strictly gated.
-           (decl uint ok (?: (or (and (> b (u 0)) (< fl (u 52429)) (>= res_k (u 1)))
+           ;; Stage C `C4` + Phase 2 `P2-3` (`splitIndSpecRowZeroHaltAdmit`): under `BoundedKl` (`fl < 52429`),
+           ;; non-root rows (`!is_root`) with at least 1 resident expert (`res_k >= 1`) NEVER halt the 40-layer
+           ;; 1-CB; `is_root` (`b == 0` in decode/spec, `b == B - 1` in prefill), `res_k == 0`, and
+           ;; `ZeroUlpExact`/`ArgmaxInvariant` stay strictly gated.
+           (decl uint ok (?: (or (and (not is_root) (< fl (u 52429)) (>= res_k (u 1)))
                                  (!= bkl_mass (u 0))
                                  (and (!= t1_ok (u 0)) (>= res_k k_admit) (> res_k (u 0)) (> tot_w (f 0.0))
                                       (>= (* res_w (f 65536.0)) (* tot_w (call float fl_admit)))))
@@ -117,8 +119,8 @@
            (decl uint k_spec_min   (?: (!= res_meets_fl (u 0))
                                        (?: (> k_keep_r0 (u 1)) (- k_keep_r0 (u 1)) (u 1))
                                        k_admit))
-           (decl uint k_tgt        (?: (== b (u 0)) k_keep_r0 (?: (> k_spec_min k_admit) k_spec_min k_admit)))
-           (decl uint fl_tgt       (?: (== b (u 0)) fl_keep (?: (!= res_meets_fl (u 0)) fl_keep fl_admit)))
+           (decl uint k_tgt        (?: is_root k_keep_r0 (?: (> k_spec_min k_admit) k_spec_min k_admit)))
+           (decl uint fl_tgt       (?: is_root fl_keep (?: (!= res_meets_fl (u 0)) fl_keep fl_admit)))
            (decl uint keep_mask res_mask) (decl float keep_w res_w)
            (if (and (>= res_k k_tgt) (>= (* res_w (f 65536.0)) (* tot_w (call float fl_tgt))))
              ((set! keep_mask (u 0)) (set! keep_w (f 0.0)) (decl uint keep_k (u 0))

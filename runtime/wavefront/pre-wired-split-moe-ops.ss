@@ -70,6 +70,9 @@
   pre-wired-split-pack-batch-dispatches!
   pre-wired-split-pack-grouped-dispatches!
   pre-wired-split-attach-ind!
+  pre-wired-split-attach-t2-ring!
+  pre-wired-split-sync-ind-t2-unbind-slot!
+  pre-wired-split-sync-ind-t2-bind-slot!
   pre-wired-split-sync-ind-unbind!
   pre-wired-split-sync-ind-bind!
   pre-wired-split-try-ind!
@@ -242,7 +245,8 @@
        (dn-path : :string) (dn-base-off : :integer)
        (li : :fixnum)
        (chunk-eids : :list)
-       (completed-epoch : :fixnum)) => :s32vector
+       (completed-epoch : :fixnum)
+       (pool-opt #f)) => :s32vector
   (let* ((cnt (length chunk-eids))
          (sc  (pre-wired-transient-staging-stage-cap stg))
          (has-up? (and sp? (pre-wired-split-up-staging? sup-opt))))
@@ -324,6 +328,8 @@
                             (s32vector-ref rep cur)
                             completed-epoch)
                         (begin
+                          (when pool-opt
+                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur))
                           (u8vector-set! pinned cur 1)
                           (s32vector-set! rlayer cur li)
                           (s32vector-set! reid cur e)
@@ -391,6 +397,10 @@
                           (gpu-prog-evict-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
                           (gpu-prog-evict-file-range! prog up-path (+ up-base-off (* e fus)) fus)
                           (gpu-prog-evict-file-range! prog dn-path (+ dn-base-off (* e fds)) fds))))))
+                (when pool-opt
+                  (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
+                    (pre-wired-split-sync-ind-t2-bind-slot!
+                      stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i))))
                 (set! (pre-wired-transient-staging-stage-copies stg)
                   (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n))))))
         e2s))))
@@ -647,6 +657,33 @@
   (when (pre-wired-split-up-staging? stg-up)
     (let ((ind (expert-slab-split-ind-create! prog nl E K cap lays rop mlo gtf dtf)))
       (when ind (set! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) ind))))
+  (void))
+
+(def (pre-wired-split-attach-t2-ring! stg-up prog stg) => :boolean
+  (and (pre-wired-split-up-staging? stg-up)
+       (pre-wired-transient-staging? stg)
+       (let ((su (:- stg-up pre-wired-split-up-staging))
+             (st (:- stg pre-wired-transient-staging)))
+         (expert-slab-split-ind-attach-t2-ring!
+           (pre-wired-split-up-staging-ind-table su) prog
+           (pre-wired-transient-staging-stage-cap st)
+           (pre-wired-transient-staging-stage-gu-buf st)
+           (pre-wired-split-up-staging-stage-up-buf su)
+           (pre-wired-transient-staging-stage-dn-buf st)
+           (pre-wired-transient-staging-gu-stride st)
+           (pre-wired-split-up-staging-up-stride su)
+           (pre-wired-transient-staging-dn-stride st)))))
+
+(def (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool (s : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-t2-unbind-slot!
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s))
+  (void))
+
+(def (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-t2-bind-slot!
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s li eid))
   (void))
 
 (def (pre-wired-split-sync-ind-unbind! stg-up prog (li : :fixnum) (slot : :fixnum)) => :void

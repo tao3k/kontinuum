@@ -18,7 +18,13 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
                 d->buf_states[bid] = KONT_SLOT_QUARANTINED;
                 d->buf_retire_epoch[bid] = d->submit_epoch;
             } else {
-                if (d->bufs[bid]) [d->bufs[bid] setPurgeableState:MTLPurgeableStateEmpty];
+                if (d->bufs[bid]) {
+                    if (d->weight_res_enabled && d->weight_res_sets[0]) {
+                        [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] removeAllocation:d->bufs[bid]];
+                        d->weight_res_dirty[0] = 1;
+                    }
+                    [d->bufs[bid] setPurgeableState:MTLPurgeableStateEmpty];
+                }
                 d->bufs[bid] = nil;
                 d->buf_states[bid] = KONT_SLOT_FREE;
                 d->buf_retire_epoch[bid] = 0ULL;
@@ -81,7 +87,9 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
         uint32_t dst_bid  = (uint32_t)(byte_off >> 32);
         uint32_t slot_idx = (uint32_t)(byte_off & 0xFFFFFFFFULL);
         uint32_t src_hdl  = (uint32_t)(byte_len & 0xFFFFFFFFULL);
-        pthread_rwlock_rdlock(&d->lock);
+        int is_dev_res = (src_hdl != KONT_GPU_BUF_DUMMY) && ((src_hdl & KONT_GPU_BUF_TAG_MASK) == KONT_GPU_BUF_DEVICE);
+        if (is_dev_res) pthread_rwlock_wrlock(&d->lock);
+        else            pthread_rwlock_rdlock(&d->lock);
         if (dst_bid >= d->n_bufs || d->buf_states[dst_bid] != KONT_SLOT_LIVE || !d->bufs[dst_bid]) {
             pthread_rwlock_unlock(&d->lock);
             return -1;
@@ -97,6 +105,10 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
             NSUInteger bo = 0u;
             id<MTLBuffer> sb = dev_resolve_handle_locked(d, src_hdl, &bo);
             if (!sb) { pthread_rwlock_unlock(&d->lock); return -3; }
+            if (is_dev_res && d->weight_res_enabled && d->weight_res_sets[0]) {
+                [(id<KontMTLResidencySetProto>)d->weight_res_sets[0] addAllocation:sb];
+                d->weight_res_dirty[0] = 1;
+            }
             gaddr = (uint64_t)[sb gpuAddress] + (uint64_t)bo;
         }
         ((uint64_t *)ptr)[slot_idx] = gaddr;

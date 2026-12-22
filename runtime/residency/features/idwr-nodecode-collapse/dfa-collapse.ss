@@ -201,9 +201,10 @@
          (bkl?  (and (pre-wired-expert-slab-driver? pdrv)
                      (not ir?)
                      (fx< (pre-wired-expert-slab-driver-mass-floor-q16 pdrv) 65536))))
-    (if (and bkl? (fx>= field-cnt 3))
-      (fxmin lcap 64)
-      (grouped-shortlist-field-regime-cap ir? field-cnt 3 ggcap lcap 16))))
+    (cond
+      ((and bkl? (fx>= field-cnt 2)) (fxmin lcap 64))
+      (bkl?                          (fxmin lcap 32))
+      (else (grouped-shortlist-field-regime-cap ir? field-cnt 3 ggcap lcap 16)))))
 
 ;; Stage B `B2`: Exact 0-ULP GDN recurrent state conservation helper for multi-field rewinds.
 (def (%recur-rewind-gdn! prog (is-rec? : :boolean) (pos0 : :fixnum) (B : :fixnum) (r-tgt : :fixnum)) => :void
@@ -729,7 +730,9 @@
          (nb-pad  (cond ((fx<= u-cnt 4) 4)
                         ((fx<= u-cnt 15) 15)
                         (else 0)))
-         (eff-cap (if (fx>= fields 3) fused-cap (fxmin fused-cap 16)))
+         ;; With `P2-5` 1-CB AMX Grouped-GEMM (`fused-cap > 16`), allow `F >= 2` up to `fused-cap`
+         ;; so 2-field tail batches (`B = 20..40`) collapse in ONE 1-CB wave instead of 2 fallbacks!
+         (eff-cap (if (fx>= fields 2) fused-cap (fxmin fused-cap 16)))
          (v-sh    (fx* nb-pad 16)))
     (if (not (and (pair? cps)
                   (multi-field-grouped-wave-admissible?
@@ -1318,7 +1321,7 @@
                                          (atomic-fxbox-fetch-add! *dfa-fano-escapes* 1 (memory-order relaxed)))
                                        (emit-text-str! win-lit)
                                        (lp next-pend (fx+ em1 (fxmax 1 (fxquotient (fx+ wn 3) 4)))
-                                           (fx+ full-wvs spec-wv) nxt-r (fxmin min-wb b-wb) (fxmin min-mb b-mb)
+                                           (fx+ full-wvs (fx+ spec-wv _h)) nxt-r (fxmin min-wb b-wb) (fxmin min-mb b-mb)
                                            (or esc? over?) open-fidx lw2? #f))))))))
                           ;; Stage C1: Open JSON/DSL String (`(str)`) with `SG-6b` + `SG-8c` + `SG-9b/c`
                           ((memq 'str kinds)

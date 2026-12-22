@@ -279,7 +279,7 @@
                               (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
                               (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
                               (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
-                              li trans-e (pre-wired-pool-state-completed-epoch pool)))))
+                              li trans-e (pre-wired-pool-state-completed-epoch pool) pool))))
         (let-values (((tail-u8 tail-nd _sr)
                       (graph-tape-compile-or-patch-range! enc (pre-wired-slab-layer-merge-lo lay) tail-end 1 pos0 lm? akb)))
           (let* ((sp?    (pre-wired-slab-layer-split-gu? lay))
@@ -408,12 +408,18 @@
                                        (eids (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (u32vector-ref ids-u32 (fx+ base k)) a)))))
                                        (wlst (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (f32vector-ref ws-f32 (fx+ base k)) a))))))
                                   (let-values (((ke kw z1 c1 r1)
-                                                (if pf?
-                                                  (wave-gov-residency-invariant-row-prune eids wlst fl-eff k-min)
-                                                  ;; Decode verification (`B >= 2`, `not pf?`): resident-first pruning
-                                                  ;; matching Split-Ind GPU `fl-root` / `fl-spec` 1:1 (`decode_batch_resident_first_floor_exact_zero_ulp`)!
-                                                  (ect-moe-b1-prune-row
-                                                    ck (split-ind-row-floor-q16 B b fl-eff raw-fl) cap E K eids wlst e2s))))
+                                                (cond
+                                                  (pf?
+                                                   (wave-gov-residency-invariant-row-prune eids wlst fl-eff k-min))
+                                                  ;; `P2-7`: Speculative decode rows `b >= 1` under `BoundedKl` (`raw-fl < 52429`)
+                                                  ;; match GPU `Split-Ind` `C4` (`res_k >= 1` -> `0` cold DMA), followed by
+                                                  ;; `ect-moe-decode-wave-freeride-recover!` to free-ride Row 0's cold union `C_0`!
+                                                  ((and (fx> b 0) (eq? ck 'bounded-kl) (fx< raw-fl 52429))
+                                                   (ect-moe-spec-row-resident-prune eids wlst e2s))
+                                                  (else
+                                                   ;; Row 0 (`b == 0`) or exact/argmax cert: 0-ULP identical to `B = 1`!
+                                                   (ect-moe-b1-prune-row
+                                                     ck (split-ind-row-floor-q16 B b fl-eff raw-fl) cap E K eids wlst e2s)))))
                                     (set! z0 (fx+ z0 z1)) (set! c0 (fx+ c0 c1)) (if (fx> c1 0) (set! p0 (fx+ p0 1)) (set! e0 (fx+ e0 1)))
                                     (when r1 (set! r0 #t)
                                       (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '()))))))))
@@ -467,7 +473,7 @@
                                        (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
                                        (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
                                        (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
-                                       li tc (pre-wired-pool-state-completed-epoch pool))))
+                                       li tc (pre-wired-pool-state-completed-epoch pool) pool)))
                      (groups (pre-wired-transient-chunk-by-n w-eids 8))
                      (ng     (length groups))
                      (ng4    (if sp? (%ceil-div (length w-eids) 4) 0)))
@@ -608,7 +614,7 @@
                  (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
                                   (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
-                             (and (fx>= B 1) (fx<= B 8)
+                             (and (fx>= B 1) (fx<= B 64)
                                   (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-expert-slab-driver-live-entropy-mbits drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)))))
             (if (and (fixnum? ind-tk) (fx>= ind-tk 0)) (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ind-tk) (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
@@ -880,7 +886,9 @@
               (set! (pre-wired-transient-staging-evict-cold-mmap? stg) (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))) (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (if (pre-wired-slab-layer-split-gu? lay0)
-                (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
+                (begin
+                  (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
+                  (pre-wired-split-attach-t2-ring! stg-up prog stg))
                 (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (set! (pre-wired-expert-slab-driver-grouped-gemm drv) (pre-wired-grouped-gemm-create! prog nl ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (set! (pre-wired-expert-slab-driver-fp-overram drv) (pre-wired-finalize-fastpath-and-overram! prog (pre-wired-expert-slab-driver-store drv) stg stg-up (pre-wired-expert-slab-driver-grouped-gemm drv) nl E sbyte dkvmib ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride pre-wired-slab-layer-up-path pre-wired-slab-layer-up-base-off pre-wired-slab-layer-up-stride))
