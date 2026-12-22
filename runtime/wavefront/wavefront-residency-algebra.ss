@@ -107,13 +107,20 @@
                   (values '() '() zw 0 #f)
                   (let split ((xs valid) (res '()) (cold '()))
                     (if (null? xs)
-                      (let* ((fl-f   (fl/ (exact->inexact (fxmax 39322 (fxmin 65535 fl-eff))) 65536.0))
-                             (need-w (fl* tot fl-f))
-                             (km     (fxmax 1 (fxmin vn k-min)))
+                      ;; Under Over-RAM `BoundedKl`, align the cold-DMA stopping threshold with
+                      ;; `mg_moe_split_ind_plan` (`60%` mass, `k >= 3`) while strictly keeping
+                      ;; Top-1 and 100% of free Tier-1 resident experts (`<= 1.67x` renorm).
+                      (let* ((over-bkl? (and (eq? cert-kind 'bounded-kl) (fx< raw-floor-q16 52429)
+                                             (fx> E 0) (fx< (fx* (fxmax 0 cap) 100) (fx* E 75))))
+                             (fl-stop   (if over-bkl? (fxmin fl-eff 39322) fl-eff))
+                             (fl-f      (fl/ (exact->inexact (fxmax 39322 (fxmin 65535 fl-stop))) 65536.0))
+                             (need-w    (fl* tot fl-f))
+                             (km-base   (if over-bkl? (fxmin k-min 3) k-min))
+                             (km        (fxmax 1 (fxmin vn km-base)))
                              ;; Zero-Byte Tier-1 Free-Ride Preservation (`freeride_recovery_zero_extra_cold_dma`):
                              ;; ALWAYS keep Top-1 AND EVERY already-resident Tier-1 expert (`0` cold DMA bytes!)
                              ;; before deciding whether any cold expert is needed to meet `need-w` & `km`.
-                             (free-ps (if t1-p (cons t1-p res) res)))
+                             (free-ps   (if t1-p (cons t1-p res) res)))
                         (let seed ((fs free-ps) (kn 0) (ksum 0.0) (ke '()) (kw '()))
                           (if (pair? fs)
                             (let ((p (car fs)))
@@ -449,8 +456,8 @@
     (slab-over-ram-cold-evict-admissible?
       tot-b tram (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
 
-;; 8b. Phase 3 (`P3-5`): Dynamic pressure-gated `MADV_DONTNEED` check preserving clean VNODE
-;;     page cache on calm Near-RAM (`model < 90% RAM`, `press = 0`, `swp = 0`, `avail >= 2048 MiB`).
+;; Dynamic pressure-gated `MADV_DONTNEED` check preserving clean VNODE
+;; page cache on calm Near-RAM (`model < 90% RAM`, `press = 0`, `swp = 0`, `avail >= floor-mib`).
 (def (ect-moe-cold-mmap-dontneed-required?
        (total-model-bytes : :integer)
        (floor-mib : :fixnum := 2048)

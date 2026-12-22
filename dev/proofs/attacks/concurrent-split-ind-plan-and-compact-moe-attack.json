@@ -1,0 +1,38 @@
+{
+  "schema": "kontinuum.attack-catalog.v1",
+  "domain": "concurrent-split-ind-plan-and-compact-moe",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ConcurrentSplitIndPlanAndCompactMoeLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/concurrent_split_ind_plan_and_compact_moe_spec.qnt",
+  "attacks": [
+    {
+      "id": "CSIM-ATK-1",
+      "name": "post_plan_same_level_args_live_raw_race",
+      "description": "Omitting region (2*l + 1) read access on post-MoE ops allows DAG scheduler to place a post-MoE op in the same level as Plan(l) with indSlot >= startInd(l) and no intervening barrier, causing a RAW race on args_live.",
+      "mitigation": "Assign args_live slice (2*l + 1) write to Plan(l) and read to all post-MoE/merge ops in layer l; proved in concurrent_plan_zero_war_and_zero_raw_race."
+    },
+    {
+      "id": "CSIM-ATK-2",
+      "name": "concurrent_suffix_resume_missing_args_init_barrier",
+      "description": "In MTLDispatchTypeConcurrent, emitting args_init directly followed by uA[sd[s]..nA) without a KONT_GPU_DISP_BARRIER lets layer s read stale zeroed args_live from the prior miss.",
+      "mitigation": "Emit explicit KONT_GPU_DISP_BARRIER immediately after args_init in concurrent suffix-slice resume tapes; proved in concurrent_suffix_resume_barrier_necessary_and_sufficient."
+    },
+    {
+      "id": "CSIM-ATK-3",
+      "name": "uncompacted_gu_redundant_routing_and_post_miss_waste",
+      "description": "Launching ffTiles * B * K uncompacted GU TGs runs O(K^2) greedy mass selection in all 1,024 TGs and launches 640 pruned TGs plus 40 separate args_gate dispatches.",
+      "mitigation": "Hoist admission + greedy mass selection + args_live tail-zeroing into 1-TG mg_moe_split_ind_plan writing compact kept_bk and args_live[gu_slot]; proved in fused_plan_strict_tg_and_routing_dominance."
+    },
+    {
+      "id": "CSIM-ATK-4",
+      "name": "eight_warp_down_idle_warps_and_k_gt_8_drop",
+      "description": "Hardcoding 8-warp tg=256 with sg < K wastes 5/8 warps under calm BoundedKl (k_kept=3) and silently drops experts if K > 8.",
+      "mitigation": "Use 4-warp tg=128 strided loop over row_kept[2*b..+1] in mg_moe_down_ind_compact_*; proved in four_warp_strided_exact_partition."
+    },
+    {
+      "id": "CSIM-ATK-5",
+      "name": "pre_plan_shared_expert_alap_shifted_past_plan_corrupts_direct_recovery",
+      "description": "Without an al-pre (2*l) WAR edge between pre-MoE ops and Plan(l), body-aligned ALAP scheduling shifts SharedExpert (whose consumer Merge sits in the next hard-fence block) past Plan(l); on miss, Plan(l) zeroes SharedExpert while direct? miss recovery skips re-running it, leaving stale SharedExpert output in b_res.",
+      "mitigation": "Attach read of args_live slice (2*l) to all pre-MoE ops and write of both slices (2*l) and (2*l+1) to Plan(l), guaranteeing level(pre) < level(Plan) < level(post) while preserving full SharedExpert || Router and Q || K || V concurrency; proved in pre_plan_before_plan_and_mutually_concurrent."
+    }
+  ]
+}

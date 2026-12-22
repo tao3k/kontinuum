@@ -255,9 +255,9 @@
       (s32vector-ref v li)
       0)))
 
-;; Law 38 (`HC-1c`) + Phase 3 (`P3-5`): Start a new wave epoch for distinct-wave tracking
-;; & rate-capped IOMMU promotes (`<= 4`), and periodically refresh dynamic pressure-gated
-;; `cold-dontneed?` every 16 waves so any live OS memory pressure/swap immediately engages `MADV_DONTNEED`.
+;; Start a new wave epoch for distinct-wave tracking & rate-capped IOMMU promotes (`<= 4`),
+;; and periodically refresh dynamic pressure-gated `cold-dontneed?` every 16 waves so any
+;; live OS memory pressure or swapout immediately engages `MADV_DONTNEED`.
 (def (pre-wired-transient-begin-wave! (stg : pre-wired-transient-staging)) => :void
   (let ((wseq (fx+ (pre-wired-transient-staging-wave-seq stg) 1)))
     (set! (pre-wired-transient-staging-wave-seq stg) wseq)
@@ -267,7 +267,7 @@
                (fx= (fxand wseq 15) 0))
       (set! (pre-wired-transient-staging-cold-dontneed? stg)
         (ect-moe-cold-mmap-dontneed-required?
-          (pre-wired-transient-staging-total-model-bytes stg) 4096))))
+          (pre-wired-transient-staging-total-model-bytes stg) 2048))))
   (void))
 
 ;; Find the coldest unpinned, GPU-quiesced Tier-1 slot in `slots` (or `-1` if none).

@@ -894,7 +894,7 @@
                 (set! (pre-wired-transient-staging-evict-cold-mmap? stg) over-ev?)
                 (set! (pre-wired-transient-staging-total-model-bytes stg) tot-mb)
                 (set! (pre-wired-transient-staging-cold-dontneed? stg)
-                  (and over-ev? (ect-moe-cold-mmap-dontneed-required? tot-mb 4096))))
+                  (and over-ev? (ect-moe-cold-mmap-dontneed-required? tot-mb 2048))))
               (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (if (pre-wired-slab-layer-split-gu? lay0)
