@@ -499,6 +499,9 @@
            (n-exp (if (pre-wired-pool-state? pool)
                     (pre-wired-pool-state-n-experts (:- pool pre-wired-pool-state))
                     0))
+           (cap0  (if (pre-wired-pool-state? pool)
+                    (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state))
+                    0))
            (stg   (and (pre-wired-expert-slab-driver? pdrv)
                        (pre-wired-expert-slab-driver-staging pdrv)))
            (hot0  (if (pre-wired-transient-staging? stg)
@@ -510,7 +513,7 @@
            (mwrm? (gpu-prog-mtp-warm? prog))
            (mimp? (or imp?
                       (and (SubMsDraftSlotIface? (jacobi-lookahead-planner-sub-ms-slot-opt (jacobi-device-driver-planner d)))
-                           (mtp-overram-b2-turn-admissible? over? spl? mwrm? #t hot0 n-exp))))
+                           (overram-split-ind-mtp-turn-admissible? over? spl? mwrm? #t hot0 cap0 n-exp))))
            (sx-sk (speculative-roi-gate-skip-rem s.sx-roi-gate))
            (mt-sk (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))
       (set! s.turn-start-hot0 hot0)

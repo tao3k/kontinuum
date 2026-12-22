@@ -109,4 +109,26 @@
       (check (staging-ring-write-slot-safe? #f 5 9) => #t)
       ;; Reject in-flight GPU slot or same-wave pinned slot
       (check (staging-ring-write-slot-safe? #f 10 9) => #f)
-      (check (staging-ring-write-slot-safe? #t 5 9) => #f))))
+      (check (staging-ring-write-slot-safe? #t 5 9) => #f))
+
+    (test-case "M=4 Tile-Quantum MTP initial seed width & strict neural-origin attribution"
+      ;; Under Split-Ind batch, seed initial probe at B=3 inside M=4 tile quantum
+      (check (shannon-mtp-initial-seed-width 4 2 #t) => 3)
+      (check (shannon-mtp-initial-seed-width 4 3 #t) => 3)
+      (check (shannon-mtp-initial-seed-width 4 1 #t) => 2)
+      (check (shannon-mtp-initial-seed-width 4 2 #f) => 2)
+      (check (shannon-mtp-initial-seed-width 2 2 #t) => 2)
+      (check (shannon-mtp-initial-seed-width 1 2 #t) => 1)
+      ;; Strict neural-origin attribution: 0 neural drafts NEVER attributed to 'mtp
+      (check (mtp-effective-draft-source 2 3) => 'mtp)
+      (check (mtp-effective-draft-source 1 2) => 'mtp)
+      (check (mtp-effective-draft-source 0 4) => 'other)
+      (check (mtp-effective-draft-source 0 1) => 'none)
+      ;; Over-RAM linear MTP purity, cap-aware warm turn admission, & M=4 active floor
+      (check (overram-linear-mtp-aux-graft-admissible? #t #t #t) => #f)
+      (check (overram-linear-mtp-aux-graft-admissible? #f #t #t) => #t)
+      (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 41 84 256) => #t)
+      (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 16 84 256) => #f)
+      (check (overram-split-ind-mtp-turn-admissible? #t #t #f #t 80 84 256) => #f)
+      (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #t 2 1) => 2)
+      (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #f 2 1) => 1))))

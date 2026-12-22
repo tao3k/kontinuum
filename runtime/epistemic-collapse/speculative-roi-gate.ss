@@ -45,6 +45,11 @@
   mtp-censored-passed
   mtp-censored-tested
   shannon-mtp-adaptive-verify-width
+  shannon-mtp-initial-seed-width
+  mtp-effective-draft-source
+  overram-linear-mtp-aux-graft-admissible?
+  overram-split-ind-mtp-turn-admissible?
+  overram-split-ind-mtp-active-rollout-floor
   overram-mtp-roi-policy-kind
   overram-mtp-roi-policy-for
   (struct-out speculative-roi-gate)
@@ -311,6 +316,62 @@
               (fx+ c-prev eff-d)
               (fxquotient (fx* p-cur eff-p) 10000))
           (fx+ 1 acc))))))
+
+;; Pure Lean-bound `M = 4` Tile-Quantum initial seed width (`ShannonMtpHorizonAndStagingRingLaw.lean` §5b):
+;; under hardware-indirect Split-Ind batch (`split-ind-batch-ready? = #t`), seeds the first
+;; uncalibrated probe inside the `M = 4` tile quantum (`B = 3` when `max-rollout >= 2 ∧ hw-cap >= 3`)
+;; so `(p-bp, delta-bp)` measure amortized tile cost instead of getting trapped in `B = 2`'s step cliff.
+(def (shannon-mtp-initial-seed-width
+       (hw-cap : :fixnum)
+       (max-rollout : :fixnum)
+       (split-ind-batch-ready? : :boolean := #f)) => :fixnum
+  (let ((eff-hw (fxmax 1 hw-cap))
+        (max-b  (fx+ 1 (fxmax 0 max-rollout))))
+    (if (and split-ind-batch-ready? (fx>= max-rollout 2) (fx>= eff-hw 3))
+      (fxmin eff-hw (fxmin 3 max-b))
+      (fxmin eff-hw (fxmin 2 max-b)))))
+
+;; Pure Lean-bound strict neural-origin MTP draft attribution (`ShannonMtpHorizonAndStagingRingLaw.lean` §5b):
+;; attributes a wave to `'mtp` IFF the neural `SubMsDraftSlotIface` produced `>= 1` draft tokens;
+;; prevents desynced-cooldown non-neural waves (`neural-n == 0`) from poisoning `mtp-roi-gate`.
+(def (mtp-effective-draft-source (neural-n : :fixnum) (total-vn : :fixnum)) => :symbol
+  (cond
+    ((fx>= neural-n 1) 'mtp)
+    ((fx>= total-vn 2) 'other)
+    (else 'none)))
+
+;; Pure Lean-bound Over-RAM linear MTP purity (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
+;; prevents aux sibling tree-grafting on Over-RAM recurrent MoE (`gdn-ro = 2` tree compaction
+;; + `M = 4` tile cliff).
+(def (overram-linear-mtp-aux-graft-admissible?
+       (over-ram? : :boolean) (has-rec? : :boolean) (has-moe? : :boolean)) => :boolean
+  (not (and over-ram? has-rec? has-moe?)))
+
+;; Pure Lean-bound cap-aware Split-Ind Over-RAM MTP turn admission (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
+;; admits warm `C_env`-bounded pools (`hot0 >= 45% * cap ∧ hot0 >= 15% * E`) when hardware-indirect
+;; Split-Ind is ready while rejecting cold boot (`hot0 = 16 / 256`).
+(def (overram-split-ind-mtp-turn-admissible?
+       (over-ram? : :boolean) (split-ind-ready? : :boolean)
+       (mtp-warm? : :boolean) (mtp-kv-synced? : :boolean)
+       (hot0 : :fixnum) (cap : :fixnum) (n-exp : :fixnum)) => :boolean
+  (if (not over-ram?)
+    #t
+    (let ((h (fxmax 0 hot0)))
+      (and split-ind-ready? mtp-warm? mtp-kv-synced? (fx> n-exp 0)
+           (or (fx>= (fx* h 100) (fx* n-exp 30))
+               (and (fx> cap 0)
+                    (fx>= (fx* h 100) (fx* cap 45))
+                    (fx>= (fx* h 100) (fx* n-exp 15))))))))
+
+;; Pure Lean-bound Over-RAM Split-Ind `M = 4` tile-quantum active rollout floor:
+;; keeps `active` entropy waves at `min(cfg-roll, 2)` (`B = 3`) instead of dropping to `B = 2`.
+(def (overram-split-ind-mtp-active-rollout-floor
+       (has-moe? : :boolean) (has-rec? : :boolean)
+       (over-ram? : :boolean) (split-ind-ready? : :boolean)
+       (cfg-roll : :fixnum) (ent-roll : :fixnum)) => :fixnum
+  (if (and has-moe? has-rec? over-ram? split-ind-ready?)
+    (fxmax ent-roll (fxmin cfg-roll 2))
+    ent-roll))
 
 ;; Pure Lean-bound Split-Ind Over-RAM adaptive ROI policy selector (`SMH-1b`):
 ;;   0 = In-RAM `MtpSpeculativeRoiPolicy.`

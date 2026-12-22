@@ -13,6 +13,7 @@
         (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder save-recur-compute-copy-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-residency-handoff handoff-victim-effective-misses)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate)
@@ -117,4 +118,16 @@
       (check (split-ind-in-place-resume-dominates-bailout? #f #t #f #t) => #f)
       (check (split-ind-in-place-resume-dominates-bailout? #t #f #f #t) => #f)
       (check (split-ind-in-place-resume-dominates-bailout? #t #t #t #t) => #f)
-      (check (split-ind-in-place-resume-dominates-bailout? #t #t #f #f) => #f))))
+      (check (split-ind-in-place-resume-dominates-bailout? #t #t #f #f) => #f))
+
+    (test-case "Zero-Blit compute save_recur_in & fused pruner recur-inputs-saved closure"
+      (check (save-recur-compute-copy-admissible? 32768 #t) => #t)
+      (check (save-recur-compute-copy-admissible? 256 #t) => #t)
+      (check (save-recur-compute-copy-admissible? 12 #t) => #f)
+      (check (save-recur-compute-copy-admissible? 0 #t) => #f)
+      (check (save-recur-compute-copy-admissible? 32768 #f) => #f)
+      (check (split-ind-mark-recur-saved-flag #t 420 420 #f) => 1)
+      (check (split-ind-mark-recur-saved-flag #t 419 420 #f) => 0)
+      (check (split-ind-mark-recur-saved-flag #t 419 420 #t) => 1)
+      (check (split-ind-mark-recur-saved-flag #t 418 420 #t) => 0)
+      (check (split-ind-mark-recur-saved-flag #f 419 420 #t) => 0))))

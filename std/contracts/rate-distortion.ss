@@ -35,6 +35,7 @@
         (cm-fl (:- (.@ obj calm-root-floor-q16) :fixnum))
         (ac-fl (:- (.@ obj active-root-floor-q16) :fixnum))
         (sp-fl (:- (.@ obj calm-spec-floor-q16) :fixnum))
+        (as-fl (:- (.@ obj active-spec-floor-q16) :fixnum))
         (min-k (:- (.@ obj min-recurrent-k) :fixnum))
         (kp-fl (:- (.@ obj keep-floor-min-q16) :fixnum))
         (min-m (:- (.@ obj min-calm-margin-milli) :fixnum)))
@@ -45,7 +46,8 @@
          (fx<= cm-fl ac-fl)
          (fx< ac-fl 52429)
          (fx>= sp-fl 16384)
-         (fx<= sp-fl ac-fl)
+         (fx<= sp-fl as-fl)
+         (fx<= as-fl ac-fl)
          (fx>= min-k 2)
          (fx>= kp-fl 39322)
          (fx>= min-m 0))))
@@ -57,6 +59,7 @@
   calm-root-floor-q16:       36045
   active-root-floor-q16:     39322
   calm-spec-floor-q16:       16384
+  active-spec-floor-q16:     26214
   min-recurrent-k:           2
   keep-floor-min-q16:        39322
   min-calm-margin-milli:     250
@@ -99,7 +102,7 @@
         ((zero-ulp-exact)   65536)
         ((argmax-invariant) raw-floor-q16)
         ((ultra-calm calm)  (:- (.@ self calm-spec-floor-q16) :fixnum))
-        (else               (:- (.@ self active-root-floor-q16) :fixnum))))
+        (else               (:- (.@ self active-spec-floor-q16) :fixnum))))
 
   admit-root-k-min:
     (lambda ((K : :fixnum) (raw-floor-q16 : :fixnum)

@@ -481,16 +481,17 @@
 (def (jacobi-device-mtp-adaptive-width
        (drv : jacobi-device-driver)
        (hw-cap : :fixnum)
-       (max-rollout : :fixnum := 3)) => :fixnum
+       (max-rollout : :fixnum := 3)
+       (split-ind-batch-ready? : :boolean := #f)) => :fixnum
   (using (d drv :- jacobi-device-driver)
-    (let* ((p-bp     (if (fl> d.mtp-tested-ewma 0.5)
-                       (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-passed-ewma d.mtp-tested-ewma))))))
-                       5000))
-           (delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
-                       (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
-                       4000))
-           (w-opt    (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout)))
-      (fxmin (fxmax 1 hw-cap) (fxmax (fxmin 2 hw-cap) w-opt)))))
+    (if (fl<= d.mtp-tested-ewma 0.5)
+      (shannon-mtp-initial-seed-width hw-cap max-rollout split-ind-batch-ready?)
+      (let* ((p-bp     (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-passed-ewma d.mtp-tested-ewma)))))))
+             (delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
+                         (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
+                         2800))
+             (w-opt    (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout)))
+        (fxmin (fxmax 1 hw-cap) (fxmax (fxmin 2 hw-cap) w-opt))))))
 
 (def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)

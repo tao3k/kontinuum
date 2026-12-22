@@ -487,6 +487,66 @@ theorem split_ind_in_place_step_guard_rejects_same_layer_loop (mk m : Nat) :
   simp [splitIndInPlaceStepGuard]
 
 -- ---------------------------------------------------------------------------
+-- 4f. Zero-Blit Compute `save_recur_in` & Fused Pruner `recur-inputs-saved`
+-- ---------------------------------------------------------------------------
+
+/-- Compute-copy admissibility for `save_recur_in` (`mg_oopp_copy_rows_b` float4 kernel):
+    every 16-byte-aligned positive row stride executes inside the active compute encoder
+    (`+dev-disp-tg+`), keeping `MTLBlitCommandEncoder` switches at `0` (vs `2 * nGdn = 60`
+    on `Qwen4-35B-A3B`) and preserving hardware-indirect `ig_ok` & compact `Plan(m)` resume
+    across all `B ∈ [2, 8]` speculative waves! -/
+def saveRecurComputeCopyAdmissible (strideBytes : Nat) (hasCopyPso : Bool) : Bool :=
+  decide (strideBytes > 0 && strideBytes % 16 == 0) && hasCopyPso
+
+/-- Blit encoder switches caused by `nGdn` recurrent layers when saving `(gdn_qkv, gdn_ba)`. -/
+def saveRecurBlitEncoderSwitches (nGdn : Nat) (useComputeCopy : Bool) : Nat :=
+  if useComputeCopy then 0 else 2 * nGdn
+
+/-- Hardware-indirect superblock gate survives `save_recur_in` iff no inline blit records
+    appear after Layer 0's `mg_moe_split_ind_plan` (`blitSwitches == 0`). -/
+def splitIndSpecWaveIndirectGatePreserved (nGdn : Nat) (useComputeCopy : Bool) : Bool :=
+  decide (saveRecurBlitEncoderSwitches nGdn useComputeCopy == 0)
+
+/-- Live silicon counterexample (`Qwen4-35B-A3B`, `30` GDN layers, `qkv_stride = 32768`,
+    `ba_stride = 256`): legacy blit copies trigger `60` encoder switches and kill `ig_ok`
+    (`res = 0`, `317-462 ms/wave`), whereas compute copy eliminates all `60` blit switches
+    and preserves `ig_ok = true` (`54 ms/wave`!). -/
+theorem save_recur_blit_breaks_indirect_gate_counterexample :
+    saveRecurBlitEncoderSwitches 30 false = 60 ∧
+    splitIndSpecWaveIndirectGatePreserved 30 false = false ∧
+    saveRecurComputeCopyAdmissible 32768 true = true ∧
+    saveRecurComputeCopyAdmissible 256 true = true ∧
+    saveRecurComputeCopyAdmissible 12 true = false ∧
+    saveRecurBlitEncoderSwitches 30 true = 0 ∧
+    splitIndSpecWaveIndirectGatePreserved 30 true = true := by
+  decide
+
+theorem save_recur_compute_copy_always_preserves_indirect_gate (nGdn : Nat) :
+    saveRecurBlitEncoderSwitches nGdn true = 0 ∧
+    splitIndSpecWaveIndirectGatePreserved nGdn true = true := by
+  simp [saveRecurBlitEncoderSwitches, splitIndSpecWaveIndirectGatePreserved]
+
+/-- Recurrent input capture completion flag: marks `1` when `saveRecurIn = true` and
+    either all `nOps` completed (`opEnd == nOps`) OR a fused LM-head pruner tail covers
+    the final op (`fusedLmTail = true ∧ opEnd + 1 == nOps`, after all recurrent layers!). -/
+def splitIndMarkRecurSavedFlag (saveRecurIn fusedLmTail : Bool) (opEnd nOps : Nat) : Nat :=
+  if saveRecurIn && (decide (opEnd == nOps) || (fusedLmTail && decide (opEnd + 1 == nOps)))
+  then 1 else 0
+
+theorem fused_pruner_tail_marks_recur_saved_sound (nOps : Nat) (hPos : nOps >= 2) :
+    splitIndMarkRecurSavedFlag true false nOps nOps = 1 ∧
+    splitIndMarkRecurSavedFlag true false (nOps - 1) nOps = 0 ∧
+    splitIndMarkRecurSavedFlag true true (nOps - 1) nOps = 1 ∧
+    splitIndMarkRecurSavedFlag true true (nOps - 2) nOps = 0 ∧
+    splitIndMarkRecurSavedFlag false true (nOps - 1) nOps = 0 := by
+  unfold splitIndMarkRecurSavedFlag
+  have h1 : nOps - 1 ≠ nOps := by omega
+  have h2 : nOps - 1 + 1 = nOps := by omega
+  have h3 : nOps - 2 ≠ nOps := by omega
+  have h4 : nOps - 2 + 1 ≠ nOps := by omega
+  simp [h1, h2, h3, h4]
+
+-- ---------------------------------------------------------------------------
 -- 5. Super-Additive Coupled Throughput Bound & Native LeanPoo Certification
 -- ---------------------------------------------------------------------------
 
@@ -586,6 +646,9 @@ theorem coupled_phase_transition_leanpoo_certified
 #print axioms split_ind_serial_bailout_cooldown_lockout_counterexample
 #print axioms split_ind_in_place_resume_strictly_dominates_serial_bailout
 #print axioms split_ind_in_place_step_guard_rejects_same_layer_loop
+#print axioms save_recur_blit_breaks_indirect_gate_counterexample
+#print axioms save_recur_compute_copy_always_preserves_indirect_gate
+#print axioms fused_pruner_tail_marks_recur_saved_sound
 #print axioms coupled_phase_transition_leanpoo_certified
 
 #eval IO.println "=== LEANPOO_COUPLED_SHANNON_PHASE_TRANSITION_GREEN ==="

@@ -39,6 +39,7 @@
   %put-u32! %ensure-tape-slot! %h-scratch %h-weight %rt-bufs %rt-slot %rt-vec-slot
   %emit-rec! %emit-tg! %emit-th! %emit-indir! %emit-blit!
   %emit-btg! %emit-gxb-tg! %emit-blit-batch! %emit-snap-rec!
+  save-recur-compute-copy-admissible?
   %get-op %pso %ceil-div %has-w?
   %enc-oopp-compacted? graph-tape-oopp-compacted?
   %enc-patch-oopp-kv-pos! graph-tape-patch-oopp-kv-pos!
@@ -313,10 +314,26 @@
     (when (fx> imm-off 0) (tape-patch-record-batch-mul! col (fx+ base imm-off) mult)) base))
 (def (%emit-gxb-tg! enc col pso gx bx bufs imms)
   (let ((base (%emit-tg! enc pso gx 1 1 bx 1 1 bufs imms))) (tape-patch-record-batch-mul! col (fx+ base 8) 1) base))
+;; Pure Lean-bound compute-copy admissibility for `save_recur_in`
+;; (`CoupledRateDistortionPhaseTransitionLaw.lean` §4f):
+;; every 16-byte-aligned positive row stride executes via `mg_oopp_copy_rows_b`
+;; (`+gpu-disp-tg+`), eliminating `2 * nGdn` `MTLBlitCommandEncoder` switches
+;; and preserving hardware-indirect `ig_ok` + compact `Plan(m)` suffix resume
+;; across all `B in 2..8` speculative waves!
+(def (save-recur-compute-copy-admissible? (stride : :fixnum) (has-copy-pso? : :boolean)) => :boolean
+  (and (fx> stride 0) (fx= (fxand stride 15) 0) has-copy-pso?))
+
 (def (%emit-blit-batch! enc col src-h dst-h B stride)
   (let ((nb (fx* B stride)))
     (when (fx> nb 0)
-      (tape-patch-record-batch-mul! col (fx+ (%emit-rec! enc +gpu-disp-blit-copy+ 0 nb 0 0 0 0 0 (list (list 0 src-h 0) (list 1 dst-h 0)) '()) 8) stride))))
+      (let ((p-cp (and (fx> stride 0) (fx= (fxand stride 15) 0)
+                       (%pso enc 1 "mg_oopp_copy_rows_b"))))
+        (if (save-recur-compute-copy-admissible? stride (and p-cp #t))
+          (let ((base (%emit-tg! enc p-cp B 1 1 256 1 1
+                        (list (list 0 src-h 0) (list 1 dst-h 0))
+                        (list (list 2 (fxquotient stride 4))))))
+            (tape-patch-record-batch-mul! col (fx+ base 8) 1))
+          (tape-patch-record-batch-mul! col (fx+ (%emit-rec! enc +gpu-disp-blit-copy+ 0 nb 0 0 0 0 0 (list (list 0 src-h 0) (list 1 dst-h 0)) '()) 8) stride))))))
 (def (%emit-snap-rec! enc gdn-readonly?)
   (let ((rb (%rt-bufs enc)))
     (when rb

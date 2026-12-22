@@ -374,11 +374,19 @@
 (def (expert-slab-split-ind-sb-misses tbl) => :fixnum
   (if (expert-slab-split-ind-table? tbl) (:- (expert-slab-split-ind-table-superblock-misses (:- tbl expert-slab-split-ind-table)) :fixnum) 0))
 
-;; Pure Lean-bound Split-Ind recurrent-input completion flag (`split_ind_mark_recur_saved_enables_replay`):
+;; Pure Lean-bound Split-Ind recurrent-input completion flag (`split_ind_mark_recur_saved_enables_replay`
+;; + `CoupledRateDistortionPhaseTransitionLaw.lean` §4f):
 ;; marks `gpu-program-recur-inputs-saved?` iff the wave requested recurrent input capture (`save-recur-in?`)
-;; AND Split-Ind completed the full op range (`op-end == n-ops`), enabling `gpu-prog-commit-wave-1cb!` replay.
-(def (split-ind-mark-recur-saved-flag (save-recur-in? : :boolean) (op-end : :fixnum) (n-ops : :fixnum)) => :fixnum
-  (if (and save-recur-in? (fx= op-end n-ops)) 1 0))
+;; AND Split-Ind completed all recurrent layers (`op-end == n-ops` OR fused LM-head tail `op-end + 1 == n-ops`).
+(def (split-ind-mark-recur-saved-flag
+       (save-recur-in? : :boolean)
+       (op-end : :fixnum)
+       (n-ops : :fixnum)
+       (fused-lm-tail? : :boolean := #f)) => :fixnum
+  (if (and save-recur-in?
+           (or (fx= op-end n-ops)
+               (and fused-lm-tail? (fx= (fx+ op-end 1) n-ops))))
+    1 0))
 
 ;; Recurrent-safe `B in 1..8` Single-CB Split-MoE executor with exact in-place miss recovery
 ;; (ZERO re-execution of `A_0 .. A_m`, ZERO GDN/PLE double-updates!).
@@ -496,7 +504,7 @@
                   (gpu-prog-submit-tape! prog (expert-slab-split-ind-table-tape-u8 t) 0
                     (split-ind-mark-recur-saved-flag
                       (and (gpu-program-wave-save-recur-in? prog) #t)
-                      op-end (graph-tape-encoder-n-ops enc))))
+                      op-end (graph-tape-encoder-n-ops enc) (and tb #t))))
                 (let* ((h      (car hs))
                        (s      (vector-ref h 0)) (e (vector-ref h 1))
                        (lo     (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4)) (sctx0 (vector-ref h 5))

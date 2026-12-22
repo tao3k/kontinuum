@@ -42,6 +42,7 @@
         (check (fx<= (hash-length seen) 3) => #t))
       (check (.call SlabConvergencePolicy. admit-root-floor-q16 39322 #t 400) => 32768)
       (check (.call SlabConvergencePolicy. admit-spec-floor-q16 39322 #t 400) => 16384)
+      (check (.call SlabConvergencePolicy. admit-spec-floor-q16 39322 #t 2200) => 26214)
       (check (.call SlabConvergencePolicy. admit-root-k-min 8 39322 #t 400) => 2)
       (check (.call SlabConvergencePolicy. admit-root-floor-q16 39322 #t 1200) => 36045)
       (check (.call SlabConvergencePolicy. admit-root-floor-q16 39322 #t 2200) => 39322)
