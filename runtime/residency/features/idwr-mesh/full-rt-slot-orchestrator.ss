@@ -49,7 +49,9 @@
         (only-in :tao3k/kontinuum/std/decoding/objects
                  kv-sync-aligned-pos
                  force-close-cert-authority
-                 force-close-notify-bridge?)
+                 force-close-notify-bridge?
+                 silence-warm-pre-dflash-fast-warm?
+                 inram-bg-advise-layer-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -438,6 +440,7 @@
       (%feat silence-warm should-yield-now? silence-ctrl))
     (def (%same-slot?)
       (and (full-rt-worker-ctx-rt st) (fx= (full-rt-worker-ctx-active-slot st) slot)))
+    (let ((prewarm-pass-count 0))
     (let-values (((t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase)
                   (%feat silence-warm execute-phases!
                     silence-ctrl
@@ -491,11 +494,17 @@
                               (let ((tenc0 (make-metal-tape-encoder prog0)))
                                 (full-rt-wave-session-ensure! prog0 tenc0 #f (model-session-eos-ids rt0) rt0)
                                 (when inram0?
-                                  (%feat idwr-tape-prewarm prewarm-tapes! prog0 tenc0 (full-rt-worker-ctx-c4-stack st)
-                                         full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
-                                         gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
-                                         pruner-enabled?: #t
-                                         fast-warm?: #f)))))))))
+                                  (let* ((post-hook? (fx> prewarm-pass-count 0))
+                                         (has-df?    (and dfp wplan
+                                                          (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation)
+                                                          #t))
+                                         (fw?        (silence-warm-pre-dflash-fast-warm? has-df? post-hook?)))
+                                    (set! prewarm-pass-count (fx+ prewarm-pass-count 1))
+                                    (%feat idwr-tape-prewarm prewarm-tapes! prog0 tenc0 (full-rt-worker-ctx-c4-stack st)
+                                           full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
+                                           gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
+                                           pruner-enabled?: #t
+                                           fast-warm?: fw?))))))))))
                     ;; Adaptive swap-free GPU warm-prime / bounded Over-RAM Fisher Hot-Core hydrate
                     (lambda ()
                       (let ((ph-yield? #f))
@@ -730,10 +739,10 @@
                   (let lp ((li 0))
                     (when (and (fx< li nl) (%same-slot?))
                       (let-values (((swp-bg prs-bg) (full-rt-live-swap-pressure)))
-                        (when (%feat silence-warm bg-advise-layer-admissible?
-                                     #t (%should-yield?)
-                                     (atomic-fxbox-ref active-turns-box (memory-order acquire))
-                                     prs-bg (%live-delta-swapouts swp-bg))
+                        (when (inram-bg-advise-layer-admissible?
+                                #t (%should-yield?)
+                                (atomic-fxbox-ref active-turns-box (memory-order acquire))
+                                prs-bg (%live-delta-swapouts swp-bg))
                           (let* ((lay (vector-ref lays-bg li))
                                  (ne  (pre-wired-slab-layer-n-experts lay))
                                  (gb  (* ne (pre-wired-slab-layer-gu-stride lay)))
@@ -759,7 +768,7 @@
                                 " total=" (number->string (quotient dt 1000)) "ms\n")
                  (host-console-error-port))
         (force-output (host-console-error-port))
-        (list slot vs dt rss final-phase)))))
+        (list slot vs dt rss final-phase))))))
 
 ;; Transport-agnostic standard decode pass (greedy `EpistemicWaveSession` or
 ;; sampled `decode-engine`, `think-oopp` stream guard, `EntropyCertificateBridge`,

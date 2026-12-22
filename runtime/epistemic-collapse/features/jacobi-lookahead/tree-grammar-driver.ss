@@ -402,12 +402,13 @@
                                           (tau8-m     (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 8) 1000.0))))
                                           (tau16-m    (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 16) 1000.0))))
                                           (base-el-m  (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0)))))
+                                          (tail-gain  (dec.dflash-horizon-tail-gain-milli df-em))
                                           (df-cap     (if dec-cfg
                                                         (:- (apply-feature-law dec.DflashDecodingProto.
                                                                                'tile-cliff-verify-cap
-                                                                               dec-cfg raw-df-cap base-el-m 350 tau8-m tau16-m)
+                                                                               dec-cfg raw-df-cap base-el-m tail-gain tau8-m tau16-m)
                                                             :fixnum)
-                                                        (dec.tile-cliff-verify-cap raw-df-cap base-el-m 350 tau8-m tau16-m)))
+                                                        (dec.tile-cliff-verify-cap raw-df-cap base-el-m tail-gain tau8-m tau16-m)))
                                           ;; `SG-5` + `SG-8d/e`: Zero-GPU soft-shadow KV-synthesized `:gerbil-parser` forced-skeleton
                                           ;; branch (`hard-r1? = #f`, verified `0-ULP` by target GPU!).
                                           (soft-gram-aux
@@ -931,7 +932,7 @@
                                          (df-vlim (dec.tile-cliff-verify-cap
                                                     (dec.horizon-commit-verify-cap df-vcap df-hw)
                                                     (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0))))
-                                                    350 aux-tau8-m aux-tau16-m)))
+                                                    (dec.dflash-horizon-tail-gain-milli df-em) aux-tau8-m aux-tau16-m)))
                                     (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other) df-vlim)
                                     (dflash-engine-observe-emitted-oov! s.dflash-opt out-accepted n-acc)))
                                 (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))

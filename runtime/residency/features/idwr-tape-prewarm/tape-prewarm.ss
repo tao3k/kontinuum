@@ -89,7 +89,10 @@
                  inram-ind-cache-prefill-width?
                  inram-ind-cache-b1-pruner-admissible?
                  inram-ind-cache-prefill-stage-slots
-                 inram-prefill-splitk-prewarm-positions)
+                 inram-prefill-splitk-prewarm-positions
+                 inram-prewarm-compacted-positions
+                 inram-prewarm-decode-positions
+                 inram-shortlist-prewarm-positions)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port))
 
@@ -340,11 +343,9 @@
                   (gpu-prog-set-stage-slot! prog 0)
                   (set! (gpu-program-wave-save-recur-in? prog) #f)
                   (set! (gpu-program-wave-gdn-readonly? prog) 0)
-                  ;; Decode/verify widths across bypass (`pos=0`), Super32 (`pos=256`, only when `cs32` active),
-                  ;; and dyadic Split-K (`pos=520, 1088`).
-                  (let ((dec-pos   (if fast-warm?
-                                     '(0 256)
-                                     '(0 256 520 1088)))
+                  ;; Decode/verify widths across exact Split-K equivalence classes
+                  ;; (`OoppSubtagPrewarmDedupMadviseAndHorizonTailLaw.lean` Section 2).
+                  (let ((dec-pos   (inram-prewarm-decode-positions (and cs32 #t) fast-warm?))
                         (dec-specs (if fast-warm?
                                      '((1 #f #t) (1 #t #t) (2 #f #t) (4 #f #t) (8 #f #t))
                                      '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t)))))
@@ -369,11 +370,12 @@
                               '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))
                               '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t)))))
                         sk-horizons)))
-                  ;; OOPP-compacted (`comp? = #t`) decode/verify closure
+                  ;; OOPP-compacted (`comp? = #t`) decode/verify & dyadic prefill closure:
+                  ;; under canonical subtag `0`, all positions collapse to the exact singleton `'(0)`.
                   (when (and (not fast-warm?) (oopp-prefill-enabled?))
                     (oopp-prewarm-psos! prog)
                     (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t))
-                          (sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                          (gg-cap-c  (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv))))
                       (dynamic-wind
                         (lambda () (gpu-prog-set-oopp-compacted! prog #t))
                         (lambda ()
@@ -382,15 +384,15 @@
                               (for-each
                                 (lambda (spec)
                                   (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
-                                '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
-                            '(0 256 1088))
-                          (for-each
-                            (lambda (pos-h)
+                                '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t)))
                               (for-each
-                                (lambda (spec)
-                                  (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
-                                '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t))))
-                            sk-horizons))
+                                (lambda (pb)
+                                  (when (fx<= pb gg-cap-c)
+                                    (compile-inram-spec! pb #t #f pos-h)
+                                    (when (fx= pb 1)
+                                      (compile-inram-spec! 1 #f #f pos-h))))
+                                '(1 2 4 8 16 32 64 128)))
+                            (inram-prewarm-compacted-positions)))
                         (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
                   ;; Recurrent GDN speculative verify/commit closure (includes `pos=2048` 3K-4K Split-K regime):
                   (when (gpu-prog-has-recurrent? prog)
@@ -425,7 +427,7 @@
                   ;; plus tail-chunk closure (strictly `lin? = #t` for `pb >= 2` to stay well
                   ;; below the `256` entries/layer tape-cache cap with zero evictions).
                   (let ((gg-cap (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv)))
-                        (pf-pos (inram-prefill-splitk-prewarm-positions (and cs32 #t)))
+                        (pf-pos (inram-shortlist-prewarm-positions (and cs32 #t)))
                         (pf-bws (if fast-warm?
                                   '(64 256 512)
                                   '(1 2 4 8 16 32 64 128 256 512 1024 2048))))
@@ -492,9 +494,7 @@
                   ;; pre-stitches 1-CB indirect/coalesced templates across active decode & verify widths
                   ;; and BOTH `comp? = #f` and `comp? = #t` (OOPP) + Split-K horizons (`CE-SW-5`)
                   ;; so post-4K/8K OOPP Wave-0 starts at 0 cold `ind-cache` misses!
-                  (let* ((ind-pos    (if fast-warm?
-                                       (if cs32 '(0 256) '(0))
-                                       (if cs32 '(0 256 520 1088) '(0 520 1088))))
+                  (let* ((ind-pos    (inram-prewarm-decode-positions (and cs32 #t) fast-warm?))
                          (sk-ind-pos (if fast-warm? '() (if (or (gpu-prog-has-recurrent? prog) (not cs32)) '(2048) '(1536 2048))))
                          (ind-bws    (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 12 16)))
                          (sk-bws     '(1 2 4 8))
@@ -530,7 +530,7 @@
                     (dynamic-wind
                       void
                       (lambda ()
-                        (let ((pf-sk-pos (inram-prefill-splitk-prewarm-positions (and cs32 #t))))
+                        (let ((pf-sk-pos (inram-shortlist-prewarm-positions (and cs32 #t))))
                           (for-each
                             (lambda (sslot)
                               (gpu-prog-set-stage-slot! prog sslot)
@@ -570,15 +570,29 @@
                                       (%with-prewarm-presubmit-sync! tenc nops 1 pos-h rlm? body))))
                                 '(#f #t)))
                             '(#f #t)))
-                        (inram-prefill-splitk-prewarm-positions (and cs32 #t))))
+                        (inram-shortlist-prewarm-positions (and cs32 #t))))
                     (when (and (not fast-warm?) (oopp-prefill-enabled?))
                       (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
                         (dynamic-wind
                           (lambda () (gpu-prog-set-oopp-compacted! prog #t))
                           (lambda ()
-                            (prewarm-ind-band! ind-pos ind-bws)
-                            (when (pair? sk-ind-pos)
-                              (prewarm-ind-band! sk-ind-pos sk-bws)))
+                            (let ((c-pos (inram-prewarm-compacted-positions)))
+                              (prewarm-ind-band! c-pos ind-bws)
+                              (for-each
+                                (lambda (pos-h)
+                                  (for-each
+                                    (lambda (bw)
+                                      (when (inram-ind-cache-prefill-width? #t bw)
+                                        (let ((body (lambda ()
+                                                      (set! (gpu-program-last-plan-linear? prog) #t)
+                                                      (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                             drv tenc (list bw) (list pos-h)
+                                                                             lm?: #f certs-opt: '(zero-ulp-exact)))))))
+                                          (if cs32
+                                            (slot-super32-with-prewarm-mode! cs32 tenc #f #t bw pos-h body)
+                                            (%with-prewarm-presubmit-sync! tenc nops bw pos-h #f body)))))
+                                    '(1 2 4 8 16)))
+                                c-pos)))
                           (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))))
                 (for-each
                   (lambda (spec)

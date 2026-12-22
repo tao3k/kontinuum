@@ -28,6 +28,13 @@
   force-close-cert-authority
   force-close-notify-bridge?
   pipeline-overshoot-rollback-pos
+  mimo-flash-effective-subtag
+  inram-prewarm-compacted-positions
+  inram-prewarm-decode-positions
+  inram-shortlist-prewarm-positions
+  silence-warm-pre-dflash-fast-warm?
+  inram-bg-advise-layer-admissible?
+  dflash-horizon-tail-gain-milli
   decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal-q16
   hw-tau-bucket

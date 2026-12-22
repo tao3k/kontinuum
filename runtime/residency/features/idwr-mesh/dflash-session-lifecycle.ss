@@ -49,7 +49,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank?)
         (only-in :tao3k/kontinuum/std/decoding/objects
-                 shortlist-prewarm-mode-tag-required?)
+                 shortlist-prewarm-mode-tag-required?
+                 inram-shortlist-prewarm-positions)
         "./full-rt-feature-assembly.ss")
 
 (export
@@ -219,8 +220,7 @@
                                 (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
                                 (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
-                                (sl-pos-raw   ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-positions)))
-                                (sl-pos       sl-pos-raw))
+                                (sl-pos       (inram-shortlist-prewarm-positions (and cs32 #t))))
                            (dynamic-wind
                              (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()

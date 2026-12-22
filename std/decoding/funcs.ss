@@ -38,6 +38,13 @@
   force-close-cert-authority
   force-close-notify-bridge?
   pipeline-overshoot-rollback-pos
+  mimo-flash-effective-subtag
+  inram-prewarm-compacted-positions
+  inram-prewarm-decode-positions
+  inram-shortlist-prewarm-positions
+  silence-warm-pre-dflash-fast-warm?
+  inram-bg-advise-layer-admissible?
+  dflash-horizon-tail-gain-milli
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -432,3 +439,50 @@
   (if (and s2-stop? (not has-rec?) (fx> produced actual-em))
     (fxmax pos-start (fx- cur-pos (fx- produced actual-em)))
     -1))
+
+;; Pure Lean-bound Canonical Compacted Subtag, Split-K Prewarm Deduplication,
+;; Idle-Warn In-RAM Background Advise, & Shannon Geometric Horizon Tail Gain Laws
+;; (`OoppSubtagPrewarmDedupMadviseAndHorizonTailLaw.lean` Sections 1-4):
+(def (mimo-flash-effective-subtag (oopp-compacted? : :boolean) (want-p : :fixnum)) => :fixnum
+  (if oopp-compacted? 0 (fxmax 1 want-p)))
+
+(def (inram-prewarm-compacted-positions) => :list
+  '(0))
+
+(def (inram-prewarm-decode-positions (cs32? : :boolean) (fast-warm? : :boolean)) => :list
+  (if fast-warm?
+    (if cs32? '(0 256) '(0))
+    (if cs32? '(0 256 520 1088) '(0 520 1088))))
+
+(def (inram-shortlist-prewarm-positions (cs32? : :boolean)) => :list
+  (if cs32? '(0 256 520 1088 2048) '(0 520 1088 2048)))
+
+(def (silence-warm-pre-dflash-fast-warm?
+       (has-dflash-plan?     : :boolean)
+       (post-hook-reclosure? : :boolean)) => :boolean
+  (and has-dflash-plan? (not post-hook-reclosure?)))
+
+(def (inram-bg-advise-layer-admissible?
+       (inram-strided?   : :boolean)
+       (yield-requested? : :boolean)
+       (active-turns     : :fixnum)
+       (pressure-lvl     : :fixnum)
+       (swapout-rate     : :fixnum)) => :boolean
+  (and inram-strided?
+       (not yield-requested?)
+       (fx= active-turns 0)
+       (fx<= pressure-lvl 1)
+       (fx<= swapout-rate 0)))
+
+(def (dflash-horizon-tail-gain-milli (emp-p-milli : :fixnum)) => :fixnum
+  (let ((p (fxmax 0 (fxmin 960 emp-p-milli))))
+    (if (fx< p 500)
+      0
+      (let* ((mm (lambda (a b) (fxquotient (fx* a b) 1000)))
+             (p2 (mm p p))
+             (p4 (mm p2 p2))
+             (p8 (mm p4 p4)))
+        (let lp ((i 0 :- :fixnum) (cur p8 :- :fixnum) (acc 0 :- :fixnum))
+          (if (fx>= i 8)
+            acc
+            (lp (fx+ i 1) (mm cur p) (fx+ acc cur))))))))

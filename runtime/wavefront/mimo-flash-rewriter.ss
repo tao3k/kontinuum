@@ -21,7 +21,9 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        (only-in :tao3k/kontinuum/std/decoding/objects dyadic-splitk-floor)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 dyadic-splitk-floor
+                 mimo-flash-effective-subtag)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
                  emit-gqa-super-topm-f16-msl)
         "device-program.ss"
@@ -275,11 +277,16 @@
         tenc (list 'mimo-flash-bank (and prev-ph (car prev-ph)))
         (lambda (enc os oe B pos0 run-lm? akb)
           (when prev-ph-fn (prev-ph-fn enc os oe B pos0 run-lm? akb))
-          ;; Theorem MF-7 & [RED-NEG-MF-3]: sync `wave_ctrl` unconditionally for
-          ;; all `1 <= B <= max-batch` (including `run-lm? = #f` prefill tail chunks!).
-          (when (and (not b.freed?) (not (gpu-program-oopp-compacted? b.prog))
-                     (fx>= B 1) (fx<= B b.max-batch))
-            (mimo-flash-bank-prepare-wave! bank B pos0 tenc: enc))))
+          ;; Normalize subtag to canonical `0` whenever `oopp-compacted?` bypasses MIMO Flash
+          ;; (`OoppSubtagPrewarmDedupMadviseAndHorizonTailLaw.lean` Section 1) and sync
+          ;; `wave_ctrl` unconditionally for uncompacted waves across `1 <= B <= max-batch`.
+          (when (and (not b.freed?) (fx>= B 1) (fx<= B b.max-batch))
+            (if (gpu-program-oopp-compacted? b.prog)
+              (let ((sub (mimo-flash-effective-subtag #t b.active-splits)))
+                (unless (fx= sub b.active-splits)
+                  (set! b.active-splits sub)
+                  (graph-tape-set-rewriter-subtag! enc 'mimo-flash-splits sub)))
+              (mimo-flash-bank-prepare-wave! bank B pos0 tenc: enc)))))
       (graph-tape-set-rewriter-subtag! tenc 'mimo-flash-splits b.active-splits)
       (graph-tape-set-op-rewriter!
         tenc
