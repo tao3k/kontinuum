@@ -219,14 +219,23 @@
   (subu8vector-move! raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)
   (void))
 
+(def (%resolve-effective-slot
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string)
+       peer-slot-override) => :fixnum
+  (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
+    (:- peer-slot-override :fixnum)
+    (staging-wire-transport-peer-slot tr peer-did)))
+
 ;; Direct thread-local receipt-returning raw-slab TX using lock-free per-fiber `tx-scratch-pool`
 ;; (eliminates shared mutable scratch tearing and shared `last-receipt-ab` races under N:M SMP).
 (def (staging-wire-transport-send-raw-slab-receipt!
        (tr : staging-ensemble-wire-transport)
        (peer-did : :string) (actor-name : :string) (tag : :string)
-       (stream-id : :fixnum) (block-idx : :fixnum) (raw-bytes : :u8vector)) => staging-tx-receipt
+       (stream-id : :fixnum) (block-idx : :fixnum) (raw-bytes : :u8vector)
+       (peer-slot-override : :t := #f)) => staging-tx-receipt
   (using (t tr :- staging-ensemble-wire-transport)
-    (let* ((slot  (staging-wire-transport-peer-slot tr peer-did))
+    (let* ((slot  (%resolve-effective-slot tr peer-did peer-slot-override))
            (rlen  (u8vector-length raw-bytes))
            (tlen  (fx+ +staging-raw-slab-prefix-bytes+ rlen))
            (thash (%staging-wire-tag-hash32 tag))
@@ -252,9 +261,10 @@
        (tr : staging-ensemble-wire-transport)
        (peer-did : :string) (actor-name : :string) (tag : :string)
        (stream-id : :fixnum) (block-idx : :fixnum) (raw-bytes : :u8vector)
-       (on-ticket-armed : :t := #f)) => staging-tx-receipt
+       (on-ticket-armed : :t := #f)
+       (peer-slot-override : :t := #f)) => staging-tx-receipt
   (using (t tr :- staging-ensemble-wire-transport)
-    (let* ((slot  (staging-wire-transport-peer-slot tr peer-did))
+    (let* ((slot  (%resolve-effective-slot tr peer-did peer-slot-override))
            (rlen  (u8vector-length raw-bytes))
            (tlen  (fx+ +staging-raw-slab-prefix-bytes+ rlen))
            (thash (%staging-wire-tag-hash32 tag))

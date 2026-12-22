@@ -35,6 +35,7 @@
         "cluster-placement"
         "cluster-race-quorum-dispatch"
         "pd-handoff"
+        "features/staging-transport/cluster-staging-bridge"
         "cluster-router"
         "types"
         "objects"

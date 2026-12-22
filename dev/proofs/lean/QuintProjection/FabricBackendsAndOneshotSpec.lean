@@ -138,6 +138,16 @@ def mutantClusterTreeraceLeaksLoserCredit : QntSpec :=
     (QntSpec.replaceActionUpdate "stepClusterTreeraceWithMidflightRevocation"
       "clusterCreditLeakFaults" (QntExpr.add (v "clusterCreditLeakFaults") (.int 1)))
 
+def mutantCongestionTighteningDegradesAudit0Ulp : QntSpec :=
+  mkOracleMutant positiveSpec "neg_congestion_tightening_degrades_audit0ulp"
+    (QntSpec.replaceActionUpdate "stepCongestionTightenAndPhysicalRoute"
+      "audit0UlpCongestionViolations" (.int 1))
+
+def mutantBridge0IgnoresSlotOverrideLeaksUc : QntSpec :=
+  mkOracleMutant positiveSpec "neg_bridge0_ignores_slot_override_leaks_uc"
+    (QntSpec.replaceActionUpdate "stepCongestionTightenAndPhysicalRoute"
+      "physicalUcRouteLeakFaults" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -198,6 +208,16 @@ theorem mutantClusterTreeraceLeaksLoserCredit_preserves_oracle :
     mutantClusterTreeraceLeaksLoserCredit.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantCongestionTighteningDegradesAudit0Ulp_preserves_oracle :
+    mutantCongestionTighteningDegradesAudit0Ulp.vars = positiveSpec.vars ∧
+    mutantCongestionTighteningDegradesAudit0Ulp.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantBridge0IgnoresSlotOverrideLeaksUc_preserves_oracle :
+    mutantBridge0IgnoresSlotOverrideLeaksUc.vars = positiveSpec.vars ∧
+    mutantBridge0IgnoresSlotOverrideLeaksUc.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -207,7 +227,8 @@ def artifact : QntArtifact where
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
-    "// macOS TB5, Linux RoCEv2/IB, and Huawei Ascend DaVinci P2P + 12 kernel-checked delta mutants."
+    "// Physical Route Override & Audit0ULP-Preserving Congestion Tightening,\n" ++
+    "// macOS TB5, Linux RoCEv2/IB, and Huawei Ascend DaVinci P2P + 14 kernel-checked delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -221,7 +242,9 @@ def artifact : QntArtifact where
       mutantTakeoverWithoutGenSyncRegresses,
       mutantTakeoverWithoutSlotSyncDestroysLatest,
       mutantTreeraceMidflightRevokedWins,
-      mutantClusterTreeraceLeaksLoserCredit ]
+      mutantClusterTreeraceLeaksLoserCredit,
+      mutantCongestionTighteningDegradesAudit0Ulp,
+      mutantBridge0IgnoresSlotOverrideLeaksUc ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

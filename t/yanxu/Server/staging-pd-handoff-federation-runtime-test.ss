@@ -251,6 +251,31 @@
                   (check (>= (%alist-ref tk 'staging-failover-epoch 0) 7) => #t)
                   (check (pair? (%alist-ref st 'staging-federation)) => #t))
 
+                ;; (F) String profile resolution, env-string bootstrap, and monotonic epoch `fxmax` on takeover.
+                (check (staging-profile-spec-profile-name
+                         (resolve-staging-transport-profile "apple-tb5"))
+                       => 'apple-tb5)
+                (let ((tr-str (open-staging-transport-from-env
+                                "did:env-str" profile-override: "apple-tb5")))
+                  (check (staging-ensemble-wire-transport? tr-str) => #t)
+                  (close-staging-ensemble-wire-transport! tr-str))
+                (check (>= (pd-staging-checkpoint-sigma! coord 0 1 601 10 sigma) 1) => #t)
+                (let ((rec-hi (pd-staging-takeover-peer-sigma! coord 25)))
+                  (check (staging-sigma-recovery-status rec-hi) => 'recovered)
+                  (check (atomic-fxbox-ref (bucket-zero-gossip-state-rev-epoch-af gs)
+                                           (memory-order acquire))
+                         => 25))
+                ;; Mesh epoch ahead of gossip epoch (`mep > next-ep`): takeover MUST sync `gs` up to `mep`.
+                (let lp ()
+                  (when (fx< (byzantine-mesh-revocation-epoch mesh) 30)
+                    (byzantine-mesh-revoke-epoch! mesh #f)
+                    (lp)))
+                (let ((rec-mesh (pd-staging-takeover-peer-sigma! coord 0)))
+                  (check (staging-sigma-recovery-status rec-mesh) => 'recovered)
+                  (check (atomic-fxbox-ref (bucket-zero-gossip-state-rev-epoch-af gs)
+                                           (memory-order acquire))
+                         => (byzantine-mesh-revocation-epoch mesh)))
+
                 (cluster-register-staging-federation-session! cs #f)
                 (check (cluster-staging-federation-session cs) => #f))
               (begin

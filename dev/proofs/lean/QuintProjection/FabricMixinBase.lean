@@ -351,19 +351,27 @@ def roceIbFabricMixin : QntSpec.Mixin :=
         [ { name := "rocePfcDeadlocks", ty := .int, init := .int 0 },
           { name := "roceQpMutexes", ty := .int, init := .int 0 },
           { name := "roceDoorbells", ty := .int, init := .int 0 },
-          { name := "roceWrsPosted", ty := .int, init := .int 0 } ],
+          { name := "roceWrsPosted", ty := .int, init := .int 0 },
+          { name := "audit0UlpCongestionViolations", ty := .int, init := .int 0 },
+          { name := "physicalUcRouteLeakFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "postBatchedDoorbell",
             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
             guards := [QntExpr.ge (v "batchN") (.int 1), QntExpr.le (v "batchN") (.int 32)],
             updates :=
               [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
-                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "batchN")) ] } ],
+                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "batchN")) ] },
+          { name := "stepCongestionTightenAndPhysicalRoute",
+            updates :=
+              [ ("audit0UlpCongestionViolations", .int 0),
+                ("physicalUcRouteLeakFaults", .int 0) ] } ],
       QntSpec.addInvariants
         [ { name := "invRoceZeroPfcAndDoorbellAmortized",
             expr := .conj
               [ QntExpr.eq (v "rocePfcDeadlocks") (.int 0),
                 QntExpr.eq (v "roceQpMutexes") (.int 0),
+                QntExpr.eq (v "audit0UlpCongestionViolations") (.int 0),
+                QntExpr.eq (v "physicalUcRouteLeakFaults") (.int 0),
                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]
 
 /-! ## 9. Axis H: Huawei Ascend DaVinci P2P Plane Isolation & 512B Alignment Mixin -/

@@ -24,17 +24,21 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
+        (only-in :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+                 ensemble-actor-host)
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
         "./nm-async-scheduler.ss"
         "./pd-staging-handoff.ss"
         "./pd-tree-race.ss"
-        "./federation-session.ss")
+        "./federation-session.ss"
+        "./ensemble-control-actor.ss")
 
 (export
   (struct-out cluster-staging-pd-result)
   (struct-out cluster-staging-treerace-result)
+  attach-cluster-staging-failover-bridge!
   cluster-dispatch-staging-pd-async!
   cluster-dispatch-staging-tree-race!
   cluster-staging-bridge-stats)
@@ -306,6 +310,46 @@
                             (atomic-fxbox-ref rel-cnt-af (memory-order acquire))
                             rej-unauth skipped-credit
                             (credit-ledger-all-conserved? ledger)))))))))))))))
+
+(def (%find-worker-node-id-by-did (cs : cluster-state) (peer-did : :string))
+  (let lp ((ws (cluster-state-workers-atomic cs)))
+    (if (null? ws)
+      #f
+      (let ((w (:- (car ws) cluster-worker)))
+        (if (or (string=? (%worker-eff-did w) peer-did)
+                (string=? (cluster-worker-node-id w) peer-did))
+          (cluster-worker-node-id w)
+          (lp (cdr ws)))))))
+
+;; Unified live mTLS disconnect bridge coupling `staging-control-actor` (UCAN revocation,
+;; Bucket-3 Ping-Pong `Sigma_c` recovery, cluster-wide `"staging-revoke-v1"` broadcast)
+;; with `cluster-state` (`mark-worker-down!` + 4D credit-conserved `takeover-disconnected-node!`)
+;; without clobbering either disconnect hook.
+(def (attach-cluster-staging-failover-bridge!
+       (cs : cluster-state)
+       (ehost : ensemble-actor-host)
+       (ctrl : staging-control-actor)
+       broadcast-revokes?: (broadcast-revokes? : :boolean := #t)
+       require-0ulp?: (require-0ulp? : :boolean := #f)
+       chain-hook: (chain-hook : :t := #f)
+       on-staging-failover!: (on-staging-failover! : :t := #f)
+       on-cluster-takeover!: (on-cluster-takeover! : :t := #f)) => :void
+  (cluster-register-staging-federation-session! cs (staging-control-actor-federation-session ctrl))
+  (attach-staging-disconnect-failover-hook!
+    ehost ctrl
+    broadcast-revokes?: broadcast-revokes?
+    on-failover!: on-staging-failover!
+    chain-hook:
+    (lambda (peer-did)
+      (when (and (string? peer-did) (fx> (string-length peer-did) 0))
+        (let ((nid (or (%find-worker-node-id-by-did cs peer-did) peer-did)))
+          (mark-worker-down! cs nid)
+          (let ((tk (takeover-disconnected-node! cs nid require-0ulp?: require-0ulp?)))
+            (when (procedure? on-cluster-takeover!)
+              (on-cluster-takeover! nid tk)))))
+      (when (procedure? chain-hook)
+        (chain-hook peer-did))))
+  (void))
 
 (def (cluster-staging-bridge-stats (cs : cluster-state)) => :list
   (let ((fsess  (cluster-staging-federation-session cs))

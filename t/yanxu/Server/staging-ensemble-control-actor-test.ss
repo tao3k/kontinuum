@@ -392,7 +392,17 @@
                   (check (>= (%alist-ref sa2 'revokes-broadcast 0) 1) => #t)
                   (check (%alist-ref sb2 'revokes-applied) => 1))
 
-                ;; (D) Stopping ctrl-a before disconnecting Node B produces ZERO spurious failover!
+                ;; (D) Direct `peer-slot-override` physical routing boundary (`>= 0` override vs `< 0` fallback).
+                (let* ((tr-ov  (pd-staging-handoff-coordinator-transport coord-a))
+                       (ov-u8  (%make-pattern-u8 128 9))
+                       (r-esc  (staging-wire-transport-send-raw-slab-receipt!
+                                 tr-ov did-b "kv" "ov-esc" 1 0 ov-u8 10))
+                       (r-fast (staging-wire-transport-send-raw-slab-receipt!
+                                 tr-ov did-b "kv" "ov-fast" 2 1 ov-u8 -1)))
+                  (check (staging-tx-receipt-route r-esc) => 'ip-escape)
+                  (check (staging-tx-receipt-route r-fast) => 'fast-ring))
+
+                ;; (E) Stopping ctrl-a before disconnecting Node B produces ZERO spurious failover!
                 (stop-staging-control-actor! ctrl-a)
                 (ensemble-host-disconnect-peer! ehost-a did-b)
                 (thread-sleep! 0.03)

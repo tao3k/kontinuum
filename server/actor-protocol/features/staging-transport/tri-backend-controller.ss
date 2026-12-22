@@ -397,71 +397,62 @@
                    st)))
     (make-tri-backend-dispatch-result out-st hw-route pslot bcap res)))
 
-(def (tri-backend-dispatch-pd-kv!
-       (ctrl : tri-backend-controller)
-       (coord : pd-staging-handoff-coordinator)
-       (peer-did : :string)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       iface-name: (iface-name : :string := "rdma_en0")
-       batch-wrs: (batch-wrs : :fixnum := 1)
-       die-id: (die-id : :fixnum := 0)
-       plane-sym: (plane-sym : :symbol := 'hixl-plane-f)
-       aligned-offset: (aligned-offset : :fixnum := 0)
-       strided-2d?: (strided-2d? : :boolean := #f)
-       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)) => tri-backend-dispatch-result
+;; Compute physical ring slot override + congestion level so hardware decisions
+;; (`bridge0` downgrade, Hot-10 UC promotion, RoCEv2 ECN/PFC escape) are physically enforced.
+(def (%tri-backend-physical-route-args (ctrl : tri-backend-controller) (hw-route : :symbol) (pslot : :fixnum))
+  (using (c ctrl :- tri-backend-controller)
+    (case c.backend-kind
+      ((apple-tb5)    (values pslot 0))
+      ((linux-rocev2) (values (if (eq? hw-route 'ip-escape-deflect) pslot #f)
+                              (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
+      (else           (values #f 0)))))
+
+(def (%tri-backend-dispatch-common!
+       (ctrl : tri-backend-controller) (peer-did : :string) (raw-len : :fixnum)
+       (iface-name : :string) (batch-wrs : :fixnum) (die-id : :fixnum)
+       (plane-sym : :symbol) (aligned-offset : :fixnum) (strided-2d? : :boolean)
+       (send-fn : :procedure)) => tri-backend-dispatch-result
   (let-values (((proceed? hw-route pslot bcap)
                 (%tri-backend-resolve-route!
-                  ctrl peer-did (u8vector-length slab-u8) iface-name
-                  batch-wrs die-id plane-sym aligned-offset strided-2d?)))
+                  ctrl peer-did raw-len iface-name batch-wrs die-id plane-sym aligned-offset strided-2d?)))
     (if (not proceed?)
       (make-tri-backend-dispatch-result 'fail-closed-hardware hw-route pslot bcap #f)
-      (%tri-backend-finalize-result
-        (pd-staging-dispatch-kv-handoff!
-          coord peer-did actor-name block-idx slab-u8
-          raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-          1000000 10.0 4.0 piggyback-gossip?)
-        hw-route pslot bcap))))
+      (let-values (((slot-ov cong-lvl) (%tri-backend-physical-route-args ctrl hw-route pslot)))
+        (%tri-backend-finalize-result (send-fn slot-ov cong-lvl) hw-route pslot bcap)))))
+
+(def (tri-backend-dispatch-pd-kv!
+       (ctrl : tri-backend-controller) (coord : pd-staging-handoff-coordinator)
+       (peer-did : :string) (actor-name : :string) (block-idx : :fixnum) (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum) (fresh? : :boolean) (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum) (risk-mnats : :integer)
+       iface-name: (iface-name : :string := "rdma_en0") batch-wrs: (batch-wrs : :fixnum := 1)
+       die-id: (die-id : :fixnum := 0) plane-sym: (plane-sym : :symbol := 'hixl-plane-f)
+       aligned-offset: (aligned-offset : :fixnum := 0) strided-2d?: (strided-2d? : :boolean := #f)
+       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)) => tri-backend-dispatch-result
+  (%tri-backend-dispatch-common!
+    ctrl peer-did (u8vector-length slab-u8) iface-name batch-wrs die-id plane-sym aligned-offset strided-2d?
+    (lambda (slot-ov cong-lvl)
+      (pd-staging-dispatch-kv-handoff!
+        coord peer-did actor-name block-idx slab-u8 raw-floor-q16 fresh? live-h-mbits
+        margin-milli risk-mnats 1000000 10.0 4.0 piggyback-gossip? slot-ov cong-lvl))))
 
 ;; Zero-pinned-carrier SRFI-226 async tri-backend P/D KV dispatch.
 (def (tri-backend-dispatch-pd-kv-async!
-       (ctrl : tri-backend-controller)
-       (coord : pd-staging-handoff-coordinator)
-       (peer-did : :string)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       iface-name: (iface-name : :string := "rdma_en0")
-       batch-wrs: (batch-wrs : :fixnum := 1)
-       die-id: (die-id : :fixnum := 0)
-       plane-sym: (plane-sym : :symbol := 'hixl-plane-f)
-       aligned-offset: (aligned-offset : :fixnum := 0)
-       strided-2d?: (strided-2d? : :boolean := #f)
+       (ctrl : tri-backend-controller) (coord : pd-staging-handoff-coordinator)
+       (peer-did : :string) (actor-name : :string) (block-idx : :fixnum) (slab-u8 : :u8vector)
+       (raw-floor-q16 : :fixnum) (fresh? : :boolean) (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum) (risk-mnats : :integer)
+       iface-name: (iface-name : :string := "rdma_en0") batch-wrs: (batch-wrs : :fixnum := 1)
+       die-id: (die-id : :fixnum := 0) plane-sym: (plane-sym : :symbol := 'hixl-plane-f)
+       aligned-offset: (aligned-offset : :fixnum := 0) strided-2d?: (strided-2d? : :boolean := #f)
        piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
        on-ticket-armed: (on-ticket-armed : :t := #f)) => tri-backend-dispatch-result
-  (let-values (((proceed? hw-route pslot bcap)
-                (%tri-backend-resolve-route!
-                  ctrl peer-did (u8vector-length slab-u8) iface-name
-                  batch-wrs die-id plane-sym aligned-offset strided-2d?)))
-    (if (not proceed?)
-      (make-tri-backend-dispatch-result 'fail-closed-hardware hw-route pslot bcap #f)
-      (%tri-backend-finalize-result
-        (pd-staging-dispatch-kv-handoff-async!
-          coord peer-did actor-name block-idx slab-u8
-          raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-          1000000 10.0 4.0 piggyback-gossip? on-ticket-armed)
-        hw-route pslot bcap))))
+  (%tri-backend-dispatch-common!
+    ctrl peer-did (u8vector-length slab-u8) iface-name batch-wrs die-id plane-sym aligned-offset strided-2d?
+    (lambda (slot-ov cong-lvl)
+      (pd-staging-dispatch-kv-handoff-async!
+        coord peer-did actor-name block-idx slab-u8 raw-floor-q16 fresh? live-h-mbits
+        margin-milli risk-mnats 1000000 10.0 4.0 piggyback-gossip? on-ticket-armed slot-ov cong-lvl))))
 
 (def (tri-backend-controller-snapshot (ctrl : tri-backend-controller)) => :list
   (using (c ctrl :- tri-backend-controller)

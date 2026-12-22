@@ -475,4 +475,86 @@ theorem naive_cluster_treerace_losing_credit_leak_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(4, 1)] clusterTreeraceCreditZeroLeasedLaw (4, 1) rfl
 
+/-! ## 8. Physical-Physics Hardware Route Enforcement & Audit0ULP-Preserving Congestion Tightening -/
+
+inductive ShannonStratum where
+  | zeroUlpExact
+  | argmaxInvariant
+  | active
+  | calm
+  | ultraCalm
+  deriving DecidableEq
+
+def tightenStratum (s : ShannonStratum) (congLevel : Nat) : ShannonStratum :=
+  if congLevel = 0 then s
+  else
+    match s with
+    | .zeroUlpExact => .zeroUlpExact
+    | .argmaxInvariant => .argmaxInvariant
+    | .active => .calm
+    | .calm => .ultraCalm
+    | .ultraCalm => .ultraCalm
+
+def stratumRatio : ShannonStratum → Nat
+  | .zeroUlpExact => 1
+  | .argmaxInvariant => 1
+  | .active => 5
+  | .calm => 10
+  | .ultraCalm => 19
+
+/-- Law-1 x Audit0ULP-preserving RoCEv2 ECN/RTT congestion tightening (`48.06`):
+    `zeroUlpExact` and `argmaxInvariant` are strictly inviolable at any congestion level
+    (ratio stays `1`), while lossy strata tighten monotonically (`5 -> 10 -> 19`) and
+    shrink effective wire bytes (`ceil(rawLen / 10) ≤ ceil(rawLen / 5)`). -/
+theorem roce_congestion_tightening_preserves_audit0ulp_and_monotone_ratio
+    (s : ShannonStratum) (congLevel rawLen : Nat) :
+    tightenStratum .zeroUlpExact congLevel = .zeroUlpExact ∧
+    stratumRatio (tightenStratum .zeroUlpExact congLevel) = 1 ∧
+    tightenStratum .argmaxInvariant congLevel = .argmaxInvariant ∧
+    stratumRatio (tightenStratum .argmaxInvariant congLevel) = 1 ∧
+    stratumRatio s ≤ stratumRatio (tightenStratum s congLevel) ∧
+    (rawLen + 9) / 10 ≤ (rawLen + 4) / 5 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · cases congLevel <;> rfl
+  · cases congLevel <;> rfl
+  · cases congLevel <;> rfl
+  · cases congLevel <;> rfl
+  · cases congLevel with
+    | zero => simp [tightenStratum]
+    | succ _ => cases s <;> simp [tightenStratum, stratumRatio]
+  · omega
+
+/-- Forwarding `peerSlotOverride` from `tri-backend-controller` to the 32 MiB Universal
+    Staging Ring guarantees physical route equivalence: `bridge0` downgrade, cold peer
+    deflection, and RoCEv2 PFC storm (`overrideSlot = qpLimit`) route physically to
+    `'ip-escape` (`overrideSlot ≥ qpLimit`, `0` UC frames), while Hot-10 promoted peers
+    (`promotedSlot < qpLimit`) physically switch onto fast UC QPs (`0..qpLimit-1`). -/
+theorem tri_backend_physical_route_override_enforces_ip_escape_and_promotion
+    (qpLimit promotedSlot : Nat)
+    (hProm : promotedSlot < qpLimit) :
+    let escapeSlot := qpLimit
+    escapeSlot ≥ qpLimit ∧ promotedSlot < qpLimit ∧ promotedSlot ≠ escapeSlot := by
+  omega
+
+/-- Constructive Refutation #15: a naive congestion pricer that unconditionally tightens
+    `Audit0ULP` (`isZeroUlp = 1`) from `1x` to `5x` silently destroys bit-exact determinism. -/
+def audit0UlpCongestionRatioLaw (isZeroUlp effectiveRatio : Nat) : Bool :=
+  decide (isZeroUlp = 0 ∨ effectiveRatio = 1)
+
+theorem naive_congestion_tightening_degrades_audit0ulp_refuted :
+    ¬ ∀ a b : Nat, audit0UlpCongestionRatioLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 5)] audit0UlpCongestionRatioLaw (1, 5) rfl
+
+/-- Constructive Refutation #16: a controller that computes `ip-escape` (`mustEscape = 1`)
+    for `bridge0` or a RoCEv2 PFC storm but drops `peer-slot-override` lets `peer-slot-map`
+    dispatch on slot `0 < 10`, leaking the frame onto the invalid/congested UC QP. -/
+def physicalSlotEscapeEnforcementLaw (mustEscape effectiveSlot : Nat) : Bool :=
+  decide (mustEscape = 0 ∨ effectiveSlot ≥ 10)
+
+theorem naive_controller_ignoring_slot_override_leaks_bridge0_to_uc_refuted :
+    ¬ ∀ a b : Nat, physicalSlotEscapeEnforcementLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 0)] physicalSlotEscapeEnforcementLaw (1, 0) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

@@ -239,13 +239,16 @@
        (flops : :integer := 1000000)
        (latency-us : :flonum := 10.0)
        (achieved-gb-s : :flonum := 4.0)
-       (piggyback-gossip? : :boolean := #f)) => pd-staging-handoff-result
+       (piggyback-gossip? : :boolean := #f)
+       (peer-slot-override : :t := #f)
+       (congestion-level : :fixnum := 0)) => pd-staging-handoff-result
   (using (c coord :- pd-staging-handoff-coordinator)
     (let* ((tr       c.transport)
            (pol      (staging-ensemble-wire-transport-policy tr))
            (raw-len  (u8vector-length slab-u8))
            (plan     (staging-shannon-select-plan
-                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats))
+                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats
+                       congestion-level: congestion-level))
            (eff-len  (staging-framing-plan-effective-payload-bytes plan))
            (roof     (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
       (cond
@@ -260,14 +263,16 @@
                            slab-u8))
                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
                 (rcpt    (staging-wire-transport-send-raw-slab-receipt!
-                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8))
+                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8 peer-slot-override))
                 (saved   (fxmax 0 (fx- raw-len eff-len)))
                 (gossip? #f))
            ;; Optional Bucket-0 4 KiB Byzantine CRDT gossip piggyback onto same peer slot
            ;; using an exclusively leased slab from `gossip-scratch-pool`.
            (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
              (let* ((mesh    (:- c.epistemic-mesh byzantine-epistemic-mesh))
-                    (pslot   (staging-wire-transport-peer-slot tr peer-did))
+                    (pslot   (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
+                               (:- peer-slot-override :fixnum)
+                               (staging-wire-transport-peer-slot tr peer-did)))
                     (eseq    (atomic-fxbox-fetch-add!
                                (staging-ensemble-wire-transport-epoch-seq-af tr)
                                1 (memory-order acquire-release)))
@@ -314,13 +319,16 @@
        (latency-us : :flonum := 10.0)
        (achieved-gb-s : :flonum := 4.0)
        (piggyback-gossip? : :boolean := #f)
-       (on-ticket-armed : :t := #f)) => pd-staging-handoff-result
+       (on-ticket-armed : :t := #f)
+       (peer-slot-override : :t := #f)
+       (congestion-level : :fixnum := 0)) => pd-staging-handoff-result
   (using (c coord :- pd-staging-handoff-coordinator)
     (let* ((tr       c.transport)
            (pol      (staging-ensemble-wire-transport-policy tr))
            (raw-len  (u8vector-length slab-u8))
            (plan     (staging-shannon-select-plan
-                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats))
+                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats
+                       congestion-level: congestion-level))
            (eff-len  (staging-framing-plan-effective-payload-bytes plan))
            (roof     (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
       (cond
@@ -333,7 +341,8 @@
          (let* ((wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
                 (rcpt    (staging-wire-transport-send-raw-slab-async!
-                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8 on-ticket-armed))
+                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8
+                           on-ticket-armed peer-slot-override))
                 (saved   (fxmax 0 (fx- raw-len eff-len)))
                 (gossip? #f))
            (if (eq? (staging-tx-receipt-status rcpt) 'cancelled)
@@ -341,7 +350,9 @@
              (begin
                (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
                  (let* ((mesh    (:- c.epistemic-mesh byzantine-epistemic-mesh))
-                        (pslot   (staging-wire-transport-peer-slot tr peer-did))
+                        (pslot   (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
+                                   (:- peer-slot-override :fixnum)
+                                   (staging-wire-transport-peer-slot tr peer-did)))
                         (eseq    (atomic-fxbox-fetch-add!
                                    (staging-ensemble-wire-transport-epoch-seq-af tr)
                                    1 (memory-order acquire-release)))

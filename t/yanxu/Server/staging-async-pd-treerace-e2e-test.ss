@@ -29,6 +29,8 @@
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
+                 oneshot-ticket-acquire! oneshot-ticket-release!)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
@@ -313,6 +315,15 @@
               (check (staging-arena-bucket3-sync-recovered! geom 1 5) => 5)
               (check (staging-arena-bucket3-next-write-slot geom) => 0)
               (check (staging-arena-bucket3-sync-recovered! geom 1 2) => 5))
+            ;; Direct VSync harvest quantum oracle (`eff > 0` drains pending CQE; mutated `fx> eff 0` returns 0).
+            (let* ((ep2  (staging-ensemble-wire-transport-staging-ep tr2))
+                   (tb2  (staging-transport-endpoint-ticket-bank ep2))
+                   (fep2 (staging-transport-endpoint-fast-ep ep2))
+                   (tkt2 (oneshot-ticket-acquire! tb2)))
+              (check (fx>= tkt2 0) => #t)
+              (check (interconnect-ep-post-doorbell! fep2 0 0 +staging-b0-base+ 4096 tkt2) => +interconnect-status-ok+)
+              (check (staging-vsync-harvest-quantum! ep2 #f) => 1)
+              (oneshot-ticket-release! tb2 tkt2))
             (close-pd-staging-handoff-coordinator! coord2))
           (finally
             (dock-blind-interconnect-port-capability! #t)))))

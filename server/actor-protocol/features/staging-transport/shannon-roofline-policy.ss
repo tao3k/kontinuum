@@ -39,6 +39,7 @@
   StagingAppleTb5Policy.
   StagingLinuxRocev2Policy.
   StagingAscendHixlPolicy.
+  staging-shannon-tighten-stratum
   staging-shannon-select-plan
   staging-roofline-evaluate
   staging-vsync-effective-harvest-budget
@@ -125,10 +126,26 @@
              (roofline-contract-valid? StagingAscendHixlPolicy.))
   (error "StagingShannonRooflinePolicy.: invalid Shannon or Roofline base contract"))
 
+;; Law-1 x Audit0ULP-preserving congestion tightening (`48.06` HPCC/ECN pricing):
+;; `zero-ulp-exact` and `argmax-invariant` are strictly inviolable under congestion;
+;; lossy strata (`active` -> `calm` -> `ultra-calm`) tighten one tier to halve wire bytes.
+(def (staging-shannon-tighten-stratum
+       (stratum : :symbol)
+       (congestion-level : :fixnum := 0)) => :symbol
+  (if (fx<= congestion-level 0)
+    stratum
+    (case stratum
+      ((zero-ulp-exact argmax-invariant) stratum)
+      ((active) 'calm)
+      ((calm)   'ultra-calm)
+      (else     'ultra-calm))))
+
 ;; Closed-loop Shannon First-Law framing planner:
 ;; Projects live silicon `(fresh?, live-h-mbits, margin-milli)` through the
-;; margin-guarded `RateDistortionContractMixin.`, derives collapse ratio (1x..19x),
-;; picks the exact 4-bucket fixed-frame class, and enforces Law-3 risk gate.
+;; margin-guarded `RateDistortionContractMixin.`, applies optional ECN/RTT
+;; congestion tightening (strictly preserving `Audit0ULP`/`argmax-invariant`),
+;; derives collapse ratio (1x..19x), picks the exact 4-bucket fixed-frame class,
+;; and enforces Law-3 risk gate.
 (def (staging-shannon-select-plan
        policy
        (raw-floor-q16 : :fixnum)
@@ -136,9 +153,11 @@
        (live-h-mbits : :fixnum)
        (margin-milli : :fixnum)
        (raw-payload-bytes : :fixnum)
-       (risk-mnats : :integer)) => staging-framing-plan
+       (risk-mnats : :integer)
+       congestion-level: (congestion-level : :fixnum := 0)) => staging-framing-plan
   (let* ((eff-h   (:- (.call policy effective-live-entropy-mbits fresh? live-h-mbits margin-milli) :fixnum))
-         (stratum (:- (.call policy entropy-stratum raw-floor-q16 (fx>= eff-h 0) eff-h) :symbol))
+         (base-st (:- (.call policy entropy-stratum raw-floor-q16 (fx>= eff-h 0) eff-h) :symbol))
+         (stratum (staging-shannon-tighten-stratum base-st congestion-level))
          (ratio   (:- (.call policy collapse-ratio-for-stratum stratum) :fixnum))
          (eff-len (cond
                     ((fx<= raw-payload-bytes 0) 0)
