@@ -370,7 +370,17 @@
                     (check (%alist-ref cp-al 'admitted-sessions) => 1)
                     (check (%alist-ref cp-al 'active-sessions) => 1)
                     (check (%alist-ref fs-al 'local-did) => (serve-ensemble-handle-did hdl))
-                    (check (%alist-ref ca-al 'offers-admitted) => 1))
+                    (check (%alist-ref ca-al 'offers-admitted) => 1)
+                    (check (%alist-ref ca-al 'offers-reciprocated) => 1)
+                    (check (%alist-ref ca-al 'disconnect-failovers) => 0))
+
+                  ;; Live mTLS disconnect fires wired disconnect failover hook automatically on serve-ensemble!
+                  (ensemble-host-disconnect-peer! (serve-ensemble-handle-ehost hdl) did-peer)
+                  (check (%wait-until (lambda () (not (federation-peer-authenticated? fs did-peer)))) => #t)
+                  (let* ((health2 (current-ensemble-health-payload))
+                         (st-al2  (and (hash-table? health2) (hash-get health2 "staging_transport")))
+                         (ca-al2  (%alist-ref st-al2 'control-actor)))
+                    (check (%alist-ref ca-al2 'disconnect-failovers) => 1))
 
                   ;; Strict reverse-DAG teardown: 0 faults, sidecars cleared, health unregistered.
                   (stop-serve-ensemble-listener! hdl)

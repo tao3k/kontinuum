@@ -53,6 +53,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/hardware-capability-probe
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor)
 
 (export staging-ensemble-control-actor-test)
@@ -275,5 +276,143 @@
                 (host-ensemble-capability-context-close! root-cap)
                 (host-ensemble-keystore-close! ks-a)
                 (host-ensemble-keystore-close! ks-b)
+                (host-ensemble-keystore-close! root-ks)
+                (##gc)))))))
+
+    (test-case "3. Bi-directional Offer/OfferAck auto-reciprocation (zero ping-pong) & 3-node mTLS disconnect failover broadcast"
+      (let* ((root-ks  (make-memory-keystore %ctrl-test-pass))
+             (root-did (Keystore-generate-key! root-ks))
+             (root-cap (open-capability-context ":memory:" root-ks))
+             (expire   (+ (inexact->exact (floor (time->seconds (current-time)))) 3600))
+             (hw-tb5   (probe-staging-hardware-from-input
+                         (make-staging-hardware-probe-input
+                           'macos 'apple-tb5 '("bridge0" "rdma_en0") 0 #f 0 'none #f #f 10)))
+             (chain-seen (make-atomic-box #f))
+             (fo-report  (make-atomic-box #f)))
+        (CapabilityContext-add-root! root-cap root-did)
+        (let-values (((ks-a cap-a did-a ehost-a) (%make-mtls-host root-cap root-did expire))
+                     ((ks-b cap-b did-b ehost-b) (%make-mtls-host root-cap root-did expire))
+                     ((ks-c cap-c did-c ehost-c) (%make-mtls-host root-cap root-did expire)))
+          (let* ((addr-a (ensemble-host-listen! ehost-a (host-transport-string->address "inet4:127.0.0.1:0")))
+                 (addr-b (ensemble-host-listen! ehost-b (host-transport-string->address "inet4:127.0.0.1:0")))
+                 (addr-c (ensemble-host-listen! ehost-c (host-transport-string->address "inet4:127.0.0.1:0")))
+                 (_ab    (ensemble-host-connect! ehost-a did-b (list addr-b)))
+                 (_ba    (ensemble-host-connect! ehost-b did-a (list addr-a)))
+                 (_ac    (ensemble-host-connect! ehost-a did-c (list addr-c)))
+                 (_ca    (ensemble-host-connect! ehost-c did-a (list addr-a)))
+                 (_bc    (ensemble-host-connect! ehost-b did-c (list addr-c)))
+                 (_cb    (ensemble-host-connect! ehost-c did-b (list addr-b)))
+                 (tr-a   (create-staging-ensemble-wire-transport
+                           did-a +interconnect-prov-still-loopback+ #f
+                           +interconnect-max-uc-qps+ #f StagingAppleTb5Policy.))
+                 (tr-b   (create-staging-ensemble-wire-transport
+                           did-b +interconnect-prov-still-loopback+ #f
+                           +interconnect-max-uc-qps+ #f StagingAppleTb5Policy.))
+                 (tr-c   (create-staging-ensemble-wire-transport
+                           did-c +interconnect-prov-still-loopback+ #f
+                           +interconnect-max-uc-qps+ #f StagingAppleTb5Policy.))
+                 (coord-a (create-pd-staging-handoff-coordinator tr-a))
+                 (coord-b (create-pd-staging-handoff-coordinator tr-b))
+                 (coord-c (create-pd-staging-handoff-coordinator tr-c))
+                 (fsess-a (create-staging-federation-session
+                            did-a coord-a (create-staging-control-plane-for-transport tr-a) 1))
+                 (fsess-b (create-staging-federation-session
+                            did-b coord-b (create-staging-control-plane-for-transport tr-b) 1))
+                 (fsess-c (create-staging-federation-session
+                            did-c coord-c (create-staging-control-plane-for-transport tr-c) 1))
+                 (ctrl-a  (spawn-staging-control-actor!
+                            ehost-a fsess-a local-hw-cap: hw-tb5 local-ucan-slot: 21))
+                 (ctrl-b  (spawn-staging-control-actor!
+                            ehost-b fsess-b local-hw-cap: hw-tb5 local-ucan-slot: 22))
+                 (ctrl-c  (spawn-staging-control-actor!
+                            ehost-c fsess-c local-hw-cap: hw-tb5 local-ucan-slot: 23))
+                 (sigma-c (%make-pattern-u8 1052672 91)))
+            (unwind-protect
+              (begin
+                (attach-staging-disconnect-failover-hook!
+                  ehost-a ctrl-a
+                  chain-hook: (lambda (pdid) (atomic-box-set! chain-seen pdid (memory-order release)))
+                  on-failover!: (lambda (_pdid rep) (atomic-box-set! fo-report rep (memory-order release))))
+
+                ;; (A) Unilateral bootstrap from Node C -> (A, B) auto-reciprocates bi-directionally
+                ;;     with strict depth-1 termination (0 ping-pong, 0 stale-epoch rejections).
+                (let-values (((sent _off)
+                              (ensemble-bootstrap-staging-peer!
+                                ehost-c (list did-a did-b) did-c hw-tb5
+                                ucan-cap-slot: 23 session-epoch: 4)))
+                  (check sent => 2)
+                  (check (%wait-until
+                           (lambda ()
+                             (and (federation-peer-authenticated? fsess-a did-c)
+                                  (federation-peer-authenticated? fsess-b did-c)
+                                  (federation-peer-authenticated? fsess-c did-a)
+                                  (federation-peer-authenticated? fsess-c did-b))))
+                         => #t))
+                ;; Wait briefly to prove zero infinite ping-pong amplification.
+                (thread-sleep! 0.04)
+                (let ((sa (staging-control-actor-snapshot ctrl-a))
+                      (sb (staging-control-actor-snapshot ctrl-b))
+                      (sc (staging-control-actor-snapshot ctrl-c)))
+                  (check (%alist-ref sa 'offers-received) => 1)
+                  (check (%alist-ref sa 'offers-admitted) => 1)
+                  (check (%alist-ref sa 'offers-reciprocated) => 1)
+                  (check (%alist-ref sa 'offers-rejected) => 0)
+                  (check (%alist-ref sb 'offers-received) => 1)
+                  (check (%alist-ref sb 'offers-admitted) => 1)
+                  (check (%alist-ref sb 'offers-reciprocated) => 1)
+                  (check (%alist-ref sc 'offers-received) => 2)
+                  (check (%alist-ref sc 'offers-admitted) => 2)
+                  (check (%alist-ref sc 'offers-reciprocated) => 0)
+                  (check (%alist-ref sc 'offers-rejected) => 0))
+
+                ;; (B) Checkpoint Node C's Bucket-3 Sigma_c cut on Node A before Node C drops.
+                (check (>= (federation-checkpoint-peer-sigma! fsess-a did-c 801 10 sigma-c) 1) => #t)
+
+                ;; (C) Abrupt disconnect of Node C on Node A triggers automatic Sigma_c recovery,
+                ;;     UCAN revocation, chained hook, AND cluster-wide `"staging-revoke-v1"` broadcast to Node B!
+                (ensemble-host-disconnect-peer! ehost-a did-c)
+                (check (%wait-until
+                         (lambda ()
+                           (and (not (federation-peer-authenticated? fsess-a did-c))
+                                (not (federation-peer-authenticated? fsess-b did-c))
+                                (staging-failover-cascade-report?
+                                  (atomic-box-ref fo-report (memory-order acquire))))))
+                       => #t)
+                (let* ((rep (:- (atomic-box-ref fo-report (memory-order acquire))
+                                staging-failover-cascade-report))
+                       (rec (staging-failover-cascade-report-sigma-recovery rep))
+                       (sa2 (staging-control-actor-snapshot ctrl-a))
+                       (sb2 (staging-control-actor-snapshot ctrl-b)))
+                  (check (atomic-box-ref chain-seen (memory-order acquire)) => did-c)
+                  (check (staging-failover-cascade-report-failed-peer-did rep) => did-c)
+                  (check (>= (staging-failover-cascade-report-effective-epoch rep) 5) => #t)
+                  (check (staging-sigma-recovery-status rec) => 'recovered)
+                  (check (equal? (staging-sigma-recovery-payload-u8 rec) sigma-c) => #t)
+                  (check (%alist-ref sa2 'disconnect-failovers) => 1)
+                  (check (>= (%alist-ref sa2 'revokes-broadcast 0) 1) => #t)
+                  (check (%alist-ref sb2 'revokes-applied) => 1))
+
+                ;; (D) Stopping ctrl-a before disconnecting Node B produces ZERO spurious failover!
+                (stop-staging-control-actor! ctrl-a)
+                (ensemble-host-disconnect-peer! ehost-a did-b)
+                (thread-sleep! 0.03)
+                (check (%alist-ref (staging-control-actor-snapshot ctrl-a) 'disconnect-failovers) => 1))
+              (begin
+                (stop-staging-control-actor! ctrl-a)
+                (stop-staging-control-actor! ctrl-b)
+                (stop-staging-control-actor! ctrl-c)
+                (ensemble-host-close! ehost-a)
+                (ensemble-host-close! ehost-b)
+                (ensemble-host-close! ehost-c)
+                (close-pd-staging-handoff-coordinator! coord-a)
+                (close-pd-staging-handoff-coordinator! coord-b)
+                (close-pd-staging-handoff-coordinator! coord-c)
+                (host-ensemble-capability-context-close! cap-a)
+                (host-ensemble-capability-context-close! cap-b)
+                (host-ensemble-capability-context-close! cap-c)
+                (host-ensemble-capability-context-close! root-cap)
+                (host-ensemble-keystore-close! ks-a)
+                (host-ensemble-keystore-close! ks-b)
+                (host-ensemble-keystore-close! ks-c)
                 (host-ensemble-keystore-close! root-ks)
                 (##gc)))))))))

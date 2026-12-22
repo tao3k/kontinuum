@@ -23,6 +23,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
+        :std/sync/concurrent
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         "./control-plane-handshake.ss"
@@ -32,6 +33,7 @@
 (export
   +staging-control-actor-default-name+
   +staging-offer-wire-tag+
+  +staging-offer-ack-wire-tag+
   +staging-revoke-wire-tag+
   (struct-out staging-revoke-notice)
   (struct-out staging-control-actor)
@@ -43,11 +45,13 @@
   ensemble-bootstrap-staging-peer!
   ensemble-publish-staging-revoke!
   spawn-staging-control-actor!
+  attach-staging-disconnect-failover-hook!
   stop-staging-control-actor!
   staging-control-actor-snapshot)
 
 (def +staging-control-actor-default-name+ "staging-control-plane")
 (def +staging-offer-wire-tag+             "staging-offer-v1")
+(def +staging-offer-ack-wire-tag+         "staging-offer-ack-v1")
 (def +staging-revoke-wire-tag+            "staging-revoke-v1")
 
 (def %staging-ctrl-json-opts
@@ -62,16 +66,21 @@
   final: #t)
 
 (defstruct staging-control-actor
-  ((actor-name         : :string)
-   (federation-session : staging-federation-session)
-   (burst-actor        : event-burst-actor)
-   (stopped-af         : AtomicFxBox)
-   (offers-rx-af       : AtomicFxBox)
-   (offers-admit-af    : AtomicFxBox)
-   (offers-reject-af   : AtomicFxBox)
-   (revokes-applied-af : AtomicFxBox)
-   (malformed-af       : AtomicFxBox)
-   (unknown-tag-af     : AtomicFxBox))
+  ((actor-name              : :string)
+   (federation-session      : staging-federation-session)
+   (burst-actor             : event-burst-actor)
+   (local-hw-cap            : :t)              ; `staging-hardware-capability` or `#f`
+   (reciprocated-epoch-ct   : ConcurrentTable) ; peer-did -> max reciprocated epoch
+   (stopped-af              : AtomicFxBox)
+   (offers-rx-af            : AtomicFxBox)
+   (offers-admit-af         : AtomicFxBox)
+   (offers-reject-af        : AtomicFxBox)
+   (offers-recip-af         : AtomicFxBox)
+   (revokes-applied-af      : AtomicFxBox)
+   (disconnect-failovers-af : AtomicFxBox)
+   (revokes-broadcast-af    : AtomicFxBox)
+   (malformed-af            : AtomicFxBox)
+   (unknown-tag-af          : AtomicFxBox))
   id: tao3k/kontinuum#staging-control-actor
   final: #t)
 
@@ -240,17 +249,56 @@
       peer-dids)
     sent))
 
+(def (%maybe-reciprocate-staging-offer!
+       (ehost : ensemble-actor-host)
+       (fsess : staging-federation-session)
+       (actor-name : :string)
+       (local-hw-cap : :t)
+       (local-ucan-slot : :fixnum)
+       (recip-ct : ConcurrentTable)
+       (offers-recip-af : AtomicFxBox)
+       (sess : staging-peer-session)) => :boolean
+  (if (not (staging-hardware-capability? local-hw-cap))
+    #f
+    (let ((p-did (staging-peer-session-peer-did sess))
+          (l-did (staging-federation-session-local-did fsess))
+          (s-ep  (staging-peer-session-session-epoch sess)))
+      (if (or (string=? p-did l-did)
+              (fx>= (concurrent-table-ref recip-ct p-did 0) s-ep))
+        #f
+        (begin
+          (concurrent-table-set! recip-ct p-did s-ep)
+          (with-catch
+            (lambda (_e) #f)
+            (lambda ()
+              (let* ((local-offer (synthesize-local-staging-offer
+                                    l-did
+                                    (:- local-hw-cap staging-hardware-capability)
+                                    ucan-cap-slot: local-ucan-slot
+                                    session-epoch: s-ep))
+                     (raw         (staging-offer->json-bytes local-offer)))
+                (ensemble-host-send-raw-slab!
+                  ehost p-did actor-name +staging-offer-ack-wire-tag+ 0 0 raw)
+                (atomic-fxbox-fetch-add! offers-recip-af 1 (memory-order acquire-release))
+                #t))))))))
+
 (def (spawn-staging-control-actor!
        (ehost : ensemble-actor-host)
        (fsess : staging-federation-session)
        actor-name: (actor-name : :string := +staging-control-actor-default-name+)
+       local-hw-cap: (local-hw-cap : :t := #f)
+       local-ucan-slot: (local-ucan-slot : :fixnum := 1)
        on-event!: (on-event! : :t := #f)) => staging-control-actor
   (let* ((ah          (ensemble-host-actor-host ehost))
+         (recip-ct    (make-concurrent-table 64 equal? equal?-hash))
          (stopped-af  (make-atomic-fxbox 0))
          (offers-rx   (make-atomic-fxbox 0))
          (offers-ok   (make-atomic-fxbox 0))
          (offers-rej  (make-atomic-fxbox 0))
+         (offers-rec  (make-atomic-fxbox 0))
          (revokes-ok  (make-atomic-fxbox 0))
+         (disc-fo     (make-atomic-fxbox 0))
+         (rev-bcast   (make-atomic-fxbox 0))
          (malformed   (make-atomic-fxbox 0))
          (unknown-tag (make-atomic-fxbox 0))
          (bact
@@ -261,17 +309,24 @@
                 (let ((tag (raw-slab-tag msg))
                       (raw (raw-slab-bytes msg)))
                   (cond
-                    ((string=? tag +staging-offer-wire-tag+)
-                     (atomic-fxbox-fetch-add! offers-rx 1 (memory-order acquire-release))
-                     (let ((offer (json-bytes->staging-offer raw)))
-                       (if (not (staging-handshake-offer? offer))
-                         (atomic-fxbox-fetch-add! malformed 1 (memory-order acquire-release))
-                         (let-values (((st sess) (federation-admit-peer-offer! fsess offer)))
-                           (if (staging-peer-session? sess)
-                             (atomic-fxbox-fetch-add! offers-ok 1 (memory-order acquire-release))
-                             (atomic-fxbox-fetch-add! offers-rej 1 (memory-order acquire-release)))
-                           (when (procedure? on-event!)
-                             (on-event! 'offer (cons st sess)))))))
+                    ((or (string=? tag +staging-offer-wire-tag+)
+                         (string=? tag +staging-offer-ack-wire-tag+))
+                     (let ((is-ack? (string=? tag +staging-offer-ack-wire-tag+)))
+                       (atomic-fxbox-fetch-add! offers-rx 1 (memory-order acquire-release))
+                       (let ((offer (json-bytes->staging-offer raw)))
+                         (if (not (staging-handshake-offer? offer))
+                           (atomic-fxbox-fetch-add! malformed 1 (memory-order acquire-release))
+                           (let-values (((st sess) (federation-admit-peer-offer! fsess offer)))
+                             (if (staging-peer-session? sess)
+                               (begin
+                                 (atomic-fxbox-fetch-add! offers-ok 1 (memory-order acquire-release))
+                                 (unless is-ack?
+                                   (%maybe-reciprocate-staging-offer!
+                                     ehost fsess actor-name local-hw-cap local-ucan-slot
+                                     recip-ct offers-rec (:- sess staging-peer-session))))
+                               (atomic-fxbox-fetch-add! offers-rej 1 (memory-order acquire-release)))
+                             (when (procedure? on-event!)
+                               (on-event! (if is-ack? 'offer-ack 'offer) (cons st sess))))))))
                     ((string=? tag +staging-revoke-wire-tag+)
                      (let ((notice (json-bytes->staging-revoke raw)))
                        (if (not (staging-revoke-notice? notice))
@@ -289,8 +344,68 @@
             actor-host: ah
             register-name: actor-name)))
     (make-staging-control-actor
-      actor-name fsess bact stopped-af
-      offers-rx offers-ok offers-rej revokes-ok malformed unknown-tag)))
+      actor-name fsess bact local-hw-cap recip-ct stopped-af
+      offers-rx offers-ok offers-rej offers-rec revokes-ok disc-fo rev-bcast
+      malformed unknown-tag)))
+
+;; Attach a live mTLS peer-disconnect failover cascade hook to `ehost`:
+;;   1. Fires only while `ctrl` is active and `peer-did` had an authenticated session.
+;;   2. Advances monotonic revocation epoch, revokes `peer-did`'s UCAN slot, and
+;;      recovers the latest intact Bucket-3 Ping-Pong `Sigma_c` cut (`memcmp == 0`).
+;;   3. Optionally broadcasts `"staging-revoke-v1"` to all surviving connected peers
+;;      so zombie frames from the disconnected peer are fenced cluster-wide.
+;;   4. Chains cleanly into any optional `chain-hook`.
+(def (attach-staging-disconnect-failover-hook!
+       (ehost : ensemble-actor-host)
+       (ctrl : staging-control-actor)
+       chain-hook: (chain-hook : :t := #f)
+       broadcast-revokes?: (broadcast-revokes? : :boolean := #t)
+       on-failover!: (on-failover! : :t := #f)) => :void
+  (using (c ctrl :- staging-control-actor)
+    (ensemble-host-set-disconnect-hook!
+      ehost
+      (lambda (peer-did)
+        (when (and (fx= (atomic-fxbox-ref c.stopped-af (memory-order acquire)) 0)
+                   (string? peer-did)
+                   (fx> (string-length peer-did) 0)
+                   (federation-peer-authenticated? c.federation-session peer-did))
+          (let* ((fs    c.federation-session)
+                 (cp    (staging-federation-session-control-plane fs))
+                 (ldid  (staging-federation-session-local-did fs))
+                 (sess  (staging-handshake-peer-session cp peer-did))
+                 (cp-ep (atomic-fxbox-ref
+                          (staging-control-plane-registry-min-rev-epoch-af cp)
+                          (memory-order acquire)))
+                 (p-ep  (if (staging-peer-session? sess)
+                          (staging-peer-session-session-epoch (:- sess staging-peer-session))
+                          0))
+                 (nxt   (fx+ (fxmax cp-ep p-ep) 1))
+                 (rep   (federation-failover-and-revoke-cascade! fs peer-did nxt '())))
+            (atomic-fxbox-fetch-add! c.disconnect-failovers-af 1 (memory-order acquire-release))
+            (when broadcast-revokes?
+              (let ((survivors
+                     (filter (lambda (d)
+                               (and (string? d)
+                                    (fx> (string-length d) 0)
+                                    (not (string=? d peer-did))
+                                    (not (string=? d ldid))))
+                             (ensemble-host-connected-peer-dids ehost))))
+                (when (pair? survivors)
+                  (let ((sent (with-catch
+                                (lambda (_e) 0)
+                                (lambda ()
+                                  (ensemble-publish-staging-revoke!
+                                    ehost survivors peer-did
+                                    (staging-failover-cascade-report-effective-epoch rep)
+                                    actor-name: c.actor-name)))))
+                    (when (fx> sent 0)
+                      (atomic-fxbox-fetch-add! c.revokes-broadcast-af sent
+                                               (memory-order acquire-release)))))))
+            (when (procedure? on-failover!)
+              (on-failover! peer-did rep))))
+        (when (procedure? chain-hook)
+          (chain-hook peer-did)))))
+  (void))
 
 (def (stop-staging-control-actor! (ctrl : staging-control-actor)) => :void
   (using (c ctrl :- staging-control-actor)
@@ -300,11 +415,14 @@
 
 (def (staging-control-actor-snapshot (ctrl : staging-control-actor)) => :list
   (using (c ctrl :- staging-control-actor)
-    `((actor-name          . ,c.actor-name)
-      (stopped             . ,(fx= (atomic-fxbox-ref c.stopped-af (memory-order acquire)) 1))
-      (offers-received     . ,(atomic-fxbox-ref c.offers-rx-af (memory-order acquire)))
-      (offers-admitted     . ,(atomic-fxbox-ref c.offers-admit-af (memory-order acquire)))
-      (offers-rejected     . ,(atomic-fxbox-ref c.offers-reject-af (memory-order acquire)))
-      (revokes-applied     . ,(atomic-fxbox-ref c.revokes-applied-af (memory-order acquire)))
-      (malformed-rejected  . ,(atomic-fxbox-ref c.malformed-af (memory-order acquire)))
-      (unknown-tag-ignored . ,(atomic-fxbox-ref c.unknown-tag-af (memory-order acquire))))))
+    `((actor-name           . ,c.actor-name)
+      (stopped              . ,(fx= (atomic-fxbox-ref c.stopped-af (memory-order acquire)) 1))
+      (offers-received      . ,(atomic-fxbox-ref c.offers-rx-af (memory-order acquire)))
+      (offers-admitted      . ,(atomic-fxbox-ref c.offers-admit-af (memory-order acquire)))
+      (offers-rejected      . ,(atomic-fxbox-ref c.offers-reject-af (memory-order acquire)))
+      (offers-reciprocated  . ,(atomic-fxbox-ref c.offers-recip-af (memory-order acquire)))
+      (revokes-applied      . ,(atomic-fxbox-ref c.revokes-applied-af (memory-order acquire)))
+      (disconnect-failovers . ,(atomic-fxbox-ref c.disconnect-failovers-af (memory-order acquire)))
+      (revokes-broadcast    . ,(atomic-fxbox-ref c.revokes-broadcast-af (memory-order acquire)))
+      (malformed-rejected   . ,(atomic-fxbox-ref c.malformed-af (memory-order acquire)))
+      (unknown-tag-ignored  . ,(atomic-fxbox-ref c.unknown-tag-af (memory-order acquire))))))

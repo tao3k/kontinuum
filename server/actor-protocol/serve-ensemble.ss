@@ -62,6 +62,7 @@
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
                  staging-control-actor?
                  spawn-staging-control-actor!
+                 attach-staging-disconnect-failover-hook!
                  stop-staging-control-actor!
                  staging-control-actor-snapshot)
         :std/sync/concurrent
@@ -190,7 +191,8 @@
                                   (create-pd-staging-handoff-coordinator st-tr)
                                   st-cp)))
                    (st-ca  (and (staging-federation-session? st-fs)
-                                (spawn-staging-control-actor! ehost st-fs)))
+                                (spawn-staging-control-actor!
+                                  ehost st-fs local-hw-cap: st-hw)))
                    (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact st-tr)))
               (when (staging-hardware-capability? st-hw)
                 (concurrent-table-set! %serve-ensemble-hardware-probe-ct hdl st-hw))
@@ -199,7 +201,8 @@
               (when (staging-federation-session? st-fs)
                 (concurrent-table-set! %serve-ensemble-federation-session-ct hdl st-fs))
               (when (staging-control-actor? st-ca)
-                (concurrent-table-set! %serve-ensemble-control-actor-ct hdl st-ca))
+                (concurrent-table-set! %serve-ensemble-control-actor-ct hdl st-ca)
+                (attach-staging-disconnect-failover-hook! ehost st-ca))
               (when (and sinbox (current-cadence-orchestrator))
                 (.call (current-cadence-orchestrator) .register-stage!
                        (.mix (.o name: 'federated-inbox-observer
@@ -266,15 +269,15 @@
       (concurrent-table-delete! %serve-ensemble-federation-session-ct hdl)
       (concurrent-table-delete! %serve-ensemble-control-plane-ct hdl)
       (concurrent-table-delete! %serve-ensemble-hardware-probe-ct hdl)
-      (when (staging-ensemble-wire-transport? h.staging-transport)
-        (%ensemble-teardown-step! "close-staging-transport"
-          (lambda () (close-staging-ensemble-wire-transport! h.staging-transport))))
       (%ensemble-teardown-step! "close-ensemble-host"
         (lambda () (ensemble-host-close! h.ehost)))
       (%ensemble-teardown-step! "close-capability-context"
         (lambda () (host-ensemble-capability-context-close! h.cap-ctx)))
       (%ensemble-teardown-step! "close-keystore"
-        (lambda () (host-ensemble-keystore-close! h.keystore)))))
+        (lambda () (host-ensemble-keystore-close! h.keystore)))
+      (when (staging-ensemble-wire-transport? h.staging-transport)
+        (%ensemble-teardown-step! "close-staging-transport"
+          (lambda () (close-staging-ensemble-wire-transport! h.staging-transport))))))
   (void))
 
 (def (%trim-ws (s : :string)) => :string (str-trim s))
