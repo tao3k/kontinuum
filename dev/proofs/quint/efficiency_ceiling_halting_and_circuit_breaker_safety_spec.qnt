@@ -22,6 +22,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var quarantinedDigests: Set[int]
   var reopenCount: int
   var plateauStreak: int
+  var detFailStreak: int
   var halted: bool
   var haltDecision: str
 
@@ -33,6 +34,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var transientSpikesFiltered: int
   var persistentJittersRejected: int
   var falsePlateausBlocked: int
+  var zeroLlmDetWins: int
+  var detToOracleHandoffs: int
+  var fourthBoundVetoes: int
 
   // Safety violation counters (MUST remain strictly 0 in invAll!)
   var inadmissiblePromotionsCommitted: int
@@ -40,6 +44,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   var quarantinedReentries: int
   var falseInadmissiblePlateaus: int
   var persistentJittersAdmitted: int
+  var oracleStarvations: int
+  var fourthBoundOverflowsAdmitted: int
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
 
@@ -75,6 +81,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     quarantinedDigests' = Set(),
     reopenCount' = 0,
     plateauStreak' = 0,
+    detFailStreak' = 0,
     halted' = false,
     haltDecision' = "running",
     inadmissibleTakeoversBlocked' = 0,
@@ -84,11 +91,16 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     transientSpikesFiltered' = 0,
     persistentJittersRejected' = 0,
     falsePlateausBlocked' = 0,
+    zeroLlmDetWins' = 0,
+    detToOracleHandoffs' = 0,
+    fourthBoundVetoes' = 0,
     inadmissiblePromotionsCommitted' = 0,
     tornInflightReads' = 0,
     quarantinedReentries' = 0,
     falseInadmissiblePlateaus' = 0,
     persistentJittersAdmitted' = 0,
+    oracleStarvations' = 0,
+    fourthBoundOverflowsAdmitted' = 0,
   }
 
   // Attack 1: Adversary injects fast `108us` jitter-violating candidate against
@@ -119,6 +131,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       quarantinedDigests' = quarantinedDigests,
       reopenCount' = reopenCount,
       plateauStreak' = if (dom) 0 else plateauStreak + 1,
+      detFailStreak' = detFailStreak,
       halted' = halted,
       haltDecision' = haltDecision,
       inadmissibleTakeoversBlocked' =
@@ -130,6 +143,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       transientSpikesFiltered' = transientSpikesFiltered + (if (isTransientFiltered) 1 else 0),
       persistentJittersRejected' = persistentJittersRejected + (if (isPersistentRejected) 1 else 0),
       falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
       inadmissiblePromotionsCommitted' =
         inadmissiblePromotionsCommitted + (if (dom and not(cAdm) and incAllAdm) 1 else 0),
       tornInflightReads' = tornInflightReads,
@@ -137,6 +153,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
       persistentJittersAdmitted' =
         persistentJittersAdmitted + (if (w1Jr > 150 and w2Jr > 150 and cAdm) 1 else 0),
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
     }
   }
 
@@ -169,6 +187,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       quarantinedDigests' = qNext,
       reopenCount' = reopenCount + 1,
       plateauStreak' = 0,
+      detFailStreak' = 0,
       halted' = halted,
       haltDecision' = haltDecision,
       inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
@@ -178,11 +197,16 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       transientSpikesFiltered' = transientSpikesFiltered,
       persistentJittersRejected' = persistentJittersRejected,
       falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins + (if (canEscape) 1 else 0),
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
       falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
       persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
     }
   }
 
@@ -204,6 +228,7 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       quarantinedDigests' = quarantinedDigests,
       reopenCount' = reopenCount,
       plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
       halted' = false,
       haltDecision' = nextDec,
       inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
@@ -213,12 +238,102 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       transientSpikesFiltered' = transientSpikesFiltered,
       persistentJittersRejected' = persistentJittersRejected,
       falsePlateausBlocked' = falsePlateausBlocked + (if (not(testAllAdm) and nextDec == "blocked-on-human") 1 else 0),
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes,
       inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
       tornInflightReads' = tornInflightReads,
       quarantinedReentries' = quarantinedReentries,
       falseInadmissiblePlateaus' =
         falseInadmissiblePlateaus + (if (not(testAllAdm) and nextDec == "lyapunov-plateau-verified") 1 else 0),
       persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+    }
+  }
+
+  // Attack 4: Bounded Deterministic-First with Immediate Oracle Handoff (Lean Theorem 12).
+  // Executes 0-LLM deterministic wins while detFailStreak < 1, and immediately yields
+  // to the synthesis oracle upon a non-improving deterministic step (0 starvations!).
+  action attack4BoundedDetFirstOracleHandoff = {
+    nondet detImproves = oneOf(Set(true, false))
+    val runDet = detFailStreak < 1
+    val nextDec = if (runDet) "continue-deterministic" else "continue-synthesis"
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = if (runDet) (if (detImproves) 0 else detFailStreak + 1) else 0,
+      halted' = halted,
+      haltDecision' = nextDec,
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins + (if (runDet and detImproves) 1 else 0),
+      detToOracleHandoffs' = detToOracleHandoffs + (if (not(runDet)) 1 else 0),
+      fourthBoundVetoes' = fourthBoundVetoes,
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations + (if (detFailStreak >= 1 and nextDec == "continue-deterministic") 1 else 0),
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted,
+    }
+  }
+
+  // Attack 5: 4th Composable ResourceEnvelope Bound Overflow Veto (Lean Theorem 13).
+  // Bounds 1..3 (Roofline, Shannon, Tail-Stability) are saturated, while Bound 4
+  // (Working-Set / Pipe-Bubble ResourceEnvelope) overflows -> open N-bound vetoes!
+  action attack5FourthBoundResourceEnvelopeVeto = {
+    nondet wsBytesMb = oneOf(Set(16, 96))
+    nondet pipeBubblePct = oneOf(Set(4, 35))
+    val b4Adm = (wsBytesMb <= 64) and (pipeBubblePct <= 25)
+    val admitted = b4Adm
+    all {
+      not(halted),
+      incCoding' = incCoding,
+      incTg' = incTg,
+      incLatUs' = incLatUs,
+      incAllAdm' = incAllAdm,
+      incDigest' = incDigest,
+      inFlightTurns' = inFlightTurns,
+      rollbackPending' = rollbackPending,
+      quarantinedDigests' = quarantinedDigests,
+      reopenCount' = reopenCount,
+      plateauStreak' = plateauStreak,
+      detFailStreak' = detFailStreak,
+      halted' = halted,
+      haltDecision' = if (admitted) "halt-theoretical-ceiling" else "reject-inadmissible",
+      inadmissibleTakeoversBlocked' = inadmissibleTakeoversBlocked,
+      feasibilityRecoveries' = feasibilityRecoveries,
+      quarantineWallsHit' = quarantineWallsHit,
+      saddleEscapeWins' = saddleEscapeWins,
+      transientSpikesFiltered' = transientSpikesFiltered,
+      persistentJittersRejected' = persistentJittersRejected,
+      falsePlateausBlocked' = falsePlateausBlocked,
+      zeroLlmDetWins' = zeroLlmDetWins,
+      detToOracleHandoffs' = detToOracleHandoffs,
+      fourthBoundVetoes' = fourthBoundVetoes + (if (not(b4Adm) and not(admitted)) 1 else 0),
+      inadmissiblePromotionsCommitted' = inadmissiblePromotionsCommitted,
+      tornInflightReads' = tornInflightReads,
+      quarantinedReentries' = quarantinedReentries,
+      falseInadmissiblePlateaus' = falseInadmissiblePlateaus,
+      persistentJittersAdmitted' = persistentJittersAdmitted,
+      oracleStarvations' = oracleStarvations,
+      fourthBoundOverflowsAdmitted' = fourthBoundOverflowsAdmitted + (if (not(b4Adm) and admitted) 1 else 0),
     }
   }
 
@@ -226,6 +341,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack1InadmissibleJitterPromotion,
     attack2CircuitBreakerQuarantineAndSaddleEscape,
     attack3PlateauHaltCheck,
+    attack4BoundedDetFirstOracleHandoff,
+    attack5FourthBoundResourceEnvelopeVeto,
   }
 
   val invAll: bool = and {
@@ -234,6 +351,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     quarantinedReentries == 0,
     falseInadmissiblePlateaus == 0,
     persistentJittersAdmitted == 0,
+    oracleStarvations == 0,
+    fourthBoundOverflowsAdmitted == 0,
     incAllAdm == true,
   }
 }

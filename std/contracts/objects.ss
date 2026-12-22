@@ -21,7 +21,8 @@
         "protocols.ss"
         "rate-distortion.ss"
         "roofline.ss"
-        "tail-stability.ss")
+        "tail-stability.ss"
+        "resource-envelope.ss")
 
 (export
   (import: "types.ss")
@@ -29,6 +30,7 @@
   (import: "rate-distortion.ss")
   (import: "roofline.ss")
   (import: "tail-stability.ss")
+  (import: "resource-envelope.ss")
   AlgorithmEngineBase.
   AlgorithmEngineClass
   engine-describe

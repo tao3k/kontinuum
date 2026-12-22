@@ -45,12 +45,19 @@
              (v  (if (real? sc) (exact->inexact sc) 0.0)))
         (lp (cdr xs) (flmax m v))))))
 
+;; Prioritize Theorem 10 proven 2-factor quarantine saddle-escapes first
+;; (0-LLM self-healing!), then ceteris-paribus attribution composites!
 (def (%glp-find-det-move (frontier : :list))
-  (let lp ((ms frontier))
-    (cond ((null? ms) #f)
-          ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized)
-           (car ms))
-          (else (lp (cdr ms))))))
+  (or (let lp ((ms frontier))
+        (cond ((null? ms) #f)
+              ((eq? (causal-frontier-move-move-kind (car ms)) 'quarantine-saddle-escape)
+               (car ms))
+              (else (lp (cdr ms)))))
+      (let lp ((ms frontier))
+        (cond ((null? ms) #f)
+              ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized)
+               (car ms))
+              (else (lp (cdr ms)))))))
 
 (def (%glp-lyapunov-measure (rep : OperatorEvalReport))
   (cons (exact->inexact (OperatorEvalReport-latency-us rep))
@@ -100,6 +107,20 @@
          (rd-bud  (exact->inexact (.@ spec max-abs-err-budget)))
          (max-jr  (exact->inexact (.@ spec max-tail-jitter-ratio)))
          (tgt-jr  (exact->inexact (.@ spec target-tail-jitter-ratio)))
+         (max-ws  (.@ spec max-working-set-bytes))
+         (tgt-ws  (let ((raw (.@ spec target-working-set-bytes)))
+                    (if (and (> h-floor 0) (< h-floor max-ws))
+                      (max h-floor raw)
+                      raw)))
+         (max-bub (exact->inexact (.@ spec max-pipe-bubble-pct)))
+         (tgt-bub (exact->inexact (.@ spec target-pipe-bubble-pct)))
+         (res-b   (ge.make-resource-envelope-bound
+                   working-set-bytes: cand-m
+                   max-working-set-bytes: max-ws
+                   target-working-set-bytes: tgt-ws
+                   pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct rep)
+                   max-pipe-bubble-pct: max-bub
+                   target-pipe-bubble-pct: tgt-bub))
          (p99-eff (flmax p99 (exact->inexact (OperatorEvalReport-tail-latency-us rep))))
          (gb-s    (if (fl> p50 1e-6)
                     (fl/ (exact->inexact cand-m) (fl* p50 1000.0))
@@ -132,7 +153,8 @@
      peak-tflops: peak-tf
      distortion-budget: rd-bud
      max-tail-jitter-ratio: max-jr
-     target-tail-jitter-ratio: tgt-jr)))
+     target-tail-jitter-ratio: tgt-jr
+     extra-bounds: (list res-b))))
 
 (def (%glp-sort-fl (xs : :list))
   (let lp ((rem xs) (acc '()))
@@ -194,6 +216,7 @@
        max-tail-jitter-ratio: (max-tail-jr : :t := #f)
        max-launches: (max-launches : :t := #f)
        max-pipe-bubble-pct: (max-pipe-bubble-pct : :t := #f)
+       force-open?: (force-open? : :boolean := #f)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12))
   (let* ((spec     (opt-session-spec sess))
@@ -249,7 +272,7 @@
                           ((real? max-tail-jr) (fl<= tail-jr (exact->inexact max-tail-jr)))
                           ((eq? max-tail-jr #t) (.ref snap 'tail-stability-admissible?))
                           (else #t))))
-         (apex-ok? (and clean? sram-ok? hbm-ok? sla-ok? shan-ok? tail-ok?))
+         (apex-ok? (and (not force-open?) clean? sram-ok? hbm-ok? sla-ok? shan-ok? tail-ok?))
          (attrs    (diagnose-operator-factors spec inc-rep (opt-session-eval-reports-rev sess)))
          (max-hr   (%glp-max-headroom attrs))
          (front    (causal-optimizer-action-frontier sess max-moves: max-moves))
@@ -376,6 +399,7 @@
        ceiling-headroom-eps: (ceiling-eps : :t := #f)
        enable-ceiling-halt?: (enable-ceil? : :boolean := #f)
        safety-fuse-cap: (safety-fuse-cap : :fixnum := 32)
+       max-det-non-improving: (max-det-non-improving : :fixnum := 1)
        deterministic-first?: (det-first? : :boolean := #f)
        max-frontier-moves: (max-moves : :fixnum := 12)
        cedar-grant-live?: (cedar-grant-live? : :boolean := #t)
@@ -388,7 +412,8 @@
                   plateau-window: plateau-window
                   ceiling-headroom-eps: ceiling-eps
                   enable-ceiling-halt?: enable-ceil?
-                  safety-fuse-cap: safety-fuse-cap))
+                  safety-fuse-cap: safety-fuse-cap
+                  max-det-non-improving: max-det-non-improving))
          (st0    (or explicit-state
                      (%glp-build-loop-state
                       sess target-speedup target-roofline-pct target-hbm-cut-pct
@@ -578,6 +603,7 @@
                    target-shannon-gain: target-shan-gain
                    max-tail-jitter-ratio: max-tail-jr
                    max-launches: max-launches
+                   force-open?: #t
                    deterministic-first?: det-first?
                    max-frontier-moves: max-moves)))
       (let-values (((reop? next-st _impact cone)
@@ -659,6 +685,7 @@
                    target-shannon-gain: target-shan-gain
                    max-tail-jitter-ratio: max-tail-jr
                    max-launches: max-launches
+                   force-open?: #t
                    deterministic-first?: det-first?
                    max-frontier-moves: max-moves)))
       (ge.epistemic-loop-reopen-on-circuit-breaker

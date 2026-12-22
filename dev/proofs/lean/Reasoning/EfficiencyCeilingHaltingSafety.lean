@@ -533,4 +533,141 @@ theorem dual_window_confirmation_filters_transient_catches_persistent
       · exact h2
       · exact h1
 
+-- =========================================================================
+-- Attacks 3-4 & Theorems 12-13:
+--   12. Bounded Deterministic-First with Immediate Oracle Handoff
+--   13. Open N-Bound Dynamic Extension Monotone Soundness (N >= 4)
+-- =========================================================================
+
+inductive LoopDispatchDecision where
+  | theoreticalCeilingVerified
+  | continueDeterministic
+  | continueSynthesis
+  | quiescent
+  deriving DecidableEq, Repr
+
+structure DetFirstDispatchState where
+  ceilingVerified : Bool
+  detReady        : Bool
+  holeReady       : Bool
+  detFailStreak   : Nat
+  maxDetFail      : Nat
+  deriving DecidableEq, Repr
+
+def naiveUnboundedDetFirst (st : DetFirstDispatchState) : LoopDispatchDecision :=
+  if st.detReady then .continueDeterministic
+  else if st.ceilingVerified then .theoreticalCeilingVerified
+  else if st.holeReady then .continueSynthesis
+  else .quiescent
+
+def boundedDetFirstWithHandoff (st : DetFirstDispatchState) : LoopDispatchDecision :=
+  if st.ceilingVerified then .theoreticalCeilingVerified
+  else if st.detReady && (decide (st.detFailStreak < st.maxDetFail) || !st.holeReady) then
+    .continueDeterministic
+  else if st.holeReady then .continueSynthesis
+  else .quiescent
+
+def nonSeparableSaddleStarvationWitness : DetFirstDispatchState :=
+  { ceilingVerified := false, detReady := true, holeReady := true, detFailStreak := 1, maxDetFail := 1 }
+
+/-- Attack 3 (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves unbounded deterministic-first dispatch on a non-separable saddle
+    where deterministic moves fail to improve while the LLM synthesis oracle is open. -/
+theorem naive_unbounded_det_first_starves_oracle_refuted :
+    ¬ (∀ st : DetFirstDispatchState,
+      (boundedDetFirstWithHandoff st == naiveUnboundedDetFirst st) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [nonSeparableSaddleStarvationWitness]
+    boundedDetFirstWithHandoff
+    naiveUnboundedDetFirst
+    (fun _ a b => a == b)
+    nonSeparableSaddleStarvationWitness rfl
+
+/-- Theorem 12: Bounded Deterministic-First with Immediate Oracle Handoff
+    preserves ceiling precedence, delivers 0-LLM deterministic fast paths when
+    improving (`detFailStreak < maxDetFail`), and guarantees starvation-free
+    handoff to the synthesis oracle upon non-improvement! -/
+theorem bounded_det_first_handoff_starvation_free
+    (st : DetFirstDispatchState) :
+    (st.ceilingVerified = true →
+      boundedDetFirstWithHandoff st = .theoreticalCeilingVerified) ∧
+    (st.ceilingVerified = false → st.detReady = true → st.detFailStreak < st.maxDetFail →
+      boundedDetFirstWithHandoff st = .continueDeterministic) ∧
+    (st.ceilingVerified = false → st.holeReady = true → st.detFailStreak ≥ st.maxDetFail →
+      boundedDetFirstWithHandoff st = .continueSynthesis) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hC; unfold boundedDetFirstWithHandoff; simp [hC]
+  · intro hNC hD hLt
+    unfold boundedDetFirstWithHandoff
+    have hDec : decide (st.detFailStreak < st.maxDetFail) = true := decide_eq_true hLt
+    simp [hNC, hD, hDec]
+  · intro hNC hH hGe
+    unfold boundedDetFirstWithHandoff
+    have hDec : decide (st.detFailStreak < st.maxDetFail) = false := decide_eq_false (by omega)
+    simp [hNC, hH, hDec]
+
+def fixedThreeBoundCertifies (x : List BoundReading × BoundReading) : Bool :=
+  decide (evaluateComposableCeilings x.1 == .haltTheoreticalCeiling)
+
+def openNBoundCertifies (x : List BoundReading × BoundReading) : Bool :=
+  decide (evaluateComposableCeilings (x.1 ++ [x.2]) == .haltTheoreticalCeiling)
+
+def fourthBoundResourceOverflowWitness : List BoundReading × BoundReading :=
+  ([ { admissible := true, headroomMilli := 40, epsMilli := 100 },
+     { admissible := true, headroomMilli := 50, epsMilli := 100 },
+     { admissible := true, headroomMilli := 30, epsMilli := 100 } ],
+   { admissible := false, headroomMilli := 1000, epsMilli := 100 })
+
+/-- Attack 4 (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves fixed 3-bound controllers blind to a 4th ResourceEnvelope bound overflow. -/
+theorem three_bound_controller_admits_fourth_bound_overflow_refuted :
+    ¬ (∀ x : List BoundReading × BoundReading,
+      (openNBoundCertifies x == fixedThreeBoundCertifies x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [fourthBoundResourceOverflowWitness]
+    openNBoundCertifies
+    fixedThreeBoundCertifies
+    (fun _ a b => a == b)
+    fourthBoundResourceOverflowWitness rfl
+
+/-- Theorem 13: Open N-Bound Dynamic Extension Monotone Soundness (`bs ++ ext`).
+    Appending ANY 4th+ composable `EpistemicBound.` preserves fail-closed veto
+    and universal saturation across ALL bounds in `bs ++ ext`. -/
+theorem open_n_bound_extension_monotone_soundness
+    (bs ext : List BoundReading) :
+    (∀ b ∈ ext, b.admissible = false →
+      evaluateComposableCeilings (bs ++ ext) = .rejectInadmissible) ∧
+    (evaluateComposableCeilings (bs ++ ext) = .haltTheoreticalCeiling →
+      (∀ b ∈ bs, b.admissible = true ∧ b.headroomMilli ≤ b.epsMilli) ∧
+      (∀ b ∈ ext, b.admissible = true ∧ b.headroomMilli ≤ b.epsMilli)) := by
+  refine ⟨?_, ?_⟩
+  · intro b hMem hBad
+    exact (inadmissible_bound_vetoes_ceiling_halt (bs ++ ext) b
+      (List.mem_append.mpr (Or.inr hMem)) hBad).1
+  · intro hHalt
+    have hAll : allBoundsAdmissible (bs ++ ext) = true := by
+      cases hA : allBoundsAdmissible (bs ++ ext) with
+      | true => rfl
+      | false =>
+        unfold evaluateComposableCeilings at hHalt
+        simp [hA] at hHalt
+    have hSat : ∀ b ∈ bs ++ ext, b.admissible = true ∧ b.headroomMilli ≤ b.epsMilli := by
+      intro b hMem
+      have hAdm : b.admissible = true := by
+        cases hB : b.admissible with
+        | true => rfl
+        | false =>
+          have hRej := (inadmissible_bound_vetoes_ceiling_halt (bs ++ ext) b hMem hB).1
+          rw [hRej] at hHalt
+          contradiction
+      have hLe : b.headroomMilli ≤ b.epsMilli := by
+        by_cases hCmp : b.headroomMilli ≤ b.epsMilli
+        · exact hCmp
+        · have hGt : b.headroomMilli > b.epsMilli := Nat.lt_of_not_le hCmp
+          have hNeq := ((composable_bounds_forbid_premature_ceiling_halt (bs ++ ext) hAll).2 b hMem hGt).2
+          exact absurd hHalt hNeq
+      exact ⟨hAdm, hLe⟩
+    exact ⟨fun b hM => hSat b (List.mem_append.mpr (Or.inl hM)),
+           fun b hM => hSat b (List.mem_append.mpr (Or.inr hM))⟩
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

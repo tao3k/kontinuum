@@ -371,5 +371,30 @@
                                  (eq? (operator-config-ref (causal-frontier-move-target-config m) 'coding-mode #f)
                                       'int8-affine)
                                  (not (equal? (causal-frontier-move-target-config m) q-cfg))))
-                          esc-rev) => #t))))))
-  )
+                          esc-rev) => #t)))))
+
+    (test-case "8. Open N=4 ResourceEnvelopeBound Composition (Thm 13) & Bounded Det-First Quarantine Escape (Thm 12)"
+      (let* ((spec  STileJointDecoderArenaAscendSpec.)
+             (sess  (create-opt-session spec))
+             (base  (opt-session-baseline-report sess))
+             (m4    (opt-evaluate-metric-matrix spec (opt-session-incumbent-config sess) base samples: 1)))
+        ;; Every Kontinuum `EpistemicMetricSnapshot.` now composes 4 bounds (Roofline + Shannon + Tail + ResourceEnvelope)!
+        (check (length (.@ m4 bounds)) => 4)
+        ;; Verify ResourceEnvelopeContractMixin. is inherited by `OperatorVerificationSpec.`
+        (check (integer? (.@ spec max-working-set-bytes)) => #t)
+        (check (real? (.@ spec max-pipe-bubble-pct)) => #t)
+        ;; Quarantine a proven coding target and verify `opt-session->obligation-graph` with
+        ;; `deterministic-first?: #t` promotes `'quarantine-saddle-escape` into `det-tasks` (0 LLM calls)!
+        (opt-step! sess (make-opt-proposal 't1 '((arena-mode . persistent-colored) (handoff-tier . l1-resident)) "s1" "" #t))
+        (let* ((axes (.@ spec factor-axes))
+               (q-cfg (operator-config-merge axes (opt-session-incumbent-config sess) '((quant-prologue . q2_lm64)))))
+          (hash-put! (opt-session-tried-configs-ht sess)
+                     (call-with-output-string (lambda (p) (write q-cfg p))) #t)
+          (let-values (((g _hr _fcnt _lyap det-mv snap)
+                        (opt-session->obligation-graph sess
+                          target-speedup: 30.0 target-hbm-cut-pct: 55.0 max-launches: 1
+                          deterministic-first?: #t)))
+            (check (length (.@ snap bounds)) => 4)
+            (check (and det-mv (eq? (causal-frontier-move-move-kind det-mv) 'quarantine-saddle-escape)) => #t)
+            (check (pair? (.@ g det-tasks)) => #t)))))
+  ))

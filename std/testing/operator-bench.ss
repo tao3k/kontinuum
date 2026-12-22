@@ -31,7 +31,8 @@
         (only-in :tao3k/kontinuum/std/contracts/objects
                  RooflineContractMixin.
                  RateDistortionContractMixin.
-                 TailStabilityContractMixin.)
+                 TailStabilityContractMixin.
+                 ResourceEnvelopeContractMixin.)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
@@ -606,7 +607,7 @@
       (lambda ()
         (.call spec .evaluate-candidate cfg)))))
 
-(.def (OperatorVerificationSpec. self [RooflineContractMixin. RateDistortionContractMixin. TailStabilityContractMixin.])
+(.def (OperatorVerificationSpec. self [RooflineContractMixin. RateDistortionContractMixin. TailStabilityContractMixin. ResourceEnvelopeContractMixin.])
   operator-name: 'unspecified-operator
   backend: 'apple-metal
   baseline-config: '()

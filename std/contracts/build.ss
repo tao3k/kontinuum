@@ -13,6 +13,7 @@
         "rate-distortion"
         "roofline"
         "tail-stability"
+        "resource-envelope"
         "capability-mop"
         "blind-gpu-device-capability"
         "blind-interconnect-port-capability"

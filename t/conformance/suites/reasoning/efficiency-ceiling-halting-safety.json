@@ -19,7 +19,7 @@
   "adversarialGoals": [
     {
       "name": "live-s1-s7-adversarial-corners",
-      "predicate": "inadmissibleTakeoversBlocked >= 1 and saddleEscapeWins >= 1 and transientSpikesFiltered >= 1 and persistentJittersRejected >= 1 and falsePlateausBlocked >= 1",
+      "predicate": "inadmissibleTakeoversBlocked >= 1 and saddleEscapeWins >= 1 and transientSpikesFiltered >= 1 and persistentJittersRejected >= 1 and falsePlateausBlocked >= 1 and zeroLlmDetWins >= 1 and detToOracleHandoffs >= 1 and fourthBoundVetoes >= 1",
       "mode": "reach",
       "maxSamples": 500,
       "maxSteps": 30
