@@ -96,6 +96,7 @@
   quiescent-excision-next-done
   reasoning-parser-fastpath-admissible?
   horizon-commit-verify-cap
+  superstage-fusion-batch-admissible?
   kv-regime-b1-recal-required?
   kv-regime-tau-damp-milli
   exact-bitplane-pruner-uma-admissible?

@@ -20,6 +20,9 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        (prefix-in (only-in :tao3k/kontinuum/std/decoding/objects
+                            superstage-fusion-batch-admissible?)
+                   dec.)
         "unified-wave-compiler.ss"
         "persistent-megakernel-matcher.ss"
         "graph-dispatch-encoder.ss")
@@ -363,8 +366,12 @@
                    (set! b.gdn-conv-l2-hits (fx+ b.gdn-conv-l2-hits 1))
                    (set! b.dispatches-saved (fx+ b.dispatches-saved 1))
                    2))
-                ;; Pattern 2: Fused `RMSNORM + MERGE_NORM_SCALE` (`2` ops -> `1` dispatch)
-                ((and fp (eq? (vector-ref fp 0) 'rmsnorm-merge) (fx>= b.p-rmsnorm-merge 0))
+                ;; Pattern 2: Fused `RMSNORM + MERGE_NORM_SCALE` (`2` ops -> `1` dispatch;
+                ;; batch-gated to `1 <= B <= 4` via `superstage-fusion-batch-admissible?`
+                ;; so `B >= 8` saturates GPU cores via concurrent DAG multi-op parallelism).
+                ((and fp (eq? (vector-ref fp 0) 'rmsnorm-merge)
+                      (dec.superstage-fusion-batch-admissible? B)
+                      (fx>= b.p-rmsnorm-merge 0))
                  (let* ((yd     (vector-ref fp 1))
                         (src-m  (vector-ref fp 2))
                         (w-m    (vector-ref fp 3))
@@ -390,8 +397,10 @@
                    (set! b.dispatches-saved (fx+ b.dispatches-saved 1))
                    2))
                 ;; Pattern 3b: Fused `ROUTER_TOPK(8) + RMSNORM(1) + RMSNORM(1)` (`5` dispatches -> `3`,
-                ;; single DRAM read of `src-r` via `mg_router_tri_norm_b`, 100% dyadic-safe).
-                ((and fp (eq? (vector-ref fp 0) 'router-tri-norm) (fx>= rem 3) (fx>= b.p-router-tri-norm 0))
+                ;; batch-gated to `1 <= B <= 4` via `superstage-fusion-batch-admissible?`).
+                ((and fp (eq? (vector-ref fp 0) 'router-tri-norm)
+                      (dec.superstage-fusion-batch-admissible? B)
+                      (fx>= rem 3) (fx>= b.p-router-tri-norm 0))
                  (let* ((src-r  (vector-ref fp 1))
                         (ids-b  (vector-ref fp 2))
                         (tw-b   (vector-ref fp 3))
@@ -466,9 +475,11 @@
                    (set! b.router-tri-hits (fx+ b.router-tri-hits 1))
                    (set! b.dispatches-saved (fx+ b.dispatches-saved 2))
                    3))
-                ;; Pattern 3: Fused `ROUTER_TOPK(8) + RMSNORM(1)` (`4` dispatches -> `3` dispatches,
-                ;; single DRAM read of `src-r` via `mg_router_dual_norm_b`, 100% dyadic-safe).
-                ((and fp (eq? (vector-ref fp 0) 'router-dual-norm) (fx>= b.p-router-dual-norm 0))
+                ;; Pattern 3: Fused `ROUTER_TOPK(8) + RMSNORM(1)` (`4` dispatches -> `3`,
+                ;; batch-gated to `1 <= B <= 4` via `superstage-fusion-batch-admissible?`).
+                ((and fp (eq? (vector-ref fp 0) 'router-dual-norm)
+                      (dec.superstage-fusion-batch-admissible? B)
+                      (fx>= b.p-router-dual-norm 0))
                  (let* ((src-r  (vector-ref fp 1))
                         (ids-b  (vector-ref fp 2))
                         (tw-b   (vector-ref fp 3))

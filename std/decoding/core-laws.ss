@@ -709,3 +709,11 @@
        (df-vcap : :fixnum)
        (df-hw : :fixnum)) => :fixnum
   (fxmin (fxmax 0 df-vcap) (fxmax 0 df-hw)))
+
+;; Batch-occupancy superstage fusion admission law
+;; (`SuperstageFusionBatchGateLaw.lean`):
+;; admits serial row-per-TG superstage fusion (`rmsnorm-merge`, `router-tri-norm`,
+;; `router-dual-norm`) strictly for `1 <= B <= 4`, yielding `B >= 5` to concurrent
+;; DAG multi-op parallelism so all GPU cores remain saturated.
+(def (superstage-fusion-batch-admissible? (B : :fixnum)) => :boolean
+  (and (fx>= B 1) (fx<= B 4)))
