@@ -28,6 +28,7 @@
         "features/reasoning-sync-governor/types"
         "features/causal-anti-collapse/types"
         "features/optimizer/types"
+        "features/optimizer/pareto-frontier"
         "features/optimizer/causal-context"
         "features/optimizer/constraint-revision"
         (gxc: "features/causal-anti-collapse/policy-spec"

@@ -41,6 +41,7 @@
   champion-registry-history
   champion-registry-rollback!
   champion-registry-revise-constraint!
+  champion-registry-active-artifacts
   champion-registry-snapshot-json
   s-tile-lang-champion-registry-sealed?)
 
@@ -299,6 +300,14 @@
         (if ok?
           (cons (cons 'registry-epoch (%reg-bump-epoch! reg)) info)
           info)))))
+
+(def (champion-registry-active-artifacts reg)
+  (let ((al (atomic-box-ref (.@ reg state-box) (memory-order acquire))))
+    (let lp ((xs al) (acc '()))
+      (if (null? xs)
+        (reverse acc)
+        (let ((act (champion-slot-active-artifact (cdar xs))))
+          (lp (cdr xs) (if act (cons act acc) acc)))))))
 
 (def (champion-registry-snapshot-json reg)
   (let* ((al    (atomic-box-ref (.@ reg state-box) (memory-order acquire)))

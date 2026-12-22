@@ -35,7 +35,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
-        "types.ss")
+        "types.ss"
+        "pareto-frontier.ss")
 
 (export
   +causal-frontier-default-max-moves+
@@ -589,6 +590,15 @@
           (when (and progressed? (fx> rem-cap 0) (pair? next-qs)) (rr (reverse next-qs) rem-cap)))))
     (let* ((s-ordered (reverse singles)) (res-rev singles))
       (when (and include-two-factor? (fx< cnt max-moves))
+        ;; Coupled 3-factor arena-synergy moves (`fusion x memory-caching x tiling`, etc.)
+        (let-values (((tri-rev next-cnt)
+                      (pareto-generate-coupled-three-factor-moves
+                        axes inc-cfg
+                        (lambda (c) (causal-opt-config-tried? sess c))
+                        (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
+                        seen-cfg cnt max-moves 2)))
+          (set! res-rev (append tri-rev res-rev))
+          (set! cnt next-cnt))
         ;; Cross-kind physics-coupled synergistic pairs (extreme untried non-taboo endpoints:
         ;; e.g. fusion x memory-caching, memory-caching x tiling, fusion x occupancy, pipeline-sync x tiling)
         (let ((hi-val (lambda (ax)
@@ -682,6 +692,7 @@
           (cons 'lineage-dead-excisions (if (causal-lineage-session? lsess) (causal-lineage-session-dead-excisions lsess) 0))
           (cons 'lineage-ascent-dag-valid? dag-v)
           (cons 'frontier-remaining (length front))
+          (cons 'pareto-frontier-size (cdr (assq 'frontier-size (pareto-session-frontier-summary sess))))
           (cons 'append-only-turns (length (opt-session-turn-transcript-rev sess)))
           (cons 'stratum0-bytes (if (string? s0) (string-length s0) 0))
           (cons 'grounded-cone-gql (causal-opt-grounded-cone-gql)))))

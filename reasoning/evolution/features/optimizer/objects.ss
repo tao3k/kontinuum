@@ -36,10 +36,12 @@
                  host-http-client-response-status
                  host-http-client-response-content)
         "types.ss"
+        "pareto-frontier.ss"
         "causal-context.ss")
 
 (export
   (import: "types.ss")
+  (import: "pareto-frontier.ss")
   (import: "causal-context.ss")
   ;; CLOS-MOP General Optimization Protocol (open for cross-module POO extensions)
   optimizer-propose-next         optimizer-propose-next$clos-generic
@@ -171,8 +173,7 @@
          (raw      (opt-proposal-raw-response prop))
          (changed  (%diff-changed-pairs inc-cfg cand-cfg))
          (ver      (check-operator-non-regression spec base-rep inc-rep cand-rep))
-         (prom?    (and (OperatorNonRegressionVerdict-passed? ver)
-                        (OperatorNonRegressionVerdict-beats-incumbent? ver)))
+         (prom?    (let-values (((p? _pm) (pareto-dominates-report? cand-rep inc-rep ver))) p?))
          (new-taboo '())
          (taboo-rsn 'none))
     (set! (opt-session-iteration sess) iter)

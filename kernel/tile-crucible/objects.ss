@@ -25,6 +25,7 @@
         "./s-tile-lang-joint-arena-spec.ss"
         "./s-tile-lang-crystallize.ss"
         "./s-tile-lang-champion-registry.ss"
+        "./s-tile-lang-champion-hotbind.ss"
         "./parallel-silicon-wave.ss")
 
 (export
@@ -49,4 +50,5 @@
   (import: "./s-tile-lang-joint-arena-spec.ss")
   (import: "./s-tile-lang-crystallize.ss")
   (import: "./s-tile-lang-champion-registry.ss")
+  (import: "./s-tile-lang-champion-hotbind.ss")
   (import: "./parallel-silicon-wave.ss"))

@@ -25,6 +25,10 @@
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-champion-registry
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-champion-hotbind
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-storage-call-with-output-file
+                 host-storage-read-file-string)
         :tao3k/kontinuum/reasoning/evolution/optimizer
         :tao3k/kontinuum/runtime/inference-context/system)
 
@@ -435,4 +439,154 @@
             (check (gref stale 'admitted?) => #f)
             (check (gref stale 'reason) => 'stale-constraint-rev))
           ;; Snapshot JSON renders cleanly
-          (check (and (string-contains (champion-registry-snapshot-json reg) "s-tile-lang-champion-registry-v1") #t) => #t))))))
+          (check (and (string-contains (champion-registry-snapshot-json reg) "s-tile-lang-champion-registry-v1") #t) => #t))))
+
+    (test-case "12. Turn-Quiescent Zero-Tear Champion Hot-Bind Coordinator (Lean Theorems 1 & 2)"
+      (check (s-tile-lang-champion-hotbind-sealed?) => #t)
+      (let* ((reg     (create-s-tile-champion-registry 'hotbind-pbt-reg))
+             (spec176 (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 180224))
+             (spec64  (make-joint-decoder-arena-ascend-spec ub-cap-bytes: 65536))
+             (b-rep   (evaluate-operator-candidate spec176 '()))
+             (c-small '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                        (topology . tri-core) (double-buffer . 1) (quant-prologue . q2_lm64)
+                        (epilogue . silu-vrec-nr) (m-tile . 16) (n-tile . 64)))
+             (r-small (evaluate-operator-candidate spec176 c-small))
+             (a-small (crystallize-s-tile-lang-champion spec176 c-small r-small b-rep constraint-rev: 0))
+             (c-wide  '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                        (topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                        (epilogue . silu-vrec-nr) (m-tile . 64) (n-tile . 128)))
+             (r-wide  (evaluate-operator-candidate spec176 c-wide))
+             (a-wide  (crystallize-s-tile-lang-champion spec176 c-wide r-wide b-rep constraint-rev: 0))
+             (gref    (lambda (al k) (cdr (assq k al))))
+             (_p0     (champion-registry-promote! reg spec176 a-small))
+             (disp    (create-quiescent-champion-dispatcher reg))
+             ;; Start 2 overlapping in-flight inference turns pinning `a-small`
+             (t1      (dispatcher-begin-turn! disp))
+             (t2      (dispatcher-begin-turn! disp)))
+        (check (.@ (dispatcher-turn-lookup t1 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+               => (.@ a-small proto-name))
+        ;; Stage BOTH a wide promotion AND a 64KiB constraint revision MID-TURN!
+        (let ((st1 (dispatcher-stage-promotion! disp spec176 a-wide))
+              (st2 (dispatcher-stage-constraint-revision! disp spec64 constraint-label: "mid-turn-64kib")))
+          (check (gref st1 'staged?) => #t)
+          (check (gref st1 'committed?) => #f)
+          (check (gref st2 'staged?) => #t)
+          (check (gref st2 'committed?) => #f)
+          ;; Theorem 1: ZERO torn reads! Both in-flight turns & live active snapshot STILL see `a-small`!
+          (check (.@ (dispatcher-turn-lookup t1 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-small proto-name))
+          (check (.@ (dispatcher-turn-lookup t2 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-small proto-name))
+          (check (.@ (dispatcher-active-champion disp 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                 => (.@ a-small proto-name))
+          ;; End turn 1 -> still 1 in flight, MUST NOT drain yet!
+          (let ((e1 (dispatcher-end-turn! disp)))
+            (check (gref e1 'quiescent-drained?) => #f)
+            (check (gref e1 'remaining-in-flight) => 1))
+          ;; Theorem 2: End turn 2 (`1 -> 0`) -> drains atomically!
+          ;; FIFO replay: promotes `a-wide`, then 64KiB revision demotes `a-wide` & recovers `a-small` at `rev=1`!
+          (let* ((e2 (dispatcher-end-turn! disp))
+                 (st (dispatcher-status disp))
+                 (t3 (dispatcher-begin-turn! disp)))
+            (check (gref e2 'quiescent-drained?) => #t)
+            (check (gref e2 'committed-ops) => 2)
+            (check (gref st 'zero-tear-deferred-count) => 2)
+            (check (champion-registry-constraint-rev reg 'STileJointDecoderArenaAscendSpec. 'ascend-npu) => 1)
+            (check (.@ (dispatcher-turn-lookup t3 'STileJointDecoderArenaAscendSpec. 'ascend-npu) proto-name)
+                   => (.@ a-small proto-name))
+            (check (fx> (dispatcher-turn-epoch t3) (dispatcher-turn-epoch t1)) => #t)
+            (dispatcher-end-turn! disp)))))
+
+    (test-case "13. Cold-Boot Crash-Atomic Disk Bundle Persistence & Tamper-Closed Reload (Lean Theorem 3)"
+      (let* ((reg     (create-s-tile-champion-registry 'bundle-pbt-reg))
+             (aspec   STileJointDecoderArenaAscendSpec.)
+             (mspec   STileJointMetalTwoStageArenaSpec.)
+             (ab      (evaluate-operator-candidate aspec '()))
+             (ac      '((arena-mode . persistent-colored) (handoff-tier . l1-resident)
+                        (topology . tri-core) (double-buffer . 2) (quant-prologue . q2_lm64)
+                        (epilogue . exp2-poly) (m-tile . 64) (n-tile . 128)))
+             (ar      (evaluate-operator-candidate aspec ac))
+             (a-art   (crystallize-s-tile-lang-champion aspec ac ar ab))
+             (mb      (evaluate-operator-candidate mspec '()))
+             (mc      '((arena-mode . persistent-reg-arena) (silu-mode . exp2-clamped)
+                        (vec-width . 2) (tg-size . 256) (weight-cache . global-w) (reduce-mode . warp-smem)))
+             (mr      (evaluate-operator-candidate mspec mc))
+             (m-art   (crystallize-s-tile-lang-champion mspec mc mr mb))
+             (gref    (lambda (al k) (cdr (assq k al))))
+             (bdir    "/tmp/kontinuum-b5-bundle-pbt"))
+        (check (gref (champion-registry-promote! reg aspec a-art) 'admitted?) => #t)
+        (check (gref (champion-registry-promote! reg mspec m-art) 'admitted?) => #t)
+        ;; Persist both Ascend bare-CCE & LIVE Apple Metal 3 champions to disk bundle
+        (let* ((pres (persist-champion-registry-bundle! reg bdir))
+               (rres (reload-champion-registry-from-bundle! bdir (list aspec mspec))))
+          (check (gref pres 'ok?) => #t)
+          (check (gref pres 'slot-count) => 2)
+          (check (gref rres 'ok?) => #t)
+          (check (gref rres 'reloaded-count) => 2)
+          (let* ((reg2 (gref rres 'registry))
+                 (a2   (champion-registry-lookup reg2 (.@ aspec operator-name) (.@ aspec backend)))
+                 (m2   (champion-registry-lookup reg2 (.@ mspec operator-name) (.@ mspec backend))))
+            (check (string=? (.@ a2 certificate-digest) (.@ a-art certificate-digest)) => #t)
+            (check (string=? (.@ a2 kernel-source-digest) (.@ a-art kernel-source-digest)) => #t)
+            (check (string=? (.@ m2 certificate-digest) (.@ m-art certificate-digest)) => #t)
+            (check (string=? (.@ m2 kernel-source-digest) (.@ m-art kernel-source-digest)) => #t))
+          ;; Red-team 1: Tamper 1 byte of persisted `.ss` module -> MUST fail closed!
+          (let* ((ss-path (string-append bdir "/STileJointDecoderArenaAscendSpec.__ascend-npu__r0.ss"))
+                 (orig-ss (host-storage-read-file-string ss-path)))
+            (host-storage-call-with-output-file ss-path
+              (lambda (p) (display orig-ss p) (display ";;tamper\n" p)))
+            (let ((bad1 (reload-champion-registry-from-bundle! bdir (list aspec mspec))))
+              (check (gref bad1 'ok?) => #f)
+              (check (gref bad1 'reason) => 'module-file-tampered))
+            ;; Restore `.ss`, then Red-team 2: Tamper `bundle_digest` in `registry-bundle.json` -> MUST fail closed!
+            (host-storage-call-with-output-file ss-path (lambda (p) (display orig-ss p)))
+            (let* ((mpath (string-append bdir "/registry-bundle.json"))
+                   (origm (host-storage-read-file-string mpath))
+                   (bdig  (gref pres 'bundle-digest))
+                   (badm  (let ((i (string-contains origm bdig)))
+                            (string-append (substring origm 0 i)
+                                           "deadbeef00000000"
+                                           (substring origm (fx+ i (string-length bdig)) (string-length origm))))))
+              (host-storage-call-with-output-file mpath (lambda (p) (display badm p)))
+              (let ((bad2 (reload-champion-registry-from-bundle! bdir (list aspec mspec))))
+                (check (gref bad2 'ok?) => #f)
+                (check (gref bad2 'reason) => 'bundle-digest-tampered)))))))
+
+    (test-case "14. Multi-Objective Pareto Dominance & Coupled 3-Factor Joint-Arena Escape (Lean Theorems 4 & 5)"
+      (check (pareto-frontier-sealed?) => #t)
+      (let* ((spec STileJointDecoderArenaAscendSpec.)
+             (sess (create-opt-session spec))
+             (base-us (OperatorEvalReport-latency-us (opt-session-baseline-report sess)))
+             ;; 14a. Pareto structural collapse: `persistent-colored + l1-resident` at `n-tile=32`
+             ;;      improves latency by only ~1.015x (< 1.05x scalar threshold), YET cuts launches 2->1
+             ;;      AND eliminates 22.2% HBM traffic -> MUST be promoted via Pareto dominance!
+             (rec1 (opt-step! sess
+                     (make-opt-proposal 'pareto-test
+                       '((arena-mode . persistent-colored) (handoff-tier . l1-resident))
+                       "pareto-structural-collapse" "" #t)))
+             ;; 14b. Frontier MUST emit domain-agnostic `'synergistic-three-factor` moves!
+             (front (causal-optimizer-action-frontier sess max-moves: 12))
+             (has-3f? (let lp ((ms front))
+                        (cond ((null? ms) #f)
+                              ((eq? (causal-frontier-move-move-kind (car ms)) 'synergistic-three-factor) #t)
+                              (else (lp (cdr ms))))))
+             ;; 14c. Coupled 3-factor arena leap unlocks >35x certified speedup with 1 launch!
+             (rec2 (opt-step! sess
+                     (make-opt-proposal 'pareto-test
+                       '((topology . tri-core) (quant-prologue . q2_lm64) (n-tile . 128))
+                       "coupled-3f-tri-q2-n128" "" #t)))
+             (rec3 (opt-step! sess
+                     (make-opt-proposal 'pareto-test
+                       '((double-buffer . 2) (epilogue . exp2-poly) (m-tile . 64))
+                       "coupled-3f-db2-exp2-m64" "" #t)))
+             (pf   (pareto-session-frontier-summary sess))
+             (ch-r (opt-session-incumbent-report sess))
+             (sp   (fl/ (exact->inexact base-us) (exact->inexact (OperatorEvalReport-latency-us ch-r)))))
+        (check (opt-step-record-promoted? rec1) => #t)
+        (check has-3f? => #t)
+        (check (opt-step-record-promoted? rec2) => #t)
+        (check (opt-step-record-promoted? rec3) => #t)
+        (check (OperatorEvalReport-launch-count ch-r) => 1)
+        (check (fl> sp 30.0) => #t)
+        (check (cdr (assq 'incumbent-on-frontier? pf)) => #t)
+        (check (fx>= (cdr (assq 'frontier-size pf)) 1) => #t)))))

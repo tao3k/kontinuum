@@ -33,6 +33,7 @@
         "s-tile-lang-joint-arena-spec"
         "s-tile-lang-crystallize"
         "s-tile-lang-champion-registry"
+        "s-tile-lang-champion-hotbind"
         "parallel-silicon-wave"
         "types"
         "objects"
