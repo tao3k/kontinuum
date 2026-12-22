@@ -642,6 +642,93 @@ theorem smh_selective_recertification_frames_staging_on_horizon_patch
   have hB := (smh1a_width_bounded newPBp 2800 4 3 (by decide)).2.1
   simpa [oblAdaptiveMtpHorizon, horizonPatch, Patch.set, LeanPoo.Proof.append] using hB
 
+-- ============================================================================
+-- 6. Affine-Cost Renewal-Reward Adaptive MTP Horizon (Eliminates B=2 Collapse)
+-- ============================================================================
+
+/-- Affine-cost Renewal-Reward loop returning `(wBest, eBest, cBest)` for `w >= 1`
+    under speculative wave cost `C(w) = 10000 + entryBp + w * margBp`.
+    Because `entryBp > 0` increases `cPrev`, fixed speculative entry overhead is
+    AMORTIZED across `B = 3..4` instead of collapsing `w -> 1` (`B = 2`). -/
+def shannonMtpAdaptiveAffineLoop
+    (pBp margBp : Nat) : Nat → Nat → Nat → Nat → Nat → Nat × Nat × Nat
+  | 0, acc, ePrev, cPrev, _ => (acc, ePrev, cPrev)
+  | rem + 1, acc, ePrev, cPrev, pCur =>
+    if renewalMarginalGainAdmissible pCur cPrev margBp ePrev then
+      let eNext := ePrev + pCur
+      let cNext := cPrev + margBp
+      let pNext := (pCur * pBp) / 10000
+      shannonMtpAdaptiveAffineLoop pBp margBp rem (acc + 1) eNext cNext pNext
+    else
+      (acc, ePrev, cPrev)
+
+/-- Dimensionless Affine-Cost Shannon Renewal-Reward adaptive MTP verification width:
+    climbs to the optimal `w* in [1 .. maxW]` and admits `B* = 1 + w*` strictly
+    when peak expected tokens beat peak affine wave cost (`eBest > cBest`). -/
+def shannonMtpAdaptiveWidthAffine
+    (pBp entryBp margBp hwCap maxRollout : Nat) : Nat :=
+  let effHw := max 1 hwCap
+  let maxW := min maxRollout (effHw - 1)
+  let effP := min 10000 pBp
+  if maxW == 0 then 1
+  else
+    let e1 := 10000 + effP
+    let c1 := 10000 + entryBp + margBp
+    let p2 := (effP * effP) / 10000
+    let res := shannonMtpAdaptiveAffineLoop effP margBp (maxW - 1) 1 e1 c1 p2
+    if res.2.1 > res.2.2 then 1 + res.1 else 1
+
+private theorem affine_loop_fst_le_bound
+    (pBp margBp rem acc ePrev cPrev pCur : Nat) :
+    (shannonMtpAdaptiveAffineLoop pBp margBp rem acc ePrev cPrev pCur).1 <= acc + rem := by
+  induction rem generalizing acc ePrev cPrev pCur with
+  | zero => simp [shannonMtpAdaptiveAffineLoop]
+  | succ k ih =>
+    unfold shannonMtpAdaptiveAffineLoop
+    split
+    · dsimp only
+      have h := ih (acc + 1) (ePrev + pCur) (cPrev + margBp) ((pCur * pBp) / 10000)
+      omega
+    · omega
+
+theorem shannon_mtp_adaptive_width_affine_bounded
+    (pBp entryBp margBp hwCap maxRollout : Nat) (hHw : hwCap >= 1) :
+    1 <= shannonMtpAdaptiveWidthAffine pBp entryBp margBp hwCap maxRollout ∧
+    shannonMtpAdaptiveWidthAffine pBp entryBp margBp hwCap maxRollout <= hwCap ∧
+    shannonMtpAdaptiveWidthAffine pBp entryBp margBp hwCap maxRollout <= 1 + maxRollout := by
+  unfold shannonMtpAdaptiveWidthAffine
+  dsimp only
+  have hMaxHw : max 1 hwCap = hwCap := by omega
+  rw [hMaxHw]
+  split
+  · omega
+  · rename_i hNz
+    have hPos : min maxRollout (hwCap - 1) >= 1 := by
+      cases hM : min maxRollout (hwCap - 1) with
+      | zero => simp [hM] at hNz
+      | succ k => omega
+    have hB := affine_loop_fst_le_bound (min 10000 pBp) margBp
+      (min maxRollout (hwCap - 1) - 1) 1
+      (10000 + min 10000 pBp) (10000 + entryBp + margBp)
+      ((min 10000 pBp * min 10000 pBp) / 10000)
+    split <;> omega
+
+/-- Counterexample refuting the zero-intercept linear `delta = (entry + w * marg) / w`
+    collapse under M=4 Metal tile-quantum execution (`entryBp = 4500`, `margBp = 1800`,
+    `pBp = 6200`, `hwCap = 4`, `maxRollout = 3`):
+    - At `B = 2` (`w = 1`), `E_1 = 16200 < C_1 = 16300` loses to `B = 1`, and the naive
+      `c_0 = 0` model (`delta = 4050`) collapses width to `B = 2` (triggering ROI lockout).
+    - Exact `shannonMtpAdaptiveWidthAffine` climbs past the `B = 2` dip to `B = 4`
+      (`E_3 = 22427 > C_3 = 19900`, `+12.7%` net gain over `B = 1`), while still
+      contracting cleanly to `B = 1` under high entropy (`pBp = 2500`). -/
+theorem counterexample_affine_entry_cost_rescues_b4_from_b2_collapse :
+    shannonMtpAdaptiveWidth 6200 4050 4 3 = 2 ∧
+    10000 + 6200 < 10000 + 4500 + 1800 ∧
+    shannonMtpAdaptiveWidthAffine 6200 4500 1800 4 3 = 4 ∧
+    shannonMtpAdaptiveWidthAffine 2500 4500 1800 4 3 = 1 ∧
+    shannonMtpAdaptiveWidthAffine 10000 4500 1800 4 3 = 4 := by
+  decide
+
 #print axioms smh1a_geometric_censored_identity
 #print axioms smh1a_strict_renewal_improvement
 #print axioms smh1a_width_bounded
@@ -657,6 +744,8 @@ theorem smh_selective_recertification_frames_staging_on_horizon_patch
 #print axioms counterexample_overram_linear_mtp_turn1_and_active_m4_quantum
 #print axioms overram_split_ind_turn_admissible_rejects_cold_boot
 #print axioms smh_selective_recertification_frames_staging_on_horizon_patch
+#print axioms shannon_mtp_adaptive_width_affine_bounded
+#print axioms counterexample_affine_entry_cost_rescues_b4_from_b2_collapse
 
 #eval IO.println "=== LEANPOO_SMH_1_GREEN ==="
 

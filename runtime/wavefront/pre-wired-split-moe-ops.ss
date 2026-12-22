@@ -19,8 +19,8 @@
                  actor-staging-decouple-evict?
                  actor-staging-direct-nocache-vm-map-free?
                  actor-staging-3tensor-fanout
+                 +actor-staging-nvme-stripe-bytes+
                  actor-staging-stripe-count
-                 actor-staging-stripe-bounds
                  staging-ring-hit-admissible?
                  staging-ring-write-slot-safe?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
@@ -153,9 +153,9 @@
 
 ;; Elastic GPU-Resident L2 Staging Ring Capacity for Deep Over-RAM Multi-Layer MoE
 ;; (`MtpGroupedSplitMoeAndNdb1Safety.lean` `elasticL2StageCap`):
-;; Sizes the shared `e2addr` GPU-addressable Tier-2 victim ring to `min(256, 4 * n-layers)`
-;; within `l2-mib-cap <= min(384, max(128, (budget - dkv) / 16))` while trading at most
-;; `<= 4` static Tier-1 slots/layer (`>= top-k`), eliminating 2.5-wave ring thrash on
+;; Sizes the shared `e2addr` GPU-addressable Tier-2 victim ring to `min(512, 8 * n-layers)`
+;; within `l2-mib-cap <= min(768, max(128, (budget - dkv) / 8))` while trading at most
+;; `<= 10` static Tier-1 slots/layer (`>= top-k`), eliminating 4-wave ring thrash on
 ;; 40-layer models while degrading cleanly to `base-sc` on In-RAM or tight UMA budgets.
 (def (pre-wired-select-overram-l2-stage-cap
        (dkv-mib : :fixnum) (budget-mib : :fixnum)
@@ -170,12 +170,12 @@
             (<= t1-slice-bytes 0)
             (<= stg-slice-bytes 0)
             (fx< slack 2048)
-            (fx<= est-cap (fx+ top-k 6)))
+            (fx<= est-cap (fx+ top-k 10)))
       base-sc
-      (let* ((l2-mib-cap (fxmin 384 (fxmax 128 (fxquotient slack 16))))
+      (let* ((l2-mib-cap (fxmin 768 (fxmax 128 (fxquotient slack 8))))
              (max-by-mib (:- (quotient (* l2-mib-cap 1048576) stg-slice-bytes) :fixnum))
-             (target-sc  (fxmin 256 (fxmax base-sc (fxmin (fx* n-layers 4) max-by-mib))))
-             (t1-floor   (fxmax top-k (fx- est-cap 6)))
+             (target-sc  (fxmin 512 (fxmax base-sc (fxmin (fx* n-layers 8) max-by-mib))))
+             (t1-floor   (fxmax top-k (fx- est-cap 10)))
              (t1-min-mib (:- (pre-wired-pool-ceil-mib (* n-layers t1-floor t1-slice-bytes)) :fixnum))
              (fits?      (lambda (sc)
                            (let ((sm (:- (pre-wired-pool-ceil-mib (* sc stg-slice-bytes)) :fixnum)))
@@ -249,15 +249,33 @@
          (us   (pre-wired-split-up-staging-up-stride stg-up))
          (uv   (pre-wired-split-up-staging-layer-up-strides stg-up))
          (fus  (if (and (fx>= li 0) (fx< li (vector-length uv))) (vector-ref uv li) us)))
-    (let ((ev? (or (fx> (length chunk-eids) 8)
-                   (pre-wired-transient-staging-cold-dontneed? stg))))
-      (let lp ((xs chunk-eids) (s 0))
-        (when (pair? xs)
-          (let* ((e  (:- (car xs) :fixnum))
-                 (rc (gpu-prog-copy-mmap-to-buf! prog mi (+ up-base-off (* e fus)) sup (* s us) fus ev?)))
-            (when (not (fx= rc 0))
-              (error "pre-wired-split-up-staging-stage-chunk!: up staging copy failed" e s rc))
-            (lp (cdr xs) (fx+ s 1)))))))
+    (let* ((cnt     (length chunk-eids))
+           (ev?     (or (fx> cnt 8)
+                        (pre-wired-transient-staging-cold-dontneed? stg)))
+           (direct? (actor-staging-direct-nocache-vm-map-free? ev? #t)))
+      (if (and direct? (fx> cnt 0))
+        (let* ((st-sz  +actor-staging-nvme-stripe-bytes+)
+               (nu     (actor-staging-stripe-count fus st-sz))
+               (tks    (make-s32vector (fxmax 1 (fx* cnt nu)) -1))
+               (n-tks  0))
+          (let lp ((xs chunk-eids) (s 0))
+            (when (pair? xs)
+              (let ((e (:- (car xs) :fixnum)))
+                (set! n-tks
+                  (gpu-prog-copy-mmap-stripes-async!
+                    prog mi (+ up-base-off (* e fus)) sup (* s us) fus tks n-tks st-sz))
+                (lp (cdr xs) (fx+ s 1)))))
+          (when (fx> n-tks 0)
+            (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
+              (when (not (fx= arc 0))
+                (error "pre-wired-split-up-staging-stage-chunk!: async up staging failed" li n-tks arc)))))
+        (let lp ((xs chunk-eids) (s 0))
+          (when (pair? xs)
+            (let* ((e  (:- (car xs) :fixnum))
+                   (rc (gpu-prog-copy-mmap-to-buf! prog mi (+ up-base-off (* e fus)) sup (* s us) fus ev?)))
+              (when (not (fx= rc 0))
+                (error "pre-wired-split-up-staging-stage-chunk!: up staging copy failed" e s rc))
+              (lp (cdr xs) (fx+ s 1))))))))
   (void))
 
 ;; Non-blocking `MADV_WILLNEED` for split `ffn_up_exps` expert slice (`EF-11`, `0 B` wired delta).
@@ -433,39 +451,21 @@
                   ;; True N:M non-blocking async Direct `F_NOCACHE` sub-stripe staging
                   ;; (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §9):
                   ;; splits each `(gate, up, down)` slice into `640 KiB` NVMe-aligned stripes
-                  ;; (silicon-tuned: `3,066 MB/s`, `3x` fewer syscalls & wakeups vs `256 KiB`),
-                  ;; issuing `N = sum(stripes)` independent async DMA reads (unbounded by
-                  ;; SMP carrier count `M`, ZERO global `dispatch-mu` lock, ZERO carrier pinning!).
-                  (let* ((st-sz  655360)
+                  ;; via unified `gpu-prog-copy-mmap-stripes-async!` (unbounded by SMP carrier
+                  ;; count `M`, ZERO global `dispatch-mu` lock, ZERO SMP carrier pinning!).
+                  (let* ((st-sz  +actor-staging-nvme-stripe-bytes+)
                          (ng     (actor-staging-stripe-count fgs st-sz))
                          (nu     (actor-staging-stripe-count fus st-sz))
                          (nd     (actor-staging-stripe-count fds st-sz))
                          (max-io (fx* miss-n (fx+ ng (fx+ nu nd))))
                          (tks    (make-s32vector (fxmax 1 max-io) -1))
-                         (n-tks  0)
-                         (submit-tensor!
-                           (lambda (src-base dst-buf dst-base tbytes nst)
-                             (do ((si 0 (fx+ si 1))) ((fx>= si nst))
-                               (let-values (((off len) (actor-staging-stripe-bounds tbytes st-sz si)))
-                                 (when (> len 0)
-                                   (let ((tk (gpu-prog-copy-mmap-to-buf-async!
-                                               prog mi (+ src-base off) dst-buf (+ dst-base off) len)))
-                                     (if (and (fixnum? tk) (fx>= tk #x40000000))
-                                       (begin
-                                         (s32vector-set! tks n-tks tk)
-                                         (set! n-tks (fx+ n-tks 1)))
-                                       ;; Async ring temporarily saturated or non-native mock: fallback cleanly.
-                                       (let ((rc (gpu-prog-copy-mmap-to-buf!
-                                                   prog mi (+ src-base off) dst-buf (+ dst-base off) len #t)))
-                                         (when (not (fx= rc 0))
-                                           (error "pre-wired-split-stage-chunk-with-preadvise!: direct stripe copy failed"
-                                                  li si rc)))))))))))
+                         (n-tks  0))
                     (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
                       (let ((e (s32vector-ref miss-e i))
                             (s (s32vector-ref miss-s i)))
-                        (submit-tensor! (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ng)
-                        (submit-tensor! (+ up-base-off (* e fus)) sup (* s us) fus nu)
-                        (submit-tensor! (+ dn-base-off (* e fds)) sdn (* s ds) fds nd)))
+                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
+                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ up-base-off (* e fus)) sup (* s us) fus tks n-tks st-sz))
+                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
                     (when (fx> n-tks 0)
                       (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
                         (when (not (fx= arc 0))

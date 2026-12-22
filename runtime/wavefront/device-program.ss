@@ -29,6 +29,10 @@
                  host-device-foreign-handle?)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-yield!)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+                 +actor-staging-nvme-stripe-bytes+
+                 actor-staging-stripe-count
+                 actor-staging-stripe-bounds)
         "gguf-mmap-store.ss"
         "ple-host-gather.ss"
         "unified-wave-compiler.ss"
@@ -58,7 +62,7 @@
   +default-lean-batch-cap+
   gpu-prog-free-buf!
   gpu-prog-bind-weight! gpu-prog-bind-file-slice! gpu-prog-bind-file-shared-slice! gpu-prog-unbind-weight-slice!
-  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
+  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-copy-mmap-stripes-async! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -455,6 +459,38 @@
   (if (and prog (>= mmap-idx 0) (>= dst-buf 0) (> nb 0))
     (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior #xE0000000 mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb)
     -1))
+;; Unified SSOT striped non-blocking async `F_NOCACHE` tensor submitter:
+;; partitions `[src-base, src-base + tbytes)` into pairwise-disjoint NVMe stripes
+;; (`stripe-sz`, default `+actor-staging-nvme-stripe-bytes+`), appending async tickets
+;; (`>= #x40000000`) into `tks` starting at `n-tks` and returning the updated count.
+;; Falls back synchronously ONLY if the 256-slot async ring is full or on a mock backend.
+(def (gpu-prog-copy-mmap-stripes-async!
+       prog (mmap-idx : :fixnum) (src-base : :integer)
+       (dst-buf : :fixnum) (dst-base : :integer) (tbytes : :integer)
+       (tks : :s32vector) (n-tks : :fixnum)
+       (stripe-sz : :integer := +actor-staging-nvme-stripe-bytes+)) => :fixnum
+  (if (or (not prog) (fx< mmap-idx 0) (fx< dst-buf 0) (<= tbytes 0))
+    n-tks
+    (let ((nst (actor-staging-stripe-count tbytes stripe-sz))
+          (cap (s32vector-length tks))
+          (cur n-tks))
+      (do ((si 0 (fx+ si 1))) ((fx>= si nst))
+        (let-values (((off len) (actor-staging-stripe-bounds tbytes stripe-sz si)))
+          (when (> len 0)
+            (let ((tk (if (fx< cur cap)
+                        (gpu-prog-copy-mmap-to-buf-async!
+                          prog mmap-idx (+ src-base off) dst-buf (+ dst-base off) len)
+                        -1)))
+              (if (and (fixnum? tk) (fx>= tk #x40000000))
+                (begin
+                  (s32vector-set! tks cur tk)
+                  (set! cur (fx+ cur 1)))
+                (let ((rc (gpu-prog-copy-mmap-to-buf!
+                            prog mmap-idx (+ src-base off) dst-buf (+ dst-base off) len #t)))
+                  (when (not (fx= rc 0))
+                    (error "gpu-prog-copy-mmap-stripes-async!: direct stripe copy failed"
+                           mmap-idx si rc))))))))
+      cur)))
 ;; Cooperatively await an arbitrary vector of `N` pending async `F_NOCACHE` I/O tickets
 ;; without pinning Gambit SMP carriers (`check -> drain -> re-check -> wait-input!`).
 (def (gpu-prog-await-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
@@ -686,7 +722,7 @@
             (%write-blit-zero! tape i (car xs))
             (lp (cdr xs) (+ i 1))))
         (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
-          (when (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk)))))))
+          (when (>= tk 0) (gpu-prog-wait-ticket! prog tk)))))))
 
 (def (%ensure-recur-scanned! prog)
   (unless (gpu-program-recur-scanned? prog)
@@ -879,7 +915,7 @@
       (let lp ((xs pairs) (i 0))
         (when (pair? xs) (%write-blit-copy! tape i (caar xs) (cdar xs)) (lp (cdr xs) (+ i 1))))
       (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
-        (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0))))))
+        (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0))))))
 
 ;; Dock Tier-1 `:clan/poo/mop` staging & decision-head capabilities downward into `Std.Contracts`.
 (register-gpu-prog-staging-capability!

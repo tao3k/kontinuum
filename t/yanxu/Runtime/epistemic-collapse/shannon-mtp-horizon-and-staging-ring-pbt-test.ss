@@ -133,4 +133,25 @@
       (check (overram-split-ind-mtp-turn-admissible? #t #t #t #t 16 84 256) => #f)
       (check (overram-split-ind-mtp-turn-admissible? #t #t #f #t 80 84 256) => #f)
       (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #t 2 1) => 2)
-      (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #f 2 1) => 1))))
+      (check (overram-split-ind-mtp-active-rollout-floor #t #t #t #f 2 1) => 1))
+
+    (test-case "Affine-Cost Renewal-Reward MTP Horizon rescues B=4 from B=2 entry-cost collapse"
+      ;; Counterexample: entryBp=4500, margBp=1800, pBp=6200 -> B=2 dips below B=1 (16200 < 16300),
+      ;; naive c_0=0 model (delta=4050) collapses to B=2, while affine model climbs to B=4 (22427 > 19900).
+      (check (shannon-mtp-adaptive-verify-width 6200 4050 4 3) => 2)
+      (check (shannon-mtp-adaptive-verify-width-affine 6200 4500 1800 4 3) => 4)
+      ;; High entropy still contracts cleanly to B=1; zero entropy expands to hw-cap.
+      (check (shannon-mtp-adaptive-verify-width-affine 2500 4500 1800 4 3) => 1)
+      (check (shannon-mtp-adaptive-verify-width-affine 10000 4500 1800 4 3) => 4)
+      ;; Bounded inside [1 .. min(hw-cap, 1 + max-rollout)] across grid.
+      (for-each
+        (lambda (p)
+          (for-each
+            (lambda (e)
+              (for-each
+                (lambda (m)
+                  (let ((w (shannon-mtp-adaptive-verify-width-affine p e m 4 3)))
+                    (check (and (fx>= w 1) (fx<= w 4)) => #t)))
+                '(500 1800 3500 6000)))
+            '(0 2500 4500 9000)))
+        '(0 2500 5000 6200 8500 10000)))))

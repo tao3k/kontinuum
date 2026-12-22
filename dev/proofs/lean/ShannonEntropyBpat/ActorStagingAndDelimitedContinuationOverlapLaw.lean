@@ -707,9 +707,37 @@ theorem wake_pipe_release_before_notify_zero_lost_wakeup
     left
     simp [actorMayParkOnWakePipe, hn]
 
+/-- Unified True N:M zero-carrier-pinning closure across ALL runtime GPU wait and
+    async cold-staging subsystems (wave execution, KV compaction, recurrent replay,
+    0-ULP device evaluator, 2-tensor transient staging, and 3-tensor split staging):
+    summing pinned SMP carriers across `k` calibrated non-blocking subsystems is strictly `0`. -/
+theorem unified_nm_subsystems_zero_pinned_carriers
+    (nWave nEval nStage2 nStage3 hostProcs : Nat) :
+    pinnedSmpCarriers nWave hostProcs true +
+    pinnedSmpCarriers nEval hostProcs true +
+    pinnedSmpCarriers nStage2 hostProcs true +
+    pinnedSmpCarriers nStage3 hostProcs true = 0 := by
+  rfl
+
+/-- Ceiling-division NVMe stripe count matching Scheme `actor-staging-stripe-count`. -/
+def stripeCount (tensorBytes stripeBytes : Nat) : Nat :=
+  if tensorBytes == 0 || stripeBytes == 0 then 1
+  else max 1 ((tensorBytes + stripeBytes - 1) / stripeBytes)
+
+/-- Silicon-tuned `640 KiB` (`655360 B`) NVMe stripe cover for Q4_K (`589824 B`)
+    and Q6_K (`860160 B`) MoE expert slices: `Q4_K` fits in `1` stripe (3x fewer
+    syscalls/wakeups than `256 KiB`) and `Q6_K` splits into `2` disjoint stripes. -/
+theorem nvme_640k_stripe_cover_q4k_and_q6k :
+    stripeCount 589824 655360 = 1 ∧
+    stripeCount 860160 655360 = 2 ∧
+    (stripeSpan 860160 655360 0).2 + (stripeSpan 860160 655360 1).2 = 860160 := by
+  decide
+
 #print axioms counterexample_1to1_core_cap_narrows_nm_actor_protocol
 #print axioms nonblocking_bridge_zero_smp_carrier_pinning
 #print axioms stripe_spans_pairwise_disjoint_and_bounded
 #print axioms wake_pipe_release_before_notify_zero_lost_wakeup
+#print axioms unified_nm_subsystems_zero_pinned_carriers
+#print axioms nvme_640k_stripe_cover_q4k_and_q6k
 
 end Kontinuum.ShannonEntropyBpat.ActorStagingAndDelimitedContinuationOverlapLaw

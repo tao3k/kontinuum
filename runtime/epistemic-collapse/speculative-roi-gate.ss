@@ -45,6 +45,7 @@
   mtp-censored-passed
   mtp-censored-tested
   shannon-mtp-adaptive-verify-width
+  shannon-mtp-adaptive-verify-width-affine
   shannon-mtp-initial-seed-width
   mtp-effective-draft-source
   overram-linear-mtp-aux-graft-admissible?
@@ -316,6 +317,38 @@
               (fx+ c-prev eff-d)
               (fxquotient (fx* p-cur eff-p) 10000))
           (fx+ 1 acc))))))
+
+;; Pure Lean-bound Affine-Cost Shannon Renewal-Reward adaptive MTP verification width
+;; (`ShannonMtpHorizonAndStagingRingLaw.lean` §6):
+;; models speculative wave cost `C(w) = 10000 + entry-bp + w * marg-bp` for `w >= 1`,
+;; climbing past `B = 2`'s fixed-entry dip to amortize `entry-bp` across `B = 3..4`
+;; and admitting `1 + w*` strictly when peak expected tokens beat peak cost (`e-best > c-best`).
+(def (shannon-mtp-adaptive-verify-width-affine
+       (p-bp : :fixnum)
+       (entry-bp : :fixnum)
+       (marg-bp : :fixnum)
+       (hw-cap : :fixnum)
+       (max-rollout : :fixnum)) => :fixnum
+  (let* ((eff-hw (fxmax 1 hw-cap))
+         (max-w  (fxmin (fxmax 0 max-rollout) (fx- eff-hw 1)))
+         (eff-p  (fxmax 0 (fxmin 10000 p-bp)))
+         (eff-e  (fxmax 0 entry-bp))
+         (eff-m  (fxmax 0 marg-bp)))
+    (if (fx<= max-w 0)
+      1
+      (let ((e1 (fx+ 10000 eff-p))
+            (c1 (fx+ 10000 (fx+ eff-e eff-m)))
+            (p2 (fxquotient (fx* eff-p eff-p) 10000)))
+        (let lp ((rem (fx- max-w 1)) (acc 1) (e-prev e1) (c-prev c1) (p-cur p2))
+          (if (fx<= rem 0)
+            (if (fx> e-prev c-prev) (fx+ 1 acc) 1)
+            (if (> (* p-cur c-prev) (* eff-m e-prev))
+              (lp (fx- rem 1)
+                  (fx+ acc 1)
+                  (fx+ e-prev p-cur)
+                  (fx+ c-prev eff-m)
+                  (fxquotient (fx* p-cur eff-p) 10000))
+              (if (fx> e-prev c-prev) (fx+ 1 acc) 1))))))))
 
 ;; Pure Lean-bound `M = 4` Tile-Quantum initial seed width (`ShannonMtpHorizonAndStagingRingLaw.lean` §5b):
 ;; under hardware-indirect Split-Ind batch (`split-ind-batch-ready? = #t`), seeds the first

@@ -87,10 +87,11 @@
         (check (fx<= sc-tight 64) => #t)
         (check (fx>= sc-tight 16) => #t))
       ;; Elastic Over-RAM GPU-resident L2 ring separates mean `t1-slice-bytes` from max `stg-slice-bytes`
-      ;; to expand 40-layer heterogeneous Qwen4 to 160 slots (`<= 384 MiB`), degrading cleanly on tight UMA / In-RAM.
+      ;; to expand 40-layer heterogeneous Qwen4 to 320 slots (`8` slots/layer, `<= 768 MiB`),
+      ;; degrading cleanly on tight UMA / In-RAM.
       (let ((sc-l2 (pre-wired-select-overram-l2-stage-cap 3150 9225 40 84 256 8 1856000 2250000 min-sc: 48)))
-        (check sc-l2 => 160)
-        (check (<= (* sc-l2 2250000) (* 384 1048576)) => #t))
+        (check sc-l2 => 320)
+        (check (<= (* sc-l2 2250000) (* 768 1048576)) => #t))
       (check (pre-wired-select-overram-l2-stage-cap 3500 5200 40 32 256 8 1856000 2250000 min-sc: 48) => 48)
       (check (fx<= (pre-wired-select-overram-l2-stage-cap 3500 28000 40 256 256 8 1856000 2250000 min-sc: 48) 64) => #t))
 

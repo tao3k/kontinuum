@@ -167,4 +167,8 @@
       ;; Non-blocking hardware bridge pins 0 SMP carriers for any N (even N = 1,000,000).
       (check (actor-staging-nonblocking-pinned-carriers 1000000 4 #t) => 0)
       (check (actor-staging-nonblocking-pinned-carriers 72 12 #t) => 0)
-      (check (actor-staging-nonblocking-pinned-carriers 72 4 #f) => 4))))
+      (check (actor-staging-nonblocking-pinned-carriers 72 4 #f) => 4)
+      ;; Unified SSOT 640 KiB NVMe stripe constant matches Lean proof for Q4_K & Q6_K slices.
+      (check +actor-staging-nvme-stripe-bytes+ => 655360)
+      (check (actor-staging-stripe-count 589824 +actor-staging-nvme-stripe-bytes+) => 1)
+      (check (actor-staging-stripe-count 860160 +actor-staging-nvme-stripe-bytes+) => 2))))

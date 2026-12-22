@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unit & Adversarial Tests for ADR-0151 Pure-Scheme Fiber & SRFI-226
+;;; Unit & Adversarial Tests for ADR-0151 Pure-Scheme Actor & SRFI-226
 ;;; Delimited Continuation Batch Runtime (`runtime/wavefront/continuation-batch.ss`).
 
 (import :std/test
@@ -17,7 +17,7 @@
               (lambda () (thunk) #f)))
 
 (def continuation-batch-test
-  (test-suite "ADR-0151 Scheme Fiber & SRFI-226 Continuation Batch Runtime"
+  (test-suite "ADR-0151 Scheme Actor & SRFI-226 Continuation Batch Runtime"
 
     (test-case "3-in-1 json-proto policy + incremental POO inheritance"
       (check (.@ DefaultBatchContinuationPolicyJson uma-budget-mb) => 0)
@@ -26,7 +26,7 @@
       (check (.@ BatchContinuationScheduler. layers-per-cb) => 0)
       (check (.@ StratumSliceScheduler. layers-per-cb) => 8)
       (check (.@ EarlyExitContinuationScheduler. layers-per-cb) => 8)
-      (check (.@ OverlapFiberScheduler. yield-on-pending?) => #t))
+      (check (.@ OverlapActorScheduler. yield-on-pending?) => #t))
 
     (test-case "Declarative stratum partitioning (single-CB, 8L/CB, explicit L_exit)"
       (let* ((op-kind (lambda (i) (if (= (modulo i 2) 1) 7 1)))
@@ -37,7 +37,7 @@
         (check s1 => '((0 . 8) (8 . 16)))
         (check s2 => '((0 . 6) (6 . 16)))))
 
-    (test-case "Async ticket polling yields fiber & overlaps sibling aux fiber"
+    (test-case "Async ticket polling yields actor & overlaps sibling aux actor"
       (let* ((st (make-wave-scheduler-state))
              (polls 0)
              (aux-ran? #f)
@@ -47,7 +47,7 @@
                         (if (>= polls 20) 1 0)))
              (wait-fn (lambda (_tk) 0)))
         (let-values (((rc aux-val)
-                      (.call OverlapFiberScheduler. .run-wave!
+                      (.call OverlapActorScheduler. .run-wave!
                         st 10 (lambda (_) 1)
                         (lambda () 0)
                         (lambda (lo hi b p lm _a)

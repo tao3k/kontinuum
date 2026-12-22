@@ -234,7 +234,7 @@
                     (lp (cdr xs) (+ i 1)))))
               (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
                 (if (< tk 0) -5
-                  (let ((wrc (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk)))
+                  (let ((wrc (gpu-prog-wait-ticket! prog tk)))
                     (when (= wrc 0)
                       (let ((sp0 (%get-u32-le plan-u8 +emmu-kv-off-spine-pos0+)))
                         (if (or (gpu-program-oopp-compacted? prog) (<= sp0 0))
@@ -250,7 +250,7 @@
       (let ((nd (cdr hit)))
         (if (= nd 0) 0
           (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) (car hit) nd)))
-            (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0)))))
+            (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0)))))
       (let* ((entries (gpu-program-recur-entries prog))
              (pairs   (let lp ((xs entries) (acc '()))
                         (if (null? xs) (reverse acc)
@@ -267,7 +267,7 @@
         (hash-put! cache key (cons tape nd))
         (if (= nd 0) 0
           (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
-            (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0))))))))
+            (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0))))))))
 
 (def (%ple-restore-host! prog)
   (let ((ple (gpu-program-ple prog)))
@@ -369,7 +369,7 @@
        (when cmp? (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+))
        (for-each (lambda (off) (%put-u32! tape off pos0)) (vector-ref entry 2))
        (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
-              (rc (if (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) -3)))
+              (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -3)))
          (when (= rc 0)
            (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
              (when ple
@@ -469,7 +469,7 @@
                     `((7 ,(u32vector-ref op 25)) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,(u32vector-ref op 28)) (12 ,(u32vector-ref op 33))))
                   (set! nd (+ nd 1)) (set! gi (+ gi 1)))))))
          (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
-                (rc (if (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) -3)))
+                (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -3)))
            (when (= rc 0)
              (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
                (when ple

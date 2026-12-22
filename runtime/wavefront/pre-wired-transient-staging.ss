@@ -26,7 +26,10 @@
                  schmitt-core-admitted?)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  actor-staging-worker-fanout
-                 actor-staging-copy-inner-stripes)
+                 actor-staging-copy-inner-stripes
+                 actor-staging-direct-nocache-vm-map-free?
+                 +actor-staging-nvme-stripe-bytes+
+                 actor-staging-stripe-count)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-processor-count)
         (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
@@ -584,44 +587,68 @@
              cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch))
     (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
     (when (fx> cnt 0)
-      (let* ((ev?   (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
-             (eids  (make-vector cnt 0))
-             (procs (fxmax 1 (host-os-port-processor-count)))
+      (let* ((ev?     (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
+             (direct? (actor-staging-direct-nocache-vm-map-free? ev? #t))
+             (eids    (make-vector cnt 0))
+             (procs   (fxmax 1 (host-os-port-processor-count)))
              (stripes (actor-staging-copy-inner-stripes (max fgs fds)))
-             (eff-w (actor-staging-worker-fanout cnt procs stripes ev?)))
+             (eff-w   (actor-staging-worker-fanout cnt procs stripes ev?)))
         (let fill ((xs chunk-eids) (s 0))
           (when (pair? xs)
             (let ((e (:- (car xs) :fixnum)))
               (vector-set! eids s e)
               (s32vector-set! e2s e s)
               (fill (cdr xs) (fx+ s 1)))))
-        (let ((stage-slot!
-               (lambda (s)
-                 (let* ((e   (:- (vector-ref eids s) :fixnum))
-                        (rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
-                        (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?)))
-                   (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
-                     (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2))))))
-          (cond
-            ((fx<= eff-w 1)
-             (let lp ((s 0)) (when (fx< s cnt) (stage-slot! s) (lp (fx+ s 1)))))
-            ((actor-exec-coop-yield-enabled? 'cold-expert-staging)
-             (let* ((coop-w (fxmax 1 (fxmin eff-w (fxmax 1 (fx- procs 1)))))
-                    (h      (default-ws-pool-submit-async!
-                              coop-w cnt
-                              (lambda (_tid _scratch lo hi)
-                                (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
-                              1)))
-               (actor-exec-actor-yield!
-                 (:- (current-wave-actor-scheduler) kont-actor-scheduler)
-                 'cold-expert-staging h)
-               (ws-pool-await-async! h)))
-            (else
-             (default-ws-pool-for-each-range!
-               eff-w cnt
-               (lambda (_tid _scratch lo hi)
-                 (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
-               1))))
+        (if direct?
+          ;; True N:M non-blocking async Direct `F_NOCACHE` sub-stripe staging:
+          ;; issues `N = cnt * (ng + nd)` independent async DMA reads unbounded by SMP
+          ;; carrier count `M`, ZERO global `dispatch-mu`, ZERO SMP carrier pinning!
+          (let* ((st-sz  +actor-staging-nvme-stripe-bytes+)
+                 (ng     (actor-staging-stripe-count fgs st-sz))
+                 (nd     (actor-staging-stripe-count fds st-sz))
+                 (max-io (fx* cnt (fx+ ng nd)))
+                 (tks    (make-s32vector (fxmax 1 max-io) -1))
+                 (n-tks  0))
+            (do ((s 0 (fx+ s 1))) ((fx>= s cnt))
+              (let ((e (:- (vector-ref eids s) :fixnum)))
+                (set! n-tks
+                  (gpu-prog-copy-mmap-stripes-async!
+                    prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
+                (set! n-tks
+                  (gpu-prog-copy-mmap-stripes-async!
+                    prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
+            (when (fx> n-tks 0)
+              (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
+                (when (not (fx= arc 0))
+                  (error "pre-wired-transient-stage-chunk!: async direct staging failed"
+                         layer-idx n-tks arc)))))
+          (let ((stage-slot!
+                 (lambda (s)
+                   (let* ((e   (:- (vector-ref eids s) :fixnum))
+                          (rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
+                          (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?)))
+                     (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
+                       (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2))))))
+            (cond
+              ((fx<= eff-w 1)
+               (let lp ((s 0)) (when (fx< s cnt) (stage-slot! s) (lp (fx+ s 1)))))
+              ((actor-exec-coop-yield-enabled? 'cold-expert-staging)
+               (let* ((coop-w (fxmax 1 (fxmin eff-w (fxmax 1 (fx- procs 1)))))
+                      (h      (default-ws-pool-submit-async!
+                                coop-w cnt
+                                (lambda (_tid _scratch lo hi)
+                                  (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
+                                1)))
+                 (actor-exec-actor-yield!
+                   (:- (current-wave-actor-scheduler) kont-actor-scheduler)
+                   'cold-expert-staging h)
+                 (ws-pool-await-async! h)))
+              (else
+               (default-ws-pool-for-each-range!
+                 eff-w cnt
+                 (lambda (_tid _scratch lo hi)
+                   (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
+                 1)))))
         (let ((rl (pre-wired-transient-staging-ring-slot-layer stg))
               (re (pre-wired-transient-staging-ring-slot-eid stg))
               (ru (pre-wired-transient-staging-ring-used-slots stg)))

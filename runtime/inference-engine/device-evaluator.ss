@@ -12,6 +12,7 @@
 ;;; and `std/` algorithms (`std/ops/hash-ops`, `std/ops/tensor-ops`, `std/algorithms/stratified-quant`).
 
 (import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-get-or-init!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
@@ -30,6 +31,10 @@
                  dock-blind-gpu-device-capability!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
+                 host-wake-pipe-open host-wake-pipe-drain!
+                 host-wake-pipe-wait-input! host-wake-pipe-close!
+                 host-device-foreign-handle?)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath))
 
@@ -69,6 +74,59 @@
 (def *digest-cache*         (make-hash-table))
 (def *digest-mu*            (make-completion-fifo-gate 'metal-shader-digests))
 (def *gen-msl-cache*        (make-hash-table))
+(def +eval-dev-wake-table+  (make-concurrent-table 16 eq? eq?-hash))
+
+;; True N:M non-blocking Actor wake-pipe lifecycle & wait for raw evaluator devices:
+;; parks only the calling green thread on `HostWakePipeCap.` (`0` pinned SMP carriers).
+(def (%eval-attach-wake-pipe! dev)
+  (when dev
+    (with-catch
+      (lambda (_e) (void))
+      (lambda ()
+        (let-values (((idev ofd) (host-wake-pipe-open)))
+          (if (and (host-device-foreign-handle? idev) (fixnum? ofd) (fx>= ofd 0))
+            (let ((rc (blind-gpu-dev-bind-file-range!
+                        dev "" ofd (bitwise-ior #x0200000000000000 1))))
+              (if (and (fixnum? rc) (fx= rc 0))
+                (concurrent-table-set! +eval-dev-wake-table+ dev (vector idev (make-u8vector 64 0)))
+                (host-wake-pipe-close! idev)))
+            (host-wake-pipe-close! idev))))))
+  dev)
+
+(def (%eval-create-dev!)
+  (let ((d (blind-gpu-dev-create)))
+    (if d (%eval-attach-wake-pipe! d) #f)))
+
+(def (%eval-close-dev! dev)
+  (when dev
+    (let ((wp (concurrent-table-ref +eval-dev-wake-table+ dev #f)))
+      (when wp
+        (concurrent-table-delete! +eval-dev-wake-table+ dev)
+        (with-catch
+          (lambda (_e) (void))
+          (lambda ()
+            (blind-gpu-dev-bind-file-range!
+              dev "" #xFFFFFFFF (bitwise-ior #x0200000000000000 3))
+            (host-wake-pipe-close! (vector-ref wp 0))))))
+    (blind-gpu-dev-close! dev)))
+
+(def (%eval-wait-ticket! dev tk)
+  (let ((wp (concurrent-table-ref +eval-dev-wake-table+ dev #f)))
+    (if (and wp (fixnum? tk) (fx>= tk 0))
+      (let ((idev (vector-ref wp 0))
+            (dbuf (vector-ref wp 1)))
+        (let lp ()
+          (let ((st (blind-gpu-dev-poll-ticket dev tk)))
+            (if (not (fx= st 0))
+              (blind-gpu-dev-wait-ticket! dev tk)
+              (begin
+                (host-wake-pipe-drain! idev dbuf)
+                (if (not (fx= (blind-gpu-dev-poll-ticket dev tk) 0))
+                  (blind-gpu-dev-wait-ticket! dev tk)
+                  (begin
+                    (host-wake-pipe-wait-input! idev 0.002)
+                    (lp))))))))
+      (blind-gpu-dev-wait-ticket! dev tk))))
 
 (def (%now-us)
   (inexact->exact (floor (* (host-clock-now-s) 1000000.0))))
@@ -258,19 +316,19 @@
                 (list (list 0 bA 0) (list 1 bW 0) (list 2 bCB 0))
                 (list (list 3 pB)))
               (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-                (blind-gpu-dev-wait-ticket! dev tk)
+                (%eval-wait-ticket! dev tk)
                 (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
               (%pack-disp-record! tape 0 0 cand-pso gx gyB 1 128 1 1
                 (list (list 0 bA 0) (list 1 bW 0) (list 2 bCC 0))
                 (list (list 3 pB)))
               (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-                (blind-gpu-dev-wait-ticket! dev tk)
+                (%eval-wait-ticket! dev tk)
                 (atomic-fxbox-set! *eval-cand-us* (max 1 (- (%now-us) t0))))
               (%pack-disp-record! tape 0 0 cand-pso gx 1 1 128 1 1
                 (list (list 0 bA 0) (list 1 bW 0) (list 2 bC1 0))
                 (list (list 3 p1)))
               (let ((tk (blind-gpu-dev-submit-tape! dev tape 1)))
-                (blind-gpu-dev-wait-ticket! dev tk)))
+                (%eval-wait-ticket! dev tk)))
             (blind-gpu-dev-read-buf! dev bCB 0 c-base (* B N 4))
             (blind-gpu-dev-read-buf! dev bCC 0 c-cand (* B N 4))
             (blind-gpu-dev-read-buf! dev bC1 0 c-b1   (* N 4))
@@ -334,7 +392,7 @@
         (begin
           (%pack-disp-record! tape 0 0 base-pso B 1 1 256 1 1 (mk-bufs bXB bYB) (list (list p-slot pB)))
           (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-            (blind-gpu-dev-wait-ticket! dev tk)
+            (%eval-wait-ticket! dev tk)
             (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
           (blind-gpu-dev-read-buf! dev bYB 0 y-base (* B D 4)))
         (let lp ((r 0))
@@ -343,11 +401,11 @@
             (lp (fx+ r 1)))))
       (%pack-disp-record! tape 0 0 cand-pso B 1 1 256 1 1 (mk-bufs bXC bYC) (list (list p-slot pB)))
       (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-        (blind-gpu-dev-wait-ticket! dev tk)
+        (%eval-wait-ticket! dev tk)
         (atomic-fxbox-set! *eval-cand-us* (max 1 (- (%now-us) t0))))
       (%pack-disp-record! tape 0 0 cand-pso 1 1 1 256 1 1 (mk-bufs bX1 bY1) (list (list p-slot p1)))
       (let ((tk (blind-gpu-dev-submit-tape! dev tape 1)))
-        (blind-gpu-dev-wait-ticket! dev tk))
+        (%eval-wait-ticket! dev tk))
       (blind-gpu-dev-read-buf! dev bYC 0 y-cand (* B D 4))
       (blind-gpu-dev-read-buf! dev bY1 0 y-b1   (* D 4))
       (cond
@@ -409,17 +467,17 @@
         (%pack-disp-record! tape 0 0 base-pso nh B 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bOB 0) (list 3 bPB 0)) '())
         (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-          (blind-gpu-dev-wait-ticket! dev tk)
+          (%eval-wait-ticket! dev tk)
           (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
         (%pack-disp-record! tape 0 0 cand-pso nh B 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bOC 0) (list 3 bPB 0)) '())
         (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-          (blind-gpu-dev-wait-ticket! dev tk)
+          (%eval-wait-ticket! dev tk)
           (atomic-fxbox-set! *eval-cand-us* (max 1 (- (%now-us) t0))))
         (%pack-disp-record! tape 0 0 cand-pso nh 1 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bO1 0) (list 3 bP1 0)) '())
         (let ((tk (blind-gpu-dev-submit-tape! dev tape 1)))
-          (blind-gpu-dev-wait-ticket! dev tk))
+          (%eval-wait-ticket! dev tk))
         (blind-gpu-dev-read-buf! dev bOB 0 o-base (* B H 4))
         (blind-gpu-dev-read-buf! dev bOC 0 o-cand (* B H 4))
         (blind-gpu-dev-read-buf! dev bO1 0 o-b1   (* H 4))
@@ -454,7 +512,7 @@
       (list (list 0 bX 0) (list 1 bG 0))
       (list (list 2 (u32->u8v-le n))))
     (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
-      (blind-gpu-dev-wait-ticket! dev tk)
+      (%eval-wait-ticket! dev tk)
       (let ((dt (max 1 (- (%now-us) t0))))
         (atomic-fxbox-set! *eval-baseline-us* dt)
         (atomic-fxbox-set! *eval-cand-us* dt)))
@@ -485,7 +543,7 @@
          (not (member op +known-metal-eval-ops+)))
      -1)
     (else
-     (let ((dev (blind-gpu-dev-create)))
+     (let ((dev (%eval-create-dev!)))
        (if (not dev)
          -2
          (unwind-protect
@@ -510,7 +568,7 @@
                   (atomic-fxbox-set! *eval-baseline-us* (max 10 dt) (memory-order release))
                   (atomic-fxbox-set! *eval-cand-us*     (max 10 dt) (memory-order release))
                   1))))
-           (blind-gpu-dev-close! dev)))))))
+           (%eval-close-dev! dev)))))))
 
 ;; Commit a certified PSO strictly if rollback epoch matches `expected-epoch`
 ;; (`-4` indicates stale promotion fenced out by a concurrent rollback).
@@ -557,7 +615,7 @@
           (make-completion-fifo-gate 'mtl-lib-slot-7)))
 
 (def (%cap-dev!)
-  (atomic-box-get-or-init! *cap-dev-box* blind-gpu-dev-create blind-gpu-dev-close!))
+  (atomic-box-get-or-init! *cap-dev-box* %eval-create-dev! %eval-close-dev!))
 
 (def (%with-cap-dev-read default-val (fn : :procedure))
   (if (not (fx= (atomic-fxbox-ref *cap-closing-b* (memory-order acquire)) 0))
@@ -665,7 +723,7 @@
             (if (fx< tk 0)
               0
               (begin
-                (blind-gpu-dev-wait-ticket! d tk)
+                (%eval-wait-ticket! d tk)
                 (max 1000 (* (max 1 (- (%now-us) t0)) 1000))))))))))
 
 (def (mtl-cap-release! kind handle-id)
@@ -683,7 +741,7 @@
                (drain)))
            (let ((d (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release))))
              (when d
-               (blind-gpu-dev-close! d))))
+               (%eval-close-dev! d))))
          (atomic-fxbox-set! *cap-closing-b* 0 (memory-order release))))
      1)
     (else 1)))

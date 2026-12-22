@@ -128,6 +128,8 @@
    (mtp-tested-ewma    : :flonum)
    (mtp-delta-num-ewma : :flonum)
    (mtp-delta-den-ewma : :flonum)
+   (mtp-entry-num-ewma : :flonum)
+   (mtp-marg-num-ewma  : :flonum)
    ;; `SMH-4b`: KV-regime calibration position & 1-wave recalibration barrier.
    (b1-cal-pos         : :fixnum)
    (b1-recal-pending?  : :boolean))
@@ -166,7 +168,7 @@
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f (make-speculative-roi-gate-from-policy
            (overram-mtp-roi-policy-for has-moe? has-rec? over-m? spl-b?))
-      0.0 0.0 0.0 0.0 -1 #f)))
+      0.0 0.0 0.0 0.0 0.0 0.0 -1 #f)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 (def (moe-causal-cone-zero-drop-mask (parents : :s32vector) (drops : :u32vector) (n : :fixnum)) => :vector
@@ -415,6 +417,8 @@
     (set! d.mtp-tested-ewma 0.0)
     (set! d.mtp-delta-num-ewma 0.0)
     (set! d.mtp-delta-den-ewma 0.0)
+    (set! d.mtp-entry-num-ewma 0.0)
+    (set! d.mtp-marg-num-ewma 0.0)
     (let ((eff-pos (if (fx>= cur-pos 0) cur-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) -1))))
       (when (and (fx>= eff-pos 0)
                  (kv-regime-b1-recal-required? d.b1-cal? d.b1-cal-pos eff-pos))
@@ -466,16 +470,29 @@
             (set! d.mtp-passed-ewma (fl+ (fl* 0.75 d.mtp-passed-ewma) (fl* 0.25 passed)))
             (set! d.mtp-tested-ewma (fl+ (fl* 0.75 d.mtp-tested-ewma) (fl* 0.25 tested)))))
         (when (and (not cold-tape?) d.b1-cal? (fl> d.base-b1-us 1.0))
-          (let* ((wave-us (fl+ (flmax 0.0 draft-us) (flmax 0.0 verify-us)))
-                 (marg-us (flmax 0.0 (fl/ (fl- wave-us d.base-b1-us) (exact->inexact dr))))
-                 (clamped (flmin marg-us (fl* 2.0 d.base-b1-us))))
+          (let* ((dr-fl     (exact->inexact dr))
+                 (d-us      (flmax 0.0 draft-us))
+                 (v-us      (flmax 0.0 verify-us))
+                 (wave-us   (fl+ d-us v-us))
+                 (marg-us   (flmax 0.0 (fl/ (fl- wave-us d.base-b1-us) dr-fl)))
+                 (clamped   (flmin marg-us (fl* 2.0 d.base-b1-us)))
+                 ;; Exact latency-conserving affine decomposition (`entry + dr * marg == draft + ver-extra`):
+                 ;; separates fixed `B > 1` entry overhead from marginal per-draft cost inside the `M = 4` tile quantum.
+                 (ver-extra (flmax 0.0 (fl- v-us d.base-b1-us)))
+                 (entry-us  (flmin (fl* 2.0 d.base-b1-us) (fl* (fl/ 2.0 3.0) ver-extra)))
+                 (aff-m-us  (flmin (fl* 2.0 d.base-b1-us)
+                              (fl+ (fl/ d-us dr-fl) (fl/ ver-extra (fl* 3.0 dr-fl))))))
             (if (fl<= d.mtp-delta-den-ewma 0.0)
               (begin
                 (set! d.mtp-delta-num-ewma clamped)
-                (set! d.mtp-delta-den-ewma d.base-b1-us))
+                (set! d.mtp-delta-den-ewma d.base-b1-us)
+                (set! d.mtp-entry-num-ewma entry-us)
+                (set! d.mtp-marg-num-ewma aff-m-us))
               (begin
                 (set! d.mtp-delta-num-ewma (fl+ (fl* 0.75 d.mtp-delta-num-ewma) (fl* 0.25 clamped)))
-                (set! d.mtp-delta-den-ewma (fl+ (fl* 0.75 d.mtp-delta-den-ewma) (fl* 0.25 d.base-b1-us))))))))))
+                (set! d.mtp-delta-den-ewma (fl+ (fl* 0.75 d.mtp-delta-den-ewma) (fl* 0.25 d.base-b1-us)))
+                (set! d.mtp-entry-num-ewma (fl+ (fl* 0.75 d.mtp-entry-num-ewma) (fl* 0.25 entry-us)))
+                (set! d.mtp-marg-num-ewma  (fl+ (fl* 0.75 d.mtp-marg-num-ewma)  (fl* 0.25 aff-m-us))))))))))
   (void))
 
 (def (jacobi-device-mtp-adaptive-width
@@ -487,10 +504,14 @@
     (if (fl<= d.mtp-tested-ewma 0.5)
       (shannon-mtp-initial-seed-width hw-cap max-rollout split-ind-batch-ready?)
       (let* ((p-bp     (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-passed-ewma d.mtp-tested-ewma)))))))
-             (delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
-                         (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
-                         2800))
-             (w-opt    (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout)))
+             (w-opt    (if (and split-ind-batch-ready? (fl> d.mtp-delta-den-ewma 1.0))
+                         (let ((entry-bp (fxmax 0 (fxmin 20000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-entry-num-ewma d.mtp-delta-den-ewma)))))))
+                               (marg-bp  (fxmax 300 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-marg-num-ewma d.mtp-delta-den-ewma))))))))
+                           (shannon-mtp-adaptive-verify-width-affine p-bp entry-bp marg-bp hw-cap max-rollout))
+                         (let ((delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
+                                           (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
+                                           2800)))
+                           (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout)))))
         (fxmin (fxmax 1 hw-cap) (fxmax (fxmin 2 hw-cap) w-opt))))))
 
 (def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean

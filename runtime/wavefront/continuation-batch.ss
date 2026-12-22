@@ -62,7 +62,7 @@
   BatchContinuationScheduler.
   StratumSliceScheduler.
   EarlyExitContinuationScheduler.
-  OverlapFiberScheduler.
+  OverlapActorScheduler.
   VsyncParetoMicroQuantumScheduler.
   vsync-admit-slice-or-yield!
   active-batch-continuation-scheduler
@@ -531,7 +531,7 @@
           overlap-aux-actor?: #t
           description: "8L/CB scheduler capturing live one-shot SRFI-226 GPU continuations at L_exit")))
 
-(def OverlapFiberScheduler.
+(def OverlapActorScheduler.
   (.+ BatchContinuationScheduler.
       (.o name: "overlap-actor-scheduler"
           layers-per-cb: 0
@@ -577,7 +577,7 @@
     (values granted (or jitter? (fx= granted 0)))))
 
 (def *active-batch-continuation-scheduler*
-  (make-parameter OverlapFiberScheduler.))
+  (make-parameter OverlapActorScheduler.))
 
 (def (active-batch-continuation-scheduler)
   (*active-batch-continuation-scheduler*))
@@ -664,5 +664,5 @@
   (list BatchContinuationScheduler.
         StratumSliceScheduler.
         EarlyExitContinuationScheduler.
-        OverlapFiberScheduler.
+        OverlapActorScheduler.
         VsyncParetoMicroQuantumScheduler.))

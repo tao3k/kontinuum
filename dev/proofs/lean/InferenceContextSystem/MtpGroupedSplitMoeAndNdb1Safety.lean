@@ -337,25 +337,25 @@ theorem red_neg_mgs7_tight_uma_or_low_residency_blocks_mtp :
 /-- Budget-bounded L2 staging cap in MiB (`[128, 384]`) derived from `(budget - dkv) / 16`. -/
 def elasticL2MibCap (dkvMib budgetMib : Nat) : Nat :=
   let slack := budgetMib - dkvMib
-  min 384 (max 128 (slack / 16))
+  min 768 (max 128 (slack / 8))
 
 /-- 1-to-1 with Scheme `pre-wired-select-overram-l2-stage-cap`:
-    Expands the shared GPU-resident `e2addr` Tier-2 victim ring up to `min(256, 4 * nLayers)`
+    Expands the shared GPU-resident `e2addr` Tier-2 victim ring up to `min(512, 8 * nLayers)`
     on deep Over-RAM multi-layer MoE (`nLayers >= 16`, `estCap < nExperts`, `slack >= 2048`),
-    trading at most `<= 4` static Tier-1 slots/layer while keeping `>= topK` Tier-1 slots
+    trading at most `<= 10` static Tier-1 slots/layer while keeping `>= topK` Tier-1 slots
     and strictly conserving `dkv + t1Min + l2 <= budget`. Degrades cleanly to `baseSc`
     on In-RAM (`estCap >= nExperts`) or tight UMA (`slack < 2048`). -/
 def elasticL2StageCap
     (dkvMib budgetMib nLayers estCap nExperts topK t1SliceBytes stgSliceBytes baseSc : Nat) : Nat :=
   let slack := budgetMib - dkvMib
   if estCap >= nExperts || nLayers < 16 || t1SliceBytes == 0 || stgSliceBytes == 0 ||
-     slack < 2048 || estCap <= topK + 6 then
+     slack < 2048 || estCap <= topK + 10 then
     baseSc
   else
     let l2MibCap := elasticL2MibCap dkvMib budgetMib
     let maxByMib := (l2MibCap * 1048576) / stgSliceBytes
-    let targetSc := min 256 (max baseSc (min (nLayers * 4) maxByMib))
-    let t1Floor  := max topK (estCap - 6)
+    let targetSc := min 512 (max baseSc (min (nLayers * 8) maxByMib))
+    let t1Floor  := max topK (estCap - 10)
     let t1MinMib := ceilMib (nLayers * t1Floor * t1SliceBytes)
     let fits := fun sc =>
       let sm := ceilMib (sc * stgSliceBytes)
@@ -366,7 +366,7 @@ def elasticL2StageCap
       if fits midSc then midSc else baseSc
 
 theorem mgs8_elastic_l2_mib_bounded (dkvMib budgetMib : Nat) :
-    128 ≤ elasticL2MibCap dkvMib budgetMib ∧ elasticL2MibCap dkvMib budgetMib ≤ 384 := by
+    128 ≤ elasticL2MibCap dkvMib budgetMib ∧ elasticL2MibCap dkvMib budgetMib ≤ 768 := by
   dsimp only [elasticL2MibCap]
   omega
 
@@ -386,11 +386,11 @@ theorem mgs8_elastic_l2_falls_back_tight_uma
   have h1 : decide (budgetMib - dkvMib < 2048) = true := decide_eq_true hTight
   simp [h1]
 
-theorem mgs8_elastic_l2_ge_base_and_le_256
+theorem mgs8_elastic_l2_ge_base_and_le_512
     (dkvMib budgetMib nLayers estCap nExperts topK t1SliceBytes stgSliceBytes baseSc : Nat)
-    (hBase : baseSc <= 256) :
+    (hBase : baseSc <= 512) :
     baseSc ≤ elasticL2StageCap dkvMib budgetMib nLayers estCap nExperts topK t1SliceBytes stgSliceBytes baseSc ∧
-    elasticL2StageCap dkvMib budgetMib nLayers estCap nExperts topK t1SliceBytes stgSliceBytes baseSc ≤ 256 := by
+    elasticL2StageCap dkvMib budgetMib nLayers estCap nExperts topK t1SliceBytes stgSliceBytes baseSc ≤ 512 := by
   dsimp only [elasticL2StageCap]
   split
   · omega
@@ -399,14 +399,14 @@ theorem mgs8_elastic_l2_ge_base_and_le_256
     · split <;> omega
 
 /-- `RED-NEG-MGS-8`: Fixed 48-slot ring across 40 heterogeneous Q4_K/Q6_K layers yields `< 2` slots/layer
-    (and overcharging Tier-1 with max `stgSliceBytes = 2.25 MiB` falsely collapses back to 48),
+    (and 160 slots yields only `4` slots/layer, thrashing every 4 waves under `B=3..4` MTP),
     while `elasticL2StageCap` separates mean `t1SliceBytes` from max `stgSliceBytes` to deliver
-    `160` slots (`4` slots/layer, `<= 384 MiB`) inside `9225 MiB` budget and degrades cleanly to `48` on tight UMA. -/
+    `320` slots (`8` slots/layer, `<= 768 MiB`) inside `9225 MiB` budget and degrades cleanly to `48` on tight UMA. -/
 theorem red_neg_mgs8_fixed_48_starves_40_layers :
     48 / 40 < 2 ∧
-    elasticL2StageCap 3150 9225 40 84 256 8 1856000 2250000 48 = 160 ∧
-    160 / 40 = 4 ∧
-    ceilMib (160 * 2250000) ≤ 384 ∧
+    elasticL2StageCap 3150 9225 40 84 256 8 1856000 2250000 48 = 320 ∧
+    320 / 40 = 8 ∧
+    ceilMib (320 * 2250000) ≤ 768 ∧
     elasticL2StageCap 3500 5200 40 32 256 8 1856000 2250000 48 = 48 := by
   decide
 
