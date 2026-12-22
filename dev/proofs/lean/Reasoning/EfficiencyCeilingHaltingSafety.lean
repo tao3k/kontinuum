@@ -1344,4 +1344,241 @@ theorem pareto_stratified_all_sealed_trial_harvest_soundness
     unfold paretoStratifiedTrialHarvestAdmits
     simp [hS1, decide_eq_true hE1]
 
+-- =========================================================================
+-- Attacks 12a, 12b & Theorem 21:
+-- Working-Set-Gated Monotone Hierarchical Roofline Soundness
+-- (`std/contracts/roofline.ss` x `epistemic-metrics.ss`, directly fixing
+-- live Wave 5 S4 `149 GB/s -> 99%` collapsing to `154.42 GB/s -> 34.32%`!)
+-- =========================================================================
+
+structure RooflineBandwidthPair where
+  physBytes     : Nat
+  cacheCapBytes : Nat
+  bwLow         : Nat
+  bwHigh        : Nat
+  peakDram      : Nat
+  peakL2        : Nat
+  deriving DecidableEq, Repr
+
+def naiveBandwidthCliffRooflinePct (bw peakDram peakL2 : Nat) : Nat :=
+  if bw > peakDram then
+    min 100 ((100 * bw) / peakL2)
+  else
+    min 100 ((100 * bw) / peakDram)
+
+def naiveHybridBwCacheCliffRooflinePct
+    (physBytes cacheCap bw peakDram peakL2 : Nat) : Nat :=
+  if bw > peakDram && cacheCap > 0 && physBytes > 0 && physBytes ≤ cacheCap then
+    min 100 ((100 * bw) / peakL2)
+  else
+    min 100 ((100 * bw) / peakDram)
+
+def workingSetMonotoneRooflinePct
+    (physBytes cacheCap bw peakDram peakL2 : Nat) : Nat :=
+  let denom := if cacheCap > 0 && physBytes > 0 && physBytes ≤ cacheCap then peakL2 else peakDram
+  min 100 ((100 * bw) / denom)
+
+def liveS4DramCliffWitness : RooflineBandwidthPair :=
+  { physBytes     := 67125248
+    cacheCapBytes := 4194304
+    bwLow         := 149
+    bwHigh        := 154
+    peakDram      := 150
+    peakL2        := 450 }
+
+def liveCacheResidentCliffWitness : RooflineBandwidthPair :=
+  { physBytes     := 2097152
+    cacheCapBytes := 4194304
+    bwLow         := 149
+    bwHigh        := 154
+    peakDram      := 150
+    peakL2        := 450 }
+
+/-- Attack 12a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves monotonicity of naive `bw > peakDram` tier switching using the live
+    Wave 5 S4 counterexample (`149 GB/s -> 99%` dropping to `154 GB/s -> 34%`). -/
+theorem naive_roofline_bw_cliff_violates_monotonicity_refuted :
+    ¬ (∀ p : RooflineBandwidthPair,
+      ((!(decide (p.bwLow ≤ p.bwHigh)) ||
+        decide (workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwLow p.peakDram p.peakL2 ≤
+                workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwHigh p.peakDram p.peakL2)) ==
+       (!(decide (p.bwLow ≤ p.bwHigh)) ||
+        decide (naiveBandwidthCliffRooflinePct p.bwLow p.peakDram p.peakL2 ≤
+                naiveBandwidthCliffRooflinePct p.bwHigh p.peakDram p.peakL2))) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS4DramCliffWitness]
+    (fun p => !(decide (p.bwLow ≤ p.bwHigh)) ||
+              decide (workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwLow p.peakDram p.peakL2 ≤
+                      workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwHigh p.peakDram p.peakL2))
+    (fun p => !(decide (p.bwLow ≤ p.bwHigh)) ||
+              decide (naiveBandwidthCliffRooflinePct p.bwLow p.peakDram p.peakL2 ≤
+                      naiveBandwidthCliffRooflinePct p.bwHigh p.peakDram p.peakL2))
+    (fun _ a b => a == b)
+    liveS4DramCliffWitness rfl
+
+/-- Attack 12b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves monotonicity of hybrid `bw > peakDram && physBytes <= cacheCap` switching
+    on cache-resident kernels (`2 MiB <= 4 MiB`: `149 GB/s -> 99%` dropping to `34%`). -/
+theorem naive_hybrid_bw_cache_cliff_violates_monotonicity_refuted :
+    ¬ (∀ p : RooflineBandwidthPair,
+      ((!(decide (p.bwLow ≤ p.bwHigh)) ||
+        decide (workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwLow p.peakDram p.peakL2 ≤
+                workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwHigh p.peakDram p.peakL2)) ==
+       (!(decide (p.bwLow ≤ p.bwHigh)) ||
+        decide (naiveHybridBwCacheCliffRooflinePct p.physBytes p.cacheCapBytes p.bwLow p.peakDram p.peakL2 ≤
+                naiveHybridBwCacheCliffRooflinePct p.physBytes p.cacheCapBytes p.bwHigh p.peakDram p.peakL2))) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveCacheResidentCliffWitness]
+    (fun p => !(decide (p.bwLow ≤ p.bwHigh)) ||
+              decide (workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwLow p.peakDram p.peakL2 ≤
+                      workingSetMonotoneRooflinePct p.physBytes p.cacheCapBytes p.bwHigh p.peakDram p.peakL2))
+    (fun p => !(decide (p.bwLow ≤ p.bwHigh)) ||
+              decide (naiveHybridBwCacheCliffRooflinePct p.physBytes p.cacheCapBytes p.bwLow p.peakDram p.peakL2 ≤
+                      naiveHybridBwCacheCliffRooflinePct p.physBytes p.cacheCapBytes p.bwHigh p.peakDram p.peakL2))
+    (fun _ a b => a == b)
+    liveCacheResidentCliffWitness rfl
+
+/-- Theorem 21: Working-Set-Gated Monotone Hierarchical Roofline Soundness:
+    (a) Universal Monotonicity in achieved bandwidth `bw1 ≤ bw2` across all workloads,
+    (b) Streaming DRAM saturation (`physBytes > cacheCap`, `bw ≥ peakDram > 0` => `100%`),
+    (c) Cache-resident tier integrity (`0 < physBytes ≤ cacheCap` => `peakL2` denominator). -/
+theorem working_set_gated_roofline_monotone_and_dram_saturation_soundness
+    (physBytes cacheCap bw1 bw2 peakDram peakL2 : Nat) :
+    (bw1 ≤ bw2 →
+      workingSetMonotoneRooflinePct physBytes cacheCap bw1 peakDram peakL2 ≤
+      workingSetMonotoneRooflinePct physBytes cacheCap bw2 peakDram peakL2) ∧
+    (peakDram > 0 → physBytes > cacheCap → bw1 ≥ peakDram →
+      workingSetMonotoneRooflinePct physBytes cacheCap bw1 peakDram peakL2 = 100) ∧
+    (cacheCap > 0 → physBytes > 0 → physBytes ≤ cacheCap →
+      workingSetMonotoneRooflinePct physBytes cacheCap bw1 peakDram peakL2 =
+      min 100 ((100 * bw1) / peakL2)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hLe
+    unfold workingSetMonotoneRooflinePct
+    dsimp only
+    have hMul : 100 * bw1 ≤ 100 * bw2 := Nat.mul_le_mul_left 100 hLe
+    have hDiv := Nat.div_le_div_right (c := if cacheCap > 0 && physBytes > 0 && physBytes ≤ cacheCap then peakL2 else peakDram) hMul
+    omega
+  · intro hPos hGt hGe
+    unfold workingSetMonotoneRooflinePct
+    have hNotLe : decide (physBytes ≤ cacheCap) = false := decide_eq_false (by omega)
+    simp only [hNotLe, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    have h100 : 100 * peakDram ≤ 100 * bw1 := Nat.mul_le_mul_left 100 hGe
+    have hQuot : 100 ≤ (100 * bw1) / peakDram := by
+      have hDiv := Nat.div_le_div_right (c := peakDram) h100
+      rw [Nat.mul_div_cancel 100 hPos] at hDiv
+      exact hDiv
+    exact Nat.min_eq_left hQuot
+  · intro hCapPos hPhysPos hLe
+    unfold workingSetMonotoneRooflinePct
+    have hC : decide (cacheCap > 0) = true := decide_eq_true hCapPos
+    have hP : decide (physBytes > 0) = true := decide_eq_true hPhysPos
+    have hL : decide (physBytes ≤ cacheCap) = true := decide_eq_true hLe
+    simp [hC, hP, hL]
+
+-- =========================================================================
+-- Attacks 13a, 13b & Theorem 22:
+-- Confirmed 3-Sample Nearest-Rank Apex-Release Discharge Soundness
+-- (`reasoning/evolution/features/optimizer/graph-loop-projection.ss`,
+-- directly fixing live Wave 5 S1 `obligation-discharged` with `jr=2.15x`!)
+-- =========================================================================
+
+structure ApexDischargeProbe where
+  singleP50      : Nat  -- Single-sample observed latency (us)
+  singleP99      : Nat  -- Single-sample reported tail (us)
+  p1             : Nat  -- Confirmation sample 1 latency (us)
+  p2             : Nat  -- Confirmation sample 2 latency (us)
+  p3             : Nat  -- Confirmation sample 3 latency (us)
+  maxJitterMilli : Nat  -- Allowed p99/p50 ratio * 1000 (e.g. 1500 = 1.50x)
+  err1           : Nat  -- Confirmation sample 1 RD error (milli-units)
+  err2           : Nat  -- Confirmation sample 2 RD error (milli-units)
+  err3           : Nat  -- Confirmation sample 3 RD error (milli-units)
+  rdBudget       : Nat  -- Spec RD budget (milli-units)
+  deriving DecidableEq, Repr
+
+def tailJitterAdmissible (p50 p99 maxJitterMilli : Nat) : Bool :=
+  decide (p50 > 0) && decide (1000 * p99 ≤ maxJitterMilli * p50)
+
+/-- Naive single-probe apex discharge (Wave 5 `opt-session->obligation-graph`):
+    certifies `obligation-discharged` from `singleP50/singleP99` alone, which is
+    structurally blind to multi-sample inter-launch tail jitter (`jr=2.15x > 1.50x`)! -/
+def naiveSingleProbeApexDischarge (p : ApexDischargeProbe) : Bool :=
+  tailJitterAdmissible p.singleP50 p.singleP99 p.maxJitterMilli &&
+  decide (p.err1 ≤ p.rdBudget)
+
+/-- Confirmed 3-sample Nearest-Rank apex discharge (Wave 6):
+    certifies `obligation-discharged` ONLY after 3-sample `median3` `p50` +
+    Nearest-Rank `max3` `p99` satisfy `maxJitterMilli` AND `max3` error satisfies `rdBudget`! -/
+def confirmedMedian3ApexDischarge (p : ApexDischargeProbe) : Bool :=
+  tailJitterAdmissible (median3 p.p1 p.p2 p.p3) (max3 p.p1 p.p2 p.p3) p.maxJitterMilli &&
+  decide (max3 p.err1 p.err2 p.err3 ≤ p.rdBudget)
+
+/-- Exact live Wave 5 S1 counterexample: single sample looked calm (`89/95 => 1.07x`),
+    while 3-sample Nearest-Rank measured `p50=90, p99=191 => 2.12x > 1.50x`! -/
+def liveS1JitteryApexDischargeWitness : ApexDischargeProbe :=
+  { singleP50 := 89, singleP99 := 95,
+    p1 := 89, p2 := 90, p3 := 191, maxJitterMilli := 1500,
+    err1 := 50, err2 := 50, err3 := 50, rdBudget := 120 }
+
+def lateRdBreachApexDischargeWitness : ApexDischargeProbe :=
+  { singleP50 := 89, singleP99 := 95,
+    p1 := 89, p2 := 90, p3 := 96, maxJitterMilli := 1500,
+    err1 := 50, err2 := 50, err3 := 200, rdBudget := 120 }
+
+/-- Attack 13a (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive single-probe apex discharge using the live Wave 5 S1 tail-jitter witness. -/
+theorem naive_single_probe_apex_discharge_certifies_jittery_schedule_refuted :
+    ¬ (∀ p : ApexDischargeProbe,
+      (confirmedMedian3ApexDischarge p == naiveSingleProbeApexDischarge p) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [liveS1JitteryApexDischargeWitness]
+    confirmedMedian3ApexDischarge
+    naiveSingleProbeApexDischarge
+    (fun _ a b => a == b)
+    liveS1JitteryApexDischargeWitness rfl
+
+/-- Attack 13b (Constructive Kernel Refutation via `refuteOptimization_disproves`):
+    Disproves naive single-probe apex discharge when a subsequent sample breaches RD budget. -/
+theorem naive_single_probe_apex_discharge_misses_rd_breach_refuted :
+    ¬ (∀ p : ApexDischargeProbe,
+      (confirmedMedian3ApexDischarge p == naiveSingleProbeApexDischarge p) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [lateRdBreachApexDischargeWitness]
+    confirmedMedian3ApexDischarge
+    naiveSingleProbeApexDischarge
+    (fun _ a b => a == b)
+    lateRdBreachApexDischargeWitness rfl
+
+/-- Theorem 22: Confirmed 3-Sample Nearest-Rank Apex-Release Discharge Soundness:
+    (a) Every certified discharge guarantees `1000 * max3 ≤ maxJitterMilli * median3`
+        AND `max3(err) ≤ rdBudget`,
+    (b) Any confirmed Nearest-Rank tail-jitter breach (`1000 * max3 > maxJitterMilli * median3`)
+        strictly vetoes `obligation-discharged` (`= false`),
+    (c) Any single sample RD breach (`err_i > rdBudget`) strictly vetoes discharge (`= false`). -/
+theorem confirmed_apex_release_discharge_soundness
+    (p : ApexDischargeProbe) :
+    (confirmedMedian3ApexDischarge p = true →
+      median3 p.p1 p.p2 p.p3 > 0 ∧
+      1000 * max3 p.p1 p.p2 p.p3 ≤ p.maxJitterMilli * median3 p.p1 p.p2 p.p3 ∧
+      max3 p.err1 p.err2 p.err3 ≤ p.rdBudget) ∧
+    (1000 * max3 p.p1 p.p2 p.p3 > p.maxJitterMilli * median3 p.p1 p.p2 p.p3 →
+      confirmedMedian3ApexDischarge p = false) ∧
+    ((p.err1 > p.rdBudget ∨ p.err2 > p.rdBudget ∨ p.err3 > p.rdBudget) →
+      confirmedMedian3ApexDischarge p = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hOk
+    unfold confirmedMedian3ApexDischarge tailJitterAdmissible at hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+    exact ⟨hOk.1.1, hOk.1.2, hOk.2⟩
+  · intro hJit
+    unfold confirmedMedian3ApexDischarge tailJitterAdmissible
+    have hF : decide (1000 * max3 p.p1 p.p2 p.p3 ≤ p.maxJitterMilli * median3 p.p1 p.p2 p.p3) = false :=
+      decide_eq_false (by omega)
+    simp [hF]
+  · intro hBadE
+    unfold confirmedMedian3ApexDischarge max3
+    have hEF : decide (max p.err1 (max p.err2 p.err3) ≤ p.rdBudget) = false :=
+      decide_eq_false (by omega)
+    simp [hEF]
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

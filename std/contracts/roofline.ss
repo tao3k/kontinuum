@@ -33,10 +33,12 @@
 (def (roofline-contract-valid? obj) => :boolean
   (let ((bw   (exact->inexact (.@ obj peak-bandwidth-gb-s)))
         (l2   (exact->inexact (.@ obj peak-cache-bandwidth-gb-s)))
+        (cap  (exact->inexact (.@ obj cache-capacity-bytes)))
         (tf   (exact->inexact (.@ obj peak-tflops)))
         (eps  (exact->inexact (.@ obj roofline-headroom-eps))))
     (if (and (fl> bw 0.0)
              (fl>= l2 bw)
+             (fl>= cap 0.0)
              (fl> tf 0.0)
              (fl>= eps 0.0)
              (fl<= eps 1.0))
@@ -45,6 +47,7 @@
 (.def (RooflineContractMixin. self [ContractProtocolMixin.])
   peak-bandwidth-gb-s:       150.0
   peak-cache-bandwidth-gb-s: 450.0
+  cache-capacity-bytes:      4194304
   peak-tflops:               10.0
   workload-flops:            0
   roofline-headroom-eps:     0.10
@@ -71,17 +74,21 @@
           (fl/ fl (fl* lat 1.0e6))
           0.0)))
 
+  ;; Working-Set-Gated Monotone Tiering (`EfficiencyCeilingHaltingSafety.lean` Thm 21):
+  ;; Tier depends ONLY on `(flops, physical-bytes, cache-capacity-bytes)`, invariant
+  ;; to achieved bandwidth `achieved-gb-s` so utilization is universally monotone!
   roofline-tier:
-    (lambda (flops physical-bytes achieved-gb-s)
+    (lambda (flops physical-bytes _achieved-gb-s)
       (let* ((fl    (exact->inexact flops))
-             (ai    (.call self arithmetic-intensity fl physical-bytes))
+             (pb    (max 0 physical-bytes))
+             (ai    (.call self arithmetic-intensity fl pb))
              (ridge (.call self hardware-ridge-point))
-             (bw    (flmax 1e-6 (exact->inexact (.@ self peak-bandwidth-gb-s))))
-             (ach   (exact->inexact achieved-gb-s)))
+             (cap   (exact->inexact (.@ self cache-capacity-bytes))))
         (cond
-          ((and (fl> fl 0.0) (fl>= ai ridge)) 'compute-ridge)
-          ((fl> ach bw)                       'l2-cache-super-dram)
-          (else                               'dram-memory-bound))))
+          ((and (fl> fl 0.0) (fl>= ai ridge))                 'compute-ridge)
+          ((and (fl> cap 0.0) (> pb 0) (fl<= (exact->inexact pb) cap))
+           'l2-cache-super-dram)
+          (else                                               'dram-memory-bound))))
 
   hierarchical-roofline-pct:
     (lambda (flops physical-bytes latency-us achieved-gb-s)

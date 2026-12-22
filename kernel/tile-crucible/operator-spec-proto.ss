@@ -73,6 +73,7 @@
     min-improvement-ratio:     (list Real default: 1.03)
     peak-bandwidth-gb-s:       (list Real default: 150.0)
     peak-cache-bandwidth-gb-s: (list Real default: 450.0)
+    cache-capacity-bytes:      (list Integer default: 4194304)
     peak-tflops:               (list Real default: 10.0)
     workload-flops:            (list Integer default: 0)
     logical-unfused-bytes:     (list Integer default: 0)

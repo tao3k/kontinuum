@@ -7,7 +7,7 @@
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-graph-loop-matrix-pbt-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@ .o)
+        (only-in :clan/poo/object .@ .o .call)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
@@ -686,4 +686,139 @@
           (check (causal-frontier-move-overrides (car tmoves)) => '((arena-mode . persistent)))
           (check (> (cdr (assq 'admitted-count tel)) 0) => #t)
           (check (> (cdr (assq 'vetoed-rd-count tel)) 0) => #t))))
+
+    (test-case "14. Working-Set-Gated Monotone Hierarchical Roofline (Attacks 12a/12b / Thm 21 — Fixes Live S4 Cliff)"
+      ;; 14a. S4 streaming FP32 working set (67.1 MiB > 4 MiB cache cap):
+      ;;      149 GB/s -> 99.33%, 154.42 GB/s -> 100.0% (dram-memory-bound, ZERO cliff!).
+      (let* ((s4-spec STileJointMetalTwoStageArenaSpec.)
+             (t-low   (.call s4-spec roofline-tier 58720256 67125248 149.0))
+             (t-high  (.call s4-spec roofline-tier 58720256 67125248 154.42))
+             (u-low   (.call s4-spec hierarchical-roofline-pct 58720256 67125248 450.5 149.0))
+             (u-high  (.call s4-spec hierarchical-roofline-pct 58720256 67125248 434.7 154.42))
+             ;; 14b. Cache-resident kernel (2 MiB <= 4 MiB cache cap): monotone across 149 -> 154.42 GB/s!
+             (c-t1    (.call s4-spec roofline-tier 1048576 2097152 149.0))
+             (c-t2    (.call s4-spec roofline-tier 1048576 2097152 154.42))
+             (c-u1    (.call s4-spec hierarchical-roofline-pct 1048576 2097152 14.0 149.0))
+             (c-u2    (.call s4-spec hierarchical-roofline-pct 1048576 2097152 13.5 154.42))
+             ;; 14c. Full loop with `enable-ceiling-halt?: #t` on S4-like 154.42 GB/s kernel halts `theoretical-ceiling-verified`!
+             (s4-mock
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave6S4MonotoneRooflineMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 3.0e-4
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 150.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 4194304
+                   peak-tflops: 10.0
+                   workload-flops: 58720256
+                   logical-unfused-bytes: 117456896
+                   entropy-floor-bytes: 67125248
+                   max-working-set-bytes: 134217728
+                   target-working-set-bytes: 67125248
+                   baseline-config: '((arena-mode . unfused))
+                   factor-axes: (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "a"))
+                   .config-bits-per-elem: (lambda (_c) 32.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let ((p? (eq? (operator-config-ref cfg 'arena-mode 'unfused) 'persistent)))
+                       (make-operator-eval-report 'Wave6S4MonotoneRooflineMock. 'apple-metal cfg
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                         max-abs-err: 0.0 nan-inf-count: 0
+                         latency-us: (if p? 434.7 940.0) tail-latency-us: (if p? 450.0 960.0)
+                         achieved-gb-s: (if p? 154.42 124.9) memory-bytes: (if p? 67125248 117456896)
+                         launch-count: (if p? 1 2))))))
+             (s4-sess (create-opt-session s4-mock)))
+        (check t-low => 'dram-memory-bound)
+        (check t-high => 'dram-memory-bound)
+        (check (fl<= u-low u-high) => #t)
+        (check (fl>= u-high 99.99) => #t)
+        (check c-t1 => 'l2-cache-super-dram)
+        (check c-t2 => 'l2-cache-super-dram)
+        (check (fl< c-u1 c-u2) => #t)
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s4-sess KernelFactorGuidedOptimizer.
+                        target-speedup: 99.0
+                        enable-ceiling-halt?: #t
+                        ceiling-headroom-eps: 0.10
+                        deterministic-first?: #t
+                        safety-fuse-cap: 8)))
+          (check (.@ rcpt halt-decision) => 'theoretical-ceiling-verified)
+          (check (.@ (.@ (.@ rcpt final-state) metric-snapshot) roofline-tier) => 'dram-memory-bound)
+          (check (fl>= (.@ (.@ (.@ rcpt final-state) metric-snapshot) hierarchical-roofline-pct) 99.99) => #t))))
+
+    (test-case "15. Confirmed 3-Sample Nearest-Rank Apex-Release Discharge (Attacks 13a/13b / Thm 22 — Fixes Live S1 Tail Breach)"
+      ;; Schedule A (`tg=512`) looks calm on Probe 1 (`89us`, `tail=95us`, `jr=1.07x`),
+      ;; but 3-sample confirmation exposes persistent tail jitter (`89, 90, 191 => jr=2.12x > 1.50x`).
+      ;; Schedule B (`tg=256`) is genuinely tail-stable (`94, 95, 104 => jr=1.09x <= 1.50x`).
+      ;; Confirmed apex discharge MUST veto A, sync confirmed p99 onto incumbent, and certify B!
+      (let* ((a-calls 0)
+             (b-calls 0)
+             (spec
+               (.o (:: @ [OperatorVerificationSpec.])
+                   operator-name: 'Wave6ApexTailConfirmMock.
+                   backend: 'apple-metal
+                   max-abs-err-budget: 0.12
+                   max-tail-jitter-ratio: 1.50
+                   target-tail-jitter-ratio: 1.15
+                   min-non-regression-ratio: 0.96
+                   min-improvement-ratio: 1.03
+                   peak-bandwidth-gb-s: 180.0
+                   peak-cache-bandwidth-gb-s: 450.0
+                   cache-capacity-bytes: 4194304
+                   peak-tflops: 10.0
+                   workload-flops: 58720256
+                   logical-unfused-bytes: 117456896
+                   entropy-floor-bytes: 16793600
+                   baseline-config: '((tg-size . 64))
+                   factor-axes: (list (make-operator-factor-axis 'tg-size '(64 512 256) 64 'occupancy "tg"))
+                   .config-bits-per-elem: (lambda (_c) 8.0)
+                   .evaluate-candidate:
+                   (lambda (cfg)
+                     (let ((tg (operator-config-ref cfg 'tg-size 64)))
+                       (cond
+                         ((= tg 512)
+                          (set! a-calls (+ a-calls 1))
+                          (let ((lat (cond ((= a-calls 1) 89.0)
+                                           ((= a-calls 2) 89.0)
+                                           ((= a-calls 3) 90.0)
+                                           (else 191.0))))
+                            (make-operator-eval-report 'Wave6ApexTailConfirmMock. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              max-abs-err: 0.05 nan-inf-count: 0
+                              latency-us: lat tail-latency-us: (fl+ lat 5.0)
+                              achieved-gb-s: 180.0 memory-bytes: 16793600 launch-count: 1)))
+                         ((= tg 256)
+                          (set! b-calls (+ b-calls 1))
+                          (let ((lat (cond ((= b-calls 1) 94.0)
+                                           ((= b-calls 2) 94.0)
+                                           ((= b-calls 3) 95.0)
+                                           (else 104.0))))
+                            (make-operator-eval-report 'Wave6ApexTailConfirmMock. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              max-abs-err: 0.05 nan-inf-count: 0
+                              latency-us: lat tail-latency-us: (fl+ lat 5.0)
+                              achieved-gb-s: 175.0 memory-bytes: 16793600 launch-count: 1)))
+                         (else
+                          (make-operator-eval-report 'Wave6ApexTailConfirmMock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                            max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 900.0 tail-latency-us: 920.0
+                            achieved-gb-s: 130.0 memory-bytes: 117456896 launch-count: 2)))))))
+             (sess (create-opt-session spec)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess KernelFactorGuidedOptimizer.
+                        target-speedup: 6.0
+                        max-tail-jitter-ratio: 1.50
+                        deterministic-first?: #f
+                        safety-fuse-cap: 8)))
+          (check (.@ rcpt halt-decision) => 'obligation-discharged)
+          ;; MUST have rejected jittery `tg=512` and certified tail-stable `tg=256`!
+          (check (operator-config-ref (opt-session-incumbent-config sess) 'tg-size 0) => 256)
+          (check (fl<= (.@ (.@ (.@ rcpt final-state) metric-snapshot) tail-jitter-ratio) 1.50) => #t))))
   ))

@@ -5,6 +5,7 @@
   "min-improvement-ratio": 1.05,
   "peak-bandwidth-gb-s": 1600.0,
   "peak-cache-bandwidth-gb-s": 6400.0,
+  "cache-capacity-bytes": 4194304,
   "peak-tflops": 400.0,
   "workload-flops": 4294967296,
   "logical-unfused-bytes": 18874368,
