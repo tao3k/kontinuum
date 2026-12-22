@@ -246,7 +246,11 @@
     "mg_hc_down_sb_tt"
     "mg_hc_down_inject_b_tt"
     "mg_shexp_down_add_sb_tt"
-    "mg_shexp_down_add_b_tt"))
+    "mg_shexp_down_add_b_tt"
+    "mg_hc_down_v4_bf16_m1"
+    "mg_hc_up_v4_bf16_m1"
+    "mg_qmm_narrow_bf16_m1"
+    "mg_hc_post_inject_rmsnorm_b"))
 
 ;; Required base-slot (`slot = 0`) kernel symbols sealed into `base-*.kmsl` (`Law OMR-8`).
 (def +kmsl-required-base-symbols+

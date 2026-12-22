@@ -319,4 +319,57 @@ theorem eblk_high_entropy_preserves_pause
   have hNot : decide (liveHMbits ≤ 900) = false := by simp; omega
   simp [hNot]
 
+-- =============================================================================
+-- 5. Vectorized 4-Wide BF16 Hyper-Connection & Narrow-N Occupancy Law
+-- =============================================================================
+
+/-- High-occupancy `64t NR=1` (`2` rows/TG) TG count for `mg_hc_down_bf16_v4`
+    and `mg_qmm_narrow_bf16_v4`. -/
+def bf16HighOccTgs (N : Nat) : Nat := (N + 1) / 2
+
+/-- Legacy scalar `mg_hc_down_sb_tt` (`16` rows/TG) TG count. -/
+def hcDownLegacySbTgs (N : Nat) : Nat := (N + 15) / 16
+
+/-- Legacy `mg_qmm_spec_bf16_m1` (`8` rows/TG) TG count. -/
+def qmmSpecBf16Tgs (N : Nat) : Nat := (N + 7) / 8
+
+/-- Register-resident `act` hoisting admissibility for `mg_hc_up_bf16_v4`:
+    requires `LR > 0`, `LR % 4 = 0`, and `LR ≤ 256` (`<= 2 x float4` per lane across 32 lanes). -/
+def hcUpBf16RegActAdmissible (LR : Nat) : Bool :=
+  (LR > 0) && (LR % 4 == 0) && (LR ≤ 256)
+
+/-- Number of DRAM passes over `act[0..LR)` across `ns` hyper-connection streams. -/
+def hcUpBf16ActPasses (ns : Nat) (regHoisted : Bool) : Nat :=
+  if regHoisted then 1 else ns
+
+/-- Counterexample: legacy `mg_hc_down_sb_tt` (`16` rows/TG) launches only `17 < 19` TGs
+    on `N = 260`, starving a 19-core GPU, while `mg_hc_down_bf16_v4` launches `130 >= 19` TGs. -/
+theorem scalar_hc_down_sb_tt_underoccupies_gpu_counterexample :
+    hcDownLegacySbTgs 260 < 19 ∧ bf16HighOccTgs 260 = 130 ∧ 19 ≤ bf16HighOccTgs 260 := by
+  decide
+
+/-- Counterexample: `mg_qmm_spec_bf16_m1` (`8` rows/TG) launches only `8 < 19` TGs on
+    `ssm_beta_alpha` (`N = 64`), whereas `mg_qmm_narrow_bf16_v4` launches `32 >= 19` TGs. -/
+theorem spec_bf16_narrow_beta_alpha_starves_gpu_counterexample :
+    qmmSpecBf16Tgs 64 < 19 ∧ bf16HighOccTgs 64 = 32 ∧ 19 ≤ bf16HighOccTgs 64 := by
+  decide
+
+/-- Theorem 21: Register-resident `act` hoisting on `LR = 256, ns = 4` is admissible and
+    strictly reduces `act` DRAM passes from `4` to `1`. -/
+theorem hc_up_bf16_reg_hoist_eliminates_stream_reloads :
+    hcUpBf16RegActAdmissible 256 = true ∧
+    hcUpBf16ActPasses 4 true = 1 ∧
+    hcUpBf16ActPasses 4 true < hcUpBf16ActPasses 4 false := by
+  decide
+
+/-- Theorem 22: Two `float4` register loads per lane across 32 lanes (`lane*4` and `128+lane*4`)
+    form an exact disjoint bijection onto `[0, 256)`. -/
+theorem hc_up_bf16_reg_two_float4_covers_256 (idx : Nat) (hIdx : idx < 256) :
+    let pass := idx / 128
+    let rem  := idx % 128
+    let lane := rem / 4
+    let sub  := rem % 4
+    pass < 2 ∧ lane < 32 ∧ sub < 4 ∧ pass * 128 + lane * 4 + sub = idx := by
+  omega
+
 end ShannonEntropyBpat.VectorizedBf16GroundSymmetricRoiAndAdaptiveEblk

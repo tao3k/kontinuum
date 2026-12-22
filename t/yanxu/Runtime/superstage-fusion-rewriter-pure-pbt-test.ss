@@ -176,4 +176,39 @@
           (check (car (graph-tape-encoder-op-rewriter tenc)) => 'prior-rw)
           (superstage-fusion-bank-restore-rewriter! tenc #f)
           (check (graph-tape-encoder-op-rewriter tenc) => #f)
-          (check (.@ SuperstageFusionRewriter. zero-ulp-exact?) => #t))))))
+          (check (.@ SuperstageFusionRewriter. zero-ulp-exact?) => #t))))
+
+    (test-case "Pattern 4: HC_POST_INJECT(15) + HC_GROUP_RMSNORM(12) fuses cleanly and rejects aliasing/mismatch"
+      (let* ((ops (vector
+                    ;; 0-1: valid HC_POST_INJECT(15) + HC_GROUP_RMSNORM(12)
+                    (%mk-op '((0 . 15) (1 . 8) (2 . 13) (3 . 11) (25 . 2048) (26 . 4)))
+                    (%mk-op '((0 . 12) (1 . 8) (2 . 9)  (9 . 15) (25 . 2048) (26 . 4) (33 . #x38D1B717)))
+                    ;; 2-3: rejected aliased hh == h4
+                    (%mk-op '((0 . 15) (1 . 8) (2 . 13) (3 . 11) (25 . 2048) (26 . 4)))
+                    (%mk-op '((0 . 12) (1 . 8) (2 . 8)  (9 . 15) (25 . 2048) (26 . 4) (33 . #x38D1B717)))
+                    ;; 4-5: rejected H mismatch
+                    (%mk-op '((0 . 15) (1 . 8) (2 . 13) (3 . 11) (25 . 2048) (26 . 4)))
+                    (%mk-op '((0 . 12) (1 . 8) (2 . 9)  (9 . 15) (25 . 1024) (26 . 4) (33 . #x38D1B717)))))
+             (pso-map (hash ("mg_hc_post_inject_rmsnorm_b" 108)))
+             (tenc (%mk-tenc ops (lambda (_s name _a _b _c _d _e) (or (hash-get pso-map name) -1))))
+             (bank (superstage-fusion-bank-discover! tenc))
+             (emitted '())
+             (emit-tg! (lambda (pso gx gy gz tx ty tz bufs imms)
+                         (let ((off (* (length emitted) 256)))
+                           (set! emitted (cons (list pso gx gy gz tx ty tz bufs imms) emitted))
+                           off))))
+        (check (superstage-fusion-bank-plan-hc-post-norm bank) => 1)
+        (check (vector-ref (superstage-fusion-bank-fusion-plan bank) 0) => '#(hc-post-norm 8 13 11 15 9 2048 4 #x38D1B717))
+        (check (vector-ref (superstage-fusion-bank-fusion-plan bank) 2) => #f)
+        (check (vector-ref (superstage-fusion-bank-fusion-plan bank) 4) => #f)
+        (superstage-fusion-bank-install-rewriter! tenc bank)
+        (let ((rw-fn (cdr (graph-tape-encoder-op-rewriter tenc))))
+          (check (rw-fn 0 (vector-ref ops 0) 4 emit-tg! 2) => 2)
+          (let ((e0 (car emitted)))
+            (check (car e0) => 108)
+            (check (cadr e0) => 4)  ;; gx = ns = 4
+            (check (caddr e0) => 4) ;; gy = B = 4
+            (check (assoc 0 (list-ref e0 7)) => `(0 ,(bitwise-ior +gpu-buf-scratch+ 8)))
+            (check (assoc 3 (list-ref e0 7)) => `(3 ,(bitwise-ior +gpu-buf-weight+ 15)))
+            (check (assoc 4 (list-ref e0 7)) => `(4 ,(bitwise-ior +gpu-buf-scratch+ 9))))
+          (check (cdr (assq 'hc-post-norm-hits (superstage-fusion-bank-stats bank))) => 1))))))

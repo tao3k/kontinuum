@@ -366,4 +366,76 @@ theorem waitfree_poll_done_iff_done_ok (st : TicketPollAtomicState) (gen : Nat) 
 #check @waitfree_poll_zero_rwlocks_and_steady_lock_decoupling
 #check @waitfree_poll_aba_immune
 
+-- ---------------------------------------------------------------------------
+-- 7. Dedicated Tier-1 Unbind Post-Release Interior-Page MADV_DONTNEED Safety
+-- ---------------------------------------------------------------------------
+
+/-- Strictly interior page-aligned `[aoff, aend)` span inside `[rawOff, rawOff + rawLen)`
+    so `MADV_DONTNEED` NEVER evicts a boundary page shared with an adjacent hot tensor. -/
+def interiorPageSpan (rawOff rawLen pageSize : Nat) : Nat × Nat :=
+  if pageSize == 0 then (rawOff, 0)
+  else
+    let aoff := alignUp rawOff pageSize
+    let aend := ((rawOff + rawLen) / pageSize) * pageSize
+    if aoff < aend then (aoff, aend - aoff) else (aoff, 0)
+
+/-- Post-unbind `MADV_DONTNEED` admissibility: requires dedicated chunk ownership,
+    released `MTLBuffer`, structural `d->lock` UNLOCKED, and non-empty interior span. -/
+def unbindDontneedAdmissible
+    (isDedicated mtlBufReleased rwlockHeld : Bool) (alen : Nat) : Bool :=
+  isDedicated && mtlBufReleased && !rwlockHeld && (alen > 0)
+
+def unreclaimedVmCacheBytes (evictions sliceBytes : Nat) (reclaimed : Bool) : Nat :=
+  if reclaimed then 0 else evictions * sliceBytes
+
+theorem unreclaimed_dedicated_unbind_leaks_pages_counterexample :
+    unreclaimedVmCacheBytes 212 1782579 false = 377906748 ∧
+    unreclaimedVmCacheBytes 212 1782579 true = 0 := by
+  decide
+
+theorem unbind_dontneed_never_under_rwlock
+    (isDedicated mtlBufReleased : Bool) (alen : Nat) :
+    unbindDontneedAdmissible isDedicated mtlBufReleased true alen = false := by
+  unfold unbindDontneedAdmissible
+  cases isDedicated <;> cases mtlBufReleased <;> simp
+
+theorem unbind_dontneed_requires_mtlbuf_released
+    (isDedicated rwlockHeld : Bool) (alen : Nat) :
+    unbindDontneedAdmissible isDedicated false rwlockHeld alen = false := by
+  unfold unbindDontneedAdmissible
+  cases isDedicated <;> cases rwlockHeld <;> simp
+
+theorem unbind_dontneed_never_on_shared_chunk
+    (mtlBufReleased rwlockHeld : Bool) (alen : Nat) :
+    unbindDontneedAdmissible false mtlBufReleased rwlockHeld alen = false := by
+  unfold unbindDontneedAdmissible
+  simp
+
+theorem interior_page_span_within_raw_bounds
+    (rawOff rawLen pageSize : Nat) (hp : pageSize > 0)
+    (hPos : (interiorPageSpan rawOff rawLen pageSize).2 > 0) :
+    let sp := interiorPageSpan rawOff rawLen pageSize
+    rawOff ≤ sp.1 ∧ sp.1 + sp.2 ≤ rawOff + rawLen := by
+  unfold interiorPageSpan at hPos ⊢
+  have hne : (pageSize == 0) = false := by simp [Nat.ne_of_gt hp]
+  rw [hne] at hPos ⊢
+  simp only [Bool.false_eq_true, ↓reduceIte] at hPos ⊢
+  have hGe : rawOff ≤ alignUp rawOff pageSize := align_up_ge rawOff pageSize hp
+  have hDivLe : ((rawOff + rawLen) / pageSize) * pageSize ≤ rawOff + rawLen := by
+    have h1 := Nat.div_add_mod (rawOff + rawLen) pageSize
+    have hmul : pageSize * ((rawOff + rawLen) / pageSize) = ((rawOff + rawLen) / pageSize) * pageSize :=
+      Nat.mul_comm _ _
+    omega
+  by_cases hLt : alignUp rawOff pageSize < ((rawOff + rawLen) / pageSize) * pageSize
+  · simp only [hLt, ↓reduceIte] at hPos ⊢
+    constructor
+    · exact hGe
+    · omega
+  · simp only [hLt, ↓reduceIte] at hPos
+    omega
+
+#check @unreclaimed_dedicated_unbind_leaks_pages_counterexample
+#check @unbind_dontneed_never_under_rwlock
+#check @interior_page_span_within_raw_bounds
+
 end Kontinuum.DeviceActuatorLifecycleSafety

@@ -119,60 +119,70 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
     /* Epoch-quiesced unbind of a dedicated zero-copy weight handle (`bit 61`). */
     if ((byte_len & unbind_flag) != 0ULL) {
         uint32_t wid = (uint32_t)byte_off;
+        kont_dontneed_span_t dn_spans[64];
+        uint32_t n_dn = 0u;
+        int32_t rc = 0;
         @autoreleasepool {
             pthread_rwlock_wrlock(&d->lock);
-            dev_advance_epoch_and_drain_locked(d);
+            dev_advance_epoch_and_drain_collecting_locked(d, dn_spans, 64u, &n_dn);
             if (wid >= d->n_weights || d->weight_states[wid] != KONT_SLOT_LIVE) {
                 pthread_rwlock_unlock(&d->lock);
-                return -1;
-            }
-            uint32_t ci = d->weights[wid].chunk;
-            if (ci >= d->n_chunks) {
-                pthread_rwlock_unlock(&d->lock);
-                return -2;
-            }
-            if (!d->chunk_dedicated[ci]) {
-                if (d->n_active_tickets > 0u) {
-                    d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
-                    d->weight_retire_epoch[wid] = d->submit_epoch;
-                } else {
-                    d->weight_states[wid]       = KONT_SLOT_FREE;
-                    d->weight_retire_epoch[wid] = 0ULL;
-                    d->weights[wid].chunk       = 0u;
-                    d->weights[wid].off         = 0ULL;
-                    d->weights[wid].n_bytes     = 0ULL;
-                }
-                pthread_rwlock_unlock(&d->lock);
-                return 0;
-            }
-            if (atomic_load_explicit(&d->n_active_tickets, memory_order_acquire) > 0u) {
-                d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
-                d->weight_retire_epoch[wid] = atomic_load_explicit(&d->submit_epoch, memory_order_acquire);
-                d->chunk_states[ci]         = KONT_SLOT_QUARANTINED;
-                atomic_fetch_add_explicit(&d->n_quarantined_slots, 1u, memory_order_release);
+                rc = -1;
             } else {
-                if (d->weight_res_enabled && d->mmap_chunks[ci]) {
-                    uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
-                    if (d->weight_res_sets[sh]) {
-                        [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[ci]];
-                        dev_mark_res_dirty_locked(d, sh);
+                uint32_t ci = d->weights[wid].chunk;
+                if (ci >= d->n_chunks) {
+                    pthread_rwlock_unlock(&d->lock);
+                    rc = -2;
+                } else if (!d->chunk_dedicated[ci]) {
+                    if (d->n_active_tickets > 0u) {
+                        d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
+                        d->weight_retire_epoch[wid] = d->submit_epoch;
+                    } else {
+                        d->weight_states[wid]       = KONT_SLOT_FREE;
+                        d->weight_retire_epoch[wid] = 0ULL;
+                        d->weights[wid].chunk       = 0u;
+                        d->weights[wid].off         = 0ULL;
+                        d->weights[wid].n_bytes     = 0ULL;
                     }
+                    pthread_rwlock_unlock(&d->lock);
+                } else {
+                    if (atomic_load_explicit(&d->n_active_tickets, memory_order_acquire) > 0u) {
+                        d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
+                        d->weight_retire_epoch[wid] = atomic_load_explicit(&d->submit_epoch, memory_order_acquire);
+                        d->chunk_states[ci]         = KONT_SLOT_QUARANTINED;
+                        atomic_fetch_add_explicit(&d->n_quarantined_slots, 1u, memory_order_release);
+                    } else {
+                        kont_collect_interior_dontneed_locked(
+                            d, ci,
+                            d->chunk_starts[ci] + d->weights[wid].off,
+                            d->weights[wid].n_bytes,
+                            dn_spans, 64u, &n_dn);
+                        if (d->weight_res_enabled && d->mmap_chunks[ci]) {
+                            uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
+                            if (d->weight_res_sets[sh]) {
+                                [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[ci]];
+                                dev_mark_res_dirty_locked(d, sh);
+                            }
+                        }
+                        d->mmap_chunks[ci]          = nil;
+                        d->chunk_states[ci]         = KONT_SLOT_FREE;
+                        d->chunk_dedicated[ci]      = 0u;
+                        d->chunk_starts[ci]         = 0ULL;
+                        d->chunk_lens[ci]           = 0ULL;
+                        d->chunk_mmaps[ci]          = 0u;
+                        d->weight_states[wid]       = KONT_SLOT_FREE;
+                        d->weight_retire_epoch[wid] = 0ULL;
+                        d->weights[wid].chunk       = 0u;
+                        d->weights[wid].off         = 0ULL;
+                        d->weights[wid].n_bytes     = 0ULL;
+                    }
+                    pthread_rwlock_unlock(&d->lock);
                 }
-                d->mmap_chunks[ci]          = nil;
-                d->chunk_states[ci]         = KONT_SLOT_FREE;
-                d->chunk_dedicated[ci]      = 0u;
-                d->chunk_starts[ci]         = 0ULL;
-                d->chunk_lens[ci]           = 0ULL;
-                d->chunk_mmaps[ci]          = 0u;
-                d->weight_states[wid]       = KONT_SLOT_FREE;
-                d->weight_retire_epoch[wid] = 0ULL;
-                d->weights[wid].chunk       = 0u;
-                d->weights[wid].off         = 0ULL;
-                d->weights[wid].n_bytes     = 0ULL;
             }
-            pthread_rwlock_unlock(&d->lock);
-            return 0;
         }
+        /* Strictly AFTER `d->lock` unlock and `@autoreleasepool` drain (`DeviceActuatorLifecycleSafety.lean` §7). */
+        if (n_dn > 0u) kont_flush_dontneed_spans_unlocked(dn_spans, n_dn);
+        return rc;
     }
     if (!file_path || !file_path[0]) return -1;
     /* Lazily map read-only file without creating any MTLBuffer (`bit 60`), returning mmap_idx. */

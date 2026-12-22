@@ -412,11 +412,50 @@ static void dev_free_buf_snaps(kont_gpu_device_t *d) {
     }
 }
 
+/* Interior-page MADV_DONTNEED reclamation queue (`DeviceActuatorLifecycleSafety.lean` Section 7):
+ * captures strictly interior page-aligned spans of unbound dedicated Tier-1 slices while holding
+ * `d->lock`, and flushes `madvise(..., MADV_DONTNEED)` ONLY AFTER `MTLBuffer` release + unlock. */
+typedef struct {
+    void  *addr;
+    size_t len;
+} kont_dontneed_span_t;
+
+static inline void kont_collect_interior_dontneed_locked(
+    kont_gpu_device_t *d, uint32_t ci,
+    uint64_t raw_off, uint64_t raw_len,
+    kont_dontneed_span_t *out, uint32_t max_out, uint32_t *out_n) {
+    if (!out || !out_n || *out_n >= max_out || raw_len == 0ULL) return;
+    uint32_t mi = d->chunk_mmaps[ci];
+    if (mi >= d->n_mmaps || !d->mmaps[mi].mmap_base) return;
+    uint64_t mlen = d->mmaps[mi].mmap_len;
+    if (raw_off > mlen || raw_len > mlen - raw_off) return;
+    size_t ps = (size_t)sysconf(_SC_PAGESIZE);
+    uint64_t pmask = ~(uint64_t)(ps - 1u);
+    uint64_t aoff = (raw_off + ps - 1u) & pmask;
+    uint64_t aend = (raw_off + raw_len) & pmask;
+    if (aend > aoff) {
+        out[*out_n].addr = (uint8_t *)d->mmaps[mi].mmap_base + aoff;
+        out[*out_n].len  = (size_t)(aend - aoff);
+        (*out_n)++;
+    }
+}
+
+static inline void kont_flush_dontneed_spans_unlocked(
+    const kont_dontneed_span_t *spans, uint32_t n) {
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (spans[i].addr && spans[i].len > 0u) {
+            (void)madvise(spans[i].addr, spans[i].len, MADV_DONTNEED);
+        }
+    }
+}
+
 /* Advance `completed_epoch` strictly below the oldest remaining active ticket
  * (matches `advanceCompletedEpoch` in `DeviceActuatorLifecycleSafety.lean`),
  * then release any quarantined GPU buffers whose `retire_epoch <= completed_epoch`.
  * Lock ordering invariant: caller holds `d->lock` (wrlock); acquires `ticket_lock` briefly. */
-static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
+static void dev_advance_epoch_and_drain_collecting_locked(
+    kont_gpu_device_t *d,
+    kont_dontneed_span_t *out_dn, uint32_t max_dn, uint32_t *out_dn_n) {
     os_unfair_lock_lock(&d->ticket_lock);
     uint64_t sub_ep = atomic_load_explicit(&d->submit_epoch, memory_order_relaxed);
     uint64_t min_active = sub_ep + 1ULL;
@@ -462,6 +501,11 @@ static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
             if (d->weight_retire_epoch[w] <= comp_ep) {
                 uint32_t ci = d->weights[w].chunk;
                 if (ci < d->n_chunks && d->chunk_dedicated[ci]) {
+                    kont_collect_interior_dontneed_locked(
+                        d, ci,
+                        d->chunk_starts[ci] + d->weights[w].off,
+                        d->weights[w].n_bytes,
+                        out_dn, max_dn, out_dn_n);
                     if (d->weight_res_enabled && d->mmap_chunks[ci]) {
                         uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
                         if (d->weight_res_sets[sh]) {
@@ -487,6 +531,10 @@ static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
         }
     }
     atomic_store_explicit(&d->n_quarantined_slots, rem_q, memory_order_release);
+}
+
+static inline void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
+    dev_advance_epoch_and_drain_collecting_locked(d, NULL, 0u, NULL);
 }
 
 static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, uint32_t mmap_idx,

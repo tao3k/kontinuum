@@ -519,6 +519,66 @@ theorem superstage_fusion_naive_live_scratch_elision_refuted :
     ⟨22, 23, 17, 8, 2816, true, true, false⟩
     rfl
 
+-- ============================================================================
+-- Section 7: Fused `HC_POST_INJECT + HC_GROUP_RMSNORM` Super-Stage Safety
+-- ============================================================================
+
+structure HcPostNormCandidate where
+  h4Post   : Nat
+  yBuf     : Nat
+  alphaBuf : Nat
+  h4Norm   : Nat
+  hhBuf    : Nat
+  HPost    : Nat
+  HNorm    : Nat
+  nsPost   : Nat
+  nsNorm   : Nat
+  hasW     : Bool
+  deriving DecidableEq, Repr
+
+def hcPostNormFusedAdmissible (c : HcPostNormCandidate) : Bool :=
+  c.h4Post == c.h4Norm &&
+  c.HPost == c.HNorm &&
+  c.nsPost == c.nsNorm &&
+  c.HPost > 0 &&
+  c.HPost % 4 == 0 &&
+  c.nsPost > 0 &&
+  c.hasW &&
+  c.hhBuf != c.h4Post &&
+  c.hhBuf != c.yBuf &&
+  c.hhBuf != c.alphaBuf &&
+  c.yBuf != c.h4Post &&
+  c.alphaBuf != c.h4Post
+
+def hcPostNormNaiveNoAlias (c : HcPostNormCandidate) : Bool :=
+  c.h4Post == c.h4Norm && c.HPost == c.HNorm && c.nsPost == c.nsNorm && c.HPost > 0 && c.hasW
+
+/-- Number of `float4` register slots needed per thread to hold updated `h4` in registers
+    across the 2-barrier `simd_sum` reduction (zero second DRAM read of `h4`). -/
+def hcPostNormRegSlots (H tgs : Nat) : Nat :=
+  if tgs == 0 then 0 else (H / 4 + tgs - 1) / tgs
+
+theorem cs_hc_post_norm_naive_aliasing_refuted :
+    ¬ (∀ c, (hcPostNormFusedAdmissible c == hcPostNormNaiveNoAlias c) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [⟨8, 13, 11, 8, 8, 2048, 2048, 4, 4, true⟩]
+    hcPostNormFusedAdmissible
+    hcPostNormNaiveNoAlias
+    (fun _ s o => s == o)
+    ⟨8, 13, 11, 8, 8, 2048, 2048, 4, 4, true⟩
+    rfl
+
+theorem cs_hc_post_norm_reg_slots_bounded (H : Nat) (hLe : H ≤ 4096) :
+    hcPostNormRegSlots H 256 ≤ 4 := by
+  unfold hcPostNormRegSlots
+  simp
+  omega
+
+theorem cs_hc_post_norm_qwen4_exact_two_slots :
+    hcPostNormRegSlots 2048 256 = 2 ∧
+    hcPostNormFusedAdmissible ⟨8, 13, 11, 8, 9, 2048, 2048, 4, 4, true⟩ = true := by
+  decide
+
 section RealCodeBinding
 
 open LeanPoo.Object.CodeContractSyntax

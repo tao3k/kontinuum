@@ -163,7 +163,7 @@
     ;; LINEAR projections: Compact-SRAM + Register GEMV + sX-half + Ternary LUT
     (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_0 q8_0 q5_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
-    (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2)) 64 2)
+    (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0 bf16)    '((1 . 2) (2 . 2)) 64 2)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_k)           '((2 . 16) (4 . 16) (8 . 8)))
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(bf16)           '((1 . 8)  (2 . 8)  (4 . 8)  (8 . 4)))
     ;; Pure FP32 zshift/spec covers `B=1..4` and hardware coalesced AMX covers `B=5..16` for `q4_0`!
@@ -180,8 +180,9 @@
     (%build-sxhalf-simd-family  'gated-linear-unit "mg_glu_sx_"   '(ptq1_0) 8 64)
     (%build-ternary-lut-family  'gated-linear-unit "mg_glu_tglut_ptq1_m" 8)
 
-    ;; Hyper-Connection DOWN (`Q8_0`) — 4-lane high-occupancy pure FP32 (B<=8), sX-half (B=9..16), compact MMA (B=9..64)
+    ;; Hyper-Connection DOWN (`Q8_0`, vectorized 4-wide `BF16`) — high-occupancy pure FP32 (B<=8)
     (%build-register-gemv-family 'hyperconnection-down "mg_hc_down_spec_" '(q8_0) '((1 . 4) (4 . 4) (8 . 4)))
+    (%build-register-gemv-family 'hyperconnection-down "mg_hc_down_v4_"   '(bf16) '((1 . 2) (2 . 2) (4 . 2) (8 . 2)) 64 2)
     (%build-sxhalf-simd-family   'hyperconnection-down "mg_hc_dn_sx_"     '(q8_0) 8 16 9)
     (list
       (make-algebraic-tile-descriptor
@@ -192,8 +193,9 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
-    ;; Hyper-Connection UP_MIX (`Q6_K`, register-resident `act` B<=2, zero-spill B<=8 pure FP32, compact MMA B>=9!)
+    ;; Hyper-Connection UP_MIX (`Q6_K`, vectorized 4-wide `BF16` with register-resident `act` B<=2)
     (%build-register-gemv-family 'hyperconnection-up "mg_hc_up_spec_" '(q6_k) '((1 . 8) (4 . 8) (8 . 4)))
+    (%build-register-gemv-family 'hyperconnection-up "mg_hc_up_v4_"   '(bf16) '((1 . 4) (2 . 4) (4 . 4) (8 . 2)) 64 2)
     (%build-sxhalf-simd-family   'hyperconnection-up "mg_hc_up_sx_"   '(q6_k) 8 8 9)
     (list
       (make-algebraic-tile-descriptor
