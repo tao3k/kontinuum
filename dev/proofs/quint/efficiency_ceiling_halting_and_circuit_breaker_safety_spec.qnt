@@ -559,148 +559,84 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
 
   // Attack 30: Informative Boundary-Cut Plateau Preservation (Lab Thm 21)
   action attack30BoundaryCutPlateauPreservation = {
-    val streakAfterCut = boundaryCutNextPlateauStreak(1, false, true, true)
-    val streakAfterStall = boundaryCutNextPlateauStreak(1, false, true, false)
-    val ok = (streakAfterCut == 1) and (streakAfterStall == 2)
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        boundaryCutPlateauPreserved: tel.boundaryCutPlateauPreserved + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        boundaryCutFalsePlateauHalts: saf.boundaryCutFalsePlateauHalts + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = (boundaryCutNextPlateauStreak(1, false, true, true) == 1) and (boundaryCutNextPlateauStreak(1, false, true, false) == 2)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, boundaryCutPlateauPreserved: tel.boundaryCutPlateauPreserved + (if (ok) 1 else 0) },
+      saf' = { ...saf, boundaryCutFalsePlateauHalts: saf.boundaryCutFalsePlateauHalts + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 31: Strict Monotone Admissibility-Gated Shannon Rung Selection (Kontinuum Thm 34)
   action attack31MonotoneShannonRungSelection = {
-    val downgradeBlocked = not(shannonRungMonotoneAdmitted(true, 2, 1, false))
-    val recoveryAllowed = shannonRungMonotoneAdmitted(false, 3, 1, false)
-    val ok = downgradeBlocked and recoveryAllowed
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        monotoneShannonDowngradesBlocked: tel.monotoneShannonDowngradesBlocked + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        nonMonotoneShannonDowngradesAdmitted: saf.nonMonotoneShannonDowngradesAdmitted + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = not(shannonRungMonotoneAdmitted(true, 2, 1, false)) and shannonRungMonotoneAdmitted(false, 3, 1, false)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, monotoneShannonDowngradesBlocked: tel.monotoneShannonDowngradesBlocked + (if (ok) 1 else 0) },
+      saf' = { ...saf, nonMonotoneShannonDowngradesAdmitted: saf.nonMonotoneShannonDowngradesAdmitted + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 32: Conservation-Law Stratified Causal Action Frontier (Kontinuum Thm 35)
   action attack32StratifiedConservationFrontier = {
-    val unfusedPruned = stratifiedFrontierRank(true, true, true, false, false, true, 0, 1) == 9
-    val shanDownPruned = stratifiedFrontierRank(true, true, false, true, false, false, 1, 2) == 9
-    val primaryBeforeFallback = stratifiedFrontierRank(true, true, false, false, false, false, 3, 2) <
-                                stratifiedFrontierRank(true, true, false, false, false, true, 0, 1)
-    val recoveryPreserved = stratifiedFrontierRank(false, true, false, true, false, true, 0, 3) == 1
-    val ok = unfusedPruned and shanDownPruned and primaryBeforeFallback and recoveryPreserved
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        conservationFrontierPrunes: tel.conservationFrontierPrunes + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        conservationFrontierDowngradesAdmitted: saf.conservationFrontierDowngradesAdmitted + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = (stratifiedFrontierRank(true, true, true, false, false, true, 0, 1) == 9) and
+             (stratifiedFrontierRank(true, true, false, true, false, false, 1, 2) == 9) and
+             (stratifiedFrontierRank(true, true, false, false, false, false, 3, 2) <
+              stratifiedFrontierRank(true, true, false, false, false, true, 0, 1)) and
+             (stratifiedFrontierRank(false, true, false, true, false, true, 0, 3) == 1)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, conservationFrontierPrunes: tel.conservationFrontierPrunes + (if (ok) 1 else 0) },
+      saf' = { ...saf, conservationFrontierDowngradesAdmitted: saf.conservationFrontierDowngradesAdmitted + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 33: Baseline-Ghost-Free Dynamic Causal Factor-Cone Multiplier (Kontinuum Thm 36)
   action attack33BaselineGhostFreeFactorCone = {
-    val structExactOne = ghostFreeAxisMultMilli(true, true, true, false, true, 3500) == 1000
-    val interiorDefaultKept = ghostFreeAxisMultMilli(true, false, true, false, true, 1500) == 1150
-    val ok = structExactOne and interiorDefaultKept
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        baselineGhostConeShrinkages: tel.baselineGhostConeShrinkages + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        baselineGhostConeInflations: saf.baselineGhostConeInflations + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = (ghostFreeAxisMultMilli(true, true, true, false, true, 3500) == 1000) and
+             (ghostFreeAxisMultMilli(true, false, true, false, true, 1500) == 1150)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, baselineGhostConeShrinkages: tel.baselineGhostConeShrinkages + (if (ok) 1 else 0) },
+      saf' = { ...saf, baselineGhostConeInflations: saf.baselineGhostConeInflations + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 34: Unified Multi-Metric Ambiguity-Band Two-Window SLA Confirmation (Lab Thm 22 & Kontinuum Thm 39)
   action attack34MultiMetricAmbiguityConfirmation = {
-    // Borderline speedup (7.05x vs 7.00x target, +0.7% < +8%) with calm jitter (1.20x <= 1.325x)
-    val borderlineTriggers = multiMetricAmbiguityTriggered(1200, 1500, 7050, 7000, 5530, 5500, 73000, 0, 80)
-    // Clear-margin schedule (8.00x >= 7.56x, 6.20x >= 5.94x, calm jitter 1.15x <= 1.325x) skips Window 2
-    val clearSkips = not(multiMetricAmbiguityTriggered(1150, 1500, 8000, 7000, 6200, 5500, 73000, 0, 80))
-    val ok = borderlineTriggers and clearSkips
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        multiMetricAmbiguityCatches: tel.multiMetricAmbiguityCatches + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        borderlineThroughputSlips: saf.borderlineThroughputSlips + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = multiMetricAmbiguityTriggered(1200, 1500, 7050, 7000, 5530, 5500, 73000, 0, 80) and
+             not(multiMetricAmbiguityTriggered(1150, 1500, 8000, 7000, 6200, 5500, 73000, 0, 80))
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, multiMetricAmbiguityCatches: tel.multiMetricAmbiguityCatches + (if (ok) 1 else 0) },
+      saf' = { ...saf, borderlineThroughputSlips: saf.borderlineThroughputSlips + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 35: Quarantine-Punctured Orthogonal Neighborhood Escape (Kontinuum Thm 37)
   action attack35QuarantinePuncturedEscape = {
-    val distantEscapes = quarantinePuncturedEscapeCount(5, true, true, true, true) >= 1
-    val uncleanedBlocked = quarantinePuncturedEscapeCount(5, false, true, true, true) == 0
-    val downgradeBlocked = quarantinePuncturedEscapeCount(5, true, true, true, false) == 0
-    val ok = distantEscapes and uncleanedBlocked and downgradeBlocked
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        quarantinePuncturedEscapes: tel.quarantinePuncturedEscapes + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        distantQuarantineEscapeMisses: saf.distantQuarantineEscapeMisses + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = (quarantinePuncturedEscapeCount(5, true, true, true, true) >= 1) and
+             (quarantinePuncturedEscapeCount(5, false, true, true, true) == 0) and
+             (quarantinePuncturedEscapeCount(5, true, true, true, false) == 0)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, quarantinePuncturedEscapes: tel.quarantinePuncturedEscapes + (if (ok) 1 else 0) },
+      saf' = { ...saf, distantQuarantineEscapeMisses: saf.distantQuarantineEscapeMisses + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 36: Admissibility-Stratified Composite-First Frontier Ordering (Kontinuum Thm 38)
   action attack36CompositeFirstFrontierOrdering = {
-    val admCompositeFirst = stratifiedM1SlotCode(true, false, false, true) == 2
-    val inadmRecoveryFirst = stratifiedM1SlotCode(false, false, true, true) == 1
-    val quarantineDominates = stratifiedM1SlotCode(true, true, false, true) == 0
-    val ok = admCompositeFirst and inadmRecoveryFirst and quarantineDominates
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        compositeFirstFrontierWins: tel.compositeFirstFrontierWins + (if (ok) 1 else 0),
-      },
-      saf' = { ...saf,
-        frontierPriorityInversions: saf.frontierPriorityInversions + (if (not(ok)) 1 else 0),
-      },
-    }
+    val ok = (stratifiedM1SlotCode(true, false, false, true) == 2) and
+             (stratifiedM1SlotCode(false, false, true, true) == 1) and
+             (stratifiedM1SlotCode(true, true, false, true) == 0)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, compositeFirstFrontierWins: tel.compositeFirstFrontierWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, frontierPriorityInversions: saf.frontierPriorityInversions + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 37: Feasibility-First Transfer Gate on Inadmissible Incumbents (Kontinuum Thm 40)
   action attack37FeasibilityFirstTransferGate = {
     val ok = not(feasibilityFirstTransferAdmitted(false, false)) and feasibilityFirstTransferAdmitted(true, false)
-    all {
-      not(core.halted), core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, inadmissibleTransferHijacksBlocked: tel.inadmissibleTransferHijacksBlocked + (if (ok) 1 else 0) },
-      saf' = { ...saf, inadmissibleTransferHijacksAdmitted: saf.inadmissibleTransferHijacksAdmitted + (if (not(ok)) 1 else 0) },
-    }
+      saf' = { ...saf, inadmissibleTransferHijacksAdmitted: saf.inadmissibleTransferHijacksAdmitted + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 38: Stutter-Invariant Informative Boundary Cut (Lab Thm 23)
   action attack38BoundaryCutStutterImmunity = {
     val ok = not(boundaryCutStutterHalts(true, true, 1, 2)) and boundaryCutStutterHalts(false, true, 1, 2)
-    all {
-      not(core.halted), core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, boundaryCutStutterImmunities: tel.boundaryCutStutterImmunities + (if (ok) 1 else 0) },
-      saf' = { ...saf, boundaryCutFalseStutterAborts: saf.boundaryCutFalseStutterAborts + (if (not(ok)) 1 else 0) },
-    }
+      saf' = { ...saf, boundaryCutFalseStutterAborts: saf.boundaryCutFalseStutterAborts + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 39: Taboo-Free Dual Anchor-Escape & Shannon-Backoff Repair (Kontinuum Thm 41)
@@ -708,11 +644,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     val ok = (dualAnchorEscapeMode(3, true, false, true, true) == 2) and
              (dualAnchorEscapeMode(2, false, false, true, true) == 1) and
              (dualAnchorEscapeMode(3, true, true, true, true) == 0)
-    all {
-      not(core.halted), core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, tabooFreeAnchorBackoffRepairs: tel.tabooFreeAnchorBackoffRepairs + (if (ok) 1 else 0) },
-      saf' = { ...saf, tabooContaminatedAnchorEscapes: saf.tabooContaminatedAnchorEscapes + (if (not(ok)) 1 else 0) },
-    }
+      saf' = { ...saf, tabooContaminatedAnchorEscapes: saf.tabooContaminatedAnchorEscapes + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 40: Escape-Preserving & Bottleneck-Aligned Transfer Gate (Kontinuum Thm 42)
@@ -720,11 +654,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     val ok = (bottleneckAlignedSelectCode(true, true, true, true, false) == 0) and
              (bottleneckAlignedSelectCode(false, true, true, true, false) == 2) and
              (bottleneckAlignedSelectCode(false, false, false, true, false) == 3)
-    all {
-      not(core.halted), core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, bottleneckAlignedTransferWins: tel.bottleneckAlignedTransferWins + (if (ok) 1 else 0) },
-      saf' = { ...saf, nonShannonTransferPreemptions: saf.nonShannonTransferPreemptions + (if (not(ok)) 1 else 0) },
-    }
+      saf' = { ...saf, nonShannonTransferPreemptions: saf.nonShannonTransferPreemptions + (if (not(ok)) 1 else 0) } }
   }
 
   // Attack 41: Empirical Ceteris-Paribus Factor-Cone Axis Multiplier Envelope (Kontinuum Thm 43)
@@ -732,11 +664,48 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     val hi = empiricalAxisMultMilli(2000, 1450)
     val lo = empiricalAxisMultMilli(1500, 1020)
     val ok = (hi >= 1450) and (hi <= 2000) and (lo >= 1120) and (lo < 1300)
-    all {
-      not(core.halted), core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, empiricalFactorConeAdjustments: tel.empiricalFactorConeAdjustments + (if (ok) 1 else 0) },
-      saf' = { ...saf, empiricalConeSensitivityViolations: saf.empiricalConeSensitivityViolations + (if (not(ok)) 1 else 0) },
-    }
+      saf' = { ...saf, empiricalConeSensitivityViolations: saf.empiricalConeSensitivityViolations + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 42: Multi-Epoch Admissible & Quarantine-Disjoint Fallback (Kontinuum Thm 44)
+  action attack42MultiEpochFallbackDisjointness = {
+    val ok = not(safeHistoricalFallbackAdmissible(20, true, false, true, false, true, 540)) and
+             not(safeHistoricalFallbackAdmissible(120, true, false, true, true, false, 10)) and
+             safeHistoricalFallbackAdmissible(20, true, false, false, false, false, 10)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, safeMultiEpochFallbacks: tel.safeMultiEpochFallbacks + (if (ok) 1 else 0) },
+      saf' = { ...saf, unsafeFallbackResurrections: saf.unsafeFallbackResurrections + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 43: Cleanliness-Stratified Lexicographic Quarantined-Anchor Selection (Kontinuum Thm 45)
+  action attack43CleanlinessStratifiedAnchorSelection = {
+    val ok = stratifiedAnchorBeats(20, 0, 10, true, 168, 1, 540, false, 150) and
+             not(stratifiedAnchorBeats(20, 1, 540, false, 150, 0, 10, true, 168)) and
+             stratifiedAnchorBeats(20, 1, 540, false, 150, 1, 540, false, 170)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, cleanAnchorDominanceWins: tel.cleanAnchorDominanceWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, tabooAnchorShadowingViolations: saf.tabooAnchorShadowingViolations + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 44: Hardware-Persistent Quarantine Survival Across Contract Relaxation (Kontinuum Thm 46)
+  action attack44HwQuarantineSurvivalAcrossRelaxation = {
+    val ok = not(soundEligibleAfterContractRev(true, 10, 100)) and
+             soundEligibleAfterContractRev(false, 50, 100) and
+             not(soundEligibleAfterContractRev(false, 540, 100))
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, hwQuarantineSurvivalsAndRdUnlocks: tel.hwQuarantineSurvivalsAndRdUnlocks + (if (ok) 1 else 0) },
+      saf' = { ...saf, hwQuarantineResurrectionsOnRelax: saf.hwQuarantineResurrectionsOnRelax + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 45: Evidence-Rank Monotone 4D Silicon-Law Pareto Dominance (Kontinuum Thm 47)
+  action attack45EvidenceRankMonotoneLawDominance = {
+    val ok = not(sound4dLawDominates(2, false, 0, 1050, 9000, 3, true, 0, 1050, 3400)) and
+             sound4dLawDominates(3, true, 0, 1020, 4200, 3, true, 0, 1050, 3400)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, evidenceRankMonotoneLawProtections: tel.evidenceRankMonotoneLawProtections + (if (ok) 1 else 0) },
+      saf' = { ...saf, unsealedPoisonLawErasures: saf.unsealedPoisonLawErasures + (if (not(ok)) 1 else 0) } }
   }
 
   action step = any {
@@ -781,6 +750,10 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack39TabooFreeAnchorRepairEscape,
     attack40BottleneckAlignedTransferGate,
     attack41EmpiricalFactorConeEnvelope,
+    attack42MultiEpochFallbackDisjointness,
+    attack43CleanlinessStratifiedAnchorSelection,
+    attack44HwQuarantineSurvivalAcrossRelaxation,
+    attack45EvidenceRankMonotoneLawDominance,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

@@ -18,8 +18,10 @@
 (import (only-in :clan/poo/object .@ .call .ref .slot?)
         (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         "types.ss"
         "causal-context.ss"
+        "constraint-revision.ss"
         "halt-target-envelope.ss")
 
 (export
@@ -208,18 +210,48 @@
         (glp-confirm-incumbent-matrix! sess confirm-ht)
         snap))))
 
+;; Multi-Epoch Admissible & Quarantine-Disjoint Historical Fallback
+;; (`MultiEpochAndQuarantineSafety.lean` Theorem 44):
+;; Excludes latest quarantined config, ALL prior hardware-quarantined or
+;; current-epoch banned configs, active-taboo configs, and prior-epoch
+;; configs exceeding the current spec's Rate-Distortion error budget.
 (def (glp-select-safe-historical-report (sess : opt-session) (quarantined-cfg : :list))
-  (let* ((base-rep (opt-session-baseline-report sess))
-         (spec     (opt-session-spec sess))
-         (axes     (.@ spec factor-axes))
-         (q-canon  (operator-config-merge axes quarantined-cfg '())))
+  (let* ((base-rep  (opt-session-baseline-report sess))
+         (spec      (opt-session-spec sess))
+         (axes      (.@ spec factor-axes))
+         (rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
+         (q-canon   (operator-config-merge axes quarantined-cfg '()))
+         (lsess     (opt-session-lineage-session sess))
+         (bans      (and (causal-lineage-session? lsess)
+                         (causal-lineage-session-immortal-bans lsess)))
+         (crev      (causal-opt-constraint-rev sess)))
     (let lp ((rs (opt-session-eval-reports-rev sess)) (best #f) (best-us +inf.0))
       (if (null? rs)
         (or best base-rep)
-        (let* ((r    (car rs))
-               (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
-               (lat  (exact->inexact (OperatorEvalReport-latency-us r))))
-          (if (and (glp-report-clean? r) (not (equal? rcfg q-canon)) (fl< lat best-us))
+        (let* ((r     (car rs))
+               (rcfg  (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
+               (lat   (exact->inexact (OperatorEvalReport-latency-us r)))
+               (r-err (exact->inexact (OperatorEvalReport-max-abs-err r)))
+               (br    (and bans (hash-get bans (causal-opt-cfg-fp60 rcfg crev))))
+               (ban?  (and (string? br)
+                           (not (string=? br "observed-promoted"))
+                           (not (string=? br "revised-incumbent"))
+                           (not (string=? br "observed-baseline"))
+                           (not (string=? br "revised-baseline"))))
+               (tab?  (let lp-a ((xs axes))
+                        (and (pair? xs)
+                             (let* ((ax (car xs))
+                                    (nm (OperatorFactorAxis-name ax))
+                                    (dv (OperatorFactorAxis-default-value ax)))
+                               (or (causal-opt-axis-taboo? sess nm (operator-config-ref rcfg nm dv))
+                                   (lp-a (cdr xs))))))))
+          (if (and (glp-report-clean? r)
+                   (not (equal? rcfg q-canon))
+                   (not (causal-opt-hw-quarantined? sess rcfg))
+                   (not ban?)
+                   (not tab?)
+                   (fl<= r-err rd-budget)
+                   (fl< lat best-us))
             (lp (cdr rs) r lat)
             (lp (cdr rs) best best-us)))))))
 

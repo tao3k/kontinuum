@@ -139,31 +139,36 @@
          (cid       (string-append "OPT:CONSTRAINT:" (number->string next-rev)))
          (lsess     (opt-session-lineage-session sess))
          (idx       (opt-session-causal-index sess))
-         ;; Re-evaluate old incumbent & historical configs under tightened `new-spec`
+         ;; Re-evaluate old incumbent & historical configs under `new-spec`.
+         ;; Hardware-persistent runtime quarantines survive ALL contract revisions
+         ;; (Lean Thm 46); purely contract-scoped RD configs unlock on relaxation!
+         (old-hwq?  (causal-opt-hw-quarantined? sess old-inc))
          (old-reval (evaluate-operator-candidate new-spec old-inc))
-         (old-ok?   (%cr-report-admissible? old-reval))
+         (old-ok?   (and (not old-hwq?) (%cr-report-admissible? old-reval)))
          (best-cfg  (if old-ok? old-inc base-cfg))
          (best-rep  (if old-ok? old-reval base-rep))
-         (bad-revs  (if old-ok? '() (list (cons old-inc old-reval))))
+         (bad-revs  (if (or old-ok? old-hwq?) '() (list (cons old-inc old-reval))))
+         (hwq-cfgs  (if old-hwq? (list old-inc) '()))
          (seen-cfgs (make-hash-table)))
     (hash-put! seen-cfgs (%cr-sexpr->str base-cfg) #t)
     (hash-put! seen-cfgs (%cr-sexpr->str old-inc) #t)
-    ;; Recover fastest historical schedule that STILL satisfies `new-spec`
-    ;; while retaining proven inadmissible witnesses under the tightened contract.
+    ;; Recover fastest non-hardware-quarantined historical schedule admissible under `new-spec`
     (for-each
       (lambda (hrep)
         (let* ((hcfg (operator-config-merge axes (OperatorEvalReport-config-alist hrep) '()))
                (hk   (%cr-sexpr->str hcfg)))
           (unless (hash-key? seen-cfgs hk)
             (hash-put! seen-cfgs hk #t)
-            (let ((r (evaluate-operator-candidate new-spec hcfg)))
-              (if (%cr-report-admissible? r)
-                (when (or (not (%cr-report-admissible? best-rep))
-                          (fl< (OperatorEvalReport-latency-us r)
-                               (OperatorEvalReport-latency-us best-rep)))
-                  (set! best-cfg hcfg)
-                  (set! best-rep r))
-                (set! bad-revs (cons (cons hcfg r) bad-revs)))))))
+            (if (causal-opt-hw-quarantined? sess hcfg)
+              (set! hwq-cfgs (cons hcfg hwq-cfgs))
+              (let ((r (evaluate-operator-candidate new-spec hcfg)))
+                (if (%cr-report-admissible? r)
+                  (when (or (not (%cr-report-admissible? best-rep))
+                            (fl< (OperatorEvalReport-latency-us r)
+                                 (OperatorEvalReport-latency-us best-rep)))
+                    (set! best-cfg hcfg)
+                    (set! best-rep r))
+                  (set! bad-revs (cons (cons hcfg r) bad-revs))))))))
       (opt-session-eval-reports-rev sess))
     ;; Seal Rank-3 Evidence & Lineage step for the constraint-revised incumbent
     (%cr-seal-evidence! lsess iter next-rev spec-id best-cfg best-rep)
@@ -217,6 +222,7 @@
            (tht        (opt-session-taboo-ht sess)))
       (hash-put! tried-ht (%cr-sexpr->str base-cfg) #t)
       (hash-put! tried-ht (%cr-sexpr->str best-cfg) #t)
+      (for-each (lambda (qcfg) (hash-put! tried-ht (%cr-sexpr->str qcfg) #t)) hwq-cfgs)
       (hash-clear! tht)
       ;; Preserve proven negative witnesses from re-evaluation under tightened `new-spec`:
       ;; ban each newly inadmissible config under `next-rev`, and record a Pillar-1

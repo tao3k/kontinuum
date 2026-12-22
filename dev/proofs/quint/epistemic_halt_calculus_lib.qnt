@@ -90,6 +90,10 @@ module epistemic_halt_calculus_lib {
     tabooFreeAnchorBackoffRepairs: int,
     bottleneckAlignedTransferWins: int,
     empiricalFactorConeAdjustments: int,
+    safeMultiEpochFallbacks: int,
+    cleanAnchorDominanceWins: int,
+    hwQuarantineSurvivalsAndRdUnlocks: int,
+    evidenceRankMonotoneLawProtections: int,
   }
 
   type SafetyViolations = {
@@ -141,6 +145,10 @@ module epistemic_halt_calculus_lib {
     tabooContaminatedAnchorEscapes: int,
     nonShannonTransferPreemptions: int,
     empiricalConeSensitivityViolations: int,
+    unsafeFallbackResurrections: int,
+    tabooAnchorShadowingViolations: int,
+    hwQuarantineResurrectionsOnRelax: int,
+    unsealedPoisonLawErasures: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -331,6 +339,45 @@ module epistemic_halt_calculus_lib {
     val floored = if (padded > 1120) padded else 1120
     if (priorMilli < floored) priorMilli else floored
 
+  // Multi-Epoch Admissible & Quarantine-Disjoint Fallback (Kontinuum Thm 44)
+  pure def safeHistoricalFallbackAdmissible(
+    curRdBudgetMilli: int, histClean: bool, isLatestQ: bool,
+    isPrevBan: bool, isHwQ: bool, hasTaboo: bool, obsErrMilli: int
+  ): bool =
+    histClean and not(isLatestQ) and not(isPrevBan) and not(isHwQ)
+      and not(hasTaboo) and (obsErrMilli <= curRdBudgetMilli)
+
+  // Cleanliness-Stratified Lexicographic Quarantined-Anchor Tier (Kontinuum Thm 45)
+  pure def quarantinedAnchorTier(
+    curRdBudgetMilli: int, tabooCnt: int, obsErrMilli: int, isRuntimeQ: bool
+  ): int =
+    if (tabooCnt == 0 and obsErrMilli <= curRdBudgetMilli and isRuntimeQ) 0
+    else if (tabooCnt == 1) 1
+    else 2
+
+  pure def stratifiedAnchorBeats(
+    curRdBudgetMilli: int,
+    tabooA: int, errA: int, rtA: bool, latA: int,
+    tabooB: int, errB: int, rtB: bool, latB: int
+  ): bool =
+    val ta = quarantinedAnchorTier(curRdBudgetMilli, tabooA, errA, rtA)
+    val tb = quarantinedAnchorTier(curRdBudgetMilli, tabooB, errB, rtB)
+    if (ta != tb) ta < tb else latA < latB
+
+  // Hardware-Persistent Quarantine Survival vs. RD Relaxation Unlock (Kontinuum Thm 46)
+  pure def soundEligibleAfterContractRev(
+    isHwQ: bool, obsErrMilli: int, newRdBudgetMilli: int
+  ): bool =
+    not(isHwQ) and (obsErrMilli <= newRdBudgetMilli)
+
+  // Evidence-Rank Monotone 4D Silicon-Law Pareto Dominance (Kontinuum Thm 47)
+  pure def sound4dLawDominates(
+    rankA: int, sealedA: bool, errA: int, jrA: int, gainA: int,
+    rankB: int, sealedB: bool, errB: int, jrB: int, gainB: int
+  ): bool =
+    (not(sealedB) or sealedA) and (rankA >= rankB) and
+    (errA <= errB) and (jrA <= jrB) and (gainA >= gainB)
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -365,6 +412,8 @@ module epistemic_halt_calculus_lib {
     compositeFirstFrontierWins: 0, inadmissibleTransferHijacksBlocked: 0,
     boundaryCutStutterImmunities: 0, tabooFreeAnchorBackoffRepairs: 0,
     bottleneckAlignedTransferWins: 0, empiricalFactorConeAdjustments: 0,
+    safeMultiEpochFallbacks: 0, cleanAnchorDominanceWins: 0,
+    hwQuarantineSurvivalsAndRdUnlocks: 0, evidenceRankMonotoneLawProtections: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -388,6 +437,8 @@ module epistemic_halt_calculus_lib {
     inadmissibleTransferHijacksAdmitted: 0,
     boundaryCutFalseStutterAborts: 0, tabooContaminatedAnchorEscapes: 0,
     nonShannonTransferPreemptions: 0, empiricalConeSensitivityViolations: 0,
+    unsafeFallbackResurrections: 0, tabooAnchorShadowingViolations: 0,
+    hwQuarantineResurrectionsOnRelax: 0, unsealedPoisonLawErasures: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -415,6 +466,8 @@ module epistemic_halt_calculus_lib {
     s.frontierPriorityInversions == 0, s.inadmissibleTransferHijacksAdmitted == 0,
     s.boundaryCutFalseStutterAborts == 0, s.tabooContaminatedAnchorEscapes == 0,
     s.nonShannonTransferPreemptions == 0, s.empiricalConeSensitivityViolations == 0,
+    s.unsafeFallbackResurrections == 0, s.tabooAnchorShadowingViolations == 0,
+    s.hwQuarantineResurrectionsOnRelax == 0, s.unsealedPoisonLawErasures == 0,
   }
 
   pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
@@ -449,5 +502,7 @@ module epistemic_halt_calculus_lib {
     t.compositeFirstFrontierWins >= 1, t.inadmissibleTransferHijacksBlocked >= 1,
     t.boundaryCutStutterImmunities >= 1, t.tabooFreeAnchorBackoffRepairs >= 1,
     t.bottleneckAlignedTransferWins >= 1, t.empiricalFactorConeAdjustments >= 1,
+    t.safeMultiEpochFallbacks >= 1, t.cleanAnchorDominanceWins >= 1,
+    t.hwQuarantineSurvivalsAndRdUnlocks >= 1, t.evidenceRankMonotoneLawProtections >= 1,
   }
 }

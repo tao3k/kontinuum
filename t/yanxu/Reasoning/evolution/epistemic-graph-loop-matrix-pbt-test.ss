@@ -1742,4 +1742,109 @@
           ;; `tg-size` (low empirical gain 1.02x -> 1.12x) * `vec-width` (unprobed prior 1.5x) = 1.68 < 1.30 * 1.5 = 1.95!
           (check (< (.@ c-emp non-shannon-remaining-mult) 1.75) => #t)
           (check (>= (.@ c-emp non-shannon-remaining-mult) 1.65) => #t))))
+
+    (test-case "30. Multi-Epoch Fallback Disjointness, Clean-Anchor Dominance, HW Quarantine Survival & 4D Law Dominance (Theorems 44-47)"
+      (let* ((mk-spec
+               (lambda (rd-bud)
+                 (.o (:: @ [OperatorVerificationSpec.])
+                   (operator-name 'MultiEpochMockSpec.)
+                   (backend 'apple-metal)
+                   (max-abs-err-budget rd-bud)
+                   (min-non-regression-ratio 0.96)
+                   (min-improvement-ratio 1.02)
+                   (peak-bandwidth-gb-s 180.0)
+                   (peak-cache-bandwidth-gb-s 450.0)
+                   (peak-tflops 10.0)
+                   (workload-flops 58720256)
+                   (logical-unfused-bytes 117456896)
+                   (entropy-floor-bytes 16793600)
+                   (logical-bits-per-elem 32.0)
+                   (coding-axis-name 'coding-mode)
+                   (baseline-config '((arena-mode . unfused) (coding-mode . fp32-raw) (tg-size . 64) (vec-width . 1)))
+                   (factor-axes
+                     (list (make-operator-factor-axis 'arena-mode '(unfused persistent) 'unfused 'fusion "arena")
+                           (make-operator-factor-axis 'coding-mode '(fp32-raw fp16-packed int8-affine q4-block32) 'fp32-raw 'shannon-coding "coding")
+                           (make-operator-factor-axis 'tg-size '(64 128 256 512) 64 'occupancy "tg")
+                           (make-operator-factor-axis 'vec-width '(1 2 4) 1 'vectorization "vec")))
+                   (.config-bits-per-elem :=
+                     (lambda (cfg)
+                       (case (operator-config-ref cfg 'coding-mode 'fp32-raw)
+                         ((q4-block32) 4.5) ((int8-affine) 8.0) ((fp16-packed) 16.0) (else 32.0))))
+                   (.evaluate-candidate :=
+                     (lambda (cfg)
+                       (let* ((am  (operator-config-ref cfg 'arena-mode 'unfused))
+                              (cm  (operator-config-ref cfg 'coding-mode 'fp32-raw))
+                              (tg  (operator-config-ref cfg 'tg-size 64))
+                              (vw  (operator-config-ref cfg 'vec-width 1))
+                              (err (case cm ((q4-block32) 0.54) ((int8-affine) 0.05) ((fp16-packed) 0.01) (else 0.0)))
+                              (lat (fl* (if (eq? am 'persistent) 0.50 1.0)
+                                        (fl* (case cm ((q4-block32) 300.0) ((int8-affine) 360.0) ((fp16-packed) 440.0) (else 800.0))
+                                             (fl* (case tg ((512) 0.78) ((256) 0.80) ((128) 0.85) (else 1.0))
+                                                  (case vw ((4) 0.90) ((2) 0.92) (else 1.0)))))))
+                         (make-operator-eval-report
+                           'MultiEpochMockSpec. 'apple-metal cfg
+                           compile-ok?: #t audit-ok?: #t parity-ok?: (fl<= err rd-bud)
+                           max-abs-err: err nan-inf-count: 0
+                           latency-us: lat tail-latency-us: (fl* lat 1.08)
+                           achieved-gb-s: (fl/ 60000.0 lat)
+                           memory-bytes: (if (eq? am 'persistent) 32000000 64000000)
+                           launch-count: (if (eq? am 'persistent) 1 2)
+                           pipe-bubble-pct: 2.0 sfu-op-count: 0 reg-reread-count: 0)))))))
+             (draft-spec  (mk-spec 0.75))
+             (strict-spec (mk-spec 0.02))
+             (relax-spec  (mk-spec 0.10))
+             (sess        (create-opt-session draft-spec))
+             (q4-cfg      '((arena-mode . persistent) (coding-mode . q4-block32) (tg-size . 512) (vec-width . 4)))
+             (fp16-cfg    '((arena-mode . persistent) (coding-mode . fp16-packed) (tg-size . 512) (vec-width . 4)))
+             (int8-cfg    '((arena-mode . persistent) (coding-mode . int8-affine) (tg-size . 512) (vec-width . 4))))
+        ;; Epoch 0 (`DraftRd 0.75`): promote `q4-block32` (`lat ~ 105us`, `err=0.54`)
+        (opt-step! sess (make-opt-proposal 'e0 q4-cfg "e0-q4" "" #t))
+        ;; Epoch 1 (`StrictRd 0.02`): tighten -> `q4-block32` banned + RD-tabooed; evaluate `int8-affine` (RD-tabooed) and promote `fp16-packed` (`lat ~ 154us`)
+        (opt-session-revise-constraint! sess strict-spec constraint-label: "thm44-tighten")
+        (opt-step! sess (make-opt-proposal 'e1-bad int8-cfg "e1-int8-rd-cut" "" #t))
+        (opt-step! sess (make-opt-proposal 'e1-ok fp16-cfg "e1-fp16-win" "" #t))
+        (check (opt-session-incumbent-config sess) => fp16-cfg)
+        ;; 30a & 30b. Theorems 44 & 45: Runtime quarantine on `fp16-cfg` under `StrictRd 0.02`!
+        ;; Fallback MUST NOT resurrect RD-violating `q4-cfg` (`err=0.54 > 0.02`), AND frontier MUST
+        ;; select Tier-0 clean quarantined `fp16-cfg` over faster Tier-1 tabooed `q4-cfg`!
+        (causal-opt-mark-hw-quarantine! sess fp16-cfg "rt-jitter-breach")
+        (let ((fb (glp-select-safe-historical-report sess fp16-cfg)))
+          (check (not (equal? (OperatorEvalReport-config-alist fb) q4-cfg)) => #t)
+          (check (not (equal? (OperatorEvalReport-config-alist fb) fp16-cfg)) => #t)
+          (check (fl<= (exact->inexact (OperatorEvalReport-max-abs-err fb)) 0.02) => #t)
+          (set! (opt-session-incumbent-report sess) fb)
+          (set! (opt-session-incumbent-config sess) (OperatorEvalReport-config-alist fb)))
+        (let* ((fr (causal-optimizer-action-frontier sess max-moves: 8))
+               (m1 (car fr)))
+          (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
+          ;; Clean Tier-0 `fp16-packed` anchor dominates faster tabooed `q4-block32`!
+          (check (operator-config-ref (causal-frontier-move-target-config m1) 'coding-mode #f) => 'fp16-packed)
+          ;; Promote orthogonal neighbor `fp16-2`, then quarantine `fp16-2` too -> double quarantine
+          ;; fallback MUST exclude BOTH `fp16-cfg` AND `fp16-2`!
+          (let ((fp16-2 (causal-frontier-move-target-config m1)))
+            (opt-step! sess (make-opt-proposal 'e2 fp16-2 "e2-orth" "" #t))
+            (causal-opt-mark-hw-quarantine! sess fp16-2 "rt-second-jitter")
+            (let ((fb2 (glp-select-safe-historical-report sess fp16-2)))
+              (check (not (equal? (OperatorEvalReport-config-alist fb2) fp16-cfg)) => #t)
+              (check (not (equal? (OperatorEvalReport-config-alist fb2) fp16-2)) => #t)
+              (check (not (equal? (OperatorEvalReport-config-alist fb2) q4-cfg)) => #t))))
+        ;; 30c. Theorem 46: Relax RD `0.02 -> 0.10`!
+        ;; `int8-affine` taboo MUST retract & unlock, while hardware-quarantined `fp16-cfg` MUST remain excluded!
+        (opt-session-revise-constraint! sess relax-spec constraint-label: "thm46-relax")
+        (check (causal-opt-axis-taboo? sess 'coding-mode 'int8-affine) => #f)
+        (check (causal-opt-hw-quarantined? sess fp16-cfg) => #t)
+        (check (causal-opt-config-tried? sess fp16-cfg) => #t)
+        (check (not (equal? (opt-session-incumbent-config sess) fp16-cfg)) => #t)
+        (check (operator-config-ref (opt-session-incumbent-config sess) 'coding-mode #f) => 'int8-affine)
+        ;; 30d. Theorem 47: 4D Trust-Monotone Silicon-Law Pareto Dominance!
+        ;; Unsealed low-rank poison law (`gain=9.0`) MUST NOT erase Rank-3 SHA-256 law (`gain=3.4`)!
+        (let ((reg (create-silicon-law-registry)))
+          (check (silicon-law-registry-add!
+                   reg (make-silicon-law-record "P:RANK" 'BadOp 'apple-metal 'arena-mode 'fusion 'persistent 9.0 0.0 1.05 2 "" "c1"))
+                 => #t)
+          (check (silicon-law-registry-add!
+                   reg (make-silicon-law-record "C:R3" 'GoodOp 'apple-metal 'arena-mode 'fusion 'persistent 3.4 0.0 1.05 3 "sha256-ok" "c2"))
+                 => #t)
+          (let ((tel (silicon-law-registry-telemetry reg)))
+            (check (cdr (assq 'law-count tel)) => 2)))))
   ))

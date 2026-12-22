@@ -43,6 +43,9 @@
   +causal-opt-grounded-cone-sexpr+
   causal-opt-cfg-digest
   causal-opt-cfg-fp60
+  causal-opt-hw-quarantine-fp60
+  causal-opt-hw-quarantined?
+  causal-opt-mark-hw-quarantine!
   causal-opt-last-constraint-rev-iter
   causal-opt-taboo-key
   causal-opt-taboo-fp60
@@ -91,6 +94,25 @@
 (def (causal-opt-cfg-digest (cfg : :list)) => :string (%cc-fnv1a-hex (%cc-sexpr->str cfg)))
 (def (causal-opt-cfg-fp60 (cfg : :list) (rev : :fixnum := 0)) => :fixnum
   (%cc-fp60 (if (fx> rev 0) (string-append "opt-cfg-r" (number->string rev)) "opt-cfg") (%cc-sexpr->str cfg)))
+;; Epoch-invariant hardware-quarantine fingerprint (Lean Thm 46):
+;; persists across all bitemporal contract revisions (`crev -> crev + 1`).
+(def (causal-opt-hw-quarantine-fp60 (cfg : :list)) => :fixnum
+  (%cc-fp60 "opt-hw-quarantine" (%cc-sexpr->str cfg)))
+(def (causal-opt-hw-quarantined? (sess : opt-session) (cfg : :list)) => :boolean
+  (let ((lsess (opt-session-lineage-session sess)))
+    (if (and (causal-lineage-session? lsess)
+             (causal-lineage-fingerprint-banned? lsess (causal-opt-hw-quarantine-fp60 cfg)))
+      #t #f)))
+(def (causal-opt-mark-hw-quarantine! (sess : opt-session) (cfg : :list)
+                                     (reason : :string := "runtime-circuit-breaker-quarantined")) => :void
+  (let* ((lsess (opt-session-lineage-session sess))
+         (idx   (opt-session-causal-index sess))
+         (crev  (%cc-idx-constraint-rev idx (opt-session-iteration sess))))
+    (when (causal-lineage-session? lsess)
+      (causal-lineage-ban-fingerprint! lsess (causal-opt-hw-quarantine-fp60 cfg) reason)
+      (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 cfg crev) reason))
+    (hash-put! (opt-session-tried-configs-ht sess) (%cc-sexpr->str cfg) #t)
+    (void)))
 (def (%cc-idx-constraint-rev idx (iter : :fixnum)) => :fixnum
   (if (epistemic-org-graph-index? idx)
     (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
@@ -427,7 +449,8 @@
          (idx   (opt-session-causal-index sess))
          (iter  (opt-session-iteration sess))
          (crev  (%cc-idx-constraint-rev idx iter)))
-    (or (and (causal-lineage-session? lsess)
+    (or (causal-opt-hw-quarantined? sess cfg)
+        (and (causal-lineage-session? lsess)
              (causal-lineage-fingerprint-banned? lsess (causal-opt-cfg-fp60 cfg crev)))
         (and (epistemic-org-graph-index? idx)
              (pair? (epistemic-index-sexpr-select-node-ids

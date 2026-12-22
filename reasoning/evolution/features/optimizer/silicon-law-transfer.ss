@@ -139,12 +139,23 @@
     (make-completion-fifo-gate 'kont-silicon-law-registry)
     0 0 0 0 0 0 0))
 
-;; 3D Pareto Dominance for Multi-Witness Silicon Law Buckets
-;; (`EfficiencyCeilingHaltingSafety.lean` Attack 16a & Theorem 25):
-;; `a` dominates `b` iff `a` is no worse on RD error, no worse on tail jitter,
-;; and at least as fast in speedup (so noisy high-gain laws NEVER erase calm-tail laws!).
+;; Evidence-Rank Monotone 4D Pareto Dominance for Multi-Witness Silicon Law Buckets
+;; (`EfficiencyCeilingHaltingSafety.lean` Thm 25 & `MultiEpochAndQuarantineSafety.lean` Thm 47):
+;; `a` dominates `b` iff `a` is AT LEAST as trustworthy (`sealed(b) -> sealed(a)` and
+;; `rank(a) >= rank(b)`) AND no worse on RD error, tail jitter, and speedup — so an
+;; unsealed / low-rank poison law with fake high gain can NEVER erase a Rank-3 SHA-256 law!
+(def (%sl-law-sealed? (w : silicon-law-record)) => :boolean
+  (let ((dig (silicon-law-record-evidence-seal-digest w)))
+    (if (and (fx>= (silicon-law-record-evidence-rank w) 3)
+             (string? dig)
+             (fx> (string-length dig) 0))
+      #t #f)))
+
 (def (%sl-law-pareto-dominates? (a : silicon-law-record) (b : silicon-law-record)) => :boolean
-  (if (and (fl<= (silicon-law-record-observed-max-abs-err a)
+  (if (and (or (not (%sl-law-sealed? b)) (%sl-law-sealed? a))
+           (fx>= (silicon-law-record-evidence-rank a)
+                 (silicon-law-record-evidence-rank b))
+           (fl<= (silicon-law-record-observed-max-abs-err a)
                  (silicon-law-record-observed-max-abs-err b))
            (fl<= (silicon-law-record-observed-tail-jitter-ratio a)
                  (silicon-law-record-observed-tail-jitter-ratio b))

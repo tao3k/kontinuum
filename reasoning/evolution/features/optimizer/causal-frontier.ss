@@ -72,6 +72,12 @@
            (fx= (OperatorEvalReport-nan-inf-count rep) 0))
     #t #f))
 
+;; Cleanliness-Stratified Lexicographic Quarantined-Anchor Selection
+;; (`MultiEpochAndQuarantineSafety.lean` Theorem 45):
+;;   - Tier 0 (clean runtime-quarantined champion: 0 active taboos, RD-admissible
+;;     under current spec, hardware/runtime quarantine) STRICTLY dominates
+;;   - Tier 1 (single-tabooed contract-demoted anchor for Shannon backoff repair),
+;;   - breaking ties by lowest latency within each tier; multi-taboo (`>= 2`) excluded.
 (def (%cf-find-quarantined-anchor (sess : opt-session) (axes : :list) (inc-cfg : :list) (inc-rep : OperatorEvalReport))
   (let ((lsess (opt-session-lineage-session sess)))
     (if (not (causal-lineage-session? lsess))
@@ -79,26 +85,53 @@
       (let* ((bans      (causal-lineage-session-immortal-bans lsess))
              (idx       (opt-session-causal-index sess))
              (iter      (opt-session-iteration sess))
+             (spec      (opt-session-spec sess))
+             (rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
              (crev      (if (epistemic-org-graph-index? idx)
                           (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
                           0))
              (inc-canon (operator-config-merge axes inc-cfg '()))
              (inc-lat   (exact->inexact (OperatorEvalReport-latency-us inc-rep))))
-        (let lp ((rs (opt-session-eval-reports-rev sess)) (best-cfg #f) (best-lat inc-lat))
+        (let lp ((rs (opt-session-eval-reports-rev sess))
+                 (best-cfg #f) (best-tier 9) (best-lat inc-lat))
           (if (null? rs)
             best-cfg
             (let* ((r    (car rs))
                    (lat  (exact->inexact (OperatorEvalReport-latency-us r)))
                    (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
-                   (br   (hash-get bans (causal-opt-cfg-fp60 rcfg crev))))
+                   (br   (hash-get bans (causal-opt-cfg-fp60 rcfg crev)))
+                   (hwq? (causal-opt-hw-quarantined? sess rcfg))
+                   (qual-ban?
+                     (or hwq?
+                         (and (string? br)
+                              (not (string=? br "observed-promoted"))
+                              (not (string=? br "observed-rejected"))
+                              (not (string=? br "observed-baseline"))
+                              (not (string=? br "revised-baseline"))
+                              (not (string=? br "revised-incumbent"))))))
               (if (and (%cf-report-admissible? r)
-                       (fl< lat best-lat)
+                       (fl< lat inc-lat)
                        (not (equal? rcfg inc-canon))
-                       (string? br)
-                       (not (string=? br "observed-promoted"))
-                       (not (string=? br "observed-rejected")))
-                (lp (cdr rs) rcfg lat)
-                (lp (cdr rs) best-cfg best-lat)))))))))
+                       qual-ban?)
+                (let* ((tcnt  (let lp-a ((xs axes) (n 0))
+                                (if (null? xs) n
+                                  (let* ((ax (car xs))
+                                         (nm (OperatorFactorAxis-name ax))
+                                         (dv (OperatorFactorAxis-default-value ax)))
+                                    (lp-a (cdr xs)
+                                          (if (causal-opt-axis-taboo? sess nm (operator-config-ref rcfg nm dv))
+                                            (fx+ n 1) n))))))
+                       (rd-ok? (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-budget))
+                       (rt-q?  (or hwq? (and (string? br) (not (string=? br "constraint-revision-inadmissible")))))
+                       (tier   (cond ((and (fx= tcnt 0) rd-ok? rt-q?) 0)
+                                     ((fx= tcnt 1) 1)
+                                     (else 2))))
+                  (if (and (fx< tier 2)
+                           (or (fx< tier best-tier)
+                               (and (fx= tier best-tier) (fl< lat best-lat))))
+                    (lp (cdr rs) rcfg tier lat)
+                    (lp (cdr rs) best-cfg best-tier best-lat)))
+                (lp (cdr rs) best-cfg best-tier best-lat)))))))))
 
 ;; -------------------------------------------------------------------------
 ;; 1. Conservation-Law Admissibility-Gated Stratified Causal Action Frontier
