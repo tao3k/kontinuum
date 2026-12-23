@@ -12,10 +12,17 @@
 ;;; ZERO `eval`, and ZERO redundant Org edge properties (all graph relations
 ;;; live strictly in ISO/IEC 39075:2024 `INSERT` edges validated by `parse-gql`).
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .ref)
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim)
+        (only-in :std/time/date string->date date->string)
         (only-in :std/encoding/json read-json JSONReadOptions)
+        (only-in :orgize/languages/org/modules/org-edit/func
+                 make-org-section-spec
+                 org-edit-append-section
+                 org-apply-edits)
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
+                 org-scan-projection-document)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
@@ -23,6 +30,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
+        "./org-temporal-memory-dsl.ss"
         "./org-multi-doc-epistemic-corpus.ss"
         "./gql-ast-contract-validator.ss")
 
@@ -165,82 +173,34 @@
     (let ((out (get-output-string os)))
       (if (fx= (string-length out) 0) "sess_unknown" out))))
 
-(def (%month-name->num (m : :string)) => :fixnum
-  (let ((lo (string-downcase (string-trim m))))
-    (cond
-      ((or (string=? lo "jan") (string=? lo "january"))   1)
-      ((or (string=? lo "feb") (string=? lo "february"))  2)
-      ((or (string=? lo "mar") (string=? lo "march"))     3)
-      ((or (string=? lo "apr") (string=? lo "april"))     4)
-      ((string=? lo "may")                                5)
-      ((or (string=? lo "jun") (string=? lo "june"))      6)
-      ((or (string=? lo "jul") (string=? lo "july"))      7)
-      ((or (string=? lo "aug") (string=? lo "august"))    8)
-      ((or (string=? lo "sep") (string=? lo "sept") (string=? lo "september")) 9)
-      ((or (string=? lo "oct") (string=? lo "october"))  10)
-      ((or (string=? lo "nov") (string=? lo "november")) 11)
-      ((or (string=? lo "dec") (string=? lo "december")) 12)
-      (else 0))))
+(def +bench-date-formats+
+  '("%Y/%m/%d (%a) %H:%M"
+    "%Y/%m/%d %H:%M"
+    "%Y-%m-%d %H:%M"
+    "%Y/%m/%d"
+    "%Y-%m-%d"
+    "%I:%M %p on %e %B, %Y"
+    "%I:%M %p on %e %b, %Y"
+    "%I:%M %p on %e %B %Y"
+    "%I:%M %p on %e %b %Y"))
 
-(def (%split-digits-and-words (s : :string)) => :list
-  (let ((n (string-length s)) (acc '()))
-    (let lp ((i 0))
-      (if (fx>= i n)
-        (reverse acc)
-        (let ((c (string-ref s i)))
-          (cond
-            ((char-numeric? c)
-             (let d ((j (fx+ i 1)))
-               (if (and (fx< j n) (char-numeric? (string-ref s j)))
-                 (d (fx+ j 1))
-                 (begin (set! acc (cons (substring s i j) acc)) (lp j)))))
-            ((char-alphabetic? c)
-             (let w ((j (fx+ i 1)))
-               (if (and (fx< j n) (char-alphabetic? (string-ref s j)))
-                 (w (fx+ j 1))
-                 (begin (set! acc (cons (substring s i j) acc)) (lp j)))))
-            (else (lp (fx+ i 1)))))))))
+(def (%try-parse-bench-date (raw : :string))
+  (let ((s (string-trim raw)))
+    (if (fx= (string-length s) 0)
+      #f
+      (let lp ((fmts +bench-date-formats+))
+        (if (null? fmts)
+          #f
+          (let ((d (with-catch (lambda (_e) #f) (lambda () (string->date s (car fmts))))))
+            (if d d (lp (cdr fmts)))))))))
 
-(def (%pack-ts (yr : :integer) (mo : :integer) (dy : :integer) (hr : :integer) (mn : :integer)) => :integer
-  (+ (* yr 100000000) (* mo 1000000) (* dy 10000) (* hr 100) mn))
-
-;;; Parses community date strings into monotonic `YYYYMMDDHHMM` bitemporal timestamps:
-;;;   - LongMemEval: `"2023/05/25 (Thu) 20:21"` -> `202305252021`
-;;;   - LoCoMo:      `"1:56 pm on 8 May, 2023"` -> `202305081356`
-;;;   - ISO-like:    `"2023-05-25 20:21"`       -> `202305252021`
+;;; Parses community date strings via `:std/time/date` (`string->date`) into
+;;; monotonic `YYYYMMDDHHMM` bitemporal fixnums (ZERO hand-rolled month tables!).
 (def (ics-bench-date->bitemporal-ts (raw : :string) fallback: (fb : :integer := 202301010000)) => :integer
-  (let* ((toks (%split-digits-and-words raw))
-         (nums (filter (lambda (t) (and (fx> (string-length t) 0) (char-numeric? (string-ref t 0)))) toks)))
-    (cond
-      ;; LongMemEval / ISO: starts with 4-digit year (`2023`, `05`, `25`, `20`, `21`)
-      ((and (fx>= (length nums) 3) (fx= (string-length (car nums)) 4))
-       (let ((yr (or (string->number (list-ref nums 0)) 2023))
-             (mo (or (string->number (list-ref nums 1)) 1))
-             (dy (or (string->number (list-ref nums 2)) 1))
-             (hr (if (fx>= (length nums) 4) (or (string->number (list-ref nums 3)) 0) 0))
-             (mn (if (fx>= (length nums) 5) (or (string->number (list-ref nums 4)) 0) 0)))
-         (%pack-ts yr mo dy hr mn)))
-      ;; LoCoMo: `"1:56 pm on 8 May, 2023"` -> nums = (1 56 8 2023), month word + am/pm
-      ((fx>= (length nums) 4)
-       (let* ((hr0 (or (string->number (list-ref nums 0)) 0))
-              (mn  (or (string->number (list-ref nums 1)) 0))
-              (dy  (or (string->number (list-ref nums 2)) 1))
-              (yr  (or (string->number (list-ref nums 3)) 2023))
-              (pm? (let lp ((ts toks))
-                     (and (pair? ts)
-                          (or (string-ci=? (car ts) "pm") (lp (cdr ts))))))
-              (am? (let lp ((ts toks))
-                     (and (pair? ts)
-                          (or (string-ci=? (car ts) "am") (lp (cdr ts))))))
-              (hr  (cond ((and pm? (< hr0 12)) (+ hr0 12))
-                         ((and am? (= hr0 12)) 0)
-                         (else hr0)))
-              (mo  (let lp ((ts toks))
-                     (if (null? ts) 1
-                       (let ((m (%month-name->num (car ts))))
-                         (if (fx> m 0) m (lp (cdr ts))))))))
-         (%pack-ts yr mo dy hr mn)))
-      (else fb))))
+  (let ((d (%try-parse-bench-date raw)))
+    (if d
+      (or (string->number (date->string d "%Y%m%d%H%M")) fb)
+      fb)))
 
 ;; ============================================================================
 ;; 2. Official Community JSON Loaders (`LongMemEval` & `LoCoMo`)
@@ -442,37 +402,38 @@
                  ss.tags l1 ss.turns ss.is-pollution? ss.pollution-kind))))
          sessions)))
 
-;;; Compiles one community session into a canonical `.org` document (ZERO redundant
-;;; Org edge properties — all graph links live strictly in ISO GQL `INSERT` edges!).
+;;; Compiles one community session into a canonical `.org` document strictly via
+;;; Orgize's parser-verified AST engine (`make-org-section-spec` + `org-apply-edits`)
+;;; using native Org-mode `SCHEDULED: <YYYY-MM-DD HH:MM>` planning timestamps
+;;; (`Theorem ME-5b`: ZERO redundant `:VALID_FROM:`/`:TX_TIME:` or Org edge properties!).
 (def (ics-session->org-document (s : ics-memory-bench-session)) => :string
   (using (ss s :- ics-memory-bench-session)
-    (let* ((os   (open-output-string))
-           (prio (%auth->priority-cookie ss.authority))
-           (tags (if (pair? ss.tags)
-                   (string-append " :" (string-join ss.tags ":") ":")
-                   "")))
-      (display "* " os) (display prio os) (display " " os)
-      (display ss.session-id os) (display " — " os)
-      (display (%str-clean-line ss.date-str 48) os)
-      (display tags os) (newline os)
-      (display ":PROPERTIES:\n" os)
-      (display ":ID: " os) (display ss.session-id os) (newline os)
-      (display ":SESSION_DATE: " os) (display (%str-clean-line ss.date-str 64) os) (newline os)
-      (display ":VALID_FROM: " os) (display ss.valid-from-ts os) (newline os)
-      (display ":VALID_TO: 999912312359\n" os)
-      (display ":TX_TIME: " os) (display ss.valid-from-ts os) (newline os)
-      (display ":AUTHORITY: " os) (display ss.authority os) (newline os)
-      (display ":TENANT_DOMAIN: " os) (display ss.tenant os) (newline os)
-      (display ":L1_ABSTRACT: " os) (display (%str-clean-line ss.l1-abstract 360) os) (newline os)
-      (when (eq? ss.pollution-kind 'quarantined)
-        (display ":EPISTEMIC_MODE: what-if\n" os))
-      (display ":END:\n" os)
-      (for-each
-        (lambda (turn)
-          (display "- " os) (display (car turn) os) (display ": " os)
-          (display (%str-clean-line (cdr turn) 1200) os) (newline os))
-        ss.turns)
-      (get-output-string os))))
+    (let* ((sched (epistemic-org-format-timestamp ss.valid-from-ts active?: #t))
+           (props (let ((ps (list (cons "ID" ss.session-id)
+                                  (cons "SESSION_DATE" (%str-clean-line ss.date-str 64))
+                                  (cons "AUTHORITY" (number->string ss.authority))
+                                  (cons "TENANT_DOMAIN" ss.tenant)
+                                  (cons "L1_ABSTRACT" (%str-clean-line ss.l1-abstract 360)))))
+                    (if (eq? ss.pollution-kind 'quarantined)
+                      (append ps (list (cons "EPISTEMIC_MODE" "what-if")))
+                      ps)))
+           (body  (string-join
+                    (map (lambda (turn)
+                           (string-append "- " (car turn) ": " (%str-clean-line (cdr turn) 1200)))
+                         ss.turns)
+                    "\n"))
+           (title (string-append ss.session-id " — " (%str-clean-line ss.date-str 48)))
+           (spec  (make-org-section-spec
+                    1 title
+                    priority:   (epistemic-org-authority->priority ss.authority)
+                    tags:       ss.tags
+                    planning:   (epistemic-org-build-planning-pairs sched #f #f)
+                    properties: props
+                    body:       (if (fx> (string-length body) 0) body #f)))
+           (res   (org-apply-edits "" (list (org-edit-append-section spec))))
+           (out   (if (string? res) res (.ref res 'output))))
+      (org-scan-projection-document out)
+      out)))
 
 (def (%defeat-rel? (r : :symbol)) => :boolean
   (and (memq r '(supersedes contradicts resolves rectifies invalidates)) #t))
@@ -584,8 +545,8 @@
                 (hash-put! prev-by-tenant ten cid)
                 (if (and prev (not (string=? prev cid)))
                   (lp (cdr xs) prev-by-tenant
-                      (cons (string-append "INSERT (a:OrgHeadline {id: '" cid
-                                           "'})-[:AFTER]->(b:OrgHeadline {id: '" prev "'})")
+                      (cons (iso-gql-edge-ast->insert-source
+                              (make-iso-gql-edge-ast 'OrgHeadline cid 'after 'OrgHeadline prev))
                             acc))
                   (lp (cdr xs) prev-by-tenant acc)))))))
     (ics-corpus-apply-calibrated-gql-inserts
@@ -650,10 +611,9 @@
         (display "ACTIVE ISO GQL SEMANTIC EDGES:\n" os)
         (for-each
           (lambda (e)
-            (display "- (" os) (display (epistemic-lateral-edge-src-id e) os)
-            (display ")-[:" os) (display (gql-rel->gql-name (epistemic-lateral-edge-rel e)) os)
-            (display "]->(" os) (display (epistemic-lateral-edge-dst-id e) os)
-            (display ")\n" os))
+            (display "- " os)
+            (display (epistemic-lateral-edge->gql-pattern e) os)
+            (newline os))
           sem-edges)))
     (let* ((txt   (get-output-string os))
            (ctoks (%est-tokens (string-length txt)))

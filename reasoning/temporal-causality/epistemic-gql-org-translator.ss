@@ -19,11 +19,17 @@
 (export
   (struct-out iso-gql-hop-spec)
   (struct-out iso-gql-query-ast)
+  (struct-out iso-gql-edge-ast)
   IsoGqlOrgTranslator.
   gql-rel->gql-name
   gql-name->rel
   gql-strip-code-fences
   gql-str-prefix-ci?
+  epistemic-lateral-edge->iso-gql-edge-ast
+  iso-gql-edge-ast->pattern-source
+  iso-gql-edge-ast->insert-source
+  epistemic-lateral-edge->gql-pattern
+  epistemic-lateral-edge->gql-insert
   sexpr->iso-gql-ast
   iso-gql-ast->sexpr
   iso-gql-ast->gql-source
@@ -52,6 +58,16 @@
    (hop-opt       : :t)       ;; `#f` or `iso-gql-hop-spec`
    (where-expr    : :t)       ;; canonical GQL where AST
    (return-fields : :list))   ;; e.g. '((n . id) (n . title))
+  transparent: #t
+  final: #t)
+
+;; Typed ISO/IEC 39075:2024 directed property-graph edge AST (for pattern & `INSERT` emission).
+(defstruct iso-gql-edge-ast
+  ((src-label : :symbol)
+   (src-id    : :string)
+   (rel       : :symbol)
+   (dst-label : :symbol)
+   (dst-id    : :string))
   transparent: #t
   final: #t)
 
@@ -629,6 +645,29 @@
 
 (def (gql-source->iso-gql-ast (gql-src : :string)) => iso-gql-query-ast
   (%gql-parse-tokens (%gql-tokenize (gql-strip-code-fences gql-src))))
+
+(def (epistemic-lateral-edge->iso-gql-edge-ast
+       (e : epistemic-lateral-edge)
+       label: (lbl : :symbol := 'OrgHeadline)) => iso-gql-edge-ast
+  (using (ed e :- epistemic-lateral-edge)
+    (make-iso-gql-edge-ast lbl ed.src-id ed.rel lbl ed.dst-id)))
+
+;; Canonical ISO/IEC 39075:2024 edge pattern serializer (`(a:OrgHeadline {id: '...'})-[:REL]->(b:OrgHeadline {id: '...'})`).
+(def (iso-gql-edge-ast->pattern-source (ed : iso-gql-edge-ast)) => :string
+  (using (e ed :- iso-gql-edge-ast)
+    (string-append "(a:" (symbol->string e.src-label) " {id: " (%gql-escape-str e.src-id) "})"
+                   "-[:" (gql-rel->gql-name e.rel) "]->"
+                   "(b:" (symbol->string e.dst-label) " {id: " (%gql-escape-str e.dst-id) "})")))
+
+;; Canonical ISO/IEC 39075:2024 `INSERT` statement serializer.
+(def (iso-gql-edge-ast->insert-source (ed : iso-gql-edge-ast)) => :string
+  (string-append "INSERT " (iso-gql-edge-ast->pattern-source ed)))
+
+(def (epistemic-lateral-edge->gql-pattern (e : epistemic-lateral-edge)) => :string
+  (iso-gql-edge-ast->pattern-source (epistemic-lateral-edge->iso-gql-edge-ast e)))
+
+(def (epistemic-lateral-edge->gql-insert (e : epistemic-lateral-edge)) => :string
+  (iso-gql-edge-ast->insert-source (epistemic-lateral-edge->iso-gql-edge-ast e)))
 
 (def (sexpr->gql-source (expr : :t)) => :string
   (iso-gql-ast->gql-source (sexpr->iso-gql-ast expr)))
