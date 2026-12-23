@@ -14,6 +14,7 @@
     "reasoning/evolution/features/optimizer/causal-frontier.ss",
     "reasoning/evolution/features/optimizer/constraint-revision.ss",
     "reasoning/evolution/features/optimizer/silicon-law-transfer.ss",
+    "reasoning/evolution/features/optimizer/transcript-folding.ss",
     "reasoning/evolution/features/optimizer/halt-target-envelope.ss",
     "reasoning/evolution/features/optimizer/graph-loop-confirmation.ss",
     "reasoning/evolution/features/optimizer/graph-loop-projection.ss",
@@ -27,11 +28,11 @@
   ],
   "adversarialGoals": [
     {
-      "name": "live-s1-s15-adversarial-corners",
+      "name": "live-s1-s18-adversarial-corners",
       "predicate": "allCornersReached",
       "mode": "reach",
       "maxSamples": 4000,
-      "maxSteps": 450
+      "maxSteps": 500
     },
     {
       "name": "efficiency-ceiling-halting-master-safety",

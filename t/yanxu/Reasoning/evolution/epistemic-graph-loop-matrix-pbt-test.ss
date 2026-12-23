@@ -7,7 +7,7 @@
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-graph-loop-matrix-pbt-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@ .o .call)
+        (only-in :clan/poo/object .@ .o .call .mix)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
@@ -1942,4 +1942,91 @@
                  (m1 (car fr)))
             (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
             (check (causal-frontier-move-target-config m1) => '((arena . fused) (coding . fp16) (tg . 128)))))))
+
+    (test-case "32. Joint Spec-Envelope Frontier/Anchor/Transfer, Filtered Pareto Non-Eclipse & Hysteresis Folding (Thms 51-53)"
+      ;; 32a. Theorem 51: Joint RD + Tail-Jitter admissibility across anchor tiering, frontier backoff & transfer gate
+      (let* ((axes (list (make-operator-factor-axis 'tg-size '(128 256 512) 128 'tiling "tg")
+                         (make-operator-factor-axis 'vec-width '(1 2 4) 1 'vectorization "vw")
+                         (make-operator-factor-axis 'coding '(fp32 q8 q4) 'fp32 'shannon-coding "code")))
+             (ev   (lambda (cfg)
+                     (let ((tg (operator-config-ref cfg 'tg-size 128))
+                           (vw (operator-config-ref cfg 'vec-width 1))
+                           (cd (operator-config-ref cfg 'coding 'fp32)))
+                       (cond
+                         ((and (= tg 512) (= vw 1) (eq? cd 'fp32))
+                          (make-operator-eval-report 'Thm51Mock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 90.0 tail-latency-us: 135.0 achieved-gb-s: 220.0 memory-bytes: 65536 launch-count: 1))
+                         ((and (= tg 256) (= vw 1) (eq? cd 'fp32))
+                          (make-operator-eval-report 'Thm51Mock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 110.0 tail-latency-us: 115.5 achieved-gb-s: 200.0 memory-bytes: 65536 launch-count: 1))
+                         ((and (= tg 128) (= vw 1) (eq? cd 'fp32))
+                          (make-operator-eval-report 'Thm51Mock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 200.0 tail-latency-us: 210.0 achieved-gb-s: 120.0 memory-bytes: 65536 launch-count: 2))
+                         (else
+                          (make-operator-eval-report 'Thm51Mock. 'apple-metal cfg
+                            compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                            latency-us: 150.0 tail-latency-us: 155.0 achieved-gb-s: 180.0 memory-bytes: 65536 launch-count: 1))))))
+             (sp   (.o (:: @ [OperatorVerificationSpec.])
+                       (operator-name 'Thm51Mock.) (backend 'apple-metal)
+                       (factor-axes axes) (baseline-config '((tg-size . 128) (vec-width . 1) (coding . fp32)))
+                       (peak-bandwidth-gb-s 400.0) (max-abs-err-budget 0.01)
+                       (max-tail-jitter-ratio 1.15) (target-tail-jitter-ratio 1.10)
+                       (.evaluate-candidate := ev)))
+             (s1   (create-opt-session sp)))
+        (opt-step! s1 (make-opt-proposal 'p1 '((tg-size . 512)) "jitter-512" "" #t))
+        (opt-step! s1 (make-opt-proposal 'p2 '((tg-size . 256)) "calm-256" "" #t))
+        (causal-opt-mark-hw-quarantine! s1 '((tg-size . 512) (vec-width . 1) (coding . fp32)) "thermal")
+        (causal-opt-mark-hw-quarantine! s1 '((tg-size . 256) (vec-width . 1) (coding . fp32)) "thermal")
+        (set! (opt-session-incumbent-report s1) (opt-session-baseline-report s1))
+        (set! (opt-session-incumbent-config s1) (OperatorEvalReport-config-alist (opt-session-baseline-report s1)))
+        ;; Calm anchor `tg=256` (`jr=1.05 <= 1.15`, Tier 0) MUST outrank faster jittery `tg=512` (`jr=1.50 > 1.15`)!
+        (let* ((fr (causal-optimizer-action-frontier s1 max-moves: 6))
+               (m1 (car fr)))
+          (check (causal-frontier-move-move-kind m1) => 'quarantine-saddle-escape)
+          (check (operator-config-ref (causal-frontier-move-target-config m1) 'tg-size 0) => 256))
+        ;; 32b. Theorem 52: Dead/quarantined ghost `tg=512` (`90us`) MUST NOT eclipse live calm incumbent (`150us`)!
+        (opt-step! s1 (make-opt-proposal 'p3 '((tg-size . 256) (vec-width . 2)) "calm-live" "" #t))
+        (let ((ps (pareto-session-frontier-summary s1)))
+          (check (cdr (assq 'incumbent-on-frontier? ps)) => #t)
+          (check (fl>= (cdr (assq 'best-latency-us ps)) 149.0) => #t))
+        ;; 32a(ii). Jitter-inadmissible incumbent (`coding=q4, jr=1.40 > 1.15, audit-ok=#t`) unlocks Shannon backoff
+        ;; and suppresses cross-operator transfer hijacking M1!
+        (let* ((s2   (create-opt-session sp))
+               (reg  (create-silicon-law-registry))
+               (q4c  '((tg-size . 128) (vec-width . 1) (coding . q4))))
+          (set! (opt-session-incumbent-config s2) q4c)
+          (set! (opt-session-incumbent-report s2)
+                (make-operator-eval-report 'Thm51Mock. 'apple-metal q4c
+                  compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.0 nan-inf-count: 0
+                  latency-us: 100.0 tail-latency-us: 140.0 achieved-gb-s: 200.0 memory-bytes: 65536 launch-count: 1))
+          (silicon-law-registry-add! reg
+            (make-silicon-law-record "LAW:vw4" 'OtherOp 'apple-metal 'vec-width 'vectorization 4 2.0 0.0 1.02 3 "sha256-ok" "c-other"))
+          (let* ((fr2     (causal-optimizer-action-frontier s2 max-moves: 6))
+                 (fr2-aug (silicon-law-augment-frontier reg s2 fr2 6)))
+            (check (causal-frontier-move-overrides (car fr2)) => '((coding . q8)))
+            (check (causal-frontier-move-overrides (car fr2-aug)) => '((coding . q8)))
+            (check (causal-frontier-move-move-kind (car fr2-aug)) => 'single-factor)))
+        ;; 32c. Theorem 53: Anchor-Pinned Hysteresis Transcript Folding preserves Stratum-0 & prevents thrash
+        (check (transcript-folding-sealed?) => #t)
+        (let* ((s3   (create-opt-session sp))
+               (prop (.mix (.o max-transcript-chars: 5200) (make-superwave-human-optimizer)))
+               (s0-0 #f))
+          (for-each
+            (lambda (ovs)
+              (opt-step! s3 (make-opt-proposal 'p ovs "fold" "{\"action\":\"M1\",\"hypothesis\":\"fold\"}" #t))
+              (let ((ms (optimizer-build-messages prop s3)))
+                (unless s0-0 (set! s0-0 (hash-get (cadr ms) "content")))))
+            '(((tg-size . 256)) ((tg-size . 512)) ((vec-width . 2)) ((vec-width . 4))
+              ((tg-size . 256) (vec-width . 2)) ((tg-size . 256) (vec-width . 4))
+              ((tg-size . 512) (vec-width . 2)) ((tg-size . 512) (vec-width . 4))))
+          (let* ((ms  (optimizer-build-messages prop s3))
+                 (tot (apply + (map (lambda (m) (string-length (or (hash-get m "content") ""))) ms)))
+                 (tel (opt-transcript-folding-telemetry s3)))
+            (check (string=? s0-0 (hash-get (cadr ms) "content")) => #t)
+            (check (fx<= tot 5200) => #t)
+            (check (fx>= (cdr (assq 'compactions tel)) 1) => #t)
+            (check (fx>= (cdr (assq 'prefix-stable-turns tel)) 1) => #t)))))
   ))

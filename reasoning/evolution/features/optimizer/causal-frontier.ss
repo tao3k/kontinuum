@@ -65,12 +65,31 @@
              (if (real? v) (exact->inexact v) 0.0)))
           (else (lp (cdr as))))))
 
-(def (%cf-report-admissible? (rep : OperatorEvalReport)) => :boolean
+(def (%cf-report-basic-valid? (rep : OperatorEvalReport)) => :boolean
   (if (and (OperatorEvalReport-compile-ok? rep)
            (OperatorEvalReport-audit-ok? rep)
            (OperatorEvalReport-parity-ok? rep)
            (fx= (OperatorEvalReport-nan-inf-count rep) 0))
     #t #f))
+
+(def (%cf-tail-admissible? (rep : OperatorEvalReport) max-tail-jr) => :boolean
+  (if (not (and (real? max-tail-jr) (fl> (exact->inexact max-tail-jr) 1.0)))
+    #t
+    (let* ((p50  (exact->inexact (OperatorEvalReport-latency-us rep)))
+           (t-in (exact->inexact (OperatorEvalReport-tail-latency-us rep)))
+           (p99  (if (fl> t-in 0.0) (flmax p50 t-in) p50))
+           (jr   (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
+      (fl<= jr (exact->inexact max-tail-jr)))))
+
+;; Joint spec-envelope admissibility unifying compile/audit/parity/NaN, RD, and
+;; active tail-jitter budgets (`MultiEpochAndQuarantineSafety.lean` Theorem 51).
+(def (%cf-report-admissible? (rep : OperatorEvalReport) spec) => :boolean
+  (let ((rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
+        (max-jr    (.@ spec max-tail-jitter-ratio)))
+    (if (and (%cf-report-basic-valid? rep)
+             (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep)) rd-budget)
+             (%cf-tail-admissible? rep max-jr))
+      #t #f)))
 
 ;; Ranked Cleanliness-Stratified Multi-Anchor Quarantine Cascade Selection
 ;; (`MultiEpochAndQuarantineSafety.lean` Theorems 45 & 50):
@@ -97,6 +116,7 @@
              (iter      (opt-session-iteration sess))
              (spec      (opt-session-spec sess))
              (rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
+             (max-jr    (.@ spec max-tail-jitter-ratio))
              (crev      (if (epistemic-org-graph-index? idx)
                           (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
                           0))
@@ -117,7 +137,7 @@
                               (not (string=? br "observed-baseline"))
                               (not (string=? br "revised-baseline"))
                               (not (string=? br "revised-incumbent"))))))
-              (when (and (%cf-report-admissible? r)
+              (when (and (%cf-report-basic-valid? r)
                          (fl< lat inc-lat)
                          (not (equal? rcfg inc-canon))
                          qual-ban?)
@@ -129,11 +149,12 @@
                                     (lp-a (cdr xs)
                                           (if (causal-opt-axis-taboo? sess nm (operator-config-ref rcfg nm dv))
                                             (fx+ n 1) n))))))
-                       (rd-ok? (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-budget))
-                       (rt-q?  (or hwq? (and (string? br) (not (string=? br "constraint-revision-inadmissible")))))
-                       (tier   (cond ((and (fx= tcnt 0) rd-ok? rt-q?) 0)
-                                     ((fx= tcnt 1) 1)
-                                     (else 2))))
+                       (rd-ok?   (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-budget))
+                       (tail-ok? (%cf-tail-admissible? r max-jr))
+                       (rt-q?    (or hwq? (and (string? br) (not (string=? br "constraint-revision-inadmissible")))))
+                       (tier     (cond ((and (fx= tcnt 0) rd-ok? tail-ok? rt-q?) 0)
+                                       ((fx= tcnt 1) 1)
+                                       (else 2))))
                   (when (fx< tier 2)
                     (let* ((ck   (%cf-sexpr->str rcfg))
                            (prev (hash-get best-ht ck)))
@@ -158,7 +179,7 @@
          (axes     (.@ spec factor-axes))
          (inc-cfg  (opt-session-incumbent-config sess))
          (inc-rep  (opt-session-incumbent-report sess))
-         (inc-adm? (%cf-report-admissible? inc-rep))
+         (inc-adm? (%cf-report-admissible? inc-rep spec))
          (single-l? (fx= (OperatorEvalReport-launch-count inc-rep) 1))
          (attrs    (diagnose-operator-factors spec inc-rep (opt-session-eval-reports-rev sess)))
          (ordered-axes
@@ -284,7 +305,12 @@
                       (opt-session-eval-reports-rev sess)
                       (lambda (c) (causal-opt-config-tried? sess c))
                       (lambda (nm v) (causal-opt-axis-taboo? sess nm v))
-                      seen-mf 0 max-moves)))
+                      seen-mf 0 max-moves
+                      eligible-fn: (lambda (r)
+                                     (let ((rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '())))
+                                       (and (%cf-report-admissible? r spec)
+                                            (not (causal-opt-hw-quarantined? sess rcfg)))))
+                      incumbent-admissible?: inc-adm?)))
         (set! mf-list (reverse mf-rev))))
     ;; Split leading `'attribution-synthesized` composite from remaining multi-factor moves
     (let* ((attr-comp (let lp ((ms mf-list))

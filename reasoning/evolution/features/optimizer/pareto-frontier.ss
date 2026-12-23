@@ -23,8 +23,10 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import :tao3k/kontinuum/std/testing/operator-bench
-        "types.ss")
+(import (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/std/testing/operator-bench
+        "types.ss"
+        (only-in "causal-context.ss" causal-opt-hw-quarantined?))
 
 (export
   pareto-dominates-report?
@@ -114,13 +116,24 @@
              (or (fl< al bl) (< am bm) (< ak bk)))
       #t #f)))
 
+(def (%pf-report-spec-admissible? (rep : OperatorEvalReport) spec) => :boolean
+  (let ((rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
+        (max-jr    (.@ spec max-tail-jitter-ratio)))
+    (and (%pf-report-valid? rep)
+         (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep)) rd-budget)
+         (%pf-tail-admissible? rep max-jr))))
+
 ;; Extract exact non-dominated Pareto archive from a list of `OperatorEvalReport`s.
-(def (pareto-compute-frontier-archive (reports : :list))
+;; Optional `eligible-fn` filters out dead/quarantined or contract-violating points
+;; so ghosts can NEVER eclipse live feasible survivors (Lean Theorem 52).
+(def (pareto-compute-frontier-archive (reports : :list) eligible-fn: (eligible-fn : :t := #f))
   (let* ((valids (let lp ((xs reports) (seen (make-hash-table)) (acc '()))
                    (if (null? xs)
                      (reverse acc)
                      (let ((r (car xs)))
-                       (if (and (OperatorEvalReport? r) (%pf-report-valid? r))
+                       (if (and (OperatorEvalReport? r)
+                                (%pf-report-valid? r)
+                                (or (not (procedure? eligible-fn)) (eligible-fn r)))
                          (let ((k (%pf-sexpr->str (OperatorEvalReport-config-alist r))))
                            (if (hash-key? seen k)
                              (lp (cdr xs) seen acc)
@@ -140,8 +153,14 @@
           (lp (cdr xs) (if dom? out (cons cand out))))))))
 
 (def (pareto-session-frontier-summary (sess : opt-session)) => :list
-  (let* ((arch    (pareto-compute-frontier-archive (opt-session-eval-reports-rev sess)))
-         (inc-cfg (opt-session-incumbent-config sess))
+  (let* ((spec    (opt-session-spec sess))
+         (axes    (.@ spec factor-axes))
+         (inc-cfg (operator-config-merge axes (opt-session-incumbent-config sess) '()))
+         (elig?   (lambda (r)
+                    (let ((rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '())))
+                      (and (%pf-report-spec-admissible? r spec)
+                           (not (causal-opt-hw-quarantined? sess rcfg))))))
+         (arch    (pareto-compute-frontier-archive (opt-session-eval-reports-rev sess) eligible-fn: elig?))
          (best-l  (let lp ((xs arch) (m 1.0e18))
                     (if (null? xs) m
                       (lp (cdr xs) (flmin m (exact->inexact (OperatorEvalReport-latency-us (car xs))))))))
@@ -153,7 +172,7 @@
                       (lp (cdr xs) (min m (OperatorEvalReport-launch-count (car xs)))))))
          (inc-on? (let lp ((xs arch))
                     (cond ((null? xs) #f)
-                          ((equal? (OperatorEvalReport-config-alist (car xs)) inc-cfg) #t)
+                          ((equal? (operator-config-merge axes (OperatorEvalReport-config-alist (car xs)) '()) inc-cfg) #t)
                           (else (lp (cdr xs))))))
          (pts     (map (lambda (r)
                          (list (cons 'latency-us (OperatorEvalReport-latency-us r))
@@ -546,10 +565,12 @@
        (axes : :list) (inc-cfg : :list) (attrs : :list)
        (inc-rep : OperatorEvalReport) (peak-bw : :real) (reports : :list)
        tried-fn taboo-fn seen-cfg
-       (start-cnt : :fixnum) (max-moves : :fixnum))
+       (start-cnt : :fixnum) (max-moves : :fixnum)
+       eligible-fn: (eligible-fn : :t := #f)
+       incumbent-admissible?: (inc-adm-in : :t := 'auto))
   (let* ((ranked   (%pf-rank-axes-by-headroom axes attrs))
          (rev-ax   (reverse axes))
-         (inc-adm? (%pf-report-valid? inc-rep))
+         (inc-adm? (if (eq? inc-adm-in 'auto) (%pf-report-valid? inc-rep) (and inc-adm-in #t)))
          (smart-v  (lambda (ax) (%pf-smart-axis-val ax inc-cfg attrs taboo-fn inc-adm?)))
          (cnt      start-cnt)
          (out    '())
@@ -632,7 +653,7 @@
                                    (lp (cdr xs) (cons (cons nm rv) acc))
                                    (lp (cdr xs) acc)))))))
                 (emit! diff 1.32 'attribution-synthesized comp-cap))))
-          (pareto-compute-frontier-archive reports))))
+          (pareto-compute-frontier-archive reports eligible-fn: eligible-fn))))
     ;; Stage 2: Bottleneck-conditioned non-downgrading coupled 3-factor moves (budget = 2)
     (let ((tri-cap (fxmin max-moves (fx+ cnt 2))))
       (for-each

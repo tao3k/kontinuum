@@ -25,13 +25,15 @@
         "pareto-frontier.ss"
         "causal-context.ss"
         "causal-frontier.ss"
-        "halt-target-envelope.ss")
+        "halt-target-envelope.ss"
+        "transcript-folding.ss")
 
 (export
   (import: "types.ss")
   (import: "pareto-frontier.ss")
   (import: "causal-context.ss")
   (import: "causal-frontier.ss")
+  (import: "transcript-folding.ss")
   ;; CLOS-MOP General Optimization Protocol (open for cross-module POO extensions)
   optimizer-propose-next         optimizer-propose-next$clos-generic
   optimizer-propose-batch        optimizer-propose-batch$clos-generic
@@ -380,6 +382,7 @@
 
 (.def (OptimizerProposerBase. @ [])
   proposer-id: 'base-optimizer
+  max-transcript-chars: +opt-transcript-default-max-chars+
   domain-label: "General Closed-Loop Optimization under Non-Regression Guard"
   system-prompt: "You are an autonomous systems optimizer. Reply strictly with one compact JSON object.")
 
@@ -433,18 +436,12 @@
           (set! (opt-session-turn-transcript-rev session)
                 (cons (list it asst delta) (opt-session-turn-transcript-rev session)))
           (lp (cdr xs)))))
-    (let lp ((ts (reverse (opt-session-turn-transcript-rev session)))
-             (acc (list (hash ("role" "user")   ("content" s0))
-                        (hash ("role" "system") ("content" (.@ p system-prompt))))))
-      (if (null? ts)
-        (reverse acc)
-        (let* ((entry (car ts))
-               (asst  (cadr entry))
-               (usr   (caddr entry)))
-          (lp (cdr ts)
-              (cons (hash ("role" "user") ("content" usr))
-                    (cons (hash ("role" "assistant") ("content" asst))
-                          acc))))))))
+    (let-values (((msgs _wm _comp _rch)
+                  (opt-transcript-fold-messages
+                    session (.@ p system-prompt) s0
+                    (reverse (opt-session-turn-transcript-rev session))
+                    max-chars: (.@ p max-transcript-chars))))
+      msgs)))
 
 (.defmethod (optimizer-format-feedback (p (prototype OptimizerProposerBase.)) session step-record)
   (let ((spec (opt-session-spec session))

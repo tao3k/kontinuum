@@ -97,6 +97,9 @@ module epistemic_halt_calculus_lib {
     quarantineLawRevocationsIsolated: int,
     jointRdTailRevDemotions: int,
     multiAnchorCascadeLivenessWins: int,
+    envelopeCalmAnchorAndTransferWins: int,
+    filteredParetoGhostNonEclipseWins: int,
+    hysteresisTranscriptFoldingWins: int,
   }
 
   type SafetyViolations = {
@@ -155,6 +158,9 @@ module epistemic_halt_calculus_lib {
     revokedQuarantineLawLeaks: int,
     jitteryIncumbentRevBypasses: int,
     exhaustedPrimaryAnchorStarvations: int,
+    jitterBlindAnchorOrTransferLeaks: int,
+    paretoGhostEclipseViolations: int,
+    transcriptUnboundedOrThrashViolations: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -407,6 +413,42 @@ module epistemic_halt_calculus_lib {
   pure def cascadeSelectedAnchor(n1: int, n2: int): int =
     if (n1 > 0) 1 else if (n2 > 0) 2 else 0
 
+  // Joint Spec-Envelope Admissibility & Calm Anchor Dominance (Kontinuum Thm 51)
+  pure def envelopeQuarantineAnchorTier(
+    curRdBudgetMilli: int, maxJrMilli: int,
+    tabooCnt: int, obsErrMilli: int, obsJrMilli: int, isRuntimeQ: bool
+  ): int =
+    if (tabooCnt == 0 and obsErrMilli <= curRdBudgetMilli and
+        ((maxJrMilli <= 1000) or (obsJrMilli <= maxJrMilli)) and isRuntimeQ) 0
+    else if (tabooCnt == 1) 1
+    else 2
+
+  // Quarantine- & Envelope-Filtered Pareto Archive Non-Eclipse (Kontinuum Thm 52)
+  pure def filteredParetoEligible(envelopeAdm: bool, hwQuarantined: bool): bool =
+    envelopeAdm and not(hwQuarantined)
+
+  pure def pareto3Dominates(l1: int, m1: int, k1: int, l2: int, m2: int, k2: int): bool =
+    (l1 <= l2) and (m1 <= m2) and (k1 <= k2) and ((l1 < l2) or (m1 < m2) or (k1 < k2))
+
+  pure def filteredParetoEclipses(
+    adm1: bool, hwq1: bool, l1: int, m1: int, k1: int, l2: int, m2: int, k2: int
+  ): bool =
+    filteredParetoEligible(adm1, hwq1) and pareto3Dominates(l1, m1, k1, l2, m2, k2)
+
+  // Anchor-Pinned Hysteresis Transcript Folding & Zero-Thrash Headroom (Kontinuum Thm 53)
+  pure def hysteresisTranscriptNextWm(
+    prevWm: int, nTurns: int, minTail: int, activeChars: int, budget: int, compactWm: int
+  ): int =
+    val tailLo = if (nTurns > minTail) nTurns - minTail else 0
+    val baseWm = if (prevWm < tailLo) prevWm else tailLo
+    if (activeChars <= budget) baseWm
+    else
+      val hi = if (baseWm > compactWm) baseWm else compactWm
+      if (hi < tailLo) hi else tailLo
+
+  pure def hysteresisNextTurnCompacts(retainedChars: int, deltaChars: int, budget: int): bool =
+    (retainedChars + deltaChars) > budget
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -444,7 +486,8 @@ module epistemic_halt_calculus_lib {
     safeMultiEpochFallbacks: 0, cleanAnchorDominanceWins: 0,
     hwQuarantineSurvivalsAndRdUnlocks: 0, evidenceRankMonotoneLawProtections: 0,
     quarantineLawRevocationsIsolated: 0, jointRdTailRevDemotions: 0,
-    multiAnchorCascadeLivenessWins: 0,
+    multiAnchorCascadeLivenessWins: 0, envelopeCalmAnchorAndTransferWins: 0,
+    filteredParetoGhostNonEclipseWins: 0, hysteresisTranscriptFoldingWins: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -471,7 +514,8 @@ module epistemic_halt_calculus_lib {
     unsafeFallbackResurrections: 0, tabooAnchorShadowingViolations: 0,
     hwQuarantineResurrectionsOnRelax: 0, unsealedPoisonLawErasures: 0,
     revokedQuarantineLawLeaks: 0, jitteryIncumbentRevBypasses: 0,
-    exhaustedPrimaryAnchorStarvations: 0,
+    exhaustedPrimaryAnchorStarvations: 0, jitterBlindAnchorOrTransferLeaks: 0,
+    paretoGhostEclipseViolations: 0, transcriptUnboundedOrThrashViolations: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -502,7 +546,8 @@ module epistemic_halt_calculus_lib {
     s.unsafeFallbackResurrections == 0, s.tabooAnchorShadowingViolations == 0,
     s.hwQuarantineResurrectionsOnRelax == 0, s.unsealedPoisonLawErasures == 0,
     s.revokedQuarantineLawLeaks == 0, s.jitteryIncumbentRevBypasses == 0,
-    s.exhaustedPrimaryAnchorStarvations == 0,
+    s.exhaustedPrimaryAnchorStarvations == 0, s.jitterBlindAnchorOrTransferLeaks == 0,
+    s.paretoGhostEclipseViolations == 0, s.transcriptUnboundedOrThrashViolations == 0,
   }
 
   pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
@@ -540,6 +585,7 @@ module epistemic_halt_calculus_lib {
     t.safeMultiEpochFallbacks >= 1, t.cleanAnchorDominanceWins >= 1,
     t.hwQuarantineSurvivalsAndRdUnlocks >= 1, t.evidenceRankMonotoneLawProtections >= 1,
     t.quarantineLawRevocationsIsolated >= 1, t.jointRdTailRevDemotions >= 1,
-    t.multiAnchorCascadeLivenessWins >= 1,
+    t.multiAnchorCascadeLivenessWins >= 1, t.envelopeCalmAnchorAndTransferWins >= 1,
+    t.filteredParetoGhostNonEclipseWins >= 1, t.hysteresisTranscriptFoldingWins >= 1,
   }
 }

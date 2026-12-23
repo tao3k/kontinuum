@@ -665,6 +665,38 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       saf' = { ...saf, exhaustedPrimaryAnchorStarvations: saf.exhaustedPrimaryAnchorStarvations + (if (not(ok)) 1 else 0) } }
   }
 
+  // Attack 49: Joint Spec-Envelope Admissibility & Calm Anchor Dominance (Kontinuum Thm 51)
+  action attack49EnvelopeAnchorAndTransferGate = {
+    val ok = not(soundContractRevAdmissible(10, 1150, true, true, true, 0, 1500)) and
+             (envelopeQuarantineAnchorTier(10, 1150, 0, 0, 1500, true) == 2) and
+             (envelopeQuarantineAnchorTier(10, 1150, 0, 0, 1050, true) == 0)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, envelopeCalmAnchorAndTransferWins: tel.envelopeCalmAnchorAndTransferWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, jitterBlindAnchorOrTransferLeaks: saf.jitterBlindAnchorOrTransferLeaks + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 50: Quarantine- & Envelope-Filtered Pareto Archive Non-Eclipse (Kontinuum Thm 52)
+  action attack50FilteredParetoNonEclipse = {
+    val ok = pareto3Dominates(90, 65536, 1, 115, 65536, 1) and
+             not(filteredParetoEclipses(true, true, 90, 65536, 1, 115, 65536, 1)) and
+             not(filteredParetoEclipses(false, false, 90, 65536, 1, 115, 65536, 1)) and
+             filteredParetoEligible(true, false)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, filteredParetoGhostNonEclipseWins: tel.filteredParetoGhostNonEclipseWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, paretoGhostEclipseViolations: saf.paretoGhostEclipseViolations + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 51: Anchor-Pinned Hysteresis Transcript Folding & Zero-Thrash Headroom (Kontinuum Thm 53)
+  action attack51AnchorPinnedHysteresisTranscriptFolding = {
+    val ok = (hysteresisTranscriptNextWm(0, 10, 2, 14376, 8000, 5) == 5) and
+             (hysteresisTranscriptNextWm(5, 11, 2, 5200, 8000, 7) == 5) and
+             not(hysteresisNextTurnCompacts(4300, 900, 8000)) and
+             hysteresisNextTurnCompacts(8000, 900, 8000)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, hysteresisTranscriptFoldingWins: tel.hysteresisTranscriptFoldingWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, transcriptUnboundedOrThrashViolations: saf.transcriptUnboundedOrThrashViolations + (if (not(ok)) 1 else 0) } }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion,
     attack2CircuitBreakerQuarantineAndSaddleEscape,
@@ -714,6 +746,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack46QuarantineLawRevocationIsolated,
     attack47JointRdTailContractRevision,
     attack48MultiAnchorCascadeLiveness,
+    attack49EnvelopeAnchorAndTransferGate,
+    attack50FilteredParetoNonEclipse,
+    attack51AnchorPinnedHysteresisTranscriptFolding,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

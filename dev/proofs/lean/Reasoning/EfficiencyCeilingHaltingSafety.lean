@@ -10,7 +10,7 @@
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
     - `Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone`       (Theorems 29-36)
     - `Reasoning.EfficiencyCeilingHalting.FrontierAndConfirmation`     (Theorems 37-43)
-    - `Reasoning.EfficiencyCeilingHalting.MultiEpochAndQuarantineSafety` (Theorems 44-47)
+    - `Reasoning.EfficiencyCeilingHalting.MultiEpochAndQuarantineSafety` (Theorems 44-53)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer

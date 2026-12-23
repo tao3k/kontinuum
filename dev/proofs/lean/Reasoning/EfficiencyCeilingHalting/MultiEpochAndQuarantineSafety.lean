@@ -523,4 +523,200 @@ theorem ranked_multi_anchor_cascade_liveness_and_priority_sound (n1 n2 : Nat) :
     · have h0 : n1 = 0 := by omega
       simp [h0]
 
+-- ============================================================================
+-- Attack 42 & Theorem 51: Joint Spec-Envelope Admissibility Across Frontier,
+--                         Quarantine Anchor Stratification & Law Transfer
+-- ============================================================================
+
+/-- Legacy frontier/transfer admissibility ignores active RD & tail-jitter budgets. -/
+def legacyFrontierReportAdmissible (compileOk auditOk parityOk : Bool) (nanInf : Nat) : Bool :=
+  compileOk && auditOk && parityOk && (nanInf == 0)
+
+/-- Joint spec-envelope admissibility unifying compile/audit/parity/NaN, RD, and tail-jitter. -/
+def jointSpecReportAdmissible (compileOk auditOk parityOk : Bool) (nanInf : Nat)
+    (obsErrMilli rdBudgetMilli obsJitterMilli maxJitterMilli : Nat) : Bool :=
+  compileOk && auditOk && parityOk && (nanInf == 0) &&
+    (obsErrMilli ≤ rdBudgetMilli) &&
+    ((maxJitterMilli ≤ 1000) || (obsJitterMilli ≤ maxJitterMilli))
+
+/-- Legacy quarantine anchor cleanliness tier ignores active tail-jitter budget. -/
+def legacyTailBlindAnchorTier (tabooCnt obsErrMilli rdBudgetMilli : Nat) (isRtQ : Bool) : Nat :=
+  if tabooCnt == 0 && (obsErrMilli ≤ rdBudgetMilli) && isRtQ then 0
+  else if tabooCnt == 1 then 1
+  else 2
+
+/-- Joint envelope-aware quarantine anchor cleanliness tier (Tier 0 requires BOTH RD & tail-jitter). -/
+def envelopeQuarantineAnchorTier (tabooCnt obsErrMilli rdBudgetMilli
+    obsJitterMilli maxJitterMilli : Nat) (isRtQ : Bool) : Nat :=
+  if tabooCnt == 0 && (obsErrMilli ≤ rdBudgetMilli) &&
+     ((maxJitterMilli ≤ 1000) || (obsJitterMilli ≤ maxJitterMilli)) && isRtQ then 0
+  else if tabooCnt == 1 then 1
+  else 2
+
+/-- **Attack 42 (Constructive Refutation — S16 Tail-Jitter Blindness Across Frontier, Anchor & Transfer)**:
+    Under active `maxJitterMilli = 1150`, a jittery config (`obsJitterMilli = 1500`,
+    `auditOk = true`, `obsErrMilli = 0`) falsely passes legacy admissibility (pruning
+    Shannon backoff & admitting transfer hijack) AND classifies as Tier-0 anchor (`0`),
+    whereas joint spec-envelope admissibility rejects it (`false`) and demotes the
+    jittery anchor (`tier = 2`) strictly behind any calm Tier-0 anchor (`tier = 0`). -/
+theorem legacy_jitter_blind_anchor_and_transfer_refuted :
+    legacyFrontierReportAdmissible true true true 0 = true ∧
+    jointSpecReportAdmissible true true true 0 0 10 1500 1150 = false ∧
+    legacyTailBlindAnchorTier 0 0 10 true = 0 ∧
+    envelopeQuarantineAnchorTier 0 0 10 1500 1150 true = 2 ∧
+    envelopeQuarantineAnchorTier 0 0 10 1050 1150 true = 0 := by
+  decide
+
+/-- **Theorem 51 (Universal Joint Spec-Envelope Admissibility & Calm Anchor Dominance)**:
+    For ANY report metrics and spec budgets:
+    1. An active tail-jitter violation (`maxJr > 1000 ∧ obsJr > maxJr`) or RD violation
+       (`obsErr > rdBud`) ALWAYS renders `jointSpecReportAdmissible = false` (unlocking
+       Shannon feasibility recovery and suppressing non-repairing law transfer),
+    2. Any clean calm runtime-quarantined anchor (`jrCalm ≤ maxJr`, `errCalm ≤ rdBud`)
+       achieves Tier `0` and STRICTLY outranks any jitter-violating quarantined anchor
+       (`jrJit > maxJr`, Tier `2`) regardless of latency. -/
+theorem joint_spec_envelope_admissibility_and_calm_anchor_tier_sound
+    (compileOk auditOk parityOk : Bool) (nanInf err rdBud jr maxJr jrCalm : Nat) :
+    ((maxJr > 1000 ∧ jr > maxJr) ∨ err > rdBud →
+      jointSpecReportAdmissible compileOk auditOk parityOk nanInf err rdBud jr maxJr = false) ∧
+    (maxJr > 1000 → jr > maxJr → jrCalm ≤ maxJr → err ≤ rdBud →
+      envelopeQuarantineAnchorTier 0 err rdBud jrCalm maxJr true = 0 ∧
+      envelopeQuarantineAnchorTier 0 err rdBud jrCalm maxJr true <
+        envelopeQuarantineAnchorTier 0 err rdBud jr maxJr true) := by
+  unfold jointSpecReportAdmissible envelopeQuarantineAnchorTier
+  constructor
+  · intro hbad
+    rcases hbad with ⟨hact, hjgt⟩ | herr
+    · have h1 : ¬ (maxJr ≤ 1000) := by omega
+      have h2 : ¬ (jr ≤ maxJr) := by omega
+      simp [h1, h2]
+    · have h3 : ¬ (err ≤ rdBud) := by omega
+      simp [h3]
+  · intro hact hjgt hcalm herr
+    have h1 : ¬ (maxJr ≤ 1000) := by omega
+    have h2 : ¬ (jr ≤ maxJr) := by omega
+    simp [h1, h2, hcalm, herr]
+
+-- ============================================================================
+-- Attack 43 & Theorem 52: Quarantine- & Envelope-Filtered Pareto Archive
+--                         Non-Eclipse Soundness
+-- ============================================================================
+
+/-- Weak-Pareto dominance in 3 objectives `(lat, mem, launches)`. -/
+def pareto3Dominates (l1 m1 k1 l2 m2 k2 : Nat) : Bool :=
+  (l1 ≤ l2) && (m1 ≤ m2) && (k1 ≤ k2) && ((l1 < l2) || (m1 < m2) || (k1 < k2))
+
+/-- Filtered Pareto archive membership requires BOTH envelope admissibility and non-quarantine. -/
+def filteredParetoEligible (envelopeAdm hwQuarantined : Bool) : Bool :=
+  envelopeAdm && !hwQuarantined
+
+/-- Filtered Pareto dominance: `p1` can eclipse `p2` ONLY if `p1` itself is eligible. -/
+def filteredParetoEclipses (adm1 hwq1 : Bool) (l1 m1 k1 l2 m2 k2 : Nat) : Bool :=
+  filteredParetoEligible adm1 hwq1 && pareto3Dominates l1 m1 k1 l2 m2 k2
+
+/-- **Attack 43 (Constructive Refutation — S17 Dead/Quarantined Pareto Ghost Eclipse)**:
+    A hardware-quarantined config `(90us, 65536B, 1)` strictly dominates a live calm
+    incumbent `(115us, 65536B, 1)` in raw 3D Pareto coordinates (`true`), eclipsing
+    the live incumbent from the archive; filtered Pareto eligibility bars the ghost
+    (`filteredParetoEligible = false`, `filteredParetoEclipses = false`). -/
+theorem unfiltered_pareto_archive_ghost_eclipse_refuted :
+    pareto3Dominates 90 65536 1 115 65536 1 = true ∧
+    filteredParetoEligible true true = false ∧
+    filteredParetoEclipses true true 90 65536 1 115 65536 1 = false ∧
+    filteredParetoEligible true false = true := by
+  decide
+
+/-- **Theorem 52 (Universal Filtered Pareto Archive Non-Eclipse Soundness)**:
+    For ANY dead/inadmissible historical point `p1` (`hwq1 = true ∨ adm1 = false`) and
+    ANY live clean point `p2` (`adm2 = true ∧ hwq2 = false`), regardless of `p1`'s
+    lower latency/memory/launches:
+    1. `p1` is excluded from the filtered Pareto archive (`filteredParetoEligible = false`),
+    2. `p1` CANNOT eclipse `p2` (`filteredParetoEclipses = false`),
+    3. `p2` remains eligible (`filteredParetoEligible = true`). -/
+theorem envelope_and_quarantine_filtered_pareto_archive_non_eclipse_sound
+    (adm1 hwq1 adm2 hwq2 : Bool) (l1 m1 k1 l2 m2 k2 : Nat) :
+    ((hwq1 = true ∨ adm1 = false) →
+      filteredParetoEligible adm1 hwq1 = false ∧
+      filteredParetoEclipses adm1 hwq1 l1 m1 k1 l2 m2 k2 = false) ∧
+    ((adm2 = true ∧ hwq2 = false) → filteredParetoEligible adm2 hwq2 = true) := by
+  unfold filteredParetoEclipses filteredParetoEligible
+  constructor
+  · intro hdead
+    rcases hdead with rfl | rfl <;> simp
+  · rintro ⟨rfl, rfl⟩
+    simp
+
+-- ============================================================================
+-- Attack 44 & Theorem 53: Anchor-Pinned Hysteresis Transcript Folding Soundness
+-- ============================================================================
+
+/-- Bounded-tail hysteresis transcript watermark selector:
+    - `prevWm`: prior compacted turn count, `nTurns`: total Stratum-1 turn pairs,
+      `minTail`: minimum trailing Stratum-1 turn pairs preserved (including active frontier),
+    - `activeChars`: `pinnedChars + sum(turns[baseWm..nTurns))`,
+    - `budget`: high-watermark char budget, `lowBudget`: hysteresis target (`lowBudget ≤ budget`),
+    - `compactWm`: candidate jump watermark (`baseWm ≤ compactWm ≤ tailLo`) achieving `≤ lowBudget`. -/
+def hysteresisTranscriptStep (prevWm nTurns minTail activeChars budget compactWm : Nat) :
+    Nat × Bool :=
+  let tailLo := nTurns - minTail
+  let baseWm := Nat.min prevWm tailLo
+  if activeChars ≤ budget then
+    (baseWm, false)
+  else
+    let nextWm := Nat.min (Nat.max baseWm compactWm) tailLo
+    (nextWm, nextWm > baseWm)
+
+/-- Next-turn prefix stability check after compaction retaining `retainedChars`. -/
+def nextTurnCompacts (retainedChars deltaChars budget : Nat) : Bool :=
+  !(retainedChars + deltaChars ≤ budget)
+
+/-- **Attack 44 (Constructive Refutation — S18 Unbounded Growth & Sliding-Window Thrash)**:
+    1. Sliding-window compaction (`lowBudget = budget = 8000`) leaves `retained = 8000`,
+       so the VERY NEXT turn (`delta = 900`) triggers another compaction (`nextTurnCompacts = true`),
+       destroying `mode-0-prefix` KV reuse on every turn.
+    2. Anchor-pinned hysteresis (`budget = 8000, lowBudget = 4800`) compacts once from
+       `wm = 0` to `wm = 5` (preserving `tailLo = 8`, Stratum-0 pinned), leaving `retained = 4300`,
+       so the next turn (`+900 = 5200 ≤ 8000`) does NOT compact (`nextTurnCompacts = false`,
+       100% `mode-0-prefix` KV cache hit!). -/
+theorem sliding_window_transcript_thrash_refuted :
+    nextTurnCompacts 8000 900 8000 = true ∧
+    hysteresisTranscriptStep 0 10 2 14376 8000 5 = (5, true) ∧
+    nextTurnCompacts 4300 900 8000 = false ∧
+    hysteresisTranscriptStep 5 11 2 5200 8000 7 = (5, false) := by
+  decide
+
+/-- **Theorem 53 (Universal Anchor-Pinned Hysteresis Transcript Folding Soundness)**:
+    For ANY transcript state `(prevWm, nTurns, minTail, activeChars, budget, lowBudget,
+    compactWm, retainedChars, deltaChars)`:
+    1. **Prefix-Invariance Inside Budget**: `activeChars ≤ budget` keeps the watermark
+       FROZEN (`compacted = false`, zero prefix shift -> 100% `mode-0-prefix` KV hit),
+    2. **Monotonicity & Tail/Anchor Preservation**: the next watermark ALWAYS satisfies
+       `Nat.min prevWm (nTurns - minTail) ≤ nextWm ≤ nTurns - minTail`, so Stratum-0 is
+       NEVER evicted and the trailing `minTail` turns (including live frontier) ALWAYS survive,
+    3. **Zero-Thrash Hysteresis Headroom**: if compaction leaves `retainedChars ≤ lowBudget ≤ budget`
+       and the next turn adds `deltaChars ≤ budget - lowBudget`, the next turn NEVER compacts
+       (`nextTurnCompacts = false`, 100% `mode-0-prefix` KV reuse!). -/
+theorem anchor_pinned_hysteresis_transcript_folding_sound
+    (prevWm nTurns minTail activeChars budget lowBudget compactWm retainedChars deltaChars : Nat) :
+    (activeChars ≤ budget →
+      hysteresisTranscriptStep prevWm nTurns minTail activeChars budget compactWm =
+        (Nat.min prevWm (nTurns - minTail), false)) ∧
+    (Nat.min prevWm (nTurns - minTail) ≤
+        (hysteresisTranscriptStep prevWm nTurns minTail activeChars budget compactWm).1 ∧
+      (hysteresisTranscriptStep prevWm nTurns minTail activeChars budget compactWm).1 ≤
+        nTurns - minTail) ∧
+    (retainedChars ≤ lowBudget → lowBudget ≤ budget → deltaChars ≤ budget - lowBudget →
+      nextTurnCompacts retainedChars deltaChars budget = false) := by
+  unfold hysteresisTranscriptStep nextTurnCompacts
+  refine ⟨?_, ?_, ?_⟩
+  · intro hfit
+    simp [hfit]
+  · by_cases hfit : activeChars ≤ budget
+    · simp [hfit, Nat.min_le_right]
+    · simp only [hfit, ↓reduceIte]
+      exact ⟨Nat.le_min.mpr ⟨Nat.le_max_left _ _, Nat.min_le_right _ _⟩, Nat.min_le_right _ _⟩
+  · intro hret hlow hdel
+    have hsum : retainedChars + deltaChars ≤ budget := by omega
+    simp [hsum]
+
 end Kontinuum.Reasoning.EfficiencyCeilingHaltingSafety
