@@ -39,6 +39,9 @@
   force-close-notify-bridge?
   pipeline-overshoot-rollback-pos
   mimo-flash-effective-subtag
+  mimo-flash-effective-subtag-for-batch
+  causal-padded-prefill-width
+  dflash-causal-padded-tap-rows
   inram-prewarm-compacted-positions
   inram-prewarm-decode-positions
   inram-shortlist-prewarm-positions
@@ -452,6 +455,38 @@
 (def (mimo-flash-effective-subtag (oopp-compacted? : :boolean) (want-p : :fixnum)) => :fixnum
   (if oopp-compacted? 0 (fxmax 1 want-p)))
 
+;; Pure Lean-bound batch-bounded attention-split subtag normalization
+;; (`NeuralDrafterDominanceForceCloseParityAndPrefillClosureLaw.lean` Section 3):
+;; normalizes the split subtag to canonical `0` whenever compacted OR `B > max-batch`
+;; (bypassing flash-decoding splits), eliminating stale prior-turn prefill cache misses.
+(def (mimo-flash-effective-subtag-for-batch
+       (oopp-compacted? : :boolean)
+       (batch           : :fixnum)
+       (max-batch       : :fixnum)
+       (want-p          : :fixnum)) => :fixnum
+  (if (or oopp-compacted? (fx<= batch 0) (fx> batch max-batch))
+    0
+    (fxmax 1 want-p)))
+
+;; Pure Lean-bound non-recurrent causal-padded single-wave prefill width & exact tap rows
+;; (`NeuralDrafterDominanceForceCloseParityAndPrefillClosureLaw.lean` Section 3):
+;; maps non-recurrent In-RAM small deltas `5..7 -> 8` and `9..15 -> 16` (0-ULP causal exact),
+;; strictly preserving identity for recurrent models and grounding only the `real-n` rows.
+(def (causal-padded-prefill-width
+       (has-recurrent? : :boolean)
+       (inram-strided? : :boolean)
+       (n              : :fixnum)) => :fixnum
+  (cond
+    ((or has-recurrent? (not inram-strided?)) n)
+    ((and (fx>= n 5) (fx<= n 7)) 8)
+    ((and (fx>= n 9) (fx<= n 15)) 16)
+    (else n)))
+
+(def (dflash-causal-padded-tap-rows
+       (real-n       : :fixnum)
+       (padded-width : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 real-n) (fxmax 0 padded-width)))
+
 (def (inram-prewarm-compacted-positions) => :list
   '(0))
 
@@ -589,7 +624,8 @@
        (planb  : :fixnum)
        (tok0   : :fixnum)
        (plan0  : :fixnum)) => :boolean
-  (and (or (fx= bw 1) (fx= bw 2) (fx= bw 4) (fx= bw 8) (fx= bw 16))
+  (and (or (fx= bw 1) (fx= bw 2) (fx= bw 4) (fx= bw 8) (fx= bw 16)
+           (and (not lm?) (or (fx= bw 32) (fx= bw 64))))
        (not comp?)
        lin?
        (fx>= fl-sp 65536)

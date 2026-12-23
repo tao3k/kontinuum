@@ -23,7 +23,8 @@
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/decoding/objects
                  dyadic-splitk-floor
-                 mimo-flash-effective-subtag)
+                 mimo-flash-effective-subtag
+                 mimo-flash-effective-subtag-for-batch)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
                  emit-gqa-super-topm-f16-msl)
         "device-program.ss"
@@ -277,12 +278,12 @@
         tenc (list 'mimo-flash-bank (and prev-ph (car prev-ph)))
         (lambda (enc os oe B pos0 run-lm? akb)
           (when prev-ph-fn (prev-ph-fn enc os oe B pos0 run-lm? akb))
-          ;; Normalize subtag to canonical `0` whenever `oopp-compacted?` bypasses MIMO Flash
-          ;; (`OoppSubtagPrewarmDedupMadviseAndHorizonTailLaw.lean` Section 1) and sync
-          ;; `wave_ctrl` unconditionally for uncompacted waves across `1 <= B <= max-batch`.
-          (when (and (not b.freed?) (fx>= B 1) (fx<= B b.max-batch))
-            (if (gpu-program-oopp-compacted? b.prog)
-              (let ((sub (mimo-flash-effective-subtag #t b.active-splits)))
+          ;; Normalize subtag to canonical `0` whenever `oopp-compacted?` OR `B > max-batch`
+          ;; bypasses flash-decoding splits, and sync `wave_ctrl` for active `1 <= B <= max-batch`.
+          (when (not b.freed?)
+            (if (or (gpu-program-oopp-compacted? b.prog) (fx<= B 0) (fx> B b.max-batch))
+              (let ((sub (mimo-flash-effective-subtag-for-batch
+                           (and (gpu-program-oopp-compacted? b.prog) #t) B b.max-batch b.active-splits)))
                 (unless (fx= sub b.active-splits)
                   (set! b.active-splits sub)
                   (graph-tape-set-rewriter-subtag! enc 'mimo-flash-splits sub)))

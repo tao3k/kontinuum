@@ -88,6 +88,7 @@
           tile-cliff-verify-cap:       impl.tile-cliff-verify-cap
           aux-verify-width-cliff-cap:  impl.aux-verify-width-cliff-cap
           aux-preempt-prefetch-aware?: impl.aux-preempt-prefetch-aware?
+          aux-preempt-ctx-match?:      impl.aux-preempt-context-match-admissible?
           dead-token-horizon-cap:      impl.dead-token-horizon-cap
           streaming-ast-proto:         impl.StreamingAstDecodingProto.
           rule-packs:                  (list impl.BpatGovernorRulePack.

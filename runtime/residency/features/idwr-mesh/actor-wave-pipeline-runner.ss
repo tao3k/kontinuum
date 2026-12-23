@@ -294,6 +294,7 @@
            (in-think?      e.init-in-think?)
            (eos-barrier-cleared? #f)
            (produced-toks  0)
+           (committed-toks 0)
            (final-waves    0)
            (final-dp       0)
            (final-da       0)
@@ -581,6 +582,7 @@
                             (set! final-da d-acc))
                           (let ((tp-push0 (%now-ms))
                                 (wave-in-think? in-think?))
+                            (set! committed-toks (fx+ committed-toks n-acc))
                             ;; Fallback post-wave entropy poll strictly on Stage 1 (sole owner of `sens`/`cb`).
                             (when (e.postwave-poll-req? (unbox e.wave-entropy-polled-box))
                               (e.poll-silicon-entropy! (e.poll-rows-fn n-acc n-acc)))
@@ -685,11 +687,13 @@
              (tot-ms    (flmax 0.01 (fl- (%now-ms) t0)))
              (poll-ms   (:- (unbox e.poll-ms-box) :flonum)))
         ;; Keep BOTH non-recurrent KV position AND DFlash context strictly aligned with emitted
-        ;; tokens if Stage 2 armed a stop-fence while 1+ in-flight waves were already produced
-        ;; (`MultiturnDflashHorizonDyadicPrefillAndForceCloseLaw.lean` Section 3).
-        (let ((rpos (pipeline-overshoot-rollback-pos
-                      s2-stop? has-rec? produced-toks actual-em
-                      pos-start (:- (gpu-prog-pos e.prog) :fixnum))))
+        ;; tokens if Stage 2 armed a stop-fence OR the external stop-check hook halted Stage 1
+        ;; while 1+ in-flight waves were already committed to GPU.
+        (let* ((hook-stop? (and (e.stop-check-fn) #t))
+               (rpos (pipeline-overshoot-rollback-pos
+                       (or s2-stop? hook-stop?) has-rec?
+                       (fxmax produced-toks committed-toks) actual-em
+                       pos-start (:- (gpu-prog-pos e.prog) :fixnum))))
           (when (fx>= rpos 0)
             (gpu-prog-set-pos! e.prog rpos)
             (when e.df-ok?

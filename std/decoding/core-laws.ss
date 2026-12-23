@@ -912,7 +912,7 @@
        (inram-strided? : :boolean)
        (w : :fixnum)) => :boolean
   (and inram-strided?
-       (or (fx= w 1) (fx= w 2) (fx= w 4) (fx= w 8) (fx= w 16))))
+       (or (fx= w 1) (fx= w 2) (fx= w 4) (fx= w 8) (fx= w 16) (fx= w 32) (fx= w 64))))
 
 (def (inram-ind-cache-b1-pruner-admissible?
        (inram-strided? : :boolean)

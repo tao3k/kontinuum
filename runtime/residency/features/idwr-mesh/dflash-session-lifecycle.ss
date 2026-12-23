@@ -62,6 +62,7 @@
   full-rt-wave-session-dflash-post-chunk-hook
   full-rt-wave-session-dflash-post-chunk-window
   full-rt-wave-session-sync-dflash-prefill!
+  full-rt-wave-session-sync-dflash-forced-span!
   full-rt-wave-session-dflash-stats
   full-rt-wave-session-dflash-active?
   full-rt-wave-session-warm-prime-dflash!
@@ -314,10 +315,26 @@
          (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df) #t)))
 
+;; Exact post-force-close DFlash KV coordinate parity sync
+;; (`NeuralDrafterDominanceForceCloseParityAndPrefillClosureLaw.lean` Section 2):
+;; rolls back any Stage-1 overshoot beyond `gpu-prog-pos` and grounds newly synced
+;; forced-close tokens so `dflash_abs_pos == gpu_prog_pos` bit-for-bit before Pass 2.
+(def (full-rt-wave-session-sync-dflash-forced-span! prog) => :void
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
+      ((.@ jl dflash-rollback-ctx!) df (:- (gpu-prog-pos prog) :fixnum))
+      ((.@ jl dflash-sync-prefill-context!) df)))
+  (void))
+
 (def (full-rt-wave-session-warm-prime-dflash! prog (anchor-tok : :fixnum := 4)) => :void
   (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
+      ;; Warm DFlash ground(16) + block diffusion once during silence-warm (`130ms -> 1.2ms` Turn-1 ground!)
+      (with-catch
+        (lambda (_e) (void))
+        (lambda () ((.@ jl dflash-on-prefill-chunk!) df 0 16 16)))
       (let ((ot (make-s32vector 16 0))
             (op (make-s32vector 16 0)))
         ((.@ jl dflash-propose-tree!) df anchor-tok ot op ((.@ jl dflash-block-size) df) #t #t))))

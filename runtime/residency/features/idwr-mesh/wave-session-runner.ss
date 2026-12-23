@@ -102,6 +102,7 @@
   full-rt-wave-session-dflash-post-chunk-hook
   full-rt-wave-session-dflash-post-chunk-window
   full-rt-wave-session-sync-dflash-prefill!
+  full-rt-wave-session-sync-dflash-forced-span!
   full-rt-wave-session-release!
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats

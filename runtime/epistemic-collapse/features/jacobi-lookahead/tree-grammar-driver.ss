@@ -351,8 +351,8 @@
                               (and (fx> ec-eff-n 1)
                                    (or (and (not df-on?) (not mtp-elig?))
                                        (fx>= ec-eff-n df-smin))))
-                            (dec.aux-preempt-prefetch-aware?
-                              ec-eff-n df-smin df-on? (not df-cd?) df-pf-hit? #f
+                            (dec.aux-preempt-context-match-admissible?
+                              ec-eff-n ec-ml0 df-smin 5 df-on? (not df-cd?) df-pf-hit? #f
                               (and (fx> ec-eff-n 1)
                                    (or (and (not df-on?) (not mtp-elig?))
                                        (fx>= ec-eff-n df-smin))))))
@@ -362,8 +362,8 @@
                               (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
                                    (or (and (not df-on?) (not mtp-elig?))
                                        (fx>= fed-eff-n df-smin) tj-pre?)))
-                            (dec.aux-preempt-prefetch-aware?
-                              fed-eff-n df-smin df-on? (not df-cd?) df-pf-hit? tj-pre?
+                            (dec.aux-preempt-context-match-admissible?
+                              fed-eff-n (if sx-admit? sx-ml 0) df-smin 5 df-on? (not df-cd?) df-pf-hit? tj-pre?
                               (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
                                    (or (and (not df-on?) (not mtp-elig?))
                                        (fx>= fed-eff-n df-smin) tj-pre?)))))

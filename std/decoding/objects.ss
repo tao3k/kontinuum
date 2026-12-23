@@ -29,6 +29,9 @@
   force-close-notify-bridge?
   pipeline-overshoot-rollback-pos
   mimo-flash-effective-subtag
+  mimo-flash-effective-subtag-for-batch
+  causal-padded-prefill-width
+  dflash-causal-padded-tap-rows
   inram-prewarm-compacted-positions
   inram-prewarm-decode-positions
   inram-shortlist-prewarm-positions
@@ -183,6 +186,9 @@
   aux-preempt-prefetch-aware?
   aux-preempt-prefetch-aware?/explain
   aux-preempt-prefetch-aware?/meta
+  aux-preempt-context-match-admissible?
+  aux-preempt-context-match-admissible?/explain
+  aux-preempt-context-match-admissible?/meta
   dead-token-horizon-cap
   dyadic-small-delta-prefill-chunks
   inram-ind-cache-prefill-width?
@@ -589,6 +595,34 @@
      ((and df-pf-hit? tj-pre? (fx< aux-n min-len)) => (reject tj-too-short-for-prefetch-discard))
      ((or tj-pre? (fx>= aux-n min-len)) => (allow aux-preempt-admitted))
      (else => (reject aux-below-min-len))))
+
+;; Pure Lean-bound Context-Match-Guarded Neural-Drafter Dominance Gate
+;; (`NeuralDrafterDominanceForceCloseParityAndPrefillClosureLaw.lean` Section 1):
+;; prevents short n-gram auxiliary matches (`match-len < min-ctx-match`) from
+;; hijacking an active healthy neural block drafter and starving its prefetch loop,
+;; while preserving verified Trace-JIT preemption and non-neural fallback.
+(decoding-gate-chain aux-preempt-context-match-admissible?
+  authority:  'neural-drafter-dominance-arbiter
+  invariants: '(no-short-context-hijack zero-wasted-ready-prefetch-discards lossless-0ulp)
+  inputs:     ((aux-n : :fixnum)
+               (match-len : :fixnum)
+               (min-len : :fixnum)
+               (min-ctx-match : :fixnum)
+               (df-on? : :boolean)
+               (df-ready? : :boolean)
+               (df-pf-hit? : :boolean)
+               (tj-pre? : :boolean)
+               (base-eligible? : :boolean))
+  rules:
+    (((or (not base-eligible?) (fx<= aux-n 1)) => (reject aux-ineligible-or-trivial))
+     ((or (not df-on?) (not df-ready?)) => (allow neural-drafter-inactive-aux-fallback))
+     ((and df-pf-hit? (not tj-pre?)) => (reject preserve-ready-neural-prefetch))
+     ((and df-pf-hit? tj-pre? (fx< aux-n min-len)) => (reject tj-too-short-for-prefetch-discard))
+     (tj-pre? => (allow verified-trace-jit-preempt))
+     ((and (fx>= aux-n min-len)
+           (fx>= match-len (clamp-fx min-ctx-match 3 12)))
+      => (allow deep-context-aux-preempt-admitted))
+     (else => (reject short-context-match-preserve-neural-drafter))))
 
 ;; Pure Lean-bound Dead-Token Horizon Conservation Law
 ;; (`Pillar8PlainChatOoppAuxCliffAndHorizonLaw.lean` Section 3):

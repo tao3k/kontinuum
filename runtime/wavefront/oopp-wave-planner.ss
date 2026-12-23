@@ -15,6 +15,9 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .o .+ .call)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 causal-padded-prefill-width
+                 dflash-causal-padded-tap-rows)
         (only-in :tao3k/kontinuum/runtime/oopp-prefill/conv-pyramid-gate-compact
                  ConvergenceNoveltyPyramidPolicy.
                  SharedGateWarmupCompactPolicy.
@@ -665,8 +668,9 @@
          (chunks (if (oopp-prefill-enabled?) (oopp-split-tail-chunks chunks-in (not hook?)) chunks-in)))
     (if (null? chunks)
       0
-      (let* ((max-cb   (apply max chunks))
-           (nops     (gpu-prog-op-count prog))
+      (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+             (max-cb   (apply max (map (lambda (c) (causal-padded-prefill-width has-rec? #t c)) chunks)))
+             (nops     (gpu-prog-op-count prog))
            (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
            (elig?    (and meta (oopp-graph-meta-eligible? meta)))
            (tail-len (%clamp-int 256 64 1024))
@@ -776,15 +780,24 @@
                 (gpu-prog-set-stage-slot! prog 0)
                 (if (not (= dr 0))
                   -61
-                  (let* ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f))
-                         (tk (if (= r0 0) (graph-tape-submit-range! enc 0 nops cb c0 0 0) -1))
+                  (let* ((pad-w (causal-padded-prefill-width has-rec? #t cb))
+                         (exec-b (if (and (fx> pad-w cb) (fx<= pad-w max-cb)) pad-w cb))
+                         (_pad   (when (fx> exec-b cb)
+                                   (let ((last-t (s32vector-ref cin (fx- cb 1))))
+                                     (do ((j cb (fx+ j 1))) ((fx>= j exec-b))
+                                       (s32vector-set! cin j last-t)))))
+                         (r0 (gpu-prog-begin-wave! prog cin exec-b 0 #f))
+                         (tk (if (= r0 0) (graph-tape-submit-range! enc 0 nops exec-b c0 0 0) -1))
                          (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
-                         (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 1 cout st4) -1)))
+                         (r2 (if (= r1 0) (gpu-prog-end-wave! prog exec-b 0 1 cout st4) -1)))
                     (cond
                       ((not (= r0 0)) -62)
                       ((< tk 0) -63)
                       ((not (= r1 0)) -64)
                       ((not (= r2 0)) -65)
                       (else
-                       (when pc-hook (pc-hook prog c0 cb total-pf))
+                       (when (fx> exec-b cb)
+                         (gpu-prog-set-pos! prog (+ c0 cb)))
+                       (when pc-hook
+                         (pc-hook prog c0 (dflash-causal-padded-tap-rows cb exec-b) total-pf))
                        (lp (cdr cs) (+ rel cb) -1 0 0 0)))))))))))))))

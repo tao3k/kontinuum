@@ -567,7 +567,7 @@
                                         (if cs32
                                           (slot-super32-with-prewarm-mode! cs32 tenc #t #t bw pos-h body-t)
                                           (%with-prewarm-presubmit-sync! tenc nops bw pos-h #t body-t))))))
-                                '(1 2 4 8 16)))
+                                (if (fx= pos-h 0) '(1 2 4 8 16 32 64) '(1 2 4 8 16))))
                             pf-sk-pos)
                           ;; O(1) bijective `stage-slot = 0 -> 1` handle-rebind clone for `ind-cache`
                           (let* ((foc (pre-wired-expert-slab-driver-residency-stratum drv))

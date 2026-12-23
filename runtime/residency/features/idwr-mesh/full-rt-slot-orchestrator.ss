@@ -878,6 +878,7 @@
                  (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (broken?-fn)) (fx> (fx- max-toks em0) 2))
                          (let* ((was-cl? (not (%feat think-oopp in-think-phase? tg)))
                                 (fc-auth (force-close-cert-authority (and cb #t) (and pdrv-cb #t))))
+                           (full-rt-wave-session-rollback-dflash! prog (:- (gpu-prog-pos prog) :fixnum))
                            (let-values (((cl-tok cl-n)
                                          (%feat think-oopp force-close! tg tenc emit-token!
                                                 skip-pdrv-sync?: (eq? fc-auth 'bridge))))
@@ -891,6 +892,8 @@
                                    (entropy-certificate-bridge-set-protected-span! cb #f)))
                                (when cb
                                  (entropy-certificate-bridge-drain-deferred! cb)))
+                             (when (fx> cl-n 0)
+                               (full-rt-wave-session-sync-dflash-forced-span! prog))
                              (flush-wave!)
                              (if (and (fx>= cl-tok 0) (fx> cl-n 0))
                                (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))

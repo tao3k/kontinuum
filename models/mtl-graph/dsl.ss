@@ -40,7 +40,8 @@
                  current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window)
         (only-in :tao3k/kontinuum/std/decoding/objects
                  dyadic-small-delta-prefill-chunks
-                 dyadic-prefill-decompose)
+                 dyadic-prefill-decompose
+                 causal-padded-prefill-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -363,7 +364,15 @@
           (when mtp ((vector-ref mtp 2) pids))
           (let ((rc (if (<= n-pf 0)
                       0
-                      (let ((chunks (plan-optimal-prefill-chunks n-pf chunk-sz)))
+                      (let* ((pdrv-b  (pre-wired-expert-slab-driver-for-prog g))
+                             (inram-b (and (pre-wired-expert-slab-driver? pdrv-b)
+                                           (pre-wired-expert-slab-driver-inram-strided? pdrv-b)
+                                           #t))
+                             (hrec-b  (and (gpu-prog-has-recurrent? g) #t))
+                             (chunks  (if (and (not mtp-pf) inram-b (fx>= chunk-sz 16)
+                                               (fx> (causal-padded-prefill-width hrec-b inram-b n-pf) n-pf))
+                                        (list n-pf)
+                                        (plan-optimal-prefill-chunks n-pf chunk-sz))))
                         (if (not mtp-pf)
                           (oopp-run-prefill-chunks-async! g tenc s32 0 chunks n-pf piece-fn)
                           (let* ((nops (gpu-prog-op-count g))
@@ -554,9 +563,15 @@
              (pdrv      (pre-wired-expert-slab-driver-for-prog g))
              (inram?    (and (pre-wired-expert-slab-driver? pdrv)
                              (pre-wired-expert-slab-driver-inram-strided? pdrv)))
-             (chunks    (if (and inram? (fx>= chunk-sz 16))
-                          (dyadic-prefill-decompose #t n chunk-sz)
-                          (plan-optimal-prefill-chunks n chunk-sz)))
+             (hrec?     (and (gpu-prog-has-recurrent? g) #t))
+             (chunks    (cond
+                          ((and inram? (fx>= chunk-sz 16)
+                                (fx> (causal-padded-prefill-width hrec? #t n) n))
+                           (list n))
+                          ((and inram? (fx>= chunk-sz 16))
+                           (dyadic-prefill-decompose #t n chunk-sz))
+                          (else
+                           (plan-optimal-prefill-chunks n chunk-sz))))
              (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
              (tot-pf    (or total-pf-opt (+ (gpu-prog-pos g) n)))
              (pos0      (gpu-prog-pos g))
