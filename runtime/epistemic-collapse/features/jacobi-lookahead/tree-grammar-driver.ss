@@ -924,7 +924,7 @@
                               ;; `dflash-engine-commit-wave!` so high-surprisal spikes suppress stale-entropy
                               ;; prefetch launches with zero lag while preserving `PO-3a` GPU-first commit order.
                               (when (dec.precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) (fx> n-acc 0))
-                                (s.entropy-sync-fn n-acc))
+                                (s.entropy-sync-fn n-acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
                               ;; `PO-3a` (`gpuFirstCommitOrderValid`):
                               ;; Strictly enforce `roi-observe < dflash-commit < host-record-emitted`!
                               ;; Launches the GPU fused ground+prefetch CB BEFORE CPU `%pb-record-emitted!`

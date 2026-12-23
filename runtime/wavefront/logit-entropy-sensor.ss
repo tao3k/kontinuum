@@ -42,6 +42,7 @@
   logit-entropy-sensor-free!
   logit-entropy-sensor-reset-stats!
   logit-entropy-sensor-poll-wave!
+  logit-entropy-sensor-poll-accepted!
   logit-entropy-sensor-read-silicon-stats!
   logit-entropy-sensor-install!
   logit-entropy-sensor-restore!
@@ -218,6 +219,58 @@
                              (mbf (if (and (flfinite? mb) (fl>= mb 0.0)) mb 0.0)))
                         (lp (fx+ b 1) (flmax mx hbf) (flmin mn mbf))))))))))))))
 
+;; Poll completed speculative tree wave entropy strictly across the accepted node
+;; indices `acc-nodes[0 .. n-acc - 1]` (`WideVerifyBk128OccupancyAndAcceptedEntropyLaw.lean`
+;; Section 3): eliminates rejected-fork entropy/margin pollution on branched trees while
+;; reading only `max(acc-nodes) + 1` floats from UMA (`< 2 us`). Falls back to
+;; `logit-entropy-sensor-poll-wave!` when `acc-nodes` is `#f` or not an `s32vector`.
+(def (logit-entropy-sensor-poll-accepted!
+       (sens : logit-entropy-sensor)
+       acc-nodes
+       (n-acc : :fixnum := 1))
+  (if (or (not (s32vector? acc-nodes)) (fx<= n-acc 0) (fx< (s32vector-length acc-nodes) n-acc))
+    (logit-entropy-sensor-poll-wave! sens n-acc)
+    (using (s sens :- logit-entropy-sensor)
+      (if (or (not s.supported?) s.freed? (fx< s.stats-buf-id 0))
+        (values #f 0.0 0.0 0.0)
+        (begin
+          (gpu-prog-read-u32! s.prog s.stats-buf-id 0 s.stats-host-u32 +logit-entropy-stats-words+)
+          (let ((gw (u32vector-ref s.stats-host-u32 0)))
+            (if (fx<= gw s.last-seen-gpu-waves)
+              (begin
+                (set! s.stale-skips (fx+ s.stale-skips 1))
+                (values #f s.last-wave-max-h s.last-wave-spine-h s.last-wave-min-margin))
+              (let* ((cnt     (fxmin +logit-entropy-max-batch+ n-acc))
+                     (max-idx (let mlp ((k 0) (hi 0))
+                                (if (fx>= k cnt)
+                                  hi
+                                  (let ((idx (fxmax 0 (fxmin (fx- +logit-entropy-max-batch+ 1)
+                                                             (s32vector-ref acc-nodes k)))))
+                                    (mlp (fx+ k 1) (fxmax hi idx))))))
+                     (read-n  (fxmin +logit-entropy-max-batch+ (fx+ max-idx 1))))
+                (set! s.last-seen-gpu-waves gw)
+                (gpu-prog-read-f32! s.prog s.ent-buf-id 0 s.ent-host-f32 read-n)
+                (gpu-prog-read-f32! s.prog s.mrg-buf-id 0 s.mrg-host-f32 read-n)
+                (let* ((i0  (fxmax 0 (fxmin (fx- read-n 1) (s32vector-ref acc-nodes 0))))
+                       (h0  (f32vector-ref s.ent-host-f32 i0))
+                       (m0  (f32vector-ref s.mrg-host-f32 i0))
+                       (sh  (if (and (flfinite? h0) (fl>= h0 0.0)) h0 +logit-entropy-nan-fallback-bits+))
+                       (mm0 (if (and (flfinite? m0) (fl>= m0 0.0)) m0 0.0)))
+                  (let lp ((k 1) (mx sh) (mn mm0))
+                    (if (fx>= k cnt)
+                      (begin
+                        (set! s.last-wave-max-h mx)
+                        (set! s.last-wave-spine-h sh)
+                        (set! s.last-wave-min-margin mn)
+                        (set! s.fresh-polls (fx+ s.fresh-polls 1))
+                        (values #t mx sh mn))
+                      (let* ((ik  (fxmax 0 (fxmin (fx- read-n 1) (s32vector-ref acc-nodes k))))
+                             (hb  (f32vector-ref s.ent-host-f32 ik))
+                             (mb  (f32vector-ref s.mrg-host-f32 ik))
+                             (hbf (if (and (flfinite? hb) (fl>= hb 0.0)) hb +logit-entropy-nan-fallback-bits+))
+                             (mbf (if (and (flfinite? mb) (fl>= mb 0.0)) mb 0.0)))
+                        (lp (fx+ k 1) (flmax mx hbf) (flmin mn mbf))))))))))))))
+
 ;; Install `LogitEntropySensor.` onto `tenc`'s `post-op-hook` plane (chaining cleanly with
 ;; any prior op-8 hooks). Emits `kont_logit_entropy_b` right after `+mg-op-lm-head-argmax+`
 ;; (`op[0] = 20`) ONLY when `last-lm-nb > 0` (`run-lm? == #t`, `Theorem LE-1a`), patching
@@ -297,6 +350,7 @@
   free!:               logit-entropy-sensor-free!
   reset-stats!:        logit-entropy-sensor-reset-stats!
   poll-wave!:          logit-entropy-sensor-poll-wave!
+  poll-accepted!:      logit-entropy-sensor-poll-accepted!
   read-silicon-stats!: logit-entropy-sensor-read-silicon-stats!
   install!:            logit-entropy-sensor-install!
   restore!:            logit-entropy-sensor-restore!

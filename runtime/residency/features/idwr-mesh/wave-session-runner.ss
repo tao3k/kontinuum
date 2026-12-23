@@ -61,7 +61,8 @@
                  c4-rewriter-stack? c4-rewriter-stack-super32-bank
                  c4-rewriter-stack-active-logit-entropy-sensor)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
-                 logit-entropy-sensor? logit-entropy-sensor-stats logit-entropy-sensor-poll-wave!)
+                 logit-entropy-sensor? logit-entropy-sensor-stats
+                 logit-entropy-sensor-poll-wave! logit-entropy-sensor-poll-accepted!)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
                  entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
@@ -222,13 +223,15 @@
          (wave-entropy-polled-box (box #f))
          (postwave-poll-req? (.@ jl postwave-entropy-poll-required?))
          (poll-silicon-entropy!
-           (lambda ((rows-n : :fixnum))
+           (lambda ((rows-n : :fixnum) (acc-nodes #f))
              (set-box! wave-entropy-polled-box #t)
              (let ((tp0 (%now-ms)))
                (when (and (or (logit-entropy-sensor? sens) cb egov) (or cb egov))
                  (let-values (((fresh? _mx sh mm)
                                (if (logit-entropy-sensor? sens)
-                                 (logit-entropy-sensor-poll-wave! sens rows-n)
+                                 (if (s32vector? acc-nodes)
+                                   (logit-entropy-sensor-poll-accepted! sens acc-nodes rows-n)
+                                   (logit-entropy-sensor-poll-wave! sens rows-n))
                                  (values #f 0.0 0.0 0.0))))
                    (if fresh?
                      (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
@@ -315,8 +318,8 @@
     (dynamic-wind
       (lambda ()
         ((.@ jl pb-attach-entropy-sync!) ws
-          (lambda (n-acc)
-            (poll-silicon-entropy! (poll-rows-fn n-acc n-acc))))
+          (lambda (n-acc (acc-nodes #f))
+            (poll-silicon-entropy! (poll-rows-fn n-acc n-acc) acc-nodes)))
         ;; Demand-driven Super32 sync strictly on actual `B == 1` waves (`Q6kContiguousBurstZeroModGqaAndB1TapeIsolationLaw.lean`).
         ((.@ jl pb-attach-b1-prepare!) ws
           (and s32b
