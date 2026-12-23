@@ -101,8 +101,9 @@
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
 
-;; Per-`prog` persistent `EpistemicWaveSession` & opt-in `stability-wavefront-bridge` caches.
+;; Per-`prog` persistent `EpistemicWaveSession`, `StreamingAstDrafter`, & opt-in `stability-wavefront-bridge` caches.
 (def +full-rt-wave-session-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +full-rt-streaming-ast-cache+ (make-concurrent-table 8 eq? eq?-hash))
 (def +full-rt-stability-bridge-cache+ (make-concurrent-table 8 eq? eq?-hash))
 
 (def (%full-rt-ensure-bpat-solver! prog)
@@ -165,10 +166,41 @@
 (def (full-rt-wave-session-release! prog) => :void
   (when prog
     (concurrent-table-delete! +full-rt-wave-session-cache+ prog)
+    (concurrent-table-delete! +full-rt-streaming-ast-cache+ prog)
     (full-rt-dflash-cache-delete! prog)
     (concurrent-table-delete! +full-rt-stability-bridge-cache+ prog)
     ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) unregister-pruner!) prog))
   (void))
+
+(def (%ast-prefix-sig (hist-ids : :list))
+  (let lp ((xs hist-ids) (k 0) (acc '()))
+    (if (or (null? xs) (fx>= k 8))
+      (reverse acc)
+      (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
+
+;; Persistent per-`prog` `StreamingAstDrafter` with pure turn-boundary transition
+;; (`PersistentAstAndGraftOnlyTraceJitLaw.lean` Section 2):
+;; clears transient lexical state on every turn, preserves bounded learned symbols
+;; across multi-turn continuations (matching prompt opening prefix), and fully resets
+;; on fresh conversations.
+(def (full-rt-wave-session-ensure-streaming-ast! prog (hist-ids : :list))
+  (let* ((sir (.@ FullRtWorkerFeatures. structured-ir-core))
+         (sig (%ast-prefix-sig hist-ids))
+         (hit (and prog (concurrent-table-ref +full-rt-streaming-ast-cache+ prog #f))))
+    (if (and (pair? hit) (car hit))
+      (let ((ast-d (car hit))
+            (old-sig (cdr hit)))
+        (if (and (pair? sig) (pair? old-sig) (equal? sig old-sig))
+          ((.@ sir streaming-ast-begin-turn!) ast-d)
+          (begin
+            ((.@ sir streaming-ast-reset!) ast-d)
+            (when prog
+              (concurrent-table-set! +full-rt-streaming-ast-cache+ prog (cons ast-d sig)))))
+        ast-d)
+      (let ((fresh ((.@ sir create-streaming-ast-drafter))))
+        (when prog
+          (concurrent-table-set! +full-rt-streaming-ast-cache+ prog (cons fresh sig)))
+        fresh))))
 
 (def (%make-rt-cjk-tok-flags-fn rt-opt)
   (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
@@ -265,6 +297,7 @@
     (if hit
       (begin
         (when ((.@ jl trace-jit?) tjb-opt)
+          ((.@ jl pb-attach-trace-jit!) hit tjb-opt)
           ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
           (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
         hit)

@@ -845,6 +845,8 @@
       (open-span-merged-rewind-target-pos := open-span-merged-rewind-target-pos)
       (open-span-contiguous-chain-encode? := open-span-contiguous-chain-encode?)
       (create-streaming-ast-drafter := create-streaming-ast-drafter)
+      (streaming-ast-reset! := streaming-ast-drafter-reset!)
+      (streaming-ast-begin-turn! := streaming-ast-drafter-begin-turn!)
       (streaming-ast-observe-token! := streaming-ast-drafter-observe-token!)
       (streaming-ast-admissible? := streaming-ast-draft-admissible?)
       (streaming-ast-grafted-total := streaming-ast-grafted-total-nodes)))

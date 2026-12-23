@@ -28,6 +28,7 @@
   (struct-out streaming-ast-drafter)
   create-streaming-ast-drafter
   streaming-ast-drafter-reset!
+  streaming-ast-drafter-begin-turn!
   streaming-ast-drafter-in-code?
   streaming-ast-drafter-delim-depth
   streaming-ast-drafter-observe-token!
@@ -113,6 +114,25 @@
     (set! s.last-line-col? #f)
     (set! s.indent-tok -1)
     (set! s.obs-tokens 0))
+  (void))
+
+;; Cross-turn boundary reset (`PersistentAstAndGraftOnlyTraceJitLaw.lean` Section 2):
+;; clears transient lexical parser state (`in-fence?`, `direct-code?`, `delim-stack`, `tok-ring`)
+;; so an unclosed fence or delimiter never leaks across turns, while preserving bounded
+;; learned symbol/continuation tables (`cont-table`, `think-table`, `sym-table`).
+(def (streaming-ast-drafter-begin-turn! (d : streaming-ast-drafter)) => :void
+  (using (s d :- streaming-ast-drafter)
+    (set! s.in-fence? #f)
+    (set! s.direct-code? #f)
+    (set! s.in-string? #f)
+    (set! s.str-escape? #f)
+    (set! s.backtick-run 0)
+    (set! s.delim-stack '())
+    (set! s.ring-len 0)
+    (set! s.prev-tok -1)
+    (set! s.after-nl? #f)
+    (set! s.last-line-col? #f)
+    (set! s.indent-tok -1))
   (void))
 
 (def (streaming-ast-drafter-in-code? (d : streaming-ast-drafter)) => :boolean
@@ -468,6 +488,7 @@
   grafted-total-nodes: streaming-ast-grafted-total-nodes
   create:              create-streaming-ast-drafter
   reset!:              streaming-ast-drafter-reset!
+  begin-turn!:         streaming-ast-drafter-begin-turn!
   observe-token!:      streaming-ast-drafter-observe-token!
   propose!:            streaming-ast-drafter-propose!
   propose-from-pair!:  streaming-ast-drafter-propose-from-pair!

@@ -357,16 +357,22 @@
                                    (or (and (not df-on?) (not mtp-elig?))
                                        (fx>= ec-eff-n df-smin))))))
                      (sx-cand-fed?
-                       (and (dec.aux-preempt-dflash-admissible?
-                              fed-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
-                              (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
-                                   (or (and (not df-on?) (not mtp-elig?))
-                                       (fx>= fed-eff-n df-smin) tj-pre?)))
-                            (dec.aux-preempt-context-match-admissible?
-                              fed-eff-n (if sx-admit? sx-ml 0) df-smin 5 df-on? (not df-cd?) df-pf-hit? tj-pre?
-                              (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
-                                   (or (and (not df-on?) (not mtp-elig?))
-                                       (fx>= fed-eff-n df-smin) tj-pre?)))))
+                       (if (eq? fed-win 'trace-jit)
+                         (dec.trace-jit-preempt-dflash-admissible?
+                           #t df-on? (not df-cd?)
+                           (and (fx> fed-eff-n 1)
+                                (or (and (not df-on?) (not mtp-elig?))
+                                    (fx>= fed-eff-n df-smin) tj-pre?)))
+                         (and (dec.aux-preempt-dflash-admissible?
+                                fed-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                                (and (eq? fed-win 'suffix)
+                                     (or (and (not df-on?) (not mtp-elig?))
+                                         (fx>= fed-eff-n df-smin))))
+                              (dec.aux-preempt-context-match-admissible?
+                                fed-eff-n (if sx-admit? sx-ml 0) df-smin 5 df-on? (not df-cd?) df-pf-hit? #f
+                                (and (eq? fed-win 'suffix)
+                                     (or (and (not df-on?) (not mtp-elig?))
+                                         (fx>= fed-eff-n df-smin)))))))
                      (mtp-was-cd? (jacobi-device-mtp-in-cooldown? d))
                      (mtp-draft-us 0.0)
                      (mtp-admitted? #f))

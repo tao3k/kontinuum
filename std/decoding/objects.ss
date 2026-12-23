@@ -189,6 +189,7 @@
   aux-preempt-context-match-admissible?
   aux-preempt-context-match-admissible?/explain
   aux-preempt-context-match-admissible?/meta
+  trace-jit-preempt-dflash-admissible?
   dead-token-horizon-cap
   dyadic-small-delta-prefill-chunks
   inram-ind-cache-prefill-width?

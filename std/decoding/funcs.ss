@@ -54,6 +54,7 @@
   tiered-bilingual-prefix-counts
   inram-stage-slot-clone-key-admissible?
   inram-ind-cache-stage-slot-clone-key-admissible?
+  trace-jit-preempt-dflash-admissible?
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -633,3 +634,16 @@
        (or (not lm?) (fx<= bw 8))
        (fx= tokb tok0)
        (fx= planb plan0)))
+
+;; Prefetch-continuous graft-only Trace-JIT preemption admission
+;; (`PersistentAstAndGraftOnlyTraceJitLaw.lean` Section 1):
+;; never preempts healthy active DFlash (`df-on? && df-not-in-cd?`), preventing
+;; self-sustaining prefetch-suppression cascades while admitting cooldown/absent rescue.
+(def (trace-jit-preempt-dflash-admissible?
+       (fed-is-tj?    : :boolean)
+       (df-on?        : :boolean)
+       (df-not-in-cd? : :boolean)
+       (aux-cand?     : :boolean)) => :boolean
+  (and aux-cand?
+       fed-is-tj?
+       (or (not df-on?) (not df-not-in-cd?))))

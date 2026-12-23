@@ -190,7 +190,7 @@
          (bslv  (%full-rt-ensure-bpat-solver! prog))
          (uma-geom (and bslv (%full-rt-capture-host-uma-geom)))
          (sir   (.@ FullRtWorkerFeatures. structured-ir-core))
-         (ast-d ((.@ sir create-streaming-ast-drafter)))
+         (ast-d (full-rt-wave-session-ensure-streaming-ast! prog hist-ids))
          (ast-obs! (.@ sir streaming-ast-observe-token!))
          (kv-obs!  (.@ sir kv-observe-turn!))
          (kv-plen  (.@ sir kv-shared-prefix-len))

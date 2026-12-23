@@ -137,6 +137,7 @@
       (pb-epistemic-ctx := epistemic-wave-session-epistemic-ctx-opt)
       (pb-entropy-gov := epistemic-wave-session-entropy-gov)
       (pb-attach-dflash! := pb-session-attach-dflash!)
+      (pb-attach-trace-jit! := pb-session-attach-trace-jit!)
       (pb-attach-entropy-sync! := pb-session-attach-entropy-sync!)
       (pb-attach-b1-prepare! := pb-session-attach-b1-prepare!)
       (pb-set-pre-multi-token-hook! := pb-session-set-pre-multi-token-hook!)
