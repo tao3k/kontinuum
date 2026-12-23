@@ -23,6 +23,7 @@
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         "types.ss"
         "causal-context.ss"
+        "provenance-chain.ss"
         "causal-frontier.ss"
         "silicon-law-transfer.ss"
         "constraint-revision.ss"
@@ -33,6 +34,7 @@
 (export
   (import: "halt-target-envelope.ss")
   (import: "graph-loop-confirmation.ss")
+  (import: "provenance-chain.ss")
   opt-session->obligation-graph
   opt-session->lab-turn-packet
   opt-run-epistemic-graph-loop!
@@ -87,38 +89,42 @@
                     (OperatorEvalReport-nan-inf-count inc-rep) 0 7))
          (eval-gates
           (lambda (s)
-            (let* ((sp-v    (exact->inexact (.ref s 'speedup-vs-base)))
-                   (hp-v    (exact->inexact (.ref s 'hierarchical-roofline-pct)))
-                   (sg-v    (exact->inexact (.ref s 'shannon-super-roofline-mult)))
-                   (gs-v    (exact->inexact (.ref s 'shannon-compression-gain)))
-                   (jr-v    (exact->inexact (.ref s 'tail-jitter-ratio)))
-                   (c-ok?   (and (glp-correctness-clean? inc-rep)
-                                 (fx= (.ref s 'nan-inf-count) 0)
-                                 (.ref s 'rate-distortion-admissible?)))
-                   (sr-ok?  (and c-ok? (OperatorEvalReport-audit-ok? inc-rep)
-                                 (operator-report-resource-envelope-admissible? inc-rep spec)
-                                 (if (real? max-pipe-bubble-pct)
-                                   (fl<= (exact->inexact (OperatorEvalReport-pipe-bubble-pct inc-rep))
-                                         (exact->inexact max-pipe-bubble-pct))
-                                   #t)))
-                   (cl-ok?  (and c-ok? sr-ok?))
-                   (hb-ok?  (and cl-ok?
-                                 (if (real? target-hbm-cut-pct) (fl>= hbm-cut (exact->inexact target-hbm-cut-pct)) #t)
-                                 (if (fixnum? max-launches) (fx<= (OperatorEvalReport-launch-count inc-rep) max-launches) #t)))
-                   (sl-ok?  (and cl-ok?
-                                 (if (or (real? target-speedup) (real? target-roofline-pct))
-                                   (or (and (real? target-speedup) (fl>= sp-v (exact->inexact target-speedup)))
-                                       (and (real? target-roofline-pct) (fl>= hp-v (exact->inexact target-roofline-pct))))
-                                   #t)))
-                   (sh-ok?  (and cl-ok?
-                                 (if (real? target-super-rf) (fl>= sg-v (exact->inexact target-super-rf)) #t)
-                                 (if (real? target-shan-gain) (fl>= gs-v (exact->inexact target-shan-gain)) #t)))
-                   (tl-ok?  (and cl-ok?
-                                 (cond ((real? max-tail-jr) (fl<= jr-v (exact->inexact max-tail-jr)))
-                                       ((eq? max-tail-jr #t) (.ref s 'tail-stability-admissible?))
-                                       (else #t))))
-                   (ap-ok?  (and (not force-open?) cl-ok? sr-ok? hb-ok? sl-ok? sh-ok? tl-ok?)))
-              (values s sp-v hp-v sg-v gs-v jr-v c-ok? sr-ok? cl-ok? hb-ok? sl-ok? sh-ok? tl-ok? ap-ok?)))))
+            (let-values (((prov-ok? _prov-det) (opt-verify-incumbent-provenance-chain sess)))
+              (let* ((sp-v    (exact->inexact (.ref s 'speedup-vs-base)))
+                     (hp-v    (exact->inexact (.ref s 'hierarchical-roofline-pct)))
+                     (sg-v    (exact->inexact (.ref s 'shannon-super-roofline-mult)))
+                     (gs-v    (exact->inexact (.ref s 'shannon-compression-gain)))
+                     (jr-v    (exact->inexact (.ref s 'tail-jitter-ratio)))
+                     (c-ok?   (and (glp-correctness-clean? inc-rep)
+                                   (fx= (.ref s 'nan-inf-count) 0)
+                                   (.ref s 'rate-distortion-admissible?)))
+                     (sr-ok?  (and c-ok? (OperatorEvalReport-audit-ok? inc-rep)
+                                   (operator-report-resource-envelope-admissible? inc-rep spec)
+                                   (if (real? max-pipe-bubble-pct)
+                                     (fl<= (exact->inexact (OperatorEvalReport-pipe-bubble-pct inc-rep))
+                                           (exact->inexact max-pipe-bubble-pct))
+                                     #t)))
+                     (cl-ok?  (and c-ok? sr-ok?))
+                     (hb-ok?  (and cl-ok?
+                                   (if (real? target-hbm-cut-pct) (fl>= hbm-cut (exact->inexact target-hbm-cut-pct)) #t)
+                                   (if (fixnum? max-launches) (fx<= (OperatorEvalReport-launch-count inc-rep) max-launches) #t)))
+                     (sl-ok?  (and cl-ok?
+                                   (if (or (real? target-speedup) (real? target-roofline-pct))
+                                     (or (and (real? target-speedup) (fl>= sp-v (exact->inexact target-speedup)))
+                                         (and (real? target-roofline-pct) (fl>= hp-v (exact->inexact target-roofline-pct))))
+                                     #t)))
+                     (sh-ok?  (and cl-ok?
+                                   (if (real? target-super-rf) (fl>= sg-v (exact->inexact target-super-rf)) #t)
+                                   (if (real? target-shan-gain) (fl>= gs-v (exact->inexact target-shan-gain)) #t)))
+                     (tl-ok?  (and cl-ok?
+                                   (cond ((real? max-tail-jr) (fl<= jr-v (exact->inexact max-tail-jr)))
+                                         ((eq? max-tail-jr #t) (.ref s 'tail-stability-admissible?))
+                                         (else #t))))
+                     ;; Proof-Carrying Provenance Chain Gate (Theorem 60): `ob-apex-release`
+                     ;; CANNOT discharge without a live, untainted, epoch-bound Rank-3 seal
+                     ;; and verified acyclic Ascent Lineage DAG!
+                     (ap-ok?  (and (not force-open?) prov-ok? cl-ok? sr-ok? hb-ok? sl-ok? sh-ok? tl-ok?)))
+                (values s sp-v hp-v sg-v gs-v jr-v c-ok? sr-ok? cl-ok? hb-ok? sl-ok? sh-ok? tl-ok? ap-ok?))))))
     (let-values (((s0 sp0 hp0 sg0 gs0 jr0 c0 sr0 cl0 hb0 sl0 sh0 tl0 ap0) (eval-gates snap0)))
       ;; Confirmed Nearest-Rank + Unified Multi-Metric Two-Window Apex Discharge (Thms 22, 24 & 39):
       (let-values (((snap sp hier-pct sigma g-shan tail-jr corr-ok? sram-ok? clean? hbm-ok? sla-ok? shan-ok? tail-ok? apex-ok?)
@@ -137,8 +143,10 @@
                (raw-front (causal-optimizer-action-frontier sess max-moves: max-moves))
                (front     (silicon-law-augment-frontier law-reg sess raw-front max-moves))
                (f-cnt     (length front))
-               (f-voi     (opt-frontier-max-voi front max-hr))
-               (inc-adm? (and clean? tail-ok?))
+               (inc-adm?  (and clean? tail-ok?))
+               (non-lat?  (and hbm-ok? tail-ok? sram-ok? shan-ok?))
+               (f-voi     (opt-frontier-max-voi front max-hr
+                            snap: snap all-admissible?: inc-adm? non-latency-slas-met?: non-lat?))
                (det-mv   (and det-first?
                               (opt-select-det-move spec front snap
                                 inc-cfg: (opt-session-incumbent-config sess)
@@ -202,7 +210,7 @@
                                   required-evidence-ids: '("ev-goal-certified")
                                   depends-on: '("ob-hbm-compression" "ob-roofline-sla" "ob-shannon-super-roofline" "ob-tail-stability-sla")))
                           evidence: evs det-tasks: det-ts synthesis-holes: holes cut: (+ iter 1))))
-          (values graph max-hr f-cnt (%glp-lyapunov-measure (opt-session-incumbent-report sess)) det-mv snap f-voi))))))
+          (values graph max-hr f-cnt (%glp-lyapunov-measure (opt-session-incumbent-report sess)) det-mv snap f-voi (and inc-adm? non-lat?)))))))
 
 ;; Public 6-value obligation-graph projection API:
 (def (opt-session->obligation-graph
@@ -220,7 +228,7 @@
        max-frontier-moves: (max-moves : :fixnum := 12)
        silicon-law-registry: (law-reg : :t := #f)
        confirm-ht: (confirm-ht : :t := #f))
-  (let-values (((g hr fcnt lyap det-mv snap _fvoi)
+  (let-values (((g hr fcnt lyap det-mv snap _fvoi _voi-elig?)
                 (%glp-project-obligation-graph
                  sess target-speedup target-roofline-pct target-hbm-cut-pct
                  target-super-rf target-shan-gain max-tail-jr max-launches max-pipe-bubble-pct
@@ -240,7 +248,7 @@
        (inf-boost : :real := 1.08)
        (inf-mode : :symbol := 'after-basin)
        (bcut? : :boolean := #f))
-  (let-values (((g hr fcnt lyap det-mv raw-snap fvoi)
+  (let-values (((g hr fcnt lyap det-mv raw-snap fvoi voi-elig?)
                 (%glp-project-obligation-graph
                  sess target-speedup target-roofline-pct target-hbm-cut-pct
                  target-super-rf target-shan-gain max-tail-jr max-launches #f
@@ -252,11 +260,24 @@
                             (opt-session-spec sess) sess snap
                             target-speedup: target-speedup
                             target-roofline-pct: target-roofline-pct
-                            boost-factor: inf-boost))))
+                            boost-factor: inf-boost)))
+           (cal-voi (if (and voi-elig? snap (ge.epistemic-metric-snapshot? snap)
+                             (.ref snap 'all-bounds-admissible?))
+                      (let* ((sp-inc (exact->inexact (.ref snap 'speedup-vs-base)))
+                             (cone-hr (if (and cone-cert (ge.target-infeasibility-certificate? cone-cert) (fl> sp-inc 1e-9))
+                                        (let ((uc (exact->inexact (.ref cone-cert 'speedup-upper-bound))))
+                                          (if (and (finite? uc) (fl> uc 1e-9))
+                                            (flmax 0.0 (flmin 1.0 (fl- 1.0 (fl/ sp-inc uc))))
+                                            1.0))
+                                        1.0)))
+                        (exact->inexact (flmin fvoi cone-hr)))
+                      (if (and snap (ge.epistemic-metric-snapshot? snap) (not (.ref snap 'all-bounds-admissible?)))
+                        1.0
+                        fvoi))))
       (ge.make-epistemic-loop-state
        g payload: (cons sess det-mv) lyapunov-measure: lyap
        max-remaining-headroom: hr frontier-remaining-count: fcnt
-       max-frontier-voi: fvoi
+       max-frontier-voi: cal-voi
        perturbation-epoch: prev-epoch reopen-count: prev-reopens
        metric-snapshot: snap target-infeasibility: inf-cert
        causal-cone-infeasibility: cone-cert
@@ -585,6 +606,13 @@
          (cone-id (string-append "cone-cb:" (symbol->string (.@ spec operator-name)))))
     (set! (opt-session-incumbent-report sess) fb-rep)
     (set! (opt-session-incumbent-config sess) fb-cfg)
+    (let ((lsess (opt-session-lineage-session sess)))
+      (when (causal-lineage-session? lsess)
+        (causal-lineage-record-generation!
+          lsess 'circuit-breaker-rollback #t 10000
+          metadata: (list (cons 'quarantined_digest (causal-opt-cfg-digest q-canon))
+                          (cons 'fallback_digest (causal-opt-cfg-digest fb-cfg))))))
+    (opt-ensure-incumbent-sealed! sess)
     (let-values (((g hr fcnt lyap det-mv snap)
                   (opt-session->obligation-graph
                    sess

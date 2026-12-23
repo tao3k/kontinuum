@@ -112,23 +112,10 @@
   (operator-report-spec-admissible? rep spec))
 
 (def (%cr-seal-evidence! (lsess : causal-lineage-session)
-                         (iter : :fixnum) (rev : :fixnum) (spec-id : :string)
+                         (iter : :fixnum) (rev : :fixnum) (_spec-id : :string)
                          spec (cfg : :list) (rep : OperatorEvalReport)) => :void
-  (let* ((es    (causal-lineage-session-estore lsess))
-         (qdig  (causal-opt-cfg-fp60 cfg rev))
-         (prod  (make-producer-digest 1 0 1 1))
-         (clean? (and (OperatorEvalReport-compile-ok? rep)
-                      (OperatorEvalReport-audit-ok? rep)
-                      (OperatorEvalReport-parity-ok? rep)
-                      (fx= (OperatorEvalReport-nan-inf-count rep) 0)))
-         (adm?  (%cr-report-admissible? rep spec)))
-    (evidence-store-seal!
-      es qdig prod iter iter (list spec-id) clean? clean? #t 1
-      (list (cons 'iteration iter) (cons 'constraint-rev rev)
-            (cons 'cfg cfg) (cons 'lat-us (OperatorEvalReport-latency-us rep))
-            (cons 'passed clean?) (cons 'admissible adm?))
-      (causal-opt-cfg-digest cfg))
-    (void)))
+  (causal-opt-seal-trial-evidence! lsess iter spec cfg rep rev)
+  (void))
 
 ;; Mid-Evolution Live Hardware Constraint Revision (`Lean Theorem 3 & 4`):
 ;;   1. Re-evaluates baseline & historical configs under `new-spec`.
@@ -193,6 +180,10 @@
                       (set! best-rep r)))
                   (set! bad-revs (cons (cons hcfg r) bad-revs))))))))
       (opt-session-eval-reports-rev sess))
+    ;; Record explicit constraint-revision lineage generation before Epoch-`next-rev` sealing (Thm 60)
+    (causal-lineage-record-generation!
+      lsess 'constraint-revision #t 10000
+      metadata: (list (cons 'constraint_rev next-rev) (cons 'label label)))
     ;; Seal Rank-3 Evidence under `next-rev` for ALL admissible re-evaluated configs & incumbent (Thm 59)
     (for-each (lambda (pr) (%cr-seal-evidence! lsess iter next-rev spec-id new-spec (car pr) (cdr pr)))
               adm-revs)

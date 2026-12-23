@@ -168,17 +168,20 @@
              (not (causal-opt-hw-quarantined? sess rcfg)))
       #t #f)))
 
-;; Empirical Ceteris-Paribus Axis Gain Ratio (`FrontierAndConfirmation.lean` Thm 43 &
-;; `TransferAndEnvelopeSafety.lean` Thm 55):
-;; Scans ONLY live non-quarantined, spec-envelope-admissible reports in `reports` for
-;; ceteris-paribus pairs differing ONLY on `target-nm`, returning `g_obs >= 1.0` (or `#f`).
-(def (%hte-empirical-axis-gain spec (sess : opt-session) axes reports target-nm)
+;; Context-Scoped Empirical Ceteris-Paribus Axis Gain Ratio (`FrontierAndConfirmation.lean`
+;; Thm 43, `TransferAndEnvelopeSafety.lean` Thm 55 & `CausalLineageAndFactorCalculus.lean` Thm 61):
+;; Scans ONLY live non-quarantined, spec-envelope-admissible reports in `reports` that match
+;; `inc-cfg` on ALL other axes (`same-context-except? axes c inc-cfg target-nm`), so stale
+;; measurements from older structural regimes (e.g. `unfused`) NEVER shrink a tuning axis's
+;; multiplier in the active (`fused`) regime!
+(def (%hte-empirical-axis-gain spec (sess : opt-session) axes inc-cfg reports target-nm)
   (let ((adm (let lp ((rs reports) (acc '()))
                (if (null? rs)
                  acc
                  (let ((r (car rs)))
                    (if (and (OperatorEvalReport? r)
-                            (%hte-report-admissible? spec sess r))
+                            (%hte-report-admissible? spec sess r)
+                            (%hte-same-context-except? axes (OperatorEvalReport-config-alist r) inc-cfg target-nm))
                      (lp (cdr rs) (cons r acc))
                      (lp (cdr rs) acc)))))))
     (let lp-i ((xs adm) (best #f))
@@ -195,14 +198,72 @@
                      (c2 (OperatorEvalReport-config-alist r2))
                      (v2 (operator-config-ref c2 target-nm #f))
                      (l2 (exact->inexact (OperatorEvalReport-latency-us r2))))
-                (if (and (not (equal? v1 v2))
-                         (%hte-same-context-except? axes c1 c2 target-nm))
+                (if (not (equal? v1 v2))
                   (let ((g (fl/ (flmax l1 l2) (flmin l1 l2))))
                     (lp-j (cdr ys) (if cur-best (flmax cur-best g) g)))
                   (lp-j (cdr ys) cur-best))))))))))
 
-(def (%hte-probed-axis-mult spec (sess : opt-session) axes reports nm kind)
-  (let ((g-obs (%hte-empirical-axis-gain spec sess axes reports nm)))
+;; Empirical Supermodular Interaction Factor `S_int >= 1.0` (Theorem 61):
+;; Whenever any observed admissible multi-factor jump `(r1 -> r2)` differing on >= 2
+;; axes outperforms the product of observed single-axis marginal ratios on those axes,
+;; returns `min(2.5, max(1.0, g_joint / prod_marginal))` so supermodular synergy never
+;; triggers false factor-cone infeasibility!
+(def (%hte-supermodular-interaction-factor spec (sess : opt-session) axes reports) => :flonum
+  (let* ((base-rep (opt-session-baseline-report sess))
+         (base-cfg (operator-config-merge axes (OperatorEvalReport-config-alist base-rep) '()))
+         (base-lat (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us base-rep))))
+         (marg-ht  (make-hash-table-eq))
+         (adm      (let lp ((rs reports) (acc '()))
+                     (if (null? rs) acc
+                       (let ((r (car rs)))
+                         (if (and (OperatorEvalReport? r) (%hte-report-admissible? spec sess r))
+                           (lp (cdr rs) (cons r acc))
+                           (lp (cdr rs) acc)))))))
+    ;; Collect 1-factor marginal gain vs baseline per axis
+    (for-each
+      (lambda (r)
+        (let* ((rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
+               (diffs (let lp ((as axes) (d '()))
+                        (if (null? as) d
+                          (let* ((nm (OperatorFactorAxis-name (car as)))
+                                 (dv (OperatorFactorAxis-default-value (car as))))
+                            (lp (cdr as)
+                                (if (equal? (operator-config-ref rcfg nm dv) (operator-config-ref base-cfg nm dv))
+                                  d (cons nm d))))))))
+          (when (and (pair? diffs) (null? (cdr diffs)))
+            (let* ((nm (car diffs))
+                   (g  (flmax 1.0 (fl/ base-lat (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us r))))))
+                   (prev (hash-get marg-ht nm)))
+              (when (or (not prev) (fl> g prev))
+                (hash-put! marg-ht nm g))))))
+      adm)
+    ;; Check multi-factor admissible jumps against marginal product
+    (let lp ((rs adm) (s-int 1.0))
+      (if (null? rs)
+        (flmin 2.5 (flmax 1.0 s-int))
+        (let* ((r    (car rs))
+               (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
+               (diffs (let ld ((as axes) (d '()))
+                        (if (null? as) d
+                          (let* ((nm (OperatorFactorAxis-name (car as)))
+                                 (dv (OperatorFactorAxis-default-value (car as))))
+                            (ld (cdr as)
+                                (if (equal? (operator-config-ref rcfg nm dv) (operator-config-ref base-cfg nm dv))
+                                  d (cons nm d))))))))
+          (if (and (pair? diffs) (pair? (cdr diffs)))
+            (let* ((g-j (fl/ base-lat (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us r)))))
+                   (m-p (let lm ((ds diffs) (p 1.0) (all-m? #t))
+                          (cond ((null? ds) (if all-m? p #f))
+                                (else
+                                 (let ((mg (hash-get marg-ht (car ds))))
+                                   (if (real? mg) (lm (cdr ds) (fl* p mg) all-m?) #f)))))))
+              (if (and (real? m-p) (fl> m-p 1e-6) (fl> g-j m-p))
+                (lp (cdr rs) (flmax s-int (fl/ g-j m-p)))
+                (lp (cdr rs) s-int)))
+            (lp (cdr rs) s-int)))))))
+
+(def (%hte-probed-axis-mult spec (sess : opt-session) axes inc-cfg reports nm kind)
+  (let ((g-obs (%hte-empirical-axis-gain spec sess axes inc-cfg reports nm)))
     (if (real? g-obs)
       (flmin (%hte-axis-prior-mult kind)
              (flmax 1.12 (fl* 1.08 (exact->inexact g-obs))))
@@ -229,64 +290,66 @@
          (inc-adm? (%hte-report-admissible? spec sess inc-rep))
          (sp-inc   (exact->inexact (.ref snap 'speedup-vs-base)))
          (eta-pct  (exact->inexact (.ref snap 'shannon-channel-efficiency-pct))))
-    (let lp ((as axes) (prod 1.0) (unprobed-structural? #f))
-      (if (null? as)
-        ;; Never certify causal-cone infeasibility from an unprobed structural axis
-        ;; OR an inadmissible incumbent (RD/tail-jitter/quarantine breach, Theorem 55)!
-        (if (or unprobed-structural? (not inc-adm?))
-          (ge.assess-causal-factor-cone-infeasibility
-           incumbent-speedup: sp-inc
-           shannon-efficiency-pct: eta-pct
-           remaining-non-shannon-mult: +inf.0
-           boost-factor: boost-factor
-           target-speedup: target-speedup
-           target-roofline-pct: target-roofline-pct)
-          (ge.assess-causal-factor-cone-infeasibility
-           incumbent-speedup: sp-inc
-           shannon-efficiency-pct: eta-pct
-           remaining-non-shannon-mult: prod
-           boost-factor: boost-factor
-           target-speedup: target-speedup
-           target-roofline-pct: target-roofline-pct))
-        (let* ((ax      (car as))
-               (nm      (OperatorFactorAxis-name ax))
-               (kind    (OperatorFactorAxis-kind ax))
-               (defv    (OperatorFactorAxis-default-value ax))
-               (cur     (operator-config-ref inc-cfg nm defv))
-               (dom     (OperatorFactorAxis-domain ax))
-               (struct-ns? (memq kind '(transcendental pipeline-sync)))
-               (struct?    (or struct-ns? (memq kind '(fusion shannon-coding)))))
-          (let loop-dom ((vs dom)
-                         (has-untried-nd? #f)
-                         (has-untried-def? #f)
-                         (probed-non-def? (not (equal? cur defv))))
-            (if (null? vs)
-              (let ((unp? (or unprobed-structural? (and struct? has-untried-nd? (not probed-non-def?)))))
-                (cond
-                 ((or (eq? kind 'shannon-coding) (eq? kind 'fusion))
-                  (lp (cdr as) prod unp?))
-                 (has-untried-nd?
-                  (let ((m (if probed-non-def?
-                             (if struct-ns?
-                               1.30
-                               (%hte-probed-axis-mult spec sess axes (opt-session-eval-reports-rev sess) nm kind))
-                             (%hte-axis-prior-mult kind))))
-                    (lp (cdr as) (fl* prod m) unp?)))
-                 (has-untried-def?
-                  (let ((m (if (and inc-adm? struct-ns?) 1.0 1.15)))
-                    (lp (cdr as) (fl* prod m) unp?)))
-                 (else
-                  (lp (cdr as) prod unp?))))
-              (let* ((v (car vs))
-                     (is-def? (equal? v defv))
-                     (tried-v? (or (equal? v cur)
-                                   (causal-opt-axis-taboo? sess nm v)
-                                   (causal-opt-config-tried?
-                                    sess (operator-config-merge axes inc-cfg (list (cons nm v)))))))
-                (loop-dom (cdr vs)
-                          (or has-untried-nd? (and (not tried-v?) (not is-def?)))
-                          (or has-untried-def? (and (not tried-v?) is-def?))
-                          (or probed-non-def? (and tried-v? (not is-def?))))))))))))
+    (let* ((s-int (%hte-supermodular-interaction-factor spec sess axes (opt-session-eval-reports-rev sess))))
+      (let lp ((as axes) (prod 1.0) (unprobed-structural? #f) (any-untried-nd? #f))
+        (if (null? as)
+          ;; Never certify causal-cone infeasibility from an unprobed structural axis
+          ;; OR an inadmissible incumbent (RD/tail-jitter/quarantine breach, Theorem 55)!
+          (if (or unprobed-structural? (not inc-adm?))
+            (ge.assess-causal-factor-cone-infeasibility
+             incumbent-speedup: sp-inc
+             shannon-efficiency-pct: eta-pct
+             remaining-non-shannon-mult: +inf.0
+             boost-factor: boost-factor
+             target-speedup: target-speedup
+             target-roofline-pct: target-roofline-pct)
+            (ge.assess-causal-factor-cone-infeasibility
+             incumbent-speedup: sp-inc
+             shannon-efficiency-pct: eta-pct
+             remaining-non-shannon-mult: (if any-untried-nd? (fl* prod s-int) prod)
+             boost-factor: boost-factor
+             target-speedup: target-speedup
+             target-roofline-pct: target-roofline-pct))
+          (let* ((ax      (car as))
+                 (nm      (OperatorFactorAxis-name ax))
+                 (kind    (OperatorFactorAxis-kind ax))
+                 (defv    (OperatorFactorAxis-default-value ax))
+                 (cur     (operator-config-ref inc-cfg nm defv))
+                 (dom     (OperatorFactorAxis-domain ax))
+                 (struct-ns? (memq kind '(transcendental pipeline-sync)))
+                 (struct?    (or struct-ns? (memq kind '(fusion shannon-coding)))))
+            (let loop-dom ((vs dom)
+                           (has-untried-nd? #f)
+                           (has-untried-def? #f)
+                           (probed-non-def? (not (equal? cur defv))))
+              (if (null? vs)
+                (let ((unp? (or unprobed-structural? (and struct? has-untried-nd? (not probed-non-def?))))
+                      (and-u? (or any-untried-nd? has-untried-nd?)))
+                  (cond
+                   ((or (eq? kind 'shannon-coding) (eq? kind 'fusion))
+                    (lp (cdr as) prod unp? and-u?))
+                   (has-untried-nd?
+                    (let ((m (if probed-non-def?
+                               (if struct-ns?
+                                 1.30
+                                 (%hte-probed-axis-mult spec sess axes inc-cfg (opt-session-eval-reports-rev sess) nm kind))
+                               (%hte-axis-prior-mult kind))))
+                      (lp (cdr as) (fl* prod m) unp? and-u?)))
+                   (has-untried-def?
+                    (let ((m (if (and inc-adm? struct-ns?) 1.0 1.15)))
+                      (lp (cdr as) (fl* prod m) unp? and-u?)))
+                   (else
+                    (lp (cdr as) prod unp? and-u?))))
+                (let* ((v (car vs))
+                       (is-def? (equal? v defv))
+                       (tried-v? (or (equal? v cur)
+                                     (causal-opt-axis-taboo? sess nm v)
+                                     (causal-opt-config-tried?
+                                      sess (operator-config-merge axes inc-cfg (list (cons nm v)))))))
+                  (loop-dom (cdr vs)
+                            (or has-untried-nd? (and (not tried-v?) (not is-def?)))
+                            (or has-untried-def? (and (not tried-v?) is-def?))
+                            (or probed-non-def? (and tried-v? (not is-def?)))))))))))))
 
 (def (%hte-dom-index dom val)
   (let lp ((xs dom) (i 0))
@@ -406,15 +469,53 @@
                 ((eq? (causal-frontier-move-move-kind (car ms)) 'attribution-synthesized) (car ms))
                 (else (lp (cdr ms))))))))
 
-;;; Compute upper-bound Value of Information (`max-frontier-voi`) across all
-;;; remaining untried moves in the closed-set causal frontier (`[0.0, 1.0]`).
-(def (opt-frontier-max-voi (frontier : :list) (max-factor-headroom : :flonum := 0.0)) => :flonum
-  (let lp ((ms frontier) (best (flmax 0.0 max-factor-headroom)))
-    (if (null? ms)
-      (flmin 1.0 best)
-      (let* ((mv (car ms))
-             (sc (causal-frontier-move-headroom-score mv))
-             (v  (if (real? sc) (flmin 1.0 (flmax 0.0 (exact->inexact sc))) 0.0)))
-        (lp (cdr ms) (flmax best v))))))
+;;; Compute Calibrated Physical x Causal-Cone Upper-Bound Value of Information
+;;; (`max-frontier-voi` in `[0.0, 1.0]`, `CausalLineageAndFactorCalculus.lean` Thm 62 &
+;;; `HaltDecisionCalculus.lean` Thm 25):
+;;; When `snap` is provided, delegates directly to `ge.assess-calibrated-frontier-voi`
+;;; so `voi-frontier-dominated?` compares real remaining physical & causal-cone fractional
+;;; gain against `voi-gain-threshold` (never static uncalibrated heuristic scores!).
+(def (opt-frontier-max-voi (frontier : :list)
+                           (max-factor-headroom : :flonum := 0.0)
+                           snap: (snap : :t := #f)
+                           cone-cert: (cone-cert : :t := #f)
+                           inf-cert: (inf-cert : :t := #f)
+                           all-admissible?: (all-adm? : :boolean := #t)
+                           non-latency-slas-met?: (non-lat-ok? : :boolean := #t)) => :flonum
+  (if (and snap (ge.epistemic-metric-snapshot? snap))
+    (let* ((rf-hr (flmax 0.0 (flmin 1.0 (exact->inexact (.ref snap 'roofline-headroom)))))
+           (sh-hr (flmax 0.0 (flmin 1.0 (exact->inexact (.ref snap 'shannon-headroom)))))
+           (ts-hr (flmax 0.0 (flmin 1.0 (exact->inexact (.ref snap 'tail-stability-headroom)))))
+           (inc-us (flmax 1e-6 (exact->inexact (.ref snap 'p50-us))))
+           (lat-gap (if (and inf-cert (ge.target-infeasibility-certificate? inf-cert))
+                      (let ((tmin (exact->inexact (.ref inf-cert 'min-achievable-latency-us))))
+                        (if (fl> tmin 1e-9)
+                          (flmax 0.0 (flmin 1.0 (fl- 1.0 (fl/ tmin inc-us))))
+                          1.0))
+                      1.0))
+           (phys-hr (flmax (flmin rf-hr lat-gap) (flmax sh-hr ts-hr)))
+           (sp-inc  (exact->inexact (.ref snap 'speedup-vs-base)))
+           (cone-hr (if (and cone-cert (ge.target-infeasibility-certificate? cone-cert) (fl> sp-inc 1e-9))
+                      (let ((uc (exact->inexact (.ref cone-cert 'speedup-upper-bound))))
+                        (if (and (finite? uc) (fl> uc 1e-9))
+                          (flmax 0.0 (flmin 1.0 (fl- 1.0 (fl/ sp-inc uc))))
+                          1.0))
+                      1.0)))
+      (exact->inexact
+       (ge.assess-calibrated-frontier-voi
+        all-admissible?: (and all-adm? (.ref snap 'all-bounds-admissible?))
+        non-latency-slas-met?: non-lat-ok?
+        frontier-empty?: (null? frontier)
+        physical-headroom: phys-hr
+        causal-cone-headroom: cone-hr)))
+    (if (null? frontier)
+      0.0
+      (let lp ((ms frontier) (best (flmax 0.0 max-factor-headroom)))
+        (if (null? ms)
+          (flmin 1.0 best)
+          (let* ((mv (car ms))
+                 (sc (causal-frontier-move-headroom-score mv))
+                 (v  (if (real? sc) (flmin 1.0 (flmax 0.0 (exact->inexact sc))) 0.0)))
+            (lp (cdr ms) (flmax best v))))))))
 
 (def (halt-target-envelope-sealed?) => :boolean #t)

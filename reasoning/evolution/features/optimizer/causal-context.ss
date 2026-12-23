@@ -43,6 +43,10 @@
   +causal-opt-grounded-cone-sexpr+
   causal-opt-cfg-digest
   causal-opt-cfg-fp60
+  causal-opt-spec-fp60
+  causal-opt-producer-digest
+  causal-opt-entry-payload-digest
+  causal-opt-seal-trial-evidence!
   causal-opt-hw-quarantine-fp60
   causal-opt-hw-quarantined?
   causal-opt-mark-hw-quarantine!
@@ -95,6 +99,23 @@
 (def (causal-opt-cfg-digest (cfg : :list)) => :string (%cc-fnv1a-hex (%cc-sexpr->str cfg)))
 (def (causal-opt-cfg-fp60 (cfg : :list) (rev : :fixnum := 0)) => :fixnum
   (%cc-fp60 (if (fx> rev 0) (string-append "opt-cfg-r" (number->string rev)) "opt-cfg") (%cc-sexpr->str cfg)))
+;; Deterministic 60-bit identity binding `(operator-name, backend)` for producer digests (Thm 60).
+(def (causal-opt-spec-fp60 spec) => :fixnum
+  (%cc-fp60 "opt-spec-prod"
+            (string-append (symbol->string (.@ spec operator-name)) "|" (symbol->string (.@ spec backend)))))
+;; Build a non-dummy Epoch x Spec x Lineage-Gen x Parent-Seal `producer-digest` (Thm 60).
+(def (causal-opt-producer-digest spec (crev : :fixnum) (active-gen : :fixnum)
+                                 (parent-seal-digest : :string := "")) => producer-digest
+  (let ((par-fp (if (and (string? parent-seal-digest) (fx> (string-length parent-seal-digest) 0))
+                  (%cc-fp60 "opt-parent-seal" parent-seal-digest)
+                  0)))
+    (make-producer-digest (causal-opt-spec-fp60 spec) (fxmax 0 crev) (fxmax 0 active-gen) par-fp)))
+(def (causal-opt-entry-payload-digest entry) => :string
+  (if (evidence-entry? entry)
+    (let* ((cand (evidence-entry-memory-candidate entry))
+           (dig  (and cand (.@ cand payload-digest))))
+      (if (string? dig) dig ""))
+    ""))
 ;; Epoch-invariant hardware-quarantine fingerprint (Lean Thm 46):
 ;; persists across all bitemporal contract revisions (`crev -> crev + 1`).
 (def (causal-opt-hw-quarantine-fp60 (cfg : :list)) => :fixnum
@@ -220,28 +241,47 @@
   (make-epistemic-lateral-edge
     src dst rel +EPISTEMIC-MODE-COMMITTED+ 0 vt +causal-opt-vt-open-end+ vt))
 
-(def (%seal-trial-evidence! (lsess : causal-lineage-session)
-                            (iter : :fixnum)
-                            (spec-id : :string)
-                            (cand-cfg : :list)
-                            (cand-rep : OperatorEvalReport)
-                            (crev : :fixnum := 0)) => :void
+(def (causal-opt-seal-trial-evidence! (lsess : causal-lineage-session)
+                                      (iter : :fixnum)
+                                      spec
+                                      (cand-cfg : :list)
+                                      (cand-rep : OperatorEvalReport)
+                                      (crev : :fixnum := 0)
+                                      parent-cfg: (parent-cfg : :t := #f)
+                                      parent-seal-digest: (parent-seal : :string := "")
+                                      intervention-delta: (delta : :list := '())) => :string
   (let* ((es      (causal-lineage-session-estore lsess))
+         (spec-id (causal-opt-spec-node-id spec))
+         (gen     (causal-lineage-session-active-gen lsess))
          (qdig    (causal-opt-cfg-fp60 cand-cfg crev))
-         (prod    (make-producer-digest 1 0 1 1))
-         (ok?     (and (OperatorEvalReport-compile-ok? cand-rep)
+         (cdig    (causal-opt-cfg-digest cand-cfg))
+         (prod    (causal-opt-producer-digest spec crev gen parent-seal))
+         (clean?  (and (OperatorEvalReport-compile-ok? cand-rep)
                        (OperatorEvalReport-audit-ok? cand-rep)
-                       (OperatorEvalReport-parity-ok? cand-rep)))
+                       (OperatorEvalReport-parity-ok? cand-rep)
+                       (fx= (OperatorEvalReport-nan-inf-count cand-rep) 0)))
+         (adm?    (operator-report-spec-admissible? cand-rep spec))
+         (par-dig (if (pair? parent-cfg) (causal-opt-cfg-digest parent-cfg) ""))
          (payload (list (cons 'iteration iter)
+                        (cons 'spec-id spec-id)
+                        (cons 'backend (.@ spec backend))
                         (cons 'constraint-rev crev)
+                        (cons 'lineage-gen gen)
+                        (cons 'parent-cfg-digest par-dig)
+                        (cons 'parent-seal-digest parent-seal)
+                        (cons 'intervention-delta delta)
                         (cons 'cfg cand-cfg)
                         (cons 'lat-us (OperatorEvalReport-latency-us cand-rep))
+                        (cons 'tail-us (OperatorEvalReport-tail-latency-us cand-rep))
                         (cons 'bw-gb-s (OperatorEvalReport-achieved-gb-s cand-rep))
-                        (cons 'passed ok?))))
-    (evidence-store-seal!
-      es qdig prod iter iter (list spec-id) ok? ok? #t 1 payload
-      (causal-opt-cfg-digest cand-cfg))
-    (void)))
+                        (cons 'passed clean?)
+                        (cons 'admissible adm?)))
+         (res     (evidence-store-seal!
+                    es qdig prod iter iter (list spec-id) clean? clean? #t 1 payload cdig)))
+    (if (and (hash-table? res) (eq? (hash-get res "sealed") #t))
+      (let ((d (hash-get res "payload_digest")))
+        (if (string? d) d ""))
+      "")))
 
 ;; Initialize all 3 pure `Reasoning` causality pillars:
 ;;   - Pillar 1 (`TemporalCausality`): `epistemic-org-graph-index` + DReD receipt
@@ -313,8 +353,8 @@
     (hash-put! nht tr0-id n-tr0)
     (hash-put! nht inc0-id n-inc0)
     (hash-put! nht "OPT:CONSTRAINT:0" n-con0)
-    ;; Pillar 2: Seal baseline measurement in `Reasoning.evidence`
-    (%seal-trial-evidence! lsess 0 spec-id base-cfg base-rep)
+    ;; Pillar 2: Seal baseline measurement in `Reasoning.evidence` with Epoch x Spec producer digest
+    (causal-opt-seal-trial-evidence! lsess 0 spec base-cfg base-rep 0)
     ;; Pillar 3: Ban baseline config in Lineage's Seam-3 Immortal 60-bit `noneOf` table
     (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 base-cfg) "observed-baseline")
     (let* ((graph (make-epistemic-org-graph (list n-spec n-tr0 n-inc0 n-con0) (list e-tr0 e-dep e-con0) nht))
@@ -353,8 +393,23 @@
     ;; Pillar 3 (`Reasoning.lineage`): Step lineage DAG + immortal `noneOf` ban on EXACT full config ONLY
     ;; (Context-conditioned single-factor taboos live in Pillar 1 TemporalCausality DReD so enabling
     ;; promotions automatically retract stale taboos while keeping exact failing configs immortally banned!)
-    (let ((crev (%cc-idx-constraint-rev idx iter)))
-      (%seal-trial-evidence! lsess iter spec-id cand-cfg cand-rep crev)
+    (let* ((crev (%cc-idx-constraint-rev idx iter))
+           (par-seal (let* ((rk   (hash-get (epistemic-org-graph-index-id->rank idx) prev-inc-id))
+                            (nd   (and (fixnum? rk) (vector-ref (epistemic-org-graph-index-nodes-vec idx) rk)))
+                            (pdig (and (epistemic-org-node? nd)
+                                       (let lp ((ps (epistemic-org-node-props-alist nd)))
+                                         (cond ((null? ps) #f)
+                                               ((and (pair? (car ps)) (string=? (caar ps) "CFG_DIGEST")) (cdar ps))
+                                               (else (lp (cdr ps))))))))
+                       (or pdig ""))))
+      ;; Record explicit causal lineage generation on promotion (Thm 60: real multi-gen Ascent DAG!)
+      (when promoted?
+        (causal-lineage-record-generation!
+          lsess 'incumbent-promotion #t 10000
+          metadata: (list (cons 'cfg_digest cfg-dig) (cons 'constraint_rev crev) (cons 'parent_inc prev-inc-id))))
+      (causal-opt-seal-trial-evidence!
+        lsess iter spec cand-cfg cand-rep crev
+        parent-seal-digest: par-seal)
       (causal-lineage-step-and-seal! lsess (if promoted? 0 1) iter (not promoted?))
       (causal-lineage-ban-fingerprint!
         lsess (causal-opt-cfg-fp60 cand-cfg crev)

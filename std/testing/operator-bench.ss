@@ -428,21 +428,19 @@
                       (kind   (OperatorFactorAxis-kind ax))
                       (dom    (OperatorFactorAxis-domain ax))
                       (cur-v  (operator-config-ref inc-cfg nm (OperatorFactorAxis-default-value ax)))
-                      ;; Prefer ceteris-paribus pairs matching incumbent on all other axes;
-                      ;; fall back to all valid reports when multi-factor jumps occurred.
+                      ;; Confounder-Free Ceteris-Paribus Identifiability (`CausalLineageAndFactorCalculus.lean`
+                      ;; Theorem 61): ONLY true ceteris-paribus trials matching `inc-cfg` on ALL other axes
+                      ;; may certify `tried` (context-exhausted) or `taboo` values, AND ONLY 4-bound
+                      ;; spec-admissible trials (`operator-report-spec-admissible?`) may set `best-v`!
                       (cp-reps (filter (lambda (r) (%same-except-factor? (OperatorEvalReport-config-alist r) inc-cfg nm))
                                        all-reps))
-                      (pool    (if (pair? (cdr cp-reps)) cp-reps all-reps))
                       (val-best-ht (make-hash-table))
                       (taboo   '())
                       (tried   '()))
                  (for-each
                    (lambda (r)
                      (let* ((v   (operator-config-ref (OperatorEvalReport-config-alist r) nm #f))
-                            (ok? (and (OperatorEvalReport-compile-ok? r)
-                                      (OperatorEvalReport-audit-ok? r)
-                                      (OperatorEvalReport-parity-ok? r)
-                                      (fx= (OperatorEvalReport-nan-inf-count r) 0)
+                            (ok? (and (operator-report-spec-admissible? r spec)
                                       (fl<= (OperatorEvalReport-max-abs-err r) err-lim)
                                       (fl> (OperatorEvalReport-latency-us r) 0.0)))
                             (us  (OperatorEvalReport-latency-us r)))
@@ -453,7 +451,7 @@
                            (let ((prev (hash-get val-best-ht v)))
                              (when (or (not prev) (fl< us prev))
                                (hash-put! val-best-ht v us)))))))
-                   pool)
+                   cp-reps)
                  ;; Determine best/worst observed values & regression taboos
                  (let* ((pairs (hash->list val-best-ht))
                         (best-p (if (pair? pairs)

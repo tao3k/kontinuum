@@ -7,9 +7,12 @@
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-graph-loop-matrix-pbt-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@ .o .call .mix)
+        (only-in :clan/poo/object .@ .o .call .mix .ref)
+        (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-shannon-metal-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
@@ -2263,4 +2266,99 @@
                (vs   (map silicon-law-record-axis-value (silicon-law-registry-laws reg2))))
           (check h2 => 1)
           (check vs => '(64)))))
+
+    (test-case "35. Proof-Carrying Lineage Provenance, Confounder-Free Factors & Calibrated VOI (Thms 60-62)"
+      ;; 35a. Theorem 60: Multi-generation Ascent Lineage DAG, Epoch x Spec x Parent-bound
+      ;;      `producer-digest`, AND fail-closed `ob-apex-release` veto when `estore` closes!
+      (let* ((axes (list (make-operator-factor-axis 'fusion '(unfused fused) 'unfused 'fusion "f")
+                         (make-operator-factor-axis 'tile-n '(32 64 128) 32 'tiling "t")))
+             (sp60 (.o (:: @ [OperatorVerificationSpec.])
+                       (operator-name 'Thm60To62Mock.) (backend 'apple-metal)
+                       (factor-axes axes) (baseline-config '((fusion . unfused) (tile-n . 32)))
+                       (peak-bandwidth-gb-s 400.0) (peak-cache-bandwidth-gb-s 800.0)
+                       (peak-tflops 20.0) (workload-flops 100000000)
+                       (logical-unfused-bytes 40000000) (entropy-floor-bytes 10000000)
+                       (max-abs-err-budget 1e-3) (max-tail-jitter-ratio 1.25)
+                       (.evaluate-candidate :=
+                        (lambda (cfg)
+                          (let ((f (operator-config-ref cfg 'fusion 'unfused))
+                                (t (operator-config-ref cfg 'tile-n 32)))
+                            (cond
+                              ((and (eq? f 'unfused) (= t 32))
+                               (make-operator-eval-report 'Thm60To62Mock. 'apple-metal cfg
+                                 latency-us: 100.0 tail-latency-us: 105.0 achieved-gb-s: 100.0
+                                 memory-bytes: 40000000 launch-count: 2))
+                              ((and (eq? f 'unfused) (= t 64))
+                               (make-operator-eval-report 'Thm60To62Mock. 'apple-metal cfg
+                                 latency-us: 95.0 tail-latency-us: 99.0 achieved-gb-s: 105.0
+                                 memory-bytes: 40000000 launch-count: 2))
+                              ((and (eq? f 'fused) (= t 64))
+                               (make-operator-eval-report 'Thm60To62Mock. 'apple-metal cfg
+                                 latency-us: 50.0 tail-latency-us: 52.0 achieved-gb-s: 200.0
+                                 memory-bytes: 10000000 launch-count: 1))
+                              ((and (eq? f 'fused) (= t 128))
+                               (make-operator-eval-report 'Thm60To62Mock. 'apple-metal cfg
+                                 latency-us: 20.0 tail-latency-us: 21.0 achieved-gb-s: 380.0
+                                 memory-bytes: 10000000 launch-count: 1))
+                              ((and (eq? f 'fused) (= t 32))
+                               (make-operator-eval-report 'Thm60To62Mock. 'apple-metal cfg
+                                 latency-us: 12.0 tail-latency-us: 30.0 achieved-gb-s: 390.0
+                                 memory-bytes: 10000000 launch-count: 1))
+                              (else
+                               (make-operator-eval-report 'Thm60To62Mock. 'apple-metal cfg
+                                 latency-us: 98.0 tail-latency-us: 102.0 achieved-gb-s: 102.0
+                                 memory-bytes: 40000000 launch-count: 2))))))))
+             (s60  (create-opt-session sp60 baseline-samples: 1)))
+        (opt-step! s60 (make-opt-proposal 'p1 '((tile-n . 64)) "u64" "" #t))
+        (opt-step! s60 (make-opt-proposal 'p2 '((fusion . fused) (tile-n . 128)) "f128" "" #t))
+        (let-values (((prov-ok? prov-det) (opt-verify-incumbent-provenance-chain s60)))
+          (check prov-ok? => #t)
+          (check (>= (cdr (assq 'lineage-gen-count prov-det)) 3) => #t)
+          (check (cdr (assq 'producer-bound? prov-det)) => #t)
+          (check (cdr (assq 'lineage-dag-valid? prov-det)) => #t))
+        ;; Discharges cleanly when provenance is intact:
+        (let-values (((g1 _hr _fc _ly _det _sn) (opt-session->obligation-graph s60 target-speedup: 4.0)))
+          (let ((disch (map (lambda (o) (.ref o 'obligation-id))
+                            (.ref (ge.ascent-reconcile-frontier g1) 'discharged-obligations))))
+            (check (and (member "ob-apex-release" disch) #t) => #t)))
+        ;; Closing `evidence-store` MUST fail-closed veto `ob-apex-release`!
+        (evidence-store-close! (causal-lineage-session-estore (opt-session-lineage-session s60)))
+        (let-values (((prov2? _det2) (opt-verify-incumbent-provenance-chain s60)))
+          (check prov2? => #f))
+        (let-values (((g2 _hr _fc _ly _det _sn) (opt-session->obligation-graph s60 target-speedup: 4.0)))
+          (let ((disch2 (map (lambda (o) (.ref o 'obligation-id))
+                             (.ref (ge.ascent-reconcile-frontier g2) 'discharged-obligations))))
+            (check (and (member "ob-apex-release" disch2) #t) => #f)))
+        ;; 35b. Theorem 61: Zero Simpson's paradox, zero jittery best-v poisoning, and
+        ;;      zero stale cross-context factor-cone shrinkage!
+        (let* ((r-u32 (evaluate-operator-candidate sp60 '((fusion . unfused) (tile-n . 32))))
+               (r-u64 (evaluate-operator-candidate sp60 '((fusion . unfused) (tile-n . 64))))
+               (r-f128 (evaluate-operator-candidate sp60 '((fusion . fused) (tile-n . 128))))
+               (r-f32-jit (evaluate-operator-candidate sp60 '((fusion . fused) (tile-n . 32))))
+               (attrs1 (diagnose-operator-factors sp60 r-f128 (list r-u64 r-u32)))
+               (ta1 (car (filter (lambda (a) (eq? (OperatorFactorAttribution-factor-name a) 'tile-n)) attrs1)))
+               (attrs2 (diagnose-operator-factors sp60 r-f128 (list r-f32-jit r-u64 r-u32)))
+               (ta2 (car (filter (lambda (a) (eq? (OperatorFactorAttribution-factor-name a) 'tile-n)) attrs2))))
+          (check (OperatorFactorAttribution-taboo-values ta1) => '())
+          (check (OperatorFactorAttribution-verdict ta1) => 'high-headroom)
+          (check (OperatorFactorAttribution-best-value ta2) => 128)
+          (check (OperatorFactorAttribution-taboo-values ta2) => '(32)))
+        (let ((s61 (create-opt-session sp60 baseline-samples: 1)))
+          (opt-step! s61 (make-opt-proposal 'p1 '((tile-n . 64)) "u64" "" #t))
+          (opt-step! s61 (make-opt-proposal 'p2 '((fusion . fused)) "f64" "" #t))
+          (let-values (((_g _hr _fc _ly _det snap) (opt-session->obligation-graph s61 target-speedup: 2.6)))
+            (let ((cone (opt-assess-causal-factor-cone-infeasibility sp60 s61 snap target-speedup: 2.6)))
+              (check (.ref cone 'infeasible?) => #f)
+              (check (>= (.ref cone 'non-shannon-remaining-mult) 1.30) => #t))))
+        ;; 35c. Theorem 62 / Lab Thm 25: Pareto-monotone Lyapunov gain + calibrated VOI at wall!
+        (check (>= (ge.lyapunov-relative-gain '(50.0 . 67108866) '(49.9 . 33554433)) 0.499) => #t)
+        (let* ((r-base (evaluate-operator-candidate sp60 '((fusion . unfused) (tile-n . 32))))
+               (r-wall (make-operator-eval-report 'Thm60To62Mock. 'apple-metal '((fusion . fused) (tile-n . 128))
+                         latency-us: 25.1 tail-latency-us: 25.2 achieved-gb-s: 398.0
+                         memory-bytes: 10000000 launch-count: 1))
+               (snap-w (glp-report->metric-snapshot sp60 r-wall r-base 25.1 25.2 25.2 0.0 0 0 7))
+               (fvoi   (opt-frontier-max-voi
+                         (list (make-causal-frontier-move "M1" '((tile-n . 64)) '((fusion . fused) (tile-n . 64)) 0.90 'single-factor))
+                         0.90 snap: snap-w all-admissible?: #t non-latency-slas-met?: #t)))
+          (check (fl<= fvoi 0.02) => #t))))
   ))

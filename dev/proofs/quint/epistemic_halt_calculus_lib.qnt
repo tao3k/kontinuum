@@ -106,6 +106,9 @@ module epistemic_halt_calculus_lib {
     fourBoundEnvelopeClosureWins: int,
     confirmedLedgerSyncAndCacheWins: int,
     multiEpochLedgerAndSealIsolationWins: int,
+    proofCarryingProvenanceChainWins: int,
+    confounderFreeFactorAndContextConeWins: int,
+    paretoLyapunovAndCalibratedVoiWins: int,
   }
 
   type SafetyViolations = {
@@ -173,6 +176,9 @@ module epistemic_halt_calculus_lib {
     bound4EnvelopePromotionsOrBubbleOverflows: int,
     confirmedSplitBrainOrStaleCacheHits: int,
     staleEpochGhostOrCrossEpochSealLeaks: int,
+    unverifiedProvenanceApexDischarges: int,
+    confoundedFactorOrCrossContextConeLeaks: int,
+    nonMonotoneLyapunovOrUncalibratedVoiLeaks: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -560,6 +566,8 @@ module epistemic_halt_calculus_lib {
     envelopeHarvestAndGainRankedTransferWins: 0, filteredFactorConeGhostImmunityWins: 0,
     toggleIndependentAdmAndTailRecoveryWins: 0, fourBoundEnvelopeClosureWins: 0,
     confirmedLedgerSyncAndCacheWins: 0, multiEpochLedgerAndSealIsolationWins: 0,
+    proofCarryingProvenanceChainWins: 0, confounderFreeFactorAndContextConeWins: 0,
+    paretoLyapunovAndCalibratedVoiWins: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -591,6 +599,8 @@ module epistemic_halt_calculus_lib {
     inadmissibleHarvestOrDeclStarvations: 0, ghostConeInflationOrInadmCerts: 0,
     toggleAdmBypassOrJitterBlindEndorsements: 0, bound4EnvelopePromotionsOrBubbleOverflows: 0,
     confirmedSplitBrainOrStaleCacheHits: 0, staleEpochGhostOrCrossEpochSealLeaks: 0,
+    unverifiedProvenanceApexDischarges: 0, confoundedFactorOrCrossContextConeLeaks: 0,
+    nonMonotoneLyapunovOrUncalibratedVoiLeaks: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -626,6 +636,8 @@ module epistemic_halt_calculus_lib {
     s.inadmissibleHarvestOrDeclStarvations == 0, s.ghostConeInflationOrInadmCerts == 0,
     s.toggleAdmBypassOrJitterBlindEndorsements == 0, s.bound4EnvelopePromotionsOrBubbleOverflows == 0,
     s.confirmedSplitBrainOrStaleCacheHits == 0, s.staleEpochGhostOrCrossEpochSealLeaks == 0,
+    s.unverifiedProvenanceApexDischarges == 0, s.confoundedFactorOrCrossContextConeLeaks == 0,
+    s.nonMonotoneLyapunovOrUncalibratedVoiLeaks == 0,
   }
 
   pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
@@ -668,5 +680,7 @@ module epistemic_halt_calculus_lib {
     t.envelopeHarvestAndGainRankedTransferWins >= 1, t.filteredFactorConeGhostImmunityWins >= 1,
     t.toggleIndependentAdmAndTailRecoveryWins >= 1, t.fourBoundEnvelopeClosureWins >= 1,
     t.confirmedLedgerSyncAndCacheWins >= 1, t.multiEpochLedgerAndSealIsolationWins >= 1,
+    t.proofCarryingProvenanceChainWins >= 1, t.confounderFreeFactorAndContextConeWins >= 1,
+    t.paretoLyapunovAndCalibratedVoiWins >= 1,
   }
 }

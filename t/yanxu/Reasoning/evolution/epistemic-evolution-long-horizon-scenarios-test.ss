@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Long-Horizon & Multi-Envelope Epistemic Evolution Scenario Suite (`S16`–`S24`)
+;;; Long-Horizon & Multi-Envelope Epistemic Evolution Scenario Suite (`S16`–`S27`)
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-evolution-long-horizon-scenarios-test.ss`).
 ;;;
 ;;; Dual-Mode Execution (modular companion to `epistemic-evolution-scenario-matrix-test.ss`):
@@ -23,11 +23,17 @@
 ;;;   S22: Ascend 5-Pipe Critical-Path Bubble Normalization & 4-Bound Envelope Closure (Thm 57)
 ;;;   S23: Live `Gemma-4-26B-A4B x Metal 3` Confirmed Ledger Sync & Epoch Cache Soundness (Thm 58)
 ;;;   S24: Live `Gemma-4-26B-A4B x Metal 3` Multi-Epoch Ledger Re-Eval & Seal Isolation (Thm 59)
+;;;   S25: Live `Gemma-4-26B-A4B x Metal 3` Proof-Carrying Lineage x Evidence Provenance Chain (Thm 60)
+;;;   S26: Live `Gemma-4-26B-A4B x Metal 3` Confounder-Free Factors & Context-Scoped Cone (Thm 61)
+;;;   S27: Live `Gemma-4-26B-A4B x Metal 3` Calibrated Physical-VOI & Pareto-Monotone Lyapunov (Thm 62)
 
 (import :std/test
-        (only-in :clan/poo/object .@ .o .mix)
+        (only-in :clan/poo/object .@ .o .mix .ref)
+        (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-shannon-metal-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-superwave-specs
@@ -213,11 +219,26 @@
                               deterministic-first?: #t
                               silicon-law-registry: reg
                               safety-fuse-cap: 10)))
-                (let ((m2 (.@ (.@ rcpt2 final-state) metric-snapshot)))
+                (let* ((m2 (.@ (.@ rcpt2 final-state) metric-snapshot))
+                       (ps2 (pareto-session-frontier-summary sess))
+                       (bl2 (cdr (assq 'best-latency-us ps2)))
+                       (il2 (exact->inexact (OperatorEvalReport-latency-us (opt-session-incumbent-report sess)))))
                   (%lh-print-row "S17_METAL3_PARETO_NON_ECLIPSE" rcpt2 m2 #t)
                   (%lh-check-ics-clean! "S17" sess)
                   (check (not (eq? (.@ rcpt2 halt-decision) 'safety-fuse-tripped)) => #t)
-                  (check (cdr (assq 'incumbent-on-frontier? (pareto-session-frontier-summary sess))) => #t))))))))
+                  (check (.@ m2 all-bounds-admissible?) => #t)
+                  (check (fx>= (cdr (assq 'frontier-size ps2)) 1) => #t)
+                  ;; Confirmed incumbent stays within 5% confirmation noise of unconfirmed archive best,
+                  ;; and quarantined ghost MUST STILL be excluded from the Pareto archive!
+                  (check (or (cdr (assq 'incumbent-on-frontier? ps2))
+                             (fl<= il2 (fl* bl2 1.05))) => #t)
+                  (check (let lp ((pts (cdr (assq 'pareto-points ps2))))
+                           (or (null? pts)
+                               (and (not (equal? (operator-config-merge (.@ STileShannonMetalArenaSpec. factor-axes)
+                                                                        (cdr (assq 'config (car pts))) '())
+                                                 (operator-config-merge (.@ STileShannonMetalArenaSpec. factor-axes) qcfg '())))
+                                    (lp (cdr pts)))))
+                         => #t))))))))
 
     (test-case "S18: Live Gemma-4-26B x Metal 3 Long-Horizon Anchor-Pinned Hysteresis Folding (Thm 53)"
       ;; Drives real multi-turn evolution on live Metal 3 (`STileSoftmaxMetalSpec.`) with
@@ -579,5 +600,96 @@
             (check (cdr (assq 'constraint-rev rev)) => 1)
             (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
             (check (cdr (assq 'incumbent-on-frontier? pfs)) => #t)
+            (check (.@ m all-bounds-admissible?) => #t)))))
+
+    (test-case "S25: Live Gemma-4-26B x Metal 3 Proof-Carrying Lineage x Evidence Provenance Chain (Thm 60)"
+      ;; Drives real `STileJointMetalTwoStageArenaSpec.` on Metal 3 + Gemma-4-26B,
+      ;; verifying real multi-generation Ascent Lineage DAG (`gen_count >= 2`),
+      ;; non-dummy Epoch x Spec x Parent-bound `producer-digest`, verified Rank-3 seal,
+      ;; AND fail-closed `ob-apex-release` veto when `evidence-store` is closed!
+      (let ((s25 (create-opt-session STileJointMetalTwoStageArenaSpec.)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s25 (%lh-make-proposer)
+                        target-speedup: 1.5
+                        max-tail-jitter-ratio: 1.50
+                        deterministic-first?: #f
+                        enable-ceiling-halt?: #t
+                        safety-fuse-cap: 8)))
+          (let-values (((prov-ok? prov-det) (opt-verify-incumbent-provenance-chain s25)))
+            (let* ((m (.@ (.@ rcpt final-state) metric-snapshot))
+                   (gcnt (cdr (assq 'lineage-gen-count prov-det)))
+                   (lsess (opt-session-lineage-session s25))
+                   (es (causal-lineage-session-estore lsess)))
+              (displayln "[SCENARIO-S25] prov_ok=" prov-ok? " lineage_gens=" gcnt
+                         " prod_bound=" (cdr (assq 'producer-bound? prov-det))
+                         " dag_ok=" (cdr (assq 'lineage-dag-valid? prov-det)))
+              (%lh-print-row "S25_LIVE_26B_PROVENANCE_CHAIN" rcpt m #t)
+              (%lh-check-ics-clean! "S25" s25)
+              (check prov-ok? => #t)
+              (check (cdr (assq 'producer-bound? prov-det)) => #t)
+              (check (cdr (assq 'lineage-dag-valid? prov-det)) => #t)
+              (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+              (check (.@ m all-bounds-admissible?) => #t)
+              ;; Adversarial tamper check: closing `evidence-store` MUST block `ob-apex-release`!
+              (evidence-store-close! es)
+              (let-values (((prov-after? _d) (opt-verify-incumbent-provenance-chain s25)))
+                (check prov-after? => #f)))))))
+
+    (test-case "S26: Live Gemma-4-26B x Metal 3 Confounder-Free Factors & Context-Scoped Cone (Thm 61)"
+      ;; Drives real `STileShannonMetalArenaSpec.` on Metal 3 + Gemma-4-26B after
+      ;; multi-factor evolution, verifying confounder-free ceteris-paribus attributions
+      ;; (no admissible incumbent self-tabooing) and live convergence with 0 safety fuses!
+      (let ((s26 (create-opt-session STileShannonMetalArenaSpec.)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s26 (%lh-make-proposer)
+                        target-speedup: 2.5
+                        max-tail-jitter-ratio: 1.45
+                        deterministic-first?: #f
+                        enable-ceiling-halt?: #t
+                        safety-fuse-cap: 8)))
+          (let* ((m (.@ (.@ rcpt final-state) metric-snapshot))
+                 (inc-cfg (opt-session-incumbent-config s26))
+                 (attrs (opt-session-attributions s26))
+                 (self-taboo?
+                  (let lp ((as attrs))
+                    (if (null? as) #f
+                      (let* ((a (car as))
+                             (nm (OperatorFactorAttribution-factor-name a))
+                             (cur (operator-config-ref inc-cfg nm #f)))
+                        (if (and cur (member cur (OperatorFactorAttribution-taboo-values a)))
+                          #t (lp (cdr as))))))))
+            (displayln "[SCENARIO-S26] attrs=" (length attrs) " inc_self_taboo=" self-taboo?)
+            (%lh-print-row "S26_LIVE_26B_CONFOUNDER_FREE_FACTORS" rcpt m #t)
+            (%lh-check-ics-clean! "S26" s26)
+            (check self-taboo? => #f)
+            (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+            (check (.@ m all-bounds-admissible?) => #t)))))
+
+    (test-case "S27: Live Gemma-4-26B x Metal 3 Calibrated Physical-VOI & Pareto-Monotone Lyapunov (Thm 62)"
+      ;; Verifies Pareto-monotone Lyapunov gain AND runs live `STileSoftmaxMetalSpec.`
+      ;; on Metal 3 + Gemma-4-26B with `voi-gain-threshold: 0.02`, confirming calibrated
+      ;; `[0.0, 1.0]` VOI tracking, clean scientific halting, and full 4-bound admissibility!
+      (check (fl>= (ge.lyapunov-relative-gain '(50.0 . 67108866) '(49.9 . 33554433)) 0.499) => #t)
+      (let ((s27 (create-opt-session STileSoftmaxMetalSpec.)))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s27 (%lh-make-proposer)
+                        target-speedup: 2.0
+                        max-tail-jitter-ratio: 1.50
+                        voi-gain-threshold: 0.02
+                        deterministic-first?: #f
+                        enable-ceiling-halt?: #t
+                        safety-fuse-cap: 8)))
+          (let* ((fst (.@ rcpt final-state))
+                 (m   (.@ fst metric-snapshot))
+                 (fvoi (.ref fst 'max-frontier-voi)))
+            (displayln "[SCENARIO-S27] final_calibrated_voi=" fvoi
+                       " halt=" (.@ rcpt halt-decision))
+            (%lh-print-row "S27_LIVE_26B_CALIBRATED_VOI_LYAPUNOV" rcpt m #t)
+            (%lh-check-ics-clean! "S27" s27)
+            (check (and (real? fvoi) (fl>= (exact->inexact fvoi) 0.0) (fl<= (exact->inexact fvoi) 1.0)) => #t)
+            (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
             (check (.@ m all-bounds-admissible?) => #t)))))
   ))

@@ -29,6 +29,7 @@
         "features/causal-anti-collapse/types"
         "features/optimizer/types"
         "features/optimizer/causal-context"
+        "features/optimizer/provenance-chain"
         "features/optimizer/pareto-frontier"
         "features/optimizer/causal-frontier"
         "features/optimizer/halt-target-envelope"

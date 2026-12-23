@@ -9,6 +9,7 @@
 
 module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   import epistemic_halt_calculus_lib.* from "./epistemic_halt_calculus_lib"
+  import causal_lineage_and_factor_lib.* from "./causal_lineage_and_factor_lib"
 
   var core: LoopCore
   var tel: AdversarialTelemetry
@@ -719,6 +720,42 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       saf' = { ...saf, staleEpochGhostOrCrossEpochSealLeaks: saf.staleEpochGhostOrCrossEpochSealLeaks + (if (not(ok)) 1 else 0) } }
   }
 
+  // Attack 58: Proof-Carrying Lineage x Evidence Provenance Chain Integrity (Kontinuum Thm 60)
+  action attack58ProofCarryingLineageProvenance = {
+    val ok = not(soundProofCarryingApexDischarge(true, false, false, false, false, true, true)) and
+             not(soundProofCarryingApexDischarge(true, true, true, true, false, true, true)) and
+             soundProofCarryingApexDischarge(true, true, true, true, true, true, true) and
+             soundPromotionGenAdvances(1, 0)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, proofCarryingProvenanceChainWins: tel.proofCarryingProvenanceChainWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, unverifiedProvenanceApexDischarges: saf.unverifiedProvenanceApexDischarges + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 59: Confounder-Free Ceteris-Paribus Factors & Context-Scoped Cone (Kontinuum Thm 61)
+  action attack59ConfoundedFactorAndContextCone = {
+    val mNoCtx = soundContextScopedAxisMultBps(false, 20000, 10526, 10000)
+    val mSup = soundContextScopedAxisMultBps(true, 20000, 11000, 15000)
+    val ok = not(soundCeterisParibusCanTaboo(false, true, 90, 20)) and
+             not(soundCanBeBestFactorVal(true, false)) and
+             (mNoCtx == 13000) and (mSup >= 16800)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, confounderFreeFactorAndContextConeWins: tel.confounderFreeFactorAndContextConeWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, confoundedFactorOrCrossContextConeLeaks: saf.confoundedFactorOrCrossContextConeLeaks + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 60: Pareto-Monotone Lyapunov Gain & Calibrated Upper-Bound VOI (Thm 62 / Lab Thm 25)
+  action attack60ParetoLyapunovAndCalibratedVoi = {
+    val gFast = soundParetoLyapunovGainBps(500, 64, 499, 32)
+    val gTie  = soundParetoLyapunovGainBps(500, 64, 500, 32)
+    val ok = (gFast == 5000) and (gFast >= gTie) and
+             (soundCalibratedVoiBps(false, true, false, 50, 50) == 10000) and
+             (soundCalibratedVoiBps(true, false, false, 50, 50) == 10000) and
+             (soundCalibratedVoiBps(true, true, false, 50, 4000) == 50)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, paretoLyapunovAndCalibratedVoiWins: tel.paretoLyapunovAndCalibratedVoiWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, nonMonotoneLyapunovOrUncalibratedVoiLeaks: saf.nonMonotoneLyapunovOrUncalibratedVoiLeaks + (if (not(ok)) 1 else 0) } }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion, attack2CircuitBreakerQuarantineAndSaddleEscape,
     attack3PlateauHaltCheck, attack4BoundedDetFirstOracleHandoff,
@@ -748,7 +785,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack51AnchorPinnedHysteresisTranscriptFolding, attack52EnvelopeHarvestAndGainRankedTransfer,
     attack53FilteredFactorConeGhostImmunity, attack54ToggleIndependentAdmAndTailRecovery,
     attack55FourBoundEnvelopeClosureAndBubbleNorm, attack56ConfirmedLedgerSyncAndEpochCache,
-    attack57MultiEpochLedgerAndSealIsolation,
+    attack57MultiEpochLedgerAndSealIsolation, attack58ProofCarryingLineageProvenance,
+    attack59ConfoundedFactorAndContextCone, attack60ParetoLyapunovAndCalibratedVoi,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

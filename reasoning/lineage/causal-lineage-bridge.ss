@@ -46,6 +46,7 @@
   (struct-out lineage-governed-abduction-report)
   create-causal-lineage-session
   causal-lineage-verify-dag
+  causal-lineage-record-generation!
   causal-lineage-step-and-seal!
   causal-lineage-speculative-credence
   causal-lineage-governed-plan!
@@ -240,20 +241,37 @@
                            (parent : :fixnum)
                            (inv-ok? : :boolean)
                            (cred-bp : :fixnum)
-                           (tag : :symbol))
+                           (tag : :symbol)
+                           (metadata : :list := '()))
   (using (s sess :- causal-lineage-session)
     (let* ((g s.next-gen)
-           (entry (list (cons 'generation g)
-                        (cons 'parent parent)
-                        (cons 'invariant_ok inv-ok?)
-                        (cons 'cred_bp cred-bp)
-                        (cons 'tag tag))))
+           (entry (append (list (cons 'generation g)
+                                (cons 'parent parent)
+                                (cons 'invariant_ok inv-ok?)
+                                (cons 'cred_bp cred-bp)
+                                (cons 'tag tag))
+                          metadata)))
       (set! s.next-gen (fx+ g 1))
       (set! s.generations (append s.generations (list entry)))
       (set! s.dag-version (fx+ s.dag-version 1))
       (when inv-ok?
         (set! s.active-gen g))
       g)))
+
+;; Record an explicit causal lineage generation (promotion, constraint revision,
+;; or circuit-breaker rollback) linked to `parent-gen` (`active-gen` by default),
+;; keeping `:gerbil-ascent` lineage DAG verification non-trivial and acyclic (Thm 60).
+(def (causal-lineage-record-generation! (sess : causal-lineage-session)
+                                        (tag : :symbol)
+                                        (inv-ok? : :boolean := #t)
+                                        (cred-bp : :fixnum := 10000)
+                                        parent-gen: (parent-gen : :t := #f)
+                                        metadata: (metadata : :list := '())) => :fixnum
+  (using (s sess :- causal-lineage-session)
+    (let ((par (if (and (fixnum? parent-gen) (fx>= parent-gen 0) (fx< parent-gen s.next-gen))
+                 parent-gen
+                 s.active-gen)))
+      (%record-lineage-gen! sess par inv-ok? cred-bp tag metadata))))
 
 ;; Advance one long-horizon reasoning step under lock-stepped Lineage/Ascent/Evolution
 ;; bounds, automatically sealing a verified milestone at `k-max` to reset drift -> 0
