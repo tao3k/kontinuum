@@ -26,20 +26,25 @@
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
                  ensemble-actor-host)
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-law3-risk-cap-mnats+)
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
         "./nm-async-scheduler.ss"
         "./pd-staging-handoff.ss"
+        "./batch-stream.ss"
         "./pd-tree-race.ss"
         "./federation-session.ss"
         "./ensemble-control-actor.ss")
 
 (export
   (struct-out cluster-staging-pd-result)
+  (struct-out cluster-staging-pd-batch-result)
   (struct-out cluster-staging-treerace-result)
   attach-cluster-staging-failover-bridge!
   cluster-dispatch-staging-pd-async!
+  cluster-dispatch-staging-pd-batch!
   cluster-dispatch-staging-tree-race!
   cluster-staging-bridge-stats)
 
@@ -52,6 +57,20 @@
    (credit-released? : :boolean)
    (all-conserved?   : :boolean))
   id: tao3k/kontinuum#cluster-staging-pd-result
+  final: #t)
+
+(defstruct cluster-staging-pd-batch-result
+  ((status              : :symbol)
+   (node-id             : :t)
+   (peer-did            : :t)
+   (batch-receipt       : :t)
+   (doorbells-rung      : :fixnum)
+   (wrs-posted          : :fixnum)
+   (shannon-bytes-saved : :fixnum)
+   (credit-acquired?    : :boolean)
+   (credit-released?    : :boolean)
+   (all-conserved?      : :boolean))
+  id: tao3k/kontinuum#cluster-staging-pd-batch-result
   final: #t)
 
 (defstruct cluster-staging-treerace-result
@@ -219,6 +238,92 @@
                         final-st nid wdid fres #t
                         (fx= (atomic-fxbox-ref rel-cnt-af (memory-order acquire)) 1)
                         (credit-ledger-all-conserved? ledger)))))))))))))
+
+;; Credit-conserved pre-authenticated 32:1 chained-WR multi-block P/D KV batch dispatch.
+;; Enforces Pre-Credit Auth + Law-3 pre-gates (`0` credit churn, `0` phantom doorbells on reject).
+(def (cluster-dispatch-staging-pd-batch!
+       (cs : cluster-state) (req-id : :string) need-decode
+       (block-idx-base : :fixnum) (slabs-vec : :vector)
+       (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       target-node-id: (target-node-id : :t := #f)
+       prompt-hashes: (prompt-hashes : :list := '())
+       require-0ulp?: (require-0ulp? : :boolean := #f)
+       priority: (priority : :fixnum := 10)
+       flops: (flops : :integer := 1000)
+       latency-us: (latency-us : :flonum := 10.0)
+       achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
+       max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+))
+  => cluster-staging-pd-batch-result
+  (let ((fsess  (cluster-staging-federation-session cs))
+        (ledger (cluster-credit-ledger cs)))
+    (cond
+      ((not (staging-federation-session? fsess))
+       (make-cluster-staging-pd-batch-result
+         'fail-closed-no-federation #f #f #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger)))
+      ((fx<= (vector-length slabs-vec) 0)
+       (make-cluster-staging-pd-batch-result
+         'fail-closed-empty target-node-id #f #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger)))
+      ((> risk-mnats +staging-law3-risk-cap-mnats+)
+       (make-cluster-staging-pd-batch-result
+         'fail-closed-law3 target-node-id #f #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger)))
+      (else
+       (let* ((fs (:- fsess staging-federation-session))
+              (ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
+              (w  (if (and (string? target-node-id) (fx> (string-length target-node-id) 0))
+                    (let ((cand (find-worker-by-id (cluster-state-workers-atomic cs) target-node-id)))
+                      (and (cluster-worker? cand)
+                           (worker-admitted? ce require-0ulp? (:- cand cluster-worker))
+                           (%decode-role-compatible? cs target-node-id)
+                           (federation-peer-authenticated? fs (%worker-eff-did (:- cand cluster-worker)))
+                           cand))
+                    (let-values (((admitted _rej)
+                                  (%select-authenticated-decode-workers cs fs require-0ulp? 1)))
+                      (and (pair? admitted) (car admitted))))))
+         (if (not (cluster-worker? w))
+           (make-cluster-staging-pd-batch-result
+             'fail-closed-unauthenticated target-node-id #f #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger))
+           (let* ((wk   (:- w cluster-worker))
+                  (nid  (cluster-worker-node-id wk))
+                  (wdid (%worker-eff-did wk)))
+             (let-values (((lease _hibs)
+                           (credit-lease-acquire!
+                             ledger nid (string-append req-id ":staging-pd-batch")
+                             (alist->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
+               (if (not (credit-lease? lease))
+                 (make-cluster-staging-pd-batch-result
+                   'fail-closed-credit-unavailable nid wdid #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger))
+                 (let* ((rel-cnt-af (make-atomic-fxbox 0))
+                        (release!   (%make-credit-release-once! ledger wk (:- lease credit-lease) rel-cnt-af))
+                        (coord      (staging-federation-session-coordinator fs)))
+                   (atomic-fxbox-fetch-add! (cluster-worker-inflight-b wk) 1 (memory-order acquire-release))
+                   (with-cleanup-fast
+                     (release!)
+                     (let* ((br  (pd-staging-dispatch-kv-batch-handoff!
+                                   coord wdid (string-append nid "/kv") block-idx-base slabs-vec
+                                   raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                   flops latency-us achieved-gb-s #f 0 max-batch-wrs))
+                            (bst (staging-batch-tx-receipt-status br))
+                            (ok? (and (or (eq? bst 'ok-chained-fast)
+                                          (eq? bst 'ok-mixed-escape)
+                                          (eq? bst 'ok-ip-escape))
+                                      (federation-peer-authenticated? fs wdid)))
+                            (fst (cond
+                                   (ok? bst)
+                                   ((or (eq? bst 'ok-chained-fast) (eq? bst 'ok-mixed-escape) (eq? bst 'ok-ip-escape))
+                                    'fail-closed-revoked-midflight)
+                                   (else bst))))
+                       (release!)
+                       (when ok?
+                         (atomic-fxbox-fetch-add! (cluster-worker-served-b wk) 1 (memory-order relaxed))
+                         (%merge-worker-warm-hashes! cs nid prompt-hashes))
+                       (make-cluster-staging-pd-batch-result
+                         fst nid wdid br
+                         (staging-batch-tx-receipt-doorbells-rung br)
+                         (staging-batch-tx-receipt-wrs-posted br)
+                         (staging-batch-tx-receipt-shannon-bytes-saved br)
+                         #t (fx= (atomic-fxbox-ref rel-cnt-af (memory-order acquire)) 1)
+                         (credit-ledger-all-conserved? ledger))))))))))))))
 
 ;; Credit-conserved zero-pinned-carrier Federated Tree-Race speculative quorum across
 ;; pre-authenticated decode workers in `cluster-state` (`0` leaked credits, `0` leaked slabs/slots).

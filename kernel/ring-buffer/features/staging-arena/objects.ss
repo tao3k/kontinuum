@@ -24,56 +24,27 @@
                  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le
                  u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
         (only-in :tao3k/kontinuum/std/ops/hash-ops
-                 fnv64-u8vector-range fnv64-mix-u64 +fnv64-offset+))
+                 fnv64-u8vector-range fnv64-u8vector-range-limbs
+                 fnv64-u8vector-striped4 +fnv64-offset+))
 
 (export
-  ;; Geometry constants
-  +staging-arena-total-bytes+
-  +staging-ctrl-base+
-  +staging-b0-base+
-  +staging-b1-base+
-  +staging-b2-base+
-  +staging-b3-base+
-  +staging-b3-slot0-off+
-  +staging-b3-slot1-off+
-  +staging-envelope-bytes+
-  +staging-kwav-magic+
-  +staging-kind-probe-256b+
-  +staging-kind-pd-capsule+
-  +staging-kind-sigma-cut+
-  +staging-kind-exfold+
-  +staging-kind-cancel+
-  +staging-law3-risk-cap-mnats+
-  ;; Envelope & geometry structs
-  (struct-out staging-capsule-hdr)
-  (struct-out staging-arena-geometry)
-  ;; Pure geometry & framing primitives
-  staging-select-bucket-class
-  staging-bucket-frame-bytes
-  staging-bucket-max-payload
-  staging-bucket-tx-offset
-  staging-bucket-rx-offset
-  staging-bucket3-pingpong-offset
-  staging-offset-valid?
-  staging-encode-epoch-seq
-  staging-epoch-seq-epoch
-  staging-epoch-seq-seq
-  staging-compute-payload-fnv64
-  staging-pack-capsule-header!
-  staging-unpack-capsule-header
-  staging-verify-capsule-frame
-  create-staging-arena-geometry
-  staging-arena-acquire-tx-offset!
-  staging-arena-release-tx-offset!
-  staging-arena-inflight-count
-  staging-arena-bucket3-try-acquire-write!
-  staging-arena-bucket3-release-write!
-  staging-arena-bucket3-next-write-slot
-  staging-arena-bucket3-commit-slot!
-  staging-arena-bucket3-sync-recovered!
-  ;; Feature exports
-  StagingArenaExports
-  EnableStagingArena)
+  +staging-arena-total-bytes+ +staging-ctrl-base+ +staging-b0-base+ +staging-b1-base+
+  +staging-b2-base+ +staging-b3-base+ +staging-b3-slot0-off+ +staging-b3-slot1-off+
+  +staging-envelope-bytes+ +staging-kwav-magic+ +staging-kind-probe-256b+
+  +staging-kind-pd-capsule+ +staging-kind-sigma-cut+ +staging-kind-exfold+
+  +staging-kind-cancel+ +staging-law3-risk-cap-mnats+
+  (struct-out staging-capsule-hdr) (struct-out staging-arena-geometry)
+  staging-select-bucket-class staging-bucket-frame-bytes staging-bucket-max-payload
+  staging-bucket-tx-offset staging-bucket-rx-offset staging-bucket3-pingpong-offset
+  staging-offset-valid? staging-encode-epoch-seq staging-epoch-seq-epoch staging-epoch-seq-seq
+  staging-compute-payload-fnv64 staging-compute-payload-fnv64-limbs
+  staging-pack-capsule-header! staging-pack-capsule-header-limbs!
+  staging-unpack-capsule-header staging-verify-capsule-frame
+  create-staging-arena-geometry staging-arena-acquire-tx-offset!
+  staging-arena-release-tx-offset! staging-arena-inflight-count
+  staging-arena-bucket3-try-acquire-write! staging-arena-bucket3-release-write!
+  staging-arena-bucket3-next-write-slot staging-arena-bucket3-commit-slot!
+  staging-arena-bucket3-sync-recovered! StagingArenaExports EnableStagingArena)
 
 (def +staging-arena-total-bytes+  33554432)  ; 32 MiB (`0x2000000`)
 (def +staging-ctrl-base+                 0)  ; `0x0000000` (1 MiB)
@@ -200,10 +171,21 @@
 (def (staging-epoch-seq-seq (epoch-seq : :integer)) => :integer
   (bitwise-and epoch-seq #xFFFFFFFFFF))
 
+;; Bucket 0/1/2 (`< 1 MiB`) uses bit-exact 8x-unrolled sequential FNV-1a-64;
+;; Bucket 3 (`>= 1 MiB`, `Sigma_c` hot-takeover) uses processor-invariant 4-way SMP striped Merkle-FNV.
 (def (staging-compute-payload-fnv64 (buf : :u8vector) (off : :fixnum) (len : :fixnum)) => :integer
-  (if (fx= len 0)
-    +fnv64-offset+
-    (fnv64-u8vector-range buf off (fx+ off len))))
+  (cond
+    ((fx= len 0) +fnv64-offset+)
+    ((fx>= len +staging-b2-frame+) (fnv64-u8vector-striped4 buf off (fx+ off len)))
+    (else (fnv64-u8vector-range buf off (fx+ off len)))))
+
+;; Zero-bignum `(values hi32 lo32)` digest for Bucket 0/1/2 hot-path batch sealing.
+(def (staging-compute-payload-fnv64-limbs (buf : :u8vector) (off : :fixnum) (len : :fixnum))
+  (if (fx>= len +staging-b2-frame+)
+    (let ((h (fnv64-u8vector-striped4 buf off (fx+ off len))))
+      (values (:- (bitwise-and (arithmetic-shift h -32) #xFFFFFFFF) :fixnum)
+              (:- (bitwise-and h #xFFFFFFFF) :fixnum)))
+    (fnv64-u8vector-range-limbs buf off (fx+ off len))))
 
 (def (%put-u16-le-fast! buf off v)
   (##u8vector-set! buf off (##fxand v #xFF))
@@ -225,22 +207,19 @@
       (%put-u32-le-fast! buf off (:- (bitwise-and v #xFFFFFFFF) :fixnum))
       (%put-u32-le-fast! buf (##fx+ off 4) (:- (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF) :fixnum)))))
 
-;; Pack 64B `KWAV` header directly into `buf[base .. base+63]` (0 heap alloc on fixnum fields).
-(def (staging-pack-capsule-header!
+;; Pack 64B `KWAV` header directly from unboxed `(fnv-hi32, fnv-lo32)` fixnums (0 bignum alloc).
+(def (staging-pack-capsule-header-limbs!
        (buf : :u8vector) (base : :fixnum)
        (bucket-cls : :fixnum) (payload-kind : :fixnum) (peer-slot : :fixnum)
        (payload-bytes : :fixnum) (ucan-slot : :fixnum)
        (epoch-seq : :integer) (risk-mnats : :integer)
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
-       (fnv64 : :integer) (commit-gen : :integer := 0)) => :boolean
+       (fnv-hi : :fixnum) (fnv-lo : :fixnum) (commit-gen : :integer := 0)) => :boolean
   (let ((max-pay (staging-bucket-max-payload bucket-cls)))
     (if (or (##fx< base 0)
             (##fx> (##fx+ base +staging-envelope-bytes+) (##u8vector-length buf))
-            (##fx< max-pay 0)
-            (##fx< payload-bytes 0)
-            (##fx> payload-bytes max-pay)
-            (##fx< peer-slot 0)
-            (##fx> peer-slot 65535))
+            (##fx< max-pay 0) (##fx< payload-bytes 0) (##fx> payload-bytes max-pay)
+            (##fx< peer-slot 0) (##fx> peer-slot 65535))
       #f
       (begin
         (%put-u32-le-fast! buf base +staging-kwav-magic+)
@@ -253,9 +232,24 @@
         (%put-u64-le-fast! buf (##fx+ base 24) risk-mnats)
         (%put-u64-le-fast! buf (##fx+ base 32) merkle-spine-lo)
         (%put-u64-le-fast! buf (##fx+ base 40) merkle-dirty-lo)
-        (%put-u64-le-fast! buf (##fx+ base 48) fnv64)
+        (%put-u32-le-fast! buf (##fx+ base 48) fnv-lo)
+        (%put-u32-le-fast! buf (##fx+ base 52) fnv-hi)
         (%put-u64-le-fast! buf (##fx+ base 56) commit-gen)
         #t))))
+
+(def (staging-pack-capsule-header!
+       (buf : :u8vector) (base : :fixnum)
+       (bucket-cls : :fixnum) (payload-kind : :fixnum) (peer-slot : :fixnum)
+       (payload-bytes : :fixnum) (ucan-slot : :fixnum)
+       (epoch-seq : :integer) (risk-mnats : :integer)
+       (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
+       (fnv64 : :integer) (commit-gen : :integer := 0)) => :boolean
+  (let ((lo (if (fixnum? fnv64) (##fxand fnv64 #xFFFFFFFF) (:- (bitwise-and fnv64 #xFFFFFFFF) :fixnum)))
+        (hi (if (fixnum? fnv64) (##fxand (##fxarithmetic-shift-right fnv64 32) #xFFFFFFFF)
+                (:- (bitwise-and (arithmetic-shift fnv64 -32) #xFFFFFFFF) :fixnum))))
+    (staging-pack-capsule-header-limbs!
+      buf base bucket-cls payload-kind peer-slot payload-bytes ucan-slot
+      epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo hi lo commit-gen)))
 
 (def (staging-unpack-capsule-header (buf : :u8vector) (base : :fixnum))
   (if (or (fx< base 0)
@@ -330,15 +324,9 @@
 
 (def (create-staging-arena-geometry) => staging-arena-geometry
   (make-staging-arena-geometry
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (%make-mask-vector 4)
-    (%make-mask-vector 2)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)))
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (%make-mask-vector 4) (%make-mask-vector 2) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
 
 (def (%acquire-pow2-bitmap-slot!
        (masks : :vector) (cap : :fixnum) (mask : :fixnum) (cursor-af : AtomicFxBox)) => :fixnum

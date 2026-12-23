@@ -13,6 +13,7 @@
 
 (import :std/test
         :tao3k/kontinuum/std/ops/binary-cursor-ops
+        :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
@@ -483,4 +484,37 @@
           (check (staging-batch-tx-receipt-wrs-posted br8) => 16)
           (check (staging-batch-tx-receipt-doorbells-rung br64) => 2)
           (check (staging-batch-tx-receipt-wrs-posted br64) => 40))
-        (close-pd-staging-handoff-coordinator! coord)))))
+        ;; Lock-free batch workbook pool MUST show active reuse (`hits > 0`, `pooled > 0`).
+        (let ((wb-st (staging-batch-workbook-pool-stats)))
+          (check (> (cdr (assq 'hits wb-st)) 0) => #t)
+          (check (> (cdr (assq 'pooled wb-st)) 0) => #t))
+        (close-pd-staging-handoff-coordinator! coord)))
+
+    (test-case "7. Zero-bignum 8x-unrolled FNV limbs & 4-way SMP striped Bucket-3 tail integrity"
+      ;; (a) 8x-unrolled `fnv64-u8vector-range-limbs` bit-exact with byte-by-byte `fnv64-mix-u8`.
+      (for-each
+        (lambda (n)
+          (let ((u (make-u8vector n 0)))
+            (let fill ((i 0))
+              (when (fx< i n)
+                (u8vector-set! u i (fxand (fx+ (fx* i 37) 19) #xFF))
+                (fill (fx+ i 1))))
+            (let-values (((hi lo) (fnv64-u8vector-range-limbs u 0 n)))
+              (let ((ref (let lp ((i 0) (h +fnv64-offset+))
+                           (if (fx>= i n) h (lp (fx+ i 1) (fnv64-mix-u8 h (u8vector-ref u i)))))))
+                (check (bitwise-ior (arithmetic-shift hi 32) lo) => ref)
+                (check (fnv64-u8vector-range u 0 n) => ref)))))
+        '(0 1 2 7 8 9 15 16 17 31 32 33 4096))
+      ;; (b) 4-way striped Merkle-FNV over non-multiple-of-4 Bucket-3 payload (`1 MiB + 3` tail bytes)
+      ;; MUST detect single-bit flips in every stripe AND in the very last tail byte (`1048578`).
+      (let* ((len  1048579)
+             (buf  (make-u8vector len #x5A))
+             (base (staging-compute-payload-fnv64 buf 0 len)))
+        (check (= base (fnv64-u8vector-striped4 buf 0 len)) => #t)
+        (for-each
+          (lambda (pos)
+            (let ((orig (u8vector-ref buf pos)))
+              (u8vector-set! buf pos (fxxor orig 1))
+              (check (not (= (staging-compute-payload-fnv64 buf 0 len) base)) => #t)
+              (u8vector-set! buf pos orig)))
+          (list 0 262144 524288 786432 1048576 1048578))))))

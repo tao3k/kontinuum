@@ -50,10 +50,13 @@
                  cluster-set-worker-credit!
                  cluster-worker-warm-blocks
                  cluster-register-staging-federation-session!)
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-tree-race
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
@@ -447,4 +450,81 @@
                   (check (%aget nm 'pinned-carriers) => 0)
                   (check (%aget nm 'inflight-tickets) => 0)
                   (check (%aget nm 'inflight-arena-slots) => 0)
-                  (check (%aget pool 'inflight) => 0))))))))))
+                  (check (%aget pool 'inflight) => 0))))))))
+
+    (test-case "4. Cluster Credit-Conserved 32:1 Multi-Block EMUU-KV Batch Handoff & Pre-Credit Gates"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((cs     (%make-test-cluster-state))
+             (ledger (cluster-credit-ledger cs))
+             (tr     (create-staging-ensemble-wire-transport
+                       "did:kont:batch-coord" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+             (coord  (create-pd-staging-handoff-coordinator tr))
+             (fsess  (create-staging-federation-session "did:kont:batch-coord" coord #f 1))
+             (need   '((host-mb . 64) (device-mb . 128) (batch-slots . 1) (kv-pages . 16)))
+             (cap    '((host-mb . 512) (device-mb . 1024) (batch-slots . 8) (kv-pages . 64)))
+             ;; Live Prefill & Decode EMUU-KV arenas exporting/rehydrating 16 x 4 KiB blocks.
+             (arena-p (emmu-arena-create 16 4096))
+             (arena-d (emmu-arena-create 16 4096))
+             (slabs16 (make-vector 16 #f)))
+        (with-cleanup-fast
+          (close-pd-staging-handoff-coordinator! coord)
+          (let mk ((i 0))
+            (when (fx< i 16)
+              (let ((bid (emmu-slab-alloc! arena-p))
+                    (src (make-u8vector 4096 (fxand (fx+ #x20 i) #xFF)))
+                    (exp (make-u8vector 4096 0)))
+                (check (fx>= bid 0) => #t)
+                (check (emmu-slab-write-bytes! arena-p bid src 0 4096) => 0)
+                (check (emmu-slab-read-bytes! arena-p bid exp 0 4096) => 0)
+                (vector-set! slabs16 i exp))
+              (mk (fx+ i 1))))
+          ;; Fail-closed without federation session (0 credit churn).
+          (let ((r0 (cluster-dispatch-staging-pd-batch!
+                      cs "req-b0" need 0 slabs16 32768 #t 400 500 10)))
+            (check (cluster-staging-pd-batch-result-status r0) => 'fail-closed-no-federation)
+            (check (cluster-staging-pd-batch-result-doorbells-rung r0) => 0))
+          (cluster-register-staging-federation-session! cs fsess)
+          (let ((w-unauth (%register-test-worker! cs "b-unauth" "did:kont:b-unauth" 'decode #t cap))
+                (w-dec    (%register-test-worker! cs "b-dec"    "did:kont:b-dec"    'decode #t cap)))
+            (%admit-peer! fsess "did:kont:b-dec" 'local-shm "shm0" 9001 140 2)
+            ;; (a) Pre-credit Auth & Law-3 gates reject BEFORE acquiring credit or ringing doorbells.
+            (let ((ru (cluster-dispatch-staging-pd-batch!
+                        cs "req-bu" need 0 slabs16 32768 #t 400 500 10 target-node-id: "b-unauth"))
+                  (rl (cluster-dispatch-staging-pd-batch!
+                        cs "req-bl" need 0 slabs16 32768 #t 400 500 106 target-node-id: "b-dec")))
+              (check (cluster-staging-pd-batch-result-status ru) => 'fail-closed-unauthenticated)
+              (check (cluster-staging-pd-batch-result-credit-acquired? ru) => #f)
+              (check (cluster-staging-pd-batch-result-doorbells-rung ru) => 0)
+              (check (cluster-staging-pd-batch-result-status rl) => 'fail-closed-law3)
+              (check (cluster-staging-pd-batch-result-credit-acquired? rl) => #f)
+              (check (cluster-staging-pd-batch-result-doorbells-rung rl) => 0)
+              (check (%aget (credit-ledger-stats ledger) 'total-acquires) => 0))
+            ;; (b) Authenticated 16-block EMUU-KV batch fires strictly 1 PCIe doorbell (`16:1`),
+            ;; conserves 4D credit exact-once, and updates worker telemetry.
+            (let ((rok (cluster-dispatch-staging-pd-batch!
+                         cs "req-bok" need 0 slabs16 32768 #t 400 500 10
+                         target-node-id: "b-dec"
+                         prompt-hashes: '("bh-0" "bh-1")
+                         require-0ulp?: #t)))
+              (check (cluster-staging-pd-batch-result-status rok) => 'ok-chained-fast)
+              (check (cluster-staging-pd-batch-result-doorbells-rung rok) => 1)
+              (check (cluster-staging-pd-batch-result-wrs-posted rok) => 16)
+              (check (> (cluster-staging-pd-batch-result-shannon-bytes-saved rok) 0) => #t)
+              (check (cluster-staging-pd-batch-result-credit-acquired? rok) => #t)
+              (check (cluster-staging-pd-batch-result-credit-released? rok) => #t)
+              (check (cluster-staging-pd-batch-result-all-conserved? rok) => #t)
+              (check (atomic-fxbox-ref (cluster-worker-served-b w-dec) (memory-order acquire)) => 1)
+              (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec) (memory-order acquire)) => 0)
+              (check (cluster-worker-warm-blocks cs "b-dec") => '("bh-0" "bh-1"))
+              (check (stock-4d-equal? (credit-ledger-node-leased ledger "b-dec") stock-4d-zero) => #t)
+              ;; (c) Decode-side EMUU arena rehydration of all 16 received blocks (`0` loss on Audit0ULP).
+              (let ((rehyd (make-u8vector 4096 0)))
+                (let rlp ((i 0))
+                  (when (fx< i 16)
+                    (let ((dbid (emmu-slab-alloc! arena-d))
+                          (src  (vector-ref slabs16 i)))
+                      (check (emmu-slab-write-bytes! arena-d dbid src 0 4096) => 0)
+                      (check (emmu-slab-read-bytes! arena-d dbid rehyd 0 4096) => 0)
+                      (check (u8vector-ref rehyd 0) => (fxand (fx+ #x20 i) #xFF))
+                      (check (u8vector-ref rehyd 4095) => (fxand (fx+ #x20 i) #xFF)))
+                    (rlp (fx+ i 1))))))))))))

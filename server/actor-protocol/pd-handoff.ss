@@ -32,6 +32,14 @@
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
                  staging-sigma-recovery-status)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
+                 pd-staging-dispatch-kv-batch-handoff!
+                 staging-batch-tx-receipt-fast-blocks
+                 staging-batch-tx-receipt-ip-escaped-blocks
+                 staging-batch-tx-receipt-doorbells-rung
+                 staging-batch-tx-receipt-wrs-posted
+                 staging-batch-tx-receipt-raw-bytes-total
+                 staging-batch-tx-receipt-shannon-bytes-saved)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
                  tri-backend-dispatch-result?
                  tri-backend-dispatch-result-handoff-result)
@@ -541,26 +549,40 @@
                                                      base-ddesc
                                                      (let* ((d-did (or (cluster-worker-did dw) dnode))
                                                             (kv-aname (string-append dnode "/kv"))
-                                                            (sid (%pd-fx-add! pd next-stream-id 1)))
+                                                            (sid (%pd-fx-add! pd next-stream-id 1))
+                                                            (batch-db 0)
+                                                            (batch-wr 0))
                                                        (set! raw-sid sid)
-                                                       (for-each
-                                                         (lambda (bp)
-                                                           (let* ((bidx (:- (car bp) :fixnum))
-                                                                  (u8   (:- (cdr bp) :u8vector))
-                                                                  (hres (pd-staging-dispatch-kv-handoff!
-                                                                          scoord d-did kv-aname bidx u8
-                                                                          (if eff-0ulp? 65536 32768) #t 400 500 10)))
-                                                             (when (eq? (pd-staging-handoff-result-status hres) 'ok)
-                                                               (set! raw-cnt (fx+ raw-cnt 1))
-                                                               (set! raw-bytes (fx+ raw-bytes (u8vector-length u8)))
-                                                               (set! staging-saved
-                                                                 (fx+ staging-saved
-                                                                      (pd-staging-handoff-result-shannon-bytes-saved hres))))))
-                                                         resolved)
+                                                       (if (pair? (cdr resolved))
+                                                         (let* ((svec (list->vector (map cdr resolved)))
+                                                                (b0   (:- (caar resolved) :fixnum))
+                                                                (br   (pd-staging-dispatch-kv-batch-handoff!
+                                                                        scoord d-did kv-aname b0 svec
+                                                                        (if eff-0ulp? 65536 32768) #t 400 500 10
+                                                                        1000 10.0 135.0)))
+                                                           (set! raw-cnt (fx+ (staging-batch-tx-receipt-fast-blocks br)
+                                                                              (staging-batch-tx-receipt-ip-escaped-blocks br)))
+                                                           (set! raw-bytes (staging-batch-tx-receipt-raw-bytes-total br))
+                                                           (set! staging-saved (staging-batch-tx-receipt-shannon-bytes-saved br))
+                                                           (set! batch-db (staging-batch-tx-receipt-doorbells-rung br))
+                                                           (set! batch-wr (staging-batch-tx-receipt-wrs-posted br)))
+                                                         (let* ((bp   (car resolved))
+                                                                (bidx (:- (car bp) :fixnum))
+                                                                (u8   (:- (cdr bp) :u8vector))
+                                                                (hres (pd-staging-dispatch-kv-handoff!
+                                                                        scoord d-did kv-aname bidx u8
+                                                                        (if eff-0ulp? 65536 32768) #t 400 500 10)))
+                                                           (when (eq? (pd-staging-handoff-result-status hres) 'ok)
+                                                             (set! raw-cnt 1)
+                                                             (set! raw-bytes (u8vector-length u8))
+                                                             (set! staging-saved
+                                                               (pd-staging-handoff-result-shannon-bytes-saved hres)))))
                                                        (append `((delta-stream-id . ,sid)
                                                                  (delta-slab-count . ,raw-cnt)
                                                                  (staging-transport . #t)
-                                                                 (staging-bytes-saved . ,staging-saved))
+                                                                 (staging-bytes-saved . ,staging-saved)
+                                                                 (staging-batch-doorbells . ,batch-db)
+                                                                 (staging-batch-wrs . ,batch-wr))
                                                                base-ddesc)))))
                                                 ((and (pair? miss) (pair? delta-slabs)
                                                       (ensemble-actor-host? eff-ehost) (Handle? dpeer))

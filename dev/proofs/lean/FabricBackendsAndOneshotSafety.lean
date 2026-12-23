@@ -812,4 +812,50 @@ theorem batched_pd_partial_law3_bypass_leaks_doorbell_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] batchedPdAtomicPreGateLaw (1, 1) rfl
 
+/-- 4-Way SMP Striped Merkle-FNV Partition Completeness & Cluster P/D Batch Pre-Credit Law
+    (`noncrypto-hash-ops.ss`, `cluster-staging-bridge.ss`):
+    1. For every Bucket-3 `Sigma_c` length `len ≥ 1048576`, `q = len / 4` yields 4 disjoint
+       contiguous stripes `[0, q), [q, 2q), [2q, 3q), [3q, len)` covering strictly `len` bytes
+       with zero gaps and zero overlaps (`3 * q + (len - 3 * q) = len`, `0 < q`).
+    2. Pre-credit Auth + Law-3 gating guarantees `0` credit acquires and `0` MMIO doorbells on
+       rejection, and exact-once credit release (`leaked = 0`) + `1 ≤ k` doorbell on admit. -/
+theorem striped_four_merkle_partition_complete_and_cluster_batch_credit_safe
+    (len : Nat) (hLen : len ≥ 1048576)
+    (authOk : Bool) (riskMnats k : Nat) (hLo : 1 ≤ k) (hHi : k ≤ 32) :
+    let q := len / 4
+    let s1 := q
+    let s2 := 2 * q
+    let s3 := 3 * q
+    let admitted := authOk && decide (riskMnats ≤ 105)
+    let creditsAcq := if admitted then 1 else 0
+    let creditsRel := if admitted then 1 else 0
+    let doorbells  := if admitted then 1 else 0
+    (0 < s1 ∧ s1 < s2 ∧ s2 < s3 ∧ s3 < len ∧ s1 + (s2 - s1) + (s3 - s2) + (len - s3) = len) ∧
+    (admitted = false → creditsAcq = 0 ∧ doorbells = 0) ∧
+    (admitted = true → creditsAcq = 1 ∧ creditsRel = 1 ∧ doorbells = 1 ∧ doorbells ≤ k) ∧
+    (creditsAcq - creditsRel = 0) := by
+  have hq : len / 4 ≥ 262144 := by omega
+  cases authOk <;> by_cases hR : riskMnats ≤ 105 <;> simp [hR] <;> omega
+
+/-- Constructive Refutation #24: truncating stripe 3 to `4 * (len / 4)` instead of `len`
+    drops tail bytes (`len = 1048579`, `covered = 1048576 < 1048579`), allowing undetected
+    tail corruption on Bucket-3 `SIGKILL` hot-takeover. -/
+def stripedFourFullCoverageLaw (len covered : Nat) : Bool :=
+  decide (covered = len)
+
+theorem striped_merkle_dropped_tail_bytes_refuted :
+    ¬ ∀ a b : Nat, stripedFourFullCoverageLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1048579, 1048576)] stripedFourFullCoverageLaw (1048579, 1048576) rfl
+
+/-- Constructive Refutation #25: acquiring 4D cluster credit BEFORE verifying Law-3 risk
+    (`risk = 106`, `creditsAcq = 1`) causes spurious 4D credit churn on fail-closed batches. -/
+def clusterBatchPreCreditLaw3Gate (riskMnats creditsAcq : Nat) : Bool :=
+  decide (riskMnats ≤ 105 ∨ creditsAcq = 0)
+
+theorem cluster_pd_batch_precredit_law3_bypass_refuted :
+    ¬ ∀ a b : Nat, clusterBatchPreCreditLaw3Gate a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(106, 1)] clusterBatchPreCreditLaw3Gate (106, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

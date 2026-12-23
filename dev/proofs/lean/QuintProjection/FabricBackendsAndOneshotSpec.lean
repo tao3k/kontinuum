@@ -188,6 +188,11 @@ def mutantBatchedPdPartialLaw3Bypass : QntSpec :=
     (QntSpec.replaceActionUpdate "stepBatchedPdStreamPreGate"
       "batchPreGateFaults" (.int 1))
 
+def mutantStripedFourSigmaDropsTailBytes : QntSpec :=
+  mkOracleMutant positiveSpec "neg_striped_four_sigma_drops_tail_bytes"
+    (QntSpec.replaceActionUpdate "stepStripedFourSigmaPartition"
+      "stripedSigmaTailDropFaults" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -293,6 +298,11 @@ theorem mutantBatchedPdPartialLaw3Bypass_preserves_oracle :
     mutantBatchedPdPartialLaw3Bypass.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantStripedFourSigmaDropsTailBytes_preserves_oracle :
+    mutantStripedFourSigmaDropsTailBytes.vars = positiveSpec.vars ∧
+    mutantStripedFourSigmaDropsTailBytes.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -303,7 +313,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox & 32:1 Batched P/D Pre-Gate + 21 delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate & 4-Way Striped Sigma_c Partition + 22 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -326,7 +336,8 @@ def artifact : QntArtifact where
       mutantKvCodecDecodePlaneAOverrun,
       mutantC11DeferDoorbellPhantomMmio,
       mutantVerbsQpSkipRtrToRts,
-      mutantBatchedPdPartialLaw3Bypass ]
+      mutantBatchedPdPartialLaw3Bypass,
+      mutantStripedFourSigmaDropsTailBytes ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

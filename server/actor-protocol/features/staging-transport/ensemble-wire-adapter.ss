@@ -65,7 +65,7 @@
 (def +staging-wire-rx-pool-cap+      128)
 ;; Reserve 64B `KWAV` header headroom + 16B slab prefix + 64 KiB payload for 1-FFI contiguous writes.
 (def +staging-wire-scratch-bytes+    65616)
-(def +staging-wire-tx-pool-cap+       32)
+(def +staging-wire-tx-pool-cap+      256)
 
 (defstruct staging-ensemble-wire-transport
   ((did                : :string)
@@ -113,7 +113,7 @@
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-slab-pool +staging-wire-rx-slab-bytes+ +staging-wire-rx-pool-cap+)
-      (make-slab-pool +staging-wire-scratch-bytes+ +staging-wire-tx-pool-cap+ prewarm: 8)
+      (make-slab-pool +staging-wire-scratch-bytes+ +staging-wire-tx-pool-cap+ prewarm: 16)
       (make-atomic-box #f)
       (make-atomic-box #f)
       (make-atomic-box #f))))

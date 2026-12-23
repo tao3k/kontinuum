@@ -26,7 +26,9 @@
         fnv64-mix-le-bytes
         fnv64-mix-int-le
         fnv64-slice-range-valid?
+        fnv64-u8vector-range-limbs
         fnv64-u8vector-range
+        fnv64-u8vector-striped4
         fnv64-u8vector
         fnv64-u32vector
         fnv64-f32vector-seeded
@@ -149,22 +151,80 @@
                  (bitwise-and (* (bitwise-xor h 124) +fnv64-prime+) mask)))))
     (fnv64-int-vector vec h0 mask)))
 
+;; Zero-bignum 8x-unrolled 2x32-bit split-limb FNV-1a 64-bit over `bv[start .. end)`.
+;; Returns `(values hi32 lo32)` as unboxed 32-bit fixnums (0 heap/bignum allocation).
+;; Mathematically bit-exact mod 2^64 with byte-by-byte FNV-1a-64.
+(def (fnv64-u8vector-range-limbs (bv : :u8vector) (start : :fixnum) (end : :fixnum)
+                                 (seed +fnv64-offset+))
+  (let ((n (##u8vector-length bv)))
+    (when (not (fnv64-slice-range-valid? start end n))
+      (error "fnv64-u8vector-range-limbs: range out of bounds" start end n))
+    (let* ((def? (eq? seed +fnv64-offset+))
+           (hi0  (if def? #xCBF29CE4 (:- (bitwise-and (arithmetic-shift (bitwise-and seed +u64-mask+) -32) +u32-mask+) :fixnum)))
+           (lo0  (if def? #x84222325 (:- (bitwise-and seed +u32-mask+) :fixnum)))
+           (end8 (##fx- end 8)))
+      (let lp8 ((i start) (hi hi0) (lo lo0))
+        (if (##fx<= i end8)
+          (%fnv64-limb-step hi lo (##u8vector-ref bv i) (h1 l1)
+            (%fnv64-limb-step h1 l1 (##u8vector-ref bv (##fx+ i 1)) (h2 l2)
+              (%fnv64-limb-step h2 l2 (##u8vector-ref bv (##fx+ i 2)) (h3 l3)
+                (%fnv64-limb-step h3 l3 (##u8vector-ref bv (##fx+ i 3)) (h4 l4)
+                  (%fnv64-limb-step h4 l4 (##u8vector-ref bv (##fx+ i 4)) (h5 l5)
+                    (%fnv64-limb-step h5 l5 (##u8vector-ref bv (##fx+ i 5)) (h6 l6)
+                      (%fnv64-limb-step h6 l6 (##u8vector-ref bv (##fx+ i 6)) (h7 l7)
+                        (%fnv64-limb-step h7 l7 (##u8vector-ref bv (##fx+ i 7)) (h8 l8)
+                          (lp8 (##fx+ i 8) h8 l8)))))))))
+          (let lp1 ((j i) (h hi) (l lo))
+            (if (##fx>= j end)
+              (values h l)
+              (%fnv64-limb-step h l (##u8vector-ref bv j) (nh nl)
+                (lp1 (##fx+ j 1) nh nl)))))))))
+
 ;; Zero-bignum 2x32-bit split-limb FNV-1a 64-bit over `bv[start .. end)`.
 (def (fnv64-u8vector-range (bv : :u8vector) (start : :fixnum) (end : :fixnum)
                            (seed +fnv64-offset+))
+  (let-values (((hi lo) (fnv64-u8vector-range-limbs bv start end seed)))
+    (bitwise-ior (arithmetic-shift hi 32) lo)))
+
+;; Deterministic 4-way SMP parallel striped Merkle-FNV-1a-64 over `bv[start .. end)`.
+;; Partitions `[start, end)` into 4 disjoint contiguous stripes covering 100% of bytes
+;; with zero gaps and zero overlaps, hashing stripes in parallel when `vm-procs >= 2`
+;; and `len >= 262144` (256 KiB). Output digest is 100% processor-count invariant.
+(def +fnv64-striped4-seed0+ (fnv64-mix-u64 +fnv64-offset+ 0))
+(def +fnv64-striped4-seed1+ (fnv64-mix-u64 +fnv64-offset+ 1))
+(def +fnv64-striped4-seed2+ (fnv64-mix-u64 +fnv64-offset+ 2))
+(def +fnv64-striped4-seed3+ (fnv64-mix-u64 +fnv64-offset+ 3))
+
+(def (fnv64-u8vector-striped4 (bv : :u8vector) (start : :fixnum) (end : :fixnum))
   (let ((n (##u8vector-length bv)))
     (when (not (fnv64-slice-range-valid? start end n))
-      (error "fnv64-u8vector-range: range out of bounds" start end n))
-    (if (##fx= start end)
-      (if (eq? seed +fnv64-offset+) +fnv64-offset+ (bitwise-and seed +u64-mask+))
-      (let* ((def? (eq? seed +fnv64-offset+))
-             (hi0  (if def? #xCBF29CE4 (bitwise-and (arithmetic-shift (bitwise-and seed +u64-mask+) -32) +u32-mask+)))
-             (lo0  (if def? #x84222325 (bitwise-and seed +u32-mask+))))
-        (let lp ((i start) (hi hi0) (lo lo0))
-          (if (##fx>= i end)
-            (bitwise-ior (arithmetic-shift hi 32) lo)
-            (%fnv64-limb-step hi lo (##u8vector-ref bv i) (nh nl)
-              (lp (##fx+ i 1) nh nl))))))))
+      (error "fnv64-u8vector-striped4: range out of bounds" start end n))
+    (let* ((len (##fx- end start))
+           (q   (##fxarithmetic-shift-right len 2))
+           (s1  (##fx+ start q))
+           (s2  (##fx+ s1 q))
+           (s3  (##fx+ s2 q))
+           (h0  0) (h1 0) (h2 0) (h3 0))
+      (if (and (##fx>= len 262144) (##fx>= (##current-vm-processor-count) 2))
+        (let ((t1 (thread-start! (make-thread (lambda () (fnv64-u8vector-range bv s1 s2 +fnv64-striped4-seed1+)))))
+              (t2 (thread-start! (make-thread (lambda () (fnv64-u8vector-range bv s2 s3 +fnv64-striped4-seed2+)))))
+              (t3 (thread-start! (make-thread (lambda () (fnv64-u8vector-range bv s3 end +fnv64-striped4-seed3+))))))
+          (set! h0 (fnv64-u8vector-range bv start s1 +fnv64-striped4-seed0+))
+          (set! h1 (thread-join! t1))
+          (set! h2 (thread-join! t2))
+          (set! h3 (thread-join! t3)))
+        (begin
+          (set! h0 (fnv64-u8vector-range bv start s1 +fnv64-striped4-seed0+))
+          (set! h1 (fnv64-u8vector-range bv s1 s2 +fnv64-striped4-seed1+))
+          (set! h2 (fnv64-u8vector-range bv s2 s3 +fnv64-striped4-seed2+))
+          (set! h3 (fnv64-u8vector-range bv s3 end +fnv64-striped4-seed3+))))
+      (fnv64-mix-u64
+        (fnv64-mix-u64
+          (fnv64-mix-u64
+            (fnv64-mix-u64 (fnv64-mix-u64 +fnv64-offset+ len) h0)
+            h1)
+          h2)
+        h3))))
 
 (def (fnv64-u8vector (bv : :u8vector) (seed +fnv64-offset+))
   (fnv64-u8vector-range bv 0 (u8vector-length bv) seed))

@@ -37,7 +37,9 @@
         fnv64-mix-u64
         fnv64-mix-le-bytes
         fnv64-mix-int-le
+        fnv64-u8vector-range-limbs
         fnv64-u8vector-range
+        fnv64-u8vector-striped4
         fnv64-u8vector
         fnv64-u32vector
         fnv64-f32vector-seeded
@@ -80,8 +82,12 @@
 (def (fnv64-int-vector (vec : :vector) (seed +fnv64-offset+) (mask +u64-mask+)) (nc.fnv64-int-vector vec seed mask))
 (def (fnv64-int-vector-salted (salt : :string) (vec : :vector) (seed +fnv64-offset+) (mask +u64-mask+))
   (nc.fnv64-int-vector-salted salt vec seed mask))
+(def (fnv64-u8vector-range-limbs (bv : :u8vector) (start : :fixnum) (end : :fixnum) (seed +fnv64-offset+))
+  (nc.fnv64-u8vector-range-limbs bv start end seed))
 (def (fnv64-u8vector-range (bv : :u8vector) (start : :fixnum) (end : :fixnum) (seed +fnv64-offset+))
   (nc.fnv64-u8vector-range bv start end seed))
+(def (fnv64-u8vector-striped4 (bv : :u8vector) (start : :fixnum) (end : :fixnum))
+  (nc.fnv64-u8vector-striped4 bv start end))
 (def (fnv64-u8vector (bv : :u8vector) (seed +fnv64-offset+)) (nc.fnv64-u8vector bv seed))
 (def (fnv64-u32vector (v : :u32vector) (seed +fnv64-offset+)) (nc.fnv64-u32vector v seed))
 (def (fnv64-f32vector-seeded (v : :f32vector) (seed +fnv64-offset+)) (nc.fnv64-f32vector-seeded v seed))
