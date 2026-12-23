@@ -14,6 +14,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/lease/dispatch-residency-governor
                  DefaultDispatchPolicy. derive-adaptive-dispatch-policy default-dispatch-residency-governor)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 amx-verify-gqa-pos-tier)
         "graph-dispatch-spec.ss"
         "unified-wave-compiler.ss")
 
@@ -231,8 +233,12 @@
   (set! (graph-tape-encoder-pre-submit-hook enc) (cons tag fn)))
 (def (graph-tape-clear-pre-submit-hook! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-pre-submit-hook enc) #f))
+;; Single-authority pre-submit sync (`AmxGqaPrewarmParityAndSiliconTauLaw.lean` Section 1):
+;; synchronizes `amx-gqa-tier` subtag identically for live wave submission and
+;; compile-only prewarm before invoking any registered pre-submit hook.
 (def (graph-tape-run-pre-submit! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
                                  (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
+  (graph-tape-set-rewriter-subtag! enc 'amx-gqa-tier (amx-verify-gqa-pos-tier B pos0))
   (let ((psh (graph-tape-encoder-pre-submit-hook enc)))
     (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
 

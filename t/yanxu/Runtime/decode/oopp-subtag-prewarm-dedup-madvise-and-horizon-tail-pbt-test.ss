@@ -43,12 +43,12 @@
           (check (mimo-flash-select-splits (fx+ 0 B) 2 8 B 8 16)
                  => (mimo-flash-select-splits (fx+ 256 B) 2 8 B 8 16)))
         '(1 2 3 4 5 6 7 8 12 16))
-      (check (inram-prewarm-decode-positions #f #f) => '(0 520 1088))
-      (check (inram-prewarm-decode-positions #t #f) => '(0 256 520 1088))
+      (check (inram-prewarm-decode-positions #f #f) => '(0 400 520 1088))
+      (check (inram-prewarm-decode-positions #t #f) => '(0 256 400 520 1088))
       (check (inram-prewarm-decode-positions #f #t) => '(0))
       (check (inram-prewarm-decode-positions #t #t) => '(0 256))
-      (check (inram-shortlist-prewarm-positions #f) => '(0 520 1088 2048))
-      (check (inram-shortlist-prewarm-positions #t) => '(0 256 520 1088 2048)))
+      (check (inram-shortlist-prewarm-positions #f) => '(0 400 520 1088 2048))
+      (check (inram-shortlist-prewarm-positions #t) => '(0 256 400 520 1088 2048)))
 
     (test-case "Single-pass pre-DFlash fast-warm prevents duplicate full prewarm compile"
       (check (silence-warm-pre-dflash-fast-warm? #t #f) => #t)

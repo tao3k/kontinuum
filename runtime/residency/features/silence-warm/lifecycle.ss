@@ -212,10 +212,10 @@
   (and (fx>= bw 1) (fx<= bw 8)))
 
 (def (silence-warm-shortlist-prewarm-widths) => :list
-  '(2 3 4 5 6 7 8))
+  '(1 2 3 4 5 6 7 8 10 12 16))
 
 (def (silence-warm-shortlist-prewarm-positions) => :list
-  '(0 256 520 1088 2048))
+  '(0 256 400 520 1088 2048))
 
 ;; Pure Lean-bound Coherent Localized In-RAM Prime Token Cycle (`CE-SW-2` in
 ;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):

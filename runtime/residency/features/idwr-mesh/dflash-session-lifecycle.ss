@@ -240,14 +240,14 @@
                                                    (if (and cs32 (procedure? with-mode!)
                                                             (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
                                                      (with-mode! cs32 tenc #t lin? bw pos-h body)
-                                                     (if (graph-tape-encoder-pre-submit-hook tenc)
-                                                       (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
-                                                         (dynamic-wind
-                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h #t 0))
-                                                           body
-                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))
-                                                       (body))))))
-                                             (if (fx= bw 1) '(#f #t) '(#f)))))
+                                                     (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+                                                       (dynamic-wind
+                                                         (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h #t 0))
+                                                         body
+                                                         (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))))))
+                                             (if ((.@ (.@ FullRtWorkerFeatures. silence-warm) linear-plan-prewarm-admissible?) bw)
+                                               '(#f #t)
+                                               '(#f)))))
                                        sl-widths)))
                                  sl-pos))
                              (lambda ()

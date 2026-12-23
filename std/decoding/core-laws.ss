@@ -258,25 +258,26 @@
     ((fx<= obs-count 0) 'seed)
     (else 'ewma)))
 
-;; Pure Lean-bound Shortlist-Aware Double-Monotone In-RAM Coalesced `tau(B)` Priors
-;; (`stdDecodingInramCoalInitTauMilli` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
-;; preserves exact legacy priors when `shortlist-active? = #f` and aligns `B=2/4/8/16`
-;; priors with `32K_SL` `B=1` speedup while keeping `4->8` quantum fill `<= 11800 bps`.
+;; Pure Lean-bound Silicon-Aligned Double-Monotone In-RAM Coalesced `tau(B)` Priors
+;; (`inramCoalInitTauMilli` in `AmxGqaPrewarmParityAndSiliconTauLaw.lean` Section 3):
+;; aligns `B=2/4/8/16` priors to post-AMX-GQA & post-env-sync silicon ratios while preserving
+;; lane/width monotonicity, shortlist dominance, `4->8` quantum fill `<= 11800 bps`, and
+;; `B=16` cliff conservatism (`1.50x..1.55x`).
 (def (inram-coal-init-tau-milli
        (shortlist-active? : :boolean)
        (lane : :fixnum)
        (width-bucket : :fixnum)) => :fixnum
   (if shortlist-active?
     (cond
-      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1500) ((fx= lane 1) 1550) (else 1650)))
-      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 2250) ((fx= lane 1) 2350) (else 2550)))
-      ((fx<= width-bucket 8)  (cond ((fx= lane 0) 2550) ((fx= lane 1) 2700) (else 3200)))
-      (else                   (cond ((fx= lane 0) 3550) ((fx= lane 1) 3750) (else 4200))))
+      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1280) ((fx= lane 1) 1320) (else 1400)))
+      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1800) ((fx= lane 1) 1850) (else 2050)))
+      ((fx<= width-bucket 8)  (cond ((fx= lane 0) 2050) ((fx= lane 1) 2150) (else 2650)))
+      (else                   (cond ((fx= lane 0) 3150) ((fx= lane 1) 3250) (else 3700))))
     (cond
-      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1400) ((fx= lane 1) 1450) (else 1500)))
-      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1550) ((fx= lane 1) 1680) (else 1850)))
+      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1220) ((fx= lane 1) 1260) (else 1320)))
+      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1550) ((fx= lane 1) 1650) (else 1800)))
       ((fx<= width-bucket 8)  (cond ((fx= lane 0) 1650) ((fx= lane 1) 1900) (else 2200)))
-      (else                   (cond ((fx= lane 0) 3400) ((fx= lane 1) 3650) (else 3950))))))
+      (else                   (cond ((fx= lane 0) 2850) ((fx= lane 1) 3050) (else 3400))))))
 
 ;; Pure Lean-bound Zero-Lag Pre-Commit Silicon Entropy Sync & Exactly-Once Poll
 ;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 1-6):

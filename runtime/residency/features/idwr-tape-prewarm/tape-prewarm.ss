@@ -189,7 +189,7 @@
 ;; temporarily exposes exact `Super32` + `Split-K` `rw-tag` state during
 ;; `mimo-coalescer-prewarm-tapes!` with ZERO GPU submits and ZERO KV mutation.
 (def (%with-prewarm-presubmit-sync! tenc (nops : :fixnum) (bw : :fixnum) (pos-h : :fixnum) (run-lm? : :boolean) thunk)
-  (if (and (graph-tape-encoder? tenc) (graph-tape-encoder-pre-submit-hook tenc))
+  (if (graph-tape-encoder? tenc)
     (dynamic-wind
       (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h run-lm? 0))
       thunk
@@ -496,7 +496,7 @@
                   ;; so post-4K/8K OOPP Wave-0 starts at 0 cold `ind-cache` misses!
                   (let* ((ind-pos    (inram-prewarm-decode-positions (and cs32 #t) fast-warm?))
                          (sk-ind-pos (if fast-warm? '() (if (or (gpu-prog-has-recurrent? prog) (not cs32)) '(2048) '(1536 2048))))
-                         (ind-bws    (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 12 16)))
+                         (ind-bws    (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 10 12 16)))
                          (sk-bws     '(1 2 4 8))
                          (prewarm-ind-band!
                            (lambda (pos-list bws)
@@ -629,10 +629,10 @@
                           (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw 0 body)
                           ;; Full 2D `(batchB x EMUU/ICS posRegime)` closure across Split-K & Super32 horizons
                           ;; including native `block_size = 16` decode widths `12` and `16`.
-                          (when (and lm-last? (or (fx<= bw 8) (fx= bw 12) (fx= bw 16)))
+                          (when (and lm-last? (or (fx<= bw 8) (fx= bw 10) (fx= bw 12) (fx= bw 16)))
                             (for-each
                               (lambda (ph) (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw ph body))
-                              '(256 1088 1536))))
+                              '(256 400 1088 1536))))
                         (body))))
                   '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (32 #f #t) (64 #f #f) (64 #f #t)))))
             (lambda ()

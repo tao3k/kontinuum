@@ -450,13 +450,15 @@
 (def (inram-prewarm-compacted-positions) => :list
   '(0))
 
+;; Complete 2D attention-regime prewarm horizons (`AmxGqaPrewarmParityAndSiliconTauLaw.lean` Section 2):
+;; includes `400` (`[384, 512)`, `amx-gqa-tier = 1` & `mimo-splits = 1`) alongside short/mid/long Split-K horizons.
 (def (inram-prewarm-decode-positions (cs32? : :boolean) (fast-warm? : :boolean)) => :list
   (if fast-warm?
     (if cs32? '(0 256) '(0))
-    (if cs32? '(0 256 520 1088) '(0 520 1088))))
+    (if cs32? '(0 256 400 520 1088) '(0 400 520 1088))))
 
 (def (inram-shortlist-prewarm-positions (cs32? : :boolean)) => :list
-  (if cs32? '(0 256 520 1088 2048) '(0 520 1088 2048)))
+  (if cs32? '(0 256 400 520 1088 2048) '(0 400 520 1088 2048)))
 
 (def (silence-warm-pre-dflash-fast-warm?
        (has-dflash-plan?     : :boolean)

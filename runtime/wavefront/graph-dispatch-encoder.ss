@@ -819,6 +819,5 @@
     ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0))))
 (def (graph-tape-submit-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
   (let ((lm? (not (fx= run-lmhead 0))) (rh (concurrent-table-ref +graph-tape-range-hooks+ enc #f)))
-    (graph-tape-set-rewriter-subtag! enc 'amx-gqa-tier (amx-verify-gqa-pos-tier B pos0))
     (graph-tape-run-pre-submit! enc op-start op-end B pos0 lm? akb)
     (if rh (rh enc op-start op-end B pos0 run-lmhead akb) (graph-tape-submit-range-raw! enc op-start op-end B pos0 run-lmhead akb))))
