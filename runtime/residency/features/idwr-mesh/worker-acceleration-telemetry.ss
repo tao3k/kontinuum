@@ -58,18 +58,23 @@
   worker-decode-acceleration-json
   worker-set-live-causal-stats!
   worker-set-live-bpat-stats!
+  worker-set-live-beyond-transformer-stats!
   worker-accel-telemetry-fault-count
   reset-worker-accel-telemetry-fault-count!)
 
 (def %worker-accel-telem-faults (make-atomic-fxbox 0))
 (def %worker-live-causal-stats  (make-atomic-box #f))
 (def %worker-live-bpat-stats    (make-atomic-box #f))
+(def %worker-live-bt-stats      (make-atomic-box #f))
 
 (def (worker-set-live-causal-stats! stats-alist) => :void
   (atomic-box-set! %worker-live-causal-stats stats-alist (memory-order release))
   (void))
 (def (worker-set-live-bpat-stats! stats-alist) => :void
   (atomic-box-set! %worker-live-bpat-stats stats-alist (memory-order release))
+  (void))
+(def (worker-set-live-beyond-transformer-stats! stats-alist) => :void
+  (atomic-box-set! %worker-live-bt-stats stats-alist (memory-order release))
   (void))
 (def (worker-accel-telemetry-fault-count) => :fixnum
   (atomic-fxbox-ref %worker-accel-telem-faults (memory-order acquire)))
@@ -347,6 +352,9 @@
                 ("mtp_tested_ewma" (if (pair? jdrv) (%round2 (%alist-ref jdrv 'mtp-tested-ewma 0.0)) 0.0))
                 ("mtp_entry_us" (if (pair? jdrv) (%round2 (%alist-ref jdrv 'mtp-entry-us 0.0)) 0.0))
                 ("mtp_marg_us" (if (pair? jdrv) (%round2 (%alist-ref jdrv 'mtp-marg-us 0.0)) 0.0))
+                ("mtp_w2_us" (if (pair? jdrv) (%round2 (%alist-ref jdrv 'mtp-w2-us 0.0)) 0.0))
+                ("mtp_w3_us" (if (pair? jdrv) (%round2 (%alist-ref jdrv 'mtp-w3-us 0.0)) 0.0))
+                ("mtp_w4_us" (if (pair? jdrv) (%round2 (%alist-ref jdrv 'mtp-w4-us 0.0)) 0.0))
                 ("mtp_roi_skips" (if (pair? jdrv) (%alist-ref jdrv 'mtp-roi-skips 0) 0))))))
     (when (and (pair? dflash-stats-opt) (pair? (car dflash-stats-opt)))
       (hash-put! root "dflash"
@@ -415,6 +423,18 @@
                   ("epoch"   (%alist-ref bs 'plan-epoch 1))
                   ("obs_deg" (and (%alist-ref bs 'obs-degraded? #f) #t))
                   ("waves"   (%alist-ref tel 'waves 0)))))))
+    (let ((bt (atomic-box-ref %worker-live-bt-stats (memory-order acquire))))
+      (when (and (pair? bt) (pair? (car bt)))
+        (hash-put! root "beyond_transformer"
+          (hash ("waves"  (%alist-ref bt 'waves-evaluated 0))
+                ("folds"  (%alist-ref bt 'think-folds 0))
+                ("spin"   (%alist-ref bt 'spin-folds 0))
+                ("conv"   (%alist-ref bt 'converged-folds 0))
+                ("budget" (%alist-ref bt 'budget-folds 0))
+                ("saved"  (%alist-ref bt 'think-tokens-saved 0))
+                ("lemmas" (%alist-ref bt 'lemma-capsules 0))
+                ("mcde"   (%alist-ref bt 'depth-exits-cert 0))
+                ("bypass" (%alist-ref bt 'lossless-or-json-bypasses 0))))))
     (let ((rgp (active-idwr-runtime-module-plan)))
       (when (feature-module-plan? rgp)
         (hash-put! root "runtime_graph"

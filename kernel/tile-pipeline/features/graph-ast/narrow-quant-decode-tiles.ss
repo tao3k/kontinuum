@@ -683,6 +683,7 @@
     (%emit-qmm-bf16-v4       lowering 8)
     (%emit-qmm-narrow-bf16   lowering 1)
     (%emit-qmm-narrow-bf16   lowering 2)
+    (%emit-qmm-narrow-bf16   lowering 4)
     (%emit-qmm-narrow-q8     lowering 1)
     (%emit-qmm-narrow-q8     lowering 2)
     (%emit-qmm-narrow-q8     lowering 4)

@@ -35,6 +35,7 @@
         (only-in :tao3k/kontinuum/std/ops/control-ops current-commit-barrier-depth)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law actor-staging-worker-fanout)
         :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+        "../../speculative-roi-gate.ss"
         "../../dflash-tree-builder.ss")
 
 (export
@@ -61,6 +62,7 @@
   collapse-frontier-corpus-seed-sig-matches?
   collapse-frontier-clear-corpus-seed-sig!
   collapse-frontier-graft-multi-aux!
+  collapse-extend-linear-spine-from-aux!
   collapse-frontier-cache-stats
   collapse-frontier-cache-sealed?)
 
@@ -504,6 +506,51 @@
                             df-cap)))
               (lp (cdr xs) hn hbr (fx+ tot-g gn))))
           (lp (cdr xs) cur-n cur-br tot-g))))))
+
+;; Zero-GPU pure-linear Spine-Tip extension from auxiliary drafters (`Trace-JIT`,
+;; `Suffix-Automaton`, `Episode-Cache`): strictly enforces `branches == 0` and
+;; exact linear prefix match over `0 .. cur-n - 1`, staying on `gdn-ro = 1`.
+(def (collapse-extend-linear-spine-from-aux!
+       (cache : collapse-frontier-cache)
+       (v-toks : :s32vector) (v-pars : :s32vector)
+       (cur-n : :fixnum)
+       (aux-branches : :list)
+       (verify-cap : :fixnum)
+       (min-match-len : :fixnum := 0)) => :fixnum
+  (if (or (fx< cur-n 2) (fx>= cur-n verify-cap) (null? aux-branches))
+    cur-n
+    (let ((best-b #f) (best-add 0))
+      (for-each
+        (lambda (br)
+          (when (collapse-aux-branch? br)
+            (using (b br :- collapse-aux-branch)
+              (when (and (fx= b.branches 0) (fx> b.len cur-n)
+                         (fx>= b.match-len min-match-len)
+                         (s32vector? b.toks) (s32vector? b.pars)
+                         (fx>= (s32vector-length b.toks) b.len)
+                         (fx>= (s32vector-length b.pars) b.len))
+                (let ((ok? (let lp ((i 0))
+                             (cond
+                               ((fx>= i b.len) #t)
+                               ((not (fx= (s32vector-ref b.pars i) (fx- i 1))) #f)
+                               ((and (fx< i cur-n)
+                                     (not (fx= (s32vector-ref b.toks i) (s32vector-ref v-toks i))))
+                                #f)
+                               (else (lp (fx+ i 1)))))))
+                  (let ((add (overram-linear-spine-tip-extend-count b.branches b.len cur-n verify-cap ok?)))
+                    (when (fx> add best-add)
+                      (set! best-add add)
+                      (set! best-b b))))))))
+        aux-branches)
+      (if (and best-b (fx> best-add 0))
+        (using (b best-b :- collapse-aux-branch)
+          (do ((i 0 (fx+ i 1))) ((fx>= i best-add))
+            (let ((dst (fx+ cur-n i)))
+              (s32vector-set! v-toks dst (s32vector-ref b.toks dst))
+              (s32vector-set! v-pars dst (fx- dst 1))))
+          (atomic-fxbox-fetch-add! (collapse-frontier-cache-multi-grafts-b cache) 1 (memory-order relaxed))
+          (fx+ cur-n best-add))
+        cur-n))))
 
 ;; ---------------------------------------------------------------------------
 ;; 6. Telemetry & POO Prototype Facade

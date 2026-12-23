@@ -27,6 +27,7 @@
   Q4NarrowBnGluOp.
   Q4KHoistedLinearOp.
   Q4KHoistedGluOp.
+  Q4KHoistedShexpDownOp.
   Q6KHoistedLinearOp.
   Q6KHoistedShexpDownOp.
   Q6KHoistedLmHeadOp.
@@ -60,6 +61,9 @@
       (.cc Q4KHoistedGluOp.     bm: 2 min-batch: 2 max-batch: 2)
       (.cc Q4KHoistedGluOp.     bm: 4 min-batch: 3 max-batch: 4)
       (.cc Q4KHoistedGluOp.     bm: 8 min-batch: 5 max-batch: 8)
+      (.cc Q4KHoistedShexpDownOp. bm: 1 min-batch: 1 max-batch: 1)
+      (.cc Q4KHoistedShexpDownOp. bm: 2 min-batch: 2 max-batch: 2)
+      (.cc Q4KHoistedShexpDownOp. bm: 4 min-batch: 3 max-batch: 4)
       (.cc Q6KHoistedLinearOp.  bm: 1 min-batch: 1 max-batch: 1)
       (.cc Q6KHoistedLinearOp.  bm: 2 min-batch: 2 max-batch: 2)
       (.cc Q6KHoistedLinearOp.  bm: 4 min-batch: 3 max-batch: 4)

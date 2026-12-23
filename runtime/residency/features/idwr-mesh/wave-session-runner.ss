@@ -89,10 +89,15 @@
                  epistemic-session-mtp-roi-admissible?)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
+        (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
+                 create-beyond-transformer-session
+                 beyond-transformer-session-exit-think!
+                 beyond-transformer-session-stats)
         "./full-rt-feature-assembly.ss"
         (only-in "./worker-acceleration-telemetry.ss"
                  worker-set-live-causal-stats!
-                 worker-set-live-bpat-stats!)
+                 worker-set-live-bpat-stats!
+                 worker-set-live-beyond-transformer-stats!)
         "./wave-session-core.ss")
 
 (export
@@ -183,6 +188,7 @@
                   -1))
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
+         (bt-sess (create-beyond-transformer-session in-think? (not in-think?)))
          (cgov  (and stab ((.@ cac create-session) in-think?)))
          (bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
          (bf-enter!          (.@ bf enter-wave!))
@@ -367,6 +373,7 @@
             (when ((.@ jl trace-jit?) tjb-opt)
               ((.@ jl trace-jit-flush-tail!) tjb-opt))
             (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov)))
+            (worker-set-live-beyond-transformer-stats! (beyond-transformer-session-stats bt-sess))
             (when (and bslv (fx> waves 0))
               (worker-set-live-bpat-stats! ((.@ bf stats) bslv)))
             (finish-kv-observe!)
@@ -414,7 +421,8 @@
                                   acc n-acc emitted waves
                                   in-think? close-think-tok eos-ids
                                   esc-used forced-closed?
-                                  (lambda () (%full-rt-sensor-info-exhausted? c4-opt)))
+                                  (lambda () (%full-rt-sensor-info-exhausted? c4-opt))
+                                  bt-sess: bt-sess)
                                 (values n-acc #f esc-used forced-closed?))))
                   (set! esc-used next-esc)
                   (set! forced-closed? next-fc)
@@ -463,6 +471,7 @@
                         (let ((tk (s32vector-ref acc i)))
                           (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
                             (set! in-think? #f)
+                            (beyond-transformer-session-exit-think! bt-sess)
                             (pb-set-eos-redir! ws -1)
                             ;; Surgically rehabilitate all stale think-phase bans across phase boundary.
                             (when cobs (cjk-reset! cobs))

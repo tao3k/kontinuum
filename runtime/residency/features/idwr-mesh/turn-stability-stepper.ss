@@ -25,7 +25,14 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor?
                  logit-entropy-sensor-fresh-polls
+                 logit-entropy-sensor-last-wave-spine-h
                  logit-entropy-sensor-last-wave-min-margin)
+        (only-in :tao3k/kontinuum/runtime/beyond-transformer/types
+                 beyond-transformer-session?
+                 beyond-transformer-verdict-should-close?)
+        (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
+                 beyond-transformer-observe-wave!
+                 beyond-transformer-session-stats)
         "worker-acceleration-telemetry.ss")
 
 (export
@@ -150,8 +157,10 @@
        (esc-used : :fixnum) (forced-closed? : :boolean)
        (info-exhausted-fn : :procedure)
        pre-sil-mm:       (pre-sil-mm #f)
+       pre-sil-h:        (pre-sil-h #f)
        pre-kv-pos:       (pre-kv-pos -1)
        pre-has-recur?:   (pre-has-recur? #f)
+       bt-sess:          (bt-sess-opt #f)
        on-prog-rollback!: (on-prog-rollback! #f)
        allow-retroactive-truncate?: (allow-retroactive-truncate? : :boolean := #t))
   (if (not stab)
@@ -189,6 +198,12 @@
                            (fx> (logit-entropy-sensor-fresh-polls sens) 0))
                       (logit-entropy-sensor-last-wave-min-margin sens))
                      (else -1.0)))
+           (sil-h  (cond
+                     ((flonum? pre-sil-h) pre-sil-h)
+                     ((and (logit-entropy-sensor? sens)
+                           (fx> (logit-entropy-sensor-fresh-polls sens) 0))
+                      (logit-entropy-sensor-last-wave-spine-h sens))
+                     (else -1.0)))
            (cur-kv (if (fx>= pre-kv-pos 0)
                      pre-kv-pos
                      (:- (gpu-prog-pos prog) :fixnum)))
@@ -206,8 +221,27 @@
            (c-dtoks  (if cverd (d.cac-active-damped cverd) '()))
            (c-sub    (if cverd (d.cac-subspace-bans cverd) '()))
            (c-stalls (if cverd (d.cac-consec-stalls cverd) 0))
-           (_pub-cs  (when (and cgov (fx= (fxand waves 7) 0))
-                       (worker-set-live-causal-stats! (d.cac-stats cgov))))
+           (c-stats  (and cgov (d.cac-stats cgov)))
+           (c-risk-m (let ((rp (and (list? c-stats) (assq 'risk-milli c-stats))))
+                       (if (and rp (fixnum? (cdr rp))) (:- (cdr rp) :fixnum) 0)))
+           (_pub-cs  (when (and c-stats (fx= (fxand waves 7) 0))
+                       (worker-set-live-causal-stats! c-stats)))
+           ;; First-class top-level `Runtime.BeyondTransformer` epistemic `<think>` convergence/spin fold
+           ;; (`BeyondTransformerRuntimeComponentLaw.lean`, `BT-1..BT-4`, fail-closed on JSON/lossless).
+           (bt-h-mb  (if (and (flonum? sil-h) (flfinite? sil-h) (fl>= sil-h 0.0))
+                       (inexact->exact (round (fl* sil-h 1000.0))) -1))
+           (bt-m-mi  (if (and (flonum? sil-mm) (flfinite? sil-mm) (fl>= sil-mm 0.0))
+                       (inexact->exact (round (fl* sil-mm 1000.0))) -1))
+           (bt-spin? (or per? rec? c-skel? c-stag? (and (fx>= emitted 16) (fx< uniq16 6))))
+           (bt-verd  (and (beyond-transformer-session? bt-sess-opt)
+                          (beyond-transformer-observe-wave!
+                            bt-sess-opt n-acc in-think? (fx>= close-think-tok 0)
+                            bt-spin? bt-h-mb bt-m-mi c-risk-m cur-kv)))
+           (bt-fold? (and bt-verd (beyond-transformer-verdict-should-close? bt-verd)))
+           (_pub-bt  (when (and (beyond-transformer-session? bt-sess-opt)
+                                (or bt-fold? (fx= (fxand waves 7) 0)))
+                       (worker-set-live-beyond-transformer-stats!
+                         (beyond-transformer-session-stats bt-sess-opt))))
            (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
            (spec0  (fxmax 0 (fx- n-acc 1)))
            (sustained-rec? (or hard? c-hstop? (and (or rec? c-skel?) (fx>= c-stalls 2))))
@@ -237,22 +271,23 @@
                          (eq? reg 'clean-stop-with-closure)
                          (and hard? (not (or per? rec? c-skel? reg-esc?))))))
            (veto?  (stability-triggers-hard-veto? (or per? rec?) c-skel? stop? reg-esc? c-stalls))
-           (esc?   (or veto? (and c-stag? (fx>= c-stalls 2))))
+           (esc?   (or veto? bt-fold? (and c-stag? (fx>= c-stalls 2))))
            (cap-n  (effective-stability-cap-n allow-retroactive-truncate? veto? n-acc))
            (next-esc esc-used)
            (next-fc  forced-closed?))
       (when (and veto? (fx> (fx- n-acc cap-n) 0))
         (d.cjk-rollback! cobs (fx- n-acc cap-n)))
       (if esc?
-        (let* ((base-ban (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
-               (ng-esc   (d.cjk-ngram-breakers cobs))
+        (let* ((base-ban (if (and bt-fold? (not veto?)) '()
+                           (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0)))))
+               (ng-esc   (if (and bt-fold? (not veto?)) '() (d.cjk-ngram-breakers cobs)))
                (b1       (if (pair? ng-esc) (append base-ban ng-esc) base-ban))
                (b2       (if (pair? c-dtoks) (append b1 c-dtoks) b1))
                (ban-l    (%filter-non-eos-bans c-sub b2 eos-ids close-think-tok))
                (eff-ttl  (if (pair? c-sub) (d.cac-subspace-ttl) 1))
                (eff-d    (if (fl> c-delta 0.0) c-delta 14.0))
                (ftok     (if (and in-think?
-                                  (or c-close? (fx>= c-stalls 3))
+                                  (or bt-fold? c-close? (fx>= c-stalls 3))
                                   (fx>= close-think-tok 0)
                                   (not (memv close-think-tok ban-l)))
                            close-think-tok

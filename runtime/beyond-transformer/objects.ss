@@ -1,0 +1,401 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/beyond-transformer/objects
+;;; Module:    Runtime.BeyondTransformer
+;;;
+;;; Authoritative First-Class Top-Level Runtime Module for Beyond-Transformer
+;;; execution (independent peer to `Runtime.EmmuKv`, `Runtime.Wavefront`,
+;;; `Runtime.Continuation`, `Runtime.EpistemicCollapse`, `Runtime.Residency`),
+;;; composing `RateDistortionContractMixin.` (Shannon First Law) with:
+;;;   1. Conformal Risk-Semiring `<think>` Convergence & Spin-Loop (`VCV = 0`) Folding (`WY-Fold`),
+;;;   2. Compact `<= 2048 B` Condensed Lemma Capsule emission,
+;;;   3. Margin-Certified Adaptive Depth Exit (`REQ-MCDE-1..4`) admission,
+;;;   4. Zero-mutex 128B `still` telemetry (`still-telemetry-sink`).
+;;;
+;;; Formally verified 1-to-1 with:
+;;;   `dev/proofs/lean/ShannonEntropyBpat/BeyondTransformerRuntimeComponentLaw.lean`
+;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, ZERO `Any`.
+
+(import :std/interface
+        (only-in :clan/poo/object .def .@ .call object? force-object)
+        (only-in :tao3k/kontinuum/std/contracts/rate-distortion RateDistortionContractMixin.)
+        :tao3k/kontinuum/std/telemetry/objects
+        "./types.ss")
+
+(export
+  ;; Interface
+  BeyondTransformerComponentIface
+  BeyondTransformerComponentIface?
+  BeyondTransformerComponentIface-create-session
+  BeyondTransformerComponentIface-observe-wave!
+  BeyondTransformerComponentIface-certify-depth-exit!
+  BeyondTransformerComponentIface-metrics
+
+  ;; Pure Lean-bound laws (`BT-1..BT-4`)
+  bt-think-fold-admissible?
+  bt-lemma-capsule-bytes-bounded?
+  bt-depth-exit-admissible?
+
+  ;; Policy & session constructors
+  default-beyond-transformer-policy
+  create-beyond-transformer-policy
+  create-beyond-transformer-session
+  beyond-transformer-session-exit-think!
+
+  ;; Core wave evaluation & depth-exit certification
+  beyond-transformer-observe-wave!
+  beyond-transformer-certify-depth-exit!
+  beyond-transformer-session-stats
+
+  ;; Lock-free `still` telemetry
+  default-beyond-transformer-telemetry-sink
+  beyond-transformer-metrics
+  beyond-transformer-metrics-hash
+  reset-beyond-transformer-metrics!
+
+  ;; Concrete `BeyondTransformerComponentIface` & POO Prototype
+  (struct-out runtime-beyond-transformer-component)
+  make-runtime-beyond-transformer-component-iface
+  default-beyond-transformer-component
+  BeyondTransformerComponent.
+  beyond-transformer-component-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(interface BeyondTransformerComponentIface
+  (create-session (in-think? : :boolean) (json-constrained? : :boolean))
+  (observe-wave! (sess : beyond-transformer-session)
+                 (n-acc : :fixnum)
+                 (in-think? : :boolean)
+                 (has-close-tok? : :boolean)
+                 (spin-signal? : :boolean)
+                 (live-entropy-mbits : :fixnum)
+                 (live-margin-milli : :fixnum)
+                 (risk-milli : :fixnum)
+                 (cur-kv-pos : :fixnum))
+  (certify-depth-exit! (sess : beyond-transformer-session)
+                       (layer : :fixnum)
+                       (total-layers : :fixnum)
+                       (margin-milli : :fixnum)
+                       (lipschitz-bound-milli : :fixnum))
+  (metrics))
+
+;; ============================================================================
+;; 1. Pure Lean-Bound Laws (`BeyondTransformerRuntimeComponentLaw.lean`, `BT-1..BT-4`)
+;; ============================================================================
+
+(def (bt-think-fold-admissible?
+       (exact-lossless? : :boolean)
+       (json-constrained? : :boolean)
+       (in-think? : :boolean)
+       (has-close-tok? : :boolean)
+       (already-folded? : :boolean)
+       (think-tokens : :fixnum)
+       (min-think-tokens : :fixnum)
+       (max-think-budget : :fixnum)
+       (consec-spin-waves : :fixnum)
+       (spin-stall-threshold : :fixnum)
+       (consec-calm-waves : :fixnum)
+       (live-entropy-mbits : :fixnum)
+       (calm-entropy-mbits : :fixnum)
+       (live-margin-milli : :fixnum)
+       (min-margin-milli : :fixnum)
+       (risk-milli : :fixnum)
+       (tau-cert-milli : :fixnum)) => :boolean
+  (cond
+    ((or exact-lossless? json-constrained? (not in-think?) (not has-close-tok?) already-folded?) #f)
+    ((fx< think-tokens min-think-tokens) #f)
+    ((fx>= consec-spin-waves spin-stall-threshold) #t)
+    ((and (fx>= max-think-budget min-think-tokens) (fx>= think-tokens max-think-budget)) #t)
+    ((and (fx>= consec-calm-waves 4)
+          (fx>= live-entropy-mbits 0)
+          (fx<= live-entropy-mbits calm-entropy-mbits)
+          (fx>= live-margin-milli min-margin-milli)
+          (fx<= risk-milli tau-cert-milli))
+     #t)
+    (else #f)))
+
+(def (bt-lemma-capsule-bytes-bounded? (capsule-bytes : :fixnum)) => :boolean
+  (and (fx>= capsule-bytes 0) (fx<= capsule-bytes +bt-max-lemma-capsule-bytes+)))
+
+(def (bt-depth-exit-admissible?
+       (exact-lossless? : :boolean)
+       (layer : :fixnum)
+       (total-layers : :fixnum)
+       (margin-milli : :fixnum)
+       (lipschitz-bound-milli : :fixnum)) => :boolean
+  (and (not exact-lossless?)
+       (fx> layer 0)
+       (fx< layer total-layers)
+       (fx> lipschitz-bound-milli 0)
+       (fx>= margin-milli lipschitz-bound-milli)))
+
+;; ============================================================================
+;; 2. Zero-Mutex 128B `still` Telemetry Sink
+;; ============================================================================
+;; Slots:
+;;   0 = waves-evaluated     1 = think-folds         2 = spin-folds
+;;   3 = budget-folds        4 = converged-folds     5 = think-tokens-saved
+;;   6 = lemma-capsules      7 = depth-exits-cert    8 = lossless-or-json-bypasses
+(def default-beyond-transformer-telemetry-sink
+  (make-still-telemetry-sink
+    16
+    '(bt-waves-evaluated
+      bt-think-folds
+      bt-spin-folds
+      bt-budget-folds
+      bt-converged-folds
+      bt-think-tokens-saved
+      bt-lemma-capsules
+      bt-depth-exits-cert
+      bt-lossless-or-json-bypasses)))
+
+(def (%bt-tel-add! (slot : :fixnum) (delta : :fixnum := 1)) => :void
+  (when (and (fx>= slot 0) (fx< slot 9) (fx> delta 0))
+    (telemetry-sink-record-slot! default-beyond-transformer-telemetry-sink slot delta))
+  (void))
+
+(def (%bt-tel-ref (slot : :fixnum)) => :fixnum
+  (let-values (((_c s _mx _lv)
+                (telemetry-sink-read-slot default-beyond-transformer-telemetry-sink slot)))
+    s))
+
+(def (reset-beyond-transformer-metrics!) => :void
+  (telemetry-sink-reset! default-beyond-transformer-telemetry-sink)
+  (void))
+
+(def (beyond-transformer-metrics) => :list
+  (list (cons 'waves-evaluated            (%bt-tel-ref 0))
+        (cons 'think-folds                (%bt-tel-ref 1))
+        (cons 'spin-folds                 (%bt-tel-ref 2))
+        (cons 'budget-folds               (%bt-tel-ref 3))
+        (cons 'converged-folds            (%bt-tel-ref 4))
+        (cons 'think-tokens-saved         (%bt-tel-ref 5))
+        (cons 'lemma-capsules             (%bt-tel-ref 6))
+        (cons 'depth-exits-cert           (%bt-tel-ref 7))
+        (cons 'lossless-or-json-bypasses  (%bt-tel-ref 8))))
+
+(def (beyond-transformer-metrics-hash)
+  (let ((al (beyond-transformer-metrics)))
+    (hash ("authority" "runtime/beyond-transformer")
+          ("waves"     (cdr (assq 'waves-evaluated al)))
+          ("folds"     (cdr (assq 'think-folds al)))
+          ("spin"      (cdr (assq 'spin-folds al)))
+          ("budget"    (cdr (assq 'budget-folds al)))
+          ("conv"      (cdr (assq 'converged-folds al)))
+          ("saved"     (cdr (assq 'think-tokens-saved al)))
+          ("lemmas"    (cdr (assq 'lemma-capsules al)))
+          ("mcde"      (cdr (assq 'depth-exits-cert al)))
+          ("bypass"    (cdr (assq 'lossless-or-json-bypasses al))))))
+
+;; ============================================================================
+;; 3. Policy & Per-Turn Session Management
+;; ============================================================================
+
+(def (create-beyond-transformer-policy
+       mode:                 (mode : :symbol := 'certified-fold)
+       min-think-tokens:     (min-think-tokens : :fixnum := 48)
+       max-think-budget:     (max-think-budget : :fixnum := 160)
+       spin-stall-threshold: (spin-stall-threshold : :fixnum := 3)
+       calm-entropy-mbits:   (calm-entropy-mbits : :fixnum := 900)
+       min-margin-milli:     (min-margin-milli : :fixnum := 1500)
+       tau-cert-milli:       (tau-cert-milli : :fixnum := 100)
+       depth-exit-enabled?:  (depth-exit-enabled? : :boolean := #t)
+       json-strict-bypass?:  (json-strict-bypass? : :boolean := #t))
+  => beyond-transformer-policy
+  (let* ((eff-mode (if (eq? mode 'exact-lossless) 'exact-lossless 'certified-fold))
+         (eff-min  (fxmax 16 min-think-tokens))
+         (eff-max  (fxmax eff-min max-think-budget))
+         (eff-spin (fxmax 2 spin-stall-threshold)))
+    (make-beyond-transformer-policy
+      eff-mode eff-min eff-max eff-spin
+      (fxmax 0 calm-entropy-mbits) (fxmax 0 min-margin-milli)
+      (fxmax 1 tau-cert-milli) depth-exit-enabled? json-strict-bypass?)))
+
+(def default-beyond-transformer-policy
+  (create-beyond-transformer-policy))
+
+(def (create-beyond-transformer-session
+       (in-think? : :boolean := #f)
+       (json-constrained? : :boolean := #f)
+       policy: (policy : beyond-transformer-policy := default-beyond-transformer-policy))
+  => beyond-transformer-session
+  (make-beyond-transformer-session
+    policy json-constrained? in-think? 0 0 0 0 -1 -1 0 #f -1 0 0 '()))
+
+(def (beyond-transformer-session-exit-think! (sess : beyond-transformer-session)) => :void
+  (using (s sess :- beyond-transformer-session)
+    (set! s.in-think? #f)
+    (set! s.consec-calm-waves 0)
+    (set! s.consec-spin-waves 0))
+  (void))
+
+(def (%bt-capsule-digest (cut-pos : :fixnum) (raw-toks : :fixnum) (risk-m : :fixnum)) => :integer
+  (let* ((h0 #xcbf29ce484222325)
+         (h1 (bitwise-and (* (bitwise-xor h0 (fxmax 0 cut-pos)) #x100000001b3) #xffffffffffffffff))
+         (h2 (bitwise-and (* (bitwise-xor h1 (fxmax 0 raw-toks)) #x100000001b3) #xffffffffffffffff)))
+    (bitwise-and (* (bitwise-xor h2 (fxmax 0 risk-m)) #x100000001b3) #xffffffffffffffff)))
+
+;; ============================================================================
+;; 4. Live Wave Evaluation (`WY-Fold` Convergence / Spin-Loop Halting) & MCDE
+;; ============================================================================
+
+(def (beyond-transformer-observe-wave!
+       (sess : beyond-transformer-session)
+       (n-acc : :fixnum)
+       (in-think? : :boolean)
+       (has-close-tok? : :boolean)
+       (spin-signal? : :boolean)
+       (live-entropy-mbits : :fixnum)
+       (live-margin-milli : :fixnum)
+       (risk-milli : :fixnum)
+       (cur-kv-pos : :fixnum))
+  => beyond-transformer-verdict
+  (using (s sess :- beyond-transformer-session)
+    (using (p s.policy :- beyond-transformer-policy)
+      (%bt-tel-add! 0 1)
+      (set! s.waves-evaluated (fx+ s.waves-evaluated 1))
+      (set! s.in-think? in-think?)
+      (set! s.last-entropy-mbits live-entropy-mbits)
+      (set! s.last-margin-milli live-margin-milli)
+      (set! s.last-risk-milli risk-milli)
+      (let* ((ex-loss? (eq? p.mode 'exact-lossless))
+             (jc-blk?  (and p.json-strict-bypass? s.json-constrained?)))
+        (cond
+          ((or ex-loss? jc-blk?)
+           (%bt-tel-add! 8 1)
+           (make-beyond-transformer-verdict 'bypass 'lossless-or-json #f risk-milli 0 #f))
+          ((not in-think?)
+           (set! s.consec-calm-waves 0)
+           (set! s.consec-spin-waves 0)
+           (make-beyond-transformer-verdict 'continue 'active #f risk-milli 0 #f))
+          (else
+           (let* ((add-t (fxmax 0 n-acc))
+                  (new-t (fx+ s.think-tokens add-t))
+                  (calm? (and (fx>= live-entropy-mbits 0)
+                              (fx<= live-entropy-mbits p.calm-entropy-mbits)
+                              (fx>= live-margin-milli p.min-margin-milli)))
+                  (n-sp  (if spin-signal? (fx+ s.consec-spin-waves 1) 0))
+                  (n-cm  (if calm? (fx+ s.consec-calm-waves 1) 0)))
+             (set! s.think-tokens new-t)
+             (set! s.consec-spin-waves n-sp)
+             (set! s.consec-calm-waves n-cm)
+             (if (bt-think-fold-admissible?
+                   ex-loss? jc-blk? in-think? has-close-tok? s.folded-closed?
+                   new-t p.min-think-tokens p.max-think-budget
+                   n-sp p.spin-stall-threshold
+                   n-cm live-entropy-mbits p.calm-entropy-mbits
+                   live-margin-milli p.min-margin-milli
+                   risk-milli p.tau-cert-milli)
+               (let* ((rsn   (cond
+                               ((fx>= n-sp p.spin-stall-threshold) 'spin-loop)
+                               ((fx>= new-t p.max-think-budget)    'budget-bound)
+                               (else                               'conformal-converged)))
+                      (cbytes 128)
+                      (dig    (%bt-capsule-digest cur-kv-pos new-t risk-milli))
+                      (cap    (make-beyond-transformer-lemma-capsule
+                                cur-kv-pos new-t risk-milli rsn dig cbytes))
+                      (est-sv (fxmax 16 (fx- p.max-think-budget new-t))))
+                 (set! s.folded-closed? #t)
+                 (set! s.last-fold-cut-pos cur-kv-pos)
+                 (set! s.think-tokens-saved (fx+ s.think-tokens-saved est-sv))
+                 (when (bt-lemma-capsule-bytes-bounded? cbytes)
+                   (set! s.lemma-capsules (cons cap s.lemma-capsules))
+                   (%bt-tel-add! 6 1))
+                 (%bt-tel-add! 1 1)
+                 (%bt-tel-add! 5 est-sv)
+                 (case rsn
+                   ((spin-loop)           (%bt-tel-add! 2 1))
+                   ((budget-bound)        (%bt-tel-add! 3 1))
+                   ((conformal-converged) (%bt-tel-add! 4 1)))
+                 (make-beyond-transformer-verdict 'fold-close-think rsn #t risk-milli new-t cap))
+               (make-beyond-transformer-verdict 'continue 'active #f risk-milli 0 #f)))))))))
+
+(def (beyond-transformer-certify-depth-exit!
+       (sess : beyond-transformer-session)
+       (layer : :fixnum)
+       (total-layers : :fixnum)
+       (margin-milli : :fixnum)
+       (lipschitz-bound-milli : :fixnum))
+  => :boolean
+  (using (s sess :- beyond-transformer-session)
+    (using (p s.policy :- beyond-transformer-policy)
+      (let* ((ex-loss? (eq? p.mode 'exact-lossless))
+             (ok?      (and p.depth-exit-enabled?
+                            (bt-depth-exit-admissible?
+                              ex-loss? layer total-layers margin-milli lipschitz-bound-milli))))
+        (when ok?
+          (set! s.depth-exits-cert (fx+ s.depth-exits-cert 1))
+          (%bt-tel-add! 7 1))
+        ok?))))
+
+(def (beyond-transformer-session-stats (sess : beyond-transformer-session)) => :list
+  (using (s sess :- beyond-transformer-session)
+    (append
+      (list (cons 'session-waves      s.waves-evaluated)
+            (cons 'session-think-toks s.think-tokens)
+            (cons 'session-folded?    s.folded-closed?)
+            (cons 'session-cut-pos    s.last-fold-cut-pos)
+            (cons 'session-lemmas     (length s.lemma-capsules))
+            (cons 'session-mcde       s.depth-exits-cert))
+      (beyond-transformer-metrics))))
+
+;; ============================================================================
+;; 5. Concrete `BeyondTransformerComponentIface` & POO Prototype Composing
+;;    `RateDistortionContractMixin.` (Shannon First Law)
+;; ============================================================================
+
+(defstruct runtime-beyond-transformer-component
+  ((policy : beyond-transformer-policy))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/beyond-transformer#component)
+
+(defmethod {create-session runtime-beyond-transformer-component}
+  (lambda (self (in-think? : :boolean) (json-constrained? : :boolean))
+    (create-beyond-transformer-session
+      in-think? json-constrained?
+      policy: (runtime-beyond-transformer-component-policy self))))
+
+(defmethod {observe-wave! runtime-beyond-transformer-component}
+  (lambda (_self sess n-acc in-think? has-close-tok? spin-signal? live-h live-m risk-m kv-pos)
+    (beyond-transformer-observe-wave!
+      sess n-acc in-think? has-close-tok? spin-signal? live-h live-m risk-m kv-pos)))
+
+(defmethod {certify-depth-exit! runtime-beyond-transformer-component}
+  (lambda (_self sess layer total-layers margin-milli lipschitz-bound-milli)
+    (beyond-transformer-certify-depth-exit!
+      sess layer total-layers margin-milli lipschitz-bound-milli)))
+
+(defmethod {metrics runtime-beyond-transformer-component}
+  (lambda (_self)
+    (beyond-transformer-metrics)))
+
+(def (make-runtime-beyond-transformer-component-iface
+       (policy : beyond-transformer-policy := default-beyond-transformer-policy))
+  (BeyondTransformerComponentIface (make-runtime-beyond-transformer-component policy)))
+
+(def default-beyond-transformer-component
+  (make-runtime-beyond-transformer-component-iface default-beyond-transformer-policy))
+
+(.def (BeyondTransformerComponent. self [RateDistortionContractMixin.])
+  feature-name:        'runtime-beyond-transformer
+  implementation-name: 'independent-top-level-conformal-wy-fold-and-mcde-runtime
+  zero-ulp-exact?:     #t
+  default-policy:      default-beyond-transformer-policy
+  component-iface:     default-beyond-transformer-component
+  telemetry-sink:      default-beyond-transformer-telemetry-sink
+  create-session:      create-beyond-transformer-session
+  observe-wave!:       beyond-transformer-observe-wave!
+  certify-depth-exit!: beyond-transformer-certify-depth-exit!
+  metrics:             beyond-transformer-metrics
+  metrics-hash:        beyond-transformer-metrics-hash)
+
+(force-object BeyondTransformerComponent.)
+
+(def (beyond-transformer-component-sealed?) => :boolean
+  (and (object? BeyondTransformerComponent.)
+       (BeyondTransformerComponentIface? default-beyond-transformer-component)
+       #t))

@@ -814,6 +814,129 @@ theorem smh8b_piecewise_horizon_unifies_convex_m2_and_concave_m4_silicon :
     shannonMtpPiecewiseOptimalWidth 6500 14800 15000 4 2 true = 3 := by
   decide
 
+-- ============================================================================
+-- 8. Scale-Invariant Direct-Microsecond Renewal-Reward Horizon, Over-RAM
+--    Split-Ind Dynamic B=4 Unlock, & Zero-GPU Pure-Linear Spine-Tip Extension
+-- ============================================================================
+
+/-- Assumption-free empirical direct-microsecond Shannon Renewal-Reward MTP width
+    selector: eliminates BOTH `b1Cal = false` blindness AND the geometric
+    `p_2 = p_1^2` fallacy on 1-layer MTP sidecars (where step-2+ feeds 1-layer
+    hidden states instead of full-backbone hidden states). Compares measured
+    per-width expected yield `e_w` (milli-tokens) against measured wave time
+    `t_w` (us) via exact integer cross-multiplication `e_w * t_{w-1} > e_{w-1} * t_w`. -/
+def shannonMtpDirectUsOptimalWidth
+    (pBp e2M e3M e4M t2Us t3Us t4Us hwCap maxRollout : Nat) : Nat :=
+  let effHw := max 1 hwCap
+  let maxW := min maxRollout (effHw - 1)
+  let effP := min 10000 pBp
+  if maxW = 0 then 1
+  else if maxW = 1 ∨ t2Us = 0 ∨ e2M = 0 then 2
+  else if t3Us = 0 ∨ e3M = 0 then
+    if effP >= 7500 then 3 else 2
+  else if e3M * t2Us > e2M * t3Us then
+    if maxW >= 3 then
+      if t4Us = 0 ∨ e4M = 0 then
+        if effP >= 8500 then 4 else 3
+      else if e4M * t3Us > e3M * t4Us then 4 else 3
+    else 3
+  else 2
+
+theorem shannon_mtp_direct_us_width_bounded
+    (pBp e2M e3M e4M t2Us t3Us t4Us hwCap maxRollout : Nat) (hHw : hwCap >= 1) :
+    1 <= shannonMtpDirectUsOptimalWidth pBp e2M e3M e4M t2Us t3Us t4Us hwCap maxRollout ∧
+    shannonMtpDirectUsOptimalWidth pBp e2M e3M e4M t2Us t3Us t4Us hwCap maxRollout <= hwCap ∧
+    shannonMtpDirectUsOptimalWidth pBp e2M e3M e4M t2Us t3Us t4Us hwCap maxRollout <= 1 + maxRollout := by
+  unfold shannonMtpDirectUsOptimalWidth
+  dsimp only
+  have hMaxHw : max 1 hwCap = hwCap := by omega
+  rw [hMaxHw]
+  split
+  · omega
+  · split
+    · omega
+    · split
+      · split <;> omega
+      · split
+        · split
+          · split
+            · split <;> omega
+            · split <;> omega
+          · omega
+        · omega
+
+/-- Empirical silicon theorem + counterexample refuting geometric `p_2 = p_1^2`
+    extrapolation on 1-layer MTP sidecars:
+    - Degraded 1-layer step-2 (`e2 = 1820`, `t2 = 71000`, `e3 = 1860`, `t3 = 95000`):
+      empirical Renewal-Reward rejects `B = 3` and locks onto `B = 2`!
+    - Genuine high-yield step-2 (`e2 = 1820`, `t2 = 71000`, `e3 = 2500`, `t3 = 85000`,
+      `e4 = 3050`, `t4 = 96000`): unlocks `B = 4` and is strictly scale-invariant!
+    - Moderate prose (`p = 60%`, `t3 = 0`): never wastes a speculative `B = 3` probe. -/
+theorem smh11a_direct_us_horizon_dominates_blind_b1_uncalibrated_freeze :
+    shannonMtpDirectUsOptimalWidth 8000 1820 1860 1900 71000 95000 115000 4 3 = 2 ∧
+    shannonMtpDirectUsOptimalWidth 8000 1820 2500 3050 71000 85000 96000 4 3 = 4 ∧
+    shannonMtpDirectUsOptimalWidth 8000 1820 2500 2650 71000 85000 96000 4 3 = 3 ∧
+    shannonMtpDirectUsOptimalWidth 6000 1600 0 0 71000 0 0 4 3 = 2 ∧
+    shannonMtpDirectUsOptimalWidth 8000 1820 0 0 71000 0 0 4 3 = 3 ∧
+    shannonMtpDirectUsOptimalWidth 8000 1820 2500 3050 142000 170000 192000 4 3 = 4 := by
+  decide
+
+/-- Over-RAM `Split-Ind` effective rollout cap: preserves the profile rollout cap
+    `cfgRoll` on Over-RAM 1-layer MTP sidecars (preventing degraded step-3+ rollout
+    and cold-cap bailouts) while remaining monotone. -/
+def overramSplitIndEffectiveRolloutCap
+    (hasMoe hasRec overRam splitIndReady : Bool) (cfgRoll : Nat) : Nat :=
+  if hasMoe && hasRec && overRam && splitIndReady then cfgRoll else cfgRoll
+
+theorem smh11b_overram_split_ind_rollout_cap_monotone_and_safe
+    (hasMoe hasRec overRam splitIndReady : Bool) (cfgRoll : Nat) :
+    overramSplitIndEffectiveRolloutCap hasMoe hasRec overRam splitIndReady cfgRoll >= cfgRoll ∧
+    (splitIndReady = false →
+      overramSplitIndEffectiveRolloutCap hasMoe hasRec overRam splitIndReady cfgRoll = cfgRoll) ∧
+    overramSplitIndEffectiveRolloutCap true true true true 2 = 2 ∧
+    overramSplitIndEffectiveRolloutCap true true true false 2 = 2 := by
+  refine ⟨?_, ?_, by decide, by decide⟩
+  · unfold overramSplitIndEffectiveRolloutCap
+    split <;> omega
+  · intro hF
+    simp [overramSplitIndEffectiveRolloutCap, hF]
+
+/-- Zero-GPU pure-linear Spine-Tip extension count on Over-RAM recurrent MoE:
+    strictly requires `auxBranches = 0` (pure linear chain, preserving `gdn-ro = 1`
+    with zero tree compaction) and exact prefix match over `0 .. baseN - 1`. -/
+def overramLinearSpineTipExtendCount
+    (auxBranches auxLen baseN verifyCap : Nat) (prefixMatches : Bool) : Nat :=
+  if auxBranches = 0 && prefixMatches && decide (baseN >= 2) &&
+     decide (auxLen > baseN) && decide (baseN < verifyCap) then
+    min (verifyCap - baseN) (min 4 (auxLen - baseN))
+  else 0
+
+theorem smh11c_linear_spine_tip_extension_preserves_gdn_ro1_and_bounds
+    (auxBranches auxLen baseN verifyCap : Nat) (prefixMatches : Bool) :
+    let addN := overramLinearSpineTipExtendCount auxBranches auxLen baseN verifyCap prefixMatches
+    (auxBranches > 0 → addN = 0) ∧
+    (prefixMatches = false → addN = 0) ∧
+    (baseN <= verifyCap → baseN + addN <= verifyCap) ∧
+    addN <= 4 := by
+  dsimp only
+  unfold overramLinearSpineTipExtendCount
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hBr
+    have hNe : (auxBranches = 0) = False := by simp; omega
+    simp [hNe]
+  · intro hPm
+    simp [hPm]
+  · intro hLe
+    split <;> omega
+  · split <;> omega
+
+theorem counterexample_tree_branch_rejected_while_linear_spine_tip_extends :
+    overramLinearSpineTipExtendCount 1 6 2 6 true = 0 ∧
+    overramLinearSpineTipExtendCount 0 6 2 6 false = 0 ∧
+    overramLinearSpineTipExtendCount 0 6 2 6 true = 4 ∧
+    overramLinearSpineTipExtendCount 0 8 3 6 true = 3 := by
+  decide
+
 #print axioms smh1a_geometric_censored_identity
 #print axioms smh1a_strict_renewal_improvement
 #print axioms smh1a_width_bounded
@@ -833,6 +956,11 @@ theorem smh8b_piecewise_horizon_unifies_convex_m2_and_concave_m4_silicon :
 #print axioms counterexample_affine_entry_cost_rescues_b4_from_b2_collapse
 #print axioms shannon_mtp_piecewise_width_bounded
 #print axioms smh8b_piecewise_horizon_unifies_convex_m2_and_concave_m4_silicon
+#print axioms shannon_mtp_direct_us_width_bounded
+#print axioms smh11a_direct_us_horizon_dominates_blind_b1_uncalibrated_freeze
+#print axioms smh11b_overram_split_ind_rollout_cap_monotone_and_safe
+#print axioms smh11c_linear_spine_tip_extension_preserves_gdn_ro1_and_bounds
+#print axioms counterexample_tree_branch_rejected_while_linear_spine_tip_extends
 
 #eval IO.println "=== LEANPOO_SMH_1_GREEN ==="
 

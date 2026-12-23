@@ -93,7 +93,14 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor?
                  logit-entropy-sensor-fresh-polls
+                 logit-entropy-sensor-last-wave-spine-h
                  logit-entropy-sensor-last-wave-min-margin)
+        (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
+                 create-beyond-transformer-session
+                 beyond-transformer-session-exit-think!
+                 beyond-transformer-session-stats)
+        (only-in "./worker-acceleration-telemetry.ss"
+                 worker-set-live-beyond-transformer-stats!)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
                  entropy-certificate-bridge?
                  entropy-certificate-bridge-set-async-deferred!
@@ -355,9 +362,10 @@
                 (e.cac-obs-piece! e.cgov pc)
                 (lp))))))
 
-      ;; Stage 2 Actor: Stability, CjkLoopObserver, & ReasoningCausalAntiCollapse.
+      ;; Stage 2 Actor: Stability, CjkLoopObserver, ReasoningCausalAntiCollapse, & BeyondTransformer.
       (def (run-stage2!)
-        (let ((esc-used 0)
+        (let ((bt-sess (create-beyond-transformer-session e.init-in-think? (not e.init-in-think?)))
+              (esc-used 0)
               (fc? #f)
               (stab-stopped? #f)
               (s2-ms 0.0))
@@ -390,6 +398,7 @@
                                  (hrec? (wave-stage-packet-has-recurrent? pkt)))
                             (drain-piece-obs!)
                             (when pex?
+                              (beyond-transformer-session-exit-think! bt-sess)
                               (when (and e.cobs e.stab-disp)
                                 ((turn-stability-dispatch-cjk-reset! e.stab-disp) e.cobs))
                               (when (and e.cgov e.cac-on-exit!)
@@ -405,8 +414,13 @@
                                               esc-used fc?
                                               (lambda () exh?)
                                               pre-sil-mm: smm
+                                              pre-sil-h: (if (and (logit-entropy-sensor? e.sens)
+                                                                  (fx> (logit-entropy-sensor-fresh-polls e.sens) 0))
+                                                           (logit-entropy-sensor-last-wave-spine-h e.sens)
+                                                           #f)
                                               pre-kv-pos: kvp
                                               pre-has-recur?: hrec?
+                                              bt-sess: bt-sess
                                               allow-retroactive-truncate?: #f
                                               on-prog-rollback!:
                                               (lambda (_drop _exc-p df-v?)
@@ -428,6 +442,7 @@
                                             (fx< (fx+ em-b cap-n 2) e.max-tokens)))
                                      (hard-stop? (and stop? (not force-close?))))
                                 (when force-close?
+                                  (beyond-transformer-session-exit-think! bt-sess)
                                   (when (and e.cobs e.stab-disp)
                                     ((turn-stability-dispatch-cjk-reset! e.stab-disp) e.cobs))
                                   (when (and e.cgov e.cac-on-exit!)
@@ -451,6 +466,7 @@
                                 (set! s2-ms (fl+ s2-ms (flmax 0.0 (fl- (%now-ms) ts0))))
                                 (lp)))))))))))
             (lambda ()
+              (worker-set-live-beyond-transformer-stats! (beyond-transformer-session-stats bt-sess))
               (atomic-box-set! s2-ms-box s2-ms (memory-order release))
               (spsc-ring-close! ring-23)))))
 

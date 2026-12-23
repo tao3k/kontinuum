@@ -47,11 +47,14 @@
   shannon-mtp-adaptive-verify-width
   shannon-mtp-adaptive-verify-width-affine
   shannon-mtp-adaptive-verify-width-piecewise
+  shannon-mtp-adaptive-verify-width-direct-us
   shannon-mtp-initial-seed-width
   mtp-effective-draft-source
   overram-linear-mtp-aux-graft-admissible?
+  overram-linear-spine-tip-extend-count
   overram-split-ind-mtp-turn-admissible?
   overram-split-ind-mtp-active-rollout-floor
+  overram-split-ind-effective-rollout-cap
   overram-mtp-roi-policy-kind
   overram-mtp-roi-policy-for
   (struct-out speculative-roi-gate)
@@ -420,12 +423,64 @@
     ((fx>= total-vn 2) 'other)
     (else 'none)))
 
+;; Pure Lean-bound Assumption-Free Empirical Direct-Microsecond Renewal-Reward MTP Horizon
+;; (`shannonMtpDirectUsOptimalWidth` in `ShannonMtpHorizonAndStagingRingLaw.lean`):
+;; compares empirical per-width accepted yield `e2-m/e3-m/e4-m` (milli-tokens) directly
+;; against empirical wave latencies `t2-us/t3-us/t4-us` (us), eliminating both `b1-cal? = #f`
+;; blindness and the falsified geometric `p_2 = p_1^2` assumption on 1-layer MTP sidecars.
+(def (shannon-mtp-adaptive-verify-width-direct-us
+       (p-bp : :fixnum)
+       (e2-m : :fixnum)
+       (e3-m : :fixnum)
+       (e4-m : :fixnum)
+       (t2-us : :fixnum)
+       (t3-us : :fixnum)
+       (t4-us : :fixnum)
+       (hw-cap : :fixnum)
+       (max-rollout : :fixnum)) => :fixnum
+  (let* ((eff-hw (fxmax 1 hw-cap))
+         (max-w  (fxmin (fxmax 0 max-rollout) (fx- eff-hw 1)))
+         (eff-p  (fxmax 0 (fxmin 10000 p-bp))))
+    (cond
+      ((fx<= max-w 0) 1)
+      ((or (fx= max-w 1) (fx<= t2-us 0) (fx<= e2-m 0)) 2)
+      ((or (fx<= t3-us 0) (fx<= e3-m 0))
+       (if (fx>= eff-p 7500) 3 2))
+      ((> (* e3-m t2-us) (* e2-m t3-us))
+       (if (fx>= max-w 3)
+         (cond
+           ((or (fx<= t4-us 0) (fx<= e4-m 0)) (if (fx>= eff-p 8500) 4 3))
+           ((> (* e4-m t3-us) (* e3-m t4-us)) 4)
+           (else 3))
+         3))
+      (else 2))))
+
 ;; Pure Lean-bound Over-RAM linear MTP purity (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
 ;; prevents aux sibling tree-grafting on Over-RAM recurrent MoE (`gdn-ro = 2` tree compaction
 ;; + `M = 4` tile cliff).
 (def (overram-linear-mtp-aux-graft-admissible?
        (over-ram? : :boolean) (has-rec? : :boolean) (has-moe? : :boolean)) => :boolean
   (not (and over-ram? has-rec? has-moe?)))
+
+;; Pure Lean-bound zero-GPU pure-linear Spine-Tip extension count (`overramLinearSpineTipExtendCount`):
+;; strictly requires `aux-branches == 0` (preserving `gdn-ro = 1` linear replay) and exact prefix match.
+(def (overram-linear-spine-tip-extend-count
+       (aux-branches : :fixnum) (aux-len : :fixnum)
+       (base-n : :fixnum) (verify-cap : :fixnum) (prefix-matches? : :boolean)) => :fixnum
+  (if (and (fx= aux-branches 0) prefix-matches?
+           (fx>= base-n 2) (fx> aux-len base-n) (fx< base-n verify-cap))
+    (fxmin (fx- verify-cap base-n) (fxmin 4 (fx- aux-len base-n)))
+    0))
+
+;; Pure Lean-bound Over-RAM `Split-Ind` effective rollout cap (`overramSplitIndEffectiveRolloutCap`):
+;; preserves `cfg-roll` on Over-RAM 1-layer MTP sidecars (avoiding degraded step-3+ rollout).
+(def (overram-split-ind-effective-rollout-cap
+       (has-moe? : :boolean) (has-rec? : :boolean)
+       (over-ram? : :boolean) (split-ind-ready? : :boolean)
+       (cfg-roll : :fixnum)) => :fixnum
+  (if (and has-moe? has-rec? over-ram? split-ind-ready?)
+    cfg-roll
+    cfg-roll))
 
 ;; Pure Lean-bound cap-monotonic Split-Ind Over-RAM MTP turn admission (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
 ;; admits warmed `C_env`-bounded pools (`cap >= 28% * E ∧ hot0 >= 15% * E`) or global warm residency

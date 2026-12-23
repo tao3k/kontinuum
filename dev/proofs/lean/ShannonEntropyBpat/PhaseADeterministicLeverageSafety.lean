@@ -499,4 +499,46 @@ theorem recur_replay_stage4_concurrent_bounds_and_footprint :
 #print axioms recur_replay_stage4_disjoint_slices_no_waw
 #print axioms recur_replay_stage4_concurrent_bounds_and_footprint
 
+-- ============================================================================
+-- 7. Zero-Barrier Q4_K Shared-Expert Down-Add Hoisted Tile Safety
+-- ============================================================================
+
+/-- Admissibility predicate for zero-barrier 2-superblock/warp `Q4_K` `SHEXP_DOWN_ADD`
+    (`mg_shexp_down_zshift_q4_k_m{1,2,4}`): requires `1 <= M <= 4`, `ff > 0`,
+    `ff % 256 == 0`, `warps == 4`, `nr == 1`, and `0 B` extra weight RAM duplication. -/
+def q4kShexpDownZshiftAdmissible (M ff warps nr extraWeightBytes : Nat) : Bool :=
+  decide (1 ≤ M) && decide (M ≤ 4) &&
+  decide (0 < ff) && decide (ff % 256 = 0) &&
+  decide (warps = 4) && decide (nr = 1) &&
+  decide (extraWeightBytes = 0)
+
+/-- Exact 16-lane per-superblock bijection covering all 256 elements of a `Q4_K`
+    superblock in zero shared memory (`sb0 = lane / 16`, `sub = lane % 16`,
+    `pair = sub / 4`, `off = (sub % 4) * 8`, 8 elems lo + 8 elems hi per lane). -/
+theorem q4k_shexp_down_sb2_lane_bijection_and_single_pass
+    (lane : Nat) (hLane : lane < 32) :
+    let sb0  := lane / 16
+    let sub  := lane % 16
+    let pair := sub / 4
+    let off  := (sub % 4) * 8
+    sb0 < 2 ∧ pair < 4 ∧ off + 40 ≤ 64 ∧
+    (pair * 64 + off + 40 ≤ 256) := by
+  omega
+
+/-- T24: Qwen4-35B `ffn_down_shexp` (`ff = 512`, `nb = 2` superblocks) executes in
+    strictly 1 zero-barrier warp iteration across `M in {1, 2, 4}` with `0 B` extra
+    weight RAM, while unaligned `ff`, `M > 4`, or non-zero weight duplication are rejected. -/
+theorem q4k_shexp_down_zshift_qwen35_admissible_and_counterexamples :
+    q4kShexpDownZshiftAdmissible 1 512 4 1 0 = true ∧
+    q4kShexpDownZshiftAdmissible 2 512 4 1 0 = true ∧
+    q4kShexpDownZshiftAdmissible 4 512 4 1 0 = true ∧
+    512 / 256 = 2 ∧
+    q4kShexpDownZshiftAdmissible 5 512 4 1 0 = false ∧
+    q4kShexpDownZshiftAdmissible 2 384 4 1 0 = false ∧
+    q4kShexpDownZshiftAdmissible 2 512 4 1 1024 = false := by
+  decide
+
+#print axioms q4k_shexp_down_sb2_lane_bijection_and_single_pass
+#print axioms q4k_shexp_down_zshift_qwen35_admissible_and_counterexamples
+
 end ShannonEntropyBpat.PhaseADeterministicLeverageSafety

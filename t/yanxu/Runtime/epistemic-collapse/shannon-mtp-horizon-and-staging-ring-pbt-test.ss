@@ -189,6 +189,26 @@
             '(12000 13126 14800 18000)))
         '(0 2000 4400 6000 7500 9200 10000)))
 
+    (test-case "Empirical direct-us Renewal-Reward MTP horizon refutes 1-layer step-2 collapse, preserves non-Split-Ind cap, and extends pure-linear spine tips"
+      ;; Degraded 1-layer step-2 (e2=1820/71ms vs e3=1860/95ms) -> locks onto B=2!
+      (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 1860 1900 71000 95000 115000 4 3) => 2)
+      ;; Genuine multi-step yield (e2=1820/71ms, e3=2500/85ms, e4=3050/96ms) -> unlocks B=4!
+      (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 2500 3050 71000 85000 96000 4 3) => 4)
+      (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 2500 2650 71000 85000 96000 4 3) => 3)
+      ;; Moderate prose (p=60%, t3=0) does not waste speculative B=3 probe; high p=80% probes B=3
+      (check (shannon-mtp-adaptive-verify-width-direct-us 6000 1600 0 0 71000 0 0 4 3) => 2)
+      (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 0 0 71000 0 0 4 3) => 3)
+      ;; Exact scale invariance (2x latencies -> identical decision)
+      (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 2500 3050 142000 170000 192000 4 3) => 4)
+      ;; Split-Ind Over-RAM preserves profile rollout cap on 1-layer MTP sidecars
+      (check (overram-split-ind-effective-rollout-cap #t #t #t #t 2) => 2)
+      (check (overram-split-ind-effective-rollout-cap #t #t #t #f 2) => 2)
+      ;; Pure-linear spine-tip extension rejects tree branches and prefix mismatches
+      (check (overram-linear-spine-tip-extend-count 1 6 2 6 #t) => 0)
+      (check (overram-linear-spine-tip-extend-count 0 6 2 6 #f) => 0)
+      (check (overram-linear-spine-tip-extend-count 0 6 2 6 #t) => 4)
+      (check (overram-linear-spine-tip-extend-count 0 8 3 6 #t) => 3))
+
     (test-case "SMH-2d: Over-RAM quiescent residency admits elastic-overram-vmm-pool and overram-capsule-ring"
       ;; Calm Over-RAM (`32 GiB` host, `14.5 GiB` avail, `22 GiB` routed file, `ΔSwap=0`) ->
       ;; selects `'elastic-overram-vmm-pool` AND admits quiescent premount/post-turn residency!

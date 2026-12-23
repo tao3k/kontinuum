@@ -147,6 +147,12 @@
     (set! d.mtp-b2-cost-bp-ewma 0.0)
     (set! d.mtp-b3-cost-bp-ewma 0.0)
     (set! d.mtp-b3-obs? #f)
+    (set! d.mtp-w2-us-ewma 0.0)
+    (set! d.mtp-w3-us-ewma 0.0)
+    (set! d.mtp-w4-us-ewma 0.0)
+    (set! d.mtp-e2-m-ewma 0.0)
+    (set! d.mtp-e3-m-ewma 0.0)
+    (set! d.mtp-e4-m-ewma 0.0)
     (speculative-roi-gate-reset! d.mtp-roi-gate))
   (void))
 
@@ -562,7 +568,7 @@
                                         (u32vector-ref d.drops-u32 0))
                                       0))
                            (anchor  (s32vector-ref out-accepted (fx- n-acc 1))))
-                      (when (fx= eff-n 1)
+                      (when (and (fx= eff-n 1) (not hard-esc?) (not row0-clamped?))
                         (%observe-b1-us! d w-us (and tenc (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
                         (when prn-elig?
                           (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
@@ -649,6 +655,9 @@
         (mtp-tested-ewma   . ,d.mtp-tested-ewma)
         (mtp-entry-us      . ,d.mtp-entry-num-ewma)
         (mtp-marg-us       . ,d.mtp-marg-num-ewma)
+        (mtp-w2-us         . ,d.mtp-w2-us-ewma)
+        (mtp-w3-us         . ,d.mtp-w3-us-ewma)
+        (mtp-w4-us         . ,d.mtp-w4-us-ewma)
         (quotient         . ,(and (canonical-quotient-session? d.quotient-opt)
                                   (quotient-session-stats (:- d.quotient-opt canonical-quotient-session))))))))
 

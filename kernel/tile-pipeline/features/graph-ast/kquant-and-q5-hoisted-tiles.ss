@@ -19,6 +19,7 @@
   Q5HoistedLinearOp.
   Q4KHoistedLinearOp.
   Q4KHoistedGluOp.
+  Q4KHoistedShexpDownOp.
   Q4KHoistedMoeDownOp.)
 
 ;; Hoisted-scale `Q4_K` 64-weight row dot (32-bit aligned `uint4` scale header).
@@ -549,6 +550,54 @@
                     (if (and (== lane (u 0)) (< r N))
                       ((decl ulong yi (+ (* (ul ,m) (call ulong N)) (call ulong r)))
                        (set! (ref Y yi) (* (call mg_act gv act_kind) uv))))))))))))))
+
+;; Zero-barrier 2-superblock/warp (`16` lanes/SB, `nr=1`, `warps=4`, `bn=4`, `0-ULP` FP32)
+;; `Q4_K` `M in {1, 2, 4}` `SHEXP_DOWN_ADD` (`ym[m*H + r] += sh_gate[m] * dot(Wd[r], act[m])`).
+;; Eliminates slow runtime-switched `mg_shexp_down_add_sb_tt` across all `Q4_K` shared experts
+;; with `0 B` extra weight RAM and single-iteration execution for `ff = 512` (`nb = 2`).
+(.def (Q4KHoistedShexpDownOp. self [ZeroShiftHoistedGemvOp.])
+  op-kind: 'shared-expert-down dtype-sym: 'q4_k qname: "q4_k" pso-prefix: "mg_shexp_down"
+  bm: 1 nr: 1 warps: 4 bn: 4 min-batch: 1 max-batch: 1
+  pso-name: (string-append "mg_shexp_down_zshift_q4_k_m" (number->string (.@ self bm)))
+  .emit-ast:
+    (lambda (L)
+      (let* ((M  (.@ self bm))
+             (ms (%iota M))
+             (nm (string->symbol (.@ self pso-name))))
+        (tile-kernel-1d L nm
+          ((ro uchar Wd 0) (ro float act 1) (ro float sh_gate 2) (rw float ym 3)
+           (const uint H 4) (const uint ff 5) (const uint B 6))
+          (decl uint r (+ (* (gid-1d) (u 4)) sg))
+          (if (>= r H) ((return)))
+          (decl uint nb (shr ff (int 8)))
+          (decl ulong rb (* (call ulong nb) (ul 144)))
+          (decl uint sb0 (shr lane (int 4)))
+          (decl uint sub (bit-and lane (u 15)))
+          (decl uint pair (shr sub (int 2)))
+          (decl uint off (* (bit-and sub (u 3)) (u 8)))
+          (decl (gptr-ro uchar) pr (+ Wd (* (call ulong r) rb)))
+          (for-unroll (m ms) (decl float ,(%sym "a_" m) (f 0.0)))
+          (for (decl uint b sb0) (< b nb) (+= b (u 2))
+            (decl ulong bo (* (call ulong b) (ul 144)))
+            (decl uint kb (+ (+ (* b (u 256)) (* pair (u 64))) off))
+            (scope
+              (splice (%emit-hoist-q4k-sb2-magic L '(+ pr bo)))
+              (for-unroll (m ms)
+                (splice (%emit-dot-q4k-sb2-x L
+                          (if (= m 0) '(+ act kb)
+                            `(+ act (+ (* (call ulong (call min (u ,m) (- B (u 1)))) (call ulong ff)) kb)))
+                          (%sym "a_" m))))))
+          (for-unroll (m ms)
+            (if-compile (= m 0)
+              ((scope
+                 (decl float sv (warp-sum ,(%sym "a_" m)))
+                 (if (== lane (u 0))
+                   ((+= (ref ym r) (* (ref sh_gate (u 0)) sv))))))
+              ((if (< (u ,m) B)
+                 ((decl float sv (warp-sum ,(%sym "a_" m)))
+                  (if (== lane (u 0))
+                    ((decl ulong yi (+ (* (ul ,m) (call ulong H)) (call ulong r)))
+                     (+= (ref ym yi) (* (ref sh_gate (u ,m)) sv)))))))))))))
 
 (.def (Q4KHoistedMoeDownOp. self [ZeroShiftHoistedGemvOp.])
   op-kind: 'moe-down dtype-sym: 'q4_k qname: "q4_k" bm: 1 bn: 4 warps: 2

@@ -136,6 +136,13 @@
    (mtp-b2-cost-bp-ewma : :flonum)
    (mtp-b3-cost-bp-ewma : :flonum)
    (mtp-b3-obs?         : :boolean)
+   ;; Scale-invariant direct per-width wave latency (us) & accepted yield (milli-tok) EWMAs.
+   (mtp-w2-us-ewma      : :flonum)
+   (mtp-w3-us-ewma      : :flonum)
+   (mtp-w4-us-ewma      : :flonum)
+   (mtp-e2-m-ewma       : :flonum)
+   (mtp-e3-m-ewma       : :flonum)
+   (mtp-e4-m-ewma       : :flonum)
    ;; `SMH-4b`: KV-regime calibration position & 1-wave recalibration barrier.
    (b1-cal-pos         : :fixnum)
    (b1-recal-pending?  : :boolean))
@@ -174,7 +181,7 @@
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f (make-speculative-roi-gate-from-policy
            (overram-mtp-roi-policy-for has-moe? has-rec? over-m? spl-b?))
-      0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 #f -1 #f)))
+      0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 #f 0.0 0.0 0.0 0.0 0.0 0.0 -1 #f)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 (def (moe-causal-cone-zero-drop-mask (parents : :s32vector) (drops : :u32vector) (n : :fixnum)) => :vector
@@ -428,6 +435,12 @@
     (set! d.mtp-b2-cost-bp-ewma 0.0)
     (set! d.mtp-b3-cost-bp-ewma 0.0)
     (set! d.mtp-b3-obs? #f)
+    (set! d.mtp-w2-us-ewma 0.0)
+    (set! d.mtp-w3-us-ewma 0.0)
+    (set! d.mtp-w4-us-ewma 0.0)
+    (set! d.mtp-e2-m-ewma 0.0)
+    (set! d.mtp-e3-m-ewma 0.0)
+    (set! d.mtp-e4-m-ewma 0.0)
     (let ((eff-pos (if (fx>= cur-pos 0) cur-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) -1))))
       (when (and (fx>= eff-pos 0)
                  (kv-regime-b1-recal-required? d.b1-cal? d.b1-cal-pos eff-pos))
@@ -485,6 +498,37 @@
           (begin
             (set! d.mtp-passed-ewma (fl+ (fl* 0.75 d.mtp-passed-ewma) (fl* 0.25 passed)))
             (set! d.mtp-tested-ewma (fl+ (fl* 0.75 d.mtp-tested-ewma) (fl* 0.25 tested)))))
+        ;; Always record scale-invariant direct per-width wave latencies (us) & empirical yields (milli-tok).
+        (when (not cold-tape?)
+          (let* ((d-us    (flmax 0.0 draft-us))
+                 (v-us    (flmax 0.0 verify-us))
+                 (w-us    (flmax 1.0 (flmin 2000000.0 (fl+ d-us v-us))))
+                 (acc-m   (fl* 1000.0 (exact->inexact n-acc))))
+            (cond
+              ((fx= dr 1)
+               (set! d.mtp-w2-us-ewma
+                 (if (fl<= d.mtp-w2-us-ewma 0.0) w-us
+                   (fl+ (fl* 0.75 d.mtp-w2-us-ewma) (fl* 0.25 w-us))))
+               (set! d.mtp-e2-m-ewma
+                 (if (fl<= d.mtp-e2-m-ewma 0.0) acc-m
+                   (fl+ (fl* 0.75 d.mtp-e2-m-ewma) (fl* 0.25 acc-m)))))
+              ((fx= dr 2)
+               (set! d.mtp-w3-us-ewma
+                 (if (fl<= d.mtp-w3-us-ewma 0.0) w-us
+                   (fl+ (fl* 0.75 d.mtp-w3-us-ewma) (fl* 0.25 w-us))))
+               (set! d.mtp-e3-m-ewma
+                 (if (fl<= d.mtp-e3-m-ewma 0.0) acc-m
+                   (fl+ (fl* 0.75 d.mtp-e3-m-ewma) (fl* 0.25 acc-m)))))
+              (else
+               (set! d.mtp-w4-us-ewma
+                 (if (fl<= d.mtp-w4-us-ewma 0.0) w-us
+                   (fl+ (fl* 0.75 d.mtp-w4-us-ewma) (fl* 0.25 w-us))))
+               (set! d.mtp-e4-m-ewma
+                 (if (fl<= d.mtp-e4-m-ewma 0.0) acc-m
+                   (fl+ (fl* 0.75 d.mtp-e4-m-ewma) (fl* 0.25 acc-m))))))
+            (when (and (not d.b1-cal?) (fl> d.mtp-w2-us-ewma 0.0) (fl> d.mtp-w3-us-ewma 0.0))
+              (set! d.mtp-marg-num-ewma (flmax 0.0 (fl- d.mtp-w3-us-ewma d.mtp-w2-us-ewma)))
+              (set! d.mtp-entry-num-ewma d.mtp-w2-us-ewma))))
         (when (and (not cold-tape?) d.b1-cal? (fl> d.base-b1-us 1.0))
           (let* ((dr-fl     (exact->inexact dr))
                  (d-us      (flmax 0.0 draft-us))
@@ -535,6 +579,15 @@
       (shannon-mtp-initial-seed-width hw-cap max-rollout split-ind-batch-ready?)
       (let* ((p-bp     (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-passed-ewma d.mtp-tested-ewma)))))))
              (w-opt    (cond
+                         ((and split-ind-batch-ready? (fl> d.mtp-w2-us-ewma 0.0))
+                          (let ((e2 (if (fl> d.mtp-e2-m-ewma 0.0) (fxmax 1 (inexact->exact (round d.mtp-e2-m-ewma))) 0))
+                                (e3 (if (fl> d.mtp-e3-m-ewma 0.0) (fxmax 1 (inexact->exact (round d.mtp-e3-m-ewma))) 0))
+                                (e4 (if (fl> d.mtp-e4-m-ewma 0.0) (fxmax 1 (inexact->exact (round d.mtp-e4-m-ewma))) 0))
+                                (t2 (fxmax 1 (inexact->exact (round d.mtp-w2-us-ewma))))
+                                (t3 (if (fl> d.mtp-w3-us-ewma 0.0) (fxmax 1 (inexact->exact (round d.mtp-w3-us-ewma))) 0))
+                                (t4 (if (fl> d.mtp-w4-us-ewma 0.0) (fxmax 1 (inexact->exact (round d.mtp-w4-us-ewma))) 0)))
+                            (shannon-mtp-adaptive-verify-width-direct-us
+                              p-bp e2 e3 e4 t2 t3 t4 hw-cap max-rollout)))
                          (split-ind-batch-ready?
                           (let ((c2-bp (if (fl> d.mtp-b2-cost-bp-ewma 0.0)
                                          (fxmax 10001 (fxmin 40000 (inexact->exact (round d.mtp-b2-cost-bp-ewma))))
