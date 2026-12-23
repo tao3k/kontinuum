@@ -69,6 +69,7 @@
   amx-verify-gqa-scratch-total-bytes
   amx-verify-gqa-splits
   batched-certified-super32-seq-admissible?
+  batched-certified-super32-env-sync-admissible?
   slab-pool-allow-full-file-willneed?
   kmsl-fast-proxy-use-disk-cache?
   natural-fork-prompt-might-enumerate?
@@ -496,12 +497,14 @@
   (if (and (fx>= lmB 9) v16-ready?) 16 8))
 
 ;; Pure Lean-bound FP32 Hardware AMX Router Projection Admission
-;; (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 3):
-;; admits `mg_router_proj_amx_b` (`BM=32, BN=32, BK=32`, 128t) for `B >= 8` and `H % 32 == 0`.
+;; (`DyadicRouterAndBatchedSuper32EnvSyncLaw.lean` Section 1):
+;; admits `mg_router_proj_amx_b` (`BM=32, BN=32, BK=32`, 128t) across the full
+;; dyadic `b-cls = 8` class (`B >= 5`) and `H % 32 == 0`, eliminating `b-cls = 8`
+;; tape-cache poisoning between `B = 5..7` and `B = 8`.
 (def (router-proj-amx-admissible?
        (B : :fixnum)
        (H : :fixnum)) => :boolean
-  (and (fx>= B 8)
+  (and (fx>= B 5)
        (fx> H 0)
        (fx= (bitwise-and H 31) 0)))
 
@@ -587,6 +590,25 @@
       (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))
       (and (fx>= (fx+ pos0 B) 1024)
            (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))))))
+
+;; Pure Lean-bound Batched Certified Super32 Pre-Submit Envelope-Sync Gate
+;; (`DyadicRouterAndBatchedSuper32EnvSyncLaw.lean` Section 2):
+;; skips synchronous pre-submit envelope syncs for `B >= 2` below the `1024`-token
+;; batched Super32 floor while keeping `B = 1` linear waves and `>= 1024` waves intact.
+(def (batched-certified-super32-env-sync-admissible?
+       (uses-env? : :boolean)
+       (nl : :fixnum)
+       (hist-end : :fixnum)
+       (B : :fixnum)
+       (pos0 : :fixnum)
+       (sink-blocks : :fixnum)
+       (local-blocks : :fixnum)
+       (env-policy-ok? : :boolean)) => :boolean
+  (and uses-env?
+       (fx> nl 0)
+       (fx> hist-end 0)
+       env-policy-ok?
+       (batched-certified-super32-seq-admissible? B pos0 sink-blocks local-blocks)))
 
 (def (slab-pool-allow-full-file-willneed? (slab-pool-active? : :boolean)) => :boolean
   (not slab-pool-active?))

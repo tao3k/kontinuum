@@ -10,6 +10,8 @@
 (import (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-ast
                  emit-gqa-certified-super32-f16-msl)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 batched-certified-super32-env-sync-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.
                  coerce-information-certificate
@@ -530,12 +532,15 @@
                  (cur-cep  (gpu-prog-emuu-kv-compaction-epoch b.prog))
                  (cur-pep  (gpu-prog-emuu-kv-prefix-epoch b.prog))
                  (cur-fl   (gpu-prog-emuu-kv-valid-prefix-floor b.prog))
-                 (allow-sk?
-                   (and uses-env? (fx> nl 0) (fx> hist-end 0)
+                 (env-ok?
+                   (and (fx> nl 0)
                         (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
                           (cert-admit-envelope-sync?
                             b.certificate hist-blks b.sink-blocks b.local-blocks
-                            s0.kv-bytes-per-block s0.env-bytes-per-block)))))
+                            s0.kv-bytes-per-block s0.env-bytes-per-block))))
+                 (allow-sk?
+                   (batched-certified-super32-env-sync-admissible?
+                     uses-env? nl hist-end B pos0 b.sink-blocks b.local-blocks env-ok?)))
             (when allow-sk?
               (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
                 (let ((act (plan-prefix-floor-env-sync
@@ -549,8 +554,10 @@
                        bank (:- (car act) :fixnum) (:- (cdr act) :fixnum) hist-end #f))
                     ((eq? act 'zero-dispatch-refresh)
                      (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep hist-end))))))
-            (when (not allow-sk?)
-              (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep))
+            ;; Epoch Conservation (`DyadicRouterAndBatchedSuper32EnvSyncLaw.lean` Section 2):
+            ;; when `allow-sk? = #f` on batched waves (`B >= 2`), leave bank epochs untouched so
+            ;; any intervening reset/compaction/prefix-rewind mismatch still forces a clean full
+            ;; rebuild the instant `pos0 + B >= 1024`.
             (set! b.active-seq-len seq-len)
             (set! b.active-pos0 pos0)
             (set! b.active-batch B)

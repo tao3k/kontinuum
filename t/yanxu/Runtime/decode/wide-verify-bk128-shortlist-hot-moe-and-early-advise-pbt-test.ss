@@ -45,8 +45,10 @@
       ;; Fail-closed when v16 PSO is unavailable
       (check (lmhead-shortlist-tile-m 16 #f) => 8)
       (check (lmhead-shortlist-tile-m 12 #f) => 8)
-      ;; AMX router admission for B >= 8, H % 32 == 0
-      (check (router-proj-amx-admissible? 7 2816) => #f)
+      ;; AMX router admission aligned with full dyadic b-cls=8 class (B >= 5, H % 32 == 0)
+      (check (router-proj-amx-admissible? 4 2816) => #f)
+      (check (router-proj-amx-admissible? 5 2816) => #t)
+      (check (router-proj-amx-admissible? 7 2816) => #t)
       (check (router-proj-amx-admissible? 8 2816) => #t)
       (check (router-proj-amx-admissible? 16 2816) => #t)
       (check (router-proj-amx-admissible? 8 2800) => #f))
