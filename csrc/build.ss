@@ -22,21 +22,14 @@
 
 (def %darwin-cc (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-tree-loop-distribute-patterns -Wno-disabled-optimization") (else "")))
 (def %darwin-ld (cond-expand (darwin "-Wl,-no_compact_unwind") (else "")))
-(def (%cc-opt) (let ((v (getenv "KONTINUUM_CC_OPT" "-O2"))) (if (fx> (string-length v) 0) (string-append v " ") "")))
-(def (%cc) (string-append (%cc-opt) "-I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512" %darwin-cc))
-(def (%ld) (string-append "-L" (native-runtime-dir) " -lkontinuum_substrate" (if (fx> (string-length %darwin-ld) 0) (string-append " " %darwin-ld) "")))
-
-;; Optional interconnect flags injected by the host build environment (`dev/just/build.just`);
-;; keep OS/Nix SDK resolution strictly outside Scheme build scripts.
-(def (%env-opt name)
+(def (%std-flag name)
   (let ((v (getenv name "")))
     (if (fx> (string-length v) 0) (string-append " " v) "")))
+(def (%cc) (string-append "-O2 -I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512" %darwin-cc (%std-flag "CFLAGS")))
+(def (%ld) (string-append "-L" (native-runtime-dir) " -lkontinuum_substrate" (if (fx> (string-length %darwin-ld) 0) (string-append " " %darwin-ld) "") (%std-flag "LDFLAGS")))
 
 (def (%ffi-row m)
-  (if (string=? m "csrc/ffi-interconnect")
-    `(gxc: ,m "-cc-options" ,(string-append (%cc) (%env-opt "KONTINUUM_INTERCONNECT_CC"))
-              "-ld-options" ,(string-append (%ld) (%env-opt "KONTINUUM_INTERCONNECT_LD")))
-    `(gxc: ,m "-cc-options" ,(%cc) "-ld-options" ,(%ld))))
+  `(gxc: ,m "-cc-options" ,(%cc) "-ld-options" ,(%ld)))
 
 (def (ffi-sidecar-spec)
   (let* ((raw  (filter (lambda (f) (and (string-prefix? "ffi" f) (string-suffix? ".ss" f)))

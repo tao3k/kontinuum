@@ -13,7 +13,7 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec staging-kv-encoded-size staging-kv-encode-into!)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool slab-pool-acquire! slab-pool-release!)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-                 +interconnect-post-defer-doorbell+ +interconnect-status-ok+
+                 +interconnect-max-harvest-budget+ +interconnect-post-defer-doorbell+ +interconnect-status-ok+
                  +interconnect-status-uc-dropped+ +interconnect-status-qp-cap-evict+ +interconnect-status-ring-full+
                  blind-interconnect-endpoint blind-interconnect-endpoint-still-buf
                  interconnect-ep-write-slice! interconnect-ep-post-doorbell! interconnect-ep-read-doorbell-stats)
@@ -23,7 +23,7 @@
                  staging-compute-payload-fnv64-limbs staging-pack-capsule-header-limbs!
                  staging-arena-acquire-tx-offset! staging-arena-release-tx-offset!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
-                 oneshot-ticket-slot oneshot-ticket-acquire! oneshot-ticket-release!)
+                 oneshot-ticket-slot oneshot-ticket-acquire! oneshot-ticket-release! oneshot-ticket-harvest-batch!)
         "./objects.ss" "./shannon-roofline-policy.ss" "./ensemble-wire-adapter.ss"
         "./pd-staging-handoff.ss" "./batch-direct-tx.ss")
 
@@ -73,25 +73,24 @@
           ((> (%batch-item-risk risk-spec i) +staging-law3-risk-cap-mnats+) 'fail-closed-law3)
           (else (s32vector-set! bcls-out i bcls) (lp (##fx+ i 1))))))))
 
-;; Lock-free chunk slot/ticket lease & cleanup helpers (shared by raw-capsule & fused C11 mmap TX).
-(def (%batch-lease-chunk-slots! (e : staging-transport-endpoint) (w : staging-batch-workbook) (bcls-all : :s32vector) (base : :fixnum) (k : :fixnum)) => :fixnum
-  (let ((leased 0))
+;; Lock-free chunk slot/ticket lease with Herlihy-Shavit cooperative CQE helping.
+(def (%batch-lease-chunk-slots! (e : staging-transport-endpoint) (w : staging-batch-workbook) (bcls-all : :s32vector) (base : :fixnum) (k : :fixnum) (max-wait : :fixnum := 256)) => :fixnum
+  (let ((leased 0) (geom (staging-transport-endpoint-fast-geometry e)) (tbank (staging-transport-endpoint-ticket-bank e)))
     (let retry ((tries 0))
       (let acq ((j 0))
         (when (##fx< j k)
-          (let* ((bcls (s32vector-ref bcls-all (##fx+ base j)))
-                 (off  (staging-arena-acquire-tx-offset! (staging-transport-endpoint-fast-geometry e) bcls)))
+          (let* ((bcls (s32vector-ref bcls-all (##fx+ base j))) (off (staging-arena-acquire-tx-offset! geom bcls)))
             (when (##fx>= off 0)
-              (let ((tkt (oneshot-ticket-acquire! (staging-transport-endpoint-ticket-bank e))))
-                (if (##fx< tkt 0)
-                  (staging-arena-release-tx-offset! (staging-transport-endpoint-fast-geometry e) bcls off)
-                  (begin
-                    (s32vector-set! (staging-batch-workbook-offs w) j off)
-                    (s32vector-set! (staging-batch-workbook-tkts w) j tkt)
-                    (s32vector-set! (staging-batch-workbook-flens w) j (staging-bucket-frame-bytes bcls))
-                    (##u8vector-set! (staging-batch-workbook-tkt-act w) j 1)
-                    (set! leased (##fx+ j 1)) (acq (##fx+ j 1)))))))))
-      (when (and (##fx= leased 0) (##fx< tries 64)) (thread-yield!) (retry (##fx+ tries 1))))
+              (let ((tkt (oneshot-ticket-acquire! tbank)))
+                (if (##fx< tkt 0) (staging-arena-release-tx-offset! geom bcls off)
+                  (begin (s32vector-set! (staging-batch-workbook-offs w) j off) (s32vector-set! (staging-batch-workbook-tkts w) j tkt)
+                         (s32vector-set! (staging-batch-workbook-flens w) j (staging-bucket-frame-bytes bcls))
+                         (##u8vector-set! (staging-batch-workbook-tkt-act w) j 1)
+                         (set! leased (##fx+ j 1)) (acq (##fx+ j 1)))))))))
+      (when (and (##fx= leased 0) (##fx< tries max-wait))
+        (when (##fx= (##fxand tries 7) 7)
+          (oneshot-ticket-harvest-batch! tbank (staging-transport-endpoint-fast-harvest-fn e) +interconnect-max-harvest-budget+))
+        (thread-yield!) (retry (##fx+ tries 1))))
     leased))
 
 (def (%batch-release-chunk-slots! (e : staging-transport-endpoint) (w : staging-batch-workbook) (bcls-all : :s32vector) (base : :fixnum) (leased : :fixnum)) => :void
@@ -403,11 +402,11 @@
                                                                slot plen 1 (+ eseq0 idx) risk-mnats 0 0 hi lo 0)))
                                                          (slp (##fx+ j 1)))))))
                                              (if (##fx>= chunk-bytes +batch-smp-min-bytes+) (%batch-run-smp-slices! k seal-slice!) (seal-slice! 0 k)))
-                                           ;; Stage 4: Lease TX offsets + tickets, 1-FFI write, 32:1 doorbell, harvest, direct IP-escape.
-                                           (let ((leased 0))
+                                           ;; Stage 4: Lease TX offsets + tickets (with cooperative helping), 1-FFI write, 32:1 doorbell, harvest, direct IP-escape.
+                                           (let ((leased 0) (cb? (procedure? on-fast-chunk-ready)))
                                              (with-cleanup-fast
                                                (%batch-release-chunk-slots! t.staging-ep wb bcls-all base leased)
-                                               (set! leased (%batch-lease-chunk-slots! t.staging-ep wb bcls-all base k))
+                                               (set! leased (%batch-lease-chunk-slots! t.staging-ep wb bcls-all base k (if cb? +batch-coop-max-yields+ 256)))
                                                (when (##fx> leased 0)
                                                  (let wlp ((j 0))
                                                    (when (##fx< j leased)
@@ -417,25 +416,27 @@
                                                      (wlp (##fx+ j 1))))
                                                  (let-values (((fd rd hd) (%batch-post-and-harvest-leased! t.staging-ep wb bcls-all base leased slot eseq0 collect-receipts? all-r out-offs-opt out-flens-opt 0)))
                                                    (set! fast-cnt (##fx+ fast-cnt fd)) (set! rej-cnt (##fx+ rej-cnt rd)) (set! harv-q (##fx+ harv-q hd))
-                                                   (when (and (procedure? on-fast-chunk-ready) (##fx= fd leased) (##fx= rd 0))
+                                                   (when (and cb? (##fx= fd leased) (##fx= rd 0))
                                                      (unless (on-fast-chunk-ready base leased w.offs w.flens) (set! cb-abort? #t))))))
-                                             (let ((step (if (##fx> leased 0) leased k)))
-                                               (let flp ((j 0))
-                                                 (when (##fx< j step)
-                                                   (let ((ds (##u8vector-ref w.done j)))
-                                                     (when (or (##fx= ds 0) (##fx= ds 3) (##fx= ds 4))
-                                                       (let* ((idx (##fx+ base j))
-                                                              (fnv (%u32-limbs->u64 (u32vector-ref w.fnv-hi j) (u32vector-ref w.fnv-lo j)))
-                                                              (r   (staging-transport-send-via-ip-escape!
-                                                                     t.staging-ep (s32vector-ref bcls-all idx) +staging-kind-pd-capsule+
-                                                                     slot 1 (+ eseq0 idx) risk-mnats (:- (##vector-ref w.bufs j) :u8vector)
-                                                                     (s32vector-ref w.lens j) fnv 0 0
-                                                                     (if (##fx= ds 4) 'ok-ip-escaped 'ok-ip-deflected) +staging-envelope-bytes+)))
-                                                         (when collect-receipts? (##vector-set! all-r idx r))
-                                                         (if (eq? (staging-tx-receipt-route r) 'ip-escape)
-                                                           (set! esc-cnt (##fx+ esc-cnt 1)) (set! rej-cnt (##fx+ rej-cnt 1))))))
-                                                   (flp (##fx+ j 1))))
-                                               (set! k step))))))
+                                             (if (and cb? (##fx= leased 0))
+                                               (set! cb-abort? #t)
+                                               (let ((step (if (##fx> leased 0) leased k)))
+                                                 (let flp ((j 0))
+                                                   (when (##fx< j step)
+                                                     (let ((ds (##u8vector-ref w.done j)))
+                                                       (when (or (##fx= ds 0) (##fx= ds 3) (##fx= ds 4))
+                                                         (let* ((idx (##fx+ base j))
+                                                                (fnv (%u32-limbs->u64 (u32vector-ref w.fnv-hi j) (u32vector-ref w.fnv-lo j)))
+                                                                (r   (staging-transport-send-via-ip-escape!
+                                                                       t.staging-ep (s32vector-ref bcls-all idx) +staging-kind-pd-capsule+
+                                                                       slot 1 (+ eseq0 idx) risk-mnats (:- (##vector-ref w.bufs j) :u8vector)
+                                                                       (s32vector-ref w.lens j) fnv 0 0
+                                                                       (if (##fx= ds 4) 'ok-ip-escaped 'ok-ip-deflected) +staging-envelope-bytes+)))
+                                                           (when collect-receipts? (##vector-set! all-r idx r))
+                                                           (if (eq? (staging-tx-receipt-route r) 'ip-escape)
+                                                             (set! esc-cnt (##fx+ esc-cnt 1)) (set! rej-cnt (##fx+ rej-cnt 1))))))
+                                                     (flp (##fx+ j 1))))
+                                                 (set! k step)))))))
                                      (unless (or seqlock-abort? cb-abort?) (chunk-lp (##fx+ base k))))))
                                (let-values (((db1 wr1 _cf1) (interconnect-ep-read-doorbell-stats e.fast-ep)))
                                  (let ((ok-blocks (fx+ fast-cnt esc-cnt)))

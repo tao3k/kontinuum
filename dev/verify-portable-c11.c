@@ -47,6 +47,16 @@ int main(void) {
     assert(atomic_load(&h->ring->mmio_doorbells) == 1u &&
            atomic_load(&h->ring->wrs_posted) == 32u &&
            atomic_load(&h->ring->coalesced_flushes) == 1u);
+    /* Verify bounded <=32 CQE harvest preserves all 32 ticket IDs + 10-QP & bounds gates. */
+    uint32_t tkts[32], sts[32];
+    assert(kont_ic_harvest_cq(h, 32, tkts, sts) == 32);
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        assert(tkts[i] == i && sts[i] == KONT_IC_OK);
+    }
+    assert(kont_ic_post_tx(h, 0u, KONT_IC_MAX_UC_QPS, 0x100000u, 4096u, 99u) ==
+           KONT_IC_ERR_QP_CAP_EVICT);
+    assert(kont_ic_post_tx(h, 0u, 0u, KONT_IC_ARENA_TOTAL_BYTES, 4096u, 100u) ==
+           KONT_IC_ERR_INTEGRITY);
 
     kont_ic_qp_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));

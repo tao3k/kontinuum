@@ -2,21 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 # Portable C11 header verification flags (zero tracked `.c` substrate files).
-cpu_verify_cflags := env_var_or_default("KONTINUUM_CPU_CFLAGS", if os() == "macos" { "-O3 -std=c11 -Wall -Wextra -Werror" } else { "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror" })
-
-# Optional RDMA Verbs / Ascend P2P interconnect env bridge (resolved here in Just so
-# Nix/Apple SDK un-pollution stays out of Scheme `csrc/build.ss`).
-interconnect_env := if env_var_or_default("KONTINUUM_ENABLE_VERBS", "") == "1" {
-    if os() == "macos" {
-        "KONTINUUM_INTERCONNECT_CC='-isysroot " + `env -u SDKROOT -u DEVELOPER_DIR xcrun --show-sdk-path 2>/dev/null || true` + " -DKONTINUUM_HAVE_VERBS" + (if env_var_or_default("KONTINUUM_ENABLE_ASCEND_P2P", "") == "1" { " -DKONTINUUM_HAVE_ASCEND_P2P" } else { "" }) + "' KONTINUUM_INTERCONNECT_LD='-isysroot " + `env -u SDKROOT -u DEVELOPER_DIR xcrun --show-sdk-path 2>/dev/null || true` + " -lrdma'"
-    } else {
-        "KONTINUUM_INTERCONNECT_CC='-DKONTINUUM_HAVE_VERBS" + (if env_var_or_default("KONTINUUM_ENABLE_ASCEND_P2P", "") == "1" { " -DKONTINUUM_HAVE_ASCEND_P2P" } else { "" }) + "' KONTINUUM_INTERCONNECT_LD='-libverbs'"
-    }
-} else if env_var_or_default("KONTINUUM_ENABLE_ASCEND_P2P", "") == "1" {
-    "KONTINUUM_INTERCONNECT_CC='-DKONTINUUM_HAVE_ASCEND_P2P'"
-} else {
-    ""
-}
+verify_cflags := if os() == "macos" { "-O3 -std=c11 -Wall -Wextra -Werror" } else { "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror" }
 
 # Install/build dependencies via native `gerbil deps` (concurrent fetch + default CAS).
 [group('dependency')]
@@ -60,17 +46,17 @@ build-native-lib: generate-metal-shaders
       printf 'int kont_substrate_abi_version(void){return 13;}\n' | {{ darwin_env }} cc -x c -O2 -std=c11 -fPIC -shared - -o "$lib"; \
     fi
 
-# Build the 13 GPU-only hardware FFI bindings via `build.ss --ffi` (default CAS).
+# Build the hardware FFI bindings via `build.ss --ffi` (default CAS).
 [group('build')]
 [positional-arguments]
 build-substrate *args: build-native-lib
-    @{{ interconnect_env }} {{ run_env }} gerbil env gxi build.ss --ffi compile "$@"
+    @{{ run_env }} gerbil env gxi build.ss --ffi compile "$@"
 
 # Build all package mounts via native `gerbil build` (CAS, parallel & daemon ON by default).
 [group('build')]
 [positional-arguments]
 build *args: build-substrate
-    @{{ interconnect_env }} {{ run_env }} gerbil build "$@"
+    @{{ run_env }} gerbil build "$@"
 
 # Verify strictly portable POSIX C11 hardware/bounds headers (0 `.c` files in `csrc/`, CI gate).
 [group('build')]
@@ -91,7 +77,7 @@ verify-portable-c11:
         *) echo "UNALLOWLISTED_BACKEND_SUBDIR: $bn"; exit 1 ;; \
       esac; \
     done; \
-    {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"$root/csrc/include" "$root/dev/verify-portable-c11.c" -o "$pdir/verify_portable_headers"; \
+    {{ darwin_env }} cc {{ verify_cflags }} -I"$root/csrc/include" "$root/dev/verify-portable-c11.c" -o "$pdir/verify_portable_headers"; \
     "$pdir/verify_portable_headers"; \
     verbs_cc=""; verbs_flags=""; verbs_lib=""; \
     if [ "$(uname -s)" = "Darwin" ] && command -v xcrun >/dev/null 2>&1; then \
@@ -103,7 +89,7 @@ verify-portable-c11:
       verbs_cc="cc"; verbs_lib="-libverbs"; \
     fi; \
     if [ -n "$verbs_cc" ]; then \
-      {{ darwin_env }} $verbs_cc $verbs_flags {{ cpu_verify_cflags }} -DKONTINUUM_HAVE_VERBS -DKONTINUUM_HAVE_ASCEND_P2P \
+      {{ darwin_env }} $verbs_cc $verbs_flags {{ verify_cflags }} -DKONTINUUM_HAVE_VERBS -DKONTINUUM_HAVE_ASCEND_P2P \
         -I"$root/csrc/include" "$root/dev/verify-portable-c11.c" $verbs_lib -o "$pdir/verify_verbs_headers"; \
       "$pdir/verify_verbs_headers"; \
     fi
