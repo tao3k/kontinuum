@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into seventeen cohesive submodules (< 800 LOC each):
+  Modularized into eighteen cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -22,6 +22,7 @@
     - `Reasoning.EfficiencyCeilingHalting.StratifiedAscentFactDredAndStratumFoldCalculus` (Theorems 88-90)
     - `Reasoning.EfficiencyCeilingHalting.BitemporalAscentVersionLatticeAndIncrementalDredCalculus` (Theorems 91-93)
     - `Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus` (Theorems 94-96)
+    - `Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus` (Theorems 97-99)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -40,3 +41,4 @@ import Reasoning.EfficiencyCeilingHalting.MultiWindowTenantMemoryBenchmarkCalcul
 import Reasoning.EfficiencyCeilingHalting.StratifiedAscentFactDredAndStratumFoldCalculus
 import Reasoning.EfficiencyCeilingHalting.BitemporalAscentVersionLatticeAndIncrementalDredCalculus
 import Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus
+import Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus

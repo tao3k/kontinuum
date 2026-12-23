@@ -127,7 +127,11 @@
         (check (ics-bench-eval-result-passed? r-ok) => #t)
         (check (ics-bench-eval-result-passed? r-no) => #f)
         (check (lme-v2-evaluate-spec "norm_phrase_set_match|separators=,;" "Incident Mobile, My Open Incidents" "\\boxed{My Open Incidents; Incident Mobile}" #f) => #t)
-        (check (lme-v2-evaluate-spec "llm_abstention_checker" "There is no button." "ABSTAIN: INSUFFICIENT_GROUNDED_EVIDENCE" #t) => #t)
+        ;; Theorem 98b (`LME-V2 Table 5` & `Appendix A.5`): bare generic abstention/UNKNOWN scores #f;
+        ;; explicit premise-flaw identification scores #t!
+        (check (lme-v2-evaluate-spec "llm_abstention_checker" "There is no button." "ABSTAIN: INSUFFICIENT_GROUNDED_EVIDENCE" #t) => #f)
+        (check (lme-v2-evaluate-spec "llm_abstention_checker" "There is no button." "\\boxed{UNKNOWN}" #t) => #f)
+        (check (lme-v2-evaluate-spec "llm_abstention_checker" "There is no button." "\\boxed{There is no such button on the form.}" #t) => #t)
         (check (lme-v2-evaluate-spec "llm_gotchas_checker" "order hardware and select Adobe Photoshop in configuration page" "You should order the hardware first and select Adobe Photoshop on the configuration page." #f) => #t)
         (let-values (((corpus cal) (bench-suite-compile-corpus LongMemEvalV2Suite. bc ctx)))
           (check (>= (length (ics-memory-bench-insert-calibration-receipt-admitted-edges cal)) 1) => #t)

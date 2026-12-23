@@ -93,12 +93,14 @@
         "features/structural-context-feed/context-feed"
         "features/structural-context-feed/objects"
         "features/structural-context-feed/interface"
-        ;; Feature 9: Extensible POO/MOP Memory Benchmark Suite (LME-V2 + MEME + Difficulty Escalators)
+        ;; Feature 9: Extensible POO/MOP Memory Benchmark Framework (LME-V2 + MEME + Blind Runner + Difficulty Escalators)
         "features/memory-bench/types"
         "features/memory-bench/suite-protocol"
         "features/memory-bench/longmemeval-v2-suite"
         "features/memory-bench/meme-suite"
         "features/memory-bench/difficulty-escalators"
+        "features/memory-bench/kontinuum-memory-system"
+        "features/memory-bench/benchmark-runner"
         "features/memory-bench/objects"
         "features/memory-bench/interface"
         ;; Top-Level Composed System Assembly

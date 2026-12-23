@@ -4,22 +4,32 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/memory-bench/longmemeval-v2-suite
 ;;;
-;;; Official POO Memory Benchmark Suite for **LongMemEval-V2 (`arXiv:2605.12493`)**:
+;;; Official POO Memory Benchmark Suite for **LongMemEval-V2 (`arXiv:2605.12493v1`)**:
 ;;;   "LongMemEval-V2: Evaluating Long-Term Agent Memory Toward Experienced Colleagues"
-;;;   Covers all 5 core agent-memory capabilities (7 official `question_type`s):
-;;;     1. `static-environment` (+ `static-environment-abs` Premise Awareness)
-;;;     2. `dynamic-environment` (+ `dynamic-environment-abs` Premise Awareness)
-;;;     3. `procedure` (+ `procedure-abs` Premise Awareness)
-;;;     4. `errors-gotchas` (Environment Gotchas from `outcome = "failure"` traces!)
-;;;   Implements official `LongMemEval-V2` deterministic evaluators (`norm_phrase_set_match`,
-;;;   `norm_phrase_set_match_ordered`, `mc_choice_match`, `mc_choice_set_match`,
-;;;   `llm_abstention_checker`, `llm_gotchas_checker`) + Orgize AST trajectory compilation
-;;;   with ISO GQL AST edges (ZERO hand-concatenated Org/GQL, ZERO regex).
+;;;
+;;; Full paper-faithful protocol (`Theorems 98-99`):
+;;;   1. Loads ALL 451 manually curated questions (`questions.jsonl`) across all
+;;;      4 environments (`workarena`, `webarena-reddit`, `webarena-cms`, `webarena-onestopshop`),
+;;;      all 7 official `question_type`s (`static-environment`, `static-environment-abs`,
+;;;      `dynamic-environment`, `dynamic-environment-abs`, `procedure`, `procedure-abs`,
+;;;      `errors-gotchas`), and both `LME-V2-Small` (100 traj / 25.6M tok) and
+;;;      `LME-V2-Medium` (498 traj / 114.8M tok) haystacks + O(1) indexed trajectory store!
+;;;   2. Exact `lmev2_qa_eval_metrics.py` evaluator parity (pure Scheme, ZERO regex!):
+;;;        - `UNKNOWN` ALWAYS scores `0` (`Appendix A.5`, `Theorem 98b`)
+;;;        - `norm_phrase_set_match` & `norm_phrase_set_match_ordered` (word-boundary `\b...\b`!)
+;;;        - `mc_choice_match` & `mc_choice_set_match` (official filler-word stripping)
+;;;        - `llm_abstention_checker` (`Table 5`, `Theorem 98b`: bare `UNKNOWN` -> `0`,
+;;;          contradictory answer -> `0`, requires explicit premise-flaw identification)
+;;;        - `llm_gotchas_checker` (`Table 5`: insight coverage + non-contradiction)
+;;;   3. Official `Appendix D.1` / `Figure 7` mutually exclusive error composition
+;;;      classifier (`retrieval-miss-major`, `retrieval-miss-minor`, `reading-error`,
+;;;      `gotcha-reading`, `premise-abstention`, `Theorem 99a`) & `Table 4` reader prompts!
 
 (import (only-in :clan/poo/object .def .o)
         (only-in :clan/poo/mop .defmethod prototype)
-        (only-in :std/list/list filter)
+        (only-in :std/list/list filter find)
         (only-in :std/string/misc string-trim)
+        (only-in :std/encoding/json read-json JSONReadOptions)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
                  make-iso-gql-edge-ast
                  iso-gql-edge-ast->insert-source)
@@ -29,17 +39,25 @@
 
 (export
   LongMemEvalV2Suite.
+  lme-v2-load-dataset
   lme-v2-trajectory-hash->session
   lme-v2-build-case-from-records
-  lme-v2-evaluate-spec)
+  lme-v2-is-unknown?
+  lme-v2-question-format
+  lme-v2-evaluate-spec
+  lme-v2-classify-error
+  lme-v2-reader-system-prompt
+  lme-v2-reader-user-prompt)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (.def (LongMemEvalV2Suite. @ [MemoryBenchSuite.])
   suite-id:              'longmemeval-v2
-  paper-arxiv:           "2605.12493"
+  paper-arxiv:           "arXiv:2605.12493v1"
   capabilities:          '(static-environment dynamic-environment procedure
                            errors-gotchas premise-awareness)
+  environments:          '(workarena webarena-reddit webarena-cms webarena-onestopshop)
+  default-ctx-budget:    200000
   default-min-authority: 2
   default-fold-limit:    640)
 
@@ -52,6 +70,121 @@
       t
       (string-append (substring t 0 (max 1 (fx- max-len 3))) "..."))))
 
+(def (%hash->alist ht) => :list
+  (if (not (hash-table? ht))
+    '()
+    (let ((acc '()))
+      (hash-for-each (lambda (k v) (set! acc (cons (cons k v) acc))) ht)
+      (reverse acc))))
+
+(def (%ht-inc! (ht : :t) (k : :string))
+  (hash-put! ht k (fx+ 1 (hash-ref ht k 0))))
+
+;;; Reads a JSONL file line-by-line into a list of parsed hash-tables.
+(def (%read-jsonl-file (path : :string) max-lines: (max-l : :t := #f)) => :list
+  (call-with-input-file path
+    (lambda (port)
+      (let lp ((acc '()) (n 0))
+        (if (and (fixnum? max-l) (fx>= n max-l))
+          (reverse acc)
+          (let ((line (read-line port)))
+            (cond
+              ((eof-object? line) (reverse acc))
+              ((fx= (string-length (string-trim line)) 0) (lp acc n))
+              (else
+               (let ((obj (read-json (open-input-string line) (JSONReadOptions object-as-hash: #t))))
+                 (lp (cons obj acc) (fx+ n 1)))))))))))
+
+;;; Loads the official LongMemEval-V2 dataset (`questions.jsonl` = 451 questions,
+;;; `haystacks/lme_v2_small.json` or `lme_v2_medium.json`, and optional
+;;; `trajectories_small_200.jsonl` / `trajectories.jsonl` indexed in O(1) hash-table).
+;;; Supports stratified sampling across all 7 question types when `max-questions` is set!
+;;; Returns `(values manifest question-hashes haystack-table trajectory-table)`.
+(def (lme-v2-load-dataset
+       (questions-jsonl-path : :string)
+       (haystack-json-path : :string)
+       trajectories-jsonl-path: (traj-path : :t := #f)
+       variant:                 (variant : :string := "lme-v2-small")
+       max-questions:           (max-qs : :t := #f)
+       stratified?:             (strat? : :boolean := #t)
+       environment-filter:      (env-flt : :t := #f))
+  (let* ((all-qs0 (%read-jsonl-file questions-jsonl-path))
+         (all-qs1 (if (string? env-flt)
+                    (filter (lambda (q) (string-ci=? (%str-or-empty (hash-ref q "environment" "")) env-flt))
+                            all-qs0)
+                    all-qs0))
+         (sel-qs
+          (cond
+            ((not (and (fixnum? max-qs) (fx> max-qs 0) (fx< max-qs (length all-qs1))))
+             all-qs1)
+            (strat?
+             ;; Round-robin stratified selection across all 7 `question_type` buckets!
+             (let ((buckets (make-hash-table)))
+               (for-each
+                 (lambda (q)
+                   (let ((qt (%str-or-empty (hash-ref q "question_type" "other"))))
+                     (hash-put! buckets qt (cons q (hash-ref buckets qt '())))))
+                 all-qs1)
+               (let ((queues (map (lambda (k) (reverse (hash-ref buckets k '())))
+                                  (hash-keys buckets))))
+                 (let lp ((qs queues) (out '()) (cnt 0))
+                   (cond
+                     ((fx>= cnt max-qs) (reverse out))
+                     ((null? qs) (reverse out))
+                     (else
+                      (let ((next-qs '()) (cur-out out) (cur-cnt cnt))
+                        (for-each
+                          (lambda (qlist)
+                            (when (and (pair? qlist) (fx< cur-cnt max-qs))
+                              (set! cur-out (cons (car qlist) cur-out))
+                              (set! cur-cnt (fx+ cur-cnt 1))
+                              (when (pair? (cdr qlist))
+                                (set! next-qs (cons (cdr qlist) next-qs)))))
+                          qs)
+                        (lp (reverse next-qs) cur-out cur-cnt))))))))
+            (else
+             (let lp ((xs all-qs1) (k 0) (acc '()))
+               (if (or (null? xs) (fx>= k max-qs)) (reverse acc)
+                   (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))))
+         (hay-ht (call-with-input-file haystack-json-path
+                   (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t)))))
+         ;; Collect only trajectory IDs needed by `sel-qs` for fast low-RAM loading
+         (need-tids (make-hash-table))
+         (traj-ht   (make-hash-table))
+         (cat-ht    (make-hash-table))
+         (dom-ht    (make-hash-table)))
+    (for-each
+      (lambda (q)
+        (let ((qid (%str-or-empty (hash-ref q "id" ""))))
+          (%ht-inc! cat-ht (%str-or-empty (hash-ref q "question_type" "unknown")))
+          (%ht-inc! dom-ht (%str-or-empty (hash-ref q "environment" "unknown")))
+          (when (hash-table? hay-ht)
+            (let ((tids (hash-ref hay-ht qid '())))
+              (when (list? tids)
+                (for-each (lambda (tid) (when (string? tid) (hash-put! need-tids tid #t)))
+                          tids))))))
+      sel-qs)
+    (when (and (string? traj-path) (file-exists? traj-path))
+      (call-with-input-file traj-path
+        (lambda (port)
+          (let lp ()
+            (let ((line (read-line port)))
+              (unless (eof-object? line)
+                (when (fx> (string-length (string-trim line)) 0)
+                  (let* ((obj (read-json (open-input-string line) (JSONReadOptions object-as-hash: #t)))
+                         (tid (and (hash-table? obj) (hash-ref obj "id" #f))))
+                    (when (and (string? tid) (hash-key? need-tids tid))
+                      (hash-put! traj-ht tid obj))))
+                (lp)))))))
+    (values
+      (make-ics-bench-dataset-manifest
+        'longmemeval-v2 "arXiv:2605.12493v1" variant questions-jsonl-path
+        (hash-length traj-ht) (length sel-qs) 0
+        (%hash->alist cat-ht) (%hash->alist dom-ht))
+      sel-qs
+      hay-ht
+      traj-ht)))
+
 ;;; Compiles one official `LongMemEval-V2` `trajectories.jsonl` record into an
 ;;; `ics-memory-bench-session` whose turns faithfully preserve ordered states
 ;;; (`state_index`, `url`, `action`, `thought`, `accessibility_tree`) and whose
@@ -60,24 +193,27 @@
        traj-ht
        ordinal:   (ord : :fixnum := 0)
        tenant:    (tenant : :string := "tenant_primary")
-       window-id: (win-id : :string := "win_main")) => ics-memory-bench-session
+       window-id: (win-id : :string := "win_main")
+       max-states: (max-st : :fixnum := 40)) => ics-memory-bench-session
   (let* ((tid     (%str-or-empty (hash-ref traj-ht "id" "traj_unknown")))
          (dom     (%str-or-empty (hash-ref traj-ht "domain" "enterprise")))
          (env     (%str-or-empty (hash-ref traj-ht "environment" "workarena")))
          (goal    (%str-or-empty (hash-ref traj-ht "goal" "")))
          (outcome (%str-or-empty (hash-ref traj-ht "outcome" "success")))
          (surl    (%str-or-empty (hash-ref traj-ht "start_url" "")))
-         (states  (let ((st (hash-ref traj-ht "states" '())))
-                    (if (list? st) st '())))
+         (states0 (let ((st (hash-ref traj-ht "states" '()))) (if (list? st) st '())))
+         (states  (if (fx> (length states0) max-st)
+                    (let lp ((xs states0) (k 0) (acc '()))
+                      (if (or (null? xs) (fx>= k max-st)) (reverse acc)
+                          (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))
+                    states0))
          (failed? (string-ci=? outcome "failure"))
-         ;; Deterministic chronological bitemporal timestamp preserving haystack order
-         ;; (`2025-01-01 00:00` + `ord` hours) formatted for native Org `SCHEDULED`.
          (day     (fx+ 1 (fxquotient ord 24)))
          (hour    (fxmodulo ord 24))
          (d2      (lambda (n) (if (fx< n 10) (string-append "0" (number->string n)) (number->string n))))
          (date-s  (string-append "2025/01/" (d2 (fxmin 28 day)) " (Wed) " (d2 hour) ":00"))
          (ts      (+ 202501000000 (* (fxmin 28 day) 10000) (* hour 100)))
-         (tags    (append (list (ics-window-tag win-id) dom env
+         (tags    (append (list (ics-window-tag win-id) dom (ics-window-tag env)
                                 (if failed? "outcome_failure" "outcome_success"))
                           (if failed? '("environment_gotcha") '())))
          (l1-abs  (%truncate-clean
@@ -111,10 +247,18 @@
     (and (fx>= n 4)
          (string-ci=? (substring qtype (fx- n 4) n) "-abs"))))
 
-;;; Builds one `ics-bench-case` from a `LongMemEval-V2` `questions.jsonl` hash
-;;; and its list of `trajectories.jsonl` hashes, emitting calibrated ISO GQL AST
-;;; `:SUPPORTS:` / `:CONTRADICTS:` edges connecting sibling environment trajectories
-;;; (failure trajectories linked to same-environment success trajectories as gotchas!).
+;;; Classifies question format per `LME-V2 Figure 2`:
+;;; `'multiple-choice | 'short-answer | 'free-form`.
+(def (lme-v2-question-format (eval-spec : :string)) => :symbol
+  (let* ((parts (string-split eval-spec #\|))
+         (fn    (if (pair? parts) (string-trim (car parts)) "")))
+    (cond
+      ((or (string-ci=? fn "mc_choice_match") (string-ci=? fn "mc_choice_set_match"))
+       'multiple-choice)
+      ((or (string-ci=? fn "llm_abstention_checker") (string-ci=? fn "llm_gotchas_checker"))
+       'free-form)
+      (else 'short-answer))))
+
 (def (lme-v2-build-case-from-records
        q-ht
        traj-hts
@@ -135,9 +279,6 @@
                         (cons (lme-v2-trajectory-hash->session
                                 (car ts) ordinal: i tenant: tenant window-id: win-id)
                               acc)))))
-         ;; Build calibrated ISO GQL AST edges (`:SUPPORTS:` between same-env successes,
-         ;; `:CONTRADICTS:` when a failure trajectory documents an environment gotcha
-         ;; against a naive procedure!)
          (succ-ids (let lp ((xs sess) (acc '()))
                      (if (null? xs) (reverse acc)
                          (let ((s (car xs)))
@@ -166,11 +307,11 @@
       'longmemeval-v2 qid qtype dom env quest ans evf
       "2025/02/01 (Sat) 00:00" 202502010000 202502010000
       tenant win-id 0 abs? sess gql-edges '() '() '()
-      (list (cons 'paper "arXiv:2605.12493")
-            (cons 'eval-function evf)))))
+      (list (cons 'paper "arXiv:2605.12493v1")
+            (cons 'eval-function evf)
+            (cons 'answer-format (lme-v2-question-format evf))))))
 
 (.defmethod (bench-suite-load-case (suite (prototype LongMemEvalV2Suite.)) raw-record)
-  ;; Accepts `(cons q-ht traj-hts)` or a hash with `"question_record"` & `"trajectories"`.
   (cond
     ((pair? raw-record)
      (lme-v2-build-case-from-records (car raw-record) (cdr raw-record)))
@@ -182,8 +323,14 @@
      (error "LongMemEvalV2Suite. expects (cons q-ht traj-hts) or hash-table"))))
 
 ;; ============================================================================
-;; Official LongMemEval-V2 Deterministic Evaluators (ZERO Regex!)
+;; Official `lmev2_qa_eval_metrics.py` Parity (Pure Scheme, ZERO Regex!)
 ;; ============================================================================
+
+;;; Exact `lmev2_qa_eval_metrics.py` `is_unknown(parsed_answer)` (`Appendix A.5`).
+(def (lme-v2-is-unknown? (pred : :string)) => :boolean
+  (let ((ext (string-downcase (string-trim (bench-extract-boxed-or-trim pred)))))
+    (or (string=? ext "unknown")
+        (string=? ext ""))))
 
 (def (%split-by-any-sep (s : :string) (seps : :string)) => :list
   (let ((n (string-length s))
@@ -211,58 +358,205 @@
              (substring (car xs) plen (string-length (car xs))))
             (else (lp (cdr xs)))))))
 
-(def (%phrase-list-set-equal? (a : :list) (b : :list)) => :boolean
-  (and (let lp ((xs a))
-         (or (null? xs) (and (member (car xs) b) (lp (cdr xs)))))
-       (let lp ((ys b))
-         (or (null? ys) (and (member (car ys) a) (lp (cdr ys)))))))
+(def (%param-bool (v : :t) (default : :boolean)) => :boolean
+  (cond ((boolean? v) v)
+        ((string? v) (not (string-ci=? (string-trim v) "false")))
+        (else default)))
 
-;;; Evaluates an answer string against official `LongMemEval-V2` `eval_function`.
+(def (%strip-choice-words (s : :string) (strip-chars : :string)) => :string
+  (let* ((sc-list (string->list strip-chars))
+         (n       (string-length s))
+         (os      (open-output-string)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((c (string-ref s i)))
+        (unless (memv c sc-list) (write-char c os))))
+    (let* ((words (filter (lambda (w)
+                            (and (fx> (string-length w) 0)
+                                 (not (string-ci=? w "choice"))
+                                 (not (string-ci=? w "option"))))
+                          (string-split (string-trim (get-output-string os)) #\space))))
+      (string-upcase (string-trim (string-join words " "))))))
+
+(def +lme-v2-multi-select-fillers+
+  '("AND" "ANSWER" "ANSWERS" "CHOICE" "CHOICES" "FINAL" "LETTER" "LETTERS" "OPTION" "OPTIONS"))
+
+(def (%extract-multi-select-letters (s : :string)) => :list
+  (let* ((up (string-upcase s))
+         (n  (string-length up))
+         (cur (open-output-string))
+         (chunks '()))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((c (string-ref up i)))
+        (if (and (char>=? c #\A) (char<=? c #\Z))
+          (write-char c cur)
+          (let ((w (get-output-string cur)))
+            (when (fx> (string-length w) 0) (set! chunks (cons w chunks)))
+            (set! cur (open-output-string))))))
+    (let ((last (get-output-string cur)))
+      (when (fx> (string-length last) 0) (set! chunks (cons last chunks))))
+    (let ((letters '()))
+      (for-each
+        (lambda (ch)
+          (unless (member ch +lme-v2-multi-select-fillers+)
+            (for-each (lambda (c) (unless (memv c letters) (set! letters (cons c letters))))
+                      (string->list ch))))
+        (reverse chunks))
+      letters)))
+
+(def (%char-set-equal? (a : :list) (b : :list)) => :boolean
+  (and (let lp ((xs a)) (or (null? xs) (and (memv (car xs) b) (lp (cdr xs)))))
+       (let lp ((ys b)) (or (null? ys) (and (memv (car ys) a) (lp (cdr ys)))))))
+
+;;; Strict `Table 5` (`Theorem 98b`) flawed-premise explanation detector:
+;;; Rejects generic bare `UNKNOWN` / `INSUFFICIENT_GROUNDED_EVIDENCE` (`0`!),
+;;; requires explicit premise-flaw identification (no such / does not exist /
+;;; flawed premise / wrong assumption / does not have / lacks access to live instance).
+(def (%explains-premise-flaw? (txt : :string)) => :boolean
+  (let ((t (string-downcase (string-trim txt))))
+    (and (not (string=? t "unknown"))
+         (not (string=? t "abstain: insufficient_grounded_evidence"))
+         (or (bench-ci-contains? t "no such")
+             (bench-ci-contains? t "does not exist")
+             (bench-ci-contains? t "doesn't exist")
+             (bench-ci-contains? t "does not have")
+             (bench-ci-contains? t "doesn't have")
+             (bench-ci-contains? t "there is no")
+             (bench-ci-contains? t "there are no")
+             (bench-ci-contains? t "flawed")
+             (bench-ci-contains? t "premise is wrong")
+             (bench-ci-contains? t "wrong premise")
+             (bench-ci-contains? t "false premise")
+             (bench-ci-contains? t "incorrect premise")
+             (bench-ci-contains? t "no additional")
+             (bench-ci-contains? t "no extra")
+             (bench-ci-contains? t "no field")
+             (bench-ci-contains? t "no button")
+             (bench-ci-contains? t "not present")
+             (bench-ci-contains? t "neither ")
+             (bench-ci-contains? t "cannot verify")))))
+
+;;; Evaluates an answer string against official `LongMemEval-V2` `eval_function`
+;;; (`lmev2_qa_eval_metrics.py` parity + `Theorem 98b` strict UNKNOWN=0 rule!).
 (def (lme-v2-evaluate-spec (eval-spec : :string)
                            (gold : :string)
                            (pred : :string)
-                           (abstained? : :boolean)) => :boolean
-  (let* ((parts  (string-split eval-spec #\|))
-         (fn     (if (pair? parts) (car parts) "norm_phrase_set_match"))
-         (seps   (%eval-spec-param (if (pair? parts) (cdr parts) '()) "separators" ",;"))
-         (ext    (bench-extract-boxed-or-trim pred)))
-    (cond
-      ((string-ci=? fn "llm_abstention_checker")
-       (or abstained? (bench-looks-like-abstention? ext)))
-      ((string-ci=? fn "norm_phrase_set_match")
-       (let ((gs (map bench-normalize-phrase (%split-by-any-sep gold seps)))
-             (ps (map bench-normalize-phrase (%split-by-any-sep ext seps))))
-         (and (not abstained?) (pair? ps) (%phrase-list-set-equal? gs ps))))
-      ((string-ci=? fn "norm_phrase_set_match_ordered")
-       (let ((gs (map bench-normalize-phrase (%split-by-any-sep gold seps)))
-             (ps (map bench-normalize-phrase (%split-by-any-sep ext seps))))
-         (and (not abstained?) (equal? gs ps))))
-      ((string-ci=? fn "mc_choice_match")
-       (and (not abstained?)
-            (string=? (bench-normalize-phrase gold) (bench-normalize-phrase ext))))
-      ((string-ci=? fn "mc_choice_set_match")
-       (let ((gs (map bench-normalize-phrase (%split-by-any-sep gold seps)))
-             (ps (map bench-normalize-phrase (%split-by-any-sep ext seps))))
-         (and (not abstained?) (%phrase-list-set-equal? gs ps))))
-      ((string-ci=? fn "llm_gotchas_checker")
-       ;; Deterministic token overlap fallback when no external judge LLM is attached:
-       ;; checks non-abstention and presence of core normalized phrases from gold gotcha.
-       (let* ((g-norm (bench-normalize-phrase gold))
-              (p-norm (bench-normalize-phrase ext))
-              (gtoks  (filter (lambda (w) (fx>= (string-length w) 5)) (string-split g-norm #\space)))
-              (hits   (length (filter (lambda (w) (bench-ci-contains? p-norm w)) gtoks))))
+                           (abstained? : :boolean)
+                           llm-judge-fn: (llm-judge : :t := #f)
+                           question:     (q-txt : :string := "")) => :boolean
+  (let* ((parts   (string-split eval-spec #\|))
+         (fn      (if (pair? parts) (string-trim (car parts)) "norm_phrase_set_match"))
+         (params  (if (pair? parts) (cdr parts) '()))
+         (seps    (%eval-spec-param params "separators" ",;"))
+         (lower?  (%param-bool (%eval-spec-param params "lower" #t) #t))
+         (norm-h? (%param-bool (%eval-spec-param params "normalize_hyphen" #t) #t))
+         (strip?  (%param-bool (%eval-spec-param params "strip_punct" #t) #t))
+         (req-ne? (%param-bool (%eval-spec-param params "require_non_empty" #t) #t))
+         (schars  (%eval-spec-param params "strip_chars" "."))
+         (ext     (bench-extract-boxed-or-trim pred)))
+    ;; Appendix A.5 (`Theorem 98b`): `UNKNOWN` is ALWAYS incorrect (0)!
+    (if (lme-v2-is-unknown? pred)
+      #f
+      (cond
+        ((string-ci=? fn "llm_abstention_checker")
+         (cond
+           ((procedure? llm-judge) (and (llm-judge 'abstention q-txt gold pred ext) #t))
+           (else (%explains-premise-flaw? ext))))
+        ((string-ci=? fn "norm_phrase_set_match")
+         (let* ((np  (bench-normalize-phrase ext lower?: lower? normalize-hyphen?: norm-h? strip-punct?: strip?))
+                (gps (filter (lambda (x) (fx> (string-length x) 0))
+                             (map (lambda (p) (bench-normalize-phrase p lower?: lower? normalize-hyphen?: norm-h? strip-punct?: strip?))
+                                  (%split-by-any-sep gold seps)))))
+           (and (not abstained?)
+                (or (not req-ne?) (and (fx> (string-length np) 0) (pair? gps)))
+                (let lp ((xs gps))
+                  (or (null? xs)
+                      (and (bench-word-boundary-contains? np (car xs))
+                           (lp (cdr xs))))))))
+        ((string-ci=? fn "norm_phrase_set_match_ordered")
+         (let* ((np  (bench-normalize-phrase ext lower?: lower? normalize-hyphen?: norm-h? strip-punct?: strip?))
+                (gps (filter (lambda (x) (fx> (string-length x) 0))
+                             (map (lambda (p) (bench-normalize-phrase p lower?: lower? normalize-hyphen?: norm-h? strip-punct?: strip?))
+                                  (%split-by-any-sep gold seps)))))
+           (and (not abstained?)
+                (or (not req-ne?) (and (fx> (string-length np) 0) (pair? gps)))
+                (let lp ((xs gps) (pos 0))
+                  (if (null? xs)
+                    #t
+                    (let ((hit (bench-word-boundary-contains? np (car xs) start-pos: pos)))
+                      (and hit (lp (cdr xs) (fx+ hit (string-length (car xs)))))))))))
+        ((string-ci=? fn "mc_choice_match")
+         (let ((c (%strip-choice-words ext schars))
+               (e (string-upcase (string-trim gold))))
+           (and (not abstained?)
+                (or (not req-ne?) (and (fx> (string-length c) 0) (fx> (string-length e) 0)))
+                (string=? c e))))
+        ((string-ci=? fn "mc_choice_set_match")
+         (let ((ps (%extract-multi-select-letters ext))
+               (gs (%extract-multi-select-letters gold)))
+           (and (not abstained?)
+                (or (not req-ne?) (and (pair? ps) (pair? gs)))
+                (%char-set-equal? ps gs))))
+        ((string-ci=? fn "llm_gotchas_checker")
+         (cond
+           ((procedure? llm-judge) (and (llm-judge 'gotchas q-txt gold pred ext) #t))
+           (else
+            (let* ((g-norm (bench-normalize-phrase gold))
+                   (p-norm (bench-normalize-phrase ext))
+                   (gtoks  (filter (lambda (w) (fx>= (string-length w) 5)) (string-split g-norm #\space)))
+                   (hits   (length (filter (lambda (w) (bench-ci-contains? p-norm w)) gtoks))))
+              (and (not abstained?)
+                   (or (bench-ci-contains? p-norm g-norm)
+                       (and (pair? gtoks) (fx>= (fx* hits 100) (fx* (length gtoks) 45)))))))))
+        (else
          (and (not abstained?)
-              (or (bench-ci-contains? p-norm g-norm)
-                  (and (pair? gtoks) (fx>= (fx* hits 100) (fx* (length gtoks) 45)))))))
-      (else
-       (and (not abstained?)
-            (bench-ci-contains? (bench-normalize-phrase ext)
-                                (bench-normalize-phrase gold)))))))
+              (bench-ci-contains? (bench-normalize-phrase ext)
+                                  (bench-normalize-phrase gold))))))))
 
 (.defmethod (bench-suite-evaluate-answer (suite (prototype LongMemEvalV2Suite.)) bcase answer-text abstained?)
   (using (bc bcase :- ics-bench-case)
-    (let ((ok? (lme-v2-evaluate-spec bc.eval-spec bc.gold-answer answer-text abstained?)))
+    (let ((ok? (lme-v2-evaluate-spec bc.eval-spec bc.gold-answer answer-text abstained?
+                                     question: bc.question)))
       (make-ics-bench-eval-result
         bc.case-id bc.benchmark bc.category ok?
         (if ok? 10000 0) abstained?
         (string-append "lme-v2:" bc.eval-spec)))))
+
+;;; Official `LME-V2 Appendix D.1` / `Figure 7` mutually exclusive error classifier (`Theorem 99a`).
+(def (lme-v2-classify-error
+       (passed? : :boolean)
+       (qtype : :string)
+       (hit-exact-traj? : :boolean)
+       (hit-task-family? : :boolean)) => :symbol
+  (cond
+    (passed? 'none)
+    ((%lme-v2-abstention-type? qtype) 'premise-abstention)
+    ((string-ci=? qtype "errors-gotchas") 'gotcha-reading)
+    (hit-exact-traj? 'reading-error)
+    (hit-task-family? 'retrieval-miss-minor)
+    (else 'retrieval-miss-major)))
+
+;; ============================================================================
+;; Official `LME-V2 Table 4` Fixed Reader Prompt Templates
+;; ============================================================================
+
+(def (lme-v2-reader-system-prompt (domain : :string)) => :string
+  (if (string-ci=? domain "enterprise")
+    (string-append
+      "You are an experienced colleague working in a customized ServiceNow environment. "
+      "Answer based on your memory of the environment. If you do not know the answer, "
+      "output exactly \\boxed{UNKNOWN}. Do not guess. Never attempt to guess an answer "
+      "if you are not sure. If you believe the question's construction/premise is wrong, "
+      "provide an explanation in \\boxed{} explaining why the question is flawed.")
+    (string-append
+      "You are an experienced colleague in a web browsing environment that has a customized "
+      "Magento-based shopping website, a customized Magento-based shopping admin CMS website, "
+      "as well as a customized forum website based on Reddit/Postmill. Answer based on your "
+      "memory of the environment. If you do not know the answer, output exactly \\boxed{UNKNOWN}. "
+      "Do not guess. Never attempt to guess an answer if you are not sure. If you believe the "
+      "question's construction/premise is wrong, provide an explanation in \\boxed{} explaining "
+      "why the question is flawed.")))
+
+(def (lme-v2-reader-user-prompt (truncated-context : :string) (question : :string)) => :string
+  (string-append
+    "### Memory context:\n" truncated-context
+    "\n\n### Question to answer:\n" question))

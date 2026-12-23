@@ -389,6 +389,31 @@
 
 ;;; Renders lossless Org-structured chronological witnesses ordered by native Org
 ;;; `SCHEDULED` (preserving Org structure for `emkv2-slab` KV reuse and `oopp_comp=0`!).
+(def (%redact-deleted-values (txt : :string) (vals : :list)) => :string
+  (if (or (null? vals) (fx= (string-length txt) 0))
+    txt
+    (let lp ((cur txt) (vs vals))
+      (if (null? vs)
+        cur
+        (let* ((v (car vs))
+               (vn (if (string? v) (string-length v) 0)))
+          (if (fx< vn 2)
+            (lp cur (cdr vs))
+            (let* ((low-c (string-downcase cur))
+                   (low-v (string-downcase v))
+                   (cn    (string-length cur))
+                   (os    (open-output-string)))
+              (let scan ((i 0))
+                (cond
+                  ((fx>= i cn) (lp (get-output-string os) (cdr vs)))
+                  ((and (fx<= (fx+ i vn) cn)
+                        (string=? (substring low-c i (fx+ i vn)) low-v))
+                   (display "[REDACTED:TOMBSTONED_DELETED]" os)
+                   (scan (fx+ i vn)))
+                  (else
+                   (write-char (string-ref cur i) os)
+                   (scan (fx+ i 1))))))))))))
+
 (def (ics-render-chronological-causal-witnesses
        (corpus : ics-multi-doc-epistemic-corpus)
        (witness-ids : :list)
@@ -396,7 +421,8 @@
        ascent-ledger:     (ledger : :list := '())
        fact-dred-receipt: (dred : :t := #f)
        version-receipt:   (ver-rec : :t := #f)
-       gotcha-receipt:    (gotcha-rec : :t := #f)) => :string
+       gotcha-receipt:    (gotcha-rec : :t := #f)
+       redacted-values:   (redacted-vals : :list := '())) => :string
   (let* ((g   (ics-multi-doc-epistemic-corpus-graph corpus))
          (nht (epistemic-org-graph-nodes-by-id g))
          (rht (ics-multi-doc-epistemic-corpus-raw-text-by-id corpus))
@@ -510,7 +536,8 @@
         (let* ((nd  (car xs))
                (nid (epistemic-org-node-id nd))
                (cal (ics-bitemporal-ts->calendar-header (epistemic-org-node-valid-start nd)))
-               (txt (hash-ref rht nid (epistemic-org-node-title nd))))
+               (raw (hash-ref rht nid (epistemic-org-node-title nd)))
+               (txt (%redact-deleted-values raw redacted-vals)))
           (display "\n[" os) (display k os) (display "] " os)
           (display nid os) (display " | " os) (display cal os) (newline os)
           (display txt os) (newline os)

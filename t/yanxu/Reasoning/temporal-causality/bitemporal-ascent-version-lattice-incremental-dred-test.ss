@@ -201,7 +201,7 @@
                                  ("questions" (list (hash ("task_type" "Tr") ("entity" '("vehicle"))
                                                           ("question" "List all vehicles from earliest to latest.")
                                                           ("gold_answer" "Zyvanta Sedan, Therwyn Compact, Xylorim Scooter"))))))))
-             (cases (meme-episode-hash->cases ep-ht checkpoint: 'after))
+             (cases (meme-episode-hash->cases ep-ht checkpoint: 'after include-oracle-edb?: #t))
              (c0    (car cases))
              (vf    (cdr (assq 'version-facts (ics-bench-case-metadata-alist c0))))
              (vrec  (ics-ascent-derive-bitemporal-version-lattice vf (ics-bench-case-query-valid-ts c0)))
