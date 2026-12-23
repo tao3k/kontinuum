@@ -71,37 +71,47 @@
        (cand-rep : OperatorEvalReport)
        (inc-rep : OperatorEvalReport)
        (ver : OperatorNonRegressionVerdict)
-       max-tail-jitter-ratio: (max-tail-jr : :t := #f))
-  (cond
-    ((not (and (OperatorNonRegressionVerdict-passed? ver)
-               (%pf-report-valid? cand-rep)
-               (%pf-report-valid? inc-rep)))
-     (values #f 'gate-failed))
-    (else
-     (let ((c-tail-ok? (%pf-tail-admissible? cand-rep max-tail-jr))
-           (i-tail-ok? (%pf-tail-admissible? inc-rep  max-tail-jr)))
-       (cond
-         ;; Theorem 9(b): Admissible candidate ALWAYS escapes an inadmissible incumbent!
-         ((and c-tail-ok? (not i-tail-ok?))
-          (values #t 'feasibility-recovery))
-         ;; Theorem 9(a): Inadmissible candidate can NEVER poison an admissible incumbent!
-         ((and i-tail-ok? (not c-tail-ok?))
-          (values #f 'tail-jitter-inadmissible))
-         ((OperatorNonRegressionVerdict-beats-incumbent? ver)
-          (values #t 'latency-speedup))
-         (else
-          (let ((c-lat (exact->inexact (OperatorEvalReport-latency-us cand-rep)))
-                (i-lat (exact->inexact (OperatorEvalReport-latency-us inc-rep)))
-                (c-mem (OperatorEvalReport-memory-bytes cand-rep))
-                (i-mem (OperatorEvalReport-memory-bytes inc-rep))
-                (c-lch (OperatorEvalReport-launch-count cand-rep))
-                (i-lch (OperatorEvalReport-launch-count inc-rep)))
-            (if (and (fl<= c-lat i-lat)
-                     (<= c-mem i-mem)
-                     (<= c-lch i-lch)
-                     (or (< c-mem i-mem) (< c-lch i-lch)))
-              (values #t 'pareto-structural-collapse)
-              (values #f 'not-dominated)))))))))
+       max-tail-jitter-ratio: (max-tail-jr : :t := #f)
+       spec: (spec : :t := #f))
+  (if (not (and (%pf-report-valid? cand-rep) (%pf-report-valid? inc-rep)))
+    (values #f 'gate-failed)
+    (let ((c-env-ok? (and (%pf-tail-admissible? cand-rep max-tail-jr)
+                          (operator-report-resource-envelope-admissible? cand-rep spec)
+                          (or (not spec)
+                              (fl<= (exact->inexact (OperatorEvalReport-max-abs-err cand-rep))
+                                    (exact->inexact (.@ spec max-abs-err-budget))))))
+          (i-env-ok? (and (%pf-tail-admissible? inc-rep max-tail-jr)
+                          (operator-report-resource-envelope-admissible? inc-rep spec)
+                          (or (not spec)
+                              (fl<= (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))
+                                    (exact->inexact (.@ spec max-abs-err-budget)))))))
+      (cond
+        ;; Theorems 9(b) & 57(b): 4-bound admissible candidate ALWAYS escapes an inadmissible
+        ;; incumbent — even when slower than the inadmissible incumbent (`ver.passed? = #f`)!
+        ((and c-env-ok? (not i-env-ok?))
+         (values #t 'feasibility-recovery))
+        ((not (OperatorNonRegressionVerdict-passed? ver))
+         (values #f 'gate-failed))
+        ;; Theorems 9(a) & 57(a): Inadmissible candidate (tail or Bound-4) NEVER poisons an admissible incumbent!
+        ((and i-env-ok? (not c-env-ok?))
+         (values #f (if (%pf-tail-admissible? cand-rep max-tail-jr)
+                      'resource-envelope-inadmissible
+                      'tail-jitter-inadmissible)))
+        ((OperatorNonRegressionVerdict-beats-incumbent? ver)
+         (values #t 'latency-speedup))
+        (else
+         (let ((c-lat (exact->inexact (OperatorEvalReport-latency-us cand-rep)))
+               (i-lat (exact->inexact (OperatorEvalReport-latency-us inc-rep)))
+               (c-mem (OperatorEvalReport-memory-bytes cand-rep))
+               (i-mem (OperatorEvalReport-memory-bytes inc-rep))
+               (c-lch (OperatorEvalReport-launch-count cand-rep))
+               (i-lch (OperatorEvalReport-launch-count inc-rep)))
+           (if (and (fl<= c-lat i-lat)
+                    (<= c-mem i-mem)
+                    (<= c-lch i-lch)
+                    (or (< c-mem i-mem) (< c-lch i-lch)))
+             (values #t 'pareto-structural-collapse)
+             (values #f 'not-dominated))))))))
 
 ;; Standard weak-Pareto dominance between two valid reports minimizing `(lat, mem, launches)`:
 ;; Returns `#t` iff `a` is <= `b` in all 3 objectives and strictly < in at least one.
@@ -117,11 +127,7 @@
       #t #f)))
 
 (def (%pf-report-spec-admissible? (rep : OperatorEvalReport) spec) => :boolean
-  (let ((rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
-        (max-jr    (.@ spec max-tail-jitter-ratio)))
-    (and (%pf-report-valid? rep)
-         (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep)) rd-budget)
-         (%pf-tail-admissible? rep max-jr))))
+  (operator-report-spec-admissible? rep spec))
 
 ;; Extract exact non-dominated Pareto archive from a list of `OperatorEvalReport`s.
 ;; Optional `eligible-fn` filters out dead/quarantined or contract-violating points
@@ -249,7 +255,7 @@
          (verd   (and attr (OperatorFactorAttribution-verdict attr)))
          (sh-ok? (lambda (v)
                    (let ((vi (%pf-domain-index dom v)))
-                     (if inc-adm? (fx> vi cidx) (fx< vi cidx))))))
+                     (if (or inc-adm? (fx= cidx 0)) (fx> vi cidx) (fx< vi cidx))))))
     (cond
       ;; 0. Shannon coding axis: strictly index-monotone (advance if admissible, backoff if inadmissible)
       ((eq? kind 'shannon-coding)

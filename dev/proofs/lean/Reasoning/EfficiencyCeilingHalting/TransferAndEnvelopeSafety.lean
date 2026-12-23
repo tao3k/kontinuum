@@ -312,4 +312,235 @@ theorem ceiling_toggle_independent_admissibility_and_tail_recovery_sound :
   · intro c; unfold soundProjIncAdmissible; simp
   · intro c t h; unfold soundProjIncAdmissible at h; simpa [Bool.and_eq_true] using h
 
+-- ============================================================================
+-- Attack 48 & Theorem 57:
+-- Four-Bound Resource-Envelope Closure & Critical-Path Bubble Normalization
+-- (`operator-report-spec-admissible?` in `types.ss`, `pareto-frontier.ss`,
+--  `objects.ss`, `constraint-revision.ss`, `s-tile-lang-superwave-specs.ss`,
+--  and `wave-compiler.ss`)
+-- ============================================================================
+
+structure FourBoundReport where
+  cleanBasic        : Bool
+  obsErrMilli       : Nat
+  specRdBudgetMilli : Nat
+  obsJrMilli        : Nat
+  specMaxJrMilli    : Nat
+  memBytes          : Nat
+  maxWsBytes        : Nat
+  bubbleBps         : Nat   -- pipe-bubble-pct * 100
+  maxBubbleBps      : Nat   -- max-pipe-bubble-pct * 100
+  latUs             : Nat
+  deriving DecidableEq, Repr
+
+/-- Naive 3-bound admissibility (RD + tail-jitter only): ignores Bound 4
+    (`max-working-set-bytes` and `max-pipe-bubble-pct`). -/
+def naiveThreeBoundAdm (r : FourBoundReport) : Bool :=
+  r.cleanBasic &&
+  decide (r.obsErrMilli ≤ r.specRdBudgetMilli) &&
+  (decide (r.specMaxJrMilli ≤ 1000) || decide (r.obsJrMilli ≤ r.specMaxJrMilli))
+
+/-- Sound 4-bound admissibility unifying RD, tail-jitter, and Bound-4
+    ResourceEnvelope (`memory-bytes <= max-working-set-bytes` and
+    `pipe-bubble-pct <= max-pipe-bubble-pct`). -/
+def soundFourBoundAdm (r : FourBoundReport) : Bool :=
+  naiveThreeBoundAdm r &&
+  (decide (r.maxWsBytes = 0) || decide (r.memBytes ≤ r.maxWsBytes)) &&
+  (decide (r.maxBubbleBps = 0) || decide (r.bubbleBps ≤ r.maxBubbleBps))
+
+def promoteWithAdm (admFn : FourBoundReport → Bool) (cand inc : FourBoundReport) : Bool :=
+  if admFn cand && !admFn inc then true
+  else if !admFn cand && admFn inc then false
+  else decide (cand.latUs < inc.latUs)
+
+/-- Naive 5-pipe bubble percentage: divides the unnormalized 5-pipe wait sum by
+    single-pipe wall time (can exceed `100%`, e.g., `386%–662%`). -/
+def naiveSumWaitBubblePct (sumWaitUs wallUs : Nat) : Nat :=
+  (100 * sumWaitUs) / wallUs
+
+/-- Sound critical-path dominant-pipe bubble percentage: `100 - max_p util(p)`
+    clamped in `[0, 100]`. -/
+def soundCriticalPathBubblePct (domUtilPct : Nat) : Nat :=
+  if domUtilPct ≥ 100 then 0 else 100 - domUtilPct
+
+def safeBound4Incumbent : FourBoundReport :=
+  { cleanBasic := true, obsErrMilli := 0, specRdBudgetMilli := 10,
+    obsJrMilli := 1050, specMaxJrMilli := 1300,
+    memBytes := 1048576, maxWsBytes := 2097152,
+    bubbleBps := 1200, maxBubbleBps := 2500, latUs := 100 }
+
+def fastBound4BreachCand : FourBoundReport :=
+  { cleanBasic := true, obsErrMilli := 0, specRdBudgetMilli := 10,
+    obsJrMilli := 1033, specMaxJrMilli := 1300,
+    memBytes := 8388608, maxWsBytes := 2097152,
+    bubbleBps := 6500, maxBubbleBps := 2500, latUs := 60 }
+
+/-- Attack 48 (Constructive Refutation):
+    (a) A faster Bound-4-violating candidate (`60us < 100us`, `65% > 25%` bubble, `8MiB > 2MiB`)
+        poisons the incumbent under `naiveThreeBoundAdm`, while `soundFourBoundAdm` rejects it;
+    (b) Recovering back to `safeBound4Incumbent` (`100us > 60us`) fails under `naiveThreeBoundAdm`
+        (`false`) and succeeds under `soundFourBoundAdm` (`true`);
+    (c) Unnormalized 5-pipe wait sum yields `407% > 100%`, whereas critical-path dominant-pipe
+        normalization yields `12% <= 25%`. -/
+theorem naive_three_bound_promotion_and_unnormalized_5pipe_bubble_refuted :
+    promoteWithAdm naiveThreeBoundAdm fastBound4BreachCand safeBound4Incumbent = true ∧
+    promoteWithAdm soundFourBoundAdm fastBound4BreachCand safeBound4Incumbent = false ∧
+    promoteWithAdm naiveThreeBoundAdm safeBound4Incumbent fastBound4BreachCand = false ∧
+    promoteWithAdm soundFourBoundAdm safeBound4Incumbent fastBound4BreachCand = true ∧
+    naiveSumWaitBubblePct 407 100 = 407 ∧
+    soundCriticalPathBubblePct 88 = 12 := by
+  decide
+
+/-- Theorem 57 (Four-Bound Resource-Envelope Closure & Critical-Path Bubble Soundness):
+    (a) Any candidate breaching active `maxWsBytes` or `maxBubbleBps` has
+        `soundFourBoundAdm cand = false` and can NEVER poison a 4-bound-admissible incumbent;
+    (b) Any 4-bound-admissible candidate ALWAYS recovers from a 4-bound-inadmissible incumbent
+        regardless of latency;
+    (c) `soundCriticalPathBubblePct domUtilPct` is always bounded in `[0, 100]` and is `<= 25`
+        whenever dominant-pipe utilization is `>= 75%`. -/
+theorem four_bound_resource_envelope_closure_and_critical_path_bubble_sound :
+    (∀ cand inc,
+      soundFourBoundAdm inc = true →
+      ((cand.maxWsBytes > 0 ∧ cand.memBytes > cand.maxWsBytes) ∨
+       (cand.maxBubbleBps > 0 ∧ cand.bubbleBps > cand.maxBubbleBps)) →
+      soundFourBoundAdm cand = false ∧
+      promoteWithAdm soundFourBoundAdm cand inc = false) ∧
+    (∀ cand inc,
+      soundFourBoundAdm cand = true → soundFourBoundAdm inc = false →
+      promoteWithAdm soundFourBoundAdm cand inc = true) ∧
+    (∀ domUtilPct,
+      soundCriticalPathBubblePct domUtilPct ≤ 100 ∧
+      (domUtilPct ≥ 75 → soundCriticalPathBubblePct domUtilPct ≤ 25)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro cand inc hInc hBad
+    have hCand : soundFourBoundAdm cand = false := by
+      unfold soundFourBoundAdm
+      rcases hBad with ⟨hPos, hGt⟩ | ⟨hPos, hGt⟩
+      · have h1 : decide (cand.maxWsBytes = 0) = false := decide_eq_false (by omega)
+        have h2 : decide (cand.memBytes ≤ cand.maxWsBytes) = false := decide_eq_false (by omega)
+        simp [h1, h2]
+      · have h1 : decide (cand.maxBubbleBps = 0) = false := decide_eq_false (by omega)
+        have h2 : decide (cand.bubbleBps ≤ cand.maxBubbleBps) = false := decide_eq_false (by omega)
+        simp [h1, h2]
+    refine ⟨hCand, ?_⟩
+    unfold promoteWithAdm
+    simp [hCand, hInc]
+  · intro cand inc hCand hInc
+    unfold promoteWithAdm
+    simp [hCand, hInc]
+  · intro u
+    unfold soundCriticalPathBubblePct
+    by_cases h100 : u ≥ 100
+    · simp [h100]
+    · simp only [h100, ↓reduceIte]
+      omega
+
+-- ============================================================================
+-- Attack 49 & Theorem 58:
+-- Confirmed Incumbent Ledger Synchronization & Epoch-Scoped Confirmation Cache
+-- (`glp-sync-confirmed-incumbent!` & `glp-confirm-incumbent-matrix!` in
+--  `graph-loop-confirmation.ss`)
+-- ============================================================================
+
+def naiveUnsyncedLedgerJr (rawJrMilli _confJrMilli : Nat) : Nat := rawJrMilli
+def soundSyncedLedgerJr (rawJrMilli confJrMilli : Nat) : Nat := Nat.max rawJrMilli confJrMilli
+
+def ledgerEntryJrAdmissible (jrMilli maxJrMilli : Nat) : Bool :=
+  decide (maxJrMilli ≤ 1000) || decide (jrMilli ≤ maxJrMilli)
+
+def naiveConfirmCacheHit (sameCfg : Bool) : Bool := sameCfg
+def soundConfirmCacheHit (sameCfg sameRev sameRd sameWs sameBub : Bool) : Bool :=
+  sameCfg && sameRev && sameRd && sameWs && sameBub
+
+/-- Attack 49 (Constructive Refutation):
+    (a) When single-sample trial had `jr = 1.02x` (`1020`) and multi-sample confirmation
+        reveals `jr = 2.00x` (`2000 > 1250`), an unsynced `eval-reports-rev` still passes
+        Pareto/Harvest/Factor-Cone admissibility (`true`), whereas synced ledger rejects it (`false`);
+    (b) Naive confirmation cache hits across a spec revision (`true`), whereas epoch-scoped
+        keying misses cleanly (`false`). -/
+theorem naive_unsynced_confirmed_ledger_and_epoch_blind_cache_refuted :
+    ledgerEntryJrAdmissible (naiveUnsyncedLedgerJr 1020 2000) 1250 = true ∧
+    ledgerEntryJrAdmissible (soundSyncedLedgerJr 1020 2000) 1250 = false ∧
+    naiveConfirmCacheHit true = true ∧
+    soundConfirmCacheHit true false true true true = false := by
+  decide
+
+/-- Theorem 58 (Confirmed Ledger Synchronization & Epoch-Keyed Confirmation Cache Soundness):
+    (a) Whenever confirmation measures `confJrMilli > maxJrMilli` under an active tail bound
+        (`maxJrMilli > 1000`), the synchronized ledger entry is ALWAYS inadmissible (`false`),
+        preventing confirmed-jittery ghosts from leaking via Pareto, Silicon-Law harvest,
+        factor-cone calibration, or historical fallback;
+    (b) Synchronized ledger jitter monotonically dominates both raw and confirmed measurements;
+    (c) Any change in constraint revision or envelope budget (`rd`, `ws`, `bub`) strictly
+        invalidates the confirmation cache key (`false`). -/
+theorem confirmed_ledger_sync_and_epoch_cache_key_sound :
+    (∀ rawJr confJr maxJr,
+      maxJr > 1000 → confJr > maxJr →
+      ledgerEntryJrAdmissible (soundSyncedLedgerJr rawJr confJr) maxJr = false) ∧
+    (∀ rawJr confJr,
+      soundSyncedLedgerJr rawJr confJr ≥ rawJr ∧
+      soundSyncedLedgerJr rawJr confJr ≥ confJr) ∧
+    (∀ sameCfg sameRev sameRd sameWs sameBub,
+      (sameRev = false ∨ sameRd = false ∨ sameWs = false ∨ sameBub = false) →
+      soundConfirmCacheHit sameCfg sameRev sameRd sameWs sameBub = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro rawJr confJr maxJr hAct hBad
+    unfold ledgerEntryJrAdmissible soundSyncedLedgerJr
+    have hLe : confJr ≤ Nat.max rawJr confJr := Nat.le_max_right rawJr confJr
+    have h1 : decide (maxJr ≤ 1000) = false := decide_eq_false (by omega)
+    have h2 : decide (Nat.max rawJr confJr ≤ maxJr) = false := decide_eq_false (by omega)
+    simp [h1, h2]
+  · intro rawJr confJr
+    unfold soundSyncedLedgerJr
+    exact ⟨Nat.le_max_left _ _, Nat.le_max_right _ _⟩
+  · intro c r rd ws bub hDiff
+    unfold soundConfirmCacheHit
+    rcases hDiff with h | h | h | h <;> simp [h]
+
+-- ============================================================================
+-- Attack 50 & Theorem 59:
+-- Multi-Epoch Ledger Re-Evaluation Synchronization & Epoch-Scoped Seal Isolation
+-- (`opt-session-revise-constraint!` in `constraint-revision.ss`,
+--  `%seal-trial-evidence!` in `causal-context.ss`, and
+--  `%sl-extract-seal-digest` in `silicon-law-transfer.ss`)
+-- ============================================================================
+
+def naiveRevisedLedgerAudit (oldEpochAudit _newEpochAudit : Bool) : Bool := oldEpochAudit
+def soundRevisedLedgerAudit (_oldEpochAudit newEpochAudit : Bool) : Bool := newEpochAudit
+
+def naiveSealLookupMatches (sealEpoch _activeEpoch : Nat) : Bool := decide (sealEpoch = 0)
+def soundSealLookupMatches (sealEpoch activeEpoch : Nat) : Bool := decide (sealEpoch = activeEpoch)
+
+/-- Attack 50 (Constructive Refutation):
+    (a) After tightening UB SRAM cap in Epoch 1 (`oldEpochAudit = true`, `newEpochAudit = false`),
+        naive unrevised `eval-reports-rev` retains the dead Epoch-0 passing ghost (`true`),
+        whereas re-evaluated ledger reports `false`;
+    (b) Naive `rev=0`-hardcoded seal lookup falsely accepts Epoch-0 seals in Epoch 1 (`true`)
+        while missing fresh Epoch-1 seals (`false`), whereas epoch-scoped lookup isolates both. -/
+theorem naive_stale_epoch_ledger_and_rev0_seal_lookup_refuted :
+    naiveRevisedLedgerAudit true false = true ∧
+    soundRevisedLedgerAudit true false = false ∧
+    naiveSealLookupMatches 0 1 = true ∧
+    naiveSealLookupMatches 1 1 = false ∧
+    soundSealLookupMatches 0 1 = false ∧
+    soundSealLookupMatches 1 1 = true := by
+  decide
+
+/-- Theorem 59 (Multi-Epoch Ledger Re-Evaluation & Epoch-Scoped Seal Isolation Soundness):
+    (a) No Epoch-`e` passing config that fails re-evaluation under Epoch-`e'` survives in
+        the synchronized Epoch-`e'` ledger (`= false`);
+    (b) Cross-epoch evidence seals (`sealEpoch ≠ activeEpoch`) NEVER satisfy epoch-scoped
+        lookup (`= false`);
+    (c) Every seal produced in `activeEpoch` is always discoverable (`= true`). -/
+theorem multi_epoch_ledger_reeval_and_epoch_seal_isolation_sound :
+    (∀ oldAudit, soundRevisedLedgerAudit oldAudit false = false) ∧
+    (∀ sealEpoch activeEpoch,
+      sealEpoch ≠ activeEpoch → soundSealLookupMatches sealEpoch activeEpoch = false) ∧
+    (∀ activeEpoch,
+      soundSealLookupMatches activeEpoch activeEpoch = true) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro o; rfl
+  · intro s a hNe; unfold soundSealLookupMatches; exact decide_eq_false hNe
+  · intro a; unfold soundSealLookupMatches; exact decide_eq_true rfl
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

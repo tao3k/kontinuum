@@ -245,10 +245,17 @@
                (win-dis   (if win (.@ win disaggregated?) #t))
                (win-us    (if win (.@ win wave-total-us) 0.0))
                (wbub-us   (if win (.@ win exposed-wait-bubble-us) 0.0))
-               (wbub-pct  (if (and win (fl> (exact->inexact (.@ win tile-total-us)) 0.0))
-                            (npu-round-3 (fl* 100.0 (fl/ (exact->inexact wbub-us)
-                                                         (exact->inexact (.@ win tile-total-us)))))
-                            0.0))
+               ;; Critical-path dominant-pipe bubble `100 - max_p util(p)` in `[0, 100]` (Thm 57).
+               (wbub-pct  (cond
+                            ((and win (.has? win pipe-utilizations) (pair? (.@ win pipe-utilizations)))
+                             (let ((dom (let lp ((us (.@ win pipe-utilizations)) (m 0.0))
+                                          (if (null? us) m
+                                            (lp (cdr us) (flmax m (exact->inexact (cdar us))))))))
+                               (npu-round-3 (flmax 0.0 (flmin 100.0 (fl- 100.0 dom))))))
+                            ((and win (fl> (exact->inexact (.@ win tile-total-us)) 0.0))
+                             (npu-round-3 (flmin 100.0 (fl* 100.0 (fl/ (exact->inexact wbub-us)
+                                                                       (exact->inexact (.@ win tile-total-us)))))))
+                            (else 0.0)))
                ;; Stage 3: Arbitrary-Shape Non-16 Tail-Split + 910C uFlag Guard
                (tsplit    (plan-gemm-tail-split m0 n0 k0 win-tm win-tn win-tk))
                (has-t?    (.@ tsplit has-any-tail?))

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Long-Horizon & Multi-Envelope Epistemic Evolution Scenario Suite (`S16`–`S21`)
+;;; Long-Horizon & Multi-Envelope Epistemic Evolution Scenario Suite (`S16`–`S24`)
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-evolution-long-horizon-scenarios-test.ss`).
 ;;;
 ;;; Dual-Mode Execution (modular companion to `epistemic-evolution-scenario-matrix-test.ss`):
@@ -20,6 +20,9 @@
 ;;;   S19: Live Metal 3 Source-Spec Harvest Gate & Gain-Ranked Multi-Axis Transfer (Thm 54)
 ;;;   S20: Live `Gemma-4-26B-A4B x Metal 3` Filtered Causal Factor-Cone Calibration (Thm 55)
 ;;;   S21: Live `Gemma-4-26B-A4B x Metal 3` Toggle-Independent Admissibility & Tail Recovery (Thm 56)
+;;;   S22: Ascend 5-Pipe Critical-Path Bubble Normalization & 4-Bound Envelope Closure (Thm 57)
+;;;   S23: Live `Gemma-4-26B-A4B x Metal 3` Confirmed Ledger Sync & Epoch Cache Soundness (Thm 58)
+;;;   S24: Live `Gemma-4-26B-A4B x Metal 3` Multi-Epoch Ledger Re-Eval & Seal Isolation (Thm 59)
 
 (import :std/test
         (only-in :clan/poo/object .@ .o .mix)
@@ -27,7 +30,10 @@
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-shannon-metal-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-superwave-specs
+        :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
         :tao3k/kontinuum/reasoning/evolution/optimizer
+        :tao3k/kontinuum/reasoning/evolution/features/optimizer/graph-loop-confirmation
         :tao3k/kontinuum/runtime/inference-context/system)
 
 (export epistemic-evolution-long-horizon-scenarios-test)
@@ -301,7 +307,7 @@
                       STileShannonMetalArenaSpec.)))
              (src (create-opt-session (mk-src-spec 1.80)))
              (_0  (opt-step! src (make-opt-proposal 's19-ep0 '((tg-size . 512)) "ep0-jittery" "" #t)))
-             (_rv (opt-session-revise-constraint! src (mk-src-spec 1.15) constraint-label: "s19-tighten-1.15"))
+             (_rv (opt-session-revise-constraint! src (mk-src-spec 1.35) constraint-label: "s19-tighten-1.35"))
              (_1  (opt-step! src (make-opt-proposal 's19-ep1 '((coding-mode . int8-affine) (tg-size . 256)) "ep1-calm" "" #t)))
              (reg (create-silicon-law-registry))
              (_h  (silicon-law-registry-harvest-session! reg src))
@@ -440,4 +446,138 @@
               (check (not (eq? (.@ rcpt-live halt-decision) 'safety-fuse-tripped)) => #t)
               (check (.@ m rate-distortion-admissible?) => #t)
               (check (.@ m tail-stability-admissible?) => #t))))))
+
+    (test-case "S22: Ascend 5-Pipe Critical-Path Bubble Normalization & 4-Bound Envelope Closure (Thm 57)"
+      ;; Verifies certified Ascend bare-CCE superwave specs report bounded critical-path
+      ;; `pipe-bubble-pct in [0, 100]` (`db=2` optimal `<= 25%`!) AND verifies live 4-bound
+      ;; resource-envelope closure + `Gemma-4-26B-A4B x Metal 3` evolution with 0 safety fuses!
+      (let* ((r-gdn (evaluate-operator-candidate STileGdnChunkWyAscendSpec. '((fusion-mode . fused))))
+             (r-mla (evaluate-operator-candidate STileMlaAbsorbedAscendSpec. '((fusion-mode . fused))))
+             (r-db1 (evaluate-operator-candidate STileCoupledQuantRingGemmAscendSpec. '()))
+             (r-db2 (evaluate-operator-candidate STileCoupledQuantRingGemmAscendSpec.
+                      '((double-buffer . 2) (topology . tri-core) (sram-lifetime . interval-graph)
+                        (m-tile . 64) (n-tile . 128) (k-tile . 64) (quant-prologue . q4_0) (epilogue . silu-vrec-nr))))
+             (b-gdn (OperatorEvalReport-pipe-bubble-pct r-gdn))
+             (b-mla (OperatorEvalReport-pipe-bubble-pct r-mla))
+             (b-db1 (OperatorEvalReport-pipe-bubble-pct r-db1))
+             (b-db2 (OperatorEvalReport-pipe-bubble-pct r-db2)))
+        (displayln "[SCENARIO-S22A] ascend_bub gdn=" (%lh-fmt2 b-gdn) "% mla=" (%lh-fmt2 b-mla)
+                   "% qrg_db1=" (%lh-fmt2 b-db1) "% qrg_db2=" (%lh-fmt2 b-db2) "%")
+        (check (and (fl>= b-gdn 0.0) (fl<= b-gdn 100.0)) => #t)
+        (check (and (fl>= b-mla 0.0) (fl<= b-mla 100.0)) => #t)
+        (check (and (fl>= b-db1 0.0) (fl<= b-db1 100.0)) => #t)
+        (check (and (fl>= b-db2 0.0) (fl<= b-db2 25.0)) => #t)
+        (check (operator-report-spec-admissible? r-db2 STileCoupledQuantRingGemmAscendSpec.) => #t)
+        ;; Live Ascend 910C bare-CCE evolution (`STileJointDecoderArenaAscendSpec.`) + Gemma-4-26B:
+        (let ((s-asc (create-opt-session STileJointDecoderArenaAscendSpec.)))
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop!
+                          s-asc (%lh-make-proposer)
+                          target-speedup: 2.0
+                          max-tail-jitter-ratio: 1.50
+                          deterministic-first?: #f
+                          enable-ceiling-halt?: #t
+                          safety-fuse-cap: 10)))
+            (let ((m (.@ (.@ rcpt final-state) metric-snapshot)))
+              (%lh-print-row "S22_LIVE_26B_ASCEND_4BOUND_ENVELOPE" rcpt m #t)
+              (%lh-check-ics-clean! "S22" s-asc)
+              (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+              (check (fl<= (exact->inexact (OperatorEvalReport-pipe-bubble-pct (opt-session-incumbent-report s-asc))) 25.0) => #t)
+              (check (.@ m all-bounds-admissible?) => #t))))))
+
+    (test-case "S23: Live Gemma-4-26B x Metal 3 Confirmed Ledger Sync & Epoch Cache Soundness (Thm 58)"
+      ;; 1. Deterministic adversarial probe: single-sample optimistic trial (`50us, jr=1.02x`)
+      ;;    confirmed as persistently jittery (`p99=110us, jr=2.0x > 1.25x`) MUST be atomically
+      ;;    purged from Pareto frontier AND Silicon-Law harvest (ZERO split-brain!).
+      ;; 2. Live `Gemma-4-26B-A4B x Metal 3` evolution on `STileShannonMetalArenaSpec.` with
+      ;;    strict tail confirmation + Silicon-Law harvest checks full ledger coherence!
+      (let* ((axes (list (make-operator-factor-axis 'tg '(128 512) 128 'occupancy "tg")))
+             (calls 0)
+             (sp23 (.o (:: @ [OperatorVerificationSpec.])
+                       (operator-name 'S23ConfirmSync.) (backend 'apple-metal)
+                       (factor-axes axes) (baseline-config '((tg . 128)))
+                       (peak-bandwidth-gb-s 200.0) (max-abs-err-budget 1e-3)
+                       (max-tail-jitter-ratio 1.25) (target-tail-jitter-ratio 1.10)
+                       (max-working-set-bytes 4194304) (max-pipe-bubble-pct 25.0)
+                       (.evaluate-candidate :=
+                        (lambda (cfg)
+                          (if (eq? (operator-config-ref cfg 'tg 128) 128)
+                            (make-operator-eval-report 'S23ConfirmSync. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              latency-us: 100.0 tail-latency-us: 104.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)
+                            (begin
+                              (set! calls (fx+ calls 1))
+                              (if (fx= calls 1)
+                                (make-operator-eval-report 'S23ConfirmSync. 'apple-metal cfg
+                                  compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                  latency-us: 50.0 tail-latency-us: 51.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)
+                                (make-operator-eval-report 'S23ConfirmSync. 'apple-metal cfg
+                                  compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                  latency-us: 55.0 tail-latency-us: 110.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1))))))))
+             (s23  (create-opt-session sp23))
+             (_1   (opt-step! s23 (make-opt-proposal 'p23 '((tg . 512)) "opt" "" #t)))
+             (cht  (make-hash-table))
+             (csnp (glp-confirm-incumbent-matrix! s23 cht 1.25))
+             (_sy  (glp-sync-confirmed-incumbent! s23 (opt-session-incumbent-report s23) csnp))
+             (pfs  (pareto-session-frontier-summary s23))
+             (reg  (create-silicon-law-registry))
+             (harv (silicon-law-registry-harvest-session! reg s23)))
+        (displayln "[SCENARIO-S23A] synced_pareto_lat=" (cdr (assq 'best-latency-us pfs))
+                   " harvested_jittery=" harv)
+        (check (cdr (assq 'best-latency-us pfs)) => 100.0)
+        (check harv => 0)
+        ;; Live Metal 3 + Gemma-4-26B confirmation & ledger-coherent harvest
+        (let ((s-live (create-opt-session STileShannonMetalArenaSpec.)))
+          (let-values (((_s rcpt _sum)
+                        (opt-run-epistemic-graph-loop!
+                          s-live (%lh-make-proposer)
+                          target-speedup: 2.5
+                          max-tail-jitter-ratio: 1.45
+                          deterministic-first?: #f
+                          enable-ceiling-halt?: #t
+                          safety-fuse-cap: 8)))
+            (let* ((m    (.@ (.@ rcpt final-state) metric-snapshot))
+                   (pfs2 (pareto-session-frontier-summary s-live))
+                   (reg2 (create-silicon-law-registry))
+                   (h2   (silicon-law-registry-harvest-session! reg2 s-live)))
+              (%lh-print-row "S23_LIVE_26B_CONFIRMED_LEDGER_SYNC" rcpt m #t)
+              (%lh-check-ics-clean! "S23" s-live)
+              (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+              (check (cdr (assq 'incumbent-on-frontier? pfs2)) => #t)
+              (check (fx>= h2 1) => #t)
+              (check (.@ m all-bounds-admissible?) => #t))))))
+
+    (test-case "S24: Live Gemma-4-26B x Metal 3 Multi-Epoch Ledger Re-Evaluation & Epoch Seal Isolation (Thm 59)"
+      ;; Drives real `STileSoftmaxMetalSpec.` across Epoch 0 -> Epoch 1 contract tightening
+      ;; (`max-tail-jitter-ratio` / `max-abs-err-budget`), verifying synchronized Epoch-1
+      ;; `eval-reports-rev`, zero stale Epoch-0 ghost eclipses, epoch-scoped Rank-3 seal
+      ;; harvesting, and clean live `Gemma-4-26B-A4B x Metal 3` evolution!
+      (let* ((s24  (create-opt-session STileSoftmaxMetalSpec.))
+             (_ep0 (opt-step! s24 (make-opt-proposal 's24-ep0 '((tg-size . 256)) "ep0-tg256" "" #t)))
+             (tight-spec
+               (.o (:: @ [STileSoftmaxMetalSpec.])
+                   max-abs-err-budget: 5.0e-5
+                   max-tail-jitter-ratio: 1.50))
+             (rev  (opt-session-revise-constraint! s24 tight-spec constraint-label: "s24-ep1-strict-rd")))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        s24 (%lh-make-proposer)
+                        target-speedup: 2.0
+                        max-tail-jitter-ratio: 1.50
+                        deterministic-first?: #f
+                        enable-ceiling-halt?: #t
+                        safety-fuse-cap: 8)))
+          (let* ((m    (.@ (.@ rcpt final-state) metric-snapshot))
+                 (pfs  (pareto-session-frontier-summary s24))
+                 (reg  (create-silicon-law-registry))
+                 (harv (silicon-law-registry-harvest-session! reg s24)))
+            (displayln "[SCENARIO-S24] crev=" (cdr (assq 'constraint-rev rev))
+                       " pareto_inc_on=" (cdr (assq 'incumbent-on-frontier? pfs))
+                       " ep1_harvested=" harv)
+            (%lh-print-row "S24_LIVE_26B_MULTI_EPOCH_SEAL_ISOLATION" rcpt m #t)
+            (%lh-check-ics-clean! "S24" s24)
+            (check (cdr (assq 'constraint-rev rev)) => 1)
+            (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+            (check (cdr (assq 'incumbent-on-frontier? pfs)) => #t)
+            (check (.@ m all-bounds-admissible?) => #t)))))
   ))

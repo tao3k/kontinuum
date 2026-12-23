@@ -106,31 +106,27 @@
              (jr   (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
         (fl<= jr (exact->inexact max-jr))))))
 
-;; Joint Rate-Distortion & Tail-Jitter Contract Admissibility
-;; (`MultiEpochAndQuarantineSafety.lean` Theorem 49).
+;; Joint Four-Bound Contract Admissibility (RD + Tail-Jitter + ResourceEnvelope,
+;; `MultiEpochAndQuarantineSafety.lean` Thm 49 & `TransferAndEnvelopeSafety.lean` Thm 57).
 (def (%cr-report-admissible? (rep : OperatorEvalReport) (spec : :t := #f)) => :boolean
-  (if (and (OperatorEvalReport-compile-ok? rep)
-           (OperatorEvalReport-audit-ok? rep)
-           (OperatorEvalReport-parity-ok? rep)
-           (fx= (OperatorEvalReport-nan-inf-count rep) 0)
-           (or (not spec)
-               (and (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep))
-                          (exact->inexact (.@ spec max-abs-err-budget)))
-                    (%cr-tail-admissible? rep spec))))
-    #t #f))
+  (operator-report-spec-admissible? rep spec))
 
 (def (%cr-seal-evidence! (lsess : causal-lineage-session)
                          (iter : :fixnum) (rev : :fixnum) (spec-id : :string)
                          spec (cfg : :list) (rep : OperatorEvalReport)) => :void
-  (let* ((es   (causal-lineage-session-estore lsess))
-         (qdig (causal-opt-cfg-fp60 cfg rev))
-         (prod (make-producer-digest 1 0 1 1))
-         (ok?  (%cr-report-admissible? rep spec)))
+  (let* ((es    (causal-lineage-session-estore lsess))
+         (qdig  (causal-opt-cfg-fp60 cfg rev))
+         (prod  (make-producer-digest 1 0 1 1))
+         (clean? (and (OperatorEvalReport-compile-ok? rep)
+                      (OperatorEvalReport-audit-ok? rep)
+                      (OperatorEvalReport-parity-ok? rep)
+                      (fx= (OperatorEvalReport-nan-inf-count rep) 0)))
+         (adm?  (%cr-report-admissible? rep spec)))
     (evidence-store-seal!
-      es qdig prod iter iter (list spec-id) ok? ok? #t 1
+      es qdig prod iter iter (list spec-id) clean? clean? #t 1
       (list (cons 'iteration iter) (cons 'constraint-rev rev)
             (cons 'cfg cfg) (cons 'lat-us (OperatorEvalReport-latency-us rep))
-            (cons 'passed ok?))
+            (cons 'passed clean?) (cons 'admissible adm?))
       (causal-opt-cfg-digest cfg))
     (void)))
 
@@ -168,6 +164,11 @@
          (best-rep  (if old-ok? old-reval base-rep))
          (bad-revs  (if (or old-ok? old-hwq?) '() (list (cons old-inc old-reval))))
          (hwq-cfgs  (if old-hwq? (list old-inc) '()))
+         ;; Synchronized Epoch-`next-rev` ledger of re-evaluated reports under `new-spec` (Thm 59):
+         ;; eliminates stale Epoch-`e` passing ghosts from Pareto, Silicon-Law harvest & factor-cone!
+         (reeval-rev (if (equal? old-inc base-cfg) (list base-rep) (list old-reval base-rep)))
+         (adm-revs   (append (if (%cr-report-admissible? base-rep new-spec) (list (cons base-cfg base-rep)) '())
+                             (if (and old-ok? (not (equal? old-inc base-cfg))) (list (cons old-inc old-reval)) '())))
          (seen-cfgs (make-hash-table)))
     (hash-put! seen-cfgs (%cr-sexpr->str base-cfg) #t)
     (hash-put! seen-cfgs (%cr-sexpr->str old-inc) #t)
@@ -178,18 +179,23 @@
                (hk   (%cr-sexpr->str hcfg)))
           (unless (hash-key? seen-cfgs hk)
             (hash-put! seen-cfgs hk #t)
-            (if (causal-opt-hw-quarantined? sess hcfg)
-              (set! hwq-cfgs (cons hcfg hwq-cfgs))
-              (let ((r (evaluate-operator-candidate new-spec hcfg)))
+            (let ((r (evaluate-operator-candidate new-spec hcfg)))
+              (set! reeval-rev (cons r reeval-rev))
+              (if (causal-opt-hw-quarantined? sess hcfg)
+                (set! hwq-cfgs (cons hcfg hwq-cfgs))
                 (if (%cr-report-admissible? r new-spec)
-                  (when (or (not (%cr-report-admissible? best-rep new-spec))
-                            (fl< (OperatorEvalReport-latency-us r)
-                                 (OperatorEvalReport-latency-us best-rep)))
-                    (set! best-cfg hcfg)
-                    (set! best-rep r))
+                  (begin
+                    (set! adm-revs (cons (cons hcfg r) adm-revs))
+                    (when (or (not (%cr-report-admissible? best-rep new-spec))
+                              (fl< (OperatorEvalReport-latency-us r)
+                                   (OperatorEvalReport-latency-us best-rep)))
+                      (set! best-cfg hcfg)
+                      (set! best-rep r)))
                   (set! bad-revs (cons (cons hcfg r) bad-revs))))))))
       (opt-session-eval-reports-rev sess))
-    ;; Seal Rank-3 Evidence & Lineage step for the constraint-revised incumbent
+    ;; Seal Rank-3 Evidence under `next-rev` for ALL admissible re-evaluated configs & incumbent (Thm 59)
+    (for-each (lambda (pr) (%cr-seal-evidence! lsess iter next-rev spec-id new-spec (car pr) (cdr pr)))
+              adm-revs)
     (%cr-seal-evidence! lsess iter next-rev spec-id new-spec best-cfg best-rep)
     (causal-lineage-step-and-seal! lsess 0 iter #f)
     (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 base-cfg next-rev) "revised-baseline")
@@ -283,6 +289,15 @@
         (set! (opt-session-baseline-report sess) base-rep)
         (set! (opt-session-incumbent-report sess) best-rep)
         (set! (opt-session-incumbent-config sess) best-cfg)
+        (set! (opt-session-eval-reports-rev sess)
+              (cons best-rep
+                    (let lp ((xs reeval-rev) (acc '()))
+                      (if (null? xs)
+                        (reverse acc)
+                        (let ((r (car xs)))
+                          (if (equal? (operator-config-merge axes (OperatorEvalReport-config-alist r) '()) best-cfg)
+                            (lp (cdr xs) acc)
+                            (lp (cdr xs) (cons r acc))))))))
         (set! (opt-session-iteration sess) iter)
         (set! (opt-session-tried-configs-ht sess) tried-ht)
         (set! (opt-session-causal-index sess) idx3)

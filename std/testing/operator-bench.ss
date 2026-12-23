@@ -26,7 +26,7 @@
 (import :std/sync/atomic
         :std/test
         :std/test/base
-        (only-in :clan/poo/object .def .o .@ .call object? force-object)
+        (only-in :clan/poo/object .def .o .@ .call .slot? object? force-object)
         (only-in :clan/poo/type define-type Type. Record Bool Symbol List element?)
         (only-in :tao3k/kontinuum/std/contracts/objects
                  RooflineContractMixin.
@@ -63,6 +63,8 @@
   prepare-operator-candidate
   measure-operator-candidate
   evaluate-operator-candidate
+  operator-report-resource-envelope-admissible?
+  operator-report-spec-admissible?
   check-operator-non-regression
   diagnose-operator-factors
   format-operator-diagnostic-report
@@ -656,6 +658,47 @@
                   (check (OperatorEvalReport-compile-ok? cand-rep) => #t)
                   (check (OperatorEvalReport-parity-ok? cand-rep) => #t)
                   (lp (cdr rem) next-inc (cons cand-rep hist)))))))))))
+
+(def (operator-report-resource-envelope-admissible? (rep : OperatorEvalReport) spec) => :boolean
+  (if (not (object? spec))
+    #t
+    (let ((max-ws  (and (.slot? spec 'max-working-set-bytes) (.@ spec max-working-set-bytes)))
+          (max-bub (and (.slot? spec 'max-pipe-bubble-pct) (.@ spec max-pipe-bubble-pct)))
+          (mem-b   (OperatorEvalReport-memory-bytes rep))
+          (bub-pct (exact->inexact (OperatorEvalReport-pipe-bubble-pct rep))))
+      (if (and (or (not (and (integer? max-ws) (> max-ws 0)))
+                   (<= mem-b max-ws))
+               (or (not (and (real? max-bub) (fl> (exact->inexact max-bub) 0.0)))
+                   (fl<= bub-pct (exact->inexact max-bub))))
+        #t #f))))
+
+(def (operator-report-spec-admissible?
+       (rep : OperatorEvalReport)
+       spec
+       max-tail-jitter-ratio: (max-jr-override : :t := #f)) => :boolean
+  (let ((lat (OperatorEvalReport-latency-us rep)))
+    (if (not (and (OperatorEvalReport-compile-ok? rep)
+                  (OperatorEvalReport-audit-ok? rep)
+                  (OperatorEvalReport-parity-ok? rep)
+                  (fx= (OperatorEvalReport-nan-inf-count rep) 0)
+                  (real? lat) (finite? lat)
+                  (fl> (exact->inexact lat) 0.0)))
+      #f
+      (if (not (object? spec))
+        #t
+        (let* ((rd-bud (exact->inexact (.@ spec max-abs-err-budget)))
+               (max-jr (cond ((real? max-jr-override) (exact->inexact max-jr-override))
+                             ((.slot? spec 'max-tail-jitter-ratio)
+                              (exact->inexact (.@ spec max-tail-jitter-ratio)))
+                             (else 1.0)))
+               (p50    (exact->inexact lat))
+               (t-in   (exact->inexact (OperatorEvalReport-tail-latency-us rep)))
+               (p99    (if (fl> t-in 0.0) (flmax p50 t-in) p50))
+               (jr     (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
+          (if (and (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep)) rd-bud)
+                   (or (fl<= max-jr 1.0) (fl<= jr max-jr))
+                   (operator-report-resource-envelope-admissible? rep spec))
+            #t #f))))))
 
 (def OperatorBenchEngine.
   (force-object

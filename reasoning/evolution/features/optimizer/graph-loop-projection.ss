@@ -96,6 +96,7 @@
                                  (fx= (.ref s 'nan-inf-count) 0)
                                  (.ref s 'rate-distortion-admissible?)))
                    (sr-ok?  (and c-ok? (OperatorEvalReport-audit-ok? inc-rep)
+                                 (operator-report-resource-envelope-admissible? inc-rep spec)
                                  (if (real? max-pipe-bubble-pct)
                                    (fl<= (exact->inexact (OperatorEvalReport-pipe-bubble-pct inc-rep))
                                          (exact->inexact max-pipe-bubble-pct))

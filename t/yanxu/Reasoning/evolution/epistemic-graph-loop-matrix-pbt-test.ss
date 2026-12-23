@@ -2142,4 +2142,125 @@
                                       (else (lp (cdr es)))))))
                 (check (not (not inc-ev)) => #t)
                 (check (.@ inc-ev endorsed?) => #f)))))))
+
+    (test-case "34. Four-Bound Envelope Closure, Confirmed Ledger Sync & Multi-Epoch Seal Isolation (Thms 57-59)"
+      ;; 34a. Theorem 57: Bound-4 (`max-pipe-bubble-pct` & `max-working-set-bytes`) blocks poisoning
+      ;;      AND enables feasibility-first recovery even when slower!
+      (let* ((axes (list (make-operator-factor-axis 'mode '(safe bad-b4) 'safe 'tiling "m")))
+             (sp57 (.o (:: @ [OperatorVerificationSpec.])
+                       (operator-name 'Thm57Mock.) (backend 'apple-metal)
+                       (factor-axes axes) (baseline-config '((mode . safe)))
+                       (peak-bandwidth-gb-s 200.0) (max-abs-err-budget 1e-3)
+                       (max-tail-jitter-ratio 1.30) (target-tail-jitter-ratio 1.10)
+                       (max-working-set-bytes 2097152) (max-pipe-bubble-pct 25.0)
+                       (.evaluate-candidate :=
+                        (lambda (cfg)
+                          (if (eq? (operator-config-ref cfg 'mode 'safe) 'safe)
+                            (make-operator-eval-report 'Thm57Mock. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              latency-us: 100.0 tail-latency-us: 105.0
+                              memory-bytes: 1048576 pipe-bubble-pct: 12.0 launch-count: 1)
+                            (make-operator-eval-report 'Thm57Mock. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              latency-us: 60.0 tail-latency-us: 62.0
+                              memory-bytes: 8388608 pipe-bubble-pct: 65.0 launch-count: 1))))))
+             (s57  (create-opt-session sp57))
+             (r-bad (opt-step! s57 (make-opt-proposal 'p-b4 '((mode . bad-b4)) "fast-bound4-breach" "" #t))))
+        (check (opt-step-record-promoted? r-bad) => #f)
+        (check (opt-session-incumbent-config s57) => '((mode . safe)))
+        ;; Feasibility-first recovery from an inadmissible Bound-4 incumbent back to slower admissible `safe`:
+        (let* ((safe-rep (opt-session-baseline-report s57))
+               (bad-rep  (opt-step-record-report r-bad))
+               (ver      (check-operator-non-regression sp57 bad-rep bad-rep safe-rep)))
+          (let-values (((prom? mode) (pareto-dominates-report? safe-rep bad-rep ver
+                                       max-tail-jitter-ratio: 1.30 spec: sp57)))
+            (check prom? => #t)
+            (check mode => 'feasibility-recovery))))
+      ;; 34b. Theorem 58: `glp-sync-confirmed-incumbent!` reconciles `eval-reports-rev` so Pareto &
+      ;;      Silicon-Law harvest see confirmed jitter, AND `confirm-ht` invalidates across revisions!
+      (let* ((axes (list (make-operator-factor-axis 'tg '(128 512) 128 'occupancy "tg")))
+             (calls 0)
+             (mk-sp58 (lambda (rd-b)
+                        (.o (:: @ [OperatorVerificationSpec.])
+                            (operator-name 'Thm58Mock.) (backend 'apple-metal)
+                            (factor-axes axes) (baseline-config '((tg . 128)))
+                            (peak-bandwidth-gb-s 200.0) (max-abs-err-budget rd-b)
+                            (max-tail-jitter-ratio 1.25) (target-tail-jitter-ratio 1.10)
+                            (max-working-set-bytes 4194304) (max-pipe-bubble-pct 25.0)
+                            (.evaluate-candidate :=
+                             (lambda (cfg)
+                               (if (eq? (operator-config-ref cfg 'tg 128) 128)
+                                 (make-operator-eval-report 'Thm58Mock. 'apple-metal cfg
+                                   compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                   latency-us: 100.0 tail-latency-us: 104.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)
+                                 (begin
+                                   (set! calls (fx+ calls 1))
+                                   (if (fx= calls 1)
+                                     (make-operator-eval-report 'Thm58Mock. 'apple-metal cfg
+                                       compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 5e-4
+                                       latency-us: 50.0 tail-latency-us: 51.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)
+                                     (make-operator-eval-report 'Thm58Mock. 'apple-metal cfg
+                                       compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 5e-4
+                                       latency-us: 55.0 tail-latency-us: 110.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)))))))))
+             (s58  (create-opt-session (mk-sp58 1e-3)))
+             (_    (opt-step! s58 (make-opt-proposal 'p58 '((tg . 512)) "opt-single-sample" "" #t)))
+             (cht  (make-hash-table))
+             (csnp (glp-confirm-incumbent-matrix! s58 cht 1.25))
+             (_sy  (glp-sync-confirmed-incumbent! s58 (opt-session-incumbent-report s58) csnp))
+             (pfs  (pareto-session-frontier-summary s58))
+             (reg  (create-silicon-law-registry))
+             (harv (silicon-law-registry-harvest-session! reg s58)))
+        (check (cdr (assq 'best-latency-us pfs)) => 100.0)
+        (check (cdr (assq 'incumbent-on-frontier? pfs)) => #f)
+        (check harv => 0)
+        (check (.@ csnp rate-distortion-admissible?) => #t)
+        ;; Changing spec RD budget (`1e-3 -> 1e-5`) MUST miss `confirm-ht` and flip RD admissibility to `#f`!
+        (set! (opt-session-spec s58) (mk-sp58 1e-5))
+        (let ((csnp2 (glp-confirm-incumbent-matrix! s58 cht 1.25)))
+          (check (hash-length cht) => 2)
+          (check (.@ csnp2 rate-distortion-admissible?) => #f)))
+      ;; 34c. Theorem 59: Multi-epoch `opt-session-revise-constraint!` synchronizes `eval-reports-rev`
+      ;;      AND enforces epoch-scoped evidence seal lookup!
+      (let* ((axes (list (make-operator-factor-axis 'tile '(32 64 128) 32 'tiling "tile")))
+             (mk-sp59 (lambda (tight?)
+                        (.o (:: @ [OperatorVerificationSpec.])
+                            (operator-name 'Thm59Mock.) (backend 'apple-metal)
+                            (factor-axes axes) (baseline-config '((tile . 32)))
+                            (peak-bandwidth-gb-s 200.0) (max-abs-err-budget 1e-3)
+                            (max-tail-jitter-ratio 1.30) (target-tail-jitter-ratio 1.10)
+                            (max-working-set-bytes 4194304) (max-pipe-bubble-pct 25.0)
+                            (.evaluate-candidate :=
+                             (lambda (cfg)
+                               (case (operator-config-ref cfg 'tile 32)
+                                 ((32) (make-operator-eval-report 'Thm59Mock. 'apple-metal cfg
+                                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                         latency-us: 100.0 tail-latency-us: 104.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1))
+                                 ((64) (make-operator-eval-report 'Thm59Mock. 'apple-metal cfg
+                                         compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                         latency-us: 65.0 tail-latency-us: 68.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1))
+                                 (else (if tight?
+                                         (make-operator-eval-report 'Thm59Mock. 'apple-metal cfg
+                                           compile-ok?: #t audit-ok?: #f parity-ok?: #f
+                                           latency-us: 999999.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)
+                                         (make-operator-eval-report 'Thm59Mock. 'apple-metal cfg
+                                           compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                           latency-us: 40.0 tail-latency-us: 41.0 memory-bytes: 1048576 pipe-bubble-pct: 10.0 launch-count: 1)))))))))
+             (s59  (create-opt-session (mk-sp59 #f)))
+             (_1   (opt-step! s59 (make-opt-proposal 'p128 '((tile . 128)) "ep0-wide" "" #t)))
+             (_rev (opt-session-revise-constraint! s59 (mk-sp59 #t) constraint-label: "ep1-tight-sram"))
+             (pfs1 (pareto-session-frontier-summary s59))
+             (reg1 (create-silicon-law-registry))
+             (h1   (silicon-law-registry-harvest-session! reg1 s59)))
+        ;; Dead Epoch-0 `tile=128` (40us) MUST NOT eclipse Epoch-1 incumbent `tile=32` (100us) or harvest!
+        (check (opt-session-incumbent-config s59) => '((tile . 32)))
+        (check (cdr (assq 'best-latency-us pfs1)) => 100.0)
+        (check (cdr (assq 'incumbent-on-frontier? pfs1)) => #t)
+        (check h1 => 0)
+        ;; Fresh Epoch-1 passing trial `tile=64` (65us) seals under Epoch 1 and harvests cleanly!
+        (opt-step! s59 (make-opt-proposal 'p64 '((tile . 64)) "ep1-safe-64" "" #t))
+        (let* ((reg2 (create-silicon-law-registry))
+               (h2   (silicon-law-registry-harvest-session! reg2 s59))
+               (vs   (map silicon-law-record-axis-value (silicon-law-registry-laws reg2))))
+          (check h2 => 1)
+          (check vs => '(64)))))
   ))

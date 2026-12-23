@@ -81,15 +81,10 @@
            (jr   (if (fl> p50 1e-6) (fl/ p99 p50) 1.0)))
       (fl<= jr (exact->inexact max-tail-jr)))))
 
-;; Joint spec-envelope admissibility unifying compile/audit/parity/NaN, RD, and
-;; active tail-jitter budgets (`MultiEpochAndQuarantineSafety.lean` Theorem 51).
+;; Joint four-bound spec-envelope admissibility unifying compile/audit/parity/NaN, RD,
+;; active tail-jitter, and ResourceEnvelope budgets (Theorems 51 & 57).
 (def (%cf-report-admissible? (rep : OperatorEvalReport) spec) => :boolean
-  (let ((rd-budget (exact->inexact (.@ spec max-abs-err-budget)))
-        (max-jr    (.@ spec max-tail-jitter-ratio)))
-    (if (and (%cf-report-basic-valid? rep)
-             (fl<= (exact->inexact (OperatorEvalReport-max-abs-err rep)) rd-budget)
-             (%cf-tail-admissible? rep max-jr))
-      #t #f)))
+  (operator-report-spec-admissible? rep spec))
 
 ;; Ranked Cleanliness-Stratified Multi-Anchor Quarantine Cascade Selection
 ;; (`MultiEpochAndQuarantineSafety.lean` Theorems 45 & 50):
@@ -137,7 +132,9 @@
                               (not (string=? br "observed-baseline"))
                               (not (string=? br "revised-baseline"))
                               (not (string=? br "revised-incumbent"))))))
-              (when (and (%cf-report-basic-valid? r)
+              (when (and (OperatorEvalReport-compile-ok? r)
+                         (OperatorEvalReport-audit-ok? r)
+                         (fx= (OperatorEvalReport-nan-inf-count r) 0)
                          (fl< lat inc-lat)
                          (not (equal? rcfg inc-canon))
                          qual-ban?)
@@ -149,10 +146,12 @@
                                     (lp-a (cdr xs)
                                           (if (causal-opt-axis-taboo? sess nm (operator-config-ref rcfg nm dv))
                                             (fx+ n 1) n))))))
-                       (rd-ok?   (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-budget))
+                       (rd-ok?   (and (OperatorEvalReport-parity-ok? r)
+                                      (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-budget)))
                        (tail-ok? (%cf-tail-admissible? r max-jr))
+                       (env-ok?  (operator-report-resource-envelope-admissible? r spec))
                        (rt-q?    (or hwq? (and (string? br) (not (string=? br "constraint-revision-inadmissible")))))
-                       (tier     (cond ((and (fx= tcnt 0) rd-ok? tail-ok? rt-q?) 0)
+                       (tier     (cond ((and (fx= tcnt 0) rd-ok? tail-ok? env-ok? rt-q?) 0)
                                        ((fx= tcnt 1) 1)
                                        (else 2))))
                   (when (fx< tier 2)

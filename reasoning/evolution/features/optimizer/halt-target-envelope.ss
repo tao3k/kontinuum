@@ -158,28 +158,14 @@
             (lp (cdr as))
             #f))))))
 
-;; Joint Spec-Envelope & Hardware-Quarantine Eligibility (Theorem 55):
-;; Rejects quarantined, RD-violating, and active-tail-jitter-violating reports so
+;; Joint Four-Bound Spec-Envelope & Hardware-Quarantine Eligibility (Theorems 55 & 57):
+;; Rejects quarantined, RD-, tail-jitter-, and Bound-4 resource-envelope-violating reports so
 ;; dead or inadmissible ghosts can NEVER inflate empirical factor-cone bounds!
 (def (%hte-report-admissible? spec (sess : opt-session) (r : OperatorEvalReport)) => :boolean
-  (let* ((axes   (.@ spec factor-axes))
-         (rd-bud (exact->inexact (.@ spec max-abs-err-budget)))
-         (max-jr (if (.slot? spec 'max-tail-jitter-ratio)
-                   (exact->inexact (.@ spec max-tail-jitter-ratio))
-                   1.0))
-         (lat    (exact->inexact (OperatorEvalReport-latency-us r)))
-         (t-in   (exact->inexact (OperatorEvalReport-tail-latency-us r)))
-         (p99    (if (fl> t-in 0.0) (flmax lat t-in) lat))
-         (jr     (if (fl> lat 1e-6) (fl/ p99 lat) 1.0))
-         (rcfg   (operator-config-merge axes (OperatorEvalReport-config-alist r) '())))
-    (if (and (OperatorEvalReport-compile-ok? r)
-             (OperatorEvalReport-audit-ok? r)
-             (OperatorEvalReport-parity-ok? r)
-             (fx= (OperatorEvalReport-nan-inf-count r) 0)
-             (fl> lat 0.0)
-             (not (causal-opt-hw-quarantined? sess rcfg))
-             (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-bud)
-             (or (fl<= max-jr 1.0) (fl<= jr max-jr)))
+  (let* ((axes (.@ spec factor-axes))
+         (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '())))
+    (if (and (operator-report-spec-admissible? r spec)
+             (not (causal-opt-hw-quarantined? sess rcfg)))
       #t #f)))
 
 ;; Empirical Ceteris-Paribus Axis Gain Ratio (`FrontierAndConfirmation.lean` Thm 43 &
@@ -346,6 +332,27 @@
                 (lp (cdr xs) adv? downgrade?))))))
       #t #f)))
 
+;; Strict Shannon-Coding Backoff predicate (`vi < cidx` on `shannon-coding` axis only):
+;; prevents Bound-4 / pipeline-bubble inadmissibility from letting lateral `'fusion`
+;; switches (e.g. `persistent-colored -> persistent-flat`) hijack feasibility recovery!
+(def (%hte-move-is-shannon-backoff? spec (mv : causal-frontier-move) (inc-cfg : :list)) => :boolean
+  (let ((axes (.@ spec factor-axes)))
+    (let lp ((xs (causal-frontier-move-overrides mv)))
+      (and (pair? xs)
+           (let* ((nm (caar xs))
+                  (v  (cdar xs))
+                  (ax (let fnd ((as axes))
+                        (cond ((null? as) #f)
+                              ((eq? (OperatorFactorAxis-name (car as)) nm) (car as))
+                              (else (fnd (cdr as)))))))
+             (if (and ax (eq? (OperatorFactorAxis-kind ax) 'shannon-coding))
+               (let* ((dom  (OperatorFactorAxis-domain ax))
+                      (defv (OperatorFactorAxis-default-value ax))
+                      (cur  (if (pair? inc-cfg) (operator-config-ref inc-cfg nm defv) defv)))
+                 (or (fx< (%hte-dom-index dom v) (%hte-dom-index dom cur))
+                     (lp (cdr xs))))
+               (lp (cdr xs))))))))
+
 ;;; Binding-Bound-Aligned Deterministic Move Selector (Theorems 30 & 34):
 ;;; Priority: 1. Quarantine saddle-escape -> 2. Silicon-law transfer ->
 ;;; 3. Binding Shannon/fusion attribution move (when `binding = shannon-channel`
@@ -361,11 +368,11 @@
                 ((eq? (causal-frontier-move-move-kind (car ms)) 'quarantine-saddle-escape) (car ms))
                 (else (lp (cdr ms)))))
         ;; Feasibility-First Recovery (Thm 40): when incumbent is INADMISSIBLE,
-        ;; Shannon feasibility backoff MUST precede cross-operator transfer!
+        ;; strict Shannon-coding backoff MUST precede cross-operator transfer!
         (and (not inc-adm?)
              (let lp ((ms frontier))
                (cond ((null? ms) #f)
-                     ((%hte-move-touches-shannon? spec (car ms) inc-cfg inc-adm?) (car ms))
+                     ((%hte-move-is-shannon-backoff? spec (car ms) inc-cfg) (car ms))
                      (else (lp (cdr ms))))))
         ;; Bottleneck-Aligned Transfer Priority (Theorem 42):
         ;; When `prefer-shan?` (`binding = shannon-channel ∧ shannon-headroom > 0.15`),

@@ -153,7 +153,15 @@
          (lim-jr  (cond ((real? max-tail-jr) (exact->inexact max-tail-jr))
                         ((eq? max-tail-jr #t) (exact->inexact (.@ spec max-tail-jitter-ratio)))
                         (else #f)))
-         (cdig    (string-append (causal-opt-cfg-digest inc-cfg) ":"
+         (crev    (causal-opt-constraint-rev sess))
+         (rd-bud  (exact->inexact (.@ spec max-abs-err-budget)))
+         (max-ws  (if (.slot? spec 'max-working-set-bytes) (.@ spec max-working-set-bytes) 0))
+         (max-bub (if (.slot? spec 'max-pipe-bubble-pct) (exact->inexact (.@ spec max-pipe-bubble-pct)) 0.0))
+         (cdig    (string-append (causal-opt-cfg-digest inc-cfg) ":r"
+                                 (number->string crev) ":"
+                                 (number->string rd-bud) ":"
+                                 (number->string max-ws) ":"
+                                 (number->string max-bub) ":"
                                  (if lim-jr (number->string lim-jr) "-") ":"
                                  (if (real? target-sp) (number->string target-sp) "-") ":"
                                  (if (real? target-sg) (number->string target-sg) "-") ":"
@@ -182,17 +190,45 @@
           (hash-put! confirm-ht cdig m)
           m))))
 
+;; Atomically sync confirmed multi-sample metrics into BOTH `opt-session-incumbent-report`
+;; AND `opt-session-eval-reports-rev` (`TransferAndEnvelopeSafety.lean` Thm 58):
+;; prevents confirmed-inadmissible single-sample ghosts from leaking through Pareto,
+;; Silicon-Law harvest, empirical factor-cone, or historical fallback!
 (def (glp-sync-confirmed-incumbent! (sess : opt-session) (inc-rep : OperatorEvalReport) csnap)
-  (set! (opt-session-incumbent-report sess)
-        (make-operator-eval-report
-         (OperatorEvalReport-operator-name inc-rep) (OperatorEvalReport-backend inc-rep) (OperatorEvalReport-config-alist inc-rep)
-         compile-ok?: (OperatorEvalReport-compile-ok? inc-rep) audit-ok?: (OperatorEvalReport-audit-ok? inc-rep)
-         parity-ok?: (and (OperatorEvalReport-parity-ok? inc-rep) (.ref csnap 'rate-distortion-admissible?))
-         max-abs-err: (.ref csnap 'max-abs-err) nan-inf-count: (.ref csnap 'nan-inf-count)
-         latency-us: (.ref csnap 'p50-us) tail-latency-us: (.ref csnap 'p99-us) achieved-gb-s: (.ref csnap 'achieved-gb-s)
-         memory-bytes: (OperatorEvalReport-memory-bytes inc-rep) launch-count: (OperatorEvalReport-launch-count inc-rep)
-         pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct inc-rep) sfu-op-count: (OperatorEvalReport-sfu-op-count inc-rep)
-         reg-reread-count: (OperatorEvalReport-reg-reread-count inc-rep) diagnostics: (OperatorEvalReport-diagnostics inc-rep))))
+  (let* ((spec  (opt-session-spec sess))
+         (axes  (.@ spec factor-axes))
+         (icfg  (operator-config-merge axes (OperatorEvalReport-config-alist inc-rep) '()))
+         (p50   (flmax (exact->inexact (OperatorEvalReport-latency-us inc-rep))
+                       (exact->inexact (.ref csnap 'p50-us))))
+         (p99   (flmax (flmax p50 (exact->inexact (OperatorEvalReport-tail-latency-us inc-rep)))
+                       (exact->inexact (.ref csnap 'p99-us))))
+         (merr  (flmax (exact->inexact (OperatorEvalReport-max-abs-err inc-rep))
+                       (exact->inexact (.ref csnap 'max-abs-err))))
+         (badn  (fxmax (OperatorEvalReport-nan-inf-count inc-rep) (.ref csnap 'nan-inf-count)))
+         (crep  (make-operator-eval-report
+                 (OperatorEvalReport-operator-name inc-rep) (OperatorEvalReport-backend inc-rep)
+                 (OperatorEvalReport-config-alist inc-rep)
+                 compile-ok?: (OperatorEvalReport-compile-ok? inc-rep)
+                 audit-ok?: (OperatorEvalReport-audit-ok? inc-rep)
+                 parity-ok?: (and (OperatorEvalReport-parity-ok? inc-rep) (.ref csnap 'rate-distortion-admissible?))
+                 max-abs-err: merr nan-inf-count: badn
+                 latency-us: p50 tail-latency-us: p99 achieved-gb-s: (.ref csnap 'achieved-gb-s)
+                 memory-bytes: (OperatorEvalReport-memory-bytes inc-rep)
+                 launch-count: (OperatorEvalReport-launch-count inc-rep)
+                 pipe-bubble-pct: (OperatorEvalReport-pipe-bubble-pct inc-rep)
+                 sfu-op-count: (OperatorEvalReport-sfu-op-count inc-rep)
+                 reg-reread-count: (OperatorEvalReport-reg-reread-count inc-rep)
+                 diagnostics: (OperatorEvalReport-diagnostics inc-rep))))
+    (set! (opt-session-incumbent-report sess) crep)
+    (let lp ((rs (opt-session-eval-reports-rev sess)) (found? #f) (acc '()))
+      (if (null? rs)
+        (set! (opt-session-eval-reports-rev sess)
+              (let ((out (reverse acc))) (if found? out (cons crep out))))
+        (let* ((r    (car rs))
+               (rcfg (operator-config-merge axes (OperatorEvalReport-config-alist r) '())))
+          (if (equal? rcfg icfg)
+            (lp (cdr rs) #t (if found? acc (cons crep acc)))
+            (lp (cdr rs) found? (cons r acc))))))))
 
 ;; Median-of-3 Near-Ceiling Confirmation (`EfficiencyCeilingHaltingSafety.lean` Theorem 19):
 (def (glp-maybe-confirm-ceiling-snapshot!
@@ -255,13 +291,11 @@
                                     (dv (OperatorFactorAxis-default-value ax)))
                                (or (causal-opt-axis-taboo? sess nm (operator-config-ref rcfg nm dv))
                                    (lp-a (cdr xs))))))))
-          (if (and (glp-report-clean? r)
+          (if (and (operator-report-spec-admissible? r spec)
                    (not (equal? rcfg q-canon))
                    (not (causal-opt-hw-quarantined? sess rcfg))
                    (not ban?)
                    (not tab?)
-                   (fl<= r-err rd-budget)
-                   (%glp-tail-admissible? r max-jr)
                    (fl< lat best-us))
             (lp (cdr rs) r lat)
             (lp (cdr rs) best best-us)))))))

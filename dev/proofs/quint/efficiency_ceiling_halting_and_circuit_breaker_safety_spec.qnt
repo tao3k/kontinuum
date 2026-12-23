@@ -91,12 +91,9 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
   action attack3PlateauHaltCheck = {
     nondet probeAdm = oneOf(Set(true, false))
     val dec = if (probeAdm) "lyapunov-plateau-verified" else "blocked-on-human"
-    all {
-      not(core.halted),
-      core' = { ...core, haltDecision: dec },
+    all { not(core.halted), core' = { ...core, haltDecision: dec },
       tel' = { ...tel, falsePlateausBlocked: tel.falsePlateausBlocked + (if (not(probeAdm) and dec == "blocked-on-human") 1 else 0) },
-      saf' = { ...saf, falseInadmissiblePlateaus: saf.falseInadmissiblePlateaus + (if (not(probeAdm) and dec == "lyapunov-plateau-verified") 1 else 0) },
-    }
+      saf' = { ...saf, falseInadmissiblePlateaus: saf.falseInadmissiblePlateaus + (if (not(probeAdm) and dec == "lyapunov-plateau-verified") 1 else 0) } }
   }
 
   // Attack 4: Bounded Deterministic-First with Immediate Oracle Handoff (Lab Thm 7 / Thm 12)
@@ -104,27 +101,19 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     nondet detImpr = oneOf(Set(true, false))
     val nextFail = if (detImpr) 0 else core.detFailStreak + 1
     val handoff = nextFail >= 1
-    all {
-      not(core.halted),
+    all { not(core.halted),
       core' = { ...core, detFailStreak: nextFail, haltDecision: if (handoff) "continue-synthesis" else "continue-deterministic" },
-      tel' = { ...tel,
-        zeroLlmDetWins: tel.zeroLlmDetWins + (if (detImpr) 1 else 0),
-        detToOracleHandoffs: tel.detToOracleHandoffs + (if (handoff) 1 else 0),
-      },
-      saf' = { ...saf, oracleStarvations: saf.oracleStarvations + (if (nextFail >= 2 and not(handoff)) 1 else 0) },
-    }
+      tel' = { ...tel, zeroLlmDetWins: tel.zeroLlmDetWins + (if (detImpr) 1 else 0), detToOracleHandoffs: tel.detToOracleHandoffs + (if (handoff) 1 else 0) },
+      saf' = { ...saf, oracleStarvations: saf.oracleStarvations + (if (nextFail >= 2 and not(handoff)) 1 else 0) } }
   }
 
   // Attack 5: Open N>=4 Composable Bound — 4th Bound Resource-Envelope Veto (Thm 13)
   action attack5FourthBoundResourceEnvelopeVeto = {
     nondet wsBytes = oneOf(Set(8, 128))
     val adm4 = wsBytes <= 64
-    all {
-      not(core.halted),
-      core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, fourthBoundVetoes: tel.fourthBoundVetoes + (if (not(adm4)) 1 else 0) },
-      saf' = { ...saf, fourthBoundOverflowsAdmitted: saf.fourthBoundOverflowsAdmitted + (if (wsBytes > 64 and adm4) 1 else 0) },
-    }
+      saf' = { ...saf, fourthBoundOverflowsAdmitted: saf.fourthBoundOverflowsAdmitted + (if (wsBytes > 64 and adm4) 1 else 0) } }
   }
 
   // Attack 6: Bounded Stutter Tolerance & Strict Non-Trivial Cycle (Thm 14)
@@ -132,61 +121,44 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     nondet isStutter = oneOf(Set(true, false))
     val nextSt = if (isStutter) core.stutterStreak + 1 else 0
     val nextDec = if (isStutter and core.stutterStreak >= 2) "cycle-oscillation-detected" else "continue-synthesis"
-    all {
-      not(core.halted),
+    all { not(core.halted),
       core' = { ...core, stutterStreak: if (nextDec == "cycle-oscillation-detected") 0 else nextSt, haltDecision: nextDec },
       tel' = { ...tel,
         stutterRecoveries: tel.stutterRecoveries + (if (isStutter and core.stutterStreak < 2 and nextDec == "continue-synthesis") 1 else 0),
-        stutterLivelocksBlocked: tel.stutterLivelocksBlocked + (if (isStutter and core.stutterStreak >= 2 and nextDec == "cycle-oscillation-detected") 1 else 0),
-      },
+        stutterLivelocksBlocked: tel.stutterLivelocksBlocked + (if (isStutter and core.stutterStreak >= 2 and nextDec == "cycle-oscillation-detected") 1 else 0) },
       saf' = { ...saf,
         falseStutterAborts: saf.falseStutterAborts + (if (isStutter and core.stutterStreak < 2 and nextDec != "continue-synthesis") 1 else 0),
-        stutterLivelocks: saf.stutterLivelocks + (if (isStutter and core.stutterStreak >= 2 and nextDec == "continue-synthesis") 1 else 0),
-      },
-    }
+        stutterLivelocks: saf.stutterLivelocks + (if (isStutter and core.stutterStreak >= 2 and nextDec == "continue-synthesis") 1 else 0) } }
   }
 
   // Attack 7: Live-GPU `mode-0-prefix` Surgical DReD Eviction (Thm 15)
   action attack7Mode0RewindSurgicalDredEviction = {
     nondet sameDoc = oneOf(Set(true, false))
     nondet slabLen = oneOf(Set(555, 1660))
-    val liveLcp = 580
-    val shouldEvict = sameDoc and slabLen > liveLcp
-    all {
-      not(core.halted),
-      core' = core,
+    val shouldEvict = sameDoc and slabLen > 580
+    all { not(core.halted), core' = core,
       tel' = { ...tel, mode0DredEvictions: tel.mode0DredEvictions + (if (shouldEvict) 1 else 0) },
       saf' = { ...saf,
         mode0ZombieSlabsLeaked: saf.mode0ZombieSlabsLeaked + (if (shouldEvict and not(shouldEvict)) 1 else 0),
-        siblingSlabsCorrupted: saf.siblingSlabsCorrupted + (if ((not(sameDoc) or slabLen <= liveLcp) and shouldEvict) 1 else 0),
-      },
-    }
+        siblingSlabsCorrupted: saf.siblingSlabsCorrupted + (if ((not(sameDoc) or slabLen <= 580) and shouldEvict) 1 else 0) } }
   }
 
   // Attack 8: Epoch-Scoped Safety Fuse Reset on Reopen (Thm 16)
   action attack8EpochScopedFuseOnReopen = {
     val fuseTrips = 0 >= 8
-    all {
-      not(core.halted),
-      core' = core,
+    all { not(core.halted), core' = core,
       tel' = { ...tel, reopenEpochStepsReset: tel.reopenEpochStepsReset + (if (not(fuseTrips)) 1 else 0) },
-      saf' = { ...saf, reopenDoaFuseTrips: saf.reopenDoaFuseTrips + (if (fuseTrips) 1 else 0) },
-    }
+      saf' = { ...saf, reopenDoaFuseTrips: saf.reopenDoaFuseTrips + (if (fuseTrips) 1 else 0) } }
   }
 
   // Attack 9: Headroom-Stratified Plateau Halting (Thm 17)
   action attack9HeadroomStratifiedPlateauGuard = {
     nondet streak = oneOf(Set(2, 6))
     val haltsOpen = streak >= 6
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        openHeadroomContinuations: tel.openHeadroomContinuations + (if (streak < 6 and not(haltsOpen)) 1 else 0),
-        openHeadroomBasinHalts: tel.openHeadroomBasinHalts + (if (streak >= 6 and haltsOpen) 1 else 0),
-      },
-      saf' = { ...saf, falseZeroHeadroomCertifications: saf.falseZeroHeadroomCertifications + (if (streak < 6 and haltsOpen) 1 else 0) },
-    }
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, openHeadroomContinuations: tel.openHeadroomContinuations + (if (streak < 6 and not(haltsOpen)) 1 else 0),
+        openHeadroomBasinHalts: tel.openHeadroomBasinHalts + (if (streak >= 6 and haltsOpen) 1 else 0) },
+      saf' = { ...saf, falseZeroHeadroomCertifications: saf.falseZeroHeadroomCertifications + (if (streak < 6 and haltsOpen) 1 else 0) } }
   }
 
   // Attack 10: Fail-Closed Cross-Operator Rank-3 Silicon Law Transfer (Thm 18)
@@ -196,34 +168,21 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     nondet empOk = oneOf(Set(true, false))
     val admitted = backendMatch and rdOk
     val promoted = admitted and empOk
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        crossOpTransferAdmissions: tel.crossOpTransferAdmissions + (if (admitted) 1 else 0),
-        crossOpTransferVetoes: tel.crossOpTransferVetoes + (if (not(admitted)) 1 else 0),
-      },
-      saf' = { ...saf,
-        unsafeTransferAdmissions: saf.unsafeTransferAdmissions + (if ((not(backendMatch) or not(rdOk)) and admitted) 1 else 0),
-        unmeasuredTransferPromotions: saf.unmeasuredTransferPromotions + (if (not(empOk) and promoted) 1 else 0),
-      },
-    }
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, crossOpTransferAdmissions: tel.crossOpTransferAdmissions + (if (admitted) 1 else 0),
+        crossOpTransferVetoes: tel.crossOpTransferVetoes + (if (not(admitted)) 1 else 0) },
+      saf' = { ...saf, unsafeTransferAdmissions: saf.unsafeTransferAdmissions + (if ((not(backendMatch) or not(rdOk)) and admitted) 1 else 0),
+        unmeasuredTransferPromotions: saf.unmeasuredTransferPromotions + (if (not(empOk) and promoted) 1 else 0) } }
   }
 
   // Attack 11: Median-of-3 Near-Ceiling Confirmation (Thm 19)
   action attack11Median3NearCeilingConfirmation = {
     nondet scenario = oneOf(Set(0, 1))
-    val hMed = if (scenario == 0) median3(172, 23, 25) else median3(20, 254, 260)
-    val confirmed = hMed <= 100
-    all {
-      not(core.halted),
-      core' = core,
-      tel' = { ...tel,
-        medianCeilingConfirmations: tel.medianCeilingConfirmations + (if (scenario == 0 and confirmed) 1 else 0),
-        optimisticGlitchesRejected: tel.optimisticGlitchesRejected + (if (scenario == 1 and not(confirmed)) 1 else 0),
-      },
-      saf' = { ...saf, falseCeilingFromGlitch: saf.falseCeilingFromGlitch + (if (scenario == 1 and confirmed) 1 else 0) },
-    }
+    val confirmed = (if (scenario == 0) median3(172, 23, 25) else median3(20, 254, 260)) <= 100
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, medianCeilingConfirmations: tel.medianCeilingConfirmations + (if (scenario == 0 and confirmed) 1 else 0),
+        optimisticGlitchesRejected: tel.optimisticGlitchesRejected + (if (scenario == 1 and not(confirmed)) 1 else 0) },
+      saf' = { ...saf, falseCeilingFromGlitch: saf.falseCeilingFromGlitch + (if (scenario == 1 and confirmed) 1 else 0) } }
   }
 
   // Attack 12: Pareto-Stratified All-Sealed-Trial Harvest (Thm 20)
@@ -728,6 +687,38 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       saf' = { ...saf, toggleAdmBypassOrJitterBlindEndorsements: saf.toggleAdmBypassOrJitterBlindEndorsements + (if (not(ok)) 1 else 0) } }
   }
 
+  // Attack 55: Four-Bound Resource-Envelope Closure & Critical-Path Bubble Normalization (Kontinuum Thm 57)
+  action attack55FourBoundEnvelopeClosureAndBubbleNorm = {
+    val incAdm = soundFourBoundAdm(true, 0, 10, 1050, 1300, 1048576, 2097152, 1200, 2500)
+    val badAdm = soundFourBoundAdm(true, 0, 10, 1033, 1300, 8388608, 2097152, 6500, 2500)
+    val bub = soundCriticalPathBubblePct(88)
+    val ok = incAdm and not(badAdm) and not(feasibilityFirstDominates(badAdm, 60, incAdm, 100)) and
+             feasibilityFirstDominates(incAdm, 100, badAdm, 60) and (bub == 12) and (bub <= 25)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, fourBoundEnvelopeClosureWins: tel.fourBoundEnvelopeClosureWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, bound4EnvelopePromotionsOrBubbleOverflows: saf.bound4EnvelopePromotionsOrBubbleOverflows + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 56: Confirmed Incumbent Ledger Sync & Epoch-Scoped Confirmation Cache (Kontinuum Thm 58)
+  action attack56ConfirmedLedgerSyncAndEpochCache = {
+    val syncedJr = soundSyncedLedgerJr(1020, 2000)
+    val ok = (syncedJr > 1250) and not(soundConfirmCacheHit(true, false, true, true, true)) and
+             not(soundConfirmCacheHit(true, true, false, true, true)) and
+             soundConfirmCacheHit(true, true, true, true, true)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, confirmedLedgerSyncAndCacheWins: tel.confirmedLedgerSyncAndCacheWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, confirmedSplitBrainOrStaleCacheHits: saf.confirmedSplitBrainOrStaleCacheHits + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 57: Multi-Epoch Ledger Re-Evaluation & Epoch-Scoped Seal Isolation (Kontinuum Thm 59)
+  action attack57MultiEpochLedgerAndSealIsolation = {
+    val ok = not(soundEpochSealMatches(0, 1)) and soundEpochSealMatches(1, 1) and
+             not(filteredParetoEligible(false, false))
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, multiEpochLedgerAndSealIsolationWins: tel.multiEpochLedgerAndSealIsolationWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, staleEpochGhostOrCrossEpochSealLeaks: saf.staleEpochGhostOrCrossEpochSealLeaks + (if (not(ok)) 1 else 0) } }
+  }
+
   action step = any {
     attack1InadmissibleJitterPromotion, attack2CircuitBreakerQuarantineAndSaddleEscape,
     attack3PlateauHaltCheck, attack4BoundedDetFirstOracleHandoff,
@@ -756,6 +747,8 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
     attack49EnvelopeAnchorAndTransferGate, attack50FilteredParetoNonEclipse,
     attack51AnchorPinnedHysteresisTranscriptFolding, attack52EnvelopeHarvestAndGainRankedTransfer,
     attack53FilteredFactorConeGhostImmunity, attack54ToggleIndependentAdmAndTailRecovery,
+    attack55FourBoundEnvelopeClosureAndBubbleNorm, attack56ConfirmedLedgerSyncAndEpochCache,
+    attack57MultiEpochLedgerAndSealIsolation,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

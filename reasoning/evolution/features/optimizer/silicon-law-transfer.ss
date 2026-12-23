@@ -121,17 +121,9 @@
          (p99  (if (fl> tail 0.0) (flmax p50 tail) p50)))
     (fl/ p99 p50)))
 
-;; Joint Source-Spec RD + Tail-Jitter Envelope Gate (Theorem 54):
-;; Rejects harvesting trials that breach the active source spec's RD or tail-jitter budget.
+;; Joint Four-Bound Source-Spec Envelope Gate (RD + Tail-Jitter + ResourceEnvelope, Thms 54 & 57):
 (def (%sl-report-spec-admissible? (rep : OperatorEvalReport) spec) => :boolean
-  (let* ((rd-bud (exact->inexact (.@ spec max-abs-err-budget)))
-         (max-jr (exact->inexact (.@ spec max-tail-jitter-ratio)))
-         (obs-err (exact->inexact (OperatorEvalReport-max-abs-err rep)))
-         (obs-jr  (%sl-report-jitter rep)))
-    (if (and (%sl-report-passing? rep)
-             (fl<= obs-err rd-bud)
-             (or (fl<= max-jr 1.0) (fl<= obs-jr max-jr)))
-      #t #f)))
+  (operator-report-spec-admissible? rep spec))
 
 ;; Strict Pareto-Priority Comparator for Single-Axis Transfer Fallbacks (Theorem 54):
 ;; `(gain-ratio DESC, tail-jitter-ratio ASC, max-abs-err ASC)`.
@@ -161,10 +153,9 @@
                 (else (ins (cdr ys) (cons (car ys) acc))))))))))
 
 ;; Extract verified Rank-3 SHA-256 evidence seal digest for an exact trial config
-;; from `causal-lineage-session-estore` (fail-closed: returns `#f` unless taint-clean,
-;; 0-ULP/parity clean, and backed by a non-empty SHA-256 digest).
-(def (%sl-extract-seal-digest es (cfg : :list))
-  (let* ((qdig  (causal-opt-cfg-fp60 cfg))
+;; under active constraint epoch `crev` (strict epoch isolation, Thm 59).
+(def (%sl-extract-seal-digest es (cfg : :list) (crev : :fixnum := 0))
+  (let* ((qdig  (causal-opt-cfg-fp60 cfg crev))
          (cdig  (causal-opt-cfg-digest cfg))
          (entry (evidence-store-get es qdig cdig)))
     (and (evidence-entry? entry)
@@ -321,6 +312,7 @@
     (if (not (causal-lineage-session? lsess))
       0
       (let* ((es      (causal-lineage-session-estore lsess))
+             (crev    (causal-opt-idx-constraint-rev sess))
              (reports (opt-session-eval-reports-rev sess))
              (attrs   (diagnose-operator-factors spec inc-rep reports))
              (added   0))
@@ -332,7 +324,7 @@
                 (when (fl> gain 1.01)
                   (let* ((rcfg     (operator-config-merge axes (OperatorEvalReport-config-alist r) '()))
                          (seal-dig (and (not (causal-opt-hw-quarantined? sess rcfg))
-                                        (%sl-extract-seal-digest es rcfg))))
+                                        (%sl-extract-seal-digest es rcfg crev))))
                     (when (and (string? seal-dig) (fx> (string-length seal-dig) 0))
                       (let ((cdig    (causal-opt-cfg-digest rcfg))
                             (obs-err (exact->inexact (OperatorEvalReport-max-abs-err r)))

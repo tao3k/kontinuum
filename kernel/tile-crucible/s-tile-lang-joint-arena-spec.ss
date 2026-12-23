@@ -254,6 +254,7 @@
   (force-object
     (.o (:: @ [STileJointDecoderArenaAscendSpec.])
         ub-cap-bytes: ub-cap
+        max-pipe-bubble-pct: (if (fx<= ub-cap 65536) 30.0 25.0)
         sku: sku-sym)))
 
 ;; ============================================================================

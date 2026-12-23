@@ -103,6 +103,9 @@ module epistemic_halt_calculus_lib {
     envelopeHarvestAndGainRankedTransferWins: int,
     filteredFactorConeGhostImmunityWins: int,
     toggleIndependentAdmAndTailRecoveryWins: int,
+    fourBoundEnvelopeClosureWins: int,
+    confirmedLedgerSyncAndCacheWins: int,
+    multiEpochLedgerAndSealIsolationWins: int,
   }
 
   type SafetyViolations = {
@@ -167,6 +170,9 @@ module epistemic_halt_calculus_lib {
     inadmissibleHarvestOrDeclStarvations: int,
     ghostConeInflationOrInadmCerts: int,
     toggleAdmBypassOrJitterBlindEndorsements: int,
+    bound4EnvelopePromotionsOrBubbleOverflows: int,
+    confirmedSplitBrainOrStaleCacheHits: int,
+    staleEpochGhostOrCrossEpochSealLeaks: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -490,6 +496,28 @@ module epistemic_halt_calculus_lib {
   pure def soundTogglePlateauCode(allAdm: bool, openPlateau: bool): int =
     if (allAdm and openPlateau) 1 else if (not(allAdm) and openPlateau) 2 else 0
 
+  // Four-Bound Resource-Envelope Closure & Critical-Path Bubble Normalization (Kontinuum Thm 57)
+  pure def soundFourBoundAdm(
+    cleanBasic: bool, errM: int, rdM: int, jrM: int, maxJrM: int,
+    memB: int, maxWsB: int, bubBps: int, maxBubBps: int
+  ): bool =
+    cleanBasic and (errM <= rdM) and ((maxJrM <= 1000) or (jrM <= maxJrM)) and
+    ((maxWsB <= 0) or (memB <= maxWsB)) and ((maxBubBps <= 0) or (bubBps <= maxBubBps))
+
+  pure def soundCriticalPathBubblePct(domUtilPct: int): int =
+    if (domUtilPct >= 100) 0 else 100 - domUtilPct
+
+  // Confirmed Ledger Sync & Epoch-Keyed Confirmation Cache (Kontinuum Thm 58)
+  pure def soundSyncedLedgerJr(rawJrM: int, confJrM: int): int =
+    if (confJrM > rawJrM) confJrM else rawJrM
+
+  pure def soundConfirmCacheHit(sameCfg: bool, sameRev: bool, sameRd: bool, sameWs: bool, sameBub: bool): bool =
+    sameCfg and sameRev and sameRd and sameWs and sameBub
+
+  // Multi-Epoch Ledger Re-Evaluation & Epoch-Scoped Seal Isolation (Kontinuum Thm 59)
+  pure def soundEpochSealMatches(sealEpoch: int, activeEpoch: int): bool =
+    sealEpoch == activeEpoch
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -530,7 +558,8 @@ module epistemic_halt_calculus_lib {
     multiAnchorCascadeLivenessWins: 0, envelopeCalmAnchorAndTransferWins: 0,
     filteredParetoGhostNonEclipseWins: 0, hysteresisTranscriptFoldingWins: 0,
     envelopeHarvestAndGainRankedTransferWins: 0, filteredFactorConeGhostImmunityWins: 0,
-    toggleIndependentAdmAndTailRecoveryWins: 0,
+    toggleIndependentAdmAndTailRecoveryWins: 0, fourBoundEnvelopeClosureWins: 0,
+    confirmedLedgerSyncAndCacheWins: 0, multiEpochLedgerAndSealIsolationWins: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -560,7 +589,8 @@ module epistemic_halt_calculus_lib {
     exhaustedPrimaryAnchorStarvations: 0, jitterBlindAnchorOrTransferLeaks: 0,
     paretoGhostEclipseViolations: 0, transcriptUnboundedOrThrashViolations: 0,
     inadmissibleHarvestOrDeclStarvations: 0, ghostConeInflationOrInadmCerts: 0,
-    toggleAdmBypassOrJitterBlindEndorsements: 0,
+    toggleAdmBypassOrJitterBlindEndorsements: 0, bound4EnvelopePromotionsOrBubbleOverflows: 0,
+    confirmedSplitBrainOrStaleCacheHits: 0, staleEpochGhostOrCrossEpochSealLeaks: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -594,7 +624,8 @@ module epistemic_halt_calculus_lib {
     s.exhaustedPrimaryAnchorStarvations == 0, s.jitterBlindAnchorOrTransferLeaks == 0,
     s.paretoGhostEclipseViolations == 0, s.transcriptUnboundedOrThrashViolations == 0,
     s.inadmissibleHarvestOrDeclStarvations == 0, s.ghostConeInflationOrInadmCerts == 0,
-    s.toggleAdmBypassOrJitterBlindEndorsements == 0,
+    s.toggleAdmBypassOrJitterBlindEndorsements == 0, s.bound4EnvelopePromotionsOrBubbleOverflows == 0,
+    s.confirmedSplitBrainOrStaleCacheHits == 0, s.staleEpochGhostOrCrossEpochSealLeaks == 0,
   }
 
   pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
@@ -635,6 +666,7 @@ module epistemic_halt_calculus_lib {
     t.multiAnchorCascadeLivenessWins >= 1, t.envelopeCalmAnchorAndTransferWins >= 1,
     t.filteredParetoGhostNonEclipseWins >= 1, t.hysteresisTranscriptFoldingWins >= 1,
     t.envelopeHarvestAndGainRankedTransferWins >= 1, t.filteredFactorConeGhostImmunityWins >= 1,
-    t.toggleIndependentAdmAndTailRecoveryWins >= 1,
+    t.toggleIndependentAdmAndTailRecoveryWins >= 1, t.fourBoundEnvelopeClosureWins >= 1,
+    t.confirmedLedgerSyncAndCacheWins >= 1, t.multiEpochLedgerAndSealIsolationWins >= 1,
   }
 }

@@ -40,6 +40,14 @@
     ((ascend-910c) Ascend910CPhysics.)
     (else          Ascend910CPhysics.)))
 
+;; Critical-path dominant-pipe bubble percentage = `100 - max_p util(p)` in `[0, 100]`:
+;; avoids dividing the unnormalized 5-pipe wait sum by single-pipe wall time (`> 100%`, Thm 57).
+(def (%gantt-critical-path-bubble-pct gantt) => :flonum
+  (let ((dom (let lp ((us (.@ gantt pipe-utilizations)) (m 0.0))
+               (if (null? us) m
+                 (lp (cdr us) (flmax m (exact->inexact (cdar us))))))))
+    (flmax 0.0 (flmin 100.0 (fl- 100.0 dom)))))
+
 (def (%bench-report spec-id cfg bench fused? sku-sym diag-fused diag-unfused)
   (let* ((cert     (if fused? (.@ bench fused-cert) (.@ bench unfused-cert)))
          (lat-us   (exact->inexact
@@ -55,10 +63,7 @@
                         (.@ cert sram-safe?)
                         (.@ cert hygiene-clean?)
                         (.@ cert zero-ulp-safe?)))
-         (gantt    (.@ cert gantt))
-         (g-tot    (flmax 0.001 (exact->inexact (.@ gantt total-us))))
-         (g-bub    (exact->inexact (.@ gantt exposed-wait-bubble-us)))
-         (bub-pct  (fl* 100.0 (fl/ g-bub g-tot))))
+         (bub-pct  (%gantt-critical-path-bubble-pct (.@ cert gantt))))
     (make-operator-eval-report
       spec-id sku-sym cfg
       compile-ok?: #t
@@ -94,6 +99,7 @@
   (json-proto OperatorSpecProtoContract "./specs/gdn-chunk-wy-ascend.json"))
 
 (define-operator-spec STileGdnChunkWyAscendSpec. [GdnChunkWyAscendJson OperatorVerificationSpec.]
+  max-pipe-bubble-pct: 75.0
   .evaluate-candidate: %eval-gdn-chunk-wy-ascend)
 
 ;; ── 2. MLA Weight-Absorbed Latent Flash Super-Wave (`Std.Testing` Spec) ─────
@@ -115,6 +121,7 @@
   (json-proto OperatorSpecProtoContract "./specs/mla-absorbed-ascend.json"))
 
 (define-operator-spec STileMlaAbsorbedAscendSpec. [MlaAbsorbedAscendJson OperatorVerificationSpec.]
+  max-pipe-bubble-pct: 75.0
   .evaluate-candidate: %eval-mla-absorbed-ascend)
 
 ;; ── 3. Sparse MoE Grouped 16x16 Cube Super-Wave (`Std.Testing` Spec) ────────
@@ -135,6 +142,7 @@
   (json-proto OperatorSpecProtoContract "./specs/moe-grouped-ascend.json"))
 
 (define-operator-spec STileMoeGroupedAscendSpec. [MoeGroupedAscendJson OperatorVerificationSpec.]
+  max-pipe-bubble-pct: 50.0
   .evaluate-candidate: %eval-moe-grouped-ascend)
 
 ;; ── 4. Cross-Layer Persistent Super-Wave (`Std.Testing` Spec, 31.09) ────────
@@ -275,8 +283,7 @@
          (gb-s       (if (and adm? (fl> wave-us 1.0e-6))
                        (fl/ (exact->inexact hbm-bytes) (fl* wave-us 1000.0))
                        0.0))
-         (g-tot      (flmax 0.001 sim-us))
-         (bub-pct    (fl* 100.0 (fl/ (exact->inexact (.@ gantt exposed-wait-bubble-us)) g-tot)))
+         (bub-pct    (%gantt-critical-path-bubble-pct gantt))
          (diag       (cond
                        (adm?
                         (string-append "ADMIT:l2_512b=" (if l2-ok? "aligned" "sub512_rmw")

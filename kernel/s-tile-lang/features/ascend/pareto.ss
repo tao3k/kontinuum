@@ -160,6 +160,7 @@
         wave-total-us: wave-us
         overlap-efficiency-pct: (.@ gantt overlap-efficiency-pct)
         exposed-wait-bubble-us: (.@ gantt exposed-wait-bubble-us)
+        pipe-utilizations: (.@ gantt pipe-utilizations)
         sync-mode: (.@ gantt sync-mode)
         pipe-safe?: pipe-ok?
         zero-ulp-safe?: ulp-ok?

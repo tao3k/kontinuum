@@ -46,6 +46,7 @@
   causal-opt-hw-quarantine-fp60
   causal-opt-hw-quarantined?
   causal-opt-mark-hw-quarantine!
+  causal-opt-idx-constraint-rev
   causal-opt-last-constraint-rev-iter
   causal-opt-taboo-key
   causal-opt-taboo-fp60
@@ -117,6 +118,8 @@
   (if (epistemic-org-graph-index? idx)
     (length (epistemic-index-sexpr-select-node-ids idx '(tag "opt_constraint") (causal-opt-mvcc-ctx iter)))
     0))
+(def (causal-opt-idx-constraint-rev (sess : opt-session)) => :fixnum
+  (%cc-idx-constraint-rev (opt-session-causal-index sess) (opt-session-iteration sess)))
 (def (causal-opt-last-constraint-rev-iter (sess : opt-session)) => :fixnum
   (let ((idx (opt-session-causal-index sess)))
     (if (not (epistemic-org-graph-index? idx)) 0
@@ -221,14 +224,16 @@
                             (iter : :fixnum)
                             (spec-id : :string)
                             (cand-cfg : :list)
-                            (cand-rep : OperatorEvalReport)) => :void
+                            (cand-rep : OperatorEvalReport)
+                            (crev : :fixnum := 0)) => :void
   (let* ((es      (causal-lineage-session-estore lsess))
-         (qdig    (causal-opt-cfg-fp60 cand-cfg))
+         (qdig    (causal-opt-cfg-fp60 cand-cfg crev))
          (prod    (make-producer-digest 1 0 1 1))
          (ok?     (and (OperatorEvalReport-compile-ok? cand-rep)
                        (OperatorEvalReport-audit-ok? cand-rep)
                        (OperatorEvalReport-parity-ok? cand-rep)))
          (payload (list (cons 'iteration iter)
+                        (cons 'constraint-rev crev)
                         (cons 'cfg cand-cfg)
                         (cons 'lat-us (OperatorEvalReport-latency-us cand-rep))
                         (cons 'bw-gb-s (OperatorEvalReport-achieved-gb-s cand-rep))
@@ -344,12 +349,12 @@
          (passed?  (and (OperatorEvalReport-compile-ok? cand-rep)
                         (OperatorEvalReport-audit-ok? cand-rep)
                         (OperatorEvalReport-parity-ok? cand-rep))))
-    ;; Pillar 2 (`Reasoning.evidence`): Seal Rank-3 measurement report
-    (%seal-trial-evidence! lsess iter spec-id cand-cfg cand-rep)
+    ;; Pillar 2 (`Reasoning.evidence`): Seal Rank-3 measurement report under active epoch `crev` (Thm 59)
     ;; Pillar 3 (`Reasoning.lineage`): Step lineage DAG + immortal `noneOf` ban on EXACT full config ONLY
     ;; (Context-conditioned single-factor taboos live in Pillar 1 TemporalCausality DReD so enabling
     ;; promotions automatically retract stale taboos while keeping exact failing configs immortally banned!)
     (let ((crev (%cc-idx-constraint-rev idx iter)))
+      (%seal-trial-evidence! lsess iter spec-id cand-cfg cand-rep crev)
       (causal-lineage-step-and-seal! lsess (if promoted? 0 1) iter (not promoted?))
       (causal-lineage-ban-fingerprint!
         lsess (causal-opt-cfg-fp60 cand-cfg crev)
