@@ -798,17 +798,30 @@
                   (check (emmu-arena-live-blocks arena-d) => 0))
 
                 ;; (b1) Full end-to-end 16-block Arena-to-Arena `zero-ulp-exact` (`raw-floor-q16 = 65536`) relay:
-                ;;      16:1 single doorbell, bit-for-bit exact across COW prefix + private tail, O(1) COW fork!
-                (let* ((r-ok (cluster-relay-staging-pd-seq!
+                ;;      16:1 single doorbell, SINGLE end-to-end 4D credit lease (delta acquires == 1, 0 TOCTOU),
+                ;;      bit-for-bit exact across COW prefix + private tail, O(1) COW fork!
+                (let* ((acq-before (%aget (credit-ledger-stats ledger) 'total-acquires))
+                       (r-ok (cluster-relay-staging-pd-seq!
                                cs "rel-ok-exact" need p-seq arena-d 0 65536 #f 400 500 10
                                target-node-id: "rel-dec"
                                max-seq-blocks: 24
                                prompt-hashes: '("relh-0" "relh-1")
                                require-0ulp?: #t))
+                       (acq-after (%aget (credit-ledger-stats ledger) 'total-acquires))
                        (dseq (cluster-staging-pd-relay-result-decode-seq r-ok)))
                   (check (cluster-staging-pd-relay-result-status r-ok) => 'ok-relayed)
+                  (check (fx- acq-after acq-before) => 1)
                   (check (cluster-staging-pd-relay-result-blocks-relayed r-ok) => 16)
                   (check (cluster-staging-pd-relay-result-doorbells-rung r-ok) => 1)
+                  ;; Credit-exhausted pre-TX gate: 0 doorbells, 0 orphaned ring frames, 0 Decode arena touch!
+                  (let* ((need-huge '((host-mb . 99999) (device-mb . 99999) (batch-slots . 1) (kv-pages . 16)))
+                         (r-nocred  (cluster-relay-staging-pd-seq!
+                                      cs "rel-nocred" need-huge p-seq arena-d 64 65536 #f 400 500 10
+                                      target-node-id: "rel-dec" require-0ulp?: #t)))
+                    (check (cluster-staging-pd-relay-result-status r-nocred) => 'fail-closed-credit-unavailable)
+                    (check (cluster-staging-pd-relay-result-doorbells-rung r-nocred) => 0)
+                    (check (cluster-staging-pd-relay-result-tx-result r-nocred) => #f)
+                    (check (cluster-staging-pd-relay-result-all-conserved? r-nocred) => #t))
                   ;; Zero-alloc direct `out-offs`/`out-flens` fast-ring meta writeback allocates 0 receipt structs!
                   (check (vector-length
                            (staging-batch-tx-receipt-receipts

@@ -363,9 +363,9 @@
        (risk-mnats : :integer := 0)
        (peer-slot-override : :t := #f)
        (chunk-cap : :fixnum := +staging-batch-max-wrs+) (collect-receipts? : :boolean := #t)
-       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f)) => staging-batch-tx-receipt
+       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (count-opt : :fixnum := -1)) => staging-batch-tx-receipt
   (using (t tr :- staging-ensemble-wire-transport)
-    (let ((n (vector-length slabs-vec)))
+    (let ((n (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
       (cond
         ((fx<= n 0)
          (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 '#()))
@@ -469,10 +469,10 @@
        (flops : :integer := 1000000) (latency-us : :flonum := 10.0) (achieved-gb-s : :flonum := 4.0)
        (peer-slot-override : :t := #f) (congestion-level : :fixnum := 0)
        (max-batch-wrs : :fixnum := +staging-batch-max-wrs+) (collect-receipts? : :boolean := #f)
-       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f)) => staging-batch-tx-receipt
+       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (count-opt : :fixnum := -1)) => staging-batch-tx-receipt
   (unless (pd-staging-handoff-coordinator? coord)
     (error "pd-staging-dispatch-kv-batch-handoff!: expected pd-staging-handoff-coordinator" coord))
-  (let ((n (vector-length slabs-vec)))
+  (let ((n (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
     (if (fx<= n 0)
       (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 '#())
       (let* ((tr (pd-staging-handoff-coordinator-transport coord))
@@ -491,7 +491,7 @@
                   (br    (staging-wire-transport-send-encoded-kv-batch!
                            tr peer-did actor-name "pd-delta-kv-batch" sid block-idx-base
                            (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk
-                           collect-receipts? out-offs-opt out-flens-opt))
+                           collect-receipts? out-offs-opt out-flens-opt n))
                   (ok-n  (fx+ (staging-batch-tx-receipt-fast-blocks br) (staging-batch-tx-receipt-ip-escaped-blocks br)))
                   (saved (staging-batch-tx-receipt-shannon-bytes-saved br)))
              (when (fx> ok-n 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af coord) ok-n (memory-order acquire-release)))

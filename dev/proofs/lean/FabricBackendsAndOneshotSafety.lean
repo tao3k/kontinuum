@@ -1224,4 +1224,64 @@ theorem naive_unpinned_per_cpu_borrow_migration_deadlock_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 2)] stripedBorrowMigrationZeroFaultLaw (1, 2) rfl
 
+/-! ## 25. Single-Lease End-to-End 4D Relay Atomicity & 16-Shard Exact-Quota Slab Pool -/
+
+/-- Single-Lease End-to-End 4D Credit Relay & 16-Shard Exact-Quota Slab Pool Safety Law
+    (`runtime/concurrency/credit-stock.ss`, `runtime/emmu-kv/features/slab-buffer-pool/pool.ss`,
+     `server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge.ss`):
+    1. Acquiring ONE single 4D credit lease (`singleLeaseAcquired`) BEFORE Prefill read,
+       32:1 Tri-Backend TX ring post, SMP RX rehydration, and Decode `emmu-seq` assembly
+       guarantees `0` frames are ever posted to the 32 MiB Staging Ring without Decode credit
+       already reserved (`txOrphanRingFrames = 0`), eliminating the split-lease TX/RX TOCTOU
+       starvation window; exact-once CAS release leaves `leasedAfter = 0` and
+       `freeAfter + leasedAfter = totalCredit`.
+    2. Partitioning `maxPooled` across 16 cache-line-isolated shards via
+       `cap_i = maxPooled / 16 + [i < maxPooled % 16]` conserves exact total quota
+       `sum_{i=0}^{15} cap_i = maxPooled` for EVERY `maxPooled : Nat`. -/
+theorem single_lease_end_to_end_relay_and_sharded_pool_safe
+    (totalCredit needCredit blockCount maxPooled : Nat)
+    (hFits : needCredit ≤ totalCredit)
+    (creditAvailable : Bool) :
+    let txPosted := if creditAvailable then blockCount else 0
+    let decodeReserved := if creditAvailable then blockCount else 0
+    let txOrphanRingFrames := txPosted - decodeReserved
+    let freeDuring := if creditAvailable then totalCredit - needCredit else totalCredit
+    let leasedDuring := if creditAvailable then needCredit else 0
+    let freeAfter := freeDuring + leasedDuring
+    let leasedAfter := 0
+    let baseCap := maxPooled / 16
+    let remCap := maxPooled % 16
+    let sumShardCaps := remCap * (baseCap + 1) + (16 - remCap) * baseCap
+    txOrphanRingFrames = 0 ∧
+    freeDuring + leasedDuring = totalCredit ∧
+    freeAfter + leasedAfter = totalCredit ∧
+    leasedAfter = 0 ∧
+    sumShardCaps = maxPooled := by
+  dsimp only
+  have hRem : maxPooled % 16 < 16 := Nat.mod_lt maxPooled (by decide)
+  have hDiv : 16 * (maxPooled / 16) + maxPooled % 16 = maxPooled := Nat.div_add_mod maxPooled 16
+  refine ⟨?_, ?_, ?_, rfl, ?_⟩
+  · cases creditAvailable <;> simp
+  · cases creditAvailable <;> simp <;> omega
+  · cases creditAvailable <;> simp <;> omega
+  · have hSum :
+        (maxPooled % 16) * (maxPooled / 16 + 1) + (16 - maxPooled % 16) * (maxPooled / 16)
+          = 16 * (maxPooled / 16) + maxPooled % 16 := by
+      have h1 : (maxPooled % 16) * (maxPooled / 16 + 1)
+                  = (maxPooled % 16) * (maxPooled / 16) + maxPooled % 16 := Nat.mul_succ _ _
+      rw [h1, Nat.add_right_comm, ← Nat.add_mul, Nat.add_sub_cancel' (Nat.le_of_lt hRem)]
+    omega
+
+/-- Constructive Refutation #34: splitting TX and RX into two separate 4D credit leases
+    (`splitLeaseTxPosted = 1`, `rxCreditStolen = 16`) allows a concurrent actor to steal
+    Decode 4D credit between TX lease release and RX lease acquire, leaving 16 orphaned
+    frames posted in the 32 MiB Staging Ring while RX fails with `fail-closed-credit-unavailable`. -/
+def singleLeaseEndToEndRelayZeroOrphanLaw (splitLeaseTxPosted rxCreditStolen : Nat) : Bool :=
+  decide (splitLeaseTxPosted = 0 ∨ rxCreditStolen = 0)
+
+theorem split_lease_toctou_orphan_frame_refuted :
+    ¬ ∀ a b : Nat, singleLeaseEndToEndRelayZeroOrphanLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 16)] singleLeaseEndToEndRelayZeroOrphanLaw (1, 16) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

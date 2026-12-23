@@ -254,17 +254,19 @@
        latency-us: (latency-us : :flonum := 10.0)
        achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
        max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
+       count: (count-opt : :fixnum := -1)
        collect-receipts?: (collect-receipts? : :boolean := #f)
        out-offs: (out-offs : :t := #f)
        out-flens: (out-flens : :t := #f))
   => cluster-staging-pd-batch-result
   (let ((fsess  (cluster-staging-federation-session cs))
-        (ledger (cluster-credit-ledger cs)))
+        (ledger (cluster-credit-ledger cs))
+        (n      (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
     (cond
       ((not (staging-federation-session? fsess))
        (make-cluster-staging-pd-batch-result
          'fail-closed-no-federation #f #f #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger)))
-      ((fx<= (vector-length slabs-vec) 0)
+      ((fx<= n 0)
        (make-cluster-staging-pd-batch-result
          'fail-closed-empty target-node-id #f #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger)))
       ((> risk-mnats +staging-law3-risk-cap-mnats+)
@@ -297,35 +299,36 @@
                  (make-cluster-staging-pd-batch-result
                    'fail-closed-credit-unavailable nid wdid #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger))
                  (let* ((rel-cnt-af (make-atomic-fxbox 0))
-                        (release!   (%make-credit-release-once! ledger wk (:- lease credit-lease) rel-cnt-af))
-                        (coord      (staging-federation-session-coordinator fs)))
+                        (release!   (%make-credit-release-once! ledger wk (:- lease credit-lease) rel-cnt-af)))
                    (atomic-fxbox-fetch-add! (cluster-worker-inflight-b wk) 1 (memory-order acquire-release))
                    (with-cleanup-fast
                      (release!)
-                     (let* ((br  (pd-staging-dispatch-kv-batch-handoff!
-                                   coord wdid (string-append nid "/kv") block-idx-base slabs-vec
-                                   raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-                                   flops latency-us achieved-gb-s #f 0 max-batch-wrs collect-receipts?
-                                   out-offs out-flens))
-                            (bst (staging-batch-tx-receipt-status br))
-                            (ok? (and (or (eq? bst 'ok-chained-fast)
-                                          (eq? bst 'ok-mixed-escape)
-                                          (eq? bst 'ok-ip-escape))
-                                      (federation-peer-authenticated? fs wdid)))
-                            (fst (cond
-                                   (ok? bst)
-                                   ((or (eq? bst 'ok-chained-fast) (eq? bst 'ok-mixed-escape) (eq? bst 'ok-ip-escape))
-                                    'fail-closed-revoked-midflight)
-                                   (else bst))))
+                     (let* ((fres (federation-authenticated-pd-batch-dispatch!
+                                    fs wdid (string-append nid "/kv") block-idx-base slabs-vec
+                                    raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                    flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s
+                                    max-batch-wrs: max-batch-wrs count: n
+                                    collect-receipts?: collect-receipts? out-offs: out-offs out-flens: out-flens))
+                            (fst0 (staging-federation-dispatch-result-status fres))
+                            (br0  (staging-federation-dispatch-result-backend-result fres))
+                            (has? (staging-batch-tx-receipt? br0))
+                            (br   (and has? (:- br0 staging-batch-tx-receipt)))
+                            (ok?  (and has? (or (eq? fst0 'ok) (eq? fst0 'ok-ip-escape))))
+                            (fst  (cond
+                                    ((and has? (eq? fst0 'ok)) (staging-batch-tx-receipt-status br))
+                                    ((and has? (eq? fst0 'ok-ip-escape))
+                                     (let ((bst (staging-batch-tx-receipt-status br)))
+                                       (if (eq? bst 'ok-mixed-escape) 'ok-mixed-escape 'ok-ip-escape)))
+                                    (else fst0))))
                        (release!)
                        (when ok?
                          (atomic-fxbox-fetch-add! (cluster-worker-served-b wk) 1 (memory-order relaxed))
                          (%merge-worker-warm-hashes! cs nid prompt-hashes))
                        (make-cluster-staging-pd-batch-result
-                         fst nid wdid br
-                         (staging-batch-tx-receipt-doorbells-rung br)
-                         (staging-batch-tx-receipt-wrs-posted br)
-                         (staging-batch-tx-receipt-shannon-bytes-saved br)
+                         fst nid wdid br0
+                         (if has? (staging-batch-tx-receipt-doorbells-rung br) 0)
+                         (if has? (staging-batch-tx-receipt-wrs-posted br) 0)
+                         (if has? (staging-batch-tx-receipt-shannon-bytes-saved br) 0)
                          #t (fx= (atomic-fxbox-ref rel-cnt-af (memory-order acquire)) 1)
                          (credit-ledger-all-conserved? ledger))))))))))))))
 

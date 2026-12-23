@@ -13,7 +13,8 @@
 ;;;   - Direct native `:std/sync/concurrent` `ConcurrentTable` (zero mutex fallback),
 ;;;     Lever E compliant (zero `server/` or `csrc/` FFI), zero `thread-sleep!`.
 
-(import :std/sync/concurrent
+(import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         "./continuation-registry.ss"
@@ -132,14 +133,22 @@
   ((node-id : :string) (mu : :t)
    (total : stock-4d) (free : stock-4d) (leased : stock-4d)
    (warm-leases :~ hash-table?)
+   (conserved-b : AtomicFxBox)
    (stat-acquires : :object) (stat-rejects : :object)
    (stat-releases : :object) (stat-double-rel : :object)
    (stat-hibernations : :object) (stat-rehydrations : :object)
    (stat-freed-dev-mb : :object) (stat-freed-kv-pages : :object))
   final: #t)
 
+(def (%sync-slot-conserved! (sl : node-credit-slot)) => :void
+  (using (s sl :- node-credit-slot)
+    (atomic-fxbox-set! s.conserved-b
+      (if (stock-4d-conserved? s.total s.free s.leased) 1 0)
+      (memory-order release)))
+  (void))
+
 (defstruct credit-ledger
-  ((slots-ct : :object) (reg-mu : :t) (node-ids : :list)
+  ((slots-ct : :object) (reg-mu : :t) (node-ids : :list) (node-ids-ab : AtomicBox)
    (next-ticket-b : :object) (total-acquires-b : :object)
    (total-hibernations-b : :object) (total-rejects-b : :object))
   final: #t)
@@ -147,7 +156,7 @@
 (def (new-credit-ledger (min-buckets : :fixnum := 64)) => credit-ledger
   (make-credit-ledger
     (make-concurrent-table (fxmax 16 min-buckets) equal? equal?-hash)
-    (make-completion-fifo-gate 'kont-credit-reg) '()
+    (make-completion-fifo-gate 'kont-credit-reg) '() (make-atomic-box '())
     (make-fx-counter 1) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)))
 
 (def (credit-ledger-set-capacity! (ledger : credit-ledger) (node-id : :string) (cap : stock-4d))
@@ -159,19 +168,25 @@
         (using (sl (:- existing node-credit-slot) :- node-credit-slot)
           (if (with-completion-fifo-gate sl.mu
                 (let ((ok? (stock-4d-fits? sl.leased cap)))
-                  (when ok? (set! sl.total cap) (set! sl.free (stock-4d-debit cap sl.leased)))
+                  (when ok?
+                    (set! sl.total cap)
+                    (set! sl.free (stock-4d-debit cap sl.leased))
+                    (%sync-slot-conserved! sl))
                   ok?))
             #t #f))
         (let* ((fresh (make-node-credit-slot
                         node-id (make-completion-fifo-gate 'kont-credit)
-                        cap cap stock-4d-zero (make-hash-table-eq)
+                        cap cap stock-4d-zero (make-hash-table-eq) (make-atomic-fxbox 1)
                         (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
                         (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)))
                (slot (%ct-get-or-create! lg.slots-ct node-id (lambda () fresh))))
           (if (eq? slot fresh)
             (begin
               (with-completion-fifo-gate lg.reg-mu
-                (unless (member node-id lg.node-ids) (set! lg.node-ids (cons node-id lg.node-ids))))
+                (unless (member node-id lg.node-ids)
+                  (let ((nxt (cons node-id lg.node-ids)))
+                    (set! lg.node-ids nxt)
+                    (atomic-box-set! lg.node-ids-ab nxt (memory-order release)))))
               #t)
             (credit-ledger-set-capacity! ledger node-id cap)))))))
 
@@ -188,17 +203,15 @@
     (and raw (using (sl (:- raw node-credit-slot) :- node-credit-slot)
                (with-completion-fifo-gate sl.mu sl.leased)))))
 
+;; Lock-free linearizable conservation read (`conserved-b` updated atomically inside every `sl.mu` commit).
 (def (credit-ledger-node-conserved? (ledger : credit-ledger) (node-id : :string)) => :boolean
   (let ((raw (concurrent-table-ref (credit-ledger-slots-ct ledger) node-id #f)))
     (if (not raw) #t
-      (using (sl (:- raw node-credit-slot) :- node-credit-slot)
-        (if (with-completion-fifo-gate sl.mu
-              (stock-4d-conserved? sl.total sl.free sl.leased))
-          #t #f)))))
+      (fx= (atomic-fxbox-ref (node-credit-slot-conserved-b (:- raw node-credit-slot)) (memory-order acquire)) 1))))
 
 (def (credit-ledger-all-conserved? (ledger : credit-ledger)) => :boolean
   (using (lg ledger :- credit-ledger)
-    (let ((nids (:- (with-completion-fifo-gate lg.reg-mu lg.node-ids) :list)))
+    (let ((nids (:- (atomic-box-ref lg.node-ids-ab (memory-order acquire)) :list)))
       (let lp ((xs nids)) => :boolean
         (cond ((null? xs) #t)
               ((not (credit-ledger-node-conserved? ledger (car xs))) #f)
@@ -248,6 +261,7 @@
               (hash-remove! s.warm-leases (credit-lease-ticket-id v))
               (set! s.free (stock-4d-add s.free rec))
               (set! s.leased (stock-4d-debit s.leased rec))
+              (%sync-slot-conserved! sl)
               (fx-counter-add! s.stat-hibernations 1)
               (fx-counter-add! s.stat-freed-dev-mb (stock-4d-device-mb rec))
               (fx-counter-add! s.stat-freed-kv-pages (stock-4d-kv-pages rec))
@@ -308,6 +322,7 @@
                                                               (make-fx-counter +LEASE-ACTIVE+) cont-id reg desc)))
                                   (set! sl.free (stock-4d-debit sl.free need))
                                   (set! sl.leased (stock-4d-add sl.leased need))
+                                  (%sync-slot-conserved! sl)
                                   (when hibernatable? (hash-put! sl.warm-leases tid ls))
                                   (fx-counter-add! sl.stat-acquires 1)
                                   (fx-counter-add! lg.total-acquires-b 1)
@@ -328,12 +343,14 @@
                     (hash-remove! sl.warm-leases ls.ticket-id)
                     (set! sl.free (stock-4d-add sl.free ls.amount))
                     (set! sl.leased (stock-4d-debit sl.leased ls.amount))
+                    (%sync-slot-conserved! sl)
                     (fx-counter-add! sl.stat-releases 1)
                     #t)
                    ((and (fx= st +LEASE-HIBERNATED+) (%cas-eq! ls.state-b +LEASE-HIBERNATED+ +LEASE-RELEASED+))
                     (let ((rem (%host-remainder ls.amount)))
                       (set! sl.free (stock-4d-add sl.free rem))
                       (set! sl.leased (stock-4d-debit sl.leased rem))
+                      (%sync-slot-conserved! sl)
                       (fx-counter-add! sl.stat-releases 1)
                       #t))
                    (else
@@ -358,6 +375,7 @@
                           (begin
                             (set! sl.free (stock-4d-debit sl.free rec))
                             (set! sl.leased (stock-4d-add sl.leased rec))
+                            (%sync-slot-conserved! sl)
                             (when ls.hibernatable? (hash-put! sl.warm-leases ls.ticket-id ls))
                             (fx-counter-add! sl.stat-rehydrations 1)
                             #t)

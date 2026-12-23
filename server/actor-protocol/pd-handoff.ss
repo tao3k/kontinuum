@@ -521,7 +521,8 @@
                                                                 (b0   (:- (caar resolved) :fixnum))
                                                                 (fres (federation-authenticated-pd-batch-dispatch!
                                                                         fsess d-did kv-aname b0 svec
-                                                                        (if eff-0ulp? 65536 32768) #t 400 500 10))
+                                                                        (if eff-0ulp? 65536 32768) #t 400 500 10
+                                                                        collect-receipts?: #f))
                                                                 (fst  (staging-federation-dispatch-result-status fres))
                                                                 (bres (staging-federation-dispatch-result-backend-result fres)))
                                                            (set! staging-hw-route
