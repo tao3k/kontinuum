@@ -974,6 +974,28 @@
                       (check (cdr (assq 'inflight-tickets st)) => 0)
                       (check (cdr (assq 'inflight-arena-slots st)) => 0)
                       (close-staging-ensemble-wire-transport! tr-sb))))
+                ;; (g) Single-workbook fused C11 `mmap` TX: strictly 1 workbook acquire (NOT 2!),
+                ;;     10-QP overflow direct IP escape (`0` doorbells), and `0` leaked slots/tickets.
+                (let* ((sep   (staging-ensemble-wire-transport-staging-ep tr))
+                       (wb0   (staging-batch-workbook-pool-stats))
+                       (w0    (+ (cdr (assq 'hits wb0)) (cdr (assq 'misses wb0))))
+                       (sl8   (make-vector 8 (make-u8vector 2048 #x44)))
+                       (br-m  (staging-wire-transport-send-encoded-kv-batch!
+                                tr "did:kont:rel-dec" "rel-dec" "fused-mmap-fast" 5 0 'zero-ulp-exact sl8 0 0 8 #f))
+                       (wb1   (staging-batch-workbook-pool-stats))
+                       (w1    (+ (cdr (assq 'hits wb1)) (cdr (assq 'misses wb1))))
+                       (br-mq (staging-wire-transport-send-encoded-kv-batch!
+                                tr "did:kont:rel-dec" "rel-dec" "fused-mmap-qp11" 6 0 'calm sl8 0 11 8 #f))
+                       (st    (staging-transport-stats sep)))
+                  (check (staging-batch-tx-receipt-status br-m) => 'ok-chained-fast)
+                  (check (staging-batch-tx-receipt-fast-blocks br-m) => 8)
+                  (check (staging-batch-tx-receipt-doorbells-rung br-m) => 1)
+                  (check (- w1 w0) => 1)
+                  (check (staging-batch-tx-receipt-status br-mq) => 'ok-ip-escape)
+                  (check (staging-batch-tx-receipt-ip-escaped-blocks br-mq) => 8)
+                  (check (staging-batch-tx-receipt-doorbells-rung br-mq) => 0)
+                  (check (cdr (assq 'inflight-tickets st)) => 0)
+                  (check (cdr (assq 'inflight-arena-slots st)) => 0))
                 ;; 8-thread topology-sharded slab pool + 3-state `released-b` (`0->1` fast vs `0->2->1` fork) stress!
                 (let ((sh-arena (emmu-arena-create 256 256)))
                   (with-cleanup-fast

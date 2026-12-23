@@ -384,7 +384,8 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "shardedCreditOrBorrowWriteFaults", ty := .int, init := .int 0 },
           { name := "directDecodeOrFreestackFaults", ty := .int, init := .int 0 },
           { name := "shardedSlabPoolOrBorrowTxFaults", ty := .int, init := .int 0 },
-          { name := "directRingTxOrEscapeFaults", ty := .int, init := .int 0 } ],
+          { name := "directRingTxOrEscapeFaults", ty := .int, init := .int 0 },
+          { name := "fusedMmapTxOrFairShareFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "postBatchedDoorbell",
             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
@@ -442,7 +443,9 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "stepShardedSlabPoolAndBorrowTx",
             updates := [("shardedSlabPoolOrBorrowTxFaults", .int 0)] },
           { name := "stepDirectIntoRingTxAndEscape",
-            updates := [("directRingTxOrEscapeFaults", .int 0)] } ],
+            updates := [("directRingTxOrEscapeFaults", .int 0)] },
+          { name := "stepFusedMmapTxAndFairShare",
+            updates := [("fusedMmapTxOrFairShareFaults", .int 0)] } ],
       QntSpec.addInvariants
         [ { name := "invRoceZeroPfcAndDoorbellAmortized",
             expr := .conj
@@ -467,6 +470,7 @@ def roceIbFabricMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "directDecodeOrFreestackFaults") (.int 0),
                 QntExpr.eq (v "shardedSlabPoolOrBorrowTxFaults") (.int 0),
                 QntExpr.eq (v "directRingTxOrEscapeFaults") (.int 0),
+                QntExpr.eq (v "fusedMmapTxOrFairShareFaults") (.int 0),
                 QntExpr.ge (v "rocePendingWrs") (.int 0),
                 QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]

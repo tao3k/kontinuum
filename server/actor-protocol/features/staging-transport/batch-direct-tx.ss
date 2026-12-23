@@ -27,7 +27,9 @@
                  +interconnect-status-uc-dropped+ +interconnect-status-qp-cap-evict+ +interconnect-status-ring-full+
                  interconnect-ep-post-doorbell! interconnect-ep-read-doorbell-stats)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-b2-base+ +staging-b3-base+
                  +staging-envelope-bytes+ +staging-kind-pd-capsule+ +staging-law3-risk-cap-mnats+
+                 staging-arena-geometry staging-arena-geometry-b0-inuse-masks staging-arena-geometry-b1-inuse-masks
                  staging-select-bucket-class staging-bucket-frame-bytes staging-bucket-max-payload
                  staging-compute-payload-fnv64-limbs staging-pack-capsule-header-limbs!
                  staging-arena-acquire-tx-offset! staging-arena-release-tx-offset!)
@@ -36,10 +38,10 @@
                  oneshot-ticket-consume-status! oneshot-ticket-release! oneshot-ticket-harvest-batch!)
         "./objects.ss" "./ensemble-wire-adapter.ss")
 
-(export +staging-batch-max-wrs+ +batch-coop-max-yields+
+(export +staging-batch-max-wrs+ +batch-coop-max-yields+ +batch-smp-min-bytes+ +batch-smp-quant-min-bytes+
         (struct-out staging-batch-tx-receipt)
         (struct-out staging-batch-workbook)
-        %batch-inflight-af %batch-run-smp-slices!
+        %batch-inflight-af %batch-run-smp-slices! %batch-effective-chunk-cap %u32-limbs->u64
         %acquire-batch-workbook! %release-batch-workbook!
         staging-batch-workbook-pool-stats
         %batch-tag-hash32 %batch-stamp-slab-prefix! %batch-await-all-tickets!
@@ -50,8 +52,25 @@
 
 (def +staging-batch-max-wrs+ 32)
 (def +batch-coop-max-yields+ 65536)
+;; Geometry-derived native -O2 SMP fan-out floors (avoid 3-thread spawn overhead on small <=32 KiB bursts).
+(def +batch-smp-quant-min-bytes+ (staging-bucket-frame-bytes 1))
+(def +batch-smp-min-bytes+       (fx* 2 (staging-bucket-frame-bytes 1)))
 (def +batch-workbook-pool-cap+ (%batch-pow2-cap (fx* 2 (##current-vm-processor-count)) 8 128))
 (def +batch-workbook-pool-mask+ (fx- +batch-workbook-pool-cap+ 1))
+
+;; Derive bucket TX slot count strictly from live `staging-arena-geometry` & 32 MiB partition geometry.
+(def (%batch-bucket-tx-slots (geom : staging-arena-geometry) (bcls : :fixnum)) => :fixnum
+  (cond
+    ((##fx= bcls 0) (##fxarithmetic-shift-left (##vector-length (staging-arena-geometry-b0-inuse-masks geom)) 5))
+    ((##fx= bcls 1) (##fxarithmetic-shift-left (##vector-length (staging-arena-geometry-b1-inuse-masks geom)) 5))
+    ((##fx= bcls 2) (fxmax 1 (fxquotient (fx- +staging-b3-base+ +staging-b2-base+) (fx* 2 (staging-bucket-frame-bytes 2)))))
+    (else 1)))
+
+;; Inflight-bounded fair-share chunk cap: prevents 12-core TX slot starvation (`12T x 16 > 128`) without hardcoding.
+(def (%batch-effective-chunk-cap (geom : staging-arena-geometry) (bcls : :fixnum) (req-cap : :fixnum)) => :fixnum
+  (let* ((inf  (fxmax 1 (atomic-fxbox-ref %batch-inflight-af (memory-order acquire))))
+         (fair (fxmax 1 (fxquotient (%batch-bucket-tx-slots geom bcls) inf))))
+    (fxmin req-cap fair)))
 
 (defstruct staging-batch-tx-receipt
   ((status : :symbol) (blocks-total : :fixnum) (fast-blocks : :fixnum) (ip-escaped-blocks : :fixnum)
@@ -213,7 +232,9 @@
                         (raw-tot 0) (wire-tot 0) (seqlock-abort? #f))
                     (let chunk-lp ((base 0))
                       (when (and (##fx< base n) (not seqlock-abort?))
-                        (let ((k (fxmin cap (fx- n base))) (leased 0))
+                        (let* ((eff-cap (%batch-effective-chunk-cap e.fast-geometry (s32vector-ref bcls-all base) cap))
+                               (k (fxmin eff-cap (fx- n base)))
+                               (leased 0))
                           (let init ((j 0))
                             (when (##fx< j k)
                               (s32vector-set! w.offs j -1) (s32vector-set! w.tkts j -1)
@@ -250,7 +271,12 @@
                             (if (##fx> leased 0)
                               (begin
                                 ;; Stage 1: Single-pass direct encode from Prefill Arena -> leased `sbuf[off + 80 ..]`.
-                                (let ((enc-slice!
+                                (let ((raw-chunk (if has-so? (##fx* leased src-len-opt)
+                                                   (let rlp0 ((j 0) (acc 0))
+                                                     (if (##fx>= j leased) acc
+                                                       (rlp0 (##fx+ j 1)
+                                                             (##fx+ acc (##u8vector-length (:- (##vector-ref slabs-vec (##fx+ base j)) :u8vector))))))))
+                                      (enc-slice!
                                         (lambda (s e-idx)
                                           (let elp ((j s))
                                             (when (##fx< j e-idx)
@@ -267,7 +293,9 @@
                                                   (%batch-stamp-slab-prefix! sbuf pbase stream-id (##fx+ block-idx-base idx) thash written)
                                                   (s32vector-set! w.lens j (##fx+ +staging-raw-slab-prefix-bytes+ written))))
                                               (elp (##fx+ j 1)))))))
-                                  (if quant? (%batch-run-smp-slices! leased enc-slice!) (enc-slice! 0 leased)))
+                                  (if (and quant? (##fx>= raw-chunk +batch-smp-quant-min-bytes+))
+                                    (%batch-run-smp-slices! leased enc-slice!)
+                                    (enc-slice! 0 leased)))
                                 ;; Stage 2: Fail-Closed Pre-Post Seqlock Fence BEFORE FNV/KWAV commit or any doorbell!
                                 (if (and (procedure? post-encode-verify-fn) (not (post-encode-verify-fn)))
                                   (set! seqlock-abort? #t)
@@ -301,7 +329,7 @@
                                                         sbuf off (s32vector-ref bcls-all idx) +staging-kind-pd-capsule+
                                                         slot plen 1 (+ eseq0 idx) risk-mnats 0 0 hi lo 0)))
                                                   (slp (##fx+ j 1)))))))
-                                      (if (##fx>= chunk-bytes 32768) (%batch-run-smp-slices! leased seal-slice!) (seal-slice! 0 leased)))
+                                      (if (##fx>= chunk-bytes +batch-smp-min-bytes+) (%batch-run-smp-slices! leased seal-slice!) (seal-slice! 0 leased)))
                                     ;; Stage 4: 32:1 Chained-WR Doorbell Post.
                                     (let ((posted 0))
                                       (let plp ((j 0))

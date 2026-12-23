@@ -33,7 +33,7 @@
                  interconnect-ep-read-slice!)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
                  +staging-envelope-bytes+ +staging-kwav-magic+ +staging-law3-risk-cap-mnats+
-                 staging-bucket-max-payload staging-compute-payload-fnv64-limbs)
+                 staging-bucket-frame-bytes staging-bucket-max-payload staging-compute-payload-fnv64-limbs)
         "./objects.ss"
         "./ensemble-wire-adapter.ss")
 
@@ -51,6 +51,8 @@
 (def +rx-scratch-pool-cap+         (%rx-pow2-cap (fx* 32 (##current-vm-processor-count)) 128 1024))
 (def +rx-scratch-pool-prewarm+     (%rx-pow2-cap (##current-vm-processor-count) 8 64))
 (def +rx-scratch-slab-bytes+       65616)
+;; Geometry-derived native -O2 SMP fan-out floor (2 x Bucket-1 frame = 131072 B).
+(def +rx-smp-min-bytes+            (fx* 2 (staging-bucket-frame-bytes 1)))
 
 ;; Per-slot Stage-A verification/decode status codes (unboxed fixnums).
 (def +rx-st-ok+        0)
@@ -60,39 +62,19 @@
 (def +rx-st-decode+    4)
 
 (defstruct staging-batch-rx-receipt
-  ((status              : :symbol)    ; 'ok-rehydrated | 'ok-deduped | 'fail-closed-*
-   (blocks-total        : :fixnum)
-   (blocks-admitted     : :fixnum)
-   (blocks-deduped      : :fixnum)
-   (blocks-rejected     : :fixnum)
-   (wire-bytes-total    : :fixnum)
-   (decoded-bytes-total : :fixnum)
-   (slab-ids            : :s32vector) ; committed Plane-A slab IDs (`-1` if deduped/no-arena)
-   (stream-ids          : :s32vector)
-   (block-indices       : :s32vector))
-  id: tao3k/kontinuum#staging-batch-rx-receipt
-  final: #t)
+  ((status : :symbol) (blocks-total : :fixnum) (blocks-admitted : :fixnum)
+   (blocks-deduped : :fixnum) (blocks-rejected : :fixnum)
+   (wire-bytes-total : :fixnum) (decoded-bytes-total : :fixnum)
+   (slab-ids : :s32vector) (stream-ids : :s32vector) (block-indices : :s32vector))
+  id: tao3k/kontinuum#staging-batch-rx-receipt final: #t)
 
 (defstruct staging-rx-workbook
-  ((st       : :s32vector) ; Stage-A per-slot status (`0..4`)
-   (sids     : :s32vector) ; unpacked stream-id
-   (bidxs    : :s32vector) ; unpacked block-idx
-   (wlens    : :s32vector) ; unpacked KVC1 wire bytes
-   (origs    : :s32vector) ; decoded Plane-A bytes
-   (koffs    : :s32vector) ; KVC1 offset inside source frame for direct-into-arena decode
-   (eseqs    : :vector)    ; unpacked 64-bit `epoch_seq`
-   (fbufs    : :vector)    ; pooled raw-frame read buffers (when reading from C11 mmap)
-   (fpld     : :u8vector)  ; 1 if `fbufs[j]` came from `%rx-frame-pool`
-   (dbufs    : :vector)    ; decoded target buffers (caller-owned or `%rx-decode-pool`)
-   (dpld     : :u8vector)  ; 1 if `dbufs[j]` came from `%rx-decode-pool`
-   (cbufs    : :vector)    ; compacted non-deduped commit buffers for pooled fallback path
-   (clens    : :s32vector) ; compacted decoded lengths
-   (cidxs    : :s32vector) ; compacted output indices into `slab-ids`
-   (csrcs    : :s32vector) ; compacted chunk slot index `j` for direct-into-arena decode
-   (cbids    : :s32vector) ; compacted allocated Plane-A slab IDs
-   (pool-slot : :fixnum))
-  id: tao3k/kontinuum#staging-rx-workbook
-  final: #t)
+  ((st : :s32vector) (sids : :s32vector) (bidxs : :s32vector) (wlens : :s32vector)
+   (origs : :s32vector) (koffs : :s32vector) (eseqs : :vector)
+   (fbufs : :vector) (fpld : :u8vector) (dbufs : :vector) (dpld : :u8vector)
+   (cbufs : :vector) (clens : :s32vector) (cidxs : :s32vector) (csrcs : :s32vector)
+   (cbids : :s32vector) (pool-slot : :fixnum))
+  id: tao3k/kontinuum#staging-rx-workbook final: #t)
 
 (def %rx-wb-slots       (make-vector +rx-workbook-pool-cap+ #f))
 (def %rx-wb-busy        (make-vector +rx-workbook-pool-cap+ #f))
@@ -327,50 +309,56 @@
                           (##vector-set! w.fbufs j #f) (##vector-set! w.dbufs j #f)
                           (rel (##fx+ j 1))))
                       ;; Stage A1: Acquire disjoint pooled buffers (ZERO decode-pool churn in direct-into-arena mode).
-                      (let alp ((j 0))
-                        (when (##fx< j k)
-                          (let ((idx (##fx+ base j)))
-                            (s32vector-set! w.st j +rx-st-integrity+)
-                            (##u8vector-set! w.fpld j 0) (##u8vector-set! w.dpld j 0)
-                            (when (and (eq? source-kind 'endpoint) (not (u8vector? sbuf)))
-                              (let ((flen (%rx-item-fixnum offs-or-lens idx 0)))
-                                (when (##fx> flen 0)
-                                  (let-values (((fb fp?) (slab-pool-acquire! %rx-frame-pool flen)))
-                                    (##vector-set! w.fbufs j fb)
-                                    (when fp? (##u8vector-set! w.fpld j 1))))))
-                            (cond
-                              (has-dst? (##vector-set! w.dbufs j (##vector-ref (:- dst-slabs-opt :vector) idx)))
-                              (direct?  (##vector-set! w.dbufs j #f))
-                              (else
-                               (let-values (((db dp?) (slab-pool-acquire! %rx-decode-pool +rx-scratch-slab-bytes+)))
-                                 (##vector-set! w.dbufs j db)
-                                 (when dp? (##u8vector-set! w.dpld j 1))))))
-                          (alp (##fx+ j 1))))
-                      ;; Stage A2: L1-hot SMP disjoint-slice read + KWAV/Law3/FNV64 + KVC1 verify (and decode if pooled/dst).
-                      (let ((work-slice!
-                              (lambda (s e-idx)
-                                (let lp ((j s))
-                                  (when (##fx< j e-idx)
-                                    (let ((idx (##fx+ base j))
-                                          (dst (##vector-ref w.dbufs j)))
-                                      (cond
-                                        ((eq? source-kind 'frames)
-                                         (%rx-verify-and-decode-slot!
-                                           wb j (:- (##vector-ref (:- frames-or-offs :vector) idx) :u8vector)
-                                           (%rx-item-fixnum offs-or-lens idx 0) risk-cap dst arena-bpb))
-                                        ((u8vector? sbuf)
-                                         (%rx-verify-and-decode-slot!
-                                           wb j sbuf (%rx-item-fixnum frames-or-offs idx -1) risk-cap dst arena-bpb))
-                                        (else
-                                         (let ((off  (%rx-item-fixnum frames-or-offs idx -1))
-                                               (flen (%rx-item-fixnum offs-or-lens idx 0))
-                                               (fb   (##vector-ref w.fbufs j)))
-                                           (if (and (u8vector? fb) (##fx> flen 0)
-                                                    (fx= (interconnect-ep-read-slice! e.fast-ep off (:- fb :u8vector) 0 flen) 0))
-                                             (%rx-verify-and-decode-slot! wb j (:- fb :u8vector) 0 risk-cap dst arena-bpb)
-                                             (s32vector-set! w.st j +rx-st-integrity+))))))
-                                    (lp (##fx+ j 1)))))))
-                        (%rx-run-smp-slices! k work-slice!))
+                      (let ((chunk-bytes 0))
+                        (let alp ((j 0))
+                          (when (##fx< j k)
+                            (let ((idx (##fx+ base j)))
+                              (s32vector-set! w.st j +rx-st-integrity+)
+                              (##u8vector-set! w.fpld j 0) (##u8vector-set! w.dpld j 0)
+                              (cond
+                                ((eq? source-kind 'frames)
+                                 (set! chunk-bytes (##fx+ chunk-bytes (##u8vector-length (:- (##vector-ref (:- frames-or-offs :vector) idx) :u8vector)))))
+                                (else
+                                 (let ((flen (%rx-item-fixnum offs-or-lens idx 0)))
+                                   (when (##fx> flen 0)
+                                     (set! chunk-bytes (##fx+ chunk-bytes flen))
+                                     (when (not (u8vector? sbuf))
+                                       (let-values (((fb fp?) (slab-pool-acquire! %rx-frame-pool flen)))
+                                         (##vector-set! w.fbufs j fb)
+                                         (when fp? (##u8vector-set! w.fpld j 1))))))))
+                              (cond
+                                (has-dst? (##vector-set! w.dbufs j (##vector-ref (:- dst-slabs-opt :vector) idx)))
+                                (direct?  (##vector-set! w.dbufs j #f))
+                                (else
+                                 (let-values (((db dp?) (slab-pool-acquire! %rx-decode-pool +rx-scratch-slab-bytes+)))
+                                   (##vector-set! w.dbufs j db)
+                                   (when dp? (##u8vector-set! w.dpld j 1))))))
+                            (alp (##fx+ j 1))))
+                        ;; Stage A2: L1-hot SMP disjoint-slice read + KWAV/Law3/FNV64 + KVC1 verify (and decode if pooled/dst).
+                        (let ((work-slice!
+                                (lambda (s e-idx)
+                                  (let lp ((j s))
+                                    (when (##fx< j e-idx)
+                                      (let ((idx (##fx+ base j))
+                                            (dst (##vector-ref w.dbufs j)))
+                                        (cond
+                                          ((eq? source-kind 'frames)
+                                           (%rx-verify-and-decode-slot!
+                                             wb j (:- (##vector-ref (:- frames-or-offs :vector) idx) :u8vector)
+                                             (%rx-item-fixnum offs-or-lens idx 0) risk-cap dst arena-bpb))
+                                          ((u8vector? sbuf)
+                                           (%rx-verify-and-decode-slot!
+                                             wb j sbuf (%rx-item-fixnum frames-or-offs idx -1) risk-cap dst arena-bpb))
+                                          (else
+                                           (let ((off  (%rx-item-fixnum frames-or-offs idx -1))
+                                                 (flen (%rx-item-fixnum offs-or-lens idx 0))
+                                                 (fb   (##vector-ref w.fbufs j)))
+                                             (if (and (u8vector? fb) (##fx> flen 0)
+                                                      (fx= (interconnect-ep-read-slice! e.fast-ep off (:- fb :u8vector) 0 flen) 0))
+                                               (%rx-verify-and-decode-slot! wb j (:- fb :u8vector) 0 risk-cap dst arena-bpb)
+                                               (s32vector-set! w.st j +rx-st-integrity+))))))
+                                      (lp (##fx+ j 1)))))))
+                          (if (##fx>= chunk-bytes +rx-smp-min-bytes+) (%rx-run-smp-slices! k work-slice!) (work-slice! 0 k))))
                       ;; Stage B1: Strict Fail-Closed Barrier BEFORE touching dedup-cells or Plane-A!
                       (let chk ((j 0))
                         (when (and (not fail-st) (##fx< j k))

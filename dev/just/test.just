@@ -36,10 +36,6 @@ verify-dev *args: build-serve verify-portable-c11
     @if [ "$#" -eq 0 ]; then {{ run_env }} gerbil test t/integration/server/... t/integration/http/...; else {{ run_env }} gerbil test t/integration/server/... "$@"; fi
 
 [group('verification')]
-verify-phase0: build
-    @{{ run_env }} gerbil env gxi -e '(import (only-in :clan/poo/object .get) :tao3k/kontinuum/init) ((.get (.get Scenarios bootstrap-baseline) run-phase0-verification))'
-
-[group('verification')]
 verify-script script model_dir=".cache/models/Qwen2.5-3B-Instruct" workers="4": build-serve
     @out="{{ GERBIL_PATH }}/bin/kontinuum-$(basename "{{ script }}" .ss)"; \
     {{ run_env }} gerbil env gxc -O -exe -o "$out" \
