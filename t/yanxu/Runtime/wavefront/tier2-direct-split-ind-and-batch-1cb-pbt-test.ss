@@ -19,7 +19,9 @@
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
                  slab-overram-safe-hcap-mib
                  slab-direct-nocache-session-credit-mib
-                 slab-mid-decode-evict-defer-to-quiescent?))
+                 slab-direct-nocache-overlay-credit-mib
+                 slab-mid-decode-evict-defer-to-quiescent?
+                 slab-mid-decode-free-fill-admissible?))
 
 (export tier2-direct-split-ind-and-batch-1cb-pbt-test)
 
@@ -187,4 +189,19 @@
       (check (split-ind-short-prompt-gg-admissible? 32 64 76 60 45430 #t #t 0) => #f)
       ;; Cold pool or exact cert still fails closed
       (check (split-ind-short-prompt-gg-admissible? 38 0 76 20 45430 #t #t 0) => #f)
-      (check (split-ind-short-prompt-gg-admissible? 38 0 76 60 65536 #t #t 0) => #f))))
+      (check (split-ind-short-prompt-gg-admissible? 38 0 76 60 65536 #t #t 0) => #f))
+
+    (test-case "SMH-6a/6c: Bounded calm-compressor overlay credit and persistence-gated free-slot fill"
+      ;; SMH-6a: Calm compressor/swap admits <= 512 MiB overlay credit; hot compressor/swap or pressure fails closed to 0
+      (check (slab-direct-nocache-overlay-credit-mib 1330 2000 1000 32768 0 0 #t) => 512)
+      (check (slab-direct-nocache-overlay-credit-mib 300 2000 1000 32768 0 0 #t) => 300)
+      (check (slab-direct-nocache-overlay-credit-mib 1330 4500 1000 32768 0 0 #t) => 0)
+      (check (slab-direct-nocache-overlay-credit-mib 1330 2000 8126 32768 0 0 #t) => 0)
+      (check (slab-direct-nocache-overlay-credit-mib 1330 2000 1000 32768 1 0 #t) => 0)
+      (check (slab-direct-nocache-session-credit-mib 4284 (max 4448 (+ 4284 512)) 0 0 #t) => 4796)
+      ;; SMH-6c: Warm Tier-1 + T2-direct blocks 1-shot outlier pollution (wtc=1), admits recurring (wtc>=2)
+      (check (slab-mid-decode-free-fill-admissible? #t #f 50 81 1) => #f)
+      (check (slab-mid-decode-free-fill-admissible? #t #f 50 81 2) => #t)
+      (check (slab-mid-decode-free-fill-admissible? #t #f 22 81 1) => #t)
+      (check (slab-mid-decode-free-fill-admissible? #f #f 50 81 1) => #t)
+      (check (slab-mid-decode-free-fill-admissible? #t #t 50 81 1) => #t))))

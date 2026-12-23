@@ -65,7 +65,9 @@
   slab-calm-cbf-extra-reserve-mib
   slab-overram-safe-hcap-mib
   slab-direct-nocache-session-credit-mib
+  slab-direct-nocache-overlay-credit-mib
   slab-mid-decode-evict-defer-to-quiescent?
+  slab-mid-decode-free-fill-admissible?
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -711,14 +713,53 @@
       (fxmin self-rss-mib (fx+ b 1536))
       b)))
 
+;; Bounded (`<= 512 MiB`) calm-compressor companion overlay credit (`SMH-6a` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`): fails closed to `0` whenever
+;; compressor or swap usage exceeds `12.5%` of RAM, or on pressure/swapout.
+(def (slab-direct-nocache-overlay-credit-mib
+       (overlay-mib : :fixnum)
+       (compressor-mib : :fixnum)
+       (swap-used-mib : :fixnum)
+       (total-ram-mib : :fixnum)
+       (press : :fixnum)
+       (swp : :fixnum)
+       (direct-nocache? : :boolean)) => :fixnum
+  (let ((ovl  (fxmax 0 overlay-mib))
+        (tram (fxmax 0 total-ram-mib)))
+    (if (and direct-nocache?
+             (fx<= press 0)
+             (fx<= swp 0)
+             (fx> tram 0)
+             (fx<= (fx* (fxmax 0 compressor-mib) 8) tram)
+             (fx<= (fx* (fxmax 0 swap-used-mib) 8) tram))
+      (fxmin 512 ovl)
+      0)))
+
 ;; Zero-Eviction Mid-Decode Tier-2 Direct Bypass (`SMH-2g` in
 ;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
 ;; defers full-Tier-1 replacement evictions to the quiescent post-turn promoter
 ;; whenever GPU-direct Tier-2 is active during decode (`0` mid-decode IOMMU stalls!).
 (def (slab-mid-decode-evict-defer-to-quiescent?
        (t2-direct-ready? : :boolean)
-       (is-quiescent? : :boolean)) => :boolean
-  (and t2-direct-ready? (not is-quiescent?)))
+       (is-prefill? : :boolean)) => :boolean
+  (and t2-direct-ready? (not is-prefill?)))
+
+;; Persistence-gated mid-decode Tier-1 free-slot admission (`SMH-6c` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`): once Tier-1 is warm
+;; (`live-n * 2 >= cap`) under GPU-direct Tier-2, 1-shot cold outliers (`wtc <= 1`)
+;; ride `F_NOCACHE` Tier-2 direct (`0` IOMMU faults, `0` Tier-1 pollution) while
+;; recurring session experts (`wtc >= 2`) cleanly claim free dynamic Tier-1 slots.
+(def (slab-mid-decode-free-fill-admissible?
+       (t2-direct-ready? : :boolean)
+       (is-prefill? : :boolean)
+       (live-n : :fixnum)
+       (cap : :fixnum)
+       (wtc : :fixnum)) => :boolean
+  (if (or is-prefill?
+          (not t2-direct-ready?)
+          (fx< (fx* (fxmax 0 live-n) 2) (fxmax 0 cap)))
+    #t
+    (fx>= wtc 2)))
 
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra

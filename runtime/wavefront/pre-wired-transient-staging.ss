@@ -16,8 +16,8 @@
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
-        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-os-process-rss-bytes)
-        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-short-fpv-single-cb-admissible? slab-calm-cbf-extra-reserve-mib slab-overram-safe-hcap-mib slab-direct-nocache-session-credit-mib)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-os-process-rss-bytes host-memory-telemetry-compressor-mib host-memory-telemetry-swap-used-mib)
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-short-fpv-single-cb-admissible? slab-calm-cbf-extra-reserve-mib slab-overram-safe-hcap-mib slab-direct-nocache-session-credit-mib slab-direct-nocache-overlay-credit-mib slab-mid-decode-free-fill-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
@@ -457,14 +457,15 @@
                           1))
                  (inc   (eg-wave-freq-increment pf? batch raw-c))
                  (gf    (fxmin +eg-slot-freq-cap+ (fx+ (s32vector-ref gfreq e) inc)))
+                 (_wtc  (begin
+                          (s32vector-set! gfreq e gf)
+                          (when (and (not pf?) (not (fx= (s32vector-ref wte-l e) wseq)))
+                            (s32vector-set! wte-l e wseq)
+                            (s32vector-set! wtc-l e (fxmin 255 (fx+ (s32vector-ref wtc-l e) 1))))))
                  (free-s (if (or (ect-moe-prefill-active-free-fill-ok? pf? raw-c live-n cap layer-fills (pre-wired-transient-staging-evict-cold-mmap? stg))
-                                 (ect-moe-active-wave-free-fill-ok? pf? live-n cap layer-fills))
-                           (%find-free-slot slots bcap cap reserved)
-                           -1)))
-            (s32vector-set! gfreq e gf)
-            (when (and (not pf?) (not (fx= (s32vector-ref wte-l e) wseq)))
-              (s32vector-set! wte-l e wseq)
-              (s32vector-set! wtc-l e (fxmin 255 (fx+ (s32vector-ref wtc-l e) 1))))
+                                 (and (slab-mid-decode-free-fill-admissible? defer-evict-to-quiescent? pf? live-n cap (s32vector-ref wtc-l e))
+                                      (ect-moe-active-wave-free-fill-ok? pf? live-n cap layer-fills)))
+                           (%find-free-slot slots bcap cap reserved) -1)))
             (if (fx>= free-s 0)
               ;; `'fill-free-hot-core`: zero evictions!
               (let* ((sl (:- (vector-ref slots free-s) pre-wired-pool-slot))
@@ -916,7 +917,8 @@
 ;; strictly honoring the 60% anti-swap headroom ceiling.
 (def (pre-wired-transient-resolve-live-envelope
        (nl : :fixnum) (E : :fixnum) (K : :fixnum) (sbyte : :integer)
-       (dkvmib : :fixnum) (smib : :fixnum) (um2a-fl : :fixnum) cap-ovr)
+       (dkvmib : :fixnum) (smib : :fixnum) (um2a-fl : :fixnum) cap-ovr
+       overlay-mib: (overlay-mib : :fixnum := 0))
   (let* ((tel    (host-os-detailed-memory-telemetry))
          (tram   (host-memory-telemetry-total-ram-mib tel))
          (press  (host-memory-telemetry-kernel-pressure-level tel))
@@ -924,7 +926,8 @@
          (cev?   (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))
          (dnc?   (actor-staging-direct-nocache-vm-map-free? cev? #t))
          (srss   (:- (quotient (max 0 (host-os-process-rss-bytes (host-process-current-pid))) 1048576) :fixnum))
-         (eavail (fxmin tram (fx+ (host-memory-telemetry-effective-avail-mib tel) (slab-direct-nocache-session-credit-mib (fx+ dkvmib smib) srss press swp dnc?))))
+         (sfoot  (fxmax srss (fx+ (fx+ dkvmib smib) (slab-direct-nocache-overlay-credit-mib overlay-mib (host-memory-telemetry-compressor-mib tel) (host-memory-telemetry-swap-used-mib tel) tram press swp dnc?))))
+         (eavail (fxmin tram (fx+ (host-memory-telemetry-effective-avail-mib tel) (slab-direct-nocache-session-credit-mib (fx+ dkvmib smib) sfoot press swp dnc?))))
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))

@@ -1085,4 +1085,121 @@ theorem ce_clearing_stash_on_last_cooldown_wave_destroys_15_states :
 #print axioms smh4b_disjoint_premount_strictly_dominates_overlap_padding
 #print axioms ce_nd11_22_overlap_loses_slots_without_resident_filter
 
+-- ============================================================================
+-- 13. Bounded Compressor-Guarded Overlay Credit & Persistence-Gated Mid-Decode
+--     Free-Slot Admission (`SMH-6a`, `SMH-6c`)
+-- ============================================================================
+
+/-- `SMH-6a`: Bounded (`<= 512 MiB`) calm-compressor companion overlay credit for
+    THIS process's already-mounted Metal overlay (`overlayMib`) that `ps -o rss=`
+    omits while `memory_pressure -Q` deducts it in `328 MiB` integer-percent steps.
+    Fails closed to `0` whenever compressor or swap usage exceeds `12.5%` of RAM,
+    or under any kernel pressure, active swapout, or non-direct path. -/
+def directNocacheOverlayCreditMib
+    (overlayMib compMib swapUsedMib totalRamMib press swp : Nat) (directNocache : Bool) : Nat :=
+  if directNocache && press = 0 && swp = 0 && totalRamMib > 0 &&
+     compMib * 8 <= totalRamMib && swapUsedMib * 8 <= totalRamMib then
+    min 512 overlayMib
+  else
+    0
+
+def directNocacheSessionCreditWithOverlayMib
+    (baseMib selfRssMib overlayMib compMib swapUsedMib totalRamMib press swp : Nat)
+    (directNocache : Bool) : Nat :=
+  let ovlCred := directNocacheOverlayCreditMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache
+  directNocacheSessionCreditMib baseMib (max selfRssMib (baseMib + ovlCred)) press swp directNocache
+
+theorem smh6a_overlay_credit_preserves_or_cbf3_and_fails_closed
+    (baseMib selfRssMib overlayMib compMib swapUsedMib totalRamMib press swp : Nat)
+    (directNocache : Bool) :
+    directNocacheOverlayCreditMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache <= 512 ∧
+    directNocacheSessionCreditWithOverlayMib baseMib selfRssMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache <=
+      baseMib + 1536 ∧
+    ((press > 0 ∨ swp > 0 ∨ directNocache = false) →
+      directNocacheSessionCreditWithOverlayMib baseMib selfRssMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache = baseMib) ∧
+    ((compMib * 8 > totalRamMib ∨ swapUsedMib * 8 > totalRamMib) →
+      directNocacheOverlayCreditMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache = 0) := by
+  have hOvlLe : directNocacheOverlayCreditMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache <= 512 := by
+    unfold directNocacheOverlayCreditMib
+    split <;> omega
+  have hOvlFail : (compMib * 8 > totalRamMib ∨ swapUsedMib * 8 > totalRamMib) →
+      directNocacheOverlayCreditMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache = 0 := by
+    intro hHot
+    unfold directNocacheOverlayCreditMib
+    have hF : (directNocache && decide (press = 0) && decide (swp = 0) && decide (totalRamMib > 0) &&
+        decide (compMib * 8 <= totalRamMib) && decide (swapUsedMib * 8 <= totalRamMib)) = false := by
+      rcases hHot with hC | hS
+      · have hNC : decide (compMib * 8 <= totalRamMib) = false := by simp [Nat.not_le.mpr hC]
+        simp [hNC]
+      · have hNS : decide (swapUsedMib * 8 <= totalRamMib) = false := by simp [Nat.not_le.mpr hS]
+        simp [hNS]
+    simp [hF]
+  unfold directNocacheSessionCreditWithOverlayMib
+  dsimp only
+  have h := or_cbf3_self_rss_credit_bounded_and_fail_closed
+              baseMib (max selfRssMib (baseMib + directNocacheOverlayCreditMib overlayMib compMib swapUsedMib totalRamMib press swp directNocache))
+              press swp directNocache
+  exact ⟨hOvlLe, h.2.1, h.2.2, hOvlFail⟩
+
+theorem ce_cpu_only_rss_drops_32gb_budget_at_27pct_kfree :
+    let baseMib := 4284
+    let cpuRss := 4448
+    let overlayMib := 1330
+    let kAvail27 := 8847
+    let reserve := 4070
+    let ehcap := overramSafeHcapMib 21300 true
+    let credCpu := directNocacheSessionCreditMib baseMib cpuRss 0 0 true
+    let credClean := directNocacheSessionCreditWithOverlayMib baseMib cpuRss overlayMib 2000 1000 32768 0 0 true
+    let credHotSwap := directNocacheSessionCreditWithOverlayMib baseMib cpuRss overlayMib 2800 8126 32768 0 0 true
+    min ehcap (kAvail27 + credCpu - reserve) = 9225 ∧
+    min ehcap (kAvail27 + credClean - reserve) = 9573 ∧
+    credHotSwap = credCpu ∧
+    credClean <= baseMib + 1536 := by
+  decide
+
+/-- `SMH-6c`: Persistence-gated mid-decode Tier-1 free-slot admission when GPU-direct
+    Tier-2 is active (`t2DirectReady = true`): once Tier-1 reaches warm residency
+    (`liveN * 2 >= cap`), 1-shot cold outliers (`wtc <= 1`) ride `0.6 ms` `F_NOCACHE`
+    Tier-2 direct (`0` IOMMU page faults, `0` Tier-1 pollution, `la-spec` active),
+    while recurring experts (`wtc >= 2`) cleanly claim free dynamic Tier-1 slots. -/
+def midDecodeFreeFillAdmissible
+    (t2DirectReady isPrefill : Bool) (liveN cap wtc : Nat) : Bool :=
+  if isPrefill || !t2DirectReady || decide (liveN * 2 < cap) then true
+  else decide (wtc >= 2)
+
+theorem smh6c_warm_t2_direct_blocks_oneshot_pollution
+    (liveN cap wtc : Nat)
+    (hWarm : liveN * 2 >= cap)
+    (hOnce : wtc <= 1) :
+    midDecodeFreeFillAdmissible true false liveN cap wtc = false := by
+  unfold midDecodeFreeFillAdmissible
+  have hNotCold : ¬ (liveN * 2 < cap) := by omega
+  have hNotRec : ¬ (wtc >= 2) := by omega
+  simp [hNotCold, hNotRec]
+
+theorem smh6c_recurring_or_cold_pool_admits_free_fill
+    (t2DirectReady isPrefill : Bool) (liveN cap wtc : Nat)
+    (hOk : isPrefill = true ∨ t2DirectReady = false ∨ liveN * 2 < cap ∨ wtc >= 2) :
+    midDecodeFreeFillAdmissible t2DirectReady isPrefill liveN cap wtc = true := by
+  unfold midDecodeFreeFillAdmissible
+  rcases hOk with hP | hT | hC | hR
+  · simp [hP]
+  · simp [hT]
+  · simp [hC]
+  · by_cases hGate : (isPrefill || !t2DirectReady || decide (liveN * 2 < cap)) = true
+    · simp [hGate]
+    · simp [hGate, hR]
+
+theorem ce_unconditional_free_fill_pollutes_tier1_with_oneshot_outliers :
+    midDecodeFreeFillAdmissible true false 50 81 1 = false ∧
+    midDecodeFreeFillAdmissible true false 50 81 2 = true ∧
+    midDecodeFreeFillAdmissible true false 22 81 1 = true := by
+  decide
+
+#print axioms smh6a_overlay_credit_preserves_or_cbf3_and_fails_closed
+#print axioms ce_cpu_only_rss_drops_32gb_budget_at_27pct_kfree
+#print axioms smh6c_warm_t2_direct_blocks_oneshot_pollution
+#print axioms smh6c_recurring_or_cold_pool_admits_free_fill
+#print axioms ce_unconditional_free_fill_pollutes_tier1_with_oneshot_outliers
+
 end Kontinuum.ShannonEntropyBpat.OverRamCbfEnvelopeAndSingleWavePrefillLaw
