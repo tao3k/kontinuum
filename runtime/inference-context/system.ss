@@ -26,7 +26,8 @@
         "./features/temporal-residency/objects.ss"
         "./features/pyramidal-index/objects.ss"
         "./features/reasoning-causality/objects.ss"
-        "./features/structural-context-feed/objects.ss")
+        "./features/structural-context-feed/objects.ss"
+        "./features/memory-bench/objects.ss")
 
 (export
   ;; Top-level unified POO system facade
@@ -40,7 +41,8 @@
   (import: "./features/org-gql-context/org-layer-envelope.ss")
   (import: "./features/org-gql-context/org-gql-jump.ss")
   (import: "./features/reasoning-causality/objects.ss")
-  (import: "./features/structural-context-feed/objects.ss"))
+  (import: "./features/structural-context-feed/objects.ss")
+  (import: "./features/memory-bench/objects.ss"))
 
 (.def InferenceContextSystem.
   ir:                       ContextC4AlgebraLibrary.
@@ -57,4 +59,5 @@
   graphar-sediment:         GraphArSedimentFeature.
   temporal-scope-residency: EntropyWeightedTemporalScopeResidencyFeature.
   reasoning-causality:      ReasoningCausalityEngine.
-  context-feed:             StructuralContextFeedEngine.)
+  context-feed:             StructuralContextFeedEngine.
+  memory-bench:             MemoryBenchFeature.)

@@ -14,7 +14,7 @@
 ;;;
 ;;; Strictly ZERO keyword/stopword tables, ZERO TF/IDF rerankers, ZERO regex, ZERO `eval`.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .mix)
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort c4-fnv1a-64-string)
@@ -37,9 +37,11 @@
                  causal-lineage-verify-dag)
         "./org-multi-doc-epistemic-corpus.ss"
         "./gql-ast-contract-validator.ss"
-        "./memory-bench-adapter.ss")
+        "./memory-bench-adapter.ss"
+        "./memory-reasoning-policy.ss")
 
 (export
+  (import: "./memory-reasoning-policy.ss")
   ZeroFoldHierarchicalGqlPlanner.
   (struct-out ics-zero-fold-cluster)
   (struct-out ics-zero-fold-catalog-plan)
@@ -54,7 +56,7 @@
   ics-zero-fold-reflect-step
   ics-zero-fold-run-closed-loop)
 
-(.def ZeroFoldHierarchicalGqlPlanner.
+(.def (ZeroFoldHierarchicalGqlPlanner. @ [MemoryReasoningPolicy.])
   feature-name:       'zero-fold-hierarchical-l0-l1-gql-planner
   default-fold-limit: 640
   zero-keywords?:     #t
@@ -243,16 +245,20 @@
 (def (ics-build-zero-fold-catalog-plan
        (corpus : ics-multi-doc-epistemic-corpus)
        (ctx : epistemic-mvcc-query-ctx)
+       window-id:               (win-id : :t := #f)
        min-authority:           (min-auth : :fixnum := 2)
        fold-threshold-toks:     (fold-lim : :fixnum := 640)
        max-members-per-cluster: (max-mem : :fixnum := 4)) => ics-zero-fold-catalog-plan
   (let* ((g        (ics-multi-doc-epistemic-corpus-graph corpus))
          (idx      (ics-multi-doc-epistemic-corpus-index corpus))
          (nht      (epistemic-org-graph-nodes-by-id g))
+         (wtag     (and (string? win-id) (ics-window-tag win-id)))
          (vis-nds  (c4-stable-sort
                      (filter (lambda (nd)
                                (and (epistemic-mvcc-node-visible? nd ctx)
-                                    (fx>= (epistemic-org-node-authority nd) min-auth)))
+                                    (fx>= (epistemic-org-node-authority nd) min-auth)
+                                    (or (not wtag)
+                                        (and (member wtag (epistemic-org-node-tags nd)) #t))))
                              (epistemic-org-graph-nodes g))
                      (lambda (a b) (< (epistemic-org-node-valid-start a)
                                       (epistemic-org-node-valid-start b)))))
@@ -314,7 +320,7 @@
                (d0     (%short-date (%prop-ref (car mnds) "SESSION_DATE" "")))
                (d1     (%short-date (%prop-ref (car (reverse mnds)) "SESSION_DATE" "")))
                (drng   (if (string=? d0 d1) d0 (string-append d0 ".." d1)))
-               (per-m  (max 24 (quotient 120 (max 1 (length mnds)))))
+               (per-m  (max 42 (quotient 160 (max 1 (length mnds)))))
                (sum-s  (string-join
                          (map (lambda (nd)
                                 (%clean-str (%prop-ref nd "L1_ABSTRACT" (epistemic-org-node-title nd)) per-m))
@@ -412,6 +418,7 @@
        (ctx : epistemic-mvcc-query-ctx)
        (raw-gql : :string)
        (llm-repair-fn : :t)
+       window-id:         (win-id : :t := #f)
        lineage-session:   (lsess : :t := #f)
        pollution-id-ht:   (pol-ht : :t := (make-hash-table))
        min-authority:     (min-auth : :fixnum := 2)
@@ -419,7 +426,8 @@
        active-prefix-ids: (active-prefix-ids : :list := '()))
   => ics-zero-fold-reflection-step-receipt
   (let ((idx (ics-multi-doc-epistemic-corpus-index corpus))
-        (nht (epistemic-org-graph-nodes-by-id (ics-multi-doc-epistemic-corpus-graph corpus))))
+        (nht (epistemic-org-graph-nodes-by-id (ics-multi-doc-epistemic-corpus-graph corpus)))
+        (wtag (and (string? win-id) (ics-window-tag win-id))))
     (let-values (((init-gql _expl) (ics-gql-extract-llm-repair-reply raw-gql)))
       (let ((rep (ics-gql-validate-or-llm-repair
                    init-gql llm-repair-fn index-opt: idx max-rounds: max-rep)))
@@ -430,7 +438,10 @@
             #t
             (if (causal-lineage-session? lsess) (hash-length (causal-lineage-session-immortal-bans lsess)) 0))
           (let* ((final-gql (ics-gql-self-repair-loop-receipt-final-gql rep))
-                 (base-q    (list 'and (list 'authority>= min-auth) (gql-source->sexpr final-gql)))
+                 (scope-q   (if wtag
+                              (list 'and (list 'authority>= min-auth) (list 'tag wtag))
+                              (list 'authority>= min-auth)))
+                 (base-q    (list 'and scope-q (gql-source->sexpr final-gql)))
                  (seed-ids0 (epistemic-index-sexpr-select-node-ids idx base-q ctx))
                  ;; Respect Seam-3 Immortal 60-bit `noneOf` bans from Lineage!
                  (seed-ids  (if (causal-lineage-session? lsess)
@@ -446,7 +457,7 @@
                                               idx ctx seed-ids '(supports) 3 direction: 'both)))
                                 reached)))
                  (eff-q     (if (pair? ep-ids)
-                              (list 'and (list 'authority>= min-auth) (list 'id-in ep-ids))
+                              (list 'and scope-q (list 'id-in ep-ids))
                               base-q))
                  (refl      (ics-multi-doc-reflect-causal-cut
                               corpus ctx eff-q

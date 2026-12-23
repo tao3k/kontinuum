@@ -51,6 +51,7 @@
         "features/org-gql-context/gql-ast-contract-validator"
         "features/org-gql-context/memory-bench-adapter"
         "features/org-gql-context/org-elements-gql-factor-enricher"
+        "features/org-gql-context/memory-reasoning-policy"
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
         "features/org-gql-context/uncompressed-kv-precision-search"
         "features/org-gql-context/org-symbiotic-enrich-persistence"
@@ -90,5 +91,13 @@
         "features/structural-context-feed/context-feed"
         "features/structural-context-feed/objects"
         "features/structural-context-feed/interface"
+        ;; Feature 9: Extensible POO/MOP Memory Benchmark Suite (LME-V2 + MEME + Difficulty Escalators)
+        "features/memory-bench/types"
+        "features/memory-bench/suite-protocol"
+        "features/memory-bench/longmemeval-v2-suite"
+        "features/memory-bench/meme-suite"
+        "features/memory-bench/difficulty-escalators"
+        "features/memory-bench/objects"
+        "features/memory-bench/interface"
         ;; Top-Level Composed System Assembly
         "system")))
