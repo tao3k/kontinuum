@@ -18,6 +18,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/testing/operator-bench
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-clock-now-s
                  host-transport-http-post
                  host-http-client-response-status
                  host-http-client-response-content)
@@ -26,7 +27,8 @@
         "causal-context.ss"
         "causal-frontier.ss"
         "halt-target-envelope.ss"
-        "transcript-folding.ss")
+        "transcript-folding.ss"
+        "turn-telemetry.ss")
 
 (export
   (import: "types.ss")
@@ -606,22 +608,21 @@
               (call-with-output-string (lambda (out) (display "http-error: " out) (display ex out)))
               "" #f))
           (lambda ()
-            (let* ((resp   (host-transport-http-post url headers: hdrs body: (string->utf8 payload)))
+            (let* ((t0-ms  (fl* (host-clock-now-s) 1000.0))
+                   (resp   (host-transport-http-post url headers: hdrs body: (string->utf8 payload)))
+                   (wall-ms (fl- (fl* (host-clock-now-s) 1000.0) t0-ms))
                    (status (host-http-client-response-status resp))
                    (body   (utf8->string (host-http-client-response-content resp))))
               (if (not (and (fixnum? status) (fx>= status 200) (fx< status 300)))
                 (make-opt-proposal pid '()
                   (string-append "http-status-" (number->string (if (fixnum? status) status 0)))
                   body #f)
-                (let ((text (%extract-openai-assistant-text body)))
-                  (parse-llm-opt-proposal axes text pid
+                (begin
+                  (opt-record-llm-http-usage! session body wall-ms msgs)
+                  (parse-llm-opt-proposal axes (%extract-openai-assistant-text body) pid
                     frontier: (causal-optimizer-action-frontier session)))))))))))
 
-;; -------------------------------------------------------------------------
 ;; 5. POO Subclass Specialization: High-Performance Kernel / Operator Optimization
-;;    (Extends the general `Optimizer` superclass cleanly via `:clan/poo`!)
-;; -------------------------------------------------------------------------
-
 (.def (KernelOptimizationMixin. @ [])
   domain-label:
     "S-Tile-Lang High-Performance GPU/NPU Kernel Optimization (Roofline + Register Pressure + SFU + Pipe Overlap)"

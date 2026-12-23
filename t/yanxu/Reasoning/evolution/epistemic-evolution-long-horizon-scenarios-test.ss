@@ -96,6 +96,8 @@
                " | ev_seals=" (ics-unified-causality-view-evidence-sealed-count cv)
                " | noneof_bans=" (ics-unified-causality-view-lineage-immortal-bans cv)
                " | org_bytes=" (string-length (ics-unified-causality-view-org-ssot-doc cv)))
+    (when (pair? (opt-session-turn-observations sess))
+      (displayln (opt-format-multi-turn-observation-table tag sess)))
     (check (ics-unified-causality-view-scc-zero? cv) => #t)
     (check (ics-unified-causality-view-lineage-dag-valid? cv) => #t)))
 

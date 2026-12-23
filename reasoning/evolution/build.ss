@@ -53,6 +53,7 @@
         "features/causal-anti-collapse/signals"
         "features/causal-anti-collapse/objects"
         "features/optimizer/transcript-folding"
+        "features/optimizer/turn-telemetry"
         "features/optimizer/objects"
         "features/optimizer/graph-loop-confirmation"
         "features/optimizer/graph-loop-projection"

@@ -28,6 +28,7 @@
         "silicon-law-transfer.ss"
         "constraint-revision.ss"
         "halt-target-envelope.ss"
+        "turn-telemetry.ss"
         "graph-loop-confirmation.ss"
         "objects.ss")
 
@@ -407,23 +408,32 @@
                                                       "" #t))))
                            (rd-cut? (and rec (not (opt-step-record-promoted? rec))
                                          (pair? (opt-step-record-tabooed-pairs rec))
-                                         (not (OperatorEvalReport-parity-ok? (opt-step-record-report rec))))))
-                      (%glp-build-loop-state
-                       s target-speedup target-roofline-pct target-hbm-cut-pct
-                       target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode
-                       (if rd-cut? #t #f))))
+                                         (not (OperatorEvalReport-parity-ok? (opt-step-record-report rec)))))
+                           (nxt-st  (%glp-build-loop-state
+                                     s target-speedup target-roofline-pct target-hbm-cut-pct
+                                     target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
+                                     (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode
+                                     (if rd-cut? #t #f))))
+                      (when rec
+                        (opt-observe-turn! s 'deterministic (.ref nxt-st 'perturbation-epoch)
+                          (car (.ref nxt-st 'lyapunov-measure)) (.ref nxt-st 'frontier-remaining-count)
+                          (.ref nxt-st 'max-frontier-voi) (opt-step-record-promoted? rec)))
+                      nxt-st))
                   synth-step-fn:
                   (lambda (st _frontier)
                     (let* ((pay  (.ref st 'payload))
                            (s    (car pay))
-                           (prop (optimizer-propose-next proposer s)))
-                      (when (opt-proposal? prop)
-                        (opt-step! s prop))
-                      (%glp-build-loop-state
-                       s target-speedup target-roofline-pct target-hbm-cut-pct
-                       target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
-                       (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode))))))
+                           (prop (optimizer-propose-next proposer s))
+                           (rec  (and (opt-proposal? prop) (opt-step! s prop)))
+                           (nxt-st (%glp-build-loop-state
+                                    s target-speedup target-roofline-pct target-hbm-cut-pct
+                                    target-super-rf target-shan-gain max-tail-jr max-launches det-first? max-moves
+                                    (.ref st 'perturbation-epoch) (.ref st 'reopen-count) law-reg confirm-ht ceiling-eps enable-ceil? inf-cert inf-boost inf-mode)))
+                      (when rec
+                        (opt-observe-turn! s 'oracle (.ref nxt-st 'perturbation-epoch)
+                          (car (.ref nxt-st 'lyapunov-measure)) (.ref nxt-st 'frontier-remaining-count)
+                          (.ref nxt-st 'max-frontier-voi) (opt-step-record-promoted? rec)))
+                      nxt-st)))))
     (values sess rcpt (opt-session-summary sess))))
 
 ;; Delegate Multi-Obligation Org-as-Context & Two-Zone KV-Prefix-Stable Turn Packet

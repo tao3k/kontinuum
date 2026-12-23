@@ -13,6 +13,7 @@
     - `Reasoning.EfficiencyCeilingHalting.MultiEpochAndQuarantineSafety` (Theorems 44-53)
     - `Reasoning.EfficiencyCeilingHalting.TransferAndEnvelopeSafety`   (Theorems 54-59)
     - `Reasoning.EfficiencyCeilingHalting.CausalLineageAndFactorCalculus` (Theorems 60-62)
+    - `Reasoning.EfficiencyCeilingHalting.ContextKvGqlNoRerankCalculus`   (Theorems 63-65)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -22,3 +23,4 @@ import Reasoning.EfficiencyCeilingHalting.FrontierAndConfirmation
 import Reasoning.EfficiencyCeilingHalting.MultiEpochAndQuarantineSafety
 import Reasoning.EfficiencyCeilingHalting.TransferAndEnvelopeSafety
 import Reasoning.EfficiencyCeilingHalting.CausalLineageAndFactorCalculus
+import Reasoning.EfficiencyCeilingHalting.ContextKvGqlNoRerankCalculus
