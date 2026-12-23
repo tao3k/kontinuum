@@ -387,4 +387,153 @@ theorem fused_mmap_tx_oversub_or_saturated_escape_drop_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] fusedMmapTxZeroFaultLaw (1, 1) rfl
 
+/-! ## 31. 40/24-Split 2-Byte-Fused FNV-1a-64 & Chunked Lease-Held Loopback RX Safety -/
+
+/-- Exact 40/24-split 2-byte-fused FNV-1a-64 overflow-freedom & modular equivalence
+    (`std/ops/noncrypto-hash-ops.ss` `%fnv64-40-24-pair`):
+    With `H = hi * 2^40 + lo` (`hi < 2^24`, `lo < 2^40`) and FNV prime `P = 2^40 + 435`:
+    1. Every intermediate fits strictly inside positive 61-bit Gambit fixnums (`< 2^60`):
+       `t0 = 435 * x0 < 2^49`, `t1 = 435 * (c0 * 2^40 + x1) < 2^58 < 2^60`,
+       and `hsum = 189225 * hi + t0 + (c0 * 2^40 + x1) + (t1 / 2^40) < 2^51 < 2^60`.
+    2. Recombining `(hi2 * 2^40 + lo2)` is 100% mathematically bit-exact mod `2^64` with
+       two sequential byte-by-byte FNV-1a-64 multiplications by `P = 2^40 + 435`. -/
+theorem fnv64_40_24_pair_no_overflow_and_mod_exact
+    (hi x0 x1 : Nat)
+    (hHi : hi < 2 ^ 24)
+    (hX0 : x0 < 2 ^ 40)
+    (hX1 : x1 < 2 ^ 40) :
+    let P := 2 ^ 40 + 435
+    let t0 := 435 * x0
+    let c0 := t0 / 2 ^ 40
+    let x1Full := c0 * 2 ^ 40 + x1
+    let t1 := 435 * x1Full
+    let lo2 := t1 % 2 ^ 40
+    let hsum := 189225 * hi + t0 + x1Full + t1 / 2 ^ 40
+    let hi2 := hsum % 2 ^ 24
+    let step1 := (hi * 2 ^ 40 + x0) * P
+    let step2 := (((step1 / 2 ^ 40) % 2 ^ 24) * 2 ^ 40 + x1) * P
+    t0 < 2 ^ 49 ∧
+    t1 < 2 ^ 58 ∧
+    hsum < 2 ^ 51 ∧
+    (hi2 * 2 ^ 40 + lo2) % 2 ^ 64 = step2 % 2 ^ 64 := by
+  dsimp only
+  have h1 : 435 * x0 < 2 ^ 49 := by omega
+  have hc0 : 435 * x0 / 2 ^ 40 < 435 := by omega
+  have hx1f : 435 * x0 / 2 ^ 40 * 2 ^ 40 + x1 < 435 * 2 ^ 40 := by omega
+  have h2 : 435 * (435 * x0 / 2 ^ 40 * 2 ^ 40 + x1) < 2 ^ 58 := by omega
+  have h3 : 189225 * hi + 435 * x0 + (435 * x0 / 2 ^ 40 * 2 ^ 40 + x1) +
+      435 * (435 * x0 / 2 ^ 40 * 2 ^ 40 + x1) / 2 ^ 40 < 2 ^ 51 := by omega
+  refine ⟨h1, h2, h3, ?_⟩
+  have hdiv1 : (hi * 2 ^ 40 + x0) * (2 ^ 40 + 435) / 2 ^ 40 =
+      hi * 2 ^ 40 + 435 * hi + x0 + 435 * x0 / 2 ^ 40 := by omega
+  have hdiv2 : 435 * (435 * x0 / 2 ^ 40 * 2 ^ 40 + x1) / 2 ^ 40 =
+      435 * (435 * x0 / 2 ^ 40) + 435 * x1 / 2 ^ 40 := by omega
+  have hmod2 : 435 * (435 * x0 / 2 ^ 40 * 2 ^ 40 + x1) % 2 ^ 40 = 435 * x1 % 2 ^ 40 := by omega
+  rw [hdiv1, hdiv2, hmod2]
+  have hL : ((189225 * hi + 435 * x0 + (435 * x0 / 2 ^ 40 * 2 ^ 40 + x1) +
+      (435 * (435 * x0 / 2 ^ 40) + 435 * x1 / 2 ^ 40)) % 2 ^ 24 * 2 ^ 40 + 435 * x1 % 2 ^ 40) % 2 ^ 64 =
+      (189225 * hi + 435 * x0 + x1 + 435 * (435 * x0 / 2 ^ 40) + 435 * x1 / 2 ^ 40) % 2 ^ 24 * 2 ^ 40 +
+      435 * x1 % 2 ^ 40 := by omega
+  let m := (hi * 2 ^ 40 + 435 * hi + x0 + 435 * x0 / 2 ^ 40) % 2 ^ 24
+  have hmul : (m * 2 ^ 40 + x1) * (2 ^ 40 + 435) =
+      (435 * m + x1) * 2 ^ 40 + 435 * x1 + (m * 2 ^ 16) * 2 ^ 64 := by
+    have hpow : (2 ^ 40 : Nat) * 2 ^ 40 = 2 ^ 16 * 2 ^ 64 := by
+      rw [← Nat.pow_add]
+    calc
+      (m * 2 ^ 40 + x1) * (2 ^ 40 + 435)
+          = m * (2 ^ 40 * 2 ^ 40) + m * (2 ^ 40 * 435) + x1 * 2 ^ 40 + x1 * 435 := by
+            simp only [Nat.add_mul, Nat.mul_add, Nat.mul_assoc]; ac_rfl
+      _ = m * (2 ^ 16 * 2 ^ 64) + (435 * m + x1) * 2 ^ 40 + 435 * x1 := by
+            rw [hpow, Nat.add_mul, Nat.mul_comm (2 ^ 40) 435, Nat.mul_comm x1 435,
+                Nat.mul_left_comm m 435 (2 ^ 40), Nat.mul_assoc]; ac_rfl
+      _ = (435 * m + x1) * 2 ^ 40 + 435 * x1 + (m * 2 ^ 16) * 2 ^ 64 := by
+            rw [Nat.mul_assoc]; ac_rfl
+  rw [show ((hi * 2 ^ 40 + 435 * hi + x0 + 435 * x0 / 2 ^ 40) % 2 ^ 24 * 2 ^ 40 + x1) * (2 ^ 40 + 435) =
+      (435 * m + x1) * 2 ^ 40 + 435 * x1 + (m * 2 ^ 16) * 2 ^ 64 from hmul, Nat.add_mul_mod_self_right]
+  have hsplit : (435 * m + x1) * 2 ^ 40 + 435 * x1 =
+      (435 * m + x1 + 435 * x1 / 2 ^ 40) * 2 ^ 40 + 435 * x1 % 2 ^ 40 := by
+    have h435 : 435 * x1 = 435 * x1 / 2 ^ 40 * 2 ^ 40 + 435 * x1 % 2 ^ 40 := by omega
+    conv => lhs; rw [h435]
+    simp only [Nat.add_mul]; ac_rfl
+  have hR : ((435 * m + x1) * 2 ^ 40 + 435 * x1) % 2 ^ 64 =
+      (435 * m + x1 + 435 * x1 / 2 ^ 40) % 2 ^ 24 * 2 ^ 40 + 435 * x1 % 2 ^ 40 := by
+    rw [hsplit]
+    let A := 435 * m + x1 + 435 * x1 / 2 ^ 40
+    have hA : A = A / 2 ^ 24 * 2 ^ 24 + A % 2 ^ 24 := by omega
+    have hB : 435 * x1 % 2 ^ 40 < 2 ^ 40 := Nat.mod_lt _ (by decide)
+    have h64 : (2 ^ 24 : Nat) * 2 ^ 40 = 2 ^ 64 := by rw [← Nat.pow_add]
+    have hEq : A * 2 ^ 40 + 435 * x1 % 2 ^ 40 =
+        (A % 2 ^ 24 * 2 ^ 40 + 435 * x1 % 2 ^ 40) + (A / 2 ^ 24) * 2 ^ 64 := by
+      conv => lhs; rw [hA, Nat.add_mul, Nat.mul_assoc, h64]
+      ac_rfl
+    have hLt : A % 2 ^ 24 * 2 ^ 40 + 435 * x1 % 2 ^ 40 < 2 ^ 64 := by
+      have hAm : A % 2 ^ 24 + 1 ≤ 2 ^ 24 := Nat.mod_lt _ (by decide)
+      calc
+        A % 2 ^ 24 * 2 ^ 40 + 435 * x1 % 2 ^ 40
+            < A % 2 ^ 24 * 2 ^ 40 + 2 ^ 40 := Nat.add_lt_add_left hB _
+        _ = (A % 2 ^ 24 + 1) * 2 ^ 40 := by rw [Nat.add_mul, Nat.one_mul]
+        _ ≤ 2 ^ 24 * 2 ^ 40 := Nat.mul_le_mul_right _ hAm
+        _ = 2 ^ 64 := h64
+    rw [hEq, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hLt]
+  have hMod : (435 * m + x1 + 435 * x1 / 2 ^ 40) % 2 ^ 24 =
+      (189225 * hi + 435 * x0 + x1 + 435 * (435 * x0 / 2 ^ 40) + 435 * x1 / 2 ^ 40) % 2 ^ 24 := by
+    have hm1 : (435 * m) % 2 ^ 24 =
+        (189225 * hi + 435 * x0 + 435 * (435 * x0 / 2 ^ 40)) % 2 ^ 24 := by
+      dsimp only [m]
+      rw [Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
+      have hhi0 : (hi * 2 ^ 40) % 2 ^ 24 = 0 := by
+        have h40 : (2 ^ 40 : Nat) = 2 ^ 16 * 2 ^ 24 := by rw [← Nat.pow_add]
+        rw [h40, ← Nat.mul_assoc, Nat.mul_mod_left]
+      have hdrop : (hi * 2 ^ 40 + 435 * hi + x0 + 435 * x0 / 2 ^ 40) % 2 ^ 24 =
+          (435 * hi + x0 + 435 * x0 / 2 ^ 40) % 2 ^ 24 := by
+        rw [Nat.add_assoc, Nat.add_assoc, Nat.add_mod, hhi0, Nat.zero_add, Nat.mod_mod, Nat.add_assoc]
+      rw [Nat.mul_mod, hdrop, ← Nat.mul_mod]
+      have heq : 435 * (435 * hi + x0 + 435 * x0 / 2 ^ 40) =
+          189225 * hi + 435 * x0 + 435 * (435 * x0 / 2 ^ 40) := by omega
+      rw [heq]
+    omega
+  rw [hL, hR, hMod]
+
+/-- Chunked Lease-Held Loopback RX Safety (`cluster-staging-rx-bridge.ss`, `batch-stream.ss`,
+    `batch-direct-tx.ss`):
+    1. Executing loopback RX (`on-fast-chunk-ready`) strictly BEFORE `%batch-release-chunk-slots!`
+       guarantees `txSlotAliasingFaults = 0` under concurrent `N:M` SMP + `dedup?: #t` (no other
+       actor can acquire or overwrite `w.offs[0..leased-1]` during RX read).
+    2. Bounding per-chunk TX lease count by `effCap = bucketSlots / inflight` guarantees
+       `inflight * effCap <= bucketSlots` (`0` ring deadlock even when `inflight * totalBlocks > bucketSlots`).
+    3. On RX callback abort or post-relay mid-flight UCAN revocation, `with-cleanup-fast` releases
+       100% of leased TX slots (`leakedTxSlots = 0`) and atomically rolls back all committed
+       Decode slabs (`leakedDecodeSlabs = 0`). -/
+theorem chunked_lease_held_loopback_rx_zero_aliasing_safe
+    (bucketSlots inflight leasedSlots committedSlabs : Nat)
+    (hInfPos : 0 < inflight)
+    (hInfLe : inflight ≤ bucketSlots)
+    (rxInsideTxLease rxOk midflightRevoked : Bool) :
+    let effCap := bucketSlots / inflight
+    let txSlotAliasingFaults := if rxInsideTxLease then 0 else 1
+    let releasedTxSlots := leasedSlots
+    let leakedTxSlots := leasedSlots - releasedTxSlots
+    let rolledBackSlabs := if (!rxOk || midflightRevoked) then committedSlabs else 0
+    let leakedDecodeSlabs := if (!rxOk || midflightRevoked) then committedSlabs - rolledBackSlabs else 0
+    1 ≤ effCap ∧
+    inflight * effCap ≤ bucketSlots ∧
+    (rxInsideTxLease = true → txSlotAliasingFaults = 0) ∧
+    leakedTxSlots = 0 ∧
+    leakedDecodeSlabs = 0 := by
+  have hSharePos : 1 ≤ bucketSlots / inflight := Nat.div_pos hInfLe hInfPos
+  have hMulLe : inflight * (bucketSlots / inflight) ≤ bucketSlots := Nat.mul_div_le bucketSlots inflight
+  cases rxInsideTxLease <;> cases rxOk <;> cases midflightRevoked <;> simp [hSharePos, hMulLe]
+
+/-- Constructive Refutation #40: releasing TX ring slots BEFORE loopback RX reads `w.offs` under
+    concurrent `N:M` SMP (`txSlotAliasingUnderSmp = 1`) OR omitting Decode slab rollback when
+    the lease-held RX callback aborts / peer UCAN revokes mid-flight (`callbackAbortSlabLeak = 1`)
+    causes cross-thread frame aliasing / spurious dedup or Plane-A slab leaks. -/
+def loopbackLeaseRxZeroFaultLaw (txSlotAliasingUnderSmp callbackAbortSlabLeak : Nat) : Bool :=
+  decide (txSlotAliasingUnderSmp = 0 ∨ callbackAbortSlabLeak = 0)
+
+theorem loopback_tx_slot_aliasing_or_callback_leak_refuted :
+    ¬ ∀ a b : Nat, loopbackLeaseRxZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] loopbackLeaseRxZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

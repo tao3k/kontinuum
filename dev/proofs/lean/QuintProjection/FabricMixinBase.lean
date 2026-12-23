@@ -1,5 +1,6 @@
 import LeanPoo.Quint.Spec
 import LeanPoo.Quint.Emit
+import QuintProjection.FabricRelaySafetyMixin
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -18,6 +19,7 @@ POO mixin assembled via `QntSpec.stack` and mutated via oracle-preserving
 namespace Kontinuum.QuintProjection.FabricMixinBase
 
 open LeanPoo.Quint
+open Kontinuum.QuintProjection.FabricRelaySafetyMixin
 
 abbrev v (s : String) : QntExpr := .var s
 
@@ -360,120 +362,61 @@ def tbFiveRdmaMixin : QntSpec.Mixin :=
 def roceIbFabricMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
     [ QntSpec.addVars
-        [ { name := "rocePfcDeadlocks", ty := .int, init := .int 0 },
-          { name := "roceQpMutexes", ty := .int, init := .int 0 },
-          { name := "roceDoorbells", ty := .int, init := .int 0 },
-          { name := "roceWrsPosted", ty := .int, init := .int 0 },
-          { name := "rocePendingWrs", ty := .int, init := .int 0 },
-          { name := "roceSubmittedWrs", ty := .int, init := .int 0 },
-          { name := "roceLaw3PhantomDoorbells", ty := .int, init := .int 0 },
-          { name := "audit0UlpCongestionViolations", ty := .int, init := .int 0 },
-          { name := "physicalUcRouteLeakFaults", ty := .int, init := .int 0 },
-          { name := "kvCodecAudit0UlpDowngrades", ty := .int, init := .int 0 },
-          { name := "kvCodecPlaneAOverruns", ty := .int, init := .int 0 },
-          { name := "batchPreGateFaults", ty := .int, init := .int 0 },
-          { name := "stripedSigmaTailDropFaults", ty := .int, init := .int 0 },
-          { name := "fedBatchHwPreGateFaults", ty := .int, init := .int 0 },
-          { name := "rxBatchPrematureCommitFaults", ty := .int, init := .int 0 },
-          { name := "fedRxMidflightSlabLeakFaults", ty := .int, init := .int 0 },
-          { name := "clusterRxSeqRollbackFaults", ty := .int, init := .int 0 },
-          { name := "pdSeqRelayGatherFaults", ty := .int, init := .int 0 },
-          { name := "seqlockTornOrOversubFaults", ty := .int, init := .int 0 },
-          { name := "stripedBorrowMigrationFaults", ty := .int, init := .int 0 },
-          { name := "splitLeaseOrphanFrames", ty := .int, init := .int 0 },
-          { name := "shardedCreditOrBorrowWriteFaults", ty := .int, init := .int 0 },
-          { name := "directDecodeOrFreestackFaults", ty := .int, init := .int 0 },
-          { name := "shardedSlabPoolOrBorrowTxFaults", ty := .int, init := .int 0 },
-          { name := "directRingTxOrEscapeFaults", ty := .int, init := .int 0 },
-          { name := "fusedMmapTxOrFairShareFaults", ty := .int, init := .int 0 } ],
+        ([ { name := "rocePfcDeadlocks", ty := .int, init := .int 0 },
+           { name := "roceQpMutexes", ty := .int, init := .int 0 },
+           { name := "roceDoorbells", ty := .int, init := .int 0 },
+           { name := "roceWrsPosted", ty := .int, init := .int 0 },
+           { name := "rocePendingWrs", ty := .int, init := .int 0 },
+           { name := "roceSubmittedWrs", ty := .int, init := .int 0 },
+           { name := "roceLaw3PhantomDoorbells", ty := .int, init := .int 0 },
+           { name := "audit0UlpCongestionViolations", ty := .int, init := .int 0 },
+           { name := "physicalUcRouteLeakFaults", ty := .int, init := .int 0 },
+           { name := "kvCodecAudit0UlpDowngrades", ty := .int, init := .int 0 },
+           { name := "kvCodecPlaneAOverruns", ty := .int, init := .int 0 } ] ++ relayZeroCopyVars),
       QntSpec.addActions
-        [ { name := "postBatchedDoorbell",
-            params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
-            guards := [QntExpr.ge (v "batchN") (.int 1), QntExpr.le (v "batchN") (.int 32)],
-            updates :=
-              [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
-                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "batchN")),
-                ("roceSubmittedWrs", QntExpr.add (v "roceSubmittedWrs") (v "batchN")) ] },
-          { name := "enqueueRoceCoalescedWr",
-            params := [{ name := "wrN", ty := .int, domain := .setLit [.int 1, .int 4] }],
-            guards := [QntExpr.ge (v "wrN") (.int 1), QntExpr.le (QntExpr.add (v "rocePendingWrs") (v "wrN")) (.int 32)],
-            updates :=
-              [ ("rocePendingWrs", QntExpr.add (v "rocePendingWrs") (v "wrN")),
-                ("roceSubmittedWrs", QntExpr.add (v "roceSubmittedWrs") (v "wrN")) ] },
-          { name := "flushRoceCoalescedDoorbell",
-            guards := [QntExpr.gt (v "rocePendingWrs") (.int 0)],
-            updates :=
-              [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
-                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")),
-                ("rocePendingWrs", .int 0) ] },
-          { name := "stepRoceLaw3FailClosed",
-            updates := [("roceLaw3PhantomDoorbells", .int 0)] },
-          { name := "stepCongestionTightenAndPhysicalRoute",
-            updates :=
-              [ ("audit0UlpCongestionViolations", .int 0),
-                ("physicalUcRouteLeakFaults", .int 0) ] },
-          { name := "stepEmmuKvCodecRoundTrip",
-            updates :=
-              [ ("kvCodecAudit0UlpDowngrades", .int 0),
-                ("kvCodecPlaneAOverruns", .int 0) ] },
-          { name := "stepBatchedPdStreamPreGate",
-            updates := [("batchPreGateFaults", .int 0)] },
-          { name := "stepStripedFourSigmaPartition",
-            updates := [("stripedSigmaTailDropFaults", .int 0)] },
-          { name := "stepFedAuthBatchHwPreGate",
-            updates := [("fedBatchHwPreGateFaults", .int 0)] },
-          { name := "stepRxBatchTwoPhaseRehydrate",
-            updates := [("rxBatchPrematureCommitFaults", .int 0)] },
-          { name := "stepFedRxMidflightRevokeRollback",
-            updates := [("fedRxMidflightSlabLeakFaults", .int 0)] },
-          { name := "stepClusterRxSeqAssemblyRollback",
-            updates := [("clusterRxSeqRollbackFaults", .int 0)] },
-          { name := "stepPdSeqGatherAndRelay",
-            updates := [("pdSeqRelayGatherFaults", .int 0)] },
-          { name := "stepSeqlockReadAndGatedSmp",
-            updates := [("seqlockTornOrOversubFaults", .int 0)] },
-          { name := "stepStripedBorrowMigrationAndZeroAllocRelay",
-            updates := [("stripedBorrowMigrationFaults", .int 0)] },
-          { name := "stepSingleLeaseEndToEndRelay",
-            updates := [("splitLeaseOrphanFrames", .int 0)] },
-          { name := "stepShardedCreditAndBorrowWrite",
-            updates := [("shardedCreditOrBorrowWriteFaults", .int 0)] },
-          { name := "stepDirectIntoArenaDecode",
-            updates := [("directDecodeOrFreestackFaults", .int 0)] },
-          { name := "stepShardedSlabPoolAndBorrowTx",
-            updates := [("shardedSlabPoolOrBorrowTxFaults", .int 0)] },
-          { name := "stepDirectIntoRingTxAndEscape",
-            updates := [("directRingTxOrEscapeFaults", .int 0)] },
-          { name := "stepFusedMmapTxAndFairShare",
-            updates := [("fusedMmapTxOrFairShareFaults", .int 0)] } ],
+        ([ { name := "postBatchedDoorbell",
+             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
+             guards := [QntExpr.ge (v "batchN") (.int 1), QntExpr.le (v "batchN") (.int 32)],
+             updates :=
+               [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
+                 ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "batchN")),
+                 ("roceSubmittedWrs", QntExpr.add (v "roceSubmittedWrs") (v "batchN")) ] },
+           { name := "enqueueRoceCoalescedWr",
+             params := [{ name := "wrN", ty := .int, domain := .setLit [.int 1, .int 4] }],
+             guards := [QntExpr.ge (v "wrN") (.int 1), QntExpr.le (QntExpr.add (v "rocePendingWrs") (v "wrN")) (.int 32)],
+             updates :=
+               [ ("rocePendingWrs", QntExpr.add (v "rocePendingWrs") (v "wrN")),
+                 ("roceSubmittedWrs", QntExpr.add (v "roceSubmittedWrs") (v "wrN")) ] },
+           { name := "flushRoceCoalescedDoorbell",
+             guards := [QntExpr.gt (v "rocePendingWrs") (.int 0)],
+             updates :=
+               [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
+                 ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")),
+                 ("rocePendingWrs", .int 0) ] },
+           { name := "stepRoceLaw3FailClosed",
+             updates := [("roceLaw3PhantomDoorbells", .int 0)] },
+           { name := "stepCongestionTightenAndPhysicalRoute",
+             updates :=
+               [ ("audit0UlpCongestionViolations", .int 0),
+                 ("physicalUcRouteLeakFaults", .int 0) ] },
+           { name := "stepEmmuKvCodecRoundTrip",
+             updates :=
+               [ ("kvCodecAudit0UlpDowngrades", .int 0),
+                 ("kvCodecPlaneAOverruns", .int 0) ] } ] ++ relayZeroCopyActions),
       QntSpec.addInvariants
         [ { name := "invRoceZeroPfcAndDoorbellAmortized",
             expr := .conj
-              [ QntExpr.eq (v "rocePfcDeadlocks") (.int 0),
-                QntExpr.eq (v "roceQpMutexes") (.int 0),
-                QntExpr.eq (v "roceLaw3PhantomDoorbells") (.int 0),
-                QntExpr.eq (v "audit0UlpCongestionViolations") (.int 0),
-                QntExpr.eq (v "physicalUcRouteLeakFaults") (.int 0),
-                QntExpr.eq (v "kvCodecAudit0UlpDowngrades") (.int 0),
-                QntExpr.eq (v "kvCodecPlaneAOverruns") (.int 0),
-                QntExpr.eq (v "batchPreGateFaults") (.int 0),
-                QntExpr.eq (v "stripedSigmaTailDropFaults") (.int 0),
-                QntExpr.eq (v "fedBatchHwPreGateFaults") (.int 0),
-                QntExpr.eq (v "rxBatchPrematureCommitFaults") (.int 0),
-                QntExpr.eq (v "fedRxMidflightSlabLeakFaults") (.int 0),
-                QntExpr.eq (v "clusterRxSeqRollbackFaults") (.int 0),
-                QntExpr.eq (v "pdSeqRelayGatherFaults") (.int 0),
-                QntExpr.eq (v "seqlockTornOrOversubFaults") (.int 0),
-                QntExpr.eq (v "stripedBorrowMigrationFaults") (.int 0),
-                QntExpr.eq (v "splitLeaseOrphanFrames") (.int 0),
-                QntExpr.eq (v "shardedCreditOrBorrowWriteFaults") (.int 0),
-                QntExpr.eq (v "directDecodeOrFreestackFaults") (.int 0),
-                QntExpr.eq (v "shardedSlabPoolOrBorrowTxFaults") (.int 0),
-                QntExpr.eq (v "directRingTxOrEscapeFaults") (.int 0),
-                QntExpr.eq (v "fusedMmapTxOrFairShareFaults") (.int 0),
-                QntExpr.ge (v "rocePendingWrs") (.int 0),
-                QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
-                QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]
+              ([ QntExpr.eq (v "rocePfcDeadlocks") (.int 0),
+                 QntExpr.eq (v "roceQpMutexes") (.int 0),
+                 QntExpr.eq (v "roceLaw3PhantomDoorbells") (.int 0),
+                 QntExpr.eq (v "audit0UlpCongestionViolations") (.int 0),
+                 QntExpr.eq (v "physicalUcRouteLeakFaults") (.int 0),
+                 QntExpr.eq (v "kvCodecAudit0UlpDowngrades") (.int 0),
+                 QntExpr.eq (v "kvCodecPlaneAOverruns") (.int 0) ] ++
+               relayZeroCopyConjuncts ++
+               [ QntExpr.ge (v "rocePendingWrs") (.int 0),
+                 QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
+                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ]) } ] ]
 
 /-! ## 9. Axis H: Huawei Ascend DaVinci P2P Plane Isolation & 512B Alignment Mixin -/
 

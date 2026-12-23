@@ -975,15 +975,20 @@
                       (check (cdr (assq 'inflight-arena-slots st)) => 0)
                       (close-staging-ensemble-wire-transport! tr-sb))))
                 ;; (g) Single-workbook fused C11 `mmap` TX: strictly 1 workbook acquire (NOT 2!),
+                ;;     `0` Bucket-0 tx-scratch-pool churn (served from workbook `b0-bufs`),
                 ;;     10-QP overflow direct IP escape (`0` doorbells), and `0` leaked slots/tickets.
                 (let* ((sep   (staging-ensemble-wire-transport-staging-ep tr))
                        (wb0   (staging-batch-workbook-pool-stats))
                        (w0    (+ (cdr (assq 'hits wb0)) (cdr (assq 'misses wb0))))
+                       (txp0  (cdr (assq 'tx-scratch-pool (staging-wire-transport-stats tr))))
+                       (th0   (+ (cdr (assq 'hits txp0)) (cdr (assq 'misses txp0))))
                        (sl8   (make-vector 8 (make-u8vector 2048 #x44)))
                        (br-m  (staging-wire-transport-send-encoded-kv-batch!
                                 tr "did:kont:rel-dec" "rel-dec" "fused-mmap-fast" 5 0 'zero-ulp-exact sl8 0 0 8 #f))
                        (wb1   (staging-batch-workbook-pool-stats))
                        (w1    (+ (cdr (assq 'hits wb1)) (cdr (assq 'misses wb1))))
+                       (txp1  (cdr (assq 'tx-scratch-pool (staging-wire-transport-stats tr))))
+                       (th1   (+ (cdr (assq 'hits txp1)) (cdr (assq 'misses txp1))))
                        (br-mq (staging-wire-transport-send-encoded-kv-batch!
                                 tr "did:kont:rel-dec" "rel-dec" "fused-mmap-qp11" 6 0 'calm sl8 0 11 8 #f))
                        (st    (staging-transport-stats sep)))
@@ -991,11 +996,68 @@
                   (check (staging-batch-tx-receipt-fast-blocks br-m) => 8)
                   (check (staging-batch-tx-receipt-doorbells-rung br-m) => 1)
                   (check (- w1 w0) => 1)
+                  (check (- th1 th0) => 0)
                   (check (staging-batch-tx-receipt-status br-mq) => 'ok-ip-escape)
                   (check (staging-batch-tx-receipt-ip-escaped-blocks br-mq) => 8)
                   (check (staging-batch-tx-receipt-doorbells-rung br-mq) => 0)
                   (check (cdr (assq 'inflight-tickets st)) => 0)
                   (check (cdr (assq 'inflight-arena-slots st)) => 0))
+                ;; (h) 12-thread concurrent same-ring `cluster-relay-staging-pd-seq!` with STRICT `dedup?: #t`
+                ;;     (`12 x 16 = 192 > 128` Bucket-0 TX slots): chunked lease-held loopback RX eliminates
+                ;;     all cross-thread TX-slot reuse aliasing (`0` spurious `'ok-deduped`, `0` deadlocks, `0` leaks).
+                (let* ((sep      (staging-ensemble-wire-transport-staging-ep tr))
+                       (cap12    '((host-mb . 4096) (device-mb . 8192) (batch-slots . 32) (kv-pages . 4096)))
+                       (_w12     (%register-test-worker! cs "rel-dec-12t" "did:kont:rel-dec-12t" 'decode #t cap12))
+                       (_adm12   (%admit-peer! fsess "did:kont:rel-dec-12t" 'local-shm "shm0" 9302 140 7))
+                       (arena-p2 (emmu-arena-create 32 2048))
+                       (arena-d2 (emmu-arena-create 256 2048))
+                       (ok-af    (make-atomic-fxbox 0))
+                       (bad-af   (make-atomic-fxbox 0)))
+                  (with-cleanup-fast
+                    (begin (emmu-arena-destroy! arena-p2) (emmu-arena-destroy! arena-d2))
+                    (let* ((srcs16 (make-vector 16 #f))
+                           (lens16 (make-s32vector 16 2048))
+                           (bids16 (make-s32vector 16 -1)))
+                      (let mk16 ((i 0))
+                        (when (fx< i 16)
+                          (vector-set! srcs16 i (make-u8vector 2048 (fxand (fx+ #x31 i) #xFF)))
+                          (mk16 (fx+ i 1))))
+                      (check (emmu-slab-alloc-and-write-batch! arena-p2 srcs16 lens16 16 bids16 0) => 0)
+                      (let ((pseq16 (emmu-seq-assemble-from-blocks arena-p2 16 bids16 16)))
+                        (with-cleanup-fast (emmu-seq-release-all! pseq16)
+                          (let ((thrs
+                                  (let mk ((tid 0) (acc '()))
+                                    (if (fx>= tid 12) acc
+                                      (mk (fx+ tid 1)
+                                          (cons (thread-start!
+                                                  (make-thread
+                                                    (lambda ()
+                                                      (let lp ((k 0))
+                                                        (when (fx< k 6)
+                                                          (let ((r (cluster-relay-staging-pd-seq!
+                                                                     cs (string-append "rel12-" (number->string tid) "-" (number->string k))
+                                                                     need pseq16 arena-d2 0 131072 #t 4000 0 10
+                                                                     target-node-id: "rel-dec-12t"
+                                                                     dedup?: #t require-0ulp?: #t)))
+                                                            (if (and (eq? (cluster-staging-pd-relay-result-status r) 'ok-relayed)
+                                                                     (fx= (cluster-staging-pd-relay-result-blocks-relayed r) 16))
+                                                              (begin
+                                                                (atomic-fxbox-fetch-add! ok-af 1 (memory-order relaxed))
+                                                                (emmu-seq-release-all! (cluster-staging-pd-relay-result-decode-seq r)))
+                                                              (begin
+                                                                (atomic-fxbox-fetch-add! bad-af 1 (memory-order relaxed))
+                                                                (when (emmu-seq? (cluster-staging-pd-relay-result-decode-seq r))
+                                                                  (emmu-seq-release-all! (cluster-staging-pd-relay-result-decode-seq r))))))
+                                                          (lp (fx+ k 1)))))))
+                                                acc))))))
+                            (for-each thread-join! thrs))
+                          (check (atomic-fxbox-ref ok-af (memory-order acquire)) => 72)
+                          (check (atomic-fxbox-ref bad-af (memory-order acquire)) => 0)
+                          (check (emmu-arena-live-blocks arena-d2) => 0)
+                          (check (credit-ledger-all-conserved? ledger) => #t)
+                          (let ((st (staging-transport-stats sep)))
+                            (check (cdr (assq 'inflight-tickets st)) => 0)
+                            (check (cdr (assq 'inflight-arena-slots st)) => 0)))))))
                 ;; 8-thread topology-sharded slab pool + 3-state `released-b` (`0->1` fast vs `0->2->1` fork) stress!
                 (let ((sh-arena (emmu-arena-create 256 256)))
                   (with-cleanup-fast

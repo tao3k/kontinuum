@@ -1,6 +1,7 @@
 import LeanPoo.Quint.Spec
 import LeanPoo.Quint.Emit
 import QuintProjection.FabricMixinBase
+import QuintProjection.FabricBackendsAndOneshotMutants
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -21,6 +22,7 @@ namespace Kontinuum.QuintProjection.FabricBackendsAndOneshot
 
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
+open Kontinuum.QuintProjection.FabricBackendsAndOneshotMutants
 
 def positiveRuns : List QntRun :=
   [ { name := "positiveBackendsAndOneshotLifecycleTest",
@@ -173,91 +175,6 @@ def mutantKvCodecDecodePlaneAOverrun : QntSpec :=
     (QntSpec.replaceActionUpdate "stepEmmuKvCodecRoundTrip"
       "kvCodecPlaneAOverruns" (.int 1))
 
-def mutantC11DeferDoorbellPhantomMmio : QntSpec :=
-  mkOracleMutant positiveSpec "neg_c11_defer_doorbell_phantom_mmio"
-    (QntSpec.replaceActionUpdate "enqueueRoceCoalescedWr"
-      "roceDoorbells" (.add (v "roceDoorbells") (.int 2)))
-
-def mutantVerbsQpSkipRtrToRts : QntSpec :=
-  mkOracleMutant positiveSpec "neg_verbs_qp_skip_rtr_to_rts"
-    (QntSpec.replaceActionUpdate "stepVerbsQpMailboxBringup"
-      "verbsQpIllegalJump" (.int 1))
-
-def mutantBatchedPdPartialLaw3Bypass : QntSpec :=
-  mkOracleMutant positiveSpec "neg_batched_pd_partial_law3_bypass"
-    (QntSpec.replaceActionUpdate "stepBatchedPdStreamPreGate"
-      "batchPreGateFaults" (.int 1))
-
-def mutantStripedFourSigmaDropsTailBytes : QntSpec :=
-  mkOracleMutant positiveSpec "neg_striped_four_sigma_drops_tail_bytes"
-    (QntSpec.replaceActionUpdate "stepStripedFourSigmaPartition"
-      "stripedSigmaTailDropFaults" (.int 1))
-
-def mutantFedBatchBypassesHwPreGate : QntSpec :=
-  mkOracleMutant positiveSpec "neg_fed_batch_bypasses_hw_pregate"
-    (QntSpec.replaceActionUpdate "stepFedAuthBatchHwPreGate"
-      "fedBatchHwPreGateFaults" (.int 1))
-
-def mutantRxBatchPrematurePlaneACommit : QntSpec :=
-  mkOracleMutant positiveSpec "neg_rx_batch_premature_plane_a_commit"
-    (QntSpec.replaceActionUpdate "stepRxBatchTwoPhaseRehydrate"
-      "rxBatchPrematureCommitFaults" (.int 1))
-
-def mutantFedRxMidflightRevokeLeaksSlabs : QntSpec :=
-  mkOracleMutant positiveSpec "neg_fed_rx_midflight_revoke_leaks_slabs"
-    (QntSpec.replaceActionUpdate "stepFedRxMidflightRevokeRollback"
-      "fedRxMidflightSlabLeakFaults" (.int 1))
-
-def mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit : QntSpec :=
-  mkOracleMutant positiveSpec "neg_cluster_rx_seq_assembly_fail_leaks_slabs_or_credit"
-    (QntSpec.replaceActionUpdate "stepClusterRxSeqAssemblyRollback"
-      "clusterRxSeqRollbackFaults" (.int 1))
-
-def mutantPdSeqRelayDanglingReadOrMismatchLeak : QntSpec :=
-  mkOracleMutant positiveSpec "neg_pd_seq_relay_dangling_read_or_mismatch_leak"
-    (QntSpec.replaceActionUpdate "stepPdSeqGatherAndRelay"
-      "pdSeqRelayGatherFaults" (.int 1))
-
-def mutantSeqlockTornReadOrNestedOversub : QntSpec :=
-  mkOracleMutant positiveSpec "neg_seqlock_torn_read_or_nested_oversub"
-    (QntSpec.replaceActionUpdate "stepSeqlockReadAndGatedSmp"
-      "seqlockTornOrOversubFaults" (.int 1))
-
-def mutantStripedBorrowMigrationUnpinnedDeadlock : QntSpec :=
-  mkOracleMutant positiveSpec "neg_striped_borrow_migration_unpinned_deadlock"
-    (QntSpec.replaceActionUpdate "stepStripedBorrowMigrationAndZeroAllocRelay"
-      "stripedBorrowMigrationFaults" (.int 1))
-
-def mutantSplitLeaseToctouOrphanFrame : QntSpec :=
-  mkOracleMutant positiveSpec "neg_split_lease_toctou_orphan_frame"
-    (QntSpec.replaceActionUpdate "stepSingleLeaseEndToEndRelay"
-      "splitLeaseOrphanFrames" (.int 1))
-
-def mutantUnfrozenShardOrUnborrowedScatterWrite : QntSpec :=
-  mkOracleMutant positiveSpec "neg_unfrozen_shard_or_unborrowed_scatter_write"
-    (QntSpec.replaceActionUpdate "stepShardedCreditAndBorrowWrite"
-      "shardedCreditOrBorrowWriteFaults" (.int 1))
-
-def mutantDirectDecodeUnvalidatedOrNoRollback : QntSpec :=
-  mkOracleMutant positiveSpec "neg_direct_decode_unvalidated_or_no_rollback"
-    (QntSpec.replaceActionUpdate "stepDirectIntoArenaDecode"
-      "directDecodeOrFreestackFaults" (.int 1))
-
-def mutantShardedSlabForkOrUnverifiedBorrowTx : QntSpec :=
-  mkOracleMutant positiveSpec "neg_sharded_slab_fork_or_unverified_borrow_tx"
-    (QntSpec.replaceActionUpdate "stepShardedSlabPoolAndBorrowTx"
-      "shardedSlabPoolOrBorrowTxFaults" (.int 1))
-
-def mutantDirectRingTxEarlyReleaseOrSlotLeak : QntSpec :=
-  mkOracleMutant positiveSpec "neg_direct_ring_tx_early_release_or_slot_leak"
-    (QntSpec.replaceActionUpdate "stepDirectIntoRingTxAndEscape"
-      "directRingTxOrEscapeFaults" (.int 1))
-
-def mutantFusedMmapTxOversubOrSaturatedDrop : QntSpec :=
-  mkOracleMutant positiveSpec "neg_fused_mmap_tx_oversub_or_saturated_drop"
-    (QntSpec.replaceActionUpdate "stepFusedMmapTxAndFairShare"
-      "fusedMmapTxOrFairShareFaults" (.int 1))
-
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -348,90 +265,10 @@ theorem mutantKvCodecDecodePlaneAOverrun_preserves_oracle :
     mutantKvCodecDecodePlaneAOverrun.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
-theorem mutantC11DeferDoorbellPhantomMmio_preserves_oracle :
-    mutantC11DeferDoorbellPhantomMmio.vars = positiveSpec.vars ∧
-    mutantC11DeferDoorbellPhantomMmio.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantVerbsQpSkipRtrToRts_preserves_oracle :
-    mutantVerbsQpSkipRtrToRts.vars = positiveSpec.vars ∧
-    mutantVerbsQpSkipRtrToRts.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantBatchedPdPartialLaw3Bypass_preserves_oracle :
-    mutantBatchedPdPartialLaw3Bypass.vars = positiveSpec.vars ∧
-    mutantBatchedPdPartialLaw3Bypass.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantStripedFourSigmaDropsTailBytes_preserves_oracle :
-    mutantStripedFourSigmaDropsTailBytes.vars = positiveSpec.vars ∧
-    mutantStripedFourSigmaDropsTailBytes.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantFedBatchBypassesHwPreGate_preserves_oracle :
-    mutantFedBatchBypassesHwPreGate.vars = positiveSpec.vars ∧
-    mutantFedBatchBypassesHwPreGate.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantRxBatchPrematurePlaneACommit_preserves_oracle :
-    mutantRxBatchPrematurePlaneACommit.vars = positiveSpec.vars ∧
-    mutantRxBatchPrematurePlaneACommit.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantFedRxMidflightRevokeLeaksSlabs_preserves_oracle :
-    mutantFedRxMidflightRevokeLeaksSlabs.vars = positiveSpec.vars ∧
-    mutantFedRxMidflightRevokeLeaksSlabs.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit_preserves_oracle :
-    mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit.vars = positiveSpec.vars ∧
-    mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantPdSeqRelayDanglingReadOrMismatchLeak_preserves_oracle :
-    mutantPdSeqRelayDanglingReadOrMismatchLeak.vars = positiveSpec.vars ∧
-    mutantPdSeqRelayDanglingReadOrMismatchLeak.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantSeqlockTornReadOrNestedOversub_preserves_oracle :
-    mutantSeqlockTornReadOrNestedOversub.vars = positiveSpec.vars ∧
-    mutantSeqlockTornReadOrNestedOversub.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantStripedBorrowMigrationUnpinnedDeadlock_preserves_oracle :
-    mutantStripedBorrowMigrationUnpinnedDeadlock.vars = positiveSpec.vars ∧
-    mutantStripedBorrowMigrationUnpinnedDeadlock.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantSplitLeaseToctouOrphanFrame_preserves_oracle :
-    mutantSplitLeaseToctouOrphanFrame.vars = positiveSpec.vars ∧
-    mutantSplitLeaseToctouOrphanFrame.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantUnfrozenShardOrUnborrowedScatterWrite_preserves_oracle :
-    mutantUnfrozenShardOrUnborrowedScatterWrite.vars = positiveSpec.vars ∧
-    mutantUnfrozenShardOrUnborrowedScatterWrite.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantDirectDecodeUnvalidatedOrNoRollback_preserves_oracle :
-    mutantDirectDecodeUnvalidatedOrNoRollback.vars = positiveSpec.vars ∧
-    mutantDirectDecodeUnvalidatedOrNoRollback.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantShardedSlabForkOrUnverifiedBorrowTx_preserves_oracle :
-    mutantShardedSlabForkOrUnverifiedBorrowTx.vars = positiveSpec.vars ∧
-    mutantShardedSlabForkOrUnverifiedBorrowTx.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantDirectRingTxEarlyReleaseOrSlotLeak_preserves_oracle :
-    mutantDirectRingTxEarlyReleaseOrSlotLeak.vars = positiveSpec.vars ∧
-    mutantDirectRingTxEarlyReleaseOrSlotLeak.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
-
-theorem mutantFusedMmapTxOversubOrSaturatedDrop_preserves_oracle :
-    mutantFusedMmapTxOversubOrSaturatedDrop.vars = positiveSpec.vars ∧
-    mutantFusedMmapTxOversubOrSaturatedDrop.invariants = positiveSpec.invariants :=
-  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+theorem relayAndDirectTxMutants_preserve_oracle :
+    ∀ m ∈ buildRelayAndDirectTxMutants positiveSpec,
+      m.vars = positiveSpec.vars ∧ m.invariants = positiveSpec.invariants :=
+  buildRelayAndDirectTxMutants_preserve_oracle positiveSpec
 
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
@@ -443,7 +280,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration, Mid-Flight RX Revocation Rollback, Cluster 4D Credit-Conserved Zero-Copy emmu-seq Assembly Rollback, Lock-Free Prefill Gather-Read Arena-to-Arena P/D Seq Relay, Seqlock Shared Arena + Concurrency-Gated N:M SMP Fan-Out, 128B-Striped N:M Migration-Safe Reader Borrow Token, Single-Lease End-to-End 4D Relay, Topology-Sharded Lock-Free 4D Credit Bank + Borrow-Guarded Split Scatter-Write, Zero-Copy Direct-into-Arena Borrow-Guarded Decode + O(1) LIFO Slab Free-Stack, Topology-Sharded Slab Partition Pool + 3-State emmu-seq Release + Seqlock Prefill Borrow-Encode TX, Single-Pass Direct-Into-Ring TX Encode + Pre-Release UC/QP IP-Escape, & Single-Workbook Fused C11 mmap TX + Geometry-Derived Fair-Share Leasing + 35 delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration, Mid-Flight RX Revocation Rollback, Cluster 4D Credit-Conserved Zero-Copy emmu-seq Assembly Rollback, Lock-Free Prefill Gather-Read Arena-to-Arena P/D Seq Relay, Seqlock Shared Arena + Concurrency-Gated N:M SMP Fan-Out, 128B-Striped N:M Migration-Safe Reader Borrow Token, Single-Lease End-to-End 4D Relay, Topology-Sharded Lock-Free 4D Credit Bank + Borrow-Guarded Split Scatter-Write, Zero-Copy Direct-into-Arena Borrow-Guarded Decode + O(1) LIFO Slab Free-Stack, Topology-Sharded Slab Partition Pool + 3-State emmu-seq Release + Seqlock Prefill Borrow-Encode TX, Single-Pass Direct-Into-Ring TX Encode + Pre-Release UC/QP IP-Escape, Single-Workbook Fused C11 mmap TX + Geometry-Derived Fair-Share Leasing, & Chunked Lease-Held Loopback RX + 40/24-Split FNV-1a-64 + 36 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -463,24 +300,8 @@ def artifact : QntArtifact where
       mutantRoceDoorbellBeforeLaw3PhantomMmio,
       mutantRoceCoalesceDropsPendingOnEscape,
       mutantKvCodecForgedAudit0UlpDowngrade,
-      mutantKvCodecDecodePlaneAOverrun,
-      mutantC11DeferDoorbellPhantomMmio,
-      mutantVerbsQpSkipRtrToRts,
-      mutantBatchedPdPartialLaw3Bypass,
-      mutantStripedFourSigmaDropsTailBytes,
-      mutantFedBatchBypassesHwPreGate,
-      mutantRxBatchPrematurePlaneACommit,
-      mutantFedRxMidflightRevokeLeaksSlabs,
-      mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit,
-      mutantPdSeqRelayDanglingReadOrMismatchLeak,
-      mutantSeqlockTornReadOrNestedOversub,
-      mutantStripedBorrowMigrationUnpinnedDeadlock,
-      mutantSplitLeaseToctouOrphanFrame,
-      mutantUnfrozenShardOrUnborrowedScatterWrite,
-      mutantDirectDecodeUnvalidatedOrNoRollback,
-      mutantShardedSlabForkOrUnverifiedBorrowTx,
-      mutantDirectRingTxEarlyReleaseOrSlotLeak,
-      mutantFusedMmapTxOversubOrSaturatedDrop ]
+      mutantKvCodecDecodePlaneAOverrun ] ++
+    buildRelayAndDirectTxMutants positiveSpec
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

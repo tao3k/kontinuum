@@ -38,11 +38,11 @@
                  oneshot-ticket-consume-status! oneshot-ticket-release! oneshot-ticket-harvest-batch!)
         "./objects.ss" "./ensemble-wire-adapter.ss")
 
-(export +staging-batch-max-wrs+ +batch-coop-max-yields+ +batch-smp-min-bytes+ +batch-smp-quant-min-bytes+
+(export +staging-batch-max-wrs+ +batch-coop-max-yields+ +batch-smp-min-bytes+ +batch-smp-quant-min-bytes+ +batch-b0-frame-bytes+
         (struct-out staging-batch-tx-receipt)
         (struct-out staging-batch-workbook)
         %batch-inflight-af %batch-run-smp-slices! %batch-effective-chunk-cap %u32-limbs->u64
-        %acquire-batch-workbook! %release-batch-workbook!
+        %acquire-batch-workbook! %release-batch-workbook! %wb-b0-buf!
         staging-batch-workbook-pool-stats
         %batch-tag-hash32 %batch-stamp-slab-prefix! %batch-await-all-tickets!
         %batch-send-encoded-kv-direct-sbuf!)
@@ -81,14 +81,21 @@
 (defstruct staging-batch-workbook
   ((bcls : :s32vector) (offs : :s32vector) (tkts : :s32vector) (flens : :s32vector)
    (cqes : :s32vector) (tkt-act : :u8vector) (fnv-hi : :u32vector) (fnv-lo : :u32vector)
-   (bufs : :vector) (pld : :u8vector) (lens : :s32vector) (poffs : :vector) (done : :u8vector) (pool-slot : :fixnum))
+   (bufs : :vector) (b0-bufs : :vector) (pld : :u8vector) (lens : :s32vector) (poffs : :vector) (done : :u8vector) (pool-slot : :fixnum))
   id: tao3k/kontinuum#staging-batch-workbook final: #t)
 
 (def (%new-batch-workbook (slot : :fixnum := -1)) => staging-batch-workbook
   (make-staging-batch-workbook
     (make-s32vector 32 -1) (make-s32vector 32 -1) (make-s32vector 32 -1) (make-s32vector 32 0)
     (make-s32vector 32 -1) (make-u8vector 32 0) (make-u32vector 32 0) (make-u32vector 32 0)
-    (make-vector 32 #f) (make-u8vector 32 0) (make-s32vector 32 0) (make-vector 32 +staging-envelope-bytes+) (make-u8vector 32 0) slot))
+    (make-vector 32 #f) (make-vector 32 #f) (make-u8vector 32 0) (make-s32vector 32 0) (make-vector 32 +staging-envelope-bytes+) (make-u8vector 32 0) slot))
+
+(def +batch-b0-frame-bytes+ (staging-bucket-frame-bytes 0))
+;; Lazily populated per-workbook Bucket-0 (`4 KiB`) L2-hot scratch buffer (0 slab-pool CAS/churn).
+(def (%wb-b0-buf! (wb : staging-batch-workbook) (j : :fixnum)) => :u8vector
+  (let* ((bv (staging-batch-workbook-b0-bufs wb)) (cur (##vector-ref bv j)))
+    (if (u8vector? cur) (:- cur :u8vector)
+      (let ((nb (make-u8vector +batch-b0-frame-bytes+))) (##vector-set! bv j nb) nb))))
 
 (def %wb-slots (make-vector +batch-workbook-pool-cap+ #f))
 (def %wb-busy  (make-vector +batch-workbook-pool-cap+ #f))
@@ -197,7 +204,8 @@
        (stratum : :symbol) (slabs-vec : :vector) (risk-mnats : :integer)
        (peer-slot-override : :t) (chunk-cap : :fixnum) (collect-receipts? : :boolean)
        (out-offs-opt : :t) (out-flens-opt : :t)
-       (src-offs-opt : :t) (src-len-opt : :fixnum) (post-encode-verify-fn : :t)) => staging-batch-tx-receipt
+       (src-offs-opt : :t) (src-len-opt : :fixnum) (post-encode-verify-fn : :t)
+       (on-fast-chunk-ready : :t := #f)) => staging-batch-tx-receipt
   (using ((t tr :- staging-ensemble-wire-transport)
           (e t.staging-ep :- staging-transport-endpoint))
     (let ((wb (%acquire-batch-workbook!)))
@@ -229,9 +237,9 @@
                      (quant? (and (memq stratum '(active calm ultra-calm)) #t)))
                 (let-values (((db0 wr0 _cf0) (interconnect-ep-read-doorbell-stats e.fast-ep)))
                   (let ((fast-cnt 0) (esc-cnt 0) (rej-cnt 0) (harv-q 0)
-                        (raw-tot 0) (wire-tot 0) (seqlock-abort? #f))
+                        (raw-tot 0) (wire-tot 0) (seqlock-abort? #f) (cb-abort? #f))
                     (let chunk-lp ((base 0))
-                      (when (and (##fx< base n) (not seqlock-abort?))
+                      (when (and (##fx< base n) (not seqlock-abort?) (not cb-abort?))
                         (let* ((eff-cap (%batch-effective-chunk-cap e.fast-geometry (s32vector-ref bcls-all base) cap))
                                (k (fxmin eff-cap (fx- n base)))
                                (leased 0))
@@ -361,41 +369,45 @@
                                                             (s32vector-ref w.offs m) (s32vector-ref w.flens m) (+ eseq0 base m))))
                                                       (set! rej-cnt (##fx+ rej-cnt 1)))
                                                     (rtk (##fx+ m 1)))))))))
-                                      ;; Stage 5: CQE Harvest + Release All Tickets Before Escape.
-                                      (when (##fx> posted 0)
-                                        (set! harv-q (##fx+ harv-q
-                                          (%batch-await-all-tickets! e.ticket-bank e.fast-harvest-fn w.tkts posted w.cqes w.tkt-act)))
-                                        (let rlp ((j 0))
-                                          (when (##fx< j posted)
-                                            (let* ((idx  (##fx+ base j)) (cqe (s32vector-ref w.cqes j))
-                                                   (bcls (s32vector-ref bcls-all idx)))
-                                              (when (##fx= (##u8vector-ref w.tkt-act j) 1)
-                                                (oneshot-ticket-release! e.ticket-bank (s32vector-ref w.tkts j))
-                                                (##u8vector-set! w.tkt-act j 0))
-                                              (cond
-                                                ((##fx= cqe +interconnect-status-ok+)
-                                                 (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
-                                                 (##u8vector-set! w.done j 1)
-                                                 (when (and (s32vector? out-offs-opt) (s32vector? out-flens-opt))
-                                                   (s32vector-set! (:- out-offs-opt :s32vector) idx (s32vector-ref w.offs j))
-                                                   (s32vector-set! (:- out-flens-opt :s32vector) idx (s32vector-ref w.flens j)))
-                                                 (when collect-receipts?
-                                                   (##vector-set! rcpts idx
-                                                     (make-staging-tx-receipt 'ok-fast 'fast-ring bcls
-                                                       (s32vector-ref w.offs j) (s32vector-ref w.flens j) (+ eseq0 idx))))
-                                                 (set! fast-cnt (##fx+ fast-cnt 1)))
-                                                ((##fx= cqe +interconnect-status-uc-dropped+)
-                                                 (atomic-fxbox-fetch-add! e.ip-escape-uc-af 1 (memory-order relaxed))
-                                                 (##u8vector-set! w.done j 4))
-                                                (else
-                                                 (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
-                                                 (##u8vector-set! w.done j 2)
-                                                 (when collect-receipts?
-                                                   (##vector-set! rcpts idx
-                                                     (make-staging-tx-receipt 'fail-closed-integrity 'rejected bcls
-                                                       (s32vector-ref w.offs j) (s32vector-ref w.flens j) (+ eseq0 idx))))
-                                                 (set! rej-cnt (##fx+ rej-cnt 1)))))
-                                            (rlp (##fx+ j 1)))))
+                                      ;; Stage 5: CQE Harvest + Release All Tickets Before Escape / Loopback Callback.
+                                      (let ((chunk-fast 0) (chunk-rej 0))
+                                        (when (##fx> posted 0)
+                                          (set! harv-q (##fx+ harv-q
+                                            (%batch-await-all-tickets! e.ticket-bank e.fast-harvest-fn w.tkts posted w.cqes w.tkt-act)))
+                                          (let rlp ((j 0))
+                                            (when (##fx< j posted)
+                                              (let* ((idx  (##fx+ base j)) (cqe (s32vector-ref w.cqes j))
+                                                     (bcls (s32vector-ref bcls-all idx)))
+                                                (when (##fx= (##u8vector-ref w.tkt-act j) 1)
+                                                  (oneshot-ticket-release! e.ticket-bank (s32vector-ref w.tkts j))
+                                                  (##u8vector-set! w.tkt-act j 0))
+                                                (cond
+                                                  ((##fx= cqe +interconnect-status-ok+)
+                                                   (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
+                                                   (##u8vector-set! w.done j 1)
+                                                   (when (and (s32vector? out-offs-opt) (s32vector? out-flens-opt))
+                                                     (s32vector-set! (:- out-offs-opt :s32vector) idx (s32vector-ref w.offs j))
+                                                     (s32vector-set! (:- out-flens-opt :s32vector) idx (s32vector-ref w.flens j)))
+                                                   (when collect-receipts?
+                                                     (##vector-set! rcpts idx
+                                                       (make-staging-tx-receipt 'ok-fast 'fast-ring bcls
+                                                         (s32vector-ref w.offs j) (s32vector-ref w.flens j) (+ eseq0 idx))))
+                                                   (set! chunk-fast (##fx+ chunk-fast 1)) (set! fast-cnt (##fx+ fast-cnt 1)))
+                                                  ((##fx= cqe +interconnect-status-uc-dropped+)
+                                                   (atomic-fxbox-fetch-add! e.ip-escape-uc-af 1 (memory-order relaxed))
+                                                   (##u8vector-set! w.done j 4))
+                                                  (else
+                                                   (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
+                                                   (##u8vector-set! w.done j 2)
+                                                   (when collect-receipts?
+                                                     (##vector-set! rcpts idx
+                                                       (make-staging-tx-receipt 'fail-closed-integrity 'rejected bcls
+                                                         (s32vector-ref w.offs j) (s32vector-ref w.flens j) (+ eseq0 idx))))
+                                                   (set! chunk-rej (##fx+ chunk-rej 1)) (set! rej-cnt (##fx+ rej-cnt 1)))))
+                                              (rlp (##fx+ j 1)))))
+                                        ;; Lease-held loopback hook: consumer reads `w.offs[0..leased-1]` BEFORE TX slots are released!
+                                        (when (and (procedure? on-fast-chunk-ready) (##fx= chunk-fast leased) (##fx= chunk-rej 0))
+                                          (unless (on-fast-chunk-ready base leased w.offs w.flens) (set! cb-abort? #t))))
                                       ;; Stage 6: Zero-Copy UC-Drop / 10-QP IP-Escape from STILL-LEASED `sbuf` BEFORE releasing `w.offs`!
                                       (let flp ((j 0))
                                         (when (##fx< j leased)
@@ -416,7 +428,7 @@
                                                   (set! esc-cnt (##fx+ esc-cnt 1))
                                                   (set! rej-cnt (##fx+ rej-cnt 1))))))
                                           (flp (##fx+ j 1)))))))
-                                (unless seqlock-abort? (chunk-lp (##fx+ base leased))))
+                                (unless (or seqlock-abort? cb-abort?) (chunk-lp (##fx+ base leased))))
                               ;; Ring completely saturated after 64 yields: safe scratch-pool IP escape for `k` blocks.
                               (let sat ((j 0))
                                 (when (and (##fx< j k) (not seqlock-abort?))
@@ -454,6 +466,7 @@
                         (make-staging-batch-tx-receipt
                           (cond
                             (seqlock-abort? 'fail-closed-seqlock-retry)
+                            (cb-abort? 'fail-closed-rx-callback)
                             ((fx> rej-cnt 0) 'fail-closed-integrity)
                             ((and (fx= fast-cnt n) (fx= esc-cnt 0)) 'ok-chained-fast)
                             ((fx= fast-cnt 0) 'ok-ip-escape)

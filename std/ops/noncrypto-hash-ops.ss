@@ -151,26 +151,29 @@
                  (bitwise-and (* (bitwise-xor h 124) +fnv64-prime+) mask)))))
     (fnv64-int-vector vec h0 mask)))
 
-;; 2-step deferred `hi` masking: `h1 < 437 * 2^32 < 2^41`, `h2 < 435 * 437 * 2^32 < 2^50 < 2^60`,
-;; so masking `hi` once every 2 bytes never overflows 61-bit positive fixnums and is bit-exact mod 2^64.
-(defrules %fnv64-limb-step-raw ()
-  ((_ hi lo byte (nh nl) body ...)
-   (let* ((lx (##fxxor lo byte))
-          (tl (##fx* 435 lx))
-          (nl (##fxand tl #xFFFFFFFF))
-          (nh (##fx+ (##fx* 435 hi)
-                     (##fx+ (##fxarithmetic-shift-left (##fxand lx #xFFFFFF) 8)
-                            (##fxarithmetic-shift-right tl 32)))))
+;; 40/24-split 2-byte-fused FNV-1a-64 step in 61-bit positive Gambit fixnums:
+;; H = hi*2^40 + lo (lo < 2^40, hi < 2^24). Since P = 2^40 + 435 and 2^80 = 0 (mod 2^64):
+;;   x0 = lo ^ b0 (< 2^40),  t0 = 435 * x0 (< 2^49)
+;;   x1 = t0 ^ b1 (< 2^49, since b1 < 256 does not touch bits 40..48)
+;;   t1 = 435 * x1 (< 435^2 * 2^40 < 2^58 < 2^60, zero overflow!)
+;;   lo2 = t1 & 0xFFFFFFFFFF
+;;   hi2 = (189225 * hi + t0 + x1 + (t1 >> 40)) & 0xFFFFFF  (sum < 2^51 < 2^60)
+;; Mathematically bit-exact mod 2^64 with byte-by-byte FNV-1a-64, cutting critical-path
+;; ops/byte by >2.5x with ZERO FFI and ZERO bignum allocation.
+(defrules %fnv64-40-24-pair ()
+  ((_ p435 hi lo b0 b1 (nh nl) body ...)
+   (let* ((x0 (##fxxor lo b0))
+          (t0 (##fxwrap* p435 x0))
+          (x1 (##fxxor t0 b1))
+          (t1 (##fxwrap* p435 x1))
+          (nl (##fxand t1 #xFFFFFFFFFF))
+          (nh (##fxand (##fxwrap+ (##fxwrap* 189225 hi)
+                                  (##fxwrap+ (##fxwrap+ t0 x1)
+                                             (##fxarithmetic-shift-right t1 40)))
+                       #xFFFFFF)))
      body ...)))
 
-(defrules %fnv64-limb-pair ()
-  ((_ hi lo b0 b1 (nh nl) body ...)
-   (%fnv64-limb-step-raw hi lo b0 (h1 l1)
-     (%fnv64-limb-step-raw h1 l1 b1 (h2raw nl)
-       (let ((nh (##fxand h2raw #xFFFFFFFF)))
-         body ...)))))
-
-;; Zero-bignum 8x-unrolled 2x32-bit split-limb FNV-1a 64-bit over `bv[start .. end)`.
+;; Zero-bignum 8x-unrolled 40/24-split 2-byte-fused FNV-1a 64-bit over `bv[start .. end)`.
 ;; Returns `(values hi32 lo32)` as unboxed 32-bit fixnums (0 heap/bignum allocation).
 ;; Mathematically bit-exact mod 2^64 with byte-by-byte FNV-1a-64.
 (def (fnv64-u8vector-range-limbs (bv : :u8vector) (start : :fixnum) (end : :fixnum)
@@ -179,23 +182,36 @@
     (when (not (fnv64-slice-range-valid? start end n))
       (error "fnv64-u8vector-range-limbs: range out of bounds" start end n))
     (let* ((def? (eq? seed +fnv64-offset+))
-           (hi0  (if def? #xCBF29CE4 (:- (bitwise-and (arithmetic-shift (bitwise-and seed +u64-mask+) -32) +u32-mask+) :fixnum)))
-           (lo0  (if def? #x84222325 (:- (bitwise-and seed +u32-mask+) :fixnum)))
-           (end8 (##fx- end 8)))
+           (hi0  (if def? #xCBF29C (:- (bitwise-and (arithmetic-shift (bitwise-and seed +u64-mask+) -40) #xFFFFFF) :fixnum)))
+           (lo0  (if def? #xE484222325 (:- (bitwise-and seed #xFFFFFFFFFF) :fixnum)))
+           (end8 (##fx- end 8))
+           (end2 (##fx- end 2))
+           ;; Keep 435 in a register so ARM64 emits 1 single 3-cycle `mul` instead of 4 serial shifted-adds (8 cycles).
+           (p435 (if (##fx>= n 0) 435 436)))
       (let ()
         (declare (not safe) (not interrupts-enabled))
         (let lp8 ((i start) (hi hi0) (lo lo0))
           (if (##fx<= i end8)
-            (%fnv64-limb-pair hi lo (##u8vector-ref bv i) (##u8vector-ref bv (##fx+ i 1)) (h2 l2)
-              (%fnv64-limb-pair h2 l2 (##u8vector-ref bv (##fx+ i 2)) (##u8vector-ref bv (##fx+ i 3)) (h4 l4)
-                (%fnv64-limb-pair h4 l4 (##u8vector-ref bv (##fx+ i 4)) (##u8vector-ref bv (##fx+ i 5)) (h6 l6)
-                  (%fnv64-limb-pair h6 l6 (##u8vector-ref bv (##fx+ i 6)) (##u8vector-ref bv (##fx+ i 7)) (h8 l8)
+            (%fnv64-40-24-pair p435 hi lo (##u8vector-ref bv i) (##u8vector-ref bv (##fx+ i 1)) (h2 l2)
+              (%fnv64-40-24-pair p435 h2 l2 (##u8vector-ref bv (##fx+ i 2)) (##u8vector-ref bv (##fx+ i 3)) (h4 l4)
+                (%fnv64-40-24-pair p435 h4 l4 (##u8vector-ref bv (##fx+ i 4)) (##u8vector-ref bv (##fx+ i 5)) (h6 l6)
+                  (%fnv64-40-24-pair p435 h6 l6 (##u8vector-ref bv (##fx+ i 6)) (##u8vector-ref bv (##fx+ i 7)) (h8 l8)
                     (lp8 (##fx+ i 8) h8 l8)))))
-            (let lp1 ((j i) (h hi) (l lo))
-              (if (##fx>= j end)
-                (values h l)
-                (%fnv64-limb-step h l (##u8vector-ref bv j) (nh nl)
-                  (lp1 (##fx+ j 1) nh nl))))))))))
+            (let lp2 ((j i) (h hi) (l lo))
+              (if (##fx<= j end2)
+                (%fnv64-40-24-pair p435 h l (##u8vector-ref bv j) (##u8vector-ref bv (##fx+ j 1)) (nh nl)
+                  (lp2 (##fx+ j 2) nh nl))
+                (if (##fx< j end)
+                  (let* ((x0 (##fxxor l (##u8vector-ref bv j)))
+                         (t0 (##fx* 435 x0))
+                         (nl (##fxand t0 #xFFFFFFFFFF))
+                         (nh (##fxand (##fx+ (##fx* 435 h)
+                                             (##fx+ x0 (##fxarithmetic-shift-right t0 40)))
+                                      #xFFFFFF)))
+                    (values (##fxior (##fxarithmetic-shift-left nh 8) (##fxarithmetic-shift-right nl 32))
+                            (##fxand nl #xFFFFFFFF)))
+                  (values (##fxior (##fxarithmetic-shift-left h 8) (##fxarithmetic-shift-right l 32))
+                          (##fxand l #xFFFFFFFF)))))))))))
 
 ;; Zero-bignum 2x32-bit split-limb FNV-1a 64-bit over `bv[start .. end)`.
 (def (fnv64-u8vector-range (bv : :u8vector) (start : :fixnum) (end : :fixnum)

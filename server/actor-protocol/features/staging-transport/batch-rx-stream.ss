@@ -51,6 +51,7 @@
 (def +rx-scratch-pool-cap+         (%rx-pow2-cap (fx* 32 (##current-vm-processor-count)) 128 1024))
 (def +rx-scratch-pool-prewarm+     (%rx-pow2-cap (##current-vm-processor-count) 8 64))
 (def +rx-scratch-slab-bytes+       65616)
+(def +rx-b0-frame-bytes+           (staging-bucket-frame-bytes 0))
 ;; Geometry-derived native -O2 SMP fan-out floor (2 x Bucket-1 frame = 131072 B).
 (def +rx-smp-min-bytes+            (fx* 2 (staging-bucket-frame-bytes 1)))
 
@@ -71,7 +72,7 @@
 (defstruct staging-rx-workbook
   ((st : :s32vector) (sids : :s32vector) (bidxs : :s32vector) (wlens : :s32vector)
    (origs : :s32vector) (koffs : :s32vector) (eseqs : :vector)
-   (fbufs : :vector) (fpld : :u8vector) (dbufs : :vector) (dpld : :u8vector)
+   (fbufs : :vector) (b0-fbufs : :vector) (fpld : :u8vector) (dbufs : :vector) (dpld : :u8vector)
    (cbufs : :vector) (clens : :s32vector) (cidxs : :s32vector) (csrcs : :s32vector)
    (cbids : :s32vector) (pool-slot : :fixnum))
   id: tao3k/kontinuum#staging-rx-workbook final: #t)
@@ -116,8 +117,13 @@
   (make-staging-rx-workbook
     (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 0)
     (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 0) (make-vector 32 0)
-    (make-vector 32 #f) (make-u8vector 32 0) (make-vector 32 #f) (make-u8vector 32 0)
+    (make-vector 32 #f) (make-vector 32 #f) (make-u8vector 32 0) (make-vector 32 #f) (make-u8vector 32 0)
     (make-vector 32 #f) (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 -1) slot))
+
+(def (%rx-wb-b0-fbuf! (wb : staging-rx-workbook) (j : :fixnum)) => :u8vector
+  (let* ((bv (staging-rx-workbook-b0-fbufs wb)) (cur (##vector-ref bv j)))
+    (if (u8vector? cur) (:- cur :u8vector)
+      (let ((nb (make-u8vector +rx-b0-frame-bytes+))) (##vector-set! bv j nb) nb))))
 
 ;; Lock-free 32-slot 128B-isolated thread-hash-striped RX workbook pool (0 `LFQueue` contention).
 (def (%acquire-rx-workbook!) => staging-rx-workbook
@@ -323,9 +329,11 @@
                                    (when (##fx> flen 0)
                                      (set! chunk-bytes (##fx+ chunk-bytes flen))
                                      (when (not (u8vector? sbuf))
-                                       (let-values (((fb fp?) (slab-pool-acquire! %rx-frame-pool flen)))
-                                         (##vector-set! w.fbufs j fb)
-                                         (when fp? (##u8vector-set! w.fpld j 1))))))))
+                                       (if (##fx<= flen +rx-b0-frame-bytes+)
+                                         (##vector-set! w.fbufs j (%rx-wb-b0-fbuf! wb j))
+                                         (let-values (((fb fp?) (slab-pool-acquire! %rx-frame-pool flen)))
+                                           (##vector-set! w.fbufs j fb)
+                                           (when fp? (##u8vector-set! w.fpld j 1)))))))))
                               (cond
                                 (has-dst? (##vector-set! w.dbufs j (##vector-ref (:- dst-slabs-opt :vector) idx)))
                                 (direct?  (##vector-set! w.dbufs j #f))

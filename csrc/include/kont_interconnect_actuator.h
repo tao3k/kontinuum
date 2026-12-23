@@ -34,7 +34,10 @@
 #endif
 
 #if defined(KONTINUUM_HAVE_VERBS)
-  /* macOS 26.2+ TB5 (-lrdma) and Linux RoCEv2/IB (-libverbs) standard header */
+  /* macOS 26.2+ TB5 (-lrdma) and Linux RoCEv2/IB (-libverbs) standard header.
+     Forward-declare `ibv_modify_cq_attr` before Apple's SDK header so GCC C23
+     does not reject its prototype-scoped struct parameter at line 1358. */
+  struct ibv_modify_cq_attr;
   #include <infiniband/verbs.h>
 #endif
 

@@ -212,9 +212,7 @@
                               on-ticket-armed: on-ticket-armed flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s)))
             (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
 
-;; Fail-closed authenticated 32:1 chained-WR multi-block P/D KV batch dispatch:
-;; Enforces pre-ring UCAN admission, tri-backend hardware admission (`TB5`/`RoCEv2`/`Ascend ACL 507015`),
-;; Law-3 pre-gate (`0` doorbells on reject), and post-batch mid-flight revocation fencing.
+;; Fail-closed authenticated 32:1 chained-WR multi-block P/D KV batch dispatch (UCAN + tri-backend + Law-3 + revocation fence).
 (def (federation-authenticated-pd-batch-dispatch!
        (fsess : staging-federation-session) (peer-did : :string) (actor-name : :string)
        (block-idx-base : :fixnum) (slabs-vec : :vector)
@@ -227,7 +225,8 @@
        count: (count-opt : :fixnum := -1) collect-receipts?: (collect-receipts? : :boolean := #f)
        out-offs: (out-offs : :t := #f) out-flens: (out-flens : :t := #f)
        src-offs: (src-offs : :t := #f) src-len: (src-len : :fixnum := -1)
-       post-encode-verify-fn: (post-encode-verify-fn : :t := #f)) => staging-federation-dispatch-result
+       post-encode-verify-fn: (post-encode-verify-fn : :t := #f)
+       on-fast-chunk-ready: (on-fast-chunk-ready : :t := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
       (let ((n (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
@@ -253,7 +252,8 @@
                                      fs.coordinator peer-did actor-name block-idx-base slabs-vec
                                      raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
                                      flops latency-us achieved-gb-s slot-ov cong-lvl eff-cap
-                                     collect-receipts? out-offs out-flens n src-offs src-len post-encode-verify-fn))
+                                     collect-receipts? out-offs out-flens n src-offs src-len post-encode-verify-fn
+                                     on-fast-chunk-ready))
                           (bst     (staging-batch-tx-receipt-status br))
                           (sent?   (and (memq bst '(ok-chained-fast ok-mixed-escape ok-ip-escape)) #t))
                           (still?  (and sent? (federation-peer-authenticated? fsess peer-did)))

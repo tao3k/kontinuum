@@ -4,6 +4,20 @@
 # Portable C11 header verification flags (zero tracked `.c` substrate files).
 cpu_verify_cflags := env_var_or_default("KONTINUUM_CPU_CFLAGS", if os() == "macos" { "-O3 -std=c11 -Wall -Wextra -Werror" } else { "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror" })
 
+# Optional RDMA Verbs / Ascend P2P interconnect env bridge (resolved here in Just so
+# Nix/Apple SDK un-pollution stays out of Scheme `csrc/build.ss`).
+interconnect_env := if env_var_or_default("KONTINUUM_ENABLE_VERBS", "") == "1" {
+    if os() == "macos" {
+        "KONTINUUM_INTERCONNECT_CC='-isysroot " + `env -u SDKROOT -u DEVELOPER_DIR xcrun --show-sdk-path 2>/dev/null || true` + " -DKONTINUUM_HAVE_VERBS" + (if env_var_or_default("KONTINUUM_ENABLE_ASCEND_P2P", "") == "1" { " -DKONTINUUM_HAVE_ASCEND_P2P" } else { "" }) + "' KONTINUUM_INTERCONNECT_LD='-isysroot " + `env -u SDKROOT -u DEVELOPER_DIR xcrun --show-sdk-path 2>/dev/null || true` + " -lrdma'"
+    } else {
+        "KONTINUUM_INTERCONNECT_CC='-DKONTINUUM_HAVE_VERBS" + (if env_var_or_default("KONTINUUM_ENABLE_ASCEND_P2P", "") == "1" { " -DKONTINUUM_HAVE_ASCEND_P2P" } else { "" }) + "' KONTINUUM_INTERCONNECT_LD='-libverbs'"
+    }
+} else if env_var_or_default("KONTINUUM_ENABLE_ASCEND_P2P", "") == "1" {
+    "KONTINUUM_INTERCONNECT_CC='-DKONTINUUM_HAVE_ASCEND_P2P'"
+} else {
+    ""
+}
+
 # Install/build dependencies via native `gerbil deps` (concurrent fetch + default CAS).
 [group('dependency')]
 [positional-arguments]
@@ -50,13 +64,13 @@ build-native-lib: generate-metal-shaders
 [group('build')]
 [positional-arguments]
 build-substrate *args: build-native-lib
-    @{{ run_env }} gerbil env gxi build.ss --ffi compile "$@"
+    @{{ interconnect_env }} {{ run_env }} gerbil env gxi build.ss --ffi compile "$@"
 
 # Build all package mounts via native `gerbil build` (CAS, parallel & daemon ON by default).
 [group('build')]
 [positional-arguments]
 build *args: build-substrate
-    @{{ run_env }} gerbil build "$@"
+    @{{ interconnect_env }} {{ run_env }} gerbil build "$@"
 
 # Verify strictly portable POSIX C11 hardware/bounds headers (0 `.c` files in `csrc/`, CI gate).
 [group('build')]
