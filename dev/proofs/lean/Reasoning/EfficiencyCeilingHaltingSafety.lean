@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into fourteen cohesive submodules (< 800 LOC each):
+  Modularized into fifteen cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -19,6 +19,7 @@
     - `Reasoning.EfficiencyCeilingHalting.CatalogGuidedGqlMemoryBenchCalculus` (Theorems 79-81)
     - `Reasoning.EfficiencyCeilingHalting.OrgElementsFactorEnrichmentCalculus` (Theorems 82-84)
     - `Reasoning.EfficiencyCeilingHalting.MultiWindowTenantMemoryBenchmarkCalculus` (Theorems 85-87)
+    - `Reasoning.EfficiencyCeilingHalting.StratifiedAscentFactDredAndStratumFoldCalculus` (Theorems 88-90)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -34,3 +35,4 @@ import Reasoning.EfficiencyCeilingHalting.GqlAstRepairAndMemoryBenchCalculus
 import Reasoning.EfficiencyCeilingHalting.CatalogGuidedGqlMemoryBenchCalculus
 import Reasoning.EfficiencyCeilingHalting.OrgElementsFactorEnrichmentCalculus
 import Reasoning.EfficiencyCeilingHalting.MultiWindowTenantMemoryBenchmarkCalculus
+import Reasoning.EfficiencyCeilingHalting.StratifiedAscentFactDredAndStratumFoldCalculus

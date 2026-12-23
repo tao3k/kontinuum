@@ -478,9 +478,10 @@
 ;;; (Theorem 76: zero malformed execution; zero LLM overhead on valid/auto-repaired queries).
 (def (ics-gql-validate-with-org-contract
        (raw-query : :string)
-       index-opt:  (idx-opt : :t := #f)
-       attempt:    (attempt : :fixnum := 0)
-       max-rounds: (max-rounds : :fixnum := 3)) => ics-gql-ast-validation-receipt
+       index-opt:        (idx-opt : :t := #f)
+       scoped-valid-ids: (scoped-ids : :t := #f)
+       attempt:          (attempt : :fixnum := 0)
+       max-rounds:       (max-rounds : :fixnum := 3)) => ics-gql-ast-validation-receipt
   (let* ((q0      (string-trim raw-query))
          (art0    (parse-gql q0))
          (st0     (%alist-ref art0 'status 'rejected))
@@ -505,7 +506,11 @@
             ;; Tier 3: Escalate via Org-Contract repair obligation OR fail closed
             (let* ((can-esc? (and (fx< attempt max-rounds) (or (pair? diags1) (pair? sem1))))
                    (fam      (.ref InferenceContextEmmuKvContractSchema. 'family))
-                   (vids     (%sample-valid-ids idx-opt 48))
+                   ;; Enforce tenant/window/L1 scoping: NEVER leak unscoped foreign-tenant,
+                   ;; sibling-window, or unselected archive IDs into the Tier-3 repair prompt!
+                   (vids     (if (list? scoped-ids)
+                               (take scoped-ids (min (length scoped-ids) 48))
+                               (%sample-valid-ids idx-opt 48)))
                    (ob       (and can-esc?
                                   (make-ics-gql-org-contract-repair-obligation
                                     fam +gql-syntax-contract+ attempt max-rounds
@@ -541,11 +546,13 @@
 (def (ics-gql-validate-or-llm-repair
        (initial-query : :string)
        (llm-repair-fn : :t)
-       index-opt:  (idx-opt : :t := #f)
-       max-rounds: (max-rounds : :fixnum := 3)) => ics-gql-self-repair-loop-receipt
+       index-opt:        (idx-opt : :t := #f)
+       scoped-valid-ids: (scoped-ids : :t := #f)
+       max-rounds:       (max-rounds : :fixnum := 3)) => ics-gql-self-repair-loop-receipt
   (let lp ((cur-q initial-query) (attempt 0) (llm-calls 0) (expls '()) (hist '()))
     (let* ((vr  (ics-gql-validate-with-org-contract
-                  cur-q index-opt: idx-opt attempt: attempt max-rounds: max-rounds))
+                  cur-q index-opt: idx-opt scoped-valid-ids: scoped-ids
+                  attempt: attempt max-rounds: max-rounds))
            (h2  (cons vr hist)))
       (cond
         ((ics-gql-ast-validation-receipt-admitted? vr)

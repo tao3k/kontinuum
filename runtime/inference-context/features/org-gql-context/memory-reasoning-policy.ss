@@ -24,7 +24,17 @@
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-stable-sort c4-fnv1a-64-string)
         (only-in "../../causal-mvcc-ascent.ss"
-                 ics-ascent-derive-reachable-and-cycles)
+                 ics-ascent-derive-reachable-and-cycles
+                 ics-ascent-stratified-fact-dred
+                 ics-ascent-fact-dred-receipt?
+                 ics-ascent-fact-dred-receipt-scc-zero?
+                 ics-ascent-fact-dred-receipt-admitted?
+                 ics-ascent-fact-dred-receipt-cycle-entities
+                 ics-ascent-fact-dred-receipt-active-atoms
+                 ics-ascent-fact-dred-receipt-cascaded-atoms
+                 ics-ascent-fact-dred-receipt-retracted-atoms
+                 ics-ascent-fact-dred-receipt-absent-entities
+                 ics-ascent-fact-dred-receipt-tombstoned-entities)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
@@ -43,6 +53,7 @@
   ics-window-filter-sexpr
   ics-verify-multi-window-tenant-isolation
   ics-ascent-derive-causal-ledger
+  ics-ascent-derive-stratified-fact-ledger
   ics-bitemporal-ts->calendar-header
   ics-render-chronological-causal-witnesses
   ics-verify-1000m-org-fold-pyramid)
@@ -191,6 +202,44 @@
                        (map (lambda (e) (cons e 'ascent-cascade-dependent)) casc-ents))))
     (values scc-zero? (length reach-ps) casc-ents ledger)))
 
+;;; Scoped 4-stratum `:gerbil-ascent` Fact-Atom DReD (`Theorems 88 & 90`):
+;;; Filters any tagged `(tenant window . payload)` EDB rows strictly to the active
+;;; `(tenant, window)` scope BEFORE invoking `ics-ascent-stratified-fact-dred`,
+;;; preventing foreign-tenant or sibling-window cascade poisoning!
+(def (%filter-scoped-edb (rows : :list) (tenant : :t) (win-id : :t)) => :list
+  (if (and (not (string? tenant)) (not (string? win-id)))
+    rows
+    (let lp ((xs rows) (acc '()))
+      (if (null? xs)
+        (reverse acc)
+        (let ((r (car xs)))
+          (if (and (pair? r) (eq? (car r) 'scoped))
+            ;; Tagged tuple: `(scoped tenant win-id . payload)`
+            (let ((rt (cadr r))
+                  (rw (caddr r))
+                  (pl (cdddr r)))
+              (if (and (or (not (string? tenant)) (string=? rt tenant))
+                       (or (not (string? win-id)) (string=? rw win-id)))
+                (lp (cdr xs) (cons pl acc))
+                (lp (cdr xs) acc)))
+            (lp (cdr xs) (cons r acc))))))))
+
+(def (ics-ascent-derive-stratified-fact-ledger
+       (dep-edge-pairs : :list)
+       (base-facts : :list)
+       (cond-rules : :list)
+       (changed-entities : :list)
+       (tombstoned-entities : :list)
+       tenant:    (tenant : :t := #f)
+       window-id: (win-id : :t := #f))
+  (let* ((s-deps (map (lambda (x) (if (pair? x) x (cons "" "")))
+                      (%filter-scoped-edb dep-edge-pairs tenant win-id)))
+         (s-base (%filter-scoped-edb base-facts tenant win-id))
+         (s-rule (%filter-scoped-edb cond-rules tenant win-id))
+         (s-chg  (%filter-scoped-edb changed-entities tenant win-id))
+         (s-tomb (%filter-scoped-edb tombstoned-entities tenant win-id)))
+    (ics-ascent-stratified-fact-dred s-deps s-base s-rule s-chg s-tomb)))
+
 ;; ============================================================================
 ;; 3. Native Org `SCHEDULED` + `:std/time/date` Chronological Witness Policy
 ;; ============================================================================
@@ -222,8 +271,9 @@
 (def (ics-render-chronological-causal-witnesses
        (corpus : ics-multi-doc-epistemic-corpus)
        (witness-ids : :list)
-       shadowed-ids:  (shadowed-ids : :list := '())
-       ascent-ledger: (ledger : :list := '())) => :string
+       shadowed-ids:      (shadowed-ids : :list := '())
+       ascent-ledger:     (ledger : :list := '())
+       fact-dred-receipt: (dred : :t := #f)) => :string
   (let* ((g   (ics-multi-doc-epistemic-corpus-graph corpus))
          (nht (epistemic-org-graph-nodes-by-id g))
          (rht (ics-multi-doc-epistemic-corpus-raw-text-by-id corpus))
@@ -234,14 +284,55 @@
                      (epistemic-org-node-valid-start b)))))
          (os  (open-output-string)))
     (display "CAUSAL-CUT CHRONOLOGICAL WITNESSES (ordered by native Org SCHEDULED):\n" os)
-    (when (pair? ledger)
-      (display "ASCENT DATALOG & DReD CAUSAL LEDGER:\n" os)
-      (for-each
-        (lambda (st)
-          (display "- entity=" os) (display (car st) os)
-          (display " | status=" os) (display (symbol->string (cdr st)) os)
-          (newline os))
-        ledger))
+    (cond
+      ((ics-ascent-fact-dred-receipt? dred)
+       (if (not (ics-ascent-fact-dred-receipt-admitted? dred))
+         (begin
+           (display "ASCENT STRATIFIED DReD REJECTED (SCC != 0 CYCLE DETECTED): " os)
+           (display (string-join (ics-ascent-fact-dred-receipt-cycle-entities dred) ", ") os)
+           (newline os))
+         (let ((cas  (ics-ascent-fact-dred-receipt-cascaded-atoms dred))
+               (act  (ics-ascent-fact-dred-receipt-active-atoms dred))
+               (ret  (ics-ascent-fact-dred-receipt-retracted-atoms dred))
+               (absn (ics-ascent-fact-dred-receipt-absent-entities dred))
+               (tomb (ics-ascent-fact-dred-receipt-tombstoned-entities dred)))
+           (display "ASCENT 4-STRATUM FACT-ATOM DReD STATE (SCC=0, stratified negation certified):\n" os)
+           (when (pair? cas)
+             (display "  CASCADED CURRENT VALUES (post-change active):\n" os)
+             (for-each (lambda (p)
+                         (display "    - " os) (display (car p) os)
+                         (display " = " os) (display (cdr p) os) (newline os))
+                       cas))
+           (when (pair? act)
+             (let ((cas-ht (let ((h (make-hash-table)))
+                             (for-each (lambda (p) (hash-put! h (car p) #t)) cas) h)))
+               (let ((surv (filter (lambda (p) (not (hash-key? cas-ht (car p)))) act)))
+                 (when (pair? surv)
+                   (display "  UNCHANGED ACTIVE BASE VALUES:\n" os)
+                   (for-each (lambda (p)
+                               (display "    - " os) (display (car p) os)
+                               (display " = " os) (display (cdr p) os) (newline os))
+                             surv)))))
+           (when (pair? ret)
+             (display "  RETRACTED STALE VALUES (SUPERSEDED — DO NOT REPORT AS CURRENT):\n" os)
+             (for-each (lambda (p)
+                         (display "    - " os) (display (car p) os)
+                         (display " != " os) (display (cdr p) os) (newline os))
+                       ret))
+           (when (pair? absn)
+             (display "  ABSENT_INVALIDATED ENTITIES (invalidated by upstream change, no new value): " os)
+             (display (string-join absn ", ") os) (newline os))
+           (when (pair? tomb)
+             (display "  TOMBSTONED_DELETED ENTITIES (explicitly removed from memory): " os)
+             (display (string-join tomb ", ") os) (newline os)))))
+      ((pair? ledger)
+       (display "ASCENT DATALOG & DReD CAUSAL LEDGER:\n" os)
+       (for-each
+         (lambda (st)
+           (display "- entity=" os) (display (car st) os)
+           (display " | status=" os) (display (symbol->string (cdr st)) os)
+           (newline os))
+         ledger)))
     (when (pair? shadowed-ids)
       (display "DReD SHADOWED (SUPERSEDED) SESSIONS: " os)
       (display (string-join shadowed-ids ", ") os)
@@ -297,8 +388,10 @@
   render-chronological:    ics-render-chronological-causal-witnesses)
 
 (.def AscentDatalogCausalPolicy.
-  policy-id:               'ascent-datalog-causal-closure-policy
-  derive-causal-ledger:    ics-ascent-derive-causal-ledger)
+  policy-id:                    'ascent-datalog-causal-closure-policy
+  stratified-fact-atom-dred?:   #t
+  derive-causal-ledger:         ics-ascent-derive-causal-ledger
+  derive-stratified-fact-ledger: ics-ascent-derive-stratified-fact-ledger)
 
 (.def MultiWindowTenantIsolationPolicy.
   policy-id:               'multi-window-tenant-isolation-policy

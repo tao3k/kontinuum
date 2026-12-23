@@ -236,12 +236,23 @@
       vis-ids)
     (reverse comps)))
 
+(def (%archive-stratum-node? (nd : epistemic-org-node)) => :boolean
+  (let lp ((ts (epistemic-org-node-tags nd)))
+    (cond ((null? ts) #f)
+          ((or (string-ci=? (car ts) "haystack_distractor")
+               (string-ci=? (car ts) "meme_filler")
+               (string-ci=? (car ts) "archive_stratum"))
+           #t)
+          (else (lp (cdr ts))))))
+
 ;;; Builds a Zero-Fold (`< fold-threshold-toks`, default `640`) hierarchical L0 -> L1
-;;; catalog plan (`Theorem 84a/84b`):
+;;; catalog plan with **Lossless Structural-Signature Stratum Folding** (`Theorem 84 & 89`):
 ;;;   - Co-locates sessions connected by `:SUPPORTS:` / `:SUPERSEDES:` factor chains
 ;;;     into the SAME cluster so multi-session episodes NEVER split across clusters!
-;;;   - Guarantees BOTH Stage-1a (`l0-est-bpe-tokens + overhead < 640`) AND Stage-1b
-;;;     (`max-l1-est-bpe-tokens + overhead < 640`) so `oopp_comp = 0` ALWAYS!
+;;;   - Collapses ANY `H -> inf` homogeneous archival/haystack/filler sessions into
+;;;     ONE lossless folded Org stratum (`O(1)` L0 entry, 100% member IDs preserved
+;;;     for ISO GQL `(id-in ...)` expansion!) so signal strata suffer ZERO dilution
+;;;     and L0 stays `< 640` BPE uniformly at 1000M scale (`oopp_comp = 0`)!
 (def (ics-build-zero-fold-catalog-plan
        (corpus : ics-multi-doc-epistemic-corpus)
        (ctx : epistemic-mvcc-query-ctx)
@@ -262,14 +273,17 @@
                              (epistemic-org-graph-nodes g))
                      (lambda (a b) (< (epistemic-org-node-valid-start a)
                                       (epistemic-org-node-valid-start b)))))
-         (vis-ids  (map epistemic-org-node-id vis-nds))
+         (sig-nds  (filter (lambda (nd) (not (%archive-stratum-node? nd))) vis-nds))
+         (arc-nds  (filter %archive-stratum-node? vis-nds))
+         (sig-ids  (map epistemic-org-node-id sig-nds))
+         (arc-ids  (map epistemic-org-node-id arc-nds))
          (flat-txt (string-join (map (lambda (nd) (%compact-l1-line nd 110)) vis-nds) "\n"))
          (flat-bpe (ics-est-conservative-bpe-tokens flat-txt))
          (needs-h? (or (fx> (length vis-nds) max-mem)
                        (>= (+ flat-bpe 190) fold-lim)))
-         (comps    (%connected-components-for-ids idx ctx vis-ids))
-         ;; Split any oversized connected component into chronological sub-chunks of `<= max-mem`
-         ;; so no single cluster ever exceeds the `< 640` BPE zero-fold budget!
+         (comps    (%connected-components-for-ids idx ctx sig-ids))
+         ;; Split any oversized signal connected component into chronological sub-chunks of `<= max-mem`
+         ;; so no single signal cluster ever exceeds the `< 640` BPE zero-fold budget!
          (chunked-comps
           (let ((out '()))
             (for-each
@@ -288,30 +302,38 @@
                           (take-lp (cdr rem) (fx+ k 1) (cons (car rem) acc))))))))
               comps)
             (reverse out)))
-         (buckets  (let ((out '()) (cur '()))
-                     (for-each
-                       (lambda (comp)
-                         (cond
-                           ((fx>= (length comp) max-mem)
-                            (when (pair? cur)
-                              (set! out (cons (reverse cur) out))
-                              (set! cur '()))
-                            (set! out (cons comp out)))
-                           ((fx> (fx+ (length cur) (length comp)) max-mem)
-                            (when (pair? cur) (set! out (cons (reverse cur) out)))
-                            (set! cur (reverse comp)))
-                           (else
-                            (set! cur (append (reverse comp) cur)))))
-                       chunked-comps)
-                     (when (pair? cur) (set! out (cons (reverse cur) out)))
-                     (reverse out)))
+         (sig-buckets
+          (let ((out '()) (cur '()))
+            (for-each
+              (lambda (comp)
+                (cond
+                  ((fx>= (length comp) max-mem)
+                   (when (pair? cur)
+                     (set! out (cons (reverse cur) out))
+                     (set! cur '()))
+                   (set! out (cons comp out)))
+                  ((fx> (fx+ (length cur) (length comp)) max-mem)
+                   (when (pair? cur) (set! out (cons (reverse cur) out)))
+                   (set! cur (reverse comp)))
+                  (else
+                   (set! cur (append (reverse comp) cur)))))
+              chunked-comps)
+            (when (pair? cur) (set! out (cons (reverse cur) out)))
+            (reverse out)))
+         ;; Theorem 89a/89b: ALL homogeneous archive/haystack sessions collapse losslessly
+         ;; into ONE O(1) folded Org stratum entry (tagged `(archive . ids)`), NEVER
+         ;; interleaving with or diluting signal strata!
+         (tagged-buckets
+          (append (map (lambda (b) (cons 'signal b)) sig-buckets)
+                  (if (pair? arc-ids) (list (cons 'archive arc-ids)) '())))
          (clusters '())
          (l0-os    (open-output-string))
          (max-l1   0))
-    (display "L0 FACTOR-CLUSTER INDEX:\n" l0-os)
-    (let lp ((bs buckets) (k 1))
+    (display "L0 FACTOR-CLUSTER INDEX (Structural-Signature Org-Fold):\n" l0-os)
+    (let lp ((bs tagged-buckets) (k 1))
       (when (pair? bs)
-        (let* ((mids   (c4-stable-sort (car bs)
+        (let* ((kind   (caar bs))
+               (mids   (c4-stable-sort (cdar bs)
                          (lambda (a b)
                            (< (epistemic-org-node-valid-start (hash-ref nht a))
                               (epistemic-org-node-valid-start (hash-ref nht b))))))
@@ -320,15 +342,31 @@
                (d0     (%short-date (%prop-ref (car mnds) "SESSION_DATE" "")))
                (d1     (%short-date (%prop-ref (car (reverse mnds)) "SESSION_DATE" "")))
                (drng   (if (string=? d0 d1) d0 (string-append d0 ".." d1)))
-               (per-m  (max 42 (quotient 160 (max 1 (length mnds)))))
-               (sum-s  (string-join
-                         (map (lambda (nd)
-                                (%clean-str (%prop-ref nd "L1_ABSTRACT" (epistemic-org-node-title nd)) per-m))
-                              mnds)
-                         "; "))
-               (l0-ln  (string-append cid " (" (number->string (length mids)) "s | " drng "): " sum-s))
+               (is-arc? (eq? kind 'archive))
+               (per-m  (max 48 (quotient 180 (max 1 (length mnds)))))
+               (sum-s  (if is-arc?
+                         (string-append
+                           "Folded homogeneous operational/filler archive ("
+                           (number->string (length mids))
+                           " sessions; sample: "
+                           (%clean-str (%prop-ref (car mnds) "L1_ABSTRACT" (epistemic-org-node-title (car mnds))) 64)
+                           ")")
+                         (string-join
+                           (map (lambda (nd)
+                                  (%clean-str (%prop-ref nd "L1_ABSTRACT" (epistemic-org-node-title nd)) per-m))
+                                mnds)
+                           "; ")))
+               (l0-ln  (string-append cid " (" (number->string (length mids)) "s | " drng
+                                      (if is-arc? " | folded-archive" " | signal-stratum")
+                                      "): " sum-s))
                (l0-bpe (ics-est-conservative-bpe-tokens l0-ln))
-               (l1-txt (string-join (map (lambda (nd) (%compact-l1-line nd 125)) mnds) "\n"))
+               (l1-nds (if (and is-arc? (fx> (length mnds) max-mem))
+                         (let take-h ((xs mnds) (i 0) (acc '()))
+                           (if (or (null? xs) (fx>= i max-mem))
+                             (reverse acc)
+                             (take-h (cdr xs) (fx+ i 1) (cons (car xs) acc))))
+                         mnds))
+               (l1-txt (string-join (map (lambda (nd) (%compact-l1-line nd 125)) l1-nds) "\n"))
                (l1-bpe (ics-est-conservative-bpe-tokens l1-txt)))
           (when (> l1-bpe max-l1) (set! max-l1 l1-bpe))
           (display l0-ln l0-os) (newline l0-os)
@@ -355,7 +393,13 @@
          (use-cs (if (pair? sel-cs) sel-cs (if (pair? cs) (list (car cs)) '())))
          (raw-ids (%dedup-strings (apply append (map ics-zero-fold-cluster-member-ids use-cs))))
          (sexpr  (list 'and (list 'authority>= min-auth) (list 'id-in raw-ids)))
-         (vids   (epistemic-index-sexpr-select-node-ids idx sexpr ctx))
+         (vids0  (epistemic-index-sexpr-select-node-ids idx sexpr ctx))
+         ;; Bound folded-archive L1 slice display to <= 6 members so Stage-1b ALWAYS
+         ;; stays strictly < 640 BPE even when a folded archive stratum holds H -> inf IDs!
+         (vids   (if (fx> (length vids0) 6)
+                   (let take6 ((xs vids0) (i 0) (acc '()))
+                     (if (or (null? xs) (fx>= i 6)) (reverse acc) (take6 (cdr xs) (fx+ i 1) (cons (car xs) acc))))
+                   vids0))
          (vid-ht (let ((h (make-hash-table))) (for-each (lambda (id) (hash-put! h id #t)) vids) h))
          (max-ab (if (fx<= (length vids) 4) 135 (if (fx<= (length vids) 6) 95 68)))
          (os     (open-output-string)))
@@ -381,12 +425,33 @@
           (map ics-zero-fold-cluster-cluster-id use-cs)
           vids edge-strs txt bpe)))))
 
+(def (%id-char? (c : :char)) => :boolean
+  (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_)))
+
+(def (%str-has-token-ci? (hay : :string) (needle : :string)) => :boolean
+  (let* ((h  (string-downcase hay))
+         (nd (string-downcase needle))
+         (hn (string-length h))
+         (nn (string-length nd)))
+    (cond
+      ((fx= nn 0) #f)
+      ((fx> nn hn) #f)
+      (else
+       (let lp ((i 0))
+         (cond
+           ((fx> (fx+ i nn) hn) #f)
+           ((and (string=? (substring h i (fx+ i nn)) nd)
+                 (or (fx= i 0) (not (%id-char? (string-ref h (fx- i 1)))))
+                 (or (fx= (fx+ i nn) hn) (not (%id-char? (string-ref h (fx+ i nn))))))
+            #t)
+           (else (lp (fx+ i 1)))))))))
+
 (def (ics-parse-cluster-selection-reply (reply : :string) (valid-cids : :list)) => :list
   (let* ((up  (string-upcase (gql-strip-code-fences reply)))
          (out '()))
     (for-each
       (lambda (cid)
-        (when (%str-has-ci? up (string-upcase cid))
+        (when (%str-has-token-ci? up (string-upcase cid))
           (set! out (cons cid out))))
       valid-cids)
     (let ((res (reverse out)))
@@ -419,18 +484,33 @@
        (raw-gql : :string)
        (llm-repair-fn : :t)
        window-id:         (win-id : :t := #f)
+       candidate-node-ids: (cand-ids : :t := #f)
        lineage-session:   (lsess : :t := #f)
        pollution-id-ht:   (pol-ht : :t := (make-hash-table))
        min-authority:     (min-auth : :fixnum := 2)
        max-repair-rounds: (max-rep : :fixnum := 2)
        active-prefix-ids: (active-prefix-ids : :list := '()))
   => ics-zero-fold-reflection-step-receipt
-  (let ((idx (ics-multi-doc-epistemic-corpus-index corpus))
-        (nht (epistemic-org-graph-nodes-by-id (ics-multi-doc-epistemic-corpus-graph corpus)))
-        (wtag (and (string? win-id) (ics-window-tag win-id))))
+  (let* ((idx    (ics-multi-doc-epistemic-corpus-index corpus))
+         (nht    (epistemic-org-graph-nodes-by-id (ics-multi-doc-epistemic-corpus-graph corpus)))
+         (wtag   (and (string? win-id) (ics-window-tag win-id)))
+         (scope-q (if wtag
+                    (list 'and (list 'authority>= min-auth) (list 'tag wtag))
+                    (list 'authority>= min-auth)))
+         ;; Strictly tenant+window+authority-scoped valid IDs for Tier-3 GQL repair:
+         ;; prefer L1 slice `cand-ids` when provided so Tier-3 NEVER leaks foreign-tenant,
+         ;; sibling-window, or unselected archive/haystack IDs!
+         (scoped-ids
+          (if (and (list? cand-ids) (pair? cand-ids))
+            (epistemic-index-sexpr-select-node-ids
+              idx (list 'and scope-q (list 'id-in cand-ids)) ctx)
+            (epistemic-index-sexpr-select-node-ids idx scope-q ctx))))
     (let-values (((init-gql _expl) (ics-gql-extract-llm-repair-reply raw-gql)))
       (let ((rep (ics-gql-validate-or-llm-repair
-                   init-gql llm-repair-fn index-opt: idx max-rounds: max-rep)))
+                   init-gql llm-repair-fn
+                   index-opt: idx
+                   scoped-valid-ids: scoped-ids
+                   max-rounds: max-rep)))
         (if (not (ics-gql-self-repair-loop-receipt-admitted? rep))
           (make-ics-zero-fold-reflection-step-receipt
             #f init-gql rep #f '() '() '()
@@ -438,9 +518,6 @@
             #t
             (if (causal-lineage-session? lsess) (hash-length (causal-lineage-session-immortal-bans lsess)) 0))
           (let* ((final-gql (ics-gql-self-repair-loop-receipt-final-gql rep))
-                 (scope-q   (if wtag
-                              (list 'and (list 'authority>= min-auth) (list 'tag wtag))
-                              (list 'authority>= min-auth)))
                  (base-q    (list 'and scope-q (gql-source->sexpr final-gql)))
                  (seed-ids0 (epistemic-index-sexpr-select-node-ids idx base-q ctx))
                  ;; Respect Seam-3 Immortal 60-bit `noneOf` bans from Lineage!
@@ -562,6 +639,7 @@
              (raw-gql  (llm-gql-synth-fn l1-slice item ex-ids))
              (step-r   (ics-zero-fold-reflect-step
                          corpus ctx (if (string? raw-gql) raw-gql "") llm-repair-fn
+                         candidate-node-ids: (ics-zero-fold-l1-slice-member-node-ids l1-slice)
                          lineage-session: lsess
                          pollution-id-ht: pol-ht
                          min-authority: min-auth

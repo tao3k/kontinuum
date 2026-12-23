@@ -61,12 +61,12 @@
                   "[" evty "] "
                   (if (pair? user-turns)
                     (let* ((os (open-output-string))
-                           (max-c 220))
+                           (max-c 360))
                       (let lp ((us user-turns) (n 0))
                         (unless (or (null? us) (fx>= n max-c))
                           (let* ((raw (string-trim (cdar us)))
-                                 (sn  (if (fx> (string-length raw) 52)
-                                        (substring raw 0 52)
+                                 (sn  (if (fx> (string-length raw) 68)
+                                        (substring raw 0 68)
                                         raw))
                                  (sep (if (fx> n 0) " ; " "")))
                             (display sep os)
@@ -103,6 +103,45 @@
         tasks))
     (reverse out)))
 
+;;; Extracts the episode's bitemporal base fact atoms (`(ent . before-val)`) and
+;;; conditional cascade transition rules (`(trigger-ent target-ent new-val)`)
+;;; strictly from the episode's structured entity/dependency schema (NEVER from
+;;; `after_questions` or `gold_answer`!). Both `before` and `after` checkpoints
+;;; receive the EXACT same `(base-facts, cond-rules)` EDB; only `changed-entities`
+;;; and `tombstoned-entities` flip at the `change+delete_event` boundary!
+(def (%extract-episode-fact-edb ep-ht root)
+  (let ((ents (hash-ref ep-ht "entities" #f))
+        (base '())
+        (rules '()))
+    (when (hash-table? ents)
+      (hash-for-each
+        (lambda (ename info)
+          (when (and (string? ename) (hash-table? info))
+            (let ((bef  (hash-ref info "before" #f))
+                  (aft  (hash-ref info "after" #f))
+                  (csrc (hash-ref info "cascade_source" #f))
+                  (hist (hash-ref info "history" #f)))
+              ;; Skip multi-version temporal tracking entities (`history` list present)
+              ;; from static single-value `base_fact` EDB so Ascent never stamps the
+              ;; earliest historical version as an unchanged current fact!
+              (when (and (not (and (list? hist) (pair? hist)))
+                         (string? bef)
+                         (fx> (string-length bef) 0))
+                (set! base (cons (cons ename bef) base)))
+              (when (and (not (and (list? hist) (pair? hist)))
+                         (string? aft)
+                         (fx> (string-length aft) 0)
+                         (not (string-ci=? aft "deleted")))
+                (let ((trig (cond
+                              ((and (string? csrc) (fx> (string-length csrc) 0)) csrc)
+                              ((string=? ename root) root)
+                              ((and (fx> (string-length root) 0) (hash-ref info "is_2hop_middle" #f)) root)
+                              (else #f))))
+                  (when trig
+                    (set! rules (cons (list trig ename aft) rules))))))))
+        ents))
+    (values (reverse base) (reverse rules))))
+
 ;;; Compiles one official `MEME` episode JSON hash (`meme_nofiller.json` /
 ;;; `meme_filler32k.json`) into a list of bitemporal `ics-bench-case` records
 ;;; covering BOTH `before_questions` (`checkpoint=before`) and `after_questions`
@@ -119,8 +158,9 @@
          (dep-es  (%extract-dep-edges ep-ht))
          (del-es  (%extract-deleted-entities ep-ht))
          (raw-ss  (let ((s (hash-ref ep-ht "sessions" '()))) (if (list? s) s '())))
-         (all-ss  (map (lambda (s) (%meme-session-hash->bench-session s tenant win-id)) raw-ss))
-         (build-block
+         (all-ss  (map (lambda (s) (%meme-session-hash->bench-session s tenant win-id)) raw-ss)))
+    (let-values (((base-facts cond-rules) (%extract-episode-fact-edb ep-ht root)))
+      (let ((build-block
           (lambda (tag blk-key is-after?)
             (let ((blk (hash-ref ep-ht blk-key #f)))
               (if (not (hash-table? blk))
@@ -176,13 +216,15 @@
                                           (cons 'episode-id epid)
                                           (cons 'checkpoint tag)
                                           (cons 'target-entities ents)
-                                          (cons 'root-entity root)))
+                                          (cons 'root-entity root)
+                                          (cons 'base-facts base-facts)
+                                          (cons 'cond-rules cond-rules)))
                                   acc)))))))))))
-    (case ckpt
-      ((before) (build-block "before" "before_questions" #f))
-      ((after)  (build-block "after"  "after_questions"  #t))
-      (else     (append (build-block "before" "before_questions" #f)
-                        (build-block "after"  "after_questions"  #t))))))
+        (case ckpt
+          ((before) (build-block "before" "before_questions" #f))
+          ((after)  (build-block "after"  "after_questions"  #t))
+          (else     (append (build-block "before" "before_questions" #f)
+                            (build-block "after"  "after_questions"  #t))))))))
 
 (.defmethod (bench-suite-load-case (suite (prototype MemeEvolvingSuite.)) raw-record)
   (meme-episode-hash->cases raw-record checkpoint: 'after))

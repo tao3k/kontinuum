@@ -402,6 +402,33 @@
                  ss.tags l1 ss.turns ss.is-pollution? ss.pollution-kind))))
          sessions)))
 
+;;; Org-mode headline tags strictly allow `[A-Za-z0-9_@#%]`; any hyphen (`-`) or
+;;; punctuation in a single tag causes Org parsers to treat the entire `:t1:t2:`
+;;; suffix as plain title text and drop ALL tags (including `win_*` window tags!).
+;;; Sanitize every tag canonically at the Orgize AST boundary (ZERO regex).
+(def (%sanitize-org-tag (raw : :string)) => :string
+  (let ((n (string-length raw))
+        (os (open-output-string)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((c (string-ref raw i)))
+        (if (or (char-alphabetic? c) (char-numeric? c)
+                (char=? c #\_) (char=? c #\@) (char=? c #\#) (char=? c #\%))
+          (write-char c os)
+          (write-char #\_ os))))
+    (get-output-string os)))
+
+(def (%sanitize-org-tags (tags : :list)) => :list
+  (let ((seen (make-hash-table)) (out '()))
+    (for-each
+      (lambda (t)
+        (when (string? t)
+          (let ((st (%sanitize-org-tag t)))
+            (when (and (fx> (string-length st) 0) (not (hash-key? seen st)))
+              (hash-put! seen st #t)
+              (set! out (cons st out))))))
+      tags)
+    (reverse out)))
+
 ;;; Compiles one community session into a canonical `.org` document strictly via
 ;;; Orgize's parser-verified AST engine (`make-org-section-spec` + `org-apply-edits`)
 ;;; using native Org-mode `SCHEDULED: <YYYY-MM-DD HH:MM>` planning timestamps
@@ -423,10 +450,11 @@
                          ss.turns)
                     "\n"))
            (title (string-append ss.session-id " — " (%str-clean-line ss.date-str 48)))
+           (stags (%sanitize-org-tags ss.tags))
            (spec  (make-org-section-spec
                     1 title
                     priority:   (epistemic-org-authority->priority ss.authority)
-                    tags:       ss.tags
+                    tags:       stags
                     planning:   (epistemic-org-build-planning-pairs sched #f #f)
                     properties: props
                     body:       (if (fx> (string-length body) 0) body #f)))

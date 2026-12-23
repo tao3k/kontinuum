@@ -46,9 +46,11 @@
   ics-qsbr-retire-slab!
   ics-qsbr-can-reclaim?
   ics-qsbr-reclaim-safe-slabs!
-  ;; F8 Epoch-Fenced SCC=0 ASCENT Relational Closure
+  ;; F8 Epoch-Fenced SCC=0 ASCENT Relational Closure & 4-Stratum Fact-Atom DReD
+  (struct-out ics-ascent-fact-dred-receipt)
   ics-admit-ascent-relation
   ics-ascent-derive-reachable-and-cycles
+  ics-ascent-stratified-fact-dred
   CausalAscentMvccEngine.)
 
 ;; ============================================================================
@@ -387,9 +389,134 @@
                  reach-rows)
             (map (lambda (r) (hash-get num->id (car r))) cycle-rows)))))
 
+;; Live `:gerbil-ascent` 4-stratum Fact-Atom & Conditional-Rule DReD Receipt
+;; (`StratifiedAscentFactDredAndStratumFoldCalculus.lean` Theorems 88a-88c & 90a).
+(defstruct ics-ascent-fact-dred-receipt
+  ((scc-zero?           : :boolean)
+   (admitted?           : :boolean)
+   (reach-pair-count    : :fixnum)
+   (cycle-entities      : :list)
+   (affected-entities   : :list)
+   (active-atoms        : :list)   ;; alist `((ent . val) ...)`
+   (cascaded-atoms      : :list)   ;; alist `((ent . new-val) ...)`
+   (retracted-atoms     : :list)   ;; alist `((ent . old-val) ...)`
+   (absent-entities     : :list)   ;; list of `ent` certified `ABSENT_INVALIDATED`
+   (tombstoned-entities : :list))  ;; list of `ent` certified `TOMBSTONED_DELETED`
+  transparent: #t
+  final: #t)
+
+;; Live `:gerbil-ascent` 4-stratum Fact-Atom DReD Engine with native stratified
+;; negation `(not (...))` (`Theorems 88 & 90`):
+;;   - Stratum 0 (EDB): `dep_edge`, `base_fact`, `cond_rule`, `root_changed`, `tombstoned`.
+;;   - Stratum 1: transitive `reach` + `cycle_node` (`SCC = 0` fail-closed gate) + `affected`.
+;;   - Stratum 2: `cascaded_atom` (blocked by `(not (tombstoned ?e))`), `retracted_atom`,
+;;     and `absent_entity` (affected non-root, non-tombstoned, with `(not (has_cascade ?e))`).
+;;   - Stratum 3: `active_atom` = `cascaded_atom` U (`base_fact` with `(not (affected ?e))`
+;;     and `(not (tombstoned ?e))`).
+;; Guarantees: 0 stale leakage, tombstone dominance (0 zombie resurrection), exact
+;; cascade-vs-absence dichotomy, unchanged co-located fact preservation, and
+;; fail-closed cycle rejection (`admitted? = #f` whenever `cycle_node` is non-empty).
+(def (ics-ascent-stratified-fact-dred
+       (dep-edges : :list)
+       (base-facts : :list)
+       (cond-rules : :list)
+       (changed-entities : :list)
+       (tombstoned-entities : :list)) => ics-ascent-fact-dred-receipt
+  (let* ((str->num (make-hash-table))
+         (num->str (make-hash-table))
+         (next-id  1)
+         (intern!  (lambda (s)
+                     (or (hash-get str->num s)
+                         (let ((n next-id))
+                           (set! next-id (fx+ n 1))
+                           (hash-put! str->num s n)
+                           (hash-put! num->str n s)
+                           n))))
+         (dep-rows  (map (lambda (e) (list (intern! (car e)) (intern! (cdr e)))) dep-edges))
+         (bf-rows   (map (lambda (p) (list (intern! (car p)) (intern! (cdr p)))) base-facts))
+         (cr-rows   (map (lambda (r) (list (intern! (car r)) (intern! (cadr r)) (intern! (caddr r))))
+                         cond-rules))
+         (rc-rows   (map (lambda (e) (list (intern! e))) changed-entities))
+         (tb-rows   (map (lambda (e) (list (intern! e))) tombstoned-entities))
+         (prog (relational-program
+                 (relation dep_edge (src dst) '())
+                 (relation base_fact (ent val) '())
+                 (relation cond_rule (trig target nval) '())
+                 (relation root_changed (ent) '())
+                 (relation tombstoned (ent) '())
+                 (relation reach (src dst))
+                 (relation cycle_node (nid))
+                 (relation affected (ent))
+                 (relation cascaded_atom (ent nval))
+                 (relation has_cascade (ent))
+                 (relation retracted_atom (ent oval))
+                 (relation absent_entity (ent))
+                 (relation active_atom (ent val))
+                 ;; Stratum 1: positive transitive closure & cycle detection
+                 (rule (reach ?a ?b) (dep_edge ?a ?b))
+                 (rule (reach ?a ?c) (reach ?a ?b) (dep_edge ?b ?c))
+                 (rule (cycle_node ?n) (reach ?n ?n))
+                 (rule (affected ?e) (root_changed ?e))
+                 (rule (affected ?t) (root_changed ?r) (reach ?r ?t))
+                 ;; Stratum 2: stratified cascade, retraction & absence certification
+                 (rule (cascaded_atom ?e ?nv)
+                       (affected ?tr)
+                       (cond_rule ?tr ?e ?nv)
+                       (not (tombstoned ?e)))
+                 (rule (has_cascade ?e) (cascaded_atom ?e ?_))
+                 (rule (retracted_atom ?e ?ov) (base_fact ?e ?ov) (affected ?e))
+                 (rule (retracted_atom ?e ?ov) (base_fact ?e ?ov) (tombstoned ?e))
+                 (rule (absent_entity ?e)
+                       (affected ?e)
+                       (not (root_changed ?e))
+                       (not (has_cascade ?e))
+                       (not (tombstoned ?e)))
+                 ;; Stratum 3: final active fact-atom projection via stratified negation
+                 (rule (active_atom ?e ?nv) (cascaded_atom ?e ?nv))
+                 (rule (active_atom ?e ?v)
+                       (base_fact ?e ?v)
+                       (not (affected ?e))
+                       (not (tombstoned ?e)))
+                 (limits 4096 16384 65536)))
+         (sess (relational-open-program-session prog)))
+    (relational-program-transaction!
+      sess
+      `((dep_edge     . ,dep-rows)
+        (base_fact    . ,bf-rows)
+        (cond_rule    . ,cr-rows)
+        (root_changed . ,rc-rows)
+        (tombstoned   . ,tb-rows)))
+    (let* ((res        (relational-program-session-run sess))
+           (reach-rows (relational-program-query res 'reach))
+           (cycle-rows (relational-program-query res 'cycle_node))
+           (cycle-ents (map (lambda (r) (hash-get num->str (car r))) cycle-rows))
+           (scc-zero?  (null? cycle-ents)))
+      (if (not scc-zero?)
+        ;; Fail-closed cycle rejection (`Theorem 90a`): zero corrupted atoms admitted!
+        (make-ics-ascent-fact-dred-receipt
+          #f #f (length reach-rows) cycle-ents '() '() '() '() '() '())
+        (let ((decode-1 (lambda (rows)
+                          (map (lambda (r) (hash-get num->str (car r))) rows)))
+              (decode-2 (lambda (rows)
+                          (map (lambda (r)
+                                 (cons (hash-get num->str (car r))
+                                       (hash-get num->str (cadr r))))
+                               rows))))
+          (make-ics-ascent-fact-dred-receipt
+            #t #t
+            (length reach-rows)
+            '()
+            (decode-1 (relational-program-query res 'affected))
+            (decode-2 (relational-program-query res 'active_atom))
+            (decode-2 (relational-program-query res 'cascaded_atom))
+            (decode-2 (relational-program-query res 'retracted_atom))
+            (decode-1 (relational-program-query res 'absent_entity))
+            (decode-1 (relational-program-query res 'tombstoned))))))))
+
 (.def CausalAscentMvccEngine.
   global-scc-zero?: #t
   epoch-fenced-ascent-closure?: #t
+  stratified-fact-atom-dred?: #t
   qsbr-zero-dangling-slabs?: #t
   routing-drop-admissible?: ics-routing-drop-admissible?
   two-stage-thermodynamic-route: ics-two-stage-thermodynamic-route
@@ -405,4 +532,5 @@
   qsbr-can-reclaim?: ics-qsbr-can-reclaim?
   qsbr-reclaim-safe-slabs!: ics-qsbr-reclaim-safe-slabs!
   admit-ascent-relation: ics-admit-ascent-relation
-  ascent-derive-reachable-and-cycles: ics-ascent-derive-reachable-and-cycles)
+  ascent-derive-reachable-and-cycles: ics-ascent-derive-reachable-and-cycles
+  ascent-stratified-fact-dred: ics-ascent-stratified-fact-dred)
