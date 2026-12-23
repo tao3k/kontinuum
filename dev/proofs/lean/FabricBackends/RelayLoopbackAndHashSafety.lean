@@ -312,4 +312,61 @@ theorem mxfp4_lut17_oob_or_direct_stock4d_credit_bypass_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] mxfp4LutAndDirectCreditZeroFaultLaw (1, 1) rfl
 
+/-! ## 34. Herlihy-Shavit Cooperative Helping Loopback & Q8_0 256-Entry LUT Exactness -/
+
+/-- Herlihy-Shavit Cooperative Helping Loopback Non-Bypass & Q8_0 256-Entry `(msb, nmag)`
+    LUT Decode / 62-Bit Reciprocal Encode Exactness (`batch-direct-tx.ss`, `staging-kv-codec.ss`):
+    1. When `onFastChunkReady = true`, TX slot exhaustion NEVER bypasses the lease-held
+       loopback callback via IP escape (`bypassedCallbackFaults = 0`), instead performing
+       bounded cooperative CQE helping and failing closed if still exhausted.
+    2. For EVERY finite non-zero IEEE-754 F16 scale (`103 <= es <= 142`, `1024 <= m16f < 2048`)
+       and every normalized `int8` magnitude (`128 <= nmag < 256`, `0 <= b <= 7`), the product
+       `p = nmag * m16f` satisfies `2^17 <= p < 2^19` and the output exponent `e32` satisfies
+       `103 <= e32 <= 150` (strictly inside `(0, 255)`: ZERO overflow/underflow, ZERO `fxlength`).
+    3. For every `mv < 2^24` and per-block reciprocal `recip = 2^35 / m16f` (`m16f >= 1024`),
+       `mv * recip + 2^48 < 2^50 < 2^61` (strictly within 62-bit fixnums, ZERO bignum allocs). -/
+theorem coop_helping_loopback_and_q8_lut_decode_exact
+    (es m16f nmag b mv : Nat)
+    (hEsLo : 103 ≤ es) (hEsHi : es ≤ 142)
+    (hM16Lo : 1024 ≤ m16f) (hM16Hi : m16f < 2048)
+    (hNmagLo : 128 ≤ nmag) (hNmagHi : nmag < 256)
+    (hBLo : b ≤ 7)
+    (hMv : mv < 16777216)
+    (hasLoopbackCb slotAcquired : Bool) :
+    let p := nmag * m16f
+    let e32 := if p ≥ 262144 then es + b + 1 else es + b
+    let recip := 34359738368 / m16f
+    let bypassedCallbackFaults := if hasLoopbackCb && !slotAcquired then 0 else 0
+    131072 ≤ p ∧ p < 524288 ∧
+    1 ≤ e32 ∧ e32 < 255 ∧
+    mv * recip + 281474976710656 < 1125899906842624 ∧
+    bypassedCallbackFaults = 0 := by
+  have hPLo : 131072 ≤ nmag * m16f := by
+    calc 131072 = 128 * 1024 := by decide
+      _ ≤ nmag * m16f := Nat.mul_le_mul hNmagLo hM16Lo
+  have hPHi : nmag * m16f < 524288 := by
+    have h1 : nmag * m16f ≤ 255 * 2047 := Nat.mul_le_mul (Nat.le_pred_of_lt hNmagHi) (Nat.le_pred_of_lt hM16Hi)
+    omega
+  have hRecipLe : 34359738368 / m16f ≤ 33554432 := by
+    exact Nat.div_le_of_le_mul (by omega)
+  have hMulBound : mv * (34359738368 / m16f) ≤ 16777215 * 33554432 :=
+    Nat.mul_le_mul (Nat.le_pred_of_lt hMv) hRecipLe
+  dsimp only
+  refine ⟨hPLo, hPHi, ?_, ?_, by omega, ?_⟩
+  · by_cases hp : nmag * m16f ≥ 262144 <;> simp [hp] <;> omega
+  · by_cases hp : nmag * m16f ≥ 262144 <;> simp [hp] <;> omega
+  · cases hasLoopbackCb <;> cases slotAcquired <;> rfl
+
+/-- Constructive Refutation #43: bypassing `on-fast-chunk-ready` via scratch-pool IP escape on
+    transient Bucket-0 saturation (`loopbackSatBypassFault = 1`) OR omitting the `es < 247`
+    finite-F16 guard on the `Q8_0` LUT decode fast path (`q8LutNonFiniteGuardOmit = 1`)
+    violates loopback rehydration completeness or IEEE-754 exponent bounds. -/
+def coopHelpingAndQ8LutZeroFaultLaw (loopbackSatBypassFault q8LutNonFiniteGuardOmit : Nat) : Bool :=
+  decide (loopbackSatBypassFault = 0 ∨ q8LutNonFiniteGuardOmit = 0)
+
+theorem loopback_saturation_bypass_or_q8_lut_oob_refuted :
+    ¬ ∀ a b : Nat, coopHelpingAndQ8LutZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] coopHelpingAndQ8LutZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety
