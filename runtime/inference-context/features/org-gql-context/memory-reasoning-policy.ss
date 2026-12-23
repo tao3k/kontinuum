@@ -97,7 +97,16 @@
 ;; ============================================================================
 
 (def (ics-window-tag (window-id : :string)) => :string
-  (string-append "win_" window-id))
+  (let* ((n  (string-length window-id))
+         (os (open-output-string)))
+    (display "win_" os)
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((c (string-ref window-id i)))
+        (if (or (char-alphabetic? c) (char-numeric? c)
+                (char=? c #\_) (char=? c #\@) (char=? c #\#) (char=? c #\%))
+          (write-char c os)
+          (write-char #\_ os))))
+    (get-output-string os)))
 
 (def (ics-window-scoped-slab-digest
        (tier : :symbol)
@@ -430,6 +439,9 @@
                                (display "    - " os) (display (car p) os)
                                (display " = " os) (display (cdr p) os) (newline os))
                              surv)))))
+           (when (pair? tomb)
+             (display "  TOMBSTONED_DELETED ENTITIES (explicitly removed from memory — answer TOMBSTONED_DELETED, NOT ABSENT_INVALIDATED): " os)
+             (display (string-join tomb ", ") os) (newline os))
            (when (pair? ret)
              (display "  RETRACTED STALE VALUES (SUPERSEDED — DO NOT REPORT AS CURRENT):\n" os)
              (for-each (lambda (p)
@@ -438,10 +450,7 @@
                        ret))
            (when (pair? absn)
              (display "  ABSENT_INVALIDATED ENTITIES (invalidated by upstream change, no new value): " os)
-             (display (string-join absn ", ") os) (newline os))
-           (when (pair? tomb)
-             (display "  TOMBSTONED_DELETED ENTITIES (explicitly removed from memory): " os)
-             (display (string-join tomb ", ") os) (newline os)))))
+             (display (string-join absn ", ") os) (newline os)))))
       ((pair? ledger)
        (display "ASCENT DATALOG & DReD CAUSAL LEDGER:\n" os)
        (for-each

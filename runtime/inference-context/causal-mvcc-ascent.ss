@@ -464,8 +464,12 @@
                        (cond_rule ?tr ?e ?nv)
                        (not (tombstoned ?e)))
                  (rule (has_cascade ?e) (cascaded_atom ?e ?_))
-                 (rule (retracted_atom ?e ?ov) (base_fact ?e ?ov) (affected ?e))
-                 (rule (retracted_atom ?e ?ov) (base_fact ?e ?ov) (tombstoned ?e))
+                 ;; Theorem 96a/96b: strict 4-way disjointness — tombstoned entities
+                 ;; belong exclusively to `tombstoned`, never `retracted_atom`.
+                 (rule (retracted_atom ?e ?ov)
+                       (base_fact ?e ?ov)
+                       (affected ?e)
+                       (not (tombstoned ?e)))
                  (rule (absent_entity ?e)
                        (affected ?e)
                        (not (root_changed ?e))

@@ -54,6 +54,7 @@
         "features/org-gql-context/org-elements-gql-factor-enricher"
         "features/org-gql-context/memory-reasoning-policy"
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
+        "features/org-gql-context/recursive-pyramidal-org-fold"
         "features/org-gql-context/uncompressed-kv-precision-search"
         "features/org-gql-context/org-symbiotic-enrich-persistence"
         "features/org-gql-context/org-homoiconic-dsl-ssot"
