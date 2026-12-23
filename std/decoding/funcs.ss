@@ -49,6 +49,7 @@
   dflash-draft-frspec-k
   tiered-bilingual-prefix-counts
   inram-stage-slot-clone-key-admissible?
+  inram-ind-cache-stage-slot-clone-key-admissible?
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -565,3 +566,28 @@
       (fx>= bw 16)
       (and (not shortlist-active?)
            (or (fx= bw 1) (fx= bw 2) (fx= bw 4) (fx= bw 8)))))
+
+;; Pure Lean-bound O(1) Bijective `ind-cache` `stage-slot = 0 -> 1` Handle-Rebind
+;; Clone Predicate (`FastCoalescerWideBk128AndIndCacheCloneLaw.lean` Section 3):
+;; selects non-compacted linear `ZeroUlpExact` non-shortlist prefill entries
+;; (`lm? = #f` for `B in {1,2,4,8,16}` and `lm? = #t` for `B in {1,2,4,8}`)
+;; anchored on `(tok0, plan0)` for O(1) handle-rebind cloning into `stage-slot = 1`.
+(def (inram-ind-cache-stage-slot-clone-key-admissible?
+       (bw     : :fixnum)
+       (lm?    : :boolean)
+       (comp?  : :boolean)
+       (lin?   : :boolean)
+       (fl-sp  : :fixnum)
+       (sl-buf : :fixnum)
+       (tokb   : :fixnum)
+       (planb  : :fixnum)
+       (tok0   : :fixnum)
+       (plan0  : :fixnum)) => :boolean
+  (and (or (fx= bw 1) (fx= bw 2) (fx= bw 4) (fx= bw 8) (fx= bw 16))
+       (not comp?)
+       lin?
+       (fx>= fl-sp 65536)
+       (fx< sl-buf 0)
+       (or (not lm?) (fx<= bw 8))
+       (fx= tokb tok0)
+       (fx= planb plan0)))

@@ -62,6 +62,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
                  compiled-tape-template? compiled-tape-template-n-dispatches
                  compiled-tape-template-tape-u8
+                 clone-raw-tape-u8-rebind-handles
                  clone-compiled-tape-template-rebind-handles)
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -80,11 +81,16 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-layers
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-gg-batch-cap
+                 pre-wired-expert-slab-driver-residency-stratum
                  pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
                  pre-wired-slab-layer pre-wired-slab-layer-router-end
                  pre-wired-slab-layer-moe-gu-op
                  pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
                  pre-wired-slab-layer-merge-lo)
+        (only-in :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
+                 pre-wired-residency-stratum-ctx? pre-wired-residency-stratum-ctx-inram-strided)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
+                 pre-wired-inram-strided-ctx? pre-wired-inram-strided-ctx-ind-cache)
         (only-in :tao3k/kontinuum/std/decoding/objects
                  inram-ind-cache-prefill-width?
                  inram-ind-cache-b1-pruner-admissible?
@@ -93,7 +99,8 @@
                  inram-prewarm-compacted-positions
                  inram-prewarm-decode-positions
                  inram-shortlist-prewarm-positions
-                 inram-stage-slot-clone-key-admissible?)
+                 inram-stage-slot-clone-key-admissible?
+                 inram-ind-cache-stage-slot-clone-key-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port))
 
@@ -528,45 +535,98 @@
                     (prewarm-ind-band! ind-pos ind-bws)
                     (when (pair? sk-ind-pos)
                       (prewarm-ind-band! sk-ind-pos sk-bws))
-                    ;; Dyadic small-delta prefill `ind-cache` closure (`lm? = #f`, `ZeroUlpExact`)
-                    ;; across BOTH double-buffered stage slots `'(0 1)`
-                    ;; (`StageSlotClosureAndWideTileAmortizationLaw.lean` Section 1)
-                    ;; + single-token exact-pruner body-only `ind-cache` closure (`op-end = nops - 1`, `lm? = #f`)
-                    ;; (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Sections 2-3).
+                    ;; Dyadic small-delta prefill `ind-cache` closure (`ZeroUlpExact`):
+                    ;; compile ONLY `stage-slot = 0` (`lm? = #f` for `B in {1,2,4,8,16}` and
+                    ;; `lm? = #t` for `B in {1,2,4,8}`), then O(1) bijectively clone ALL eligible
+                    ;; entries to `stage-slot = 1` via `clone-raw-tape-u8-rebind-handles`
+                    ;; (`FastCoalescerWideBk128AndIndCacheCloneLaw.lean` Section 3).
                     (dynamic-wind
                       void
                       (lambda ()
                         (let ((pf-sk-pos (inram-shortlist-prewarm-positions (and cs32 #t))))
+                          (gpu-prog-set-stage-slot! prog 0)
                           (for-each
-                            (lambda (sslot)
-                              (gpu-prog-set-stage-slot! prog sslot)
+                            (lambda (pos-h)
                               (for-each
-                                (lambda (pos-h)
-                                  (for-each
-                                    (lambda (bw)
-                                      (when (inram-ind-cache-prefill-width? #t bw)
-                                        (let ((body (lambda ()
+                                (lambda (bw)
+                                  (when (inram-ind-cache-prefill-width? #t bw)
+                                    (let ((body (lambda ()
+                                                  (set! (gpu-program-last-plan-linear? prog) #t)
+                                                  (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                         drv tenc (list bw) (list pos-h)
+                                                                         lm?: #f certs-opt: '(zero-ulp-exact)))))))
+                                      (if cs32
+                                        (slot-super32-with-prewarm-mode! cs32 tenc #f #t bw pos-h body)
+                                        (%with-prewarm-presubmit-sync! tenc nops bw pos-h #f body)))
+                                    (when (fx<= bw 8)
+                                      (let ((body-t (lambda ()
                                                       (set! (gpu-program-last-plan-linear? prog) #t)
                                                       (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
                                                                              drv tenc (list bw) (list pos-h)
-                                                                             lm?: #f certs-opt: '(zero-ulp-exact)))))))
-                                          (if cs32
-                                            (slot-super32-with-prewarm-mode! cs32 tenc #f #t bw pos-h body)
-                                            (%with-prewarm-presubmit-sync! tenc nops bw pos-h #f body)))
-                                        ;; Also close final dyadic prefill tail (`lm? = #t`, `sslot = 1`, `B in {1, 2, 4, 8}`)
-                                        ;; so multi-chunk turns ending on `stage-slot = 1` suffer zero `ind-cache` misses.
-                                        (when (and (fx= sslot 1) (fx<= bw 8))
-                                          (let ((body-t (lambda ()
-                                                          (set! (gpu-program-last-plan-linear? prog) #t)
-                                                          (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                                                                                 drv tenc (list bw) (list pos-h)
-                                                                                 lm?: #t certs-opt: '(zero-ulp-exact)))))))
-                                            (if cs32
-                                              (slot-super32-with-prewarm-mode! cs32 tenc #t #t bw pos-h body-t)
-                                              (%with-prewarm-presubmit-sync! tenc nops bw pos-h #t body-t))))))
-                                    '(1 2 4 8 16)))
-                                pf-sk-pos))
-                            (inram-ind-cache-prefill-stage-slots #t))))
+                                                                             lm?: #t certs-opt: '(zero-ulp-exact)))))))
+                                        (if cs32
+                                          (slot-super32-with-prewarm-mode! cs32 tenc #t #t bw pos-h body-t)
+                                          (%with-prewarm-presubmit-sync! tenc nops bw pos-h #t body-t))))))
+                                '(1 2 4 8 16)))
+                            pf-sk-pos)
+                          ;; O(1) bijective `stage-slot = 0 -> 1` handle-rebind clone for `ind-cache`
+                          (let* ((foc (pre-wired-expert-slab-driver-residency-stratum drv))
+                                 (irx (and (pre-wired-residency-stratum-ctx? foc)
+                                           (pre-wired-residency-stratum-ctx-inram-strided foc)))
+                                 (iht (and (pre-wired-inram-strided-ctx? irx)
+                                           (pre-wired-inram-strided-ctx-ind-cache irx))))
+                            (when (hash-table? iht)
+                              (gpu-prog-set-stage-slot! prog 0)
+                              (let* ((rb0   (gpu-prog-runtime-bufs prog))
+                                     (tok0  (:- (vector-ref rb0 0) :fixnum))
+                                     (plan0 (:- (vector-ref rb0 1) :fixnum))
+                                     (oopp0 (:- (vector-ref rb0 8) :fixnum)))
+                                (gpu-prog-set-stage-slot! prog 1)
+                                (let* ((rb1   (gpu-prog-runtime-bufs prog))
+                                       (tok1  (:- (vector-ref rb1 0) :fixnum))
+                                       (plan1 (:- (vector-ref rb1 1) :fixnum))
+                                       (oopp1 (:- (vector-ref rb1 8) :fixnum))
+                                       (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
+                                                (if (and (fx>= oopp0 0) (fx>= oopp1 0))
+                                                  (cons (cons oopp0 oopp1) base)
+                                                  base)))
+                                       (to-add '()))
+                                  (hash-for-each
+                                    (lambda (k ent)
+                                      (when (and (list? k) (fx>= (length k) 27) (vector? ent) (fx>= (vector-length ent) 5))
+                                        (let ((bw     (list-ref k 1))
+                                              (lm?    (list-ref k 4))
+                                              (fl-sp  (list-ref k 7))
+                                              (comp?  (list-ref k 10))
+                                              (lin?   (list-ref k 13))
+                                              (sl-buf (list-ref k 17))
+                                              (tokb   (list-ref k 22))
+                                              (planb  (list-ref k 23))
+                                              (u8     (vector-ref ent 0))
+                                              (nd     (vector-ref ent 1)))
+                                          (when (and (fixnum? bw) (boolean? lm?) (fixnum? fl-sp)
+                                                     (boolean? comp?) (boolean? lin?) (fixnum? sl-buf)
+                                                     (fixnum? tokb) (fixnum? planb)
+                                                     (u8vector? u8) (fixnum? nd)
+                                                     (inram-ind-cache-stage-slot-clone-key-admissible?
+                                                       bw lm? comp? lin? fl-sp sl-buf tokb planb tok0 plan0)
+                                                     (tape-handle-rebind-admissible?
+                                                       nd (u8vector-length u8) tok0 tok1 plan0 plan1 oopp0 oopp1))
+                                            (let ((k1 (let rep ((xs k) (i 0))
+                                                        (cond ((null? xs) '())
+                                                              ((fx= i 22) (cons tok1 (rep (cdr xs) (fx+ i 1))))
+                                                              ((fx= i 23) (cons plan1 (rep (cdr xs) (fx+ i 1))))
+                                                              ((and (fx= i 25) (fx>= oopp0 0) (fx>= oopp1 0) (fx= (car xs) oopp0))
+                                                               (cons oopp1 (rep (cdr xs) (fx+ i 1))))
+                                                              (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
+                                              (unless (hash-get iht k1)
+                                                (set! to-add
+                                                  (cons (cons k1 (vector (clone-raw-tape-u8-rebind-handles u8 nd swaps)
+                                                                         nd (vector-ref ent 2) (vector-ref ent 3)
+                                                                         (vector-ref ent 4)))
+                                                        to-add))))))))
+                                    iht)
+                                  (for-each (lambda (p) (hash-put! iht (car p) (cdr p))) to-add)))))))
                       (lambda ()
                         (gpu-prog-set-stage-slot! prog 0)))
                     (when (inram-ind-cache-b1-pruner-admissible? #t nops)

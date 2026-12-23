@@ -23,6 +23,7 @@
   %emit-moe-dn-ind-hot-pk-f32
   %emit-moe-gu-ind-hot-pk-w4-f32
   %emit-moe-gu-ind-hot-pk-w4-bk128-f32
+  %emit-moe-gu-ind-hot-pk-w8-bk128-bn32-f32
   %emit-moe-dn-ind-hot-pk-w4-f32
   %emit-moe-gu-ind-hot-reg-q4-k
   %emit-moe-dn-ind-hot-reg-q8-0)
@@ -586,6 +587,62 @@
       (for (decl uint i tid) (< i (* cnt (u 16))) (+= i (u 128))
         (decl uint r (shr i (int 4)))
         (decl uint c (bit-and i (u 15)))
+        (if (< (+ n0 c) ff_e)
+          ((decl uint p (ref coal_meta (+ (+ goff (u 2)) r)))
+           (set! (ref moe_act (+ (* (call ulong p) (call ulong ff_e)) (call ulong (+ n0 c))))
+                 (* (call mg_act (ref sCg i) act_kind) (ref sCu i)))))))))
+
+;; 4c. 8-Warp (`256t`, `19,008 B` SRAM) Single-Pass-`sA` `BM=8, BN=32, BK=128` Hot-MoE `Q4_K` Gate+Up
+;;     (`FastCoalescerWideBk128AndIndCacheCloneLaw.lean` Section 2):
+;;     consumes `coal_meta + 48` (`grid.x = ceil(ff_e / 32)`), halving `sA` global traffic and
+;;     eliminating the 2nd `sA` copy pass while keeping `live = 1` FP32 MMA accumulator per warp.
+(def (%emit-moe-gu-ind-hot-pk-w8-bk128-bn32-f32 L)
+  (let ((grid (make-mma-warp-grid 8 32 128 8 'fp32-zero-ulp 2)))
+    (tile-kernel-2d-tid L 'mg_moe_gu_ind_hot_pk_w8_bk128_bn32_f32_q4_k
+      ((ro ulong e2addr_gu 0) (ro uint coal_meta 1) (ro float x 2) (rw float moe_act 3)
+       (const uint H 4) (const uint ff_e 5) (const uint K 6) (const uint act_kind 7))
+      (decl uint n0 (* (gid-x) (u 32)))
+      (if (>= n0 ff_e) ((return)))
+      (decl uint g (gid-y))
+      (decl uint goff (+ (u 288) (* g (u 20))))
+      (decl uint eid (ref coal_meta goff))
+      (decl uint cnt (ref coal_meta (+ goff (u 1))))
+      (decl ulong addr (ref e2addr_gu eid))
+      (if (or (== addr (ul 0)) (== cnt (u 0))) ((return)))
+      (decl uint nb (shr H (int 8)))
+      (decl ulong rb (* (call ulong nb) (ul 144)))
+      (decl uint nk128 (shr H (u 7)))
+      (decl (gptr-ro uchar) Wg (cast (gptr-ro uchar) addr))
+      (decl (gptr-ro uchar) Wu (+ Wg (* (call ulong ff_e) rb)))
+      (local-array half sA  (* 8  +coal-pk-bk128-stride+))
+      (local-array half sBg (* 32 +coal-pk-bk128-stride+))
+      (local-array half sBu (* 32 +coal-pk-bk128-stride+))
+      (decl uint is_up (shr tid (u 7)))
+      (decl uint t128  (bit-and tid (u 127)))
+      (decl uint lr    (shr t128 (u 2)))
+      (decl uint wq    (bit-and t128 (u 3)))
+      (decl (gptr-ro uchar) wptr (?: (== is_up (u 0)) Wg Wu))
+      (decl (lptr-rw half)  wdst (?: (== is_up (u 0)) sBg sBu))
+      (splice (emit-mma-grid-decls L grid))
+      (decl uint a_r (shr tid (u 5)))
+      (decl uint a_c (shl (bit-and tid (u 31)) (u 2)))
+      (decl uint tok_r0 (?: (< a_r cnt) (/ (ref coal_meta (+ (+ goff (u 2)) a_r)) K) (u 0)))
+      (for (decl uint kp (u 0)) (< kp nk128) (++ kp)
+        (decl uint k0 (shl kp (u 7)))
+        (splice (emit-coop-stage-indir! L (make-coop-copy-plan 256 8 128 4)
+                                        (make-affine-tile-layout 8 128 4 2)
+                                        'sA 'x 'H 'k0 'cnt '(tok_r0) 'a_r 'a_c))
+        (splice (emit-pk-q4k-stage-bk128 L 'wptr '(+ n0 lr) 'ff_e 'nk128 'kp 'wq `(+ wdst (* lr (u ,+coal-pk-bk128-stride+)))))
+        (barrier)
+        (splice (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu +coal-pk-bk128-stride+ row-guard: #f unroll?: #f))
+        (barrier))
+      (decl (lptr-rw float) sCg (lcast float sBg))
+      (decl (lptr-rw float) sCu (lcast float sBu))
+      (splice (emit-mma-grid-dual-store-sram! L grid 'sCg 'sCu 32 row-guard: #f))
+      (barrier)
+      (for (decl uint i tid) (< i (* cnt (u 32))) (+= i (u 256))
+        (decl uint r (shr i (int 5)))
+        (decl uint c (bit-and i (u 31)))
         (if (< (+ n0 c) ff_e)
           ((decl uint p (ref coal_meta (+ (+ goff (u 2)) r)))
            (set! (ref moe_act (+ (* (call ulong p) (call ulong ff_e)) (call ulong (+ n0 c))))

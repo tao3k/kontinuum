@@ -39,6 +39,7 @@
   dflash-draft-frspec-k
   tiered-bilingual-prefix-counts
   inram-stage-slot-clone-key-admissible?
+  inram-ind-cache-stage-slot-clone-key-admissible?
   decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal-q16
   hw-tau-bucket

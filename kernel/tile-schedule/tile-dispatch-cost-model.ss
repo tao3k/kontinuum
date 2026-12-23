@@ -34,6 +34,7 @@
   tile-solver-q4k-bk128-bn32-admissible?
   tile-solver-mma-epilogue-factor
   tile-solver-zshift-coal-factor
+  tile-solver-sram-occupancy-penalty
   tile-descriptor-predict-us)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
@@ -260,6 +261,25 @@
     ((and (fx>= staged-w 2) (fx>= bm 4) (fx>= bk 256)) 1.65)
     (else base-factor)))
 
+;; Pure Lean-bound Little's-Law SRAM Occupancy Factor (`sramOccupancyPenaltyMilli` in
+;; `FastCoalescerWideBk128AndIndCacheCloneLaw.lean`):
+;; wide `BK >= 128` dual-weight (`staged-w >= 2`) 8-warp (`warps >= 8`) memory-bound tiles
+;; saturate per-CU DRAM request queues at `8` warps/CU (`min(min-warps, 8)`) with half the
+;; K-loop barriers, while preserving exact occupancy scaling for all other tiles.
+(def (tile-solver-sram-occupancy-penalty
+       (mma? : :boolean) (staged-w : :fixnum) (bm : :fixnum) (bk : :fixnum)
+       (sram : :fixnum) (warps : :fixnum) (tgs-core : :fixnum) (min-warps : :fixnum)) => :flonum
+  (let* ((warps-core    (fx* tgs-core warps))
+         (eff-min-warps (if (and mma? (fx>= staged-w 2) (fx>= bk 128) (fx>= warps 8))
+                          (fxmin min-warps 8)
+                          min-warps)))
+    (cond
+      ((and (fx> sram 0) (fx< warps-core eff-min-warps))
+       (/ (exact->inexact eff-min-warps) (exact->inexact (fxmax 1 warps-core))))
+      ((and mma? (fx= staged-w 1) (fx<= bm 16) (fx>= tgs-core 4))
+       0.94)
+      (else 1.0))))
+
 ;; Smooth Compute/Memory Overlap + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
 (def (tile-descriptor-predict-us (desc : tile-kernel-descriptor) profile
@@ -367,14 +387,9 @@
                            d.op-kind mma? d.staged-weights fp16? c.fp32-epilogue-factor))
            (t-smooth (* (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))) fp32-epi-pen))
            (tgs-core   (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
-           (warps-core (fx* tgs-core warps))
            (min-warps  (fx* min-tgs 4))
-           (occ-pen    (cond
-                         ((and (fx> sram 0) (fx< warps-core min-warps))
-                          (/ (exact->inexact min-warps) (exact->inexact (fxmax 1 warps-core))))
-                         ((and mma? (fx= d.staged-weights 1) (fx<= bm 16) (fx>= tgs-core 4))
-                          0.94)
-                         (else 1.0)))
+           (occ-pen    (tile-solver-sram-occupancy-penalty
+                         mma? d.staged-weights bm bk sram warps tgs-core min-warps))
            (dual-w-pen
              (if (and (fx>= d.staged-weights 2)
                       (fx> sram (fxquotient core-sr 4))

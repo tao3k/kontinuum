@@ -63,6 +63,7 @@
   apply-tape-pos-patches!
   apply-tape-batch-patches!
   apply-tape-template-patches!
+  clone-raw-tape-u8-rebind-handles
   clone-compiled-tape-template-rebind-handles
   ;; 5. Single-authority wait-free shared encoder cell
   (struct-out shared-encoder-cell)
@@ -369,38 +370,44 @@
       (set! t.last-batch batch)))
   (void))
 
+;; Pure O(1)-per-dispatch bijective handle rebind over any raw 256B POD dispatch tape
+;; (`FastCoalescerWideBk128AndIndCacheCloneLaw.lean` Section 3):
+;; copies `src-u8` into a fresh `u8vector` and substitutes every matching buffer handle in
+;; each record's `[44 .. 44 + 4*nbufs)` table (plus `indir-buf` at `+32` when `kind == 2`).
+(def (clone-raw-tape-u8-rebind-handles
+       (src-u8 : :u8vector) (n-dispatches : :fixnum) (swap-pairs : :list)) => :u8vector
+  (let* ((u   (u8vector-copy src-u8))
+         (lim (fxmin n-dispatches (fxquotient (u8vector-length u) 256))))
+    (def (map-handle h)
+      (let lp ((ps swap-pairs))
+        (cond ((null? ps) #f)
+              ((= h (caar ps)) (cdar ps))
+              (else (lp (cdr ps))))))
+    (when (pair? swap-pairs)
+      (do ((r 0 (fx+ r 1))) ((fx>= r lim))
+        (let* ((base  (fxarithmetic-shift-left r 8))
+               (kind  (u8-ref-u32-le u base))
+               (nbufs (fxmin 12 (u8vector-ref u (fx+ base 40)))))
+          (do ((j 0 (fx+ j 1))) ((fx>= j nbufs))
+            (let* ((off (fx+ base 44 (fxarithmetic-shift-left j 2)))
+                   (nh  (map-handle (u8-ref-u32-le u off))))
+              (when nh (u8-put-u32-le! u off nh))))
+          (when (= kind 2)
+            (let* ((ioff (fx+ base 32))
+                   (nh   (map-handle (u8-ref-u32-le u ioff))))
+              (when nh (u8-put-u32-le! u ioff nh)))))))
+    u))
+
 ;; Pure O(1)-per-dispatch bijective handle rebind clone (`SAC-23`):
 ;; clones `tpl`'s 256B POD dispatch tape into a fresh `u8vector` (source template
-;; stays 100% immutable), substituting every matching buffer handle in each
-;; record's `[44 .. 44 + 4*nbufs)` table (and `indir-buf` at `+32` when
-;; `kind == 2`). Shares immutable frozen patch-offset `u32vector`s identically.
+;; stays 100% immutable), sharing immutable frozen patch-offset `u32vector`s identically.
 (def (clone-compiled-tape-template-rebind-handles
        (tpl : compiled-tape-template) (swap-pairs : :list)) => compiled-tape-template
   (using (t tpl :- compiled-tape-template)
-    (let* ((u   (u8vector-copy t.tape-u8))
-           (nd  t.n-dispatches)
-           (lim (fxmin nd (fxquotient (u8vector-length u) 256))))
-      (def (map-handle h)
-        (let lp ((ps swap-pairs))
-          (cond ((null? ps) #f)
-                ((= h (caar ps)) (cdar ps))
-                (else (lp (cdr ps))))))
-      (when (pair? swap-pairs)
-        (do ((r 0 (fx+ r 1))) ((fx>= r lim))
-          (let* ((base  (fxarithmetic-shift-left r 8))
-                 (kind  (u8-ref-u32-le u base))
-                 (nbufs (fxmin 12 (u8vector-ref u (fx+ base 40)))))
-            (do ((j 0 (fx+ j 1))) ((fx>= j nbufs))
-              (let* ((off (fx+ base 44 (fxarithmetic-shift-left j 2)))
-                     (nh  (map-handle (u8-ref-u32-le u off))))
-                (when nh (u8-put-u32-le! u off nh))))
-            (when (= kind 2)
-              (let* ((ioff (fx+ base 32))
-                     (nh   (map-handle (u8-ref-u32-le u ioff))))
-                (when nh (u8-put-u32-le! u ioff nh)))))))
-      (make-compiled-tape-template
-        u t.n-dispatches t.pos0-offs t.pos0p1-offs t.batch-quads
-        t.last-batch t.end-E t.end-k t.end-tw-buf t.end-gdn t.end-lm-nb))))
+    (make-compiled-tape-template
+      (clone-raw-tape-u8-rebind-handles t.tape-u8 t.n-dispatches swap-pairs)
+      t.n-dispatches t.pos0-offs t.pos0p1-offs t.batch-quads
+      t.last-batch t.end-E t.end-k t.end-tw-buf t.end-gdn t.end-lm-nb)))
 
 ;; -------------------------------------------------------------------------
 ;; 5. Single-Authority Wait-Free Shared Encoder Cell

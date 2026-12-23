@@ -44,6 +44,7 @@
   wavefront-coal-hot-pk-sx-stream-admissible?
   wavefront-coal-hot-pk-w4-admissible?
   wavefront-coal-hot-pk-w4-bk128-admissible?
+  wavefront-coal-hot-pk-w8-bk128-bn32-admissible?
   wavefront-coal-hot-pk-w4-v16-admissible?
   wavefront-coal-hot-pk-w4-bk128-v16-admissible?
   wavefront-coal-hot-reg-gu-q4k-admissible?
@@ -446,6 +447,20 @@
        (fx> H 0) (fx> ff-e 0)
        (fx= (fxand H 255) 0)
        (fx= (fxand ff-e 63) 0)))
+
+;; Pure Lean-bound 8-Warp (`256t`, `19,008 B <= 32,768 B` SRAM) Single-Pass-`sA`
+;; `BM=8, BN=32, BK=128` Hot-MoE `Q4_K` Gate+Up indirect dispatch guard
+;; (`FastCoalescerWideBk128AndIndCacheCloneLaw.lean` Section 2):
+;; consumes existing `coal_meta + 48` (`grid.x = (ff_e + 31) >> 5`) with 2x less
+;; `sA` global traffic and exact 1-pass `sA` + dual-weight staging.
+(def (wavefront-coal-hot-pk-w8-bk128-bn32-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 3) (fx<= B 8)
+       (fx> H 0) (fx> ff-e 0)
+       (fx= (fxand H 255) 0)
+       (fx= (fxand ff-e 31) 0)))
 
 ;; Pure Lean-bound Wide-Verify (`9 <= B <= 16`) 4-Warp (`128t`) Dual-Tier Hot-MoE
 ;; indirect dispatch guards (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 4):

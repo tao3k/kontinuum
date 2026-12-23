@@ -575,7 +575,13 @@
       (map (lambda (prec-m)
              (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. SwiGluEpilogue. PairedKVerifyMatrixOp.)
                bn: 16 custom-tag: "bk128"))
-           (list Fp16HighThroughput. Fp32ZeroUlp.)))))
+           (list Fp16HighThroughput. Fp32ZeroUlp.))
+      ;; Single-pass 8-warp (`256t`, `19,008 B` SRAM) wide-output `BN=32, BK=128`
+      ;; `Fp32ZeroUlp` dual-weight `Q4_K` SwiGLU verify tile (`FastCoalescerWideBk128AndIndCacheCloneLaw.lean`):
+      ;; eliminates both `BN <= 16` activation-reread fragmentation and `BK=64` superblock header rereads.
+      (list
+        (.cc (.mix Fp32ZeroUlp. QuantQ4_K. NarrowVerify8Bk128W8Schedule. SwiGluEpilogue. PairedKVerifyMatrixOp.)
+          bn: 32 custom-tag: "bk128_bn32")))))
 
 (def +paired-k-shortlist-op-catalog+
   (list
