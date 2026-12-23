@@ -132,6 +132,10 @@
    (mtp-delta-den-ewma : :flonum)
    (mtp-entry-num-ewma : :flonum)
    (mtp-marg-num-ewma  : :flonum)
+   ;; `SMH-8b`: Separate empirical per-width `B = 2` / `B = 3` cost ratios (bp vs `base-b1-us`).
+   (mtp-b2-cost-bp-ewma : :flonum)
+   (mtp-b3-cost-bp-ewma : :flonum)
+   (mtp-b3-obs?         : :boolean)
    ;; `SMH-4b`: KV-regime calibration position & 1-wave recalibration barrier.
    (b1-cal-pos         : :fixnum)
    (b1-recal-pending?  : :boolean))
@@ -170,7 +174,7 @@
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f (make-speculative-roi-gate-from-policy
            (overram-mtp-roi-policy-for has-moe? has-rec? over-m? spl-b?))
-      0.0 0.0 0.0 0.0 0.0 0.0 -1 #f)))
+      0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 #f -1 #f)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 (def (moe-causal-cone-zero-drop-mask (parents : :s32vector) (drops : :u32vector) (n : :fixnum)) => :vector
@@ -421,6 +425,9 @@
     (set! d.mtp-delta-den-ewma 0.0)
     (set! d.mtp-entry-num-ewma 0.0)
     (set! d.mtp-marg-num-ewma 0.0)
+    (set! d.mtp-b2-cost-bp-ewma 0.0)
+    (set! d.mtp-b3-cost-bp-ewma 0.0)
+    (set! d.mtp-b3-obs? #f)
     (let ((eff-pos (if (fx>= cur-pos 0) cur-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) -1))))
       (when (and (fx>= eff-pos 0)
                  (kv-regime-b1-recal-required? d.b1-cal? d.b1-cal-pos eff-pos))
@@ -500,7 +507,21 @@
                 (set! d.mtp-delta-num-ewma (fl+ (fl* 0.75 d.mtp-delta-num-ewma) (fl* 0.25 clamped)))
                 (set! d.mtp-delta-den-ewma (fl+ (fl* 0.75 d.mtp-delta-den-ewma) (fl* 0.25 d.base-b1-us)))
                 (set! d.mtp-entry-num-ewma (fl+ (fl* 0.75 d.mtp-entry-num-ewma) (fl* 0.25 entry-us)))
-                (set! d.mtp-marg-num-ewma  (fl+ (fl* 0.75 d.mtp-marg-num-ewma)  (fl* 0.25 aff-m-us))))))))))
+                (set! d.mtp-marg-num-ewma  (fl+ (fl* 0.75 d.mtp-marg-num-ewma)  (fl* 0.25 aff-m-us)))))
+            ;; `SMH-8b`: Record exact empirical per-width cost ratio (`10000 * wave-us / base-b1-us`)
+            ;; separately for `B = 2` (`dr = 1`) and `B = 3` (`dr = 2`, normalized if `dr > 2`).
+            (let ((c-bp (flmax 10001.0 (flmin 40000.0 (fl* 10000.0 (fl/ wave-us d.base-b1-us))))))
+              (if (fx= dr 1)
+                (set! d.mtp-b2-cost-bp-ewma
+                  (if (fl<= d.mtp-b2-cost-bp-ewma 0.0) c-bp
+                    (fl+ (fl* 0.75 d.mtp-b2-cost-bp-ewma) (fl* 0.25 c-bp))))
+                (let* ((norm-c3 (if (fx= dr 2) c-bp
+                                  (flmax 10001.0
+                                    (fl+ 10000.0 (fl* (fl- c-bp 10000.0) (fl/ 2.0 dr-fl)))))))
+                  (set! d.mtp-b3-cost-bp-ewma
+                    (if (not d.mtp-b3-obs?) norm-c3
+                      (fl+ (fl* 0.75 d.mtp-b3-cost-bp-ewma) (fl* 0.25 norm-c3))))
+                  (set! d.mtp-b3-obs? #t)))))))))
   (void))
 
 (def (jacobi-device-mtp-adaptive-width
@@ -512,14 +533,21 @@
     (if (fl<= d.mtp-tested-ewma 0.5)
       (shannon-mtp-initial-seed-width hw-cap max-rollout split-ind-batch-ready?)
       (let* ((p-bp     (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-passed-ewma d.mtp-tested-ewma)))))))
-             (w-opt    (if (and split-ind-batch-ready? (fl> d.mtp-delta-den-ewma 1.0))
-                         (let ((entry-bp (fxmax 0 (fxmin 20000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-entry-num-ewma d.mtp-delta-den-ewma)))))))
-                               (marg-bp  (fxmax 300 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-marg-num-ewma d.mtp-delta-den-ewma))))))))
-                           (shannon-mtp-adaptive-verify-width-affine p-bp entry-bp marg-bp hw-cap max-rollout))
-                         (let ((delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
-                                           (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
-                                           2800)))
-                           (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout)))))
+             (w-opt    (cond
+                         (split-ind-batch-ready?
+                          (let ((c2-bp (if (fl> d.mtp-b2-cost-bp-ewma 0.0)
+                                         (fxmax 10001 (fxmin 40000 (inexact->exact (round d.mtp-b2-cost-bp-ewma))))
+                                         13500))
+                                (c3-bp (if d.mtp-b3-obs?
+                                         (fxmax 10001 (fxmin 40000 (inexact->exact (round d.mtp-b3-cost-bp-ewma))))
+                                         18500)))
+                            (shannon-mtp-adaptive-verify-width-piecewise
+                              p-bp c2-bp c3-bp hw-cap max-rollout d.mtp-b3-obs?)))
+                         (else
+                          (let ((delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
+                                            (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
+                                            2800)))
+                            (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout))))))
         (fxmin (fxmax 1 hw-cap) (fxmax (fxmin 2 hw-cap) w-opt))))))
 
 (def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean

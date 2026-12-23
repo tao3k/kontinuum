@@ -144,6 +144,9 @@
     (set! d.mtp-tested-ewma 0.0)
     (set! d.mtp-delta-num-ewma 0.0)
     (set! d.mtp-delta-den-ewma 0.0)
+    (set! d.mtp-b2-cost-bp-ewma 0.0)
+    (set! d.mtp-b3-cost-bp-ewma 0.0)
+    (set! d.mtp-b3-obs? #f)
     (speculative-roi-gate-reset! d.mtp-roi-gate))
   (void))
 

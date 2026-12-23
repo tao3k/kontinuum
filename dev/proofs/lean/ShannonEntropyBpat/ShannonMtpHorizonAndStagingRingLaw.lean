@@ -394,16 +394,15 @@ def amortizedDeltaBpAtB3 (baseB1Us tileStepUs draftLinUs : Nat) : Nat :=
   if baseB1Us == 0 then 10000
   else ((tileStepUs + 2 * draftLinUs) * 10000) / (2 * baseB1Us)
 
-/-- `M = 4` Tile-Quantum initial seed width before EWMA calibration:
-    under hardware-indirect Split-Ind batch (`splitIndBatchReady = true`) with `maxRollout >= 2`
-    and `hwCap >= 3`, seeds initial probe at `B = 3` (`min(hwCap, min(3, 1 + maxRollout))`)
-    so `(p_bp, delta_bp)` are measured at the amortized `M = 4` optimum instead of trapped at `B = 2`. -/
-def shannonMtpInitialSeedWidth (hwCap maxRollout : Nat) (splitIndBatchReady : Bool) : Nat :=
+/-- Initial seed width before EWMA calibration (`SMH-8b`):
+    anchors Wave 1 at `B = 2` (`min(hwCap, min(2, 1 + maxRollout))`) so the zero-barrier
+    `M = 2` fast path (`37.58 ms` vs `53.57 ms` at `B = 3`) is measured directly without
+    triggering false ROI lockout on moderate-entropy prompts (`4K+80`, `p = 0.44`), while
+    `shannonMtpPiecewiseOptimalWidth` immediately probes `B = 3` on Wave 2 whenever
+    `c2 >= 14500` (concave `M = 4` entry cliff) or `p >= 7500`. -/
+def shannonMtpInitialSeedWidth (hwCap maxRollout : Nat) (_splitIndBatchReady : Bool) : Nat :=
   let effHw := max 1 hwCap
-  if splitIndBatchReady && decide (maxRollout >= 2) && decide (effHw >= 3) then
-    min effHw (min 3 (1 + maxRollout))
-  else
-    min effHw (min 2 (1 + maxRollout))
+  min effHw (min 2 (1 + maxRollout))
 
 /-- Live silicon counterexample (`Qwen4-35B-A3B`: `T_b1 = 44410 us`, `C_step = 14800 us`,
     `C_lin = 4500 us`, `p = 6500 bp`): naive linear extrapolation from `B = 2` inflates
@@ -415,7 +414,7 @@ theorem counterexample_m4_tile_step_traps_b2_while_b3_dominates :
     amortizedDeltaBpAtB3 44410 14800 4500 = 2679 ∧
     shannonMtpAdaptiveWidth 6500 4345 4 2 = 2 ∧
     shannonMtpAdaptiveWidth 6500 2679 4 2 = 3 ∧
-    shannonMtpInitialSeedWidth 4 2 true = 3 ∧
+    shannonMtpInitialSeedWidth 4 2 true = 2 ∧
     shannonMtpInitialSeedWidth 4 2 false = 2 ∧
     207 * 6369 > 165 * 6415 := by
   decide
@@ -425,7 +424,7 @@ theorem shannon_mtp_initial_seed_width_bounded (hwCap maxRollout : Nat) (spl : B
     shannonMtpInitialSeedWidth hwCap maxRollout spl <= max 1 hwCap := by
   unfold shannonMtpInitialSeedWidth
   dsimp only
-  split <;> omega
+  omega
 
 /-- Strict neural-origin MTP draft source attribution:
     returns `2` (`'mtp`) iff the neural `SubMsDraftSlotIface` actually produced `neuralN >= 1`
@@ -729,6 +728,92 @@ theorem counterexample_affine_entry_cost_rescues_b4_from_b2_collapse :
     shannonMtpAdaptiveWidthAffine 10000 4500 1800 4 3 = 4 := by
   decide
 
+-- ============================================================================
+-- 7. SMH-8b: Empirical Piecewise Renewal-Reward MTP Horizon (Convex M=2 & Concave M=4)
+-- ============================================================================
+
+/-- Exact empirical piecewise Renewal-Reward MTP verification width (`SMH-8b`):
+    unifies BOTH convex `M = 2 -> M = 4` step-cliff silicon (`B = 2: 37.58 ms`,
+    `B = 3: 53.57 ms`) AND concave `B = 1 -> M = 4` entry-cliff silicon by comparing
+    separately-measured `c2Bp` (`B = 2`) and `c3Bp` (`B = 3`) ratios via exact
+    cross-multiplication (`0` hardcoded `2/3` entry-cost hallucination!). -/
+def shannonMtpPiecewiseOptimalWidth
+    (pBp c2Bp c3Bp hwCap maxRollout : Nat) (c3Observed : Bool) : Nat :=
+  let effHw := max 1 hwCap
+  let maxW := min maxRollout (effHw - 1)
+  let effP := min 10000 pBp
+  let effC2 := max 10001 c2Bp
+  let effC3 := max 10001 c3Bp
+  let e2 := 10000 + effP
+  let p2 := (effP * effP) / 10000
+  let e3 := e2 + p2
+  let p3 := (p2 * effP) / 10000
+  let e4 := e3 + p3
+  if maxW = 0 then 1
+  else if maxW = 1 then
+    if e2 > effC2 then 2 else 1
+  else if !c3Observed then
+    if decide (effP >= 7500) || decide (effC2 >= 14500) then 3
+    else if e2 > effC2 then 2 else 1
+  else
+    let bE := if e2 > effC2 then e2 else 10000
+    let bC := if e2 > effC2 then effC2 else 10000
+    if e3 * bC > bE * effC3 then
+      if maxW >= 3 then
+        let m3 := max 300 (effC3 - effC2)
+        let effC4 := effC3 + m3
+        if e4 * effC3 > e3 * effC4 then 4 else 3
+      else 3
+    else if e2 > effC2 then 2 else 1
+
+theorem shannon_mtp_piecewise_width_bounded
+    (pBp c2Bp c3Bp hwCap maxRollout : Nat) (c3Observed : Bool) (hHw : hwCap >= 1) :
+    1 <= shannonMtpPiecewiseOptimalWidth pBp c2Bp c3Bp hwCap maxRollout c3Observed ∧
+    shannonMtpPiecewiseOptimalWidth pBp c2Bp c3Bp hwCap maxRollout c3Observed <= hwCap ∧
+    shannonMtpPiecewiseOptimalWidth pBp c2Bp c3Bp hwCap maxRollout c3Observed <= 1 + maxRollout := by
+  unfold shannonMtpPiecewiseOptimalWidth
+  dsimp only
+  have hMaxHw : max 1 hwCap = hwCap := by omega
+  rw [hMaxHw]
+  split
+  · omega
+  · split
+    · split <;> omega
+    · split
+      · split
+        · omega
+        · split <;> omega
+      · by_cases hB2 : 10000 + min 10000 pBp > max 10001 c2Bp
+        · simp only [hB2, ↓reduceIte]
+          split
+          · split
+            · split <;> omega
+            · omega
+          · omega
+        · simp only [hB2, ↓reduceIte]
+          split
+          · split
+            · split <;> omega
+            · omega
+          · omega
+
+/-- Live `Qwen4-35B-A3B` silicon proof (`B=1: 28.63 ms`, `B=2: 37.58 ms` => `c2 = 13126 bp`,
+    `B=3: 53.57 ms` => `c3 = 18711 bp`):
+    - On convex `M = 2` silicon, `B = 2` strictly beats `B = 3` at `p = 44%` (`4K+80`) and
+      `p = 60%` (`DEC-CODE-160`, `+16.4%` throughput gain!), expands to `B = 3` at `p = 92%`,
+      and contracts to `B = 1` at `p = 20%`.
+    - On concave `M = 4` silicon (`c2 = 14800 >= 14500`, `c3 = 15000`, `p = 65%`), probes `B = 3`
+      automatically when `c3Observed = false` and locks onto `B = 3` once observed! -/
+theorem smh8b_piecewise_horizon_unifies_convex_m2_and_concave_m4_silicon :
+    shannonMtpPiecewiseOptimalWidth 4400 13126 18711 4 2 true = 2 ∧
+    shannonMtpPiecewiseOptimalWidth 6000 13126 18711 4 2 true = 2 ∧
+    shannonMtpPiecewiseOptimalWidth 9200 13126 18711 4 2 true = 3 ∧
+    shannonMtpPiecewiseOptimalWidth 2000 13126 18711 4 2 true = 1 ∧
+    shannonMtpPiecewiseOptimalWidth 6000 13126 18711 4 2 false = 2 ∧
+    shannonMtpPiecewiseOptimalWidth 6500 14800 15000 4 2 false = 3 ∧
+    shannonMtpPiecewiseOptimalWidth 6500 14800 15000 4 2 true = 3 := by
+  decide
+
 #print axioms smh1a_geometric_censored_identity
 #print axioms smh1a_strict_renewal_improvement
 #print axioms smh1a_width_bounded
@@ -746,6 +831,8 @@ theorem counterexample_affine_entry_cost_rescues_b4_from_b2_collapse :
 #print axioms smh_selective_recertification_frames_staging_on_horizon_patch
 #print axioms shannon_mtp_adaptive_width_affine_bounded
 #print axioms counterexample_affine_entry_cost_rescues_b4_from_b2_collapse
+#print axioms shannon_mtp_piecewise_width_bounded
+#print axioms smh8b_piecewise_horizon_unifies_convex_m2_and_concave_m4_silicon
 
 #eval IO.println "=== LEANPOO_SMH_1_GREEN ==="
 

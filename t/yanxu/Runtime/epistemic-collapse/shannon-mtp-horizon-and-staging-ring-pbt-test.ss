@@ -115,10 +115,10 @@
       (check (staging-ring-write-slot-safe? #f 10 9) => #f)
       (check (staging-ring-write-slot-safe? #t 5 9) => #f))
 
-    (test-case "M=4 Tile-Quantum MTP initial seed width & strict neural-origin attribution"
-      ;; Under Split-Ind batch, seed initial probe at B=3 inside M=4 tile quantum
-      (check (shannon-mtp-initial-seed-width 4 2 #t) => 3)
-      (check (shannon-mtp-initial-seed-width 4 3 #t) => 3)
+    (test-case "M=2 initial seed width & strict neural-origin attribution"
+      ;; Anchor Wave 1 at B=2 so zero-barrier M=2 fast path is measured before any B=3 probe
+      (check (shannon-mtp-initial-seed-width 4 2 #t) => 2)
+      (check (shannon-mtp-initial-seed-width 4 3 #t) => 2)
       (check (shannon-mtp-initial-seed-width 4 1 #t) => 2)
       (check (shannon-mtp-initial-seed-width 4 2 #f) => 2)
       (check (shannon-mtp-initial-seed-width 2 2 #t) => 2)
@@ -164,6 +164,30 @@
                 '(500 1800 3500 6000)))
             '(0 2500 4500 9000)))
         '(0 2500 5000 6200 8500 10000)))
+
+    (test-case "SMH-8b: Empirical Piecewise Renewal-Reward MTP Horizon unifies convex M=2 and concave M=4 silicon"
+      ;; Convex M=2 silicon (`Qwen4-35B-A3B`: c2=13126 bp, c3=18711 bp): B=2 beats B=3 at 44% and 60%,
+      ;; expands to B=3 at 92%, contracts to B=1 at 20%.
+      (check (shannon-mtp-adaptive-verify-width-piecewise 4400 13126 18711 4 2 #t) => 2)
+      (check (shannon-mtp-adaptive-verify-width-piecewise 6000 13126 18711 4 2 #t) => 2)
+      (check (shannon-mtp-adaptive-verify-width-piecewise 9200 13126 18711 4 2 #t) => 3)
+      (check (shannon-mtp-adaptive-verify-width-piecewise 2000 13126 18711 4 2 #t) => 1)
+      (check (shannon-mtp-adaptive-verify-width-piecewise 6000 13126 18711 4 2 #f) => 2)
+      ;; Concave M=4 silicon (`c2=14800 >= 14500`, `c3=15000`, `p=6500`): probes and locks onto B=3.
+      (check (shannon-mtp-adaptive-verify-width-piecewise 6500 14800 15000 4 2 #f) => 3)
+      (check (shannon-mtp-adaptive-verify-width-piecewise 6500 14800 15000 4 2 #t) => 3)
+      ;; Bounded across full grid
+      (for-each
+        (lambda (p)
+          (for-each
+            (lambda (c2)
+              (for-each
+                (lambda (obs?)
+                  (let ((w (shannon-mtp-adaptive-verify-width-piecewise p c2 18711 4 3 obs?)))
+                    (check (and (fx>= w 1) (fx<= w 4)) => #t)))
+                '(#f #t)))
+            '(12000 13126 14800 18000)))
+        '(0 2000 4400 6000 7500 9200 10000)))
 
     (test-case "SMH-2d: Over-RAM quiescent residency admits elastic-overram-vmm-pool and overram-capsule-ring"
       ;; Calm Over-RAM (`32 GiB` host, `14.5 GiB` avail, `22 GiB` routed file, `ΔSwap=0`) ->

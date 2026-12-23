@@ -46,6 +46,7 @@
   mtp-censored-tested
   shannon-mtp-adaptive-verify-width
   shannon-mtp-adaptive-verify-width-affine
+  shannon-mtp-adaptive-verify-width-piecewise
   shannon-mtp-initial-seed-width
   mtp-effective-draft-source
   overram-linear-mtp-aux-graft-admissible?
@@ -353,19 +354,60 @@
                   (fxquotient (fx* p-cur eff-p) 10000))
               (if (fx> e-prev c-prev) (fx+ 1 acc) 1))))))))
 
-;; Pure Lean-bound `M = 4` Tile-Quantum initial seed width (`ShannonMtpHorizonAndStagingRingLaw.lean` §5b):
-;; under hardware-indirect Split-Ind batch (`split-ind-batch-ready? = #t`), seeds the first
-;; uncalibrated probe inside the `M = 4` tile quantum (`B = 3` when `max-rollout >= 2 ∧ hw-cap >= 3`)
-;; so `(p-bp, delta-bp)` measure amortized tile cost instead of getting trapped in `B = 2`'s step cliff.
+;; Pure Lean-bound Empirical Piecewise Renewal-Reward MTP Horizon (`SMH-8b`,
+;; `shannonMtpPiecewiseOptimalWidth` in `ShannonMtpHorizonAndStagingRingLaw.lean`):
+;; unifies BOTH convex `M = 2 -> M = 4` step-cliff silicon (`B = 2` zero-barrier fast path)
+;; AND concave `B = 1 -> M = 4` entry-cliff silicon via exact cross-multiplication on
+;; separately-measured `c2-bp` (`B = 2`) and `c3-bp` (`B = 3`) cost ratios.
+(def (shannon-mtp-adaptive-verify-width-piecewise
+       (p-bp : :fixnum)
+       (c2-bp : :fixnum)
+       (c3-bp : :fixnum)
+       (hw-cap : :fixnum)
+       (max-rollout : :fixnum)
+       (c3-observed? : :boolean)) => :fixnum
+  (let* ((eff-hw (fxmax 1 hw-cap))
+         (max-w  (fxmin (fxmax 0 max-rollout) (fx- eff-hw 1)))
+         (eff-p  (fxmax 0 (fxmin 10000 p-bp)))
+         (eff-c2 (fxmax 10001 c2-bp))
+         (eff-c3 (fxmax 10001 c3-bp))
+         (e2     (fx+ 10000 eff-p))
+         (p2     (fxquotient (fx* eff-p eff-p) 10000))
+         (e3     (fx+ e2 p2))
+         (p3     (fxquotient (fx* p2 eff-p) 10000))
+         (e4     (fx+ e3 p3)))
+    (cond
+      ((fx<= max-w 0) 1)
+      ((fx= max-w 1) (if (fx> e2 eff-c2) 2 1))
+      ((not c3-observed?)
+       (if (or (fx>= eff-p 7500) (fx>= eff-c2 14500))
+         3
+         (if (fx> e2 eff-c2) 2 1)))
+      (else
+       (let* ((b2? (fx> e2 eff-c2))
+              (be  (if b2? e2 10000))
+              (bc  (if b2? eff-c2 10000))
+              (bw  (if b2? 2 1)))
+         (if (> (* e3 bc) (* be eff-c3))
+           (if (fx>= max-w 3)
+             (let* ((m3     (fxmax 300 (fx- eff-c3 eff-c2)))
+                    (eff-c4 (fx+ eff-c3 m3)))
+               (if (> (* e4 eff-c3) (* e3 eff-c4)) 4 3))
+             3)
+           bw))))))
+
+;; Pure Lean-bound Initial Seed Width before EWMA calibration (`SMH-8b`):
+;; anchors Wave 1 at `B = 2` (`min(hw-cap, min(2, 1 + max-rollout))`) so the zero-barrier
+;; `M = 2` fast path is measured directly without risking false ROI lockout on moderate-entropy
+;; prompts, while `shannon-mtp-adaptive-verify-width-piecewise` automatically probes `B = 3`
+;; on Wave 2 whenever `c2 >= 14500` (concave `M = 4` entry cliff) or `p >= 7500`.
 (def (shannon-mtp-initial-seed-width
        (hw-cap : :fixnum)
        (max-rollout : :fixnum)
-       (split-ind-batch-ready? : :boolean := #f)) => :fixnum
+       (_split-ind-batch-ready? : :boolean := #f)) => :fixnum
   (let ((eff-hw (fxmax 1 hw-cap))
         (max-b  (fx+ 1 (fxmax 0 max-rollout))))
-    (if (and split-ind-batch-ready? (fx>= max-rollout 2) (fx>= eff-hw 3))
-      (fxmin eff-hw (fxmin 3 max-b))
-      (fxmin eff-hw (fxmin 2 max-b)))))
+    (fxmin eff-hw (fxmin 2 max-b))))
 
 ;; Pure Lean-bound strict neural-origin MTP draft attribution (`ShannonMtpHorizonAndStagingRingLaw.lean` §5b):
 ;; attributes a wave to `'mtp` IFF the neural `SubMsDraftSlotIface` produced `>= 1` draft tokens;
