@@ -455,15 +455,48 @@ theorem recur_replay_selects_specialized_kernels
     simp [hNe1, hRng]
 
 /-- T21: Stage-batched concurrent replay over `nGdn = 30` GDN layers (Qwen4-35B) collapses
-    `90` serial per-layer dispatches (`90` PSO binds) to `2` concurrent barriers (`3` PSO binds)
-    while Stage 4 runs in a serial compute encoder to eliminate WAW hazards on shared `y_out`. -/
+    `90` serial per-layer dispatches (`90` PSO binds) to `2` concurrent barriers (`3` PSO binds). -/
 theorem recur_replay_stage_batch_barrier_and_pso_collapse :
     recurReplayStageBatchBarrierCount 30 false = 2 ∧
     recurReplayStageBatchBarrierCount 30 true = 3 ∧
     recurReplayStageBatchBarrierCount 30 false < 30 * 3 := by
   decide
 
+/-- Pure admissibility predicate for Stage-4 concurrent GDN recurrent replay
+    (`recur-replay-stage4-concurrent-admissible?`): admits concurrent Stage-4
+    dispatches iff a dedicated per-layer disjoint scratch `y_out` buffer exists
+    and covers `nAcc <= maxScratchB` across all `nGdn > 0` GDN layers. -/
+def recurReplayStage4ConcurrentAdmissible
+    (nGdn nAcc maxScratchB : Nat) (hasScratchBuf : Bool) : Bool :=
+  hasScratchBuf && decide (0 < nGdn) && decide (1 ≤ nAcc) && decide (nAcc ≤ maxScratchB)
+
+/-- T22: Disjoint per-layer scratch `y_out` byte slices `[gi * yStride, (gi+1) * yStride)`
+    never overlap for distinct GDN layers `gi ≠ gj`, eliminating all WAW hazards under
+    `MTLDispatchTypeConcurrent` while keeping `S_state` strictly per-layer disjoint. -/
+theorem recur_replay_stage4_disjoint_slices_no_waw
+    (gi gj yStride : Nat) (hNe : gi ≠ gj) :
+    (gi + 1) * yStride ≤ gj * yStride ∨ (gj + 1) * yStride ≤ gi * yStride := by
+  rcases Nat.lt_or_gt_of_ne hNe with hLt | hGt
+  · left
+    exact Nat.mul_le_mul_right yStride (Nat.succ_le_of_lt hLt)
+  · right
+    exact Nat.mul_le_mul_right yStride (Nat.succ_le_of_lt hGt)
+
+/-- T23: Stage-4 concurrent replay fails closed to serial shared `y_out` whenever
+    no scratch buffer is bound or `nAcc > maxScratchB`, and Qwen4-35B (`30` GDN
+    layers, `nv = 32`, `dk = 128`, `f32`, `maxScratchB = 4`) uses `< 2 MiB`. -/
+theorem recur_replay_stage4_concurrent_bounds_and_footprint :
+    recurReplayStage4ConcurrentAdmissible 30 1 4 true = true ∧
+    recurReplayStage4ConcurrentAdmissible 30 2 4 true = true ∧
+    recurReplayStage4ConcurrentAdmissible 30 4 4 true = true ∧
+    recurReplayStage4ConcurrentAdmissible 30 5 4 true = false ∧
+    recurReplayStage4ConcurrentAdmissible 30 2 4 false = false ∧
+    30 * 32 * 128 * 4 * 4 < 2 * 1024 * 1024 := by
+  decide
+
 #print axioms recur_replay_selects_specialized_kernels
 #print axioms recur_replay_stage_batch_barrier_and_pso_collapse
+#print axioms recur_replay_stage4_disjoint_slices_no_waw
+#print axioms recur_replay_stage4_concurrent_bounds_and_footprint
 
 end ShannonEntropyBpat.PhaseADeterministicLeverageSafety

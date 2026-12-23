@@ -68,6 +68,7 @@
   slab-direct-nocache-overlay-credit-mib
   slab-mid-decode-evict-defer-to-quiescent?
   slab-mid-decode-free-fill-admissible?
+  slab-free-fill-route-admissible?
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -760,6 +761,24 @@
           (fx< (fx* (fxmax 0 live-n) 2) (fxmax 0 cap)))
     #t
     (fx>= wtc 2)))
+
+;; Strict mutually-exclusive prefill-vs-decode free-fill router
+;; (`OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`, `slabFreeFillRouteAdmissible`):
+;; prevents the prefill helper's decode fallback from short-circuiting `slab-mid-decode-free-fill-admissible?`.
+(def (slab-free-fill-route-admissible?
+       (is-prefill? : :boolean)
+       (t2-direct-ready? : :boolean)
+       (raw-hits : :fixnum)
+       (live-n : :fixnum)
+       (cap : :fixnum)
+       (reserve-slots : :fixnum)
+       (layer-fills : :fixnum)
+       (max-fills-per-wave : :fixnum)
+       (wtc : :fixnum)) => :boolean
+  (if is-prefill?
+    (slab-prefill-active-free-fill-admissible? #t raw-hits live-n cap reserve-slots layer-fills max-fills-per-wave)
+    (and (slab-mid-decode-free-fill-admissible? t2-direct-ready? #f live-n cap wtc)
+         (slab-active-wave-free-fill-admissible? #f live-n cap layer-fills max-fills-per-wave))))
 
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra

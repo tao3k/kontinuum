@@ -22,7 +22,8 @@
                  slab-direct-nocache-session-credit-mib
                  slab-direct-nocache-overlay-credit-mib
                  slab-mid-decode-evict-defer-to-quiescent?
-                 slab-mid-decode-free-fill-admissible?))
+                 slab-mid-decode-free-fill-admissible?
+                 slab-free-fill-route-admissible?))
 
 (export tier2-direct-split-ind-and-batch-1cb-pbt-test)
 
@@ -200,14 +201,18 @@
       (check (slab-direct-nocache-overlay-credit-mib 1330 2000 8126 32768 0 0 #t) => 0)
       (check (slab-direct-nocache-overlay-credit-mib 1330 2000 1000 32768 1 0 #t) => 0)
       (check (slab-direct-nocache-session-credit-mib 4284 (max 4448 (+ 4284 512)) 0 0 #t) => 4796)
-      ;; SMH-6c: Warm Tier-1 + T2-direct blocks 1-shot outlier pollution (wtc=1), admits recurring (wtc>=2)
+      ;; SMH-6c + SMH-10b: Warm Tier-1 + T2-direct blocks 1-shot outlier pollution (wtc=1), admits recurring (wtc>=2)
       (check (slab-mid-decode-free-fill-admissible? #t #f 50 81 1) => #f)
       (check (slab-mid-decode-free-fill-admissible? #t #f 50 81 2) => #t)
       (check (slab-mid-decode-free-fill-admissible? #t #f 22 81 1) => #t)
       (check (slab-mid-decode-free-fill-admissible? #f #f 50 81 1) => #t)
-      (check (slab-mid-decode-free-fill-admissible? #t #t 50 81 1) => #t))
+      (check (slab-mid-decode-free-fill-admissible? #t #t 50 81 1) => #t)
+      (check (slab-free-fill-route-admissible? #f #t 1 60 81 4 0 4 1) => #f)
+      (check (slab-free-fill-route-admissible? #f #t 1 60 81 4 0 4 2) => #t)
+      (check (slab-free-fill-route-admissible? #t #t 2 60 81 4 0 16 1) => #t)
+      (check (slab-free-fill-route-admissible? #t #t 1 60 81 4 0 16 1) => #f))
 
-    (test-case "SMH-9e: Specialized GDN recurrent replay kernel selection"
+    (test-case "SMH-9e + SMH-10a: Specialized GDN recurrent replay kernel & Stage-4 concurrent gate"
       (check (recur-replay-kernel-kind 1 128 #t #t) => 'b1)
       (check (recur-replay-kernel-kind 1 128 #f #t) => 'wide-b)
       (for-each
@@ -216,4 +221,10 @@
           (check (recur-replay-kernel-kind na 128 #t #f) => 'wide-b))
         '(2 3 4 8 16))
       (check (recur-replay-kernel-kind 17 128 #t #t) => 'wide-b)
-      (check (recur-replay-kernel-kind 2 64 #t #t) => 'wide-b))))
+      (check (recur-replay-kernel-kind 2 64 #t #t) => 'wide-b)
+      (check (recur-replay-stage4-concurrent-admissible? 30 1 4 #t) => #t)
+      (check (recur-replay-stage4-concurrent-admissible? 30 2 4 #t) => #t)
+      (check (recur-replay-stage4-concurrent-admissible? 30 4 4 #t) => #t)
+      (check (recur-replay-stage4-concurrent-admissible? 30 5 4 #t) => #f)
+      (check (recur-replay-stage4-concurrent-admissible? 30 2 4 #f) => #f)
+      (check (recur-replay-stage4-concurrent-admissible? 0 1 4 #t) => #f))))

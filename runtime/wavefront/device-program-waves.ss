@@ -20,6 +20,7 @@
 
 (export
   recur-replay-kernel-kind
+  recur-replay-stage4-concurrent-admissible?
   gpu-prog-begin-wave!
   gpu-prog-end-wave!
   gpu-prog-compact-emuu-kv-plan!
@@ -56,16 +57,54 @@
     ((and (fx>= n-acc 2) (fx<= n-acc 16) (fx= dk 128) has-narrow?) 'narrow-b)
     (else 'wide-b)))
 
+;; Pure Lean-bound Stage-4 concurrent GDN replay gate (`recurReplayStage4ConcurrentAdmissible`
+;; in `PhaseADeterministicLeverageSafety.lean`): admits concurrent Stage-4 dispatches iff a
+;; dedicated disjoint per-layer scratch `y_out` buffer covers `1 <= n-acc <= max-scratch-b`.
+(def (recur-replay-stage4-concurrent-admissible?
+       (n-gdn : :fixnum) (n-acc : :fixnum) (max-scratch-b : :fixnum)
+       (has-scratch-buf? : :boolean)) => :boolean
+  (and has-scratch-buf? (fx> n-gdn 0) (fx>= n-acc 1) (fx<= n-acc max-scratch-b)))
+
+;; Lazily allocate one compact disjoint per-layer scratch `y_out` buffer (`<= 4` width,
+;; `< 2 MiB` total on 30-layer GDN) stored inside `recur-tape-cache` under `'recur-y-scratch`
+;; so Stage-4 `mg_gdn_recurrence_{b1,narrow_b}` dispatches execute concurrently with 0 WAW.
+(def (%ensure-recur-replay-y-scratch! prog gdn-rec-ops (n-acc : :fixnum))
+  (let* ((cache (gpu-program-recur-tape-cache prog))
+         (hit   (hash-get cache 'recur-y-scratch)))
+    (if (vector? hit)
+      hit
+      (let* ((n-gdn (length gdn-rec-ops))
+             (max-b 4))
+        (if (or (fx<= n-gdn 0) (fx> n-acc max-b))
+          #f
+          (let* ((max-row (let lp ((xs gdn-rec-ops) (m 0))
+                            (if (null? xs) m
+                              (let* ((op (cdar xs))
+                                     (rb (* (u32vector-ref op 26) (u32vector-ref op 27) 4)))
+                                (lp (cdr xs) (max m rb))))))
+                 (y-str   (* max-row max-b))
+                 (tot     (* n-gdn y-str)))
+            (if (<= tot 0)
+              #f
+              (let ((bid (gpu-prog-alloc-raw-buf! prog tot 1)))
+                (if (< bid 0)
+                  #f
+                  (let ((v (vector (bitwise-ior +dev-buf-device+ bid) y-str max-b)))
+                    (hash-put! cache 'recur-y-scratch v)
+                    v))))))))))
+
 ;; Stage-batched concurrent GDN replay emitter:
 ;;   Stage 1 (concurrent, `cmp?` only): all per-layer `qkv` + `ba` row compacts -> 1 barrier
 ;;   Stage 2 (concurrent): all `mg_gdn_conv1d_silu_b` across disjoint `(gdn-qkv[gi], conv_state[gi])` -> 1 barrier
 ;;   Stage 3 (concurrent): all `mg_gdn_l2norm_qk_b` across disjoint `gdn-qkv[gi]` -> 1 barrier
-;;   Stage 4 (serial, pinned single PSO): all `mg_gdn_recurrence_{b1,narrow_b,b}` (zero WAW on shared `y_out`).
+;;   Stage 4 (concurrent when `y-scratch` covers `n-acc`, else serial): all `mg_gdn_recurrence_{b1,narrow_b,b}`
+;;           with per-layer disjoint `y_out` slices (`0` WAW hazard, `0-ULP` identical `S_state`).
 (def (%emit-gdn-stage-batched-replay!
        tape nd0 gdn-conv-ops gdn-l2-ops gdn-rec-ops
        gdn-qkv gdn-ba plan-b n-acc cmp?
-       p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw)
-  (let ((nd nd0))
+       p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw (y-scratch #f))
+  (let ((nd nd0)
+        (n-gdn (length gdn-rec-ops)))
     (when (and cmp? (>= p-cmp 0) (or (pair? gdn-conv-ops) (pair? gdn-rec-ops)))
       (for-each
         (lambda (pr)
@@ -110,31 +149,40 @@
         gdn-l2-ops)
       (pack-gpu-barrier-256b! tape nd)
       (set! nd (+ nd 1)))
-    (for-each
-      (lambda (pr)
-        (let* ((gi (car pr)) (op (cdr pr))
-               (nk (u32vector-ref op 25)) (nv (u32vector-ref op 26)) (dk (u32vector-ref op 27))
-               (ga (u32vector-ref op 28)) (f0 (u32vector-ref op 33))
-               (kind (recur-replay-kernel-kind n-acc dk (>= p-b1 0) (>= p-narrow 0)))
-               (base-bufs `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi))
-                            (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
-                            (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)))))
-          (case kind
-            ((b1)
-             (%write-compute-rec! tape nd +dev-disp-tg+ p-b1 nv 1 1 512 1 1
-               base-bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0)))
-             (set! nd (+ nd 1)))
-            ((narrow-b)
-             (%write-compute-rec! tape nd +dev-disp-tg+ p-narrow nv 1 1 512 1 1
-               base-bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,ga) (12 ,f0)))
-             (set! nd (+ nd 1)))
-            (else
-             (when (>= p-wide 0)
-               (%write-compute-rec! tape nd +dev-disp-tg+ p-wide nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
-                 (append base-bufs `((13 ,plan-b)))
-                 `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,ga) (12 ,f0)))
-               (set! nd (+ nd 1)))))))
-      gdn-rec-ops)
+    (let* ((y-ok?   (and (vector? y-scratch)
+                         (recur-replay-stage4-concurrent-admissible?
+                           n-gdn n-acc (vector-ref y-scratch 2) #t)))
+           (y-hand  (if y-ok? (vector-ref y-scratch 0) 0))
+           (y-str   (if y-ok? (vector-ref y-scratch 1) 0)))
+      (for-each
+        (lambda (pr)
+          (let* ((gi (car pr)) (op (cdr pr))
+                 (nk (u32vector-ref op 25)) (nv (u32vector-ref op 26)) (dk (u32vector-ref op 27))
+                 (ga (u32vector-ref op 28)) (f0 (u32vector-ref op 33))
+                 (kind (recur-replay-kernel-kind n-acc dk (>= p-b1 0) (>= p-narrow 0)))
+                 (y-arg (if y-ok? `(6 ,y-hand ,(* gi y-str)) `(6 ,(u32vector-ref op 4))))
+                 (base-bufs `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi))
+                              (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
+                              (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) ,y-arg)))
+            (case kind
+              ((b1)
+               (%write-compute-rec! tape nd +dev-disp-tg+ p-b1 nv 1 1 512 1 1
+                 base-bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0)))
+               (when y-ok? (tape-record-set-concurrent! tape nd #t))
+               (set! nd (+ nd 1)))
+              ((narrow-b)
+               (%write-compute-rec! tape nd +dev-disp-tg+ p-narrow nv 1 1 512 1 1
+                 base-bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,ga) (12 ,f0)))
+               (when y-ok? (tape-record-set-concurrent! tape nd #t))
+               (set! nd (+ nd 1)))
+              (else
+               (when (>= p-wide 0)
+                 (%write-compute-rec! tape nd +dev-disp-tg+ p-wide nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
+                   (append base-bufs `((13 ,plan-b)))
+                   `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,ga) (12 ,f0)))
+                 (when y-ok? (tape-record-set-concurrent! tape nd #t))
+                 (set! nd (+ nd 1)))))))
+        gdn-rec-ops))
     nd))
 
 (def (%prog-max-moe-h prog)
@@ -447,9 +495,11 @@
                           ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn))
                            (set! gdn-recs (cons (cons gi op) gdn-recs))
                            (set! gi (+ gi 1))))))
-                    (set! nd (%emit-gdn-stage-batched-replay!
-                               tape nd (reverse gdn-convs) (reverse gdn-l2s) (reverse gdn-recs)
-                               gdn-qkv gdn-ba plan-b n-acc cmp? p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw))
+                    (let* ((recs-o (reverse gdn-recs))
+                           (y-scr  (%ensure-recur-replay-y-scratch! prog recs-o n-acc)))
+                      (set! nd (%emit-gdn-stage-batched-replay!
+                                 tape nd (reverse gdn-convs) (reverse gdn-l2s) recs-o
+                                 gdn-qkv gdn-ba plan-b n-acc cmp? p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw y-scr)))
                     (let ((ent (vector tape nd pos-offs))) (hash-put! cache key ent) ent))))
             (tape (vector-ref entry 0)) (nd (vector-ref entry 1)))
        (when cmp? (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+))
@@ -547,9 +597,11 @@
                ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn))
                 (set! gdn-recs (cons (cons gi op) gdn-recs))
                 (set! gi (+ gi 1))))))
-         (set! nd (%emit-gdn-stage-batched-replay!
-                    tape nd (reverse gdn-convs) (reverse gdn-l2s) (reverse gdn-recs)
-                    gdn-qkv gdn-ba plan-b n-acc #t p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw))
+         (let* ((recs-o (reverse gdn-recs))
+                (y-scr  (%ensure-recur-replay-y-scratch! prog recs-o n-acc)))
+           (set! nd (%emit-gdn-stage-batched-replay!
+                      tape nd (reverse gdn-convs) (reverse gdn-l2s) recs-o
+                      gdn-qkv gdn-ba plan-b n-acc #t p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw y-scr)))
          (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
                 (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -3)))
            (when (= rc 0)

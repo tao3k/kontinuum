@@ -1196,10 +1196,65 @@ theorem ce_unconditional_free_fill_pollutes_tier1_with_oneshot_outliers :
     midDecodeFreeFillAdmissible true false 22 81 1 = true := by
   decide
 
+/-- Pure prefill active free-fill gate (`slab-prefill-active-free-fill-admissible?`). -/
+def slabPrefillActiveFreeFillAdmissible
+    (isPrefill : Bool) (rawHits liveN cap reserveSlots layerFills maxFills : Nat) : Bool :=
+  if isPrefill then
+    decide (2 ≤ rawHits) && decide (liveN + reserveSlots < cap) && decide (layerFills < maxFills)
+  else
+    decide (liveN < cap) && decide (layerFills < maxFills)
+
+/-- Pure active-wave free-fill gate (`slab-active-wave-free-fill-admissible?`). -/
+def slabActiveWaveFreeFillAdmissible
+    (isPrefill : Bool) (liveN cap layerFills maxFills : Nat) : Bool :=
+  !isPrefill && decide (liveN < cap) && decide (layerFills < maxFills)
+
+/-- Strict mutually-exclusive free-fill router (`slab-free-fill-route-admissible?`):
+    dispatches `isPrefill = true` exclusively to the prefill hit-density gate and
+    `isPrefill = false` exclusively to `midDecodeFreeFillAdmissible && activeWaveGate`,
+    so the prefill helper's decode fallback can NEVER short-circuit `SMH-6c`! -/
+def slabFreeFillRouteAdmissible
+    (isPrefill t2DirectReady : Bool)
+    (rawHits liveN cap reserveSlots layerFills maxFills wtc : Nat) : Bool :=
+  if isPrefill then
+    slabPrefillActiveFreeFillAdmissible true rawHits liveN cap reserveSlots layerFills maxFills
+  else
+    midDecodeFreeFillAdmissible t2DirectReady false liveN cap wtc &&
+    slabActiveWaveFreeFillAdmissible false liveN cap layerFills maxFills
+
+theorem smh10b_decode_route_strictly_enforces_mid_decode_persistence
+    (rawHits liveN cap reserveSlots layerFills maxFills wtc : Nat)
+    (hWarm : liveN * 2 >= cap) (hOnce : wtc <= 1) :
+    slabFreeFillRouteAdmissible false true rawHits liveN cap reserveSlots layerFills maxFills wtc = false := by
+  unfold slabFreeFillRouteAdmissible
+  rw [smh6c_warm_t2_direct_blocks_oneshot_pollution liveN cap wtc hWarm hOnce]
+  rfl
+
+theorem smh10b_prefill_route_preserves_prefill_gate
+    (t2DirectReady : Bool) (rawHits liveN cap reserveSlots layerFills maxFills wtc : Nat) :
+    slabFreeFillRouteAdmissible true t2DirectReady rawHits liveN cap reserveSlots layerFills maxFills wtc =
+      slabPrefillActiveFreeFillAdmissible true rawHits liveN cap reserveSlots layerFills maxFills := by
+  rfl
+
+/-- Counterexample: combining the prefill helper and `SMH-6c` with `||` bypassed `SMH-6c`
+    on every 1-shot decode miss (`wtc = 1`), triggering synchronous `MADV_WILLNEED` +
+    GPU IOMMU stalls and polluting free Tier-1 slots; `slabFreeFillRouteAdmissible` blocks it. -/
+theorem ce_disjunctive_or_bypasses_smh6c_on_oneshot_decode_miss :
+    (slabPrefillActiveFreeFillAdmissible false 1 60 81 4 0 4 ||
+     (midDecodeFreeFillAdmissible true false 60 81 1 &&
+      slabActiveWaveFreeFillAdmissible false 60 81 0 4)) = true ∧
+    slabFreeFillRouteAdmissible false true 1 60 81 4 0 4 1 = false ∧
+    slabFreeFillRouteAdmissible false true 1 60 81 4 0 4 2 = true ∧
+    slabFreeFillRouteAdmissible true true 2 60 81 4 0 16 1 = true := by
+  decide
+
 #print axioms smh6a_overlay_credit_preserves_or_cbf3_and_fails_closed
 #print axioms ce_cpu_only_rss_drops_32gb_budget_at_27pct_kfree
 #print axioms smh6c_warm_t2_direct_blocks_oneshot_pollution
 #print axioms smh6c_recurring_or_cold_pool_admits_free_fill
 #print axioms ce_unconditional_free_fill_pollutes_tier1_with_oneshot_outliers
+#print axioms smh10b_decode_route_strictly_enforces_mid_decode_persistence
+#print axioms smh10b_prefill_route_preserves_prefill_gate
+#print axioms ce_disjunctive_or_bypasses_smh6c_on_oneshot_decode_miss
 
 end Kontinuum.ShannonEntropyBpat.OverRamCbfEnvelopeAndSingleWavePrefillLaw

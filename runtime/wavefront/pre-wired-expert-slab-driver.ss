@@ -109,6 +109,10 @@
                                  (let ((e0 (u32vector-ref ids rbase)))
                                    (if (and (fx>= e0 0) (fx< e0 E)) e0 -1))
                                  -1))
+                       (top2-0 (if (and (fx<= B 8) (fx> K 1))
+                                 (let ((e1 (u32vector-ref ids (fx+ rbase 1))))
+                                   (if (and (fx>= e1 0) (fx< e1 E) (not (fx= e1 top1-0))) e1 -1))
+                                 -1))
                        ;; Build evidence-gated Co-Router `li -> li + 1` lookahead descriptor
                        ;; strictly BEFORE calling `pre-wired-split-stage-chunk-with-preadvise!`
                        ;; so `li + 1` cold experts ride the exact same parallel async `F_NOCACHE` wave.
@@ -118,9 +122,17 @@
                               (fx>= top1-0 0)
                               (fx< (fx+ li 1) nl)
                               (pre-wired-transient-staging-cold-dontneed? stg)
-                              (let* ((nli   (fx+ li 1))
-                                     (nlay  (:- (vector-ref lays nli) pre-wired-slab-layer))
-                                     (preds (pre-wired-pool-corouter-predict-confident pool li top1-0 2 2)))
+                              (let* ((nli    (fx+ li 1))
+                                     (nlay   (:- (vector-ref lays nli) pre-wired-slab-layer))
+                                     (p1     (pre-wired-pool-corouter-predict-confident pool li top1-0 2 2))
+                                     (preds  (if (and (fx< (length p1) 2) (fx>= top2-0 0))
+                                               (let lp2 ((xs (pre-wired-pool-corouter-predict-confident pool li top2-0 2 2))
+                                                         (acc p1))
+                                                 (cond
+                                                   ((or (null? xs) (fx>= (length acc) 2)) acc)
+                                                   ((assv (caar xs) acc) (lp2 (cdr xs) acc))
+                                                   (else (lp2 (cdr xs) (append acc (list (car xs)))))))
+                                               p1)))
                                 (and (pair? preds)
                                      (pre-wired-slab-layer-split-gu? nlay)
                                      (vector nli nl preds
@@ -136,17 +148,22 @@
                       li trans-e (pre-wired-pool-state-completed-epoch pool) pool la-spec)
                     (pre-wired-transient-mark-stage-submitted! stg ep))
                   (pre-wired-pool-mark-wave-submitted! pool li res-e ep)
-                  ;; Train immediate `(li-1) -> li` transition for `root-b` across decode batch widths
-                  ;; and publish `MADV_WILLNEED` on Near-RAM strictly BEFORE resuming GPU CB `Plan(li)..L39`.
+                  ;; Train immediate `(li-1) -> li` transitions (`top1` + `top2`) for `root-b` across
+                  ;; decode batch widths and publish `MADV_WILLNEED` on Near-RAM strictly BEFORE GPU resume.
                   (when (fx<= B 8)
                     (when (fx> li 0)
                       (let* ((play (:- (vector-ref lays (fx- li 1)) pre-wired-slab-layer))
-                             (p1   (make-u32vector 1 0)))
-                        (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids play) rbase p1 1)
-                        (let ((pe (u32vector-ref p1 0))
-                              (ce (let elp ((k 0) (a '())) (if (fx>= k K) (reverse a) (elp (fx+ k 1) (cons (u32vector-ref ids (fx+ rbase k)) a))))))
-                          (when (and (fx>= pe 0) (fx< pe E) (pair? ce))
-                            (pre-wired-pool-corouter-observe! pool (fx- li 1) pe ce)))))
+                             (nr   (if (fx> K 1) 2 1))
+                             (p1   (make-u32vector nr 0)))
+                        (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids play) rbase p1 nr)
+                        (let ((pe0 (u32vector-ref p1 0))
+                              (pe1 (if (fx> nr 1) (u32vector-ref p1 1) -1))
+                              (ce  (let elp ((k 0) (a '())) (if (fx>= k K) (reverse a) (elp (fx+ k 1) (cons (u32vector-ref ids (fx+ rbase k)) a))))))
+                          (when (pair? ce)
+                            (when (and (fx>= pe0 0) (fx< pe0 E))
+                              (pre-wired-pool-corouter-observe! pool (fx- li 1) pe0 ce))
+                            (when (and (fx>= pe1 0) (fx< pe1 E) (not (fx= pe1 pe0)))
+                              (pre-wired-pool-corouter-observe! pool (fx- li 1) pe1 ce))))))
                     (when (fx>= top1-0 0)
                       (%split-ind-publish-miss-lookahead! drv li top1-0))))
                 #t))))))))

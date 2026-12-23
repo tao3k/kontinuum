@@ -462,9 +462,10 @@
                           (when (and (not pf?) (not (fx= (s32vector-ref wte-l e) wseq)))
                             (s32vector-set! wte-l e wseq)
                             (s32vector-set! wtc-l e (fxmin 255 (fx+ (s32vector-ref wtc-l e) 1))))))
-                 (free-s (if (or (ect-moe-prefill-active-free-fill-ok? pf? raw-c live-n cap layer-fills (pre-wired-transient-staging-evict-cold-mmap? stg))
-                                 (and (slab-mid-decode-free-fill-admissible? defer-evict-to-quiescent? pf? live-n cap (s32vector-ref wtc-l e))
-                                      (ect-moe-active-wave-free-fill-ok? pf? live-n cap layer-fills)))
+                 (free-s (if (if pf?
+                               (ect-moe-prefill-active-free-fill-ok? #t raw-c live-n cap layer-fills (pre-wired-transient-staging-evict-cold-mmap? stg))
+                               (and (slab-mid-decode-free-fill-admissible? defer-evict-to-quiescent? #f live-n cap (s32vector-ref wtc-l e))
+                                    (ect-moe-active-wave-free-fill-ok? #f live-n cap layer-fills)))
                            (%find-free-slot slots bcap cap reserved) -1)))
             (if (fx>= free-s 0)
               ;; `'fill-free-hot-core`: zero evictions!
