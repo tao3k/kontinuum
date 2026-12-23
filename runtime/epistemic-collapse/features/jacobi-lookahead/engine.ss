@@ -78,8 +78,12 @@
   jacobi-planner-attach-sub-ms-slot!
   jacobi-planner-set-b1-presync-fn!
   jacobi-planner-sync-b1-pre!
+  jacobi-planner-set-b1-cooldown-stash-fn!
+  jacobi-planner-stash-b1-cooldown!
   jacobi-planner-set-non-mtp-postsync-fn!
   jacobi-planner-sync-non-mtp-post!
+  jacobi-planner-set-non-mtp-post-cooldown-stash-fn!
+  jacobi-planner-stash-non-mtp-post-cooldown!
   mtp-non-mtp-wave-post-sync-count
   jacobi-planner-telemetry-snapshot
   DisjointJacobiLookaheadEngine.)
@@ -480,6 +484,8 @@
    (sub-ms-slot-box       : :t)
    (b1-presync-box        : :t)
    (non-mtp-postsync-box  : :t)
+   (b1-cd-stash-box       : :t)
+   (non-mtp-cd-stash-box  : :t)
    (scratch-j-toks        : :s32vector)
    (state-gen-ab          : :t))
   transparent: #t
@@ -512,6 +518,8 @@
       (make-atomic-box slot)
       (make-atomic-box #f)
       (make-atomic-box #f)
+      (make-atomic-box #f)
+      (make-atomic-box #f)
       (make-s32vector 16 0)
       (make-atomic-fxbox 0))))
 
@@ -531,6 +539,18 @@
 
 (def (jacobi-planner-sync-b1-pre! (planner : jacobi-lookahead-planner) (cur-tok : :fixnum)) => :void
   (let ((fn (atomic-box-ref (jacobi-lookahead-planner-b1-presync-box planner) (memory-order acquire))))
+    (when (procedure? fn) (fn cur-tok)))
+  (void))
+
+(def (jacobi-planner-set-b1-cooldown-stash-fn! (planner : jacobi-lookahead-planner) fn-opt) => :boolean
+  (if (or (not fn-opt) (procedure? fn-opt))
+    (begin
+      (atomic-box-set! (jacobi-lookahead-planner-b1-cd-stash-box planner) fn-opt (memory-order release))
+      #t)
+    #f))
+
+(def (jacobi-planner-stash-b1-cooldown! (planner : jacobi-lookahead-planner) (cur-tok : :fixnum)) => :void
+  (let ((fn (atomic-box-ref (jacobi-lookahead-planner-b1-cd-stash-box planner) (memory-order acquire))))
     (when (procedure? fn) (fn cur-tok)))
   (void))
 
@@ -559,6 +579,21 @@
        (n-acc : :fixnum) (pos0 : :fixnum)) => :void
   (when (fx>= n-acc 2)
     (let ((fn (atomic-box-ref (jacobi-lookahead-planner-non-mtp-postsync-box planner) (memory-order acquire))))
+      (when (procedure? fn) (fn out-accepted n-acc pos0))))
+  (void))
+
+(def (jacobi-planner-set-non-mtp-post-cooldown-stash-fn! (planner : jacobi-lookahead-planner) fn-opt) => :boolean
+  (if (or (not fn-opt) (procedure? fn-opt))
+    (begin
+      (atomic-box-set! (jacobi-lookahead-planner-non-mtp-cd-stash-box planner) fn-opt (memory-order release))
+      #t)
+    #f))
+
+(def (jacobi-planner-stash-non-mtp-post-cooldown!
+       (planner : jacobi-lookahead-planner) (out-accepted : :s32vector)
+       (n-acc : :fixnum) (pos0 : :fixnum)) => :void
+  (when (fx>= n-acc 2)
+    (let ((fn (atomic-box-ref (jacobi-lookahead-planner-non-mtp-cd-stash-box planner) (memory-order acquire))))
       (when (procedure? fn) (fn out-accepted n-acc pos0))))
   (void))
 

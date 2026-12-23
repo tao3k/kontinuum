@@ -191,10 +191,7 @@
                 (pb-session-flush! s)
                 (%pb-upload-r1-shortlist! s prog n-cl-direct)
                 (let ((p-r1 (jacobi-device-driver-planner d)))
-                  (when (.call RateDistortionContractMixin. mtp-b1-presync-admissible?
-                               (and (jacobi-lookahead-planner-sub-ms-slot-opt p-r1) #t)
-                               (jacobi-device-mtp-in-cooldown? d))
-                    (jacobi-planner-sync-b1-pre! p-r1 cur-tok)))
+                  (sync-or-stash-mtp-b1-pre! p-r1 d (and (jacobi-lookahead-planner-sub-ms-slot-opt p-r1) #t) cur-tok))
                 (let* ((seed s.step-seed)
                        (rc   (dynamic-wind
                                (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl-direct))
@@ -706,9 +703,7 @@
                           (moe-certified-sparse-driver-supported? s.moe-sparse-opt))
                      (when (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
                        (pb-session-flush! s))
-                     (when (.call RateDistortionContractMixin. mtp-b1-presync-admissible?
-                                  (and slot #t) (jacobi-device-mtp-in-cooldown? d))
-                       (jacobi-planner-sync-b1-pre! planner cur-tok))
+                     (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok)
                      (let* ((seed s.step-seed)
                             (rc   (moe-sparse-exec-step! s.moe-sparse-opt cur-tok 0.0 seed s.meta4)))
                        (set! s.step-seed (fx+ seed 1))
@@ -734,9 +729,7 @@
                     ;; `FR-Spec` Shortlist LM-Head (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean`).
                     (pure-b1?
                      (pb-session-flush! s)
-                     (when (.call RateDistortionContractMixin. mtp-b1-presync-admissible?
-                                  (and slot #t) (jacobi-device-mtp-in-cooldown? d))
-                       (jacobi-planner-sync-b1-pre! planner cur-tok))
+                     (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok)
                      ;; `SQ-4`: Drain any in-flight DFlash FIFO CB before `t-b1-0` so `t1-ms-ewma`
                      ;; measures pure isolated `B=1` GPU latency without stale prefetch pollution.
                      (when s.dflash-opt
@@ -813,10 +806,8 @@
                                        (if (and has-m? over-m?) (fxmin wave-cap raw-cap) raw-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
                             (pos0-v  (if prog (gpu-prog-pos prog) 0))
-                            (_b1p    (when (and (not (eq? draft-src 'mtp))
-                                                (.call RateDistortionContractMixin. mtp-b1-presync-admissible?
-                                                       (and slot #t) (jacobi-device-mtp-in-cooldown? d)))
-                                       (jacobi-planner-sync-b1-pre! planner cur-tok)))
+                            (_b1p    (when (not (eq? draft-src 'mtp))
+                                       (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok)))
                             (pdrv-r  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
                             (b1cb0   (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r)
@@ -884,13 +875,10 @@
                                   ;; synchronous `prefill-handoff` SSD I/O (`SMH-3c`); recurring multi-chunk
                                   ;; fallbacks (`ho-io? = #f ∧ b1cb-hit? = #f ∧ bsb-comp? = #f`) stay charged!
                                   (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? (or b1cb-hit? bsb-comp?) ho-io?)))
-                              (when (and (not (eq? draft-src 'mtp))
-                                         (.call RateDistortionContractMixin. mtp-non-mtp-postsync-admissible?
-                                                (and slot #t)
-                                                (jacobi-device-mtp-in-cooldown? d)
-                                                n-acc
-                                                (and (jacobi-device-driver-last-wave-ncmp? d) #t)))
-                                (jacobi-planner-sync-non-mtp-post! planner out-accepted n-acc pos0-v))
+                              (when (not (eq? draft-src 'mtp))
+                                (sync-or-stash-mtp-non-mtp-post!
+                                  planner d (and slot #t) out-accepted n-acc pos0-v
+                                  (and (jacobi-device-driver-last-wave-ncmp? d) #t)))
                               (when (and (eq? draft-src 'mtp) (fx>= eff-vn 2) (not s.mtp-b2-compiled?))
                                 (set! s.mtp-b2-compiled? #t))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))

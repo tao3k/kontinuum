@@ -50,6 +50,8 @@
   model-session-mtp-prefill-chunk!
   model-session-mtp-sync-b1-pre!
   model-session-mtp-rewind!
+  model-session-mtp-stash-b1-cooldown!
+  model-session-mtp-stash-non-mtp-post-cooldown!
   +mtp-batched-prefill-sync-cap+
   mtp-effective-sync-cap
   model-session-ranked-shortlist-core

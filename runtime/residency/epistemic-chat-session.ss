@@ -280,9 +280,13 @@
          (jdrv   (create-jacobi-device-driver g tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: eff-sl quotient-opt: qsess))
          (_bp    (when (and eff-sl (not sub-ms-slot) (not keg3-path) (not dflash))
                    (jacobi-device-set-b1-presync-fn! jdrv (lambda (tk) (model-session-mtp-sync-b1-pre! sess tk)))
+                   (jacobi-device-set-b1-cooldown-stash-fn! jdrv (lambda (tk) (model-session-mtp-stash-b1-cooldown! sess tk)))
                    (jacobi-device-set-non-mtp-postsync-fn! jdrv
                      (lambda (out-acc n-acc pos0)
-                       (model-session-mtp-prefill-chunk! sess out-acc (fx- n-acc 1) pos0 (fx- n-acc 1))))))
+                       (model-session-mtp-prefill-chunk! sess out-acc (fx- n-acc 1) pos0 (fx- n-acc 1))))
+                   (jacobi-device-set-non-mtp-post-cooldown-stash-fn! jdrv
+                     (lambda (out-acc n-acc pos0)
+                       (model-session-mtp-stash-non-mtp-post-cooldown! sess out-acc n-acc pos0)))))
          (tjb    (cond
                    ((trace-jit-wave-bridge? trace-jit-opt)
                     (when qsess (trace-jit-bridge-set-quotient! (:- trace-jit-opt trace-jit-wave-bridge) qsess))

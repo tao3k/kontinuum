@@ -83,7 +83,9 @@
   jacobi-device-reset-mtp-roi-gate!
   jacobi-device-begin-turn-mtp-roi-gate!
   jacobi-device-set-b1-presync-fn!
+  jacobi-device-set-b1-cooldown-stash-fn!
   jacobi-device-set-non-mtp-postsync-fn!
+  jacobi-device-set-non-mtp-post-cooldown-stash-fn!
   jacobi-ro-gdn-linear-ple-admissible?
   jacobi-device-driver-stats
   JacobiDeviceDriver.)

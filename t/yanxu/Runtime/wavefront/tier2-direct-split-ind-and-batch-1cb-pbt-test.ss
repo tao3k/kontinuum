@@ -148,4 +148,22 @@
       ;; B=1 (`dr = 0`) never triggers bonus sync; non-compact multi-token rejects unsafe linear copy
       (check (mtp-advance-bonus-count 2 0 1) => 0)
       (check (mtp-advance-bonus-count 4 2 5) => 0)
-      (check (mtp-advance-bonus-count 3 2 5) => 1))))
+      (check (mtp-advance-bonus-count 3 2 5) => 1))
+
+    (test-case "SMH-4a: Zero-CB cooldown hidden-state stash & batched canary catchup"
+      ;; Contiguous 16-wave cooldown starting from bp=3863, mp=3864 restores exact alignment
+      (let ((bp 3863) (cd-start -1) (cd-len 0))
+        (do ((k 0 (+ k 1))) ((>= k 16))
+          (let* ((mp (+ bp 1 k))
+                 (nl (mtp-cooldown-stash-next-len bp mp cd-start cd-len +mtp-cooldown-stash-cap+)))
+            (check nl => (+ k 1))
+            (when (= k 0) (set! cd-start bp))
+            (set! cd-len nl)))
+        (check cd-len => 16)
+        (check (mtp-cooldown-catchup-admissible? bp (+ bp 1 16) cd-start cd-len 8192) => #t)
+        (check (+ (+ bp cd-len) 1) => (+ bp 1 16))
+        ;; Non-contiguous gap or overflow fails closed
+        (check (mtp-cooldown-stash-next-len bp (+ bp 5) -1 0 128) => 0)
+        (check (mtp-cooldown-stash-next-len bp (+ bp 1 128) bp 128 128) => 0)
+        (check (mtp-cooldown-catchup-admissible? bp (+ bp 1 16) (+ bp 1) 16 8192) => #f)
+        (check (mtp-cooldown-catchup-admissible? bp (+ bp 1 16) bp 16 (+ bp 1 16)) => #f)))))

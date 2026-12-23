@@ -725,7 +725,7 @@
                                                    (lambda ()
                                                      (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
                                                      (model-session-mtp-prefill-chunk! rt '#s32(2 3 4) 3 0 3)
-                                                     (mf 10 1))
+                                                     (mf 10 2))
                                                    (lambda ()
                                                      (model-session-reset! rt)
                                                      (set! (full-rt-worker-ctx-live-kv-rev st) '())

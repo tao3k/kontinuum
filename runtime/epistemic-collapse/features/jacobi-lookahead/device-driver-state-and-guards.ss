@@ -54,7 +54,9 @@
   jacobi-device-reset-mtp-roi-gate!
   jacobi-device-begin-turn-mtp-roi-gate!
   jacobi-device-set-b1-presync-fn!
+  jacobi-device-set-b1-cooldown-stash-fn!
   jacobi-device-set-non-mtp-postsync-fn!
+  jacobi-device-set-non-mtp-post-cooldown-stash-fn!
   jacobi-ro-gdn-linear-ple-admissible?
   jacobi-mtp-roi-admit-policy?
   jacobi-device-mtp-roi-admit?
@@ -430,8 +432,14 @@
 (def (jacobi-device-set-b1-presync-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
   (jacobi-planner-set-b1-presync-fn! (jacobi-device-driver-planner drv) fn-opt))
 
+(def (jacobi-device-set-b1-cooldown-stash-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
+  (jacobi-planner-set-b1-cooldown-stash-fn! (jacobi-device-driver-planner drv) fn-opt))
+
 (def (jacobi-device-set-non-mtp-postsync-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
   (jacobi-planner-set-non-mtp-postsync-fn! (jacobi-device-driver-planner drv) fn-opt))
+
+(def (jacobi-device-set-non-mtp-post-cooldown-stash-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
+  (jacobi-planner-set-non-mtp-post-cooldown-stash-fn! (jacobi-device-driver-planner drv) fn-opt))
 
 (def (jacobi-ro-gdn-linear-ple-admissible?
        (has-rec? : :boolean) (eff-n : :fixnum)

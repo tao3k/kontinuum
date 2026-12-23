@@ -47,7 +47,7 @@
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-encode-text model-session-decode-tokens->string model-session-last-prompt-ids model-session-eos-ids
                  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre!
-                 model-session-mtp-rewind!)
+                 model-session-mtp-rewind! model-session-mtp-stash-b1-cooldown! model-session-mtp-stash-non-mtp-post-cooldown!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?
                  gpu-program-recur-inputs-saved? gpu-program-recur-wave-B)
@@ -273,9 +273,13 @@
              (jdrv ((.@ jl create-device-driver) prog tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: mtp))
              (_bp  (when (and rt-opt mtp)
                      ((.@ jl device-set-b1-presync-fn!) jdrv (lambda (tk) (model-session-mtp-sync-b1-pre! rt-opt tk)))
+                     ((.@ jl device-set-b1-cooldown-stash-fn!) jdrv (lambda (tk) (model-session-mtp-stash-b1-cooldown! rt-opt tk)))
                      ((.@ jl device-set-non-mtp-postsync-fn!) jdrv
                        (lambda (out-acc n-acc pos0)
-                         (model-session-mtp-prefill-chunk! rt-opt out-acc (fx- n-acc 1) pos0 (fx- n-acc 1))))))
+                         (model-session-mtp-prefill-chunk! rt-opt out-acc (fx- n-acc 1) pos0 (fx- n-acc 1))))
+                     ((.@ jl device-set-non-mtp-post-cooldown-stash-fn!) jdrv
+                       (lambda (out-acc n-acc pos0)
+                         (model-session-mtp-stash-non-mtp-post-cooldown! rt-opt out-acc n-acc pos0)))))
              (ecb  ((.@ jl create-context-bridge) prog pruner-opt: prn))
              (ws   ((.@ jl create-epistemic-session) jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
         (when ((.@ jl trace-jit?) tjb-opt)
@@ -517,29 +521,40 @@
                      (when df-ok? (rb! df p0) (sync! df))
                      0))
                  ;; `pre-delta!`: pre-delta `blk.N` MTP sync BEFORE prefix decode overwrites `main-b-h4`
-                 ;; (suppressed during MTP cooldown by `RateDistortionContractMixin. mtp-b1-presync-admissible?`).
+                 ;; (during MTP cooldown, stashes `(h, tok)` in UMA with `0` GPU CBs via `SMH-4a`).
                  (lambda (first-tok)
-                   (when (and (fx>= first-tok 0)
-                              (.call RateDistortionContractMixin. mtp-b1-presync-admissible?
-                                     has-mtp? (and (mcd? ws) #t)))
-                     (model-session-mtp-sync-b1-pre! rt first-tok))
+                   (when (fx>= first-tok 0)
+                     (let ((cd? (and (mcd? ws) #t)))
+                       (cond
+                         ((.call RateDistortionContractMixin. mtp-b1-presync-admissible? has-mtp? cd?)
+                          (model-session-mtp-sync-b1-pre! rt first-tok))
+                         ((and has-mtp? cd?)
+                          (model-session-mtp-stash-b1-cooldown! rt first-tok)))))
                    0)
                  ;; `sync-mtp-delta!`: post-delta `blk.N` MTP chunk sync (`base-pos + 1 == main-pos`,
-                 ;; suppressed during MTP cooldown by `RateDistortionContractMixin.`).
+                 ;; stashing zero-CB UMA states during MTP cooldown via `SMH-4a`).
                  (lambda (pos0 toks)
-                   (when (and (pair? toks)
-                              (.call RateDistortionContractMixin. mtp-b1-presync-admissible?
-                                     has-mtp? (and (mcd? ws) #t)))
-                     (let* ((del-n (length toks))
+                   (when (pair? toks)
+                     (let* ((cd?   (and (mcd? ws) #t))
+                            (del-n (length toks))
                             (mc    (fx- del-n 1)))
-                       (if (fx> mc 0)
-                         (let ((min2 (make-s32vector mc 0)))
-                           (let lp-m ((xs (cdr toks)) (j 0))
-                             (when (and (pair? xs) (fx< j mc))
-                               (s32vector-set! min2 j (:- (car xs) :fixnum))
-                               (lp-m (cdr xs) (fx+ j 1))))
-                           (model-session-mtp-prefill-chunk! rt min2 mc pos0 (fx- del-n 1)))
-                         (model-session-mtp-prefill-chunk! rt '#s32() 0 pos0 0))))
+                       (cond
+                         ((.call RateDistortionContractMixin. mtp-b1-presync-admissible? has-mtp? cd?)
+                          (if (fx> mc 0)
+                            (let ((min2 (make-s32vector mc 0)))
+                              (let lp-m ((xs (cdr toks)) (j 0))
+                                (when (and (pair? xs) (fx< j mc))
+                                  (s32vector-set! min2 j (:- (car xs) :fixnum))
+                                  (lp-m (cdr xs) (fx+ j 1))))
+                              (model-session-mtp-prefill-chunk! rt min2 mc pos0 (fx- del-n 1)))
+                            (model-session-mtp-prefill-chunk! rt '#s32() 0 pos0 0)))
+                         ((and has-mtp? cd? (fx> mc 0))
+                          (let ((min2 (make-s32vector mc 0)))
+                            (let lp-m ((xs (cdr toks)) (j 0))
+                              (when (and (pair? xs) (fx< j mc))
+                                (s32vector-set! min2 j (:- (car xs) :fixnum))
+                                (lp-m (cdr xs) (fx+ j 1))))
+                            (model-session-mtp-stash-non-mtp-post-cooldown! rt min2 del-n pos0))))))
                    0)
                  ;; `sync-kv!`: eager per-pass incremental DFlash grounding.
                  (lambda () (when df-ok? (sync! df)) 0)

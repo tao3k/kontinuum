@@ -38,6 +38,9 @@
   mtp-advance-bonus-count
   mtp-kv-aligned?
   mtp-b1-presync-required?
+  +mtp-cooldown-stash-cap+
+  mtp-cooldown-stash-next-len
+  mtp-cooldown-catchup-admissible?
   mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind
@@ -121,6 +124,33 @@
        (fx< (fx+ base-pos 2) max-seq)))
 
 (def +mtp-batched-chunk-cap+ 64)
+(def +mtp-cooldown-stash-cap+ 128)
+
+;; Pure Lean-bound Zero-CB Cooldown Stash Contiguity (`SMH-4a`, `mtpCooldownStashNextLen`):
+;; advances contiguous stash length during cooldown (`0` GPU CBs) or fails closed to `0`.
+(def (mtp-cooldown-stash-next-len
+       (bp : :fixnum) (mp : :fixnum) (cd-start : :fixnum) (cd-len : :fixnum)
+       (cap : :fixnum := +mtp-cooldown-stash-cap+)) => :fixnum
+  (cond
+    ((fx<= cap 0) 0)
+    ((fx= cd-len 0)
+     (if (and (fx>= bp 0) (fx= (fx+ bp 1) mp)) 1 0))
+    ((and (fx= cd-start bp)
+          (fx= (fx+ (fx+ bp cd-len) 1) mp)
+          (fx< cd-len cap))
+     (fx+ cd-len 1))
+    (else 0)))
+
+;; Pure Lean-bound Batched Canary Catchup Admissibility (`SMH-4a`, `mtpCooldownCatchupAdmissible`):
+;; admits one batched `blk.N` catchup CB (`run_lm = 0`) when cooldown expires with contiguous stash.
+(def (mtp-cooldown-catchup-admissible?
+       (bp : :fixnum) (mp : :fixnum) (cd-start : :fixnum) (cd-len : :fixnum)
+       (max-seq : :fixnum)) => :boolean
+  (and (fx>= bp 0)
+       (fx>= cd-len 1)
+       (fx= cd-start bp)
+       (fx= (fx+ (fx+ bp cd-len) 1) mp)
+       (fx< mp max-seq)))
 
 ;; Pure Lean-bound Batched Single-CB Prompt KV Sync Count (`chunkCap = 64`).
 (def (mtp-batched-cb-count (slen : :fixnum)) => :fixnum
@@ -300,6 +330,22 @@
           (let* ((base-pos-box (make-atomic-box 0))
                  (last-slot-box (make-atomic-box 0))
                  (last-drafted-box (make-atomic-box 0))
+                 (cd-buf-box (make-atomic-box -1))
+                 (cd-start-pos-box (make-atomic-box -1))
+                 (cd-len-box (make-atomic-box 0))
+                 (cd-toks-s32 (make-s32vector +mtp-cooldown-stash-cap+ 0))
+                 (clear-cd-stash!
+                   (lambda ()
+                     (atomic-box-set! cd-len-box 0)
+                     (atomic-box-set! cd-start-pos-box -1)))
+                 (ensure-cd-buf!
+                   (lambda ()
+                     (let ((id (:- (atomic-box-ref cd-buf-box) :fixnum)))
+                       (if (fx>= id 0)
+                         id
+                         (let ((nid (gpu-prog-alloc-raw-buf! mg (fx* +mtp-cooldown-stash-cap+ CH-bytes) 0)))
+                           (atomic-box-set! cd-buf-box nid)
+                           nid)))))
                  (st4 (make-u32vector 4 0))
                  (tok1-s32 (make-s32vector 1 0))
                  (out1-s32 (make-s32vector 1 -1))
@@ -335,106 +381,139 @@
               main-g
               ;; 0. draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens
               (lambda (cur-tok max-n)
-                (let* ((base-p (atomic-box-ref base-pos-box))
-                       (main-p (gpu-prog-pos main-g))
-                       (lslot  (atomic-box-ref last-slot-box))
-                       (room   (max 0 (- max-seq-len base-p 2)))
-                       (rc0    (*mtp-rollout-cap*))
-                       (rcap   (if (fx> rc0 0) rc0 (active-headroom-mtp-rollout-cap)))
-                       (dakb   (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?))
-                       (cap    (min max-n (min (max 1 rcap) room))))
-                  (if (or (<= cap 0) (not (mtp-kv-aligned? base-p main-p)))
-                    '()
-                    (begin
-                      (gpu-prog-set-pos! mg base-p)
-                      ;; Seed step 0 from main program's last accepted hidden state `b-h4[lslot]`
-                      (mg-copy-buf! main-g main-b-h4 (* lslot CH-bytes) mg b-h4-in 0 CH-bytes)
-                      (if (and (fx>= cap 2) (fx<= cap 8) (fx>= pso-bridge 0))
-                        ;; Single-CB Fused Multi-Step MTP Drafting (`0` inter-step host syncs,
-                        ;; `0` CPU `mg-copy-buf!` round-trips -> `9.5 ms -> 7.03 ms`!)
-                        (begin
-                          (s32vector-set! tok1-s32 0 cur-tok)
-                          (let ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f)))
-                            (if (not (fx= rc0 0))
-                              '()
-                              (let* ((h-out  (bitwise-ior +dev-buf-device+ b-out-tok))
-                                     (h-dout (bitwise-ior +dev-buf-device+ b-draft-out))
-                                     (h-rtk  (bitwise-ior +dev-buf-device+ (%active-toks-buf mg)))
-                                     (h-h4   (bitwise-ior +dev-buf-device+ b-h4))
-                                     (h-h4in (bitwise-ior +dev-buf-device+ b-h4-in))
-                                     (cur    0))
-                                (do ((i 0 (fx+ i 1))) ((fx>= i cap))
-                                  (let-values (((tu8 nd _sr)
-                                                (graph-tape-compile-or-patch-range!
-                                                  mg-tenc 0 mg-nops 1 (fx+ base-p i) #t dakb)))
-                                    (let ((need (fx+ cur (fx+ nd 1))))
-                                      (when (fx> need fused-cap)
-                                        (let* ((nc (fxmax need (fx* fused-cap 2)))
-                                               (nt (make-u8vector (fx* nc +dev-disp-bytes+) 0)))
-                                          (subu8vector-move! fused-tape 0 (fx* cur +dev-disp-bytes+) nt 0)
-                                          (set! fused-tape nt)
-                                          (set! fused-cap nc)))
-                                      (when (fx> nd 0)
-                                        (subu8vector-move! tu8 0 (fx* nd +dev-disp-bytes+) fused-tape (fx* cur +dev-disp-bytes+))
-                                        (set! cur (fx+ cur nd)))
-                                      (pack-gpu-dispatch-256b!
-                                        fused-tape cur +dev-disp-tg+ pso-bridge 1 1 1 256 1 1
-                                        (list (list 0 h-out) (list 1 h-dout) (list 2 h-rtk)
-                                              (list 3 h-h4) (list 4 h-h4in))
-                                        (list (list 5 i) (list 6 (if (fx< (fx+ i 1) cap) 1 0)) (list 7 CH)))
-                                      (set! cur (fx+ cur 1)))))
-                                (let* ((tkt (gpu-prog-submit-tape! mg fused-tape cur 0))
-                                       (rc1 (if (fx>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
-                                       (_rl (gpu-prog-release-tickets! mg))
-                                       (rc2 (if (fx= rc1 0) (gpu-prog-end-wave! mg 1 1 0 out1-s32 st4) -1))
-                                       (ok? (and (fx= rc2 0) (fx= (u32vector-ref st4 0) 0))))
-                                  (if (not ok?)
-                                    '()
-                                    (begin
-                                      (gpu-prog-read-u32! mg b-draft-out 0 draft8-u32 cap)
-                                      (let lp-r ((i 0) (acc '()))
-                                        (if (fx>= i cap)
-                                          (begin
-                                            (when (fx> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
-                                            (atomic-box-set! last-drafted-box i)
-                                            (reverse acc))
-                                          (let ((nxt (:- (u32vector-ref draft8-u32 i) :fixnum)))
-                                            (if (and (pair? eos-ids) (memv nxt eos-ids))
-                                              (begin
-                                                (gpu-prog-mark-mtp-warm! main-g #t)
-                                                (atomic-box-set! last-drafted-box (fx+ i 1))
-                                                (reverse (cons nxt acc)))
-                                              (lp-r (fx+ i 1) (cons nxt acc)))))))))))))
-                        (let lp ((i 0) (tk cur-tok) (acc '()))
-                          (if (>= i cap)
-                            (begin
-                              (when (> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
-                              (atomic-box-set! last-drafted-box i)
-                              (reverse acc))
-                            (begin
-                              (s32vector-set! tok1-s32 0 tk)
-                              (let* ((pcur (+ base-p i))
-                                     (rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
-                                     (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 pcur 1 dakb) -1))
-                                     (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                (let* ((main-p (gpu-prog-pos main-g))
+                       (dakb   (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?)))
+                  ;; `SMH-4a`: On canary wake after cooldown, replay contiguous UMA-stashed
+                  ;; `(h, tok)` states in batched `blk.N` CB(s) (`run_lm = 0`) to restore exact
+                  ;; `base-pos + 1 == main-pos` before drafting on the very same wave!
+                  (let ((bp0   (:- (atomic-box-ref base-pos-box) :fixnum))
+                        (cd-st (:- (atomic-box-ref cd-start-pos-box) :fixnum))
+                        (cd-ln (:- (atomic-box-ref cd-len-box) :fixnum))
+                        (cd-bf (:- (atomic-box-ref cd-buf-box) :fixnum)))
+                    (when (and (fx>= cd-bf 0)
+                               (mtp-cooldown-catchup-admissible? bp0 main-p cd-st cd-ln max-seq-len))
+                      (let* ((ccap    (max 1 (min +mtp-batched-chunk-cap+ (gpu-prog-batch-cap mg))))
+                             (sub-s32 (make-s32vector ccap 0))
+                             (out-s32 (make-s32vector ccap -1)))
+                        (let lp-cd ((off 0))
+                          (when (fx< off cd-ln)
+                            (let* ((p0 (fx+ bp0 off))
+                                   (cb (fxmin ccap (fx- cd-ln off))))
+                              (do ((j 0 (fx+ j 1))) ((fx>= j cb))
+                                (s32vector-set! sub-s32 j (s32vector-ref cd-toks-s32 (fx+ off j))))
+                              (gpu-prog-set-pos! mg p0)
+                              (mg-copy-buf! mg cd-bf (fx* off CH-bytes) mg b-h4-in 0 (fx* cb CH-bytes))
+                              (let* ((rc0 (gpu-prog-begin-wave! mg sub-s32 cb 0 #f))
+                                     (tkt (if (fx= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops cb p0 0 dakb) -1))
+                                     (rc1 (if (fx>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
                                      (_rl (gpu-prog-release-tickets! mg))
-                                     (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 1 1 out1-s32 st4) -1))
-                                     (ok? (and (= rc2 0) (= (u32vector-ref st4 0) 0)))
-                                     (nxt (s32vector-ref out1-s32 0)))
-                                (if (not ok?)
-                                  (begin
-                                    (when (> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
-                                    (atomic-box-set! last-drafted-box i)
-                                    (reverse acc))
-                                  (if (and (pair? eos-ids) (memv nxt eos-ids))
+                                     (rc2 (if (fx= rc1 0) (gpu-prog-end-wave! mg cb 0 1 out-s32 st4) -1)))
+                                (when (fx= rc2 0)
+                                  (gpu-prog-mark-mtp-warm! main-g #t)
+                                  (let ((np (fx+ p0 cb)))
+                                    (atomic-box-set! base-pos-box np)
+                                    (when sl-st
+                                      (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np)))
+                                  (lp-cd (fx+ off cb))))))))
+                      (clear-cd-stash!)))
+                  (let* ((base-p (atomic-box-ref base-pos-box))
+                         (lslot  (atomic-box-ref last-slot-box))
+                         (room   (max 0 (- max-seq-len base-p 2)))
+                         (rc0    (*mtp-rollout-cap*))
+                         (rcap   (if (fx> rc0 0) rc0 (active-headroom-mtp-rollout-cap)))
+                         (cap    (min max-n (min (max 1 rcap) room))))
+                    (if (or (<= cap 0) (not (mtp-kv-aligned? base-p main-p)))
+                      '()
+                      (begin
+                        (gpu-prog-set-pos! mg base-p)
+                        ;; Seed step 0 from main program's last accepted hidden state `b-h4[lslot]`
+                        (mg-copy-buf! main-g main-b-h4 (* lslot CH-bytes) mg b-h4-in 0 CH-bytes)
+                        (if (and (fx>= cap 2) (fx<= cap 8) (fx>= pso-bridge 0))
+                          ;; Single-CB Fused Multi-Step MTP Drafting (`0` inter-step host syncs,
+                          ;; `0` CPU `mg-copy-buf!` round-trips -> `9.5 ms -> 7.03 ms`!)
+                          (begin
+                            (s32vector-set! tok1-s32 0 cur-tok)
+                            (let ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f)))
+                              (if (not (fx= rc0 0))
+                                '()
+                                (let* ((h-out  (bitwise-ior +dev-buf-device+ b-out-tok))
+                                       (h-dout (bitwise-ior +dev-buf-device+ b-draft-out))
+                                       (h-rtk  (bitwise-ior +dev-buf-device+ (%active-toks-buf mg)))
+                                       (h-h4   (bitwise-ior +dev-buf-device+ b-h4))
+                                       (h-h4in (bitwise-ior +dev-buf-device+ b-h4-in))
+                                       (cur    0))
+                                  (do ((i 0 (fx+ i 1))) ((fx>= i cap))
+                                    (let-values (((tu8 nd _sr)
+                                                  (graph-tape-compile-or-patch-range!
+                                                    mg-tenc 0 mg-nops 1 (fx+ base-p i) #t dakb)))
+                                      (let ((need (fx+ cur (fx+ nd 1))))
+                                        (when (fx> need fused-cap)
+                                          (let* ((nc (fxmax need (fx* fused-cap 2)))
+                                                 (nt (make-u8vector (fx* nc +dev-disp-bytes+) 0)))
+                                            (subu8vector-move! fused-tape 0 (fx* cur +dev-disp-bytes+) nt 0)
+                                            (set! fused-tape nt)
+                                            (set! fused-cap nc)))
+                                        (when (fx> nd 0)
+                                          (subu8vector-move! tu8 0 (fx* nd +dev-disp-bytes+) fused-tape (fx* cur +dev-disp-bytes+))
+                                          (set! cur (fx+ cur nd)))
+                                        (pack-gpu-dispatch-256b!
+                                          fused-tape cur +dev-disp-tg+ pso-bridge 1 1 1 256 1 1
+                                          (list (list 0 h-out) (list 1 h-dout) (list 2 h-rtk)
+                                                (list 3 h-h4) (list 4 h-h4in))
+                                          (list (list 5 i) (list 6 (if (fx< (fx+ i 1) cap) 1 0)) (list 7 CH)))
+                                        (set! cur (fx+ cur 1)))))
+                                  (let* ((tkt (gpu-prog-submit-tape! mg fused-tape cur 0))
+                                         (rc1 (if (fx>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                         (_rl (gpu-prog-release-tickets! mg))
+                                         (rc2 (if (fx= rc1 0) (gpu-prog-end-wave! mg 1 1 0 out1-s32 st4) -1))
+                                         (ok? (and (fx= rc2 0) (fx= (u32vector-ref st4 0) 0))))
+                                    (if (not ok?)
+                                      '()
+                                      (begin
+                                        (gpu-prog-read-u32! mg b-draft-out 0 draft8-u32 cap)
+                                        (let lp-r ((i 0) (acc '()))
+                                          (if (fx>= i cap)
+                                            (begin
+                                              (when (fx> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
+                                              (atomic-box-set! last-drafted-box i)
+                                              (reverse acc))
+                                            (let ((nxt (:- (u32vector-ref draft8-u32 i) :fixnum)))
+                                              (if (and (pair? eos-ids) (memv nxt eos-ids))
+                                                (begin
+                                                  (gpu-prog-mark-mtp-warm! main-g #t)
+                                                  (atomic-box-set! last-drafted-box (fx+ i 1))
+                                                  (reverse (cons nxt acc)))
+                                                (lp-r (fx+ i 1) (cons nxt acc)))))))))))))
+                          (let lp ((i 0) (tk cur-tok) (acc '()))
+                            (if (>= i cap)
+                              (begin
+                                (when (> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
+                                (atomic-box-set! last-drafted-box i)
+                                (reverse acc))
+                              (begin
+                                (s32vector-set! tok1-s32 0 tk)
+                                (let* ((pcur (+ base-p i))
+                                       (rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
+                                       (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 pcur 1 dakb) -1))
+                                       (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                       (_rl (gpu-prog-release-tickets! mg))
+                                       (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 1 1 out1-s32 st4) -1))
+                                       (ok? (and (= rc2 0) (= (u32vector-ref st4 0) 0)))
+                                       (nxt (s32vector-ref out1-s32 0)))
+                                  (if (not ok?)
                                     (begin
-                                      (gpu-prog-mark-mtp-warm! main-g #t)
-                                      (atomic-box-set! last-drafted-box (+ i 1))
-                                      (reverse (cons nxt acc)))
-                                    (begin
-                                      (when (< (+ i 1) cap)
-                                        (mg-copy-buf! mg b-h4 0 mg b-h4-in 0 CH-bytes))
-                                      (lp (+ i 1) nxt (cons nxt acc))))))))))))))
+                                      (when (> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
+                                      (atomic-box-set! last-drafted-box i)
+                                      (reverse acc))
+                                    (if (and (pair? eos-ids) (memv nxt eos-ids))
+                                      (begin
+                                        (gpu-prog-mark-mtp-warm! main-g #t)
+                                        (atomic-box-set! last-drafted-box (+ i 1))
+                                        (reverse (cons nxt acc)))
+                                      (begin
+                                        (when (< (+ i 1) cap)
+                                          (mg-copy-buf! mg b-h4 0 mg b-h4-in 0 CH-bytes))
+                                        (lp (+ i 1) nxt (cons nxt acc)))))))))))))))
               ;; 1. advance-fn: (n-acc last-slot [accepted-toks]) -> commit accepted KV prefix + lineage sync
               (lambda (n-acc last-slot . rest)
                 (let* ((dr   (atomic-box-swap! last-drafted-box 0 (memory-order acquire-release)))
@@ -477,6 +556,7 @@
                                       (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg bc 0 1 out-b st4) -1)))
                                  (if (= rc2 0) bc 0)))
                              0)))
+                    (clear-cd-stash!)
                     (atomic-box-update! base-pos-box
                       (lambda (cur) (min (- max-seq-len 2) (+ cur keep bonus))))
                     (atomic-box-set! last-slot-box (max 0 last-slot))
@@ -486,6 +566,7 @@
               ;; 2. reset-fn (accepts optional prompt-tokens list for EMMU-KV lineage shortlist seeding!)
               (lambda rest
                 (gpu-prog-reset! mg)
+                (clear-cd-stash!)
                 (atomic-box-set! base-pos-box 0)
                 (atomic-box-set! last-slot-box 0)
                 (atomic-box-set! last-drafted-box 0)
@@ -507,6 +588,7 @@
               ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot] [src-off]) ->
               ;;    Batched single-CB (`cb <= min(64, batch-cap)`) zero-hole blk.N Prompt KV sync!
               (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1) (src-off 0))
+                (clear-cd-stash!)
                 (when (and (> n-toks 0) (*mtp-prompt-kv-enabled*))
                   (let* ((ccap (max 1 (min +mtp-batched-chunk-cap+ (gpu-prog-batch-cap mg))))
                          (sub-s32 (make-s32vector ccap 0))
@@ -540,6 +622,7 @@
               ;; 6. sync-b1-pre-fn: (cur-tok) -> advance `blk.N` KV by 1 (`run_lm = 0`) BEFORE
               ;;    a non-MTP `B = 1` target step overwrites `main-b-h4[last-slot]` (`base-pos + 1 == main-pos`!).
               (lambda (cur-tok)
+                (clear-cd-stash!)
                 (let* ((bp (atomic-box-ref base-pos-box))
                        (mp (gpu-prog-pos main-g))
                        (dr (atomic-box-ref last-drafted-box))
@@ -558,10 +641,12 @@
                         (let ((np (min (- max-seq-len 2) (+ bp 1))))
                           (atomic-box-set! base-pos-box np)
                           (when sl-st
-                            (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))))
+                            (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
+                  (atomic-box-set! last-slot-box 0)))
               ;; 7. rewind-fn: (target-base-pos target-last-slot) -> O(1) pure-attention blk.N KV rewind
               ;;    for Stage-C open-span boundary rewinds (`SMH-2b`, preserves `base-pos + 1 == main-pos`).
               (lambda (target-base-pos target-last-slot)
+                (clear-cd-stash!)
                 (let ((bp (max 0 (min (- max-seq-len 2) target-base-pos))))
                   (gpu-prog-set-pos! mg bp)
                   (atomic-box-set! base-pos-box bp)
@@ -569,4 +654,44 @@
                     (atomic-box-set! last-slot-box target-last-slot))
                   (atomic-box-set! last-drafted-box 0)
                   (when sl-st
-                    (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) bp)))))))))))))
+                    (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) bp))))
+              ;; 8. stash-b1-cooldown-fn: (cur-tok) -> zero-CB UMA copy (~1.5 us) of `main-b-h4[last-slot]`
+              ;;    into lazy 128-slot ring during MTP cooldown (`SMH-4a`, `0` GPU CBs during cooldown!).
+              (lambda (cur-tok)
+                (let* ((bp    (:- (atomic-box-ref base-pos-box) :fixnum))
+                       (mp    (:- (gpu-prog-pos main-g) :fixnum))
+                       (dr    (:- (atomic-box-ref last-drafted-box) :fixnum))
+                       (ls    (:- (atomic-box-ref last-slot-box) :fixnum))
+                       (cd-st (:- (atomic-box-ref cd-start-pos-box) :fixnum))
+                       (cd-ln (:- (atomic-box-ref cd-len-box) :fixnum))
+                       (nlen  (if (fx= dr 0)
+                                (mtp-cooldown-stash-next-len bp mp cd-st cd-ln +mtp-cooldown-stash-cap+)
+                                0)))
+                  (if (fx> nlen 0)
+                    (let ((idx  (fx- nlen 1))
+                          (cbuf (ensure-cd-buf!)))
+                      (mg-copy-buf! main-g main-b-h4 (fx* ls CH-bytes) mg cbuf (fx* idx CH-bytes) CH-bytes)
+                      (s32vector-set! cd-toks-s32 idx cur-tok)
+                      (when (fx= idx 0) (atomic-box-set! cd-start-pos-box bp))
+                      (atomic-box-set! cd-len-box nlen))
+                    (clear-cd-stash!))
+                  (atomic-box-set! last-slot-box 0)))
+              ;; 9. stash-non-mtp-post-cooldown-fn: (out-accepted n-acc pos0) -> zero-CB UMA copy of
+              ;;    remaining `n-acc - 1` linear positions from a non-MTP `B >= 2` wave during cooldown.
+              (lambda (out-accepted n-acc pos0)
+                (let* ((bp    (:- (atomic-box-ref base-pos-box) :fixnum))
+                       (cd-st (:- (atomic-box-ref cd-start-pos-box) :fixnum))
+                       (cd-ln (:- (atomic-box-ref cd-len-box) :fixnum))
+                       (extra (fx- n-acc 1)))
+                  (if (and (fx>= extra 1)
+                           (fx>= cd-ln 1)
+                           (fx= cd-st bp)
+                           (fx= (fx+ bp cd-ln) pos0)
+                           (fx<= (fx+ cd-ln extra) +mtp-cooldown-stash-cap+))
+                    (let ((cbuf (ensure-cd-buf!)))
+                      (mg-copy-buf! main-g main-b-h4 0 mg cbuf (fx* cd-ln CH-bytes) (fx* extra CH-bytes))
+                      (do ((j 0 (fx+ j 1))) ((fx>= j extra))
+                        (s32vector-set! cd-toks-s32 (fx+ cd-ln j) (s32vector-ref out-accepted j)))
+                      (atomic-box-set! cd-len-box (fx+ cd-ln extra)))
+                    (clear-cd-stash!))
+                  (atomic-box-set! last-slot-box (fxmax 0 (fx- n-acc 1))))))))))))))

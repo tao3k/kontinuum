@@ -73,6 +73,31 @@
 (def (%now-us) => :flonum
   (fl* (host-clock-now-s) 1000000.0))
 
+;; Hygienic `defrules` macros for `SMH-4a` zero-CB cooldown hidden-state stashing:
+;; preserves `0` `blk.N` GPU CBs during cooldown while capturing contiguous `(h, tok)`
+;; states in UMA so canary wake restores exact `base-pos + 1 == main-pos` in 1 batched CB.
+(defrules sync-or-stash-mtp-b1-pre! ()
+  ((_ planner d has-slot? cur-tok)
+   (let ((hs? has-slot?)
+         (cd? (jacobi-device-mtp-in-cooldown? d)))
+     (cond
+       ((.call RateDistortionContractMixin. mtp-b1-presync-admissible? hs? cd?)
+        (jacobi-planner-sync-b1-pre! planner cur-tok))
+       ((and hs? cd?)
+        (jacobi-planner-stash-b1-cooldown! planner cur-tok))))))
+
+(defrules sync-or-stash-mtp-non-mtp-post! ()
+  ((_ planner d has-slot? out-accepted n-acc pos0 non-compact?)
+   (let ((hs? has-slot?)
+         (cd? (jacobi-device-mtp-in-cooldown? d))
+         (na  n-acc)
+         (nc? non-compact?))
+     (cond
+       ((.call RateDistortionContractMixin. mtp-non-mtp-postsync-admissible? hs? cd? na nc?)
+        (jacobi-planner-sync-non-mtp-post! planner out-accepted na pos0))
+       ((and hs? cd? (fx>= na 2) (not nc?))
+        (jacobi-planner-stash-non-mtp-post-cooldown! planner out-accepted na pos0))))))
+
 ;; Hygienic `defrules` macro for `SMH-2a` single-shot mid-turn residency crossing canary wake
 ;; (`<= 1` wake per turn; replaces 22 lines of nested `direct-b1` residency probing boilerplate).
 (defrules maybe-wake-overram-midturn-canary! ()

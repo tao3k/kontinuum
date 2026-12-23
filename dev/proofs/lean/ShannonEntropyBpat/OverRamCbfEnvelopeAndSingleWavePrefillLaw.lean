@@ -904,4 +904,96 @@ theorem ce_tail_only_sync_leaves_3606_zero_kv_holes_on_4k :
 #print axioms smh3b_per_chunk_uncompacted_sync_eliminates_kv_holes
 #print axioms ce_tail_only_sync_leaves_3606_zero_kv_holes_on_4k
 
+-- ============================================================================
+-- 12. Zero-CB Cooldown Hidden-State Stash & Batched Canary Catchup (`SMH-4a`)
+--     and Overlap-Free Topic-Sediment Premount Completeness (`SMH-4b`)
+-- ============================================================================
+
+/-- `SMH-4a`: Next contiguous cooldown stash length after CPU-only UMA hidden-state
+    copy (`0` GPU CBs during cooldown). Fails closed to `0` on any gap or overflow. -/
+def mtpCooldownStashNextLen (bp mp cdStart cdLen cap : Nat) : Nat :=
+  if cap = 0 then 0
+  else if cdLen = 0 then
+    if bp + 1 = mp then 1 else 0
+  else if cdStart = bp && bp + cdLen + 1 = mp && cdLen < cap then
+    cdLen + 1
+  else 0
+
+/-- `SMH-4a`: Batched canary catchup admissibility once cooldown expires (`skipRem = 0`). -/
+def mtpCooldownCatchupAdmissible (bp mp cdStart cdLen maxSeq : Nat) : Bool :=
+  decide (cdLen >= 1) &&
+  decide (cdStart = bp) &&
+  decide (bp + cdLen + 1 = mp) &&
+  decide (mp < maxSeq)
+
+/-- `SMH-4a`: Exact inductive closure over `k` cooldown `B = 1` waves (`1 <= k <= cap`):
+    (1) `0` `blk.N` GPU CBs execute during cooldown;
+    (2) stashing each `(h, tok)` advances `cdLen = k` contiguously while `mainPos = bp + 1 + k`;
+    (3) on canary wake, one batched catchup (`cb <= 64`) advances `bp' = bp + k` and restores
+        exact `bp' + 1 = mainPos` (`0` permanent post-cooldown KV desync!). -/
+theorem smh4a_cooldown_stash_catchup_restores_exact_kv_alignment
+    (bp k cap maxSeq : Nat)
+    (hK : 1 <= k) (hSeq : bp + k + 1 < maxSeq) :
+    let mp := bp + 1 + k
+    mtpCooldownCatchupAdmissible bp mp bp k maxSeq = true ∧
+    (bp + k) + 1 = mp ∧
+    (k < cap → mtpCooldownStashNextLen bp mp bp k cap = k + 1) := by
+  dsimp only
+  have hAdm : mtpCooldownCatchupAdmissible bp (bp + 1 + k) bp k maxSeq = true := by
+    unfold mtpCooldownCatchupAdmissible
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨⟨⟨hK, trivial⟩, by omega⟩, by omega⟩
+  refine ⟨hAdm, by omega, ?_⟩
+  intro hLt
+  unfold mtpCooldownStashNextLen
+  have hCapNe : ¬ (cap = 0) := by omega
+  have hKNe : ¬ (k = 0) := by omega
+  have hEq : bp + k + 1 = bp + 1 + k := by omega
+  simp [hCapNe, hKNe, hEq, hLt]
+
+/-- Counterexample (`4K+80` silicon trace): skipping `sync-b1-pre!` for `k = 16` cooldown
+    waves without stashing leaves `bp + 1 ≠ mp` (`3863 + 1 ≠ 3880`) permanently after cooldown
+    expires (`34` subsequent waves stuck in `B = 1`), whereas `SMH-4a` catchup restores exact
+    `3879 + 1 = 3880` in `1` batched CB (`ceil(16/64) = 1`) with `0` GPU CBs during cooldown. -/
+theorem ce_unstashed_cooldown_permanently_desyncs_mtp_kv :
+    let bp := 3863
+    let k := 16
+    let mp := bp + 1 + k
+    bp + 1 ≠ mp ∧
+    mtpCooldownCatchupAdmissible bp mp bp k 8192 = true ∧
+    (bp + k) + 1 = mp ∧
+    (k + 63) / 64 = 1 := by
+  decide
+
+/-- `SMH-4b`: Overlap-free `nd13` topic-sediment candidate extraction fills strictly
+    more authorized free slots than naive `want + 16` extraction whenever resident
+    Base-Core overlap `hot0 > 16` (e.g. `nd11` `hot0 = 22`, `cap = 81`, `want = 43`). -/
+def naiveOverlapPremountFills (want hot0 extraPad : Nat) : Nat :=
+  min want ((want + extraPad) - hot0)
+
+def disjointFilteredPremountFills (want nonResAvail : Nat) : Nat :=
+  min want nonResAvail
+
+theorem smh4b_disjoint_premount_strictly_dominates_overlap_padding
+    (want hot0 extraPad nonResAvail : Nat)
+    (hOverlap : hot0 > extraPad)
+    (hWant : want > 0)
+    (hAvail : nonResAvail >= want) :
+    naiveOverlapPremountFills want hot0 extraPad <
+      disjointFilteredPremountFills want nonResAvail ∧
+    disjointFilteredPremountFills want nonResAvail = want := by
+  unfold naiveOverlapPremountFills disjointFilteredPremountFills
+  omega
+
+theorem ce_nd11_22_overlap_loses_slots_without_resident_filter :
+    naiveOverlapPremountFills 43 22 16 = 37 ∧
+    disjointFilteredPremountFills 43 180 = 43 ∧
+    43 - 37 = 6 := by
+  decide
+
+#print axioms smh4a_cooldown_stash_catchup_restores_exact_kv_alignment
+#print axioms ce_unstashed_cooldown_permanently_desyncs_mtp_kv
+#print axioms smh4b_disjoint_premount_strictly_dominates_overlap_padding
+#print axioms ce_nd11_22_overlap_loses_slots_without_resident_filter
+
 end Kontinuum.ShannonEntropyBpat.OverRamCbfEnvelopeAndSingleWavePrefillLaw

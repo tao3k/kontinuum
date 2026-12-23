@@ -45,6 +45,9 @@
   mtp-advance-bonus-count
   mtp-kv-aligned?
   mtp-b1-presync-required?
+  +mtp-cooldown-stash-cap+
+  mtp-cooldown-stash-next-len
+  mtp-cooldown-catchup-admissible?
   mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind

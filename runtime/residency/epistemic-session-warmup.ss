@@ -52,7 +52,8 @@
                  wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-complete-epoch!
-                 pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
+                 pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts
+                 pre-wired-pool-state-e2s-vec)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader? lineage-expert-reloader-for-prog
                  lineage-expert-reloader-base-core-cap
@@ -333,11 +334,21 @@
           (let-values (((sv-vec tot) (epistemic-session-extract-sediment-layer-scores recs nl E)))
             (if (fx<= tot 0)
               0
-              (let ((lvec (make-vector nl '())))
+              (let ((lvec (make-vector nl '()))
+                    (e2sv (pre-wired-pool-state-e2s-vec pool)))
+                ;; `SMH-4b`: Zero already-resident Tier-1 experts (`e2s[ei] >= 0`) BEFORE
+                ;; extracting top `want` candidates so Base-Core overlap never truncates
+                ;; authorized dynamic premount slots (strictly preserves `>= 16` reserve!).
                 (do ((li 0 (fx+ li 1))) ((fx>= li nl))
-                  (vector-set! lvec li
-                    (map car (expert-extract-top-candidates
-                               (:- (vector-ref sv-vec li) :s32vector) E 1 (fxmin E (fx+ want 16))))))
+                  (let ((sv  (:- (vector-ref sv-vec li) :s32vector))
+                        (e2s (and (vector? e2sv) (fx< li (vector-length e2sv))
+                                  (:- (vector-ref e2sv li) :s32vector))))
+                    (when e2s
+                      (do ((ei 0 (fx+ ei 1))) ((fx>= ei E))
+                        (when (fx>= (s32vector-ref e2s ei) 0)
+                          (s32vector-set! sv ei 0))))
+                    (vector-set! lvec li
+                      (map car (expert-extract-top-candidates sv E 1 (fxmin E want))))))
                 (expert-fill-free-dynamic-layers! pdrv nl E bcap lvec want)))))))))
 
 ;; Attach Law 1 `LogitEntropySensor.` (`528 B` GPU footprint) onto `c4stk` and build
