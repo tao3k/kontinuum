@@ -41,6 +41,7 @@
         still-arena-copy-u8
         still-arena-scatter-write-u8!
         still-arena-gather-read-u8!
+        still-arena-borrow-fill-u8!
         still-arena-memcpy-addr
         still-arena-live-count
         still-arena-slot-open?
@@ -75,10 +76,15 @@
    (stripes   : :t))
   final: #t)
 
+(def (%still-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt))))
+    (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+
 (def (%make-arena-stripes) => :vector
-  (let ((v (make-vector 8 #f)))
+  (let* ((n (%still-pow2-cap (##current-vm-processor-count) 8 64))
+         (v (make-vector n #f)))
     (let lp ((i 0))
-      (when (fx< i 8)
+      (when (fx< i n)
         (vector-set! v i (make-completion-fifo-gate 'still-arena-stripe))
         (lp (fx+ i 1))))
     v))
@@ -270,7 +276,8 @@
             (if (eq? (arena-slot-kind sl) 'mem)
               (with-arena-borrow sl 0
                 (let* ((stripes (:- (arena-slot-stripes sl) :vector))
-                       (smu (vector-ref stripes (fxand (fxarithmetic-shift (:- aoff :fixnum) -3) 7))))
+                       (smask (fx- (vector-length stripes) 1))
+                       (smu (vector-ref stripes (fxand (fxarithmetic-shift (:- aoff :fixnum) -3) smask))))
                   (with-mutex-lock smu
                     (let ((buf (arena-slot-buf sl)))
                       (let-values (((nv write? ret) (%apply-u64-op (u8-ref-u64-le buf aoff) op expected desired)))
@@ -508,6 +515,41 @@
                                 (not (fx= (still-arena-copy-u8 base-addr off dst 0 len 1) 1))))
                      -1
                      (lp (fx+ i 1)))))))))))))
+
+;; Borrow-guarded zero-copy direct-into-slab fill (`0` `sl.mu` locks, UAF-free against
+;; `still-arena-close` drain). Invokes `(fill-fn backing-u8 base-off bpb bids-s32 bids-off count zero-u8)`.
+;; Returns `0` on success, `-2` for file-backed arenas (caller falls back to pooled write), `-1` on fault.
+(def (still-arena-borrow-fill-u8!
+       base-addr (bpb : :fixnum)
+       (bids-s32 : :s32vector) (bids-off : :fixnum)
+       (count : :fixnum) (zero-u8 : :u8vector)
+       (fill-fn : :procedure)) => :fixnum
+  (cond
+    ((fx= count 0) 0)
+    ((or (fx< count 0) (fx<= bpb 0) (fx< bids-off 0)
+         (fx> (fx+ bids-off count) (s32vector-length bids-s32))
+         (fx< (u8vector-length zero-u8) bpb))
+     -1)
+    (else
+     (let-values (((sl base-off) (%lookup-addr base-addr)))
+       (cond
+         ((not sl) -1)
+         ((not (eq? (arena-slot-kind sl) 'mem)) -2)
+         (else
+          (let ((sz (arena-slot-size sl)))
+            (:- (with-arena-borrow sl -1
+                  (let ((buf (arena-slot-buf sl)))
+                    (if (or (not (%slot-open? sl)) (not (u8vector? buf)))
+                      -1
+                      (let vlp ((i 0))
+                        (if (##fx>= i count)
+                          (let ((rc (fill-fn (:- buf :u8vector) (:- base-off :fixnum) bpb bids-s32 bids-off count zero-u8)))
+                            (if (and (fixnum? rc) (##fx= rc 0) (%slot-open? sl)) 0 -1))
+                          (let ((bid (s32vector-ref bids-s32 (##fx+ bids-off i))))
+                            (if (or (##fx< bid 0) (> (+ base-off (* (+ bid 1) bpb)) sz))
+                              -1
+                              (vlp (##fx+ i 1)))))))))
+                :fixnum))))))))
 
 ;; Address-to-address copy with ordered two-lock unwind-protect and post-lock closed recheck.
 ;; Returns `1` on success, `0` on failure.

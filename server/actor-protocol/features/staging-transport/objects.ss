@@ -11,6 +11,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .o object? force-object)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+ +interconnect-max-harvest-budget+
@@ -40,6 +41,7 @@
                  staging-arena-bucket3-try-acquire-write! staging-arena-bucket3-release-write!
                  staging-arena-bucket3-commit-slot! staging-arena-bucket3-sync-recovered!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
+                 +oneshot-default-bank-cap+
                  oneshot-io-ticket-bank
                  oneshot-ticket-slot
                  create-oneshot-io-ticket-bank
@@ -66,10 +68,16 @@
   StagingTransportExports
   EnableStagingTransport)
 
-;; Fixed-size power-of-two idempotent `epoch_seq` deduplication ring (lock-free CAS).
-(def +dedup-ring-cap+     1024)
-(def +dedup-ring-mask+    1023)
-(def +ticket-bank-cap+     256)
+;; Topology-derived power-of-two dedup ring & ticket bank cap (`0` hardcoded topology constants).
+(def (%ep-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+(def (%ep-cl-fxbox (init : :fixnum)) => AtomicFxBox
+  (let* ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8)))
+         (cell (##still-copy (make-vector clw init))) (b (##still-copy (make-atomic-fxbox init))))
+    (##unchecked-structure-set! b cell 1 #f #f) (:- b AtomicFxBox)))
+(def +dedup-ring-cap+     (%ep-pow2-cap (fx* 128 (##current-vm-processor-count)) 1024 4096))
+(def +dedup-ring-mask+    (fx- +dedup-ring-cap+ 1))
+(def +ticket-bank-cap+    +oneshot-default-bank-cap+)
 (def +nm-coop-max-yields+ 65536)
 
 (defstruct staging-transport-endpoint
@@ -141,9 +149,9 @@
       (##still-copy (make-u8vector (fx* +ticket-bank-cap+ +staging-envelope-bytes+) 0))
       (##still-copy (make-u8vector +staging-envelope-bytes+ 0))
       (%make-dedup-cells +dedup-ring-cap+)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+      (%ep-cl-fxbox 0) (%ep-cl-fxbox 0) (%ep-cl-fxbox 0)
+      (%ep-cl-fxbox 0) (%ep-cl-fxbox 0) (%ep-cl-fxbox 0)
+      (%ep-cl-fxbox 0) (%ep-cl-fxbox 0) (%ep-cl-fxbox 0))))
 
 (def (close-staging-transport-endpoint! (ep : staging-transport-endpoint)) => :void
   (using (e ep :- staging-transport-endpoint)
@@ -481,18 +489,10 @@
         (inflight-arena-slots . ,inflight-slots)))))
 
 (def StagingTransportExports
-  (.o (feature := 'staging-transport)
-      (max-uc-qps := +interconnect-max-uc-qps+)
-      (law3-risk-cap-mnats := +staging-law3-risk-cap-mnats+)
-      (create-staging-transport-endpoint := create-staging-transport-endpoint)
-      (close-staging-transport-endpoint! := close-staging-transport-endpoint!)
-      (staging-transport-send-capsule! := staging-transport-send-capsule!)
-      (staging-transport-admit-rx-frame! := staging-transport-admit-rx-frame!)
-      (staging-transport-publish-sigma-cut! := staging-transport-publish-sigma-cut!)
-      (staging-transport-recover-sigma-cut := staging-transport-recover-sigma-cut)
-      (staging-transport-harvest-quantum! := staging-transport-harvest-quantum!)
-      (staging-transport-stats := staging-transport-stats)))
+  (.o (feature := 'staging-transport) (max-uc-qps := +interconnect-max-uc-qps+) (law3-risk-cap-mnats := +staging-law3-risk-cap-mnats+)
+      (create-staging-transport-endpoint := create-staging-transport-endpoint) (close-staging-transport-endpoint! := close-staging-transport-endpoint!)
+      (staging-transport-send-capsule! := staging-transport-send-capsule!) (staging-transport-admit-rx-frame! := staging-transport-admit-rx-frame!)
+      (staging-transport-publish-sigma-cut! := staging-transport-publish-sigma-cut!) (staging-transport-recover-sigma-cut := staging-transport-recover-sigma-cut)
+      (staging-transport-harvest-quantum! := staging-transport-harvest-quantum!) (staging-transport-stats := staging-transport-stats)))
 (force-object StagingTransportExports)
-(def (EnableStagingTransport (inherited :~ object?))
-  (let ((obj (.o (:: self inherited) (staging-transport := StagingTransportExports))))
-    (force-object obj) obj))
+(def (EnableStagingTransport (inherited :~ object?)) (let ((obj (.o (:: self inherited) (staging-transport := StagingTransportExports)))) (force-object obj) obj))

@@ -191,9 +191,9 @@
       (if (fx<= n 0)
         (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 rcpts)
         (let ((wb (%acquire-batch-workbook!)))
-          (atomic-fxbox-fetch-add! %batch-inflight-af 1 (memory-order acquire-release))
+          (atomic-fxbox-fetch-add! %batch-inflight-af 1 (memory-order relaxed))
           (with-cleanup-fast
-            (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order release)) (%release-batch-workbook! wb))
+            (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order relaxed)) (%release-batch-workbook! wb))
             (using (w wb :- staging-batch-workbook)
               (let* ((bcls-all (if (fx<= n 32) w.bcls (make-s32vector n -1)))
                      (pre-st   (%batch-prevalidate n payloads-vec lens-vec payload-offs-opt risk-spec bcls-all)))
@@ -375,9 +375,9 @@
          (make-staging-batch-tx-receipt 'fail-closed-law3 n 0 0 0 0 0 0 0 0 (if collect-receipts? (make-vector n #f) '#())))
         (else
          (let ((wb (%acquire-batch-workbook!)))
-           (atomic-fxbox-fetch-add! %batch-inflight-af 1 (memory-order acquire-release))
+           (atomic-fxbox-fetch-add! %batch-inflight-af 1 (memory-order relaxed))
            (with-cleanup-fast
-             (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order release)) (%release-batch-workbook! wb))
+             (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order relaxed)) (%release-batch-workbook! wb))
              (using (w wb :- staging-batch-workbook)
                (let* ((slot     (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
                                   (:- peer-slot-override :fixnum)
@@ -486,7 +486,7 @@
            (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-law3-rejects-af coord) 1 (memory-order acquire-release))
            (make-staging-batch-tx-receipt 'fail-closed-law3 n 0 0 0 0 0 0 0 0 '#()))
           (else
-           (let* ((sid   (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-stream-id-af coord) 1 (memory-order acquire-release)))
+           (let* ((sid   (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-stream-id-af coord) 1 (memory-order relaxed)))
                   (chunk (if (eq? (staging-roofline-decision-dispatch-mode roof) 'coalesce-batch) (fxmax 1 (fxmin +staging-batch-max-wrs+ max-batch-wrs)) 1))
                   (br    (staging-wire-transport-send-encoded-kv-batch!
                            tr peer-did actor-name "pd-delta-kv-batch" sid block-idx-base
@@ -494,6 +494,6 @@
                            collect-receipts? out-offs-opt out-flens-opt n))
                   (ok-n  (fx+ (staging-batch-tx-receipt-fast-blocks br) (staging-batch-tx-receipt-ip-escaped-blocks br)))
                   (saved (staging-batch-tx-receipt-shannon-bytes-saved br)))
-             (when (fx> ok-n 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af coord) ok-n (memory-order acquire-release)))
-             (when (fx> saved 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-bytes-saved-af coord) saved (memory-order acquire-release)))
+             (when (fx> ok-n 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af coord) ok-n (memory-order relaxed)))
+             (when (fx> saved 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-bytes-saved-af coord) saved (memory-order relaxed)))
              br)))))))

@@ -20,6 +20,7 @@
 (import :std/interface
         :std/sync/atomic
         :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
@@ -58,14 +59,19 @@
   staging-wire-transport-last-receipt
   staging-wire-transport-stats)
 
-;; Compact 16B fixed header prepended to `send-raw-slab!` payloads:
-;;   u32 stream-id | u32 block-idx | u32 tag-hash32 | u32 raw-bytes-len
+(def (%wire-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+(def (%wire-cl-fxbox (init : :fixnum)) => AtomicFxBox
+  (let* ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8)))
+         (cell (##still-copy (make-vector clw init))) (b (##still-copy (make-atomic-fxbox init))))
+    (##unchecked-structure-set! b cell 1 #f #f) (:- b AtomicFxBox)))
 (def +staging-raw-slab-prefix-bytes+ 16)
 (def +staging-wire-rx-slab-bytes+    65536)
-(def +staging-wire-rx-pool-cap+      128)
+(def +staging-wire-rx-pool-cap+      (%wire-pow2-cap (fx* 16 (##current-vm-processor-count)) 64 512))
 ;; Reserve 64B `KWAV` header headroom + 16B slab prefix + 64 KiB payload for 1-FFI contiguous writes.
 (def +staging-wire-scratch-bytes+    65616)
-(def +staging-wire-tx-pool-cap+      256)
+(def +staging-wire-tx-pool-cap+      (%wire-pow2-cap (fx* 32 (##current-vm-processor-count)) 128 1024))
+(def +staging-wire-tx-prewarm+       (%wire-pow2-cap (##current-vm-processor-count) 8 64))
 
 (defstruct staging-ensemble-wire-transport
   ((did                : :string)
@@ -107,13 +113,9 @@
       policy
       (make-concurrent-table)
       (make-concurrent-table)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 1)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
+      (%wire-cl-fxbox 0) (%wire-cl-fxbox 0) (%wire-cl-fxbox 1) (%wire-cl-fxbox 0) (%wire-cl-fxbox 0)
       (make-slab-pool +staging-wire-rx-slab-bytes+ +staging-wire-rx-pool-cap+)
-      (make-slab-pool +staging-wire-scratch-bytes+ +staging-wire-tx-pool-cap+ prewarm: 16)
+      (make-slab-pool +staging-wire-scratch-bytes+ +staging-wire-tx-pool-cap+ prewarm: +staging-wire-tx-prewarm+)
       (make-atomic-box #f)
       (make-atomic-box #f)
       (make-atomic-box #f))))

@@ -21,6 +21,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .o object? force-object)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/control-ops
                  with-cleanup-fast
                  make-prompt-token
@@ -61,29 +62,58 @@
 (def +oneshot-ticket-cancelled+  3)
 (def +oneshot-ticket-completing+ 4)
 
+(def (%oneshot-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt))))
+    (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+
 (def +oneshot-max-harvest-budget+ 32)
-(def +oneshot-default-bank-cap+  256)
-(def +oneshot-harvest-lanes+      16)
+(def +oneshot-default-bank-cap+   (%oneshot-pow2-cap (fx* 32 (##current-vm-processor-count)) 256 1024))
+(def +oneshot-harvest-lanes+      (%oneshot-pow2-cap (fx* 2 (##current-vm-processor-count)) 8 64))
+(def +oneshot-counter-shards+     (%oneshot-pow2-cap (##current-vm-processor-count) 2 64))
 (def +oneshot-slot-shift+         10)
 (def +oneshot-slot-mask+        1023)
 (def +oneshot-epoch-mask+     #xFFFFF)
 
-;; Lock-free true N:M multi-core zero-GC ticket bank (`final: #t`).
+(def (%make-cl-fxbox (init : :fixnum)) => AtomicFxBox
+  (let* ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8)))
+         (cell (##still-copy (make-vector clw init)))
+         (b (##still-copy (make-atomic-fxbox init))))
+    (##unchecked-structure-set! b cell 1 #f #f)
+    (:- b AtomicFxBox)))
+
+(def (%make-cl-fxbox-vec (n : :fixnum)) => :vector
+  (let ((v (make-vector n #f)))
+    (let lp ((i 0)) (when (fx< i n) (vector-set! v i (%make-cl-fxbox 0)) (lp (fx+ i 1))))
+    v))
+
+(def (%sharded-inc! (v : :vector)) => :void
+  (let* ((m (##fx- (##vector-length v) 1))
+         (idx (##fxand (:- (eq?-hash (current-thread)) :fixnum) m)))
+    (atomic-fxbox-fetch-add! (:- (##vector-ref v idx) AtomicFxBox) 1 (memory-order relaxed)))
+  (void))
+
+(def (%sharded-sum (v : :vector)) => :fixnum
+  (let ((n (##vector-length v)))
+    (let lp ((i 0) (acc 0))
+      (if (##fx>= i n) acc
+        (lp (##fx+ i 1) (##fx+ acc (atomic-fxbox-ref (:- (##vector-ref v i) AtomicFxBox) (memory-order acquire))))))))
+
+;; Lock-free true N:M multi-core zero-GC ticket bank (`final: #t`, cache-line-isolated shards).
 (defstruct oneshot-io-ticket-bank
   ((capacity           : :fixnum)
    (mask               : :fixnum)
-   (cursor-af          : AtomicFxBox)
+   (cursors            : :vector)    ; topology-sharded cache-line-isolated per-shard cursors
    (states             : :vector)    ; vector of AtomicFxBox (0..4)
    (epochs             : :vector)    ; vector of AtomicFxBox (monotonic generation)
    (results            : :u32vector) ; `##still-copy` unboxed CQE status codes
    (continuations      : :vector)    ; vector of AtomicBox SATB-cleared one-shot cells
-   (harvest-lanes-tkts : :vector)    ; 16 x `##still-copy` len-32 batch ticket lanes
-   (harvest-lanes-sts  : :vector)    ; 16 x `##still-copy` len-32 batch status lanes
-   (harvest-lane-mask  : AtomicFxBox); 16-bit lock-free CAS lane claim bitmap
-   (harvest-lane-hits  : AtomicFxBox); zero-GC pre-allocated harvest lane hit counter
-   (armed-count-af     : AtomicFxBox)
-   (completed-af       : AtomicFxBox)
-   (stale-reject-af    : AtomicFxBox))
+   (harvest-lanes-tkts : :vector)    ; topology-scaled `##still-copy` len-32 batch ticket lanes
+   (harvest-lanes-sts  : :vector)    ; topology-scaled `##still-copy` len-32 batch status lanes
+   (harvest-lane-busy  : :vector)    ; per-lane cache-line-isolated CAS busy array (0 global mask bounce)
+   (harvest-lane-hits  : :vector)    ; sharded zero-GC harvest lane hit counters
+   (armed-count-af     : :vector)    ; sharded armed counters (0 global counter bounce)
+   (completed-af       : :vector)    ; sharded completed counters (0 global counter bounce)
+   (stale-reject-af    : :vector))   ; sharded stale-reject counters
   id: tao3k/kontinuum#oneshot-io-ticket-bank
   final: #t)
 
@@ -130,26 +160,31 @@
     (make-oneshot-io-ticket-bank
       capacity
       (fx- capacity 1)
-      (make-atomic-fxbox 0)
+      (%make-cl-fxbox-vec +oneshot-counter-shards+)
       states
       epochs
       (##still-copy (make-u32vector capacity 0))
       conts
       htkts
       hsts
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      (%make-cl-fxbox-vec +oneshot-harvest-lanes+)
+      (%make-cl-fxbox-vec +oneshot-counter-shards+)
+      (%make-cl-fxbox-vec +oneshot-counter-shards+)
+      (%make-cl-fxbox-vec +oneshot-counter-shards+)
+      (%make-cl-fxbox-vec +oneshot-counter-shards+))))
 
-;; Lock-free O(1) amortized acquisition: CAS FREE -> COMPLETING (transient), bump epoch,
-;; reset cell, then release-publish ARMED (eliminates ABA stale-CQE race under N:M SMP).
+;; Lock-free O(1) amortized acquisition: per-shard cache-line-isolated monotonic cursor
+;; (0 cross-core cursor bounce, monotonic retry slot progression), CAS FREE -> COMPLETING -> ARMED.
 (def (oneshot-ticket-acquire! (bank : oneshot-io-ticket-bank)) => :fixnum
   (using (b bank :- oneshot-io-ticket-bank)
-    (let* ((cap   b.capacity)
-           (mask  b.mask)
-           (start (atomic-fxbox-fetch-add! b.cursor-af 1 (memory-order relaxed))))
+    (let* ((cap    b.capacity)
+           (mask   b.mask)
+           (nsh    (##vector-length b.cursors))
+           (sh     (##fxand (:- (eq?-hash (current-thread)) :fixnum) (##fx- nsh 1)))
+           (stride (fxmax 1 (fxquotient cap nsh)))
+           (cbox   (:- (##vector-ref b.cursors sh) AtomicFxBox))
+           (seq    (atomic-fxbox-fetch-add! cbox 1 (memory-order relaxed)))
+           (start  (##fxand (##fx+ (##fx* sh stride) seq) mask)))
       (let lp ((probe 0))
         (if (fx>= probe cap)
           -1
@@ -166,7 +201,7 @@
                 (atomic-box-set! cbox #f (memory-order release))
                 (u32vector-set! b.results slot 0)
                 (atomic-fxbox-set! sbox +oneshot-ticket-armed+ (memory-order release))
-                (atomic-fxbox-fetch-add! b.armed-count-af 1 (memory-order relaxed))
+                (%sharded-inc! b.armed-count-af)
                 (oneshot-ticket-pack ep* slot))
               (lp (fx+ probe 1)))))))))
 
@@ -210,7 +245,7 @@
     (let ((slot (oneshot-ticket-slot ticket)))
       (if (or (fx< ticket 0) (fx>= slot b.capacity))
         (begin
-          (atomic-fxbox-fetch-add! b.stale-reject-af 1 (memory-order relaxed))
+          (%sharded-inc! b.stale-reject-af)
           'invalid-ticket)
         (let ((ebox (:- (vector-ref b.epochs slot) AtomicFxBox))
               (sbox (:- (vector-ref b.states slot) AtomicFxBox))
@@ -218,7 +253,7 @@
               (tep  (oneshot-ticket-epoch ticket)))
           (if (not (fx= (atomic-fxbox-ref ebox (memory-order acquire)) tep))
             (begin
-              (atomic-fxbox-fetch-add! b.stale-reject-af 1 (memory-order relaxed))
+              (%sharded-inc! b.stale-reject-af)
               'stale-epoch)
             (if (fx= (atomic-fxbox-compare-and-swap! sbox
                                                      +oneshot-ticket-armed+
@@ -229,20 +264,20 @@
               (if (not (fx= (atomic-fxbox-ref ebox (memory-order acquire)) tep))
                 (begin
                   (atomic-fxbox-set! sbox +oneshot-ticket-armed+ (memory-order release))
-                  (atomic-fxbox-fetch-add! b.stale-reject-af 1 (memory-order relaxed))
+                  (%sharded-inc! b.stale-reject-af)
                   'stale-epoch)
                 (begin
                   (u32vector-set! b.results slot (fxand status #xFFFFFFFF))
                   (atomic-fxbox-set! sbox +oneshot-ticket-completed+ (memory-order release))
                   (let ((k (atomic-box-swap! cbox #f (memory-order acquire-release))))
-                    (atomic-fxbox-fetch-add! b.completed-af 1 (memory-order relaxed))
+                    (%sharded-inc! b.completed-af)
                     (if (procedure? k)
                       (begin
                         (k status)
                         'completed-resumed)
                       'completed))))
               (begin
-                (atomic-fxbox-fetch-add! b.stale-reject-af 1 (memory-order relaxed))
+                (%sharded-inc! b.stale-reject-af)
                 'already-completed))))))))
 
 ;; Lock-free cancellation (`ARMED -> CANCELLED -> FREE`), SATB-clearing continuation.
@@ -350,50 +385,42 @@
             res)
           -1)))))
 
-(def (%claim-harvest-lane! (mask-af : AtomicFxBox)) => :fixnum
-  (let lp ((lane 0))
-    (if (fx>= lane +oneshot-harvest-lanes+)
-      -1
-      (let ((bit (fxarithmetic-shift-left 1 lane)))
-        (let cas ()
-          (let ((cur (atomic-fxbox-ref mask-af (memory-order acquire))))
-            (if (not (fx= (fxand cur bit) 0))
-              (lp (fx+ lane 1))
-              (if (fx= (atomic-fxbox-compare-and-swap! mask-af cur (fxior cur bit)
-                         (memory-order acquire-release))
-                       cur)
-                lane
-                (cas)))))))))
+(def (%claim-harvest-lane! (busy-vec : :vector)) => :fixnum
+  (let* ((n (##vector-length busy-vec))
+         (m (##fx- n 1))
+         (start (##fxand (:- (eq?-hash (current-thread)) :fixnum) m)))
+    (let lp ((step 0))
+      (if (##fx>= step n)
+        -1
+        (let* ((lane (##fxand (##fx+ start step) m))
+               (bf   (:- (##vector-ref busy-vec lane) AtomicFxBox)))
+          (if (##fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
+            lane
+            (lp (##fx+ step 1))))))))
 
-(def (%release-harvest-lane! (mask-af : AtomicFxBox) (lane : :fixnum)) => :void
-  (when (fx>= lane 0)
-    (let ((bit (fxarithmetic-shift-left 1 lane)))
-      (let cas ()
-        (let ((cur (atomic-fxbox-ref mask-af (memory-order acquire))))
-          (unless (fx= (atomic-fxbox-compare-and-swap! mask-af cur (fxand cur (fxnot bit))
-                         (memory-order acquire-release))
-                       cur)
-            (cas))))))
+(def (%release-harvest-lane! (busy-vec : :vector) (lane : :fixnum)) => :void
+  (when (and (##fx>= lane 0) (##fx< lane (##vector-length busy-vec)))
+    (atomic-fxbox-set! (:- (##vector-ref busy-vec lane) AtomicFxBox) 0 (memory-order release)))
   (void))
 
 ;; Zero-alloc lock-free multi-core VSync-bounded batch harvest (`budget <= 32`)
-;; using 16 disjoint `##still-copy` `(tkts, sts)` harvest lanes (zero cross-core tearing).
+;; using topology-scaled cache-line-isolated `##still-copy` `(tkts, sts)` harvest lanes.
 (def (oneshot-ticket-harvest-batch! (bank : oneshot-io-ticket-bank)
                                     (harvest-fn : :procedure)
                                     (budget : :fixnum := +oneshot-max-harvest-budget+)) => :fixnum
   (using (b bank :- oneshot-io-ticket-bank)
     (let* ((lim  (fxmin (fxmax budget 0) +oneshot-max-harvest-budget+))
-           (lane (%claim-harvest-lane! b.harvest-lane-mask)))
+           (lane (%claim-harvest-lane! b.harvest-lane-busy)))
       (let-values (((tkts sts)
                     (if (fx>= lane 0)
                       (begin
-                        (atomic-fxbox-fetch-add! b.harvest-lane-hits 1 (memory-order relaxed))
+                        (%sharded-inc! b.harvest-lane-hits)
                         (values (:- (vector-ref b.harvest-lanes-tkts lane) :u32vector)
                                 (:- (vector-ref b.harvest-lanes-sts lane) :u32vector)))
                       (values (make-u32vector +oneshot-max-harvest-budget+ 0)
                               (make-u32vector +oneshot-max-harvest-budget+ 0)))))
         (with-cleanup-fast
-          (%release-harvest-lane! b.harvest-lane-mask lane)
+          (%release-harvest-lane! b.harvest-lane-busy lane)
           (let ((n (:- (harvest-fn lim tkts sts) :fixnum)))
             (when (fx> n 0)
               (let lp ((i 0))
@@ -413,10 +440,10 @@
 (def (oneshot-ticket-bank-stats (bank : oneshot-io-ticket-bank)) => :list
   (using (b bank :- oneshot-io-ticket-bank)
     `((capacity . ,b.capacity)
-      (armed-total . ,(atomic-fxbox-ref b.armed-count-af (memory-order acquire)))
-      (completed-total . ,(atomic-fxbox-ref b.completed-af (memory-order acquire)))
-      (stale-reject-total . ,(atomic-fxbox-ref b.stale-reject-af (memory-order acquire)))
-      (harvest-lane-hits . ,(atomic-fxbox-ref b.harvest-lane-hits (memory-order acquire))))))
+      (armed-total . ,(%sharded-sum b.armed-count-af))
+      (completed-total . ,(%sharded-sum b.completed-af))
+      (stale-reject-total . ,(%sharded-sum b.stale-reject-af))
+      (harvest-lane-hits . ,(%sharded-sum b.harvest-lane-hits)))))
 
 (def OneshotIoTicketExports
   (.o (feature := 'oneshot-io-ticket)

@@ -20,6 +20,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .o object? force-object)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le
                  u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
@@ -286,11 +287,18 @@
             ((not (= h.fnv1a-64 (staging-compute-payload-fnv64 buf pay-off h.payload-bytes))) 'bad-fnv64)
             (else 'ok)))))))
 
+(def (%make-padded-fxbox (init : :fixnum)) => AtomicFxBox
+  (let* ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8)))
+         (cell (##still-copy (make-vector clw init)))
+         (b (##still-copy (make-atomic-fxbox init))))
+    (##unchecked-structure-set! b cell 1 #f #f)
+    (:- b AtomicFxBox)))
+
 (def (%make-mask-vector (nwords : :fixnum)) => :vector
   (let ((v (make-vector nwords #f)))
     (let lp ((i 0))
       (when (fx< i nwords)
-        (vector-set! v i (make-atomic-fxbox 0))
+        (vector-set! v i (%make-padded-fxbox 0))
         (lp (fx+ i 1))))
     v))
 
@@ -324,23 +332,32 @@
 
 (def (create-staging-arena-geometry) => staging-arena-geometry
   (make-staging-arena-geometry
-    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-    (%make-mask-vector 4) (%make-mask-vector 2) (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+    (%make-padded-fxbox 0) (%make-padded-fxbox 0) (%make-padded-fxbox 0)
+    (%make-mask-vector 4) (%make-mask-vector 2) (%make-padded-fxbox 0)
+    (%make-padded-fxbox 0) (%make-padded-fxbox 0) (%make-padded-fxbox 0)))
 
-(def (%acquire-pow2-bitmap-slot!
-       (masks : :vector) (cap : :fixnum) (mask : :fixnum) (cursor-af : AtomicFxBox)) => :fixnum
-  (let ((start (atomic-fxbox-fetch-add! cursor-af 1 (memory-order relaxed))))
-    (let lp ((probe 0))
-      (if (fx>= probe cap)
+;; Thread-hash-striped O(1) bitscan slot claim (`0` global cursor bounce, `0` linear occupied scan).
+;; Primordial single-thread batches claim deterministically from word 0 (`0..15`), while spawned
+;; N:M SMP worker threads stripe across all cache-line-isolated mask words.
+(def (%acquire-pow2-bitmap-slot! (masks : :vector) (nwords : :fixnum) (wmask : :fixnum)) => :fixnum
+  (let* ((ct (current-thread))
+         (w0 (if (eq? ct ##primordial-thread) 0 (##fxand (:- (eq?-hash ct) :fixnum) wmask))))
+    (let wlp ((wp 0))
+      (if (##fx>= wp nwords)
         -1
-        (let* ((slot (fxand (fx+ start probe) mask))
-               (widx (fxarithmetic-shift-right slot 5))
-               (bit  (fxarithmetic-shift-left 1 (fxand slot 31)))
-               (box  (:- (vector-ref masks widx) AtomicFxBox)))
-          (if (%try-claim-bit! box bit)
-            slot
-            (lp (fx+ probe 1))))))))
+        (let* ((widx (##fxand (##fx+ w0 wp) wmask))
+               (box  (:- (##vector-ref masks widx) AtomicFxBox)))
+          (let cas-lp ()
+            (let* ((cur  (atomic-fxbox-ref box (memory-order acquire)))
+                   (free (##fxand (##fxnot cur) #xFFFFFFFF)))
+              (if (##fx= free 0)
+                (wlp (##fx+ wp 1))
+                (let ((bit (##fxand free (##fx- free))))
+                  (if (##fx= (atomic-fxbox-compare-and-swap! box cur (##fxior cur bit)
+                               (memory-order acquire-release))
+                             cur)
+                    (##fxior (##fxarithmetic-shift-left widx 5) (##fx- (##fxlength bit) 1))
+                    (cas-lp)))))))))))
 
 ;; Lock-free bitmap-leased TX offset acquisition (returns `-1` when all slots for
 ;; `bucket-cls` are live in-flight, preventing DMA overwrite under N:M SMP).
@@ -348,15 +365,13 @@
   (using (g geom :- staging-arena-geometry)
     (cond
       ((fx= bucket-cls 0)
-       (let ((slot (%acquire-pow2-bitmap-slot! g.b0-inuse-masks 128 127 g.b0-tx-cursor-af)))
+       (let ((slot (%acquire-pow2-bitmap-slot! g.b0-inuse-masks 4 3)))
          (if (fx< slot 0) -1 (staging-bucket-tx-offset 0 slot))))
       ((fx= bucket-cls 1)
-       (let ((slot (%acquire-pow2-bitmap-slot! g.b1-inuse-masks 64 63 g.b1-tx-cursor-af)))
+       (let ((slot (%acquire-pow2-bitmap-slot! g.b1-inuse-masks 2 1)))
          (if (fx< slot 0) -1 (staging-bucket-tx-offset 1 slot))))
       ((fx= bucket-cls 2)
-       (let ((start (fxmodulo (fxand (atomic-fxbox-fetch-add! g.b2-tx-cursor-af 1 (memory-order relaxed))
-                                     #x7FFFFFFF)
-                              3)))
+       (let ((start (fxmodulo (fxand (:- (eq?-hash (current-thread)) :fixnum) #x7FFFFFFF) 3)))
          (let lp ((probe 0))
            (if (fx>= probe 3)
              -1

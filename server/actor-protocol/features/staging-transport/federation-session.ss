@@ -12,6 +12,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-status-ok+ +interconnect-qp-state-reset+
                  interconnect-ep-program-qp-transition! interconnect-ep-bringup-uc-qp!)
@@ -38,9 +39,22 @@
         federation-checkpoint-peer-sigma! federation-failover-and-revoke-cascade!
         federation-session-snapshot)
 
+(def (%fs-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+(def (%fs-make-sharded-counter) => :vector
+  (let* ((n (%fs-pow2-cap (##current-vm-processor-count) 2 64)) (clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8))) (v (make-vector n #f)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (let* ((cell (##still-copy (make-vector clw 0))) (b (##still-copy (make-atomic-fxbox 0))))
+          (##unchecked-structure-set! b cell 1 #f #f) (vector-set! v i (:- b AtomicFxBox))) (lp (fx+ i 1)))) v))
+(def (%fs-inc! (v : :vector)) => :void
+  (atomic-fxbox-fetch-add! (:- (##vector-ref v (##fxand (:- (eq?-hash (current-thread)) :fixnum) (##fx- (##vector-length v) 1))) AtomicFxBox) 1 (memory-order relaxed)) (void))
+(def (%fs-sum (v : :vector)) => :fixnum
+  (let ((n (##vector-length v))) (let lp ((i 0) (acc 0)) (if (##fx>= i n) acc (lp (##fx+ i 1) (##fx+ acc (atomic-fxbox-ref (:- (##vector-ref v i) AtomicFxBox) (memory-order acquire))))))))
+
 (defstruct staging-federation-session
   ((local-did : :string) (control-plane : staging-control-plane-registry)
-   (coordinator : pd-staging-handoff-coordinator) (auth-dispatch-ok-af : AtomicFxBox)
+   (coordinator : pd-staging-handoff-coordinator) (auth-dispatch-ok-af : :vector)
    (auth-reject-unauth-af : AtomicFxBox) (auth-reject-revoked-af : AtomicFxBox)
    (auth-reject-hardware-af : AtomicFxBox) (sigma-reject-auth-af : AtomicFxBox)
    (failover-cascades-af : AtomicFxBox) (revocation-waves-af : AtomicFxBox))
@@ -99,7 +113,7 @@
     (%advance-control-plane-epoch! cp initial-epoch)
     (make-staging-federation-session
       local-did cp coordinator
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (%fs-make-sharded-counter) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (federation-admit-peer-offer! (fsess : staging-federation-session) (offer : staging-handshake-offer))
@@ -139,8 +153,7 @@
         (broute (tri-backend-dispatch-result-hardware-route bres)))
     (cond
       ((or (eq? bst 'ok) (eq? bst 'ok-ip-escape))
-       (atomic-fxbox-fetch-add!
-         (staging-federation-session-auth-dispatch-ok-af fs) 1 (memory-order acquire-release)))
+       (%fs-inc! (staging-federation-session-auth-dispatch-ok-af fs)))
       ((eq? bst 'fail-closed-hardware)
        (atomic-fxbox-fetch-add!
          (staging-federation-session-auth-reject-hardware-af fs) 1 (memory-order acquire-release))))
@@ -258,7 +271,7 @@
                                   (eq? hw-route 'roce-batched))
                          (roce-enqueue-wr-coalesced!
                            ctrl (fxmax 1 (fxmin eff-cap (staging-batch-tx-receipt-wrs-posted br))) force-flush?: #t))
-                       (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
+                       (%fs-inc! fs.auth-dispatch-ok-af))
                      (make-staging-federation-dispatch-result out-st peer-did hw-route ps.session-epoch br))))))))))))
 
 ;; Fail-closed authenticated receive-side batch rehydration into Plane-A `emmu-arena-runtime`:
@@ -303,8 +316,7 @@
                 (atomic-fxbox-fetch-add! fs.auth-reject-revoked-af 1 (memory-order acquire-release))
                 (make-staging-federation-dispatch-result 'fail-closed-revoked-midflight peer-did 'revoked ps.session-epoch rx))
               (begin
-                (when ok-rx?
-                  (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
+                (when ok-rx? (%fs-inc! fs.auth-dispatch-ok-af))
                 (make-staging-federation-dispatch-result rst peer-did ps.hardware-route ps.session-epoch rx)))))))))
 
 ;; Fail-closed authenticated Federated Tree-Race speculative quorum (pre-ring auth + per-branch hw + post-resume fence).
@@ -358,8 +370,7 @@
                        on-branch-rejected:
                        (lambda (_pdid _reason)
                          (atomic-fxbox-fetch-add! fs.auth-reject-revoked-af 1 (memory-order acquire-release))))))
-          (when (eq? (pd-tree-race-result-status res) 'ok)
-            (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
+          (when (eq? (pd-tree-race-result-status res) 'ok) (%fs-inc! fs.auth-dispatch-ok-af))
           res)))))
 
 ;; Fail-closed authenticated Bucket-3 `Sigma_c` checkpoint (self or admitted active peer only).
@@ -477,7 +488,7 @@
 (def (federation-session-snapshot (fsess : staging-federation-session)) => :list
   (using (fs fsess :- staging-federation-session)
     `((local-did . ,fs.local-did)
-      (auth-dispatch-ok . ,(atomic-fxbox-ref fs.auth-dispatch-ok-af (memory-order acquire)))
+      (auth-dispatch-ok . ,(%fs-sum fs.auth-dispatch-ok-af))
       (auth-dispatch-reject-unauth . ,(atomic-fxbox-ref fs.auth-reject-unauth-af (memory-order acquire)))
       (auth-dispatch-reject-revoked . ,(atomic-fxbox-ref fs.auth-reject-revoked-af (memory-order acquire)))
       (auth-dispatch-reject-hw . ,(atomic-fxbox-ref fs.auth-reject-hardware-af (memory-order acquire)))

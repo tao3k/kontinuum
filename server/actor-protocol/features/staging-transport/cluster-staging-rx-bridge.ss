@@ -23,6 +23,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
                  +staging-law3-risk-cap-mnats+)
@@ -93,8 +94,12 @@
 (def +relay-wb-pool-mask+ (fx- +relay-wb-pool-cap+ 1))
 (def +relay-wb-max-cnt+ +staging-batch-max-wrs+)
 (def (%make-fxbox-vec (n : :fixnum)) => :vector
-  (let ((v (make-vector n #f)))
-    (let lp ((i 0)) (when (fx< i n) (vector-set! v i (make-atomic-fxbox 0)) (lp (fx+ i 1))))
+  (let ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8))) (v (make-vector n #f)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (let* ((cell (##still-copy (make-vector clw 0))) (b (##still-copy (make-atomic-fxbox 0))))
+          (##unchecked-structure-set! b cell 1 #f #f) (vector-set! v i (:- b AtomicFxBox)))
+        (lp (fx+ i 1))))
     v))
 (def %relay-scratch-bufs (make-vector +relay-scratch-pool-cap+ #f))
 (def %relay-scratch-busy (%make-fxbox-vec +relay-scratch-pool-cap+))
@@ -168,14 +173,9 @@
       (else #f))))
 
 (def (%rx-role-compatible? (cs : cluster-state) (node-id : :string)) => :boolean
-  (let ((r (cluster-worker-role cs node-id)))
-    (or (eq? r 'decode) (eq? r 'hybrid))))
-
+  (let ((r (cluster-worker-role cs node-id))) (or (eq? r 'decode) (eq? r 'hybrid))))
 (def (%rx-worker-eff-did (w : cluster-worker)) => :string
-  (let ((d (cluster-worker-did w)))
-    (if (and (string? d) (fx> (string-length d) 0))
-      d
-      (cluster-worker-node-id w))))
+  (let ((d (cluster-worker-did w))) (if (and (string? d) (fx> (string-length d) 0)) d (cluster-worker-node-id w))))
 
 (def (%rx-merge-warm-hashes! (cs : cluster-state) (node-id : :string) (added : :list)) => :void
   (when (pair? added)

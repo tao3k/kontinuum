@@ -883,6 +883,29 @@
                   (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec) (memory-order acquire)) => 0)
                   (check (stock-4d-equal? (credit-ledger-node-leased ledger "rel-dec") stock-4d-zero) => #t))
 
+                ;; (d) Zero-copy direct-into-arena borrow-fill + fail-closed atomic rollback + O(1) LIFO free-stack reuse.
+                (check (emmu-arena-direct-fill-capable? arena-d) => #t)
+                (let ((rb-bids (make-s32vector 4 -1)))
+                  (check (emmu-slab-alloc-and-fill-batch!
+                           arena-d 4 rb-bids 0
+                           (lambda (_backing _boff _bpb _bids _off _cnt _zbuf) -1)) => -1)
+                  (check (emmu-arena-live-blocks arena-d) => 0)
+                  (check (s32vector-ref rb-bids 0) => -1)
+                  (check (emmu-slab-alloc-and-fill-batch!
+                           arena-d 4 rb-bids 0
+                           (lambda (backing boff bpb bids bo cnt _zbuf)
+                             (let lp ((i 0))
+                               (when (fx< i cnt)
+                                 (u8vector-set! backing (fx+ boff (fx* (s32vector-ref bids (fx+ bo i)) bpb)) (fx+ #xA0 i))
+                                 (lp (fx+ i 1))))
+                             0)) => 0)
+                  (check (emmu-arena-live-blocks arena-d) => 4)
+                  (let ((chk-u8 (make-u8vector 4096 0)))
+                    (check (emmu-slab-read-bytes! arena-d (s32vector-ref rb-bids 2) chk-u8 0 4096) => 0)
+                    (check (u8vector-ref chk-u8 0) => #xA2))
+                  (check (emmu-slab-release-batch! arena-d rb-bids 4 0) => 4)
+                  (check (emmu-arena-live-blocks arena-d) => 0))
+
                 (emmu-seq-release-all! p-seq)
                 (emmu-seq-release-all! p-root)
                 (check (emmu-arena-live-blocks arena-p) => 0)))))))))

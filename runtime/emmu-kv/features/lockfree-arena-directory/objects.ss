@@ -8,6 +8,7 @@
 (import :std/sync/atomic
         :std/sync/threads
         (only-in :clan/poo/object .def .o object?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
@@ -35,14 +36,18 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +striped-atomic-count+ 16)
-(def +striped-atomic-mask+  15)
+(def (%dir-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
 
-;; 128B cache-line-isolated immortal `AtomicFxBox` (each cell is a 16-slot `##still-copy`
-;; vector >= 176 bytes, preventing false sharing across Apple Silicon P+E clusters & GC compaction).
+(def +striped-atomic-count+ (%dir-pow2-cap (##current-vm-processor-count) 4 64))
+(def +striped-atomic-mask+  (fx- +striped-atomic-count+ 1))
+
+;; Topology-derived cache-line-isolated immortal `AtomicFxBox` (`(host-hw-cacheline-bytes)` words,
+;; preventing false sharing across Apple Silicon / x86-64 / Ascend clusters & GC compaction).
 (def (%make-padded-still-fxbox) => AtomicFxBox
-  (let* ((b     (make-atomic-fxbox 0))
-         (scell (##still-copy (make-vector 16 0))))
+  (let* ((clw   (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8)))
+         (b     (make-atomic-fxbox 0))
+         (scell (##still-copy (make-vector clw 0))))
     (##unchecked-structure-set! b scell 1 #f #f)
     (:- (##still-copy b) AtomicFxBox)))
 
@@ -94,7 +99,7 @@
   feature-name:        'lockfree-arena-directory
   zero-global-mutex?:  #t
   zero-uaf-drain?:     #t
-  stripe-count:        8)
+  stripe-count:        +striped-atomic-count+)
 
 (defstruct lockfree-arena-directory
   ((table-box    : :t)       ;; atomic-box holding immutable alist `((id . slot) ...)`

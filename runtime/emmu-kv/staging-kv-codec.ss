@@ -28,7 +28,7 @@
 (export +kv-codec-magic+ +kv-codec-hdr-bytes+ +kv-codec-audit-0ulp+ +kv-codec-q8-0+
         +kv-codec-mxfp4+ +kv-codec-ptq1+ staging-kv-stratum->id staging-kv-id->stratum
         staging-kv-codec-for-stratum staging-kv-encoded-size staging-kv-header-valid?
-        staging-kv-encode-into! staging-kv-decode-into! StagingKvCodec.)
+        staging-kv-encode-into! staging-kv-decode-into! staging-kv-decode-prevalidated-into! StagingKvCodec.)
 
 (def +kv-codec-magic+ #x3143564B) (def +kv-codec-hdr-bytes+ 16)
 (def +kv-codec-audit-0ulp+ 0) (def +kv-codec-q8-0+ 1)
@@ -450,42 +450,47 @@
                  (subu8vector-move! src (fx+ s128 (fx* n128 128)) (fx+ soff orig-bytes) dst (fx+ p128 (fx* n128 17))))))))
         total))))
 
+;; Fast decode for frames whose `KVC1` header was already verified by `staging-kv-header-valid?`.
+(def (staging-kv-decode-prevalidated-into!
+       (src : :u8vector) (soff : :fixnum) (dst : :u8vector) (doff : :fixnum))
+  (let* ((cid (##u8vector-ref src (##fx+ soff 4))) (sid (##u8vector-ref src (##fx+ soff 5)))
+         (orig (:- (u8-ref-u32-le src (##fx+ soff 8)) :fixnum)) (pbase (##fx+ soff +kv-codec-hdr-bytes+)))
+    (if (or (##fx< doff 0) (##fx> (##fx+ doff orig) (##u8vector-length dst)))
+      (values -1 'reject -1)
+      (begin
+        (cond
+          ((##fx= cid +kv-codec-audit-0ulp+) (##subu8vector-move! src pbase (##fx+ pbase orig) dst doff))
+          ((##fx= cid +kv-codec-q8-0+)
+           (let ((nblk (fxquotient orig 128)) (tail (fxmodulo orig 128)))
+             (let lp ((b 0))
+               (when (##fx< b nblk) (%decode-q8-block! src (##fx+ pbase (##fx* b 34)) dst (##fx+ doff (##fx* b 128))) (lp (##fx+ b 1))))
+             (when (##fx> tail 0)
+               (##subu8vector-move! src (##fx+ pbase (##fx* nblk 34)) (##fx+ pbase (##fx+ (##fx* nblk 34) tail)) dst (##fx+ doff (##fx* nblk 128))))))
+          ((##fx= cid +kv-codec-mxfp4+)
+           (let ((nblk (fxquotient orig 128)) (tail (fxmodulo orig 128)))
+             (let lp ((b 0))
+               (when (##fx< b nblk) (%decode-mxfp4-block! src (##fx+ pbase (##fx* b 17)) dst (##fx+ doff (##fx* b 128))) (lp (##fx+ b 1))))
+             (when (##fx> tail 0)
+               (##subu8vector-move! src (##fx+ pbase (##fx* nblk 17)) (##fx+ pbase (##fx+ (##fx* nblk 17) tail)) dst (##fx+ doff (##fx* nblk 128))))))
+          ((##fx= cid +kv-codec-ptq1+)
+           (let* ((n512 (fxquotient orig 512)) (r512 (fxmodulo orig 512))
+                  (n128 (fxquotient r512 128)) (tail (fxmodulo r512 128))
+                  (p128 (##fx+ pbase (##fx* n512 28))) (d128 (##fx+ doff (##fx* n512 512))))
+             (let lp ((b 0))
+               (when (##fx< b n512) (%decode-ptq1-block! src (##fx+ pbase (##fx* b 28)) dst (##fx+ doff (##fx* b 512))) (lp (##fx+ b 1))))
+             (let lp2 ((b 0))
+               (when (##fx< b n128) (%decode-mxfp4-block! src (##fx+ p128 (##fx* b 17)) dst (##fx+ d128 (##fx* b 128))) (lp2 (##fx+ b 1))))
+             (when (##fx> tail 0)
+               (##subu8vector-move! src (##fx+ p128 (##fx* n128 17)) (##fx+ p128 (##fx+ (##fx* n128 17) tail)) dst (##fx+ d128 (##fx* n128 128)))))))
+        (values orig (staging-kv-id->stratum sid) cid)))))
+
 ;; Zero-allocation fail-closed decode directly into Plane-A `dst` at `doff`.
 ;; Returns `(values orig-bytes stratum codec-id)` or `(values -1 'reject -1)`.
 (def (staging-kv-decode-into!
        (src : :u8vector) (soff : :fixnum) (slen : :fixnum) (dst : :u8vector) (doff : :fixnum))
   (if (or (not (staging-kv-header-valid? src soff slen)) (fx< doff 0))
     (values -1 'reject -1)
-    (let* ((cid (u8vector-ref src (fx+ soff 4))) (sid (u8vector-ref src (fx+ soff 5)))
-           (orig (:- (u8-ref-u32-le src (fx+ soff 8)) :fixnum)) (pbase (fx+ soff +kv-codec-hdr-bytes+)))
-      (if (fx> (fx+ doff orig) (u8vector-length dst))
-        (values -1 'reject -1)
-        (begin
-          (cond
-            ((fx= cid +kv-codec-audit-0ulp+) (subu8vector-move! src pbase (fx+ pbase orig) dst doff))
-            ((fx= cid +kv-codec-q8-0+)
-             (let ((nblk (fxquotient orig 128)) (tail (fxmodulo orig 128)))
-               (let lp ((b 0))
-                 (when (fx< b nblk) (%decode-q8-block! src (fx+ pbase (fx* b 34)) dst (fx+ doff (fx* b 128))) (lp (fx+ b 1))))
-               (when (fx> tail 0)
-                 (subu8vector-move! src (fx+ pbase (fx* nblk 34)) (fx+ pbase (fx+ (fx* nblk 34) tail)) dst (fx+ doff (fx* nblk 128))))))
-            ((fx= cid +kv-codec-mxfp4+)
-             (let ((nblk (fxquotient orig 128)) (tail (fxmodulo orig 128)))
-               (let lp ((b 0))
-                 (when (fx< b nblk) (%decode-mxfp4-block! src (fx+ pbase (fx* b 17)) dst (fx+ doff (fx* b 128))) (lp (fx+ b 1))))
-               (when (fx> tail 0)
-                 (subu8vector-move! src (fx+ pbase (fx* nblk 17)) (fx+ pbase (fx+ (fx* nblk 17) tail)) dst (fx+ doff (fx* nblk 128))))))
-            ((fx= cid +kv-codec-ptq1+)
-             (let* ((n512 (fxquotient orig 512)) (r512 (fxmodulo orig 512))
-                    (n128 (fxquotient r512 128)) (tail (fxmodulo r512 128))
-                    (p128 (fx+ pbase (fx* n512 28))) (d128 (fx+ doff (fx* n512 512))))
-               (let lp ((b 0))
-                 (when (fx< b n512) (%decode-ptq1-block! src (fx+ pbase (fx* b 28)) dst (fx+ doff (fx* b 512))) (lp (fx+ b 1))))
-               (let lp2 ((b 0))
-                 (when (fx< b n128) (%decode-mxfp4-block! src (fx+ p128 (fx* b 17)) dst (fx+ d128 (fx* b 128))) (lp2 (fx+ b 1))))
-               (when (fx> tail 0)
-                 (subu8vector-move! src (fx+ p128 (fx* n128 17)) (fx+ p128 (fx+ (fx* n128 17) tail)) dst (fx+ d128 (fx* n128 128)))))))
-          (values orig (staging-kv-id->stratum sid) cid))))))
+    (staging-kv-decode-prevalidated-into! src soff dst doff)))
 
 (.def (StagingKvCodec. self [AlgorithmEngineBase.])
   engine-id: 'staging-kv-codec role: 'zero-alloc-shannon-kv-capsule-codec

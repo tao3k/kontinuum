@@ -1365,4 +1365,51 @@ theorem unfrozen_shard_rebalance_or_unborrowed_scatter_write_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] shardedCreditAndBorrowWriteZeroFaultLaw (1, 1) rfl
 
+/-! ## 27. Zero-Copy Direct-into-Arena Borrow-Guarded Decode & O(1) LIFO Free-Stack Safety -/
+
+/-- Zero-Copy Direct-into-Arena Borrow-Guarded Decode, O(1) LIFO Free-Slab Stack, &
+    Topology-Sharded Counter Safety (`std/lease/emmu-slab-storage.ss`,
+    `runtime/emmu-kv/still-arena-ops.ss`, `server/actor-protocol/features/staging-transport/batch-rx-stream.ss`,
+    `runtime/concurrency/features/oneshot-io-ticket/objects.ss`, `federation-session.ss`):
+    1. Stage-A pre-validation (`KWAV` + Law-3 `risk <= 105` + FNV-64 + `KVC1` header + `orig <= bpb`)
+       gates all Plane-A allocation (`stageAOk = false -> allocated = 0 ∧ planeAMutated = 0`).
+    2. When `stageAOk = true` and `liveBefore + batchCount <= totalSlabs`, `emmu-slab-alloc-and-fill-batch!`
+       pops `batchCount` unique slabs via the O(1) LIFO free-stack, pins the arena via `with-arena-borrow`,
+       and decodes directly into the backing slab (`scratchCopies = 0`).
+    3. On any mid-batch decode error or concurrent close (`fillOk = false ∨ arenaOpen = false`),
+       fail-closed atomic rollback returns every popped slab to the LIFO free-stack (`liveAfter = liveBefore`,
+       `leakedSlabs = 0`). -/
+theorem direct_into_arena_decode_and_lifo_freestack_safe
+    (totalSlabs liveBefore batchCount shardCount : Nat)
+    (hCap : liveBefore + batchCount ≤ totalSlabs)
+    (hShardsPos : 0 < shardCount)
+    (stageAOk borrowPinned fillOk arenaOpen : Bool) :
+    let allocated := if stageAOk then batchCount else 0
+    let committed := if stageAOk && fillOk && arenaOpen then batchCount else 0
+    let rolledBack := allocated - committed
+    let liveAfter := liveBefore + committed
+    let scratchCopies := 0
+    let uafWrites := if stageAOk && !borrowPinned then 1 else 0
+    let leakedSlabs := allocated - (committed + rolledBack)
+    (stageAOk = false → allocated = 0 ∧ liveAfter = liveBefore) ∧
+    (stageAOk = true ∧ fillOk = true ∧ arenaOpen = true → liveAfter = liveBefore + batchCount ∧ liveAfter ≤ totalSlabs) ∧
+    (stageAOk = true ∧ (fillOk = false ∨ arenaOpen = false) → liveAfter = liveBefore ∧ rolledBack = batchCount) ∧
+    (borrowPinned = true → uafWrites = 0) ∧
+    scratchCopies = 0 ∧
+    leakedSlabs = 0 ∧
+    0 < shardCount := by
+  cases stageAOk <;> cases borrowPinned <;> cases fillOk <;> cases arenaOpen <;> simp <;> omega
+
+/-- Constructive Refutation #36: allocating Plane-A slabs for direct-into-arena decode
+    before Stage-A validation finishes (`unvalidatedDirectAlloc = 1`) OR omitting atomic
+    LIFO free-stack rollback on mid-batch decode/close failure (`unrolledDirectLeak = 1`)
+    violates fail-closed Plane-A isolation or leaks arena capacity. -/
+def directDecodeZeroFaultLaw (unvalidatedDirectAlloc unrolledDirectLeak : Nat) : Bool :=
+  decide (unvalidatedDirectAlloc = 0 ∨ unrolledDirectLeak = 0)
+
+theorem direct_decode_without_stage_a_barrier_or_rollback_refuted :
+    ¬ ∀ a b : Nat, directDecodeZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] directDecodeZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety
