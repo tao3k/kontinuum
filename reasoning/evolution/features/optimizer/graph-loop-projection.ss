@@ -137,10 +137,11 @@
                (front     (silicon-law-augment-frontier law-reg sess raw-front max-moves))
                (f-cnt     (length front))
                (f-voi     (opt-frontier-max-voi front max-hr))
+               (inc-adm? (and clean? tail-ok?))
                (det-mv   (and det-first?
                               (opt-select-det-move spec front snap
                                 inc-cfg: (opt-session-incumbent-config sess)
-                                inc-admissible?: clean?)))
+                                inc-admissible?: inc-adm?)))
                (iter     (opt-session-iteration sess))
                (mk-ev    (lambda (id pay)
                            (ge.make-evidence-fact id pay cut: (+ iter 1)
@@ -149,7 +150,7 @@
                                            (string-append "ev-inc-" (number->string iter))
                                            (list (cons 'latency-us inc-us) (cons 'speedup sp)
                                                  (cons 'hbm-cut hbm-cut) (cons 'sigma sigma))
-                                           cut: (+ iter 1) origin-tier: 'observed-fact endorsed?: clean?))))
+                                           cut: (+ iter 1) origin-tier: 'observed-fact endorsed?: inc-adm?))))
                            (when corr-ok? (set! acc (cons (mk-ev "ev-correctness-0ulp" (list (cons 'err (.ref snap 'max-abs-err)))) acc)))
                            (when sram-ok? (set! acc (cons (mk-ev "ev-sram-pipe-ok" (list (cons 'bubble (OperatorEvalReport-pipe-bubble-pct inc-rep)))) acc)))
                            (when hbm-ok?  (set! acc (cons (mk-ev "ev-hbm-compressed" (list (cons 'hbm-cut hbm-cut) (cons 'launches (OperatorEvalReport-launch-count inc-rep)))) acc)))

@@ -121,6 +121,45 @@
          (p99  (if (fl> tail 0.0) (flmax p50 tail) p50)))
     (fl/ p99 p50)))
 
+;; Joint Source-Spec RD + Tail-Jitter Envelope Gate (Theorem 54):
+;; Rejects harvesting trials that breach the active source spec's RD or tail-jitter budget.
+(def (%sl-report-spec-admissible? (rep : OperatorEvalReport) spec) => :boolean
+  (let* ((rd-bud (exact->inexact (.@ spec max-abs-err-budget)))
+         (max-jr (exact->inexact (.@ spec max-tail-jitter-ratio)))
+         (obs-err (exact->inexact (OperatorEvalReport-max-abs-err rep)))
+         (obs-jr  (%sl-report-jitter rep)))
+    (if (and (%sl-report-passing? rep)
+             (fl<= obs-err rd-bud)
+             (or (fl<= max-jr 1.0) (fl<= obs-jr max-jr)))
+      #t #f)))
+
+;; Strict Pareto-Priority Comparator for Single-Axis Transfer Fallbacks (Theorem 54):
+;; `(gain-ratio DESC, tail-jitter-ratio ASC, max-abs-err ASC)`.
+(def (%sl-law-beats? (a : silicon-law-record) (b : silicon-law-record)) => :boolean
+  (let ((ga (silicon-law-record-gain-ratio a))
+        (gb (silicon-law-record-gain-ratio b))
+        (ja (silicon-law-record-observed-tail-jitter-ratio a))
+        (jb (silicon-law-record-observed-tail-jitter-ratio b))
+        (ea (silicon-law-record-observed-max-abs-err a))
+        (eb (silicon-law-record-observed-max-abs-err b)))
+    (if (or (fl> ga gb)
+            (and (fl= ga gb) (fl< ja jb))
+            (and (fl= ga gb) (fl= ja jb) (fl< ea eb)))
+      #t #f)))
+
+(def (%sl-sort-laws (laws : :list)) => :list
+  (let lp ((xs laws) (sorted '()))
+    (if (null? xs)
+      sorted
+      (let ((cur (car xs)))
+        (lp (cdr xs)
+            (let ins ((ys sorted) (acc '()))
+              (cond
+                ((null? ys) (reverse (cons cur acc)))
+                ((%sl-law-beats? cur (car ys))
+                 (append (reverse acc) (cons cur ys)))
+                (else (ins (cdr ys) (cons (car ys) acc))))))))))
+
 ;; Extract verified Rank-3 SHA-256 evidence seal digest for an exact trial config
 ;; from `causal-lineage-session-estore` (fail-closed: returns `#f` unless taint-clean,
 ;; 0-ULP/parity clean, and backed by a non-empty SHA-256 digest).
@@ -287,7 +326,7 @@
              (added   0))
         (for-each
           (lambda (r)
-            (when (and (OperatorEvalReport? r) (%sl-report-passing? r))
+            (when (and (OperatorEvalReport? r) (%sl-report-spec-admissible? r spec))
               (let* ((r-us (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us r))))
                      (gain (fl/ base-us r-us)))
                 (when (fl> gain 1.01)
@@ -397,11 +436,14 @@
                                   (silicon-law-record-observed-tail-jitter-ratio prev))))
                 (hash-put! best-by-axis nm law))))))
       laws)
-    (let* ((chosen-laws (let lp ((xs axes) (acc '()))
+    (let* ((raw-laws    (let lp ((xs axes) (acc '()))
                           (if (null? xs)
                             (reverse acc)
                             (let ((l (hash-get best-by-axis (OperatorFactorAxis-name (car xs)))))
                               (lp (cdr xs) (if l (cons l acc) acc))))))
+           ;; Rank single-axis fallbacks by `(gain DESC, jitter ASC, err ASC)` (Theorem 54)
+           ;; so top-leverage axes are NEVER starved by `max-transfer-moves` declaration order!
+           (chosen-laws (%sl-sort-laws raw-laws))
            (seen-cfg    (make-hash-table))
            (out-rev     '())
            (cnt         0)

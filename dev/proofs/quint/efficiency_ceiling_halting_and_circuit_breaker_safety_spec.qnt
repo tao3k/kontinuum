@@ -697,58 +697,65 @@ module efficiency_ceiling_halting_and_circuit_breaker_safety_spec {
       saf' = { ...saf, transcriptUnboundedOrThrashViolations: saf.transcriptUnboundedOrThrashViolations + (if (not(ok)) 1 else 0) } }
   }
 
+  // Attack 52: Source-Spec-Envelope Harvest Gate & Gain-Ranked Multi-Axis Transfer (Kontinuum Thm 54)
+  action attack52EnvelopeHarvestAndGainRankedTransfer = {
+    val ok = not(soundHarvestTrialAdmitted(true, true, false, true, 1, 10, 1600, 1150)) and
+             soundHarvestTrialAdmitted(true, true, false, true, 1, 10, 1040, 1150) and
+             (soundGainRankedFirstFallbackId(1, 1040, 1020, 4, 2850, 1020) == 4)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, envelopeHarvestAndGainRankedTransferWins: tel.envelopeHarvestAndGainRankedTransferWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, inadmissibleHarvestOrDeclStarvations: saf.inadmissibleHarvestOrDeclStarvations + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 53: Quarantine- & Envelope-Filtered Causal Factor-Cone Calibration (Kontinuum Thm 55)
+  action attack53FilteredFactorConeGhostImmunity = {
+    val qElig = soundEmpConeSampleEligible(true, true, 1, 10, 1040, 1150)
+    val ok = not(qElig) and (soundFilteredConeMultMilli(2000, qElig, 3800) == 1300) and
+             not(soundConeInfeasibleGuard(false, 2500, 1800)) and
+             soundConeInfeasibleGuard(true, 2500, 1800)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, filteredFactorConeGhostImmunityWins: tel.filteredFactorConeGhostImmunityWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, ghostConeInflationOrInadmCerts: saf.ghostConeInflationOrInadmCerts + (if (not(ok)) 1 else 0) } }
+  }
+
+  // Attack 54: Ceiling-Toggle-Independent Admissibility & Tail Recovery (Lab Thm 24 / Kontinuum Thm 56)
+  action attack54ToggleIndependentAdmAndTailRecovery = {
+    val adm = soundToggleIndependentAllAdm(false, true, false, false)
+    val ok = not(adm) and (soundTogglePlateauCode(adm, true) == 2) and
+             (soundTogglePlateauCode(soundToggleIndependentAllAdm(false, true, true, true), true) == 1)
+    all { not(core.halted), core' = core,
+      tel' = { ...tel, toggleIndependentAdmAndTailRecoveryWins: tel.toggleIndependentAdmAndTailRecoveryWins + (if (ok) 1 else 0) },
+      saf' = { ...saf, toggleAdmBypassOrJitterBlindEndorsements: saf.toggleAdmBypassOrJitterBlindEndorsements + (if (not(ok)) 1 else 0) } }
+  }
+
   action step = any {
-    attack1InadmissibleJitterPromotion,
-    attack2CircuitBreakerQuarantineAndSaddleEscape,
-    attack3PlateauHaltCheck,
-    attack4BoundedDetFirstOracleHandoff,
-    attack5FourthBoundResourceEnvelopeVeto,
-    attack6TransientStutterSurvivesAndRepeatHalts,
-    attack7Mode0RewindSurgicalDredEviction,
-    attack8EpochScopedFuseOnReopen,
-    attack9HeadroomStratifiedPlateauGuard,
-    attack10CrossOperatorSiliconLawTransferGuard,
-    attack11Median3NearCeilingConfirmation,
-    attack12ParetoStratifiedTrialLawHarvest,
-    attack13MonotoneRooflineWorkingSetGate,
-    attack14ConfirmedApexDischargeTailGuard,
-    attack15AnchorPinnedHysteresisCompaction,
-    attack16AmbiguityBandTwoWindowApexGuard,
-    attack17ParetoEnvelopeLawStoreAndReopenHydration,
-    attack18HistoryAwareAnchorAndGqlDedup,
-    attack19CalibratedSlcCacheTierMonotonicity,
-    attack20EntropyFloorTargetInfeasibility,
-    attack21TelescopingLyapunovNoisyBasin,
-    attack22HaltPriorityLatticeAndVoiDominance,
-    attack23Median3BaselineCalibration,
-    attack24CausalFactorConeRefute,
-    attack25DetSubBasinYieldAndUnsatAdvance,
-    attack26BitemporalTabooStratification,
-    attack27InformativeRdBoundaryCut,
-    attack28UnprobedStructuralAxisConeGuard,
-    attack29NonDowngradingQuarantineEscape,
-    attack30BoundaryCutPlateauPreservation,
-    attack31MonotoneShannonRungSelection,
-    attack32StratifiedConservationFrontier,
-    attack33BaselineGhostFreeFactorCone,
-    attack34MultiMetricAmbiguityConfirmation,
-    attack35QuarantinePuncturedEscape,
-    attack36CompositeFirstFrontierOrdering,
-    attack37FeasibilityFirstTransferGate,
-    attack38BoundaryCutStutterImmunity,
-    attack39TabooFreeAnchorRepairEscape,
-    attack40BottleneckAlignedTransferGate,
-    attack41EmpiricalFactorConeEnvelope,
-    attack42MultiEpochFallbackDisjointness,
-    attack43CleanlinessStratifiedAnchorSelection,
-    attack44HwQuarantineSurvivalAcrossRelaxation,
-    attack45EvidenceRankMonotoneLawDominance,
-    attack46QuarantineLawRevocationIsolated,
-    attack47JointRdTailContractRevision,
-    attack48MultiAnchorCascadeLiveness,
-    attack49EnvelopeAnchorAndTransferGate,
-    attack50FilteredParetoNonEclipse,
-    attack51AnchorPinnedHysteresisTranscriptFolding,
+    attack1InadmissibleJitterPromotion, attack2CircuitBreakerQuarantineAndSaddleEscape,
+    attack3PlateauHaltCheck, attack4BoundedDetFirstOracleHandoff,
+    attack5FourthBoundResourceEnvelopeVeto, attack6TransientStutterSurvivesAndRepeatHalts,
+    attack7Mode0RewindSurgicalDredEviction, attack8EpochScopedFuseOnReopen,
+    attack9HeadroomStratifiedPlateauGuard, attack10CrossOperatorSiliconLawTransferGuard,
+    attack11Median3NearCeilingConfirmation, attack12ParetoStratifiedTrialLawHarvest,
+    attack13MonotoneRooflineWorkingSetGate, attack14ConfirmedApexDischargeTailGuard,
+    attack15AnchorPinnedHysteresisCompaction, attack16AmbiguityBandTwoWindowApexGuard,
+    attack17ParetoEnvelopeLawStoreAndReopenHydration, attack18HistoryAwareAnchorAndGqlDedup,
+    attack19CalibratedSlcCacheTierMonotonicity, attack20EntropyFloorTargetInfeasibility,
+    attack21TelescopingLyapunovNoisyBasin, attack22HaltPriorityLatticeAndVoiDominance,
+    attack23Median3BaselineCalibration, attack24CausalFactorConeRefute,
+    attack25DetSubBasinYieldAndUnsatAdvance, attack26BitemporalTabooStratification,
+    attack27InformativeRdBoundaryCut, attack28UnprobedStructuralAxisConeGuard,
+    attack29NonDowngradingQuarantineEscape, attack30BoundaryCutPlateauPreservation,
+    attack31MonotoneShannonRungSelection, attack32StratifiedConservationFrontier,
+    attack33BaselineGhostFreeFactorCone, attack34MultiMetricAmbiguityConfirmation,
+    attack35QuarantinePuncturedEscape, attack36CompositeFirstFrontierOrdering,
+    attack37FeasibilityFirstTransferGate, attack38BoundaryCutStutterImmunity,
+    attack39TabooFreeAnchorRepairEscape, attack40BottleneckAlignedTransferGate,
+    attack41EmpiricalFactorConeEnvelope, attack42MultiEpochFallbackDisjointness,
+    attack43CleanlinessStratifiedAnchorSelection, attack44HwQuarantineSurvivalAcrossRelaxation,
+    attack45EvidenceRankMonotoneLawDominance, attack46QuarantineLawRevocationIsolated,
+    attack47JointRdTailContractRevision, attack48MultiAnchorCascadeLiveness,
+    attack49EnvelopeAnchorAndTransferGate, attack50FilteredParetoNonEclipse,
+    attack51AnchorPinnedHysteresisTranscriptFolding, attack52EnvelopeHarvestAndGainRankedTransfer,
+    attack53FilteredFactorConeGhostImmunity, attack54ToggleIndependentAdmAndTailRecovery,
   }
 
   val invAll: bool = allSafetyZero(saf) and core.incAllAdm

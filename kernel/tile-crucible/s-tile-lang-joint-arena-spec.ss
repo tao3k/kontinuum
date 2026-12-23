@@ -200,8 +200,13 @@
          (gb-s       (if (and adm? (fl> tot-us 1.0e-6))
                        (fl/ (exact->inexact hbm-total) (fl* tot-us 1000.0))
                        0.0))
-         (g-tot      (flmax 0.001 sim-us))
-         (bub-pct    (fl* 100.0 (fl/ (exact->inexact (.@ gantt exposed-wait-bubble-us)) g-tot)))
+         ;; Critical-path exposed pipeline bubble percentage = `100 - max_p util(p)` in `[0, 100]`:
+         ;; avoids dividing the 5-pipe unnormalized wait sum by single-pipe wall time (`>100%`).
+         (dom-util   (let lp ((us (.@ gantt pipe-utilizations)) (m 0.0))
+                       (if (null? us)
+                         m
+                         (lp (cdr us) (flmax m (exact->inexact (cdar us)))))))
+         (bub-pct    (flmax 0.0 (flmin 100.0 (fl- 100.0 dom-util))))
          (diag       (cond
                        (adm?
                         (string-append "ADMIT:arena=" (symbol->string amode)

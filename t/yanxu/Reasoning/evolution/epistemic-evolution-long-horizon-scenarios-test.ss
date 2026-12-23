@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Long-Horizon & Multi-Envelope Epistemic Evolution Scenario Suite (`S16`–`S18`)
+;;; Long-Horizon & Multi-Envelope Epistemic Evolution Scenario Suite (`S16`–`S21`)
 ;;; (`t/yanxu/Reasoning/evolution/epistemic-evolution-long-horizon-scenarios-test.ss`).
 ;;;
 ;;; Dual-Mode Execution (modular companion to `epistemic-evolution-scenario-matrix-test.ss`):
@@ -17,6 +17,9 @@
 ;;;        & Stage-1c Ghost Immunity (Thm 52)
 ;;;   S18: Live `Gemma-4-26B-A4B x Metal 3` Long-Horizon Multi-Epoch Evolution Under
 ;;;        Anchor-Pinned Hysteresis Transcript Folding (Thm 53)
+;;;   S19: Live Metal 3 Source-Spec Harvest Gate & Gain-Ranked Multi-Axis Transfer (Thm 54)
+;;;   S20: Live `Gemma-4-26B-A4B x Metal 3` Filtered Causal Factor-Cone Calibration (Thm 55)
+;;;   S21: Live `Gemma-4-26B-A4B x Metal 3` Toggle-Independent Admissibility & Tail Recovery (Thm 56)
 
 (import :std/test
         (only-in :clan/poo/object .@ .o .mix)
@@ -30,9 +33,12 @@
 (export epistemic-evolution-long-horizon-scenarios-test)
 
 (def (%lh-fmt2 x)
-  (let* ((s (inexact->exact (round (* (exact->inexact x) 100.0))))
-         (a (abs s)) (w (quotient a 100)) (f (remainder a 100)))
-    (string-append (if (< s 0) "-" "") (number->string w) "." (if (< f 10) "0" "") (number->string f))))
+  (let ((fx (exact->inexact x)))
+    (if (not (finite? fx))
+      "+inf"
+      (let* ((s (inexact->exact (round (* fx 100.0))))
+             (a (abs s)) (w (quotient a 100)) (f (remainder a 100)))
+        (string-append (if (< s 0) "-" "") (number->string w) "." (if (< f 10) "0" "") (number->string f))))))
 
 (def (%lh-make-frontier-proposer)
   (make-kernel-human-optimizer
@@ -262,4 +268,176 @@
             (check (fx>= (cdr (assq 'compactions tel)) 1) => #t)
             (check (fx>= (cdr (assq 'prefix-stable-turns tel)) 1) => #t)
             (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)))))
+
+    (test-case "S19: Live Metal 3 Source-Spec Harvest Gate & Gain-Ranked Multi-Axis Transfer (Thm 54)"
+      ;; 1. Source session promotes a jittery Epoch-0 schedule (`tg=512, jr=1.60x`) under relaxed
+      ;;    `max-tail-jitter-ratio: 1.80`, then tightens to `1.15` and promotes a calm Metal 3
+      ;;    Epoch-1 schedule (`tg=256`). Harvesting MUST exclude the stale jittery `tg=512` law
+      ;;    while keeping calm `tg=256`!
+      ;; 2. Across 4 admissible Metal 3 laws (`1.04x`, `1.06x`, `2.30x`, `2.85x`) with
+      ;;    `max-transfer-moves: 3`, `T2` MUST select the highest-gain (`2.85x`) single-axis
+      ;;    fallback rather than declaration-order `1.04x`, then transfer cleanly on live Metal 3!
+      (let* ((base-ev (.@ STileShannonMetalArenaSpec. .evaluate-candidate))
+             (mk-src-spec
+              (lambda (max-jr)
+                (.mix (.o max-tail-jitter-ratio: max-jr
+                          target-tail-jitter-ratio: 1.05
+                          .evaluate-candidate:
+                          (lambda (cfg)
+                            (let ((r (base-ev cfg)))
+                              (if (and (= (operator-config-ref cfg 'tg-size 64) 512)
+                                       (eq? (operator-config-ref cfg 'coding-mode 'fp32-raw) 'fp32-raw))
+                                (let ((lat (OperatorEvalReport-latency-us r)))
+                                  (make-operator-eval-report
+                                    (OperatorEvalReport-operator-name r) (OperatorEvalReport-backend r)
+                                    (OperatorEvalReport-config-alist r)
+                                    compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                    max-abs-err: (OperatorEvalReport-max-abs-err r) nan-inf-count: 0
+                                    latency-us: (fl* 0.55 lat) tail-latency-us: (fl* 0.88 lat)
+                                    achieved-gb-s: (OperatorEvalReport-achieved-gb-s r)
+                                    memory-bytes: (OperatorEvalReport-memory-bytes r)
+                                    launch-count: (OperatorEvalReport-launch-count r)))
+                                r))))
+                      STileShannonMetalArenaSpec.)))
+             (src (create-opt-session (mk-src-spec 1.80)))
+             (_0  (opt-step! src (make-opt-proposal 's19-ep0 '((tg-size . 512)) "ep0-jittery" "" #t)))
+             (_rv (opt-session-revise-constraint! src (mk-src-spec 1.15) constraint-label: "s19-tighten-1.15"))
+             (_1  (opt-step! src (make-opt-proposal 's19-ep1 '((coding-mode . int8-affine) (tg-size . 256)) "ep1-calm" "" #t)))
+             (reg (create-silicon-law-registry))
+             (_h  (silicon-law-registry-harvest-session! reg src))
+             (h-laws (silicon-law-registry-laws reg)))
+        (displayln "[SCENARIO-S19] harvested_count=" (length h-laws)
+                   " harvested_pairs=" (map (lambda (l) (cons (silicon-law-record-axis-name l)
+                                                             (silicon-law-record-axis-value l)))
+                                            h-laws))
+        ;; Calm Epoch-1 Metal 3 laws MUST be harvested while ZERO jittery `tg=512` (`jr=1.60x > 1.15x`) may leak!
+        (check (fx>= (length h-laws) 1) => #t)
+        (check (let lp ((ls h-laws))
+                 (or (null? ls)
+                     (and (not (and (eq? (silicon-law-record-axis-name (car ls)) 'tg-size)
+                                    (equal? (silicon-law-record-axis-value (car ls)) 512)))
+                          (lp (cdr ls)))))
+               => #t)
+        ;; Gain-ranked multi-axis transfer verification + live Metal 3 transfer discharge
+        ;; Note `STileShannonMetalArenaSpec.` declares `arena-mode` before `coding-mode` before `vec-width` before `tg-size`,
+        ;; so giving `tg-size=256` (last!) the highest gain `2.85x` and `vec-width=2` `2.30x` proves
+        ;; gain-ranked projection overcomes declaration order under `max-transfer-moves=3`!
+        (let* ((reg-rk (create-silicon-law-registry)))
+          (silicon-law-registry-add! reg-rk (make-silicon-law-record "S19L1" 'src 'apple-metal 'arena-mode 'fusion 'persistent-reg-arena 1.04 0.0 1.02 3 "sha-s19-1" "c1"))
+          (silicon-law-registry-add! reg-rk (make-silicon-law-record "S19L2" 'src 'apple-metal 'coding-mode 'shannon-coding 'int8-affine 1.08 0.05 1.02 3 "sha-s19-2" "c2"))
+          (silicon-law-registry-add! reg-rk (make-silicon-law-record "S19L3" 'src 'apple-metal 'vec-width 'vectorization 2 2.30 0.0 1.02 3 "sha-s19-3" "c3"))
+          (silicon-law-registry-add! reg-rk (make-silicon-law-record "S19L4" 'src 'apple-metal 'tg-size 'occupancy 256 2.85 0.0 1.02 3 "sha-s19-4" "c4"))
+          (let* ((tgt (create-opt-session STileShannonMetalArenaSpec.))
+                 (mvs (silicon-law-project-transfer-moves reg-rk tgt 3)))
+            (check (length mvs) => 3)
+            (check (causal-frontier-move-overrides (cadr mvs)) => '((tg-size . 256)))
+            (check (causal-frontier-move-overrides (caddr mvs)) => '((vec-width . 2)))
+            (let-values (((_s rcpt _sum)
+                          (opt-run-epistemic-graph-loop!
+                            tgt (%lh-make-proposer)
+                            target-speedup: 2.5
+                            max-tail-jitter-ratio: 1.50
+                            deterministic-first?: #t
+                            silicon-law-registry: reg-rk
+                            safety-fuse-cap: 8)))
+              (let ((m (.@ (.@ rcpt final-state) metric-snapshot)))
+                (%lh-print-row "S19_METAL3_ENVELOPE_HARVEST_GAIN_TRANSFER" rcpt m #t)
+                (%lh-check-ics-clean! "S19" tgt)
+                (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+                (check (.@ m rate-distortion-admissible?) => #t)
+                (check (.@ m tail-stability-admissible?) => #t)))))))
+
+    (test-case "S20: Live Gemma-4-26B x Metal 3 Filtered Causal Factor-Cone Calibration (Thm 55)"
+      ;; Exercises live Metal 3 `STileSoftmaxMetalSpec.` after quarantining a fast config:
+      ;; verifies the quarantined ghost is excluded from empirical factor-cone bounds AND
+      ;; drives live `Gemma-4-26B-A4B x Metal 3` (`deterministic-first?: #f`) against an
+      ;; unreachable `12.0x` target so the filtered causal cone certifies clean halting
+      ;; with 0 safety fuses!
+      (let* ((sess (create-opt-session STileSoftmaxMetalSpec.))
+             (_1   (opt-step! sess (make-opt-proposal 's20-calm '((tg-size . 128)) "calm-128" "" #t)))
+             (_2   (opt-step! sess (make-opt-proposal 's20-q '((tg-size . 256)) "try-256" "" #t)))
+             (qcfg (operator-config-merge (.@ STileSoftmaxMetalSpec. factor-axes) '((tg-size . 256)) '())))
+        (causal-opt-mark-hw-quarantine! sess qcfg "s20-metal3-thermal-quarantine")
+        ;; Roll back incumbent to calm `tg=128`
+        (let ((calm-rep (cadr (opt-session-eval-reports-rev sess))))
+          (set! (opt-session-incumbent-config sess) (OperatorEvalReport-config-alist calm-rep))
+          (set! (opt-session-incumbent-report sess) calm-rep))
+        (let-values (((_s rcpt _sum)
+                      (opt-run-epistemic-graph-loop!
+                        sess (%lh-make-proposer)
+                        target-speedup: 12.0
+                        max-tail-jitter-ratio: 1.50
+                        deterministic-first?: #f
+                        enable-ceiling-halt?: #t
+                        safety-fuse-cap: 8)))
+          (let* ((fin  (.@ rcpt final-state))
+                 (m    (.@ fin metric-snapshot))
+                 (cone (.@ fin causal-cone-infeasibility)))
+            (displayln "[SCENARIO-S20] halt=" (.@ rcpt halt-decision)
+                       " cone_infeas=" (and cone (.@ cone infeasible?))
+                       " cone_u=" (and cone (%lh-fmt2 (.@ cone speedup-upper-bound))))
+            (%lh-print-row "S20_LIVE_26B_FILTERED_FACTOR_CONE" rcpt m #t)
+            (%lh-check-ics-clean! "S20" sess)
+            (check (not (eq? (.@ rcpt halt-decision) 'safety-fuse-tripped)) => #t)
+            (check (.@ m rate-distortion-admissible?) => #t)
+            (check (.@ m tail-stability-admissible?) => #t)))))
+
+    (test-case "S21: Live Gemma-4-26B x Metal 3 Toggle-Independent Admissibility & Tail Recovery (Thm 56)"
+      ;; 1. With `enable-ceiling-halt?: #f` and an unrecoverable tail-jitter-violating incumbent
+      ;;    (`jr=1.60x > 1.15x`), `opt-run-epistemic-graph-loop!` MUST NEVER return false
+      ;;    `'lyapunov-plateau-verified` (`converged? = #t`) — it MUST escalate to
+      ;;    `'blocked-on-human` (`'inadmissible-incumbent-unrecoverable`)!
+      ;; 2. On live recoverable Metal 3 `STileShannonMetalArenaSpec.` with `enable-ceiling-halt?: #f`
+      ;;    and `deterministic-first?: #f`, real `Gemma-4-26B-A4B` cleanly discovers an admissible
+      ;;    schedule and converges with 0 safety fuses!
+      (let* ((axes  (list (make-operator-factor-axis 'tg-size '(128 256 512 1024) 128 'occupancy "tg")))
+             (bad-sp (.o (:: @ [OperatorVerificationSpec.])
+                         (operator-name 'S21UnrecoverableTail.)
+                         (backend 'apple-metal)
+                         (factor-axes axes)
+                         (baseline-config '((tg-size . 128)))
+                         (peak-bandwidth-gb-s 200.0)
+                         (max-abs-err-budget 0.01)
+                         (max-tail-jitter-ratio 1.15)
+                         (target-tail-jitter-ratio 1.05)
+                         (.evaluate-candidate :=
+                          (lambda (cfg)
+                            (make-operator-eval-report 'S21UnrecoverableTail. 'apple-metal cfg
+                              compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                              max-abs-err: 0.001 nan-inf-count: 0
+                              latency-us: 100.0 tail-latency-us: 160.0 achieved-gb-s: 90.0
+                              memory-bytes: 1000000 launch-count: 1)))))
+             (s-bad (create-opt-session bad-sp)))
+        (let-values (((_sb rcpt-bad _sumb)
+                      (opt-run-epistemic-graph-loop!
+                        s-bad (%lh-make-frontier-proposer)
+                        target-speedup: 2.0
+                        max-tail-jitter-ratio: 1.15
+                        enable-ceiling-halt?: #f
+                        deterministic-first?: #t
+                        plateau-window: 1
+                        open-headroom-plateau-window: 2
+                        safety-fuse-cap: 6)))
+          (displayln "[SCENARIO-S21A] unrecoverable_halt=" (.@ rcpt-bad halt-decision)
+                     " reason=" (.@ rcpt-bad halt-reason)
+                     " converged=" (.@ rcpt-bad converged?))
+          (check (.@ rcpt-bad converged?) => #f)
+          (check (.@ rcpt-bad halt-decision) => 'blocked-on-human)
+          (check (.@ rcpt-bad halt-reason) => 'inadmissible-incumbent-unrecoverable))
+        ;; Live recoverable Metal 3 + Gemma-4-26B run with `enable-ceiling-halt?: #f`!
+        (let ((s-live (create-opt-session STileShannonMetalArenaSpec.)))
+          (let-values (((_sl rcpt-live _suml)
+                        (opt-run-epistemic-graph-loop!
+                          s-live (%lh-make-proposer)
+                          target-speedup: 2.0
+                          max-tail-jitter-ratio: 1.50
+                          enable-ceiling-halt?: #f
+                          deterministic-first?: #f
+                          safety-fuse-cap: 8)))
+            (let ((m (.@ (.@ rcpt-live final-state) metric-snapshot)))
+              (%lh-print-row "S21_LIVE_26B_TOGGLE_IND_ADM_RECOVERY" rcpt-live m #t)
+              (%lh-check-ics-clean! "S21" s-live)
+              (check (not (eq? (.@ rcpt-live halt-decision) 'safety-fuse-tripped)) => #t)
+              (check (.@ m rate-distortion-admissible?) => #t)
+              (check (.@ m tail-stability-admissible?) => #t))))))
   ))

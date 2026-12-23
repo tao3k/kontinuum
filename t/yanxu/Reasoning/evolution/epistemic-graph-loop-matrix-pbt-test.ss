@@ -2029,4 +2029,117 @@
             (check (fx<= tot 5200) => #t)
             (check (fx>= (cdr (assq 'compactions tel)) 1) => #t)
             (check (fx>= (cdr (assq 'prefix-stable-turns tel)) 1) => #t)))))
+
+    (test-case "33. Source-Spec Harvest Gate, Gain-Ranked Transfer, Filtered Factor-Cone & Toggle-Independent Admissibility (Thms 54-56)"
+      ;; 33a. Theorem 54(i): Post-tightening harvest MUST reject jitter-violating Epoch-0 trial (`1.60x > 1.15x`)
+      ;;      while retaining calm Epoch-1 trial (`1.025x <= 1.15x`)!
+      (let* ((axes4 (list (make-operator-factor-axis 'ax1 '(1 2 3) 1 'tiling "a1")
+                          (make-operator-factor-axis 'ax2 '(1 2) 1 'occupancy "a2")
+                          (make-operator-factor-axis 'ax3 '(1 2) 1 'memory-caching "a3")
+                          (make-operator-factor-axis 'ax4 '(1 2) 1 'pipeline-sync "a4")))
+             (mk-sp (lambda (max-jr)
+                      (.o (:: @ [OperatorVerificationSpec.])
+                          (operator-name 'Thm54Mock.) (backend 'apple-metal)
+                          (factor-axes axes4)
+                          (baseline-config '((ax1 . 1) (ax2 . 1) (ax3 . 1) (ax4 . 1)))
+                          (peak-bandwidth-gb-s 200.0) (max-abs-err-budget 0.01)
+                          (max-tail-jitter-ratio max-jr) (target-tail-jitter-ratio 1.05)
+                          (.evaluate-candidate :=
+                           (lambda (cfg)
+                             (case (operator-config-ref cfg 'ax1 1)
+                               ((2) (make-operator-eval-report 'Thm54Mock. 'apple-metal cfg
+                                      compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                      max-abs-err: 0.001 nan-inf-count: 0
+                                      latency-us: 50.0 tail-latency-us: 80.0 achieved-gb-s: 120.0
+                                      memory-bytes: 1000000 launch-count: 1))
+                               ((3) (make-operator-eval-report 'Thm54Mock. 'apple-metal cfg
+                                      compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                      max-abs-err: 0.001 nan-inf-count: 0
+                                      latency-us: 40.0 tail-latency-us: 41.0 achieved-gb-s: 160.0
+                                      memory-bytes: 1000000 launch-count: 1))
+                               (else (make-operator-eval-report 'Thm54Mock. 'apple-metal cfg
+                                       compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                       max-abs-err: 0.001 nan-inf-count: 0
+                                       latency-us: 100.0 tail-latency-us: 103.0 achieved-gb-s: 80.0
+                                       memory-bytes: 1000000 launch-count: 1))))))))
+             (s-src (create-opt-session (mk-sp 1.80)))
+             (_0    (opt-step! s-src (make-opt-proposal 'p0 '((ax1 . 2)) "ep0-jittery" "" #t)))
+             (_rev  (opt-session-revise-constraint! s-src (mk-sp 1.15) constraint-label: "tighten-1.15"))
+             (_1    (opt-step! s-src (make-opt-proposal 'p1 '((ax1 . 3)) "ep1-calm" "" #t)))
+             (reg   (create-silicon-law-registry))
+             (harv  (silicon-law-registry-harvest-session! reg s-src))
+             (vals  (map silicon-law-record-axis-value (silicon-law-registry-laws reg))))
+        (check harv => 1)
+        (check vals => '(3))
+        ;; 33a(ii). Theorem 54(ii): Gain-ranked single-axis fallback (`ax4=2.85x`, `ax3=2.30x`) beats
+        ;;          low-gain earlier-declared axes (`ax1=1.04x`, `ax2=1.06x`) under `max-transfer-moves=3`!
+        (let* ((reg2 (create-silicon-law-registry)))
+          (silicon-law-registry-add! reg2 (make-silicon-law-record "L1" 'opA 'apple-metal 'ax1 'tiling 2 1.04 0.001 1.02 3 "sha1" "c1"))
+          (silicon-law-registry-add! reg2 (make-silicon-law-record "L2" 'opA 'apple-metal 'ax2 'occupancy 2 1.06 0.001 1.02 3 "sha2" "c2"))
+          (silicon-law-registry-add! reg2 (make-silicon-law-record "L3" 'opA 'apple-metal 'ax3 'memory-caching 2 2.30 0.001 1.02 3 "sha3" "c3"))
+          (silicon-law-registry-add! reg2 (make-silicon-law-record "L4" 'opA 'apple-metal 'ax4 'pipeline-sync 2 2.85 0.001 1.02 3 "sha4" "c4"))
+          (let* ((s-tgt (create-opt-session (mk-sp 1.15)))
+                 (mvs   (silicon-law-project-transfer-moves reg2 s-tgt 3)))
+            (check (length mvs) => 3)
+            (check (causal-frontier-move-overrides (cadr mvs)) => '((ax4 . 2)))
+            (check (causal-frontier-move-overrides (caddr mvs)) => '((ax3 . 2))))))
+      ;; 33b. Theorem 55: Quarantined fast ghost (25us) MUST NOT inflate empirical factor-cone multiplier,
+      ;;      AND an inadmissible incumbent MUST NOT certify `infeasible? = #t`!
+      (let* ((axes1 (list (make-operator-factor-axis 'tile '(64 96 128 256) 64 'tiling "tile")))
+             (sp20  (.o (:: @ [OperatorVerificationSpec.])
+                        (operator-name 'Thm55Mock.) (backend 'apple-metal)
+                        (factor-axes axes1) (baseline-config '((tile . 64)))
+                        (peak-bandwidth-gb-s 200.0) (max-abs-err-budget 0.01)
+                        (max-tail-jitter-ratio 1.15) (target-tail-jitter-ratio 1.05)
+                        (logical-unfused-bytes 1000000) (entropy-floor-bytes 1000000)
+                        (.evaluate-candidate :=
+                         (lambda (cfg)
+                           (case (operator-config-ref cfg 'tile 64)
+                             ((96) (make-operator-eval-report 'Thm55Mock. 'apple-metal cfg
+                                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                     max-abs-err: 0.001 nan-inf-count: 0
+                                     latency-us: 95.0 tail-latency-us: 98.0 achieved-gb-s: 85.0
+                                     memory-bytes: 1000000 launch-count: 1))
+                             ((128) (make-operator-eval-report 'Thm55Mock. 'apple-metal cfg
+                                      compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                      max-abs-err: 0.001 nan-inf-count: 0
+                                      latency-us: 25.0 tail-latency-us: 26.0 achieved-gb-s: 180.0
+                                      memory-bytes: 1000000 launch-count: 1))
+                             (else (make-operator-eval-report 'Thm55Mock. 'apple-metal cfg
+                                     compile-ok?: #t audit-ok?: #t parity-ok?: #t
+                                     max-abs-err: 0.001 nan-inf-count: 0
+                                     latency-us: 100.0 tail-latency-us: 103.0 achieved-gb-s: 80.0
+                                     memory-bytes: 1000000 launch-count: 1)))))))
+             (s20   (create-opt-session sp20)))
+        (opt-step! s20 (make-opt-proposal 'p96 '((tile . 96)) "calm-96" "" #t))
+        (opt-step! s20 (make-opt-proposal 'p128 '((tile . 128)) "fast-then-q" "" #t))
+        (causal-opt-mark-hw-quarantine! s20 '((tile . 128)) "metal3-hang")
+        (set! (opt-session-incumbent-config s20) '((tile . 96)))
+        (set! (opt-session-incumbent-report s20) (cadr (opt-session-eval-reports-rev s20)))
+        (let* ((calm-rep  (opt-session-incumbent-report s20))
+               (base-rep  (opt-session-baseline-report s20))
+               (snap-calm (glp-report->metric-snapshot sp20 calm-rep base-rep 95.0 98.0 98.0 0.001 0 0 7))
+               (cone-ok   (opt-assess-causal-factor-cone-infeasibility sp20 s20 snap-calm target-speedup: 1.80)))
+          (check (fl< (.@ cone-ok non-shannon-remaining-mult) 1.35) => #t)
+          (check (.@ cone-ok infeasible?) => #t))
+        ;; Now force incumbent jitter-inadmissible (`jr = 1.60 > 1.15`) -> MUST NOT certify infeasible!
+        (let ((jit-rep (make-operator-eval-report 'Thm55Mock. 'apple-metal '((tile . 96))
+                         compile-ok?: #t audit-ok?: #t parity-ok?: #t max-abs-err: 0.001 nan-inf-count: 0
+                         latency-us: 95.0 tail-latency-us: 152.0 achieved-gb-s: 85.0 memory-bytes: 1000000 launch-count: 1)))
+          (set! (opt-session-incumbent-report s20) jit-rep)
+          (let* ((snap-jit (glp-report->metric-snapshot sp20 jit-rep (opt-session-baseline-report s20)
+                                                        95.0 152.0 152.0 0.001 0 0 7))
+                 (cone-bad (opt-assess-causal-factor-cone-infeasibility sp20 s20 snap-jit target-speedup: 1.80)))
+            (check (.@ cone-bad infeasible?) => #f)
+            ;; 33c. Theorem 56: Tail-jitter-violating incumbent marks `ev-inc-*` unendorsed (`#f`)
+            ;;      and triggers `blocked-on-human` under `enable-ceiling-halt?: #f`!
+            (let-values (((g _hr _fcnt _lyap _det _snap)
+                          (opt-session->obligation-graph s20 max-tail-jitter-ratio: 1.15)))
+              (let* ((want-id (string-append "ev-inc-" (number->string (opt-session-iteration s20))))
+                     (inc-ev  (let lp ((es (.@ g evidence)))
+                                (cond ((null? es) #f)
+                                      ((string=? want-id (.@ (car es) evidence-id)) (car es))
+                                      (else (lp (cdr es)))))))
+                (check (not (not inc-ev)) => #t)
+                (check (.@ inc-ev endorsed?) => #f)))))))
   ))

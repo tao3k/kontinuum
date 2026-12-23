@@ -100,6 +100,9 @@ module epistemic_halt_calculus_lib {
     envelopeCalmAnchorAndTransferWins: int,
     filteredParetoGhostNonEclipseWins: int,
     hysteresisTranscriptFoldingWins: int,
+    envelopeHarvestAndGainRankedTransferWins: int,
+    filteredFactorConeGhostImmunityWins: int,
+    toggleIndependentAdmAndTailRecoveryWins: int,
   }
 
   type SafetyViolations = {
@@ -161,6 +164,9 @@ module epistemic_halt_calculus_lib {
     jitterBlindAnchorOrTransferLeaks: int,
     paretoGhostEclipseViolations: int,
     transcriptUnboundedOrThrashViolations: int,
+    inadmissibleHarvestOrDeclStarvations: int,
+    ghostConeInflationOrInadmCerts: int,
+    toggleAdmBypassOrJitterBlindEndorsements: int,
   }
 
   pure def cfgDigest(coding: int, tg: int): int = coding * 10 + tg
@@ -449,6 +455,41 @@ module epistemic_halt_calculus_lib {
   pure def hysteresisNextTurnCompacts(retainedChars: int, deltaChars: int, budget: int): bool =
     (retainedChars + deltaChars) > budget
 
+  // Source-Spec-Envelope Harvest Gate & Gain-Ranked Multi-Axis Transfer (Kontinuum Thm 54)
+  pure def soundHarvestTrialAdmitted(
+    passBasic: bool, gainOk: bool, hwQ: bool, sealed3: bool,
+    obsErrMilli: int, rdBudMilli: int, obsJrMilli: int, maxJrMilli: int
+  ): bool =
+    passBasic and gainOk and not(hwQ) and sealed3 and
+    (obsErrMilli <= rdBudMilli) and ((maxJrMilli <= 1000) or (obsJrMilli <= maxJrMilli))
+
+  pure def soundGainRankedFirstFallbackId(
+    id1: int, gain1: int, jr1: int, id2: int, gain2: int, jr2: int
+  ): int =
+    if (gain2 > gain1 or (gain2 == gain1 and jr2 < jr1)) id2 else id1
+
+  // Quarantine- & Envelope-Filtered Causal Factor-Cone Calibration (Kontinuum Thm 55)
+  pure def soundEmpConeSampleEligible(
+    cleanBasic: bool, hwQ: bool, obsErrMilli: int, rdBudMilli: int, obsJrMilli: int, maxJrMilli: int
+  ): bool =
+    cleanBasic and not(hwQ) and (obsErrMilli <= rdBudMilli) and
+    ((maxJrMilli <= 1000) or (obsJrMilli <= maxJrMilli))
+
+  pure def soundFilteredConeMultMilli(priorMilli: int, eligible: bool, obsGainMilli: int): int =
+    if (eligible) empiricalAxisMultMilli(priorMilli, obsGainMilli) else 1300
+
+  pure def soundConeInfeasibleGuard(incJointAdm: bool, targetSpMilli: int, uCausalMilli: int): bool =
+    incJointAdm and (targetSpMilli > uCausalMilli)
+
+  // Ceiling-Toggle-Independent Admissibility & Tail Recovery (Lab Thm 24 / Kontinuum Thm 56)
+  pure def soundToggleIndependentAllAdm(
+    enableCeil: bool, hasSnap: bool, ceilAdm: bool, snapAdm: bool
+  ): bool =
+    if (not(hasSnap)) true else if (enableCeil) ceilAdm else snapAdm
+
+  pure def soundTogglePlateauCode(allAdm: bool, openPlateau: bool): int =
+    if (allAdm and openPlateau) 1 else if (not(allAdm) and openPlateau) 2 else 0
+
   pure val initCore: LoopCore = {
     incCoding: 1, incTg: 2, incLatUs: 188, incAllAdm: true, incDigest: cfgDigest(1, 2),
     inFlightTurns: 0, rollbackPending: false, quarantinedDigests: Set(),
@@ -488,6 +529,8 @@ module epistemic_halt_calculus_lib {
     quarantineLawRevocationsIsolated: 0, jointRdTailRevDemotions: 0,
     multiAnchorCascadeLivenessWins: 0, envelopeCalmAnchorAndTransferWins: 0,
     filteredParetoGhostNonEclipseWins: 0, hysteresisTranscriptFoldingWins: 0,
+    envelopeHarvestAndGainRankedTransferWins: 0, filteredFactorConeGhostImmunityWins: 0,
+    toggleIndependentAdmAndTailRecoveryWins: 0,
   }
 
   pure val initSaf: SafetyViolations = {
@@ -516,6 +559,8 @@ module epistemic_halt_calculus_lib {
     revokedQuarantineLawLeaks: 0, jitteryIncumbentRevBypasses: 0,
     exhaustedPrimaryAnchorStarvations: 0, jitterBlindAnchorOrTransferLeaks: 0,
     paretoGhostEclipseViolations: 0, transcriptUnboundedOrThrashViolations: 0,
+    inadmissibleHarvestOrDeclStarvations: 0, ghostConeInflationOrInadmCerts: 0,
+    toggleAdmBypassOrJitterBlindEndorsements: 0,
   }
 
   pure def allSafetyZero(s: SafetyViolations): bool = and {
@@ -548,6 +593,8 @@ module epistemic_halt_calculus_lib {
     s.revokedQuarantineLawLeaks == 0, s.jitteryIncumbentRevBypasses == 0,
     s.exhaustedPrimaryAnchorStarvations == 0, s.jitterBlindAnchorOrTransferLeaks == 0,
     s.paretoGhostEclipseViolations == 0, s.transcriptUnboundedOrThrashViolations == 0,
+    s.inadmissibleHarvestOrDeclStarvations == 0, s.ghostConeInflationOrInadmCerts == 0,
+    s.toggleAdmBypassOrJitterBlindEndorsements == 0,
   }
 
   pure def allAdversarialCornersReached(t: AdversarialTelemetry): bool = and {
@@ -587,5 +634,7 @@ module epistemic_halt_calculus_lib {
     t.quarantineLawRevocationsIsolated >= 1, t.jointRdTailRevDemotions >= 1,
     t.multiAnchorCascadeLivenessWins >= 1, t.envelopeCalmAnchorAndTransferWins >= 1,
     t.filteredParetoGhostNonEclipseWins >= 1, t.hysteresisTranscriptFoldingWins >= 1,
+    t.envelopeHarvestAndGainRankedTransferWins >= 1, t.filteredFactorConeGhostImmunityWins >= 1,
+    t.toggleIndependentAdmAndTailRecoveryWins >= 1,
   }
 }

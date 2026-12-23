@@ -158,20 +158,41 @@
             (lp (cdr as))
             #f))))))
 
-;; Empirical Ceteris-Paribus Axis Gain Ratio (`FrontierAndConfirmation.lean` Theorem 43):
-;; Scans admissible reports in `reports` for ceteris-paribus pairs differing ONLY on
-;; `target-nm`, returning the max observed latency ratio `g_obs >= 1.0` (or `#f` if none).
-(def (%hte-empirical-axis-gain axes reports target-nm)
+;; Joint Spec-Envelope & Hardware-Quarantine Eligibility (Theorem 55):
+;; Rejects quarantined, RD-violating, and active-tail-jitter-violating reports so
+;; dead or inadmissible ghosts can NEVER inflate empirical factor-cone bounds!
+(def (%hte-report-admissible? spec (sess : opt-session) (r : OperatorEvalReport)) => :boolean
+  (let* ((axes   (.@ spec factor-axes))
+         (rd-bud (exact->inexact (.@ spec max-abs-err-budget)))
+         (max-jr (if (.slot? spec 'max-tail-jitter-ratio)
+                   (exact->inexact (.@ spec max-tail-jitter-ratio))
+                   1.0))
+         (lat    (exact->inexact (OperatorEvalReport-latency-us r)))
+         (t-in   (exact->inexact (OperatorEvalReport-tail-latency-us r)))
+         (p99    (if (fl> t-in 0.0) (flmax lat t-in) lat))
+         (jr     (if (fl> lat 1e-6) (fl/ p99 lat) 1.0))
+         (rcfg   (operator-config-merge axes (OperatorEvalReport-config-alist r) '())))
+    (if (and (OperatorEvalReport-compile-ok? r)
+             (OperatorEvalReport-audit-ok? r)
+             (OperatorEvalReport-parity-ok? r)
+             (fx= (OperatorEvalReport-nan-inf-count r) 0)
+             (fl> lat 0.0)
+             (not (causal-opt-hw-quarantined? sess rcfg))
+             (fl<= (exact->inexact (OperatorEvalReport-max-abs-err r)) rd-bud)
+             (or (fl<= max-jr 1.0) (fl<= jr max-jr)))
+      #t #f)))
+
+;; Empirical Ceteris-Paribus Axis Gain Ratio (`FrontierAndConfirmation.lean` Thm 43 &
+;; `TransferAndEnvelopeSafety.lean` Thm 55):
+;; Scans ONLY live non-quarantined, spec-envelope-admissible reports in `reports` for
+;; ceteris-paribus pairs differing ONLY on `target-nm`, returning `g_obs >= 1.0` (or `#f`).
+(def (%hte-empirical-axis-gain spec (sess : opt-session) axes reports target-nm)
   (let ((adm (let lp ((rs reports) (acc '()))
                (if (null? rs)
                  acc
                  (let ((r (car rs)))
                    (if (and (OperatorEvalReport? r)
-                            (OperatorEvalReport-compile-ok? r)
-                            (OperatorEvalReport-audit-ok? r)
-                            (OperatorEvalReport-parity-ok? r)
-                            (fx= (OperatorEvalReport-nan-inf-count r) 0)
-                            (fl> (exact->inexact (OperatorEvalReport-latency-us r)) 0.0))
+                            (%hte-report-admissible? spec sess r))
                      (lp (cdr rs) (cons r acc))
                      (lp (cdr rs) acc)))))))
     (let lp-i ((xs adm) (best #f))
@@ -194,8 +215,8 @@
                     (lp-j (cdr ys) (if cur-best (flmax cur-best g) g)))
                   (lp-j (cdr ys) cur-best))))))))))
 
-(def (%hte-probed-axis-mult axes reports nm kind)
-  (let ((g-obs (%hte-empirical-axis-gain axes reports nm)))
+(def (%hte-probed-axis-mult spec (sess : opt-session) axes reports nm kind)
+  (let ((g-obs (%hte-empirical-axis-gain spec sess axes reports nm)))
     (if (real? g-obs)
       (flmin (%hte-axis-prior-mult kind)
              (flmax 1.12 (fl* 1.08 (exact->inexact g-obs))))
@@ -219,15 +240,14 @@
   (let* ((axes     (.@ spec factor-axes))
          (inc-cfg  (opt-session-incumbent-config sess))
          (inc-rep  (opt-session-incumbent-report sess))
-         (inc-adm? (and (OperatorEvalReport-compile-ok? inc-rep)
-                        (OperatorEvalReport-audit-ok? inc-rep)
-                        (OperatorEvalReport-parity-ok? inc-rep)
-                        (fx= (OperatorEvalReport-nan-inf-count inc-rep) 0)))
+         (inc-adm? (%hte-report-admissible? spec sess inc-rep))
          (sp-inc   (exact->inexact (.ref snap 'speedup-vs-base)))
          (eta-pct  (exact->inexact (.ref snap 'shannon-channel-efficiency-pct))))
     (let lp ((as axes) (prod 1.0) (unprobed-structural? #f))
       (if (null? as)
-        (if unprobed-structural?
+        ;; Never certify causal-cone infeasibility from an unprobed structural axis
+        ;; OR an inadmissible incumbent (RD/tail-jitter/quarantine breach, Theorem 55)!
+        (if (or unprobed-structural? (not inc-adm?))
           (ge.assess-causal-factor-cone-infeasibility
            incumbent-speedup: sp-inc
            shannon-efficiency-pct: eta-pct
@@ -263,7 +283,7 @@
                   (let ((m (if probed-non-def?
                              (if struct-ns?
                                1.30
-                               (%hte-probed-axis-mult axes (opt-session-eval-reports-rev sess) nm kind))
+                               (%hte-probed-axis-mult spec sess axes (opt-session-eval-reports-rev sess) nm kind))
                              (%hte-axis-prior-mult kind))))
                     (lp (cdr as) (fl* prod m) unp?)))
                  (has-untried-def?
