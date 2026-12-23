@@ -16,6 +16,8 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-mid-decode-evict-defer-to-quiescent?)
         (only-in :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
                  empirical-bayes-beta-lcb-bp
                  schmitt-core-admitted?
@@ -32,6 +34,7 @@
         "device-program.ss"
         "wavefront-residency-algebra.ss"
         "pre-wired-transient-staging.ss"
+        (only-in "pre-wired-split-moe-ops.ss" pre-wired-split-t2-direct-ready?)
         "pre-wired-expert-slab-driver.ss"
         "expert-overlay-loader.ss"
         (only-in "layer-residency-pipeline.ss" current-silence-warm-yield?-fn))
@@ -389,6 +392,8 @@
   (let ((stg-raw (pre-wired-expert-slab-driver-staging drv)))
     (if (or (pre-wired-expert-slab-driver-closed? drv)
             (pre-wired-expert-slab-driver-inram-strided? drv)
+            (slab-mid-decode-evict-defer-to-quiescent?
+              (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv)) #f)
             (not (pre-wired-transient-staging? stg-raw)))
       0
       (let* ((stg  (:- stg-raw pre-wired-transient-staging))

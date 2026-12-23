@@ -539,6 +539,47 @@ theorem ce_16slot_clamp_starves_warm_premount_on_turn1 :
 #print axioms smh2e_warm_premount_preserves_dynamic_reserve_and_ram_bound
 #print axioms ce_16slot_clamp_starves_warm_premount_on_turn1
 
+-- ============================================================================
+-- 7. Post-Load Calm WARM Premount Headroom Law (`SMH-2f`)
+-- ============================================================================
+
+/-- Live post-load `WARM` premount admissibility: requires Over-RAM quiescent regime,
+    strictly positive headroom-bounded `qcap > 0` (already computed above `floorMib = 3072`
+    with `sdiv >= 2`), zero live kernel pressure (`qprs == 0`), and zero swapouts (`qswp == 0`). -/
+def warmPremountLiveAdmissible
+    (r : Stratum2Regime) (qcap qprs qswp availMib floorMib : Nat) : Bool :=
+  overramQuiescentResidencyAdmissible r &&
+  decide (qcap > 0) &&
+  decide (qprs = 0) &&
+  decide (qswp = 0) &&
+  decide (availMib > floorMib)
+
+theorem smh2f_warm_premount_fails_closed_on_pressure_swap_or_low_ram
+    (r : Stratum2Regime) (qcap qprs qswp availMib floorMib : Nat)
+    (hBad : qprs > 0 ∨ qswp > 0 ∨ availMib <= floorMib) :
+    warmPremountLiveAdmissible r qcap qprs qswp availMib floorMib = false := by
+  unfold warmPremountLiveAdmissible
+  rcases hBad with hP | hS | hLow
+  · have : decide (qprs = 0) = false := by simp [Nat.ne_of_gt hP]
+    simp [this]
+  · have : decide (qswp = 0) = false := by simp [Nat.ne_of_gt hS]
+    simp [this]
+  · have : decide (availMib > floorMib) = false := by simp [Nat.not_lt.mpr hLow]
+    simp [this]
+
+/-- Counterexample: Unallocated-RAM `qfloor = 32768 - 21300 = 11468 MiB` falsely skips
+    WARM premount when post-load `avail = 10800 MiB` (`7728 MiB` calm free headroom above
+    `3072 MiB` safety floor, `qprs = 0`, `qswp = 0`), forcing Turn 1 into 40-sync micro-waves. -/
+theorem ce_unallocated_qfloor_false_negative_skips_calm_warm_premount :
+    let unallocQfloor := 32768 - 21300
+    let postLoadAvail := 10800
+    (postLoadAvail >= unallocQfloor) = false ∧
+    warmPremountLiveAdmissible .elasticOverramVmmPool 48 0 0 postLoadAvail 3072 = true := by
+  decide
+
+#print axioms smh2f_warm_premount_fails_closed_on_pressure_swap_or_low_ram
+#print axioms ce_unallocated_qfloor_false_negative_skips_calm_warm_premount
+
 #eval IO.println "=== LEANPOO_SMH_2_GREEN ==="
 
 end Kontinuum.ShannonEntropyBpat.OverramResidencyWakeAndRecurrentOpenSpanLaw

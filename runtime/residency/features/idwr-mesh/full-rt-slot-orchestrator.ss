@@ -140,7 +140,8 @@
                  host-hw-available-ram-bytes host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib host-memory-telemetry-gpu-working-set-cap-mib
                  host-memory-telemetry-effective-avail-mib host-memory-telemetry-swap-used-mib
-                 host-memory-telemetry-kernel-pressure-level)
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists? host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
@@ -695,14 +696,15 @@
                                                                     (fxmin tgt rq))
                                                                   0))
                                                           (qtel   (host-os-detailed-memory-telemetry))
-                                                          (qram   (fxmax 2048 (host-memory-telemetry-total-ram-mib qtel)))
-                                                          (qgcap  (host-memory-telemetry-gpu-working-set-cap-mib qtel))
-                                                          (qfloor (adaptive-os-floor-mib qram qgcap)))
+                                                          (qprs   (host-memory-telemetry-kernel-pressure-level qtel))
+                                                          (qswp   (host-memory-telemetry-swapout-pages-per-s qtel)))
+                                                     ;; `SMH-2f`: `qcap > 0` already enforces live headroom above
+                                                     ;; `quiescent-free-fill-headroom-floor-mib` (`3072 MiB`) with `sdiv >= 2`;
+                                                     ;; guard strictly on fresh live pressure & swapouts (`0` false-negative skips).
                                                      (when (and (not (%should-yield?))
                                                                 (idwr-plan-overram-quiescent-residency? wplan2)
                                                                 (fx> qcap 0)
-                                                                (>= (full-rt-live-avail-ram-mb) qfloor)
-                                                                (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                                                (wave-gov-quiescent-promote-admissible? #t qswp qprs))
                                                        (epistemic-session-premount-hydrated-topic-slots! prog qcap)
                                                        (pre-wired-expert-slab-driver-quiescent-promote! pdrv qcap))
                                                      (when (%should-yield?) (set! ph-yield? #t))))))

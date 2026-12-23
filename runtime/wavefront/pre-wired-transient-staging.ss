@@ -16,9 +16,8 @@
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
-        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
-                 slab-short-fpv-single-cb-admissible?
-                 slab-calm-cbf-extra-reserve-mib)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-os-process-rss-bytes)
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-short-fpv-single-cb-admissible? slab-calm-cbf-extra-reserve-mib slab-overram-safe-hcap-mib slab-direct-nocache-session-credit-mib)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
@@ -30,8 +29,7 @@
                  actor-staging-direct-nocache-vm-map-free?
                  +actor-staging-nvme-stripe-bytes+
                  actor-staging-stripe-count)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count host-process-current-pid)
         (only-in "./actor-staging-overlap.ss"
                  actor-staging-overlap-dispatch!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib overram-calm-burst-upper-cap)
@@ -382,7 +380,8 @@
        (freq-alist : :t := #f)
        batch:       (batch : :fixnum := 1)
        is-prefill?: (is-prefill? : :boolean := #f)
-       fused-spine?: (fused-spine? : :boolean := #f))
+       fused-spine?: (fused-spine? : :boolean := #f)
+       defer-evict-to-quiescent?: (defer-evict-to-quiescent? : :boolean := #f))
   (let* ((slots  (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
          (e2s    (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
          (hcnts  (pre-wired-pool-state-hot-counts pool))
@@ -498,7 +497,7 @@
                        (vic-dt? (and (fx>= vic-e 0) (not (fx= (s32vector-ref dtv-l vic-e) 0))))
                        (dwaves  (s32vector-ref wtc-l e))
                        (hc-act  (cond
-                                  ((not vic-sl) 'stage-transient-bypass)
+                                  ((or defer-evict-to-quiescent? (not vic-sl)) 'stage-transient-bypass)
                                   ((and boost?
                                         (wave-gov-b1-promotion-admissible?
                                           pf? batch (pre-wired-transient-staging-wave-promotes stg) dwaves
@@ -920,24 +919,24 @@
        (dkvmib : :fixnum) (smib : :fixnum) (um2a-fl : :fixnum) cap-ovr)
   (let* ((tel    (host-os-detailed-memory-telemetry))
          (tram   (host-memory-telemetry-total-ram-mib tel))
-         (eavail (fxmin tram (fx+ (host-memory-telemetry-effective-avail-mib tel) (fx+ dkvmib smib))))
          (press  (host-memory-telemetry-kernel-pressure-level tel))
          (swp    (host-memory-telemetry-swapout-pages-per-s tel))
+         (cev?   (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))
+         (dnc?   (actor-staging-direct-nocache-vm-map-free? cev? #t))
+         (srss   (:- (quotient (max 0 (host-os-process-rss-bytes (host-process-current-pid))) 1048576) :fixnum))
+         (eavail (fxmin tram (fx+ (host-memory-telemetry-effective-avail-mib tel) (slab-direct-nocache-session-credit-mib (fx+ dkvmib smib) srss press swp dnc?))))
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
-         (cev?   (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))
-         (xres   (slab-calm-cbf-extra-reserve-mib
-                   (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib)
-                   press swp cev?
-                   (actor-staging-direct-nocache-vm-map-free? cev? #t)))
+         (ehcap  (slab-overram-safe-hcap-mib hcap cev?))
+         (xres   (slab-calm-cbf-extra-reserve-mib (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib) press swp cev? dnc?))
          (sbud   (live-adaptive-envelope-budget-mib
-                   tram eavail margin hcap um2a-fl press swp
+                   tram eavail margin ehcap um2a-fl press swp
                    (:- (.@ ChatWaveConvergenceSpec. envelope-clean-share-pct) :fixnum)
                    (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
                    (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) xres)
                    (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
-         (be-bud (overram-consistent-be-cap-budget-mib sbud um2a-fl hcap))
+         (be-bud (overram-consistent-be-cap-budget-mib sbud um2a-fl ehcap))
          (be-cap (let* ((bn (fxmax 4 (fxmin 32 (active-headroom-moe-burst-normal))))
                         (bw (fxmax 2 (fxmin bn (active-headroom-moe-burst-warn))))
                         (bm (cond ((or (fx>= press 2) (fx> swp 0)) 1) ((fx= press 1) bw) (else bn)))

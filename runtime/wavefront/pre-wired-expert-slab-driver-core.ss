@@ -12,6 +12,7 @@
                  +staging-ring-max-credits+
                  staging-ring-credit-inc)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile host-uma-probe-gguf-weight-profile host-uma-weight-profile-active-working-set-mib)
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-mid-decode-evict-defer-to-quiescent?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/holographic-residency-corouting
         :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv :tao3k/kontinuum/std/lease/tight-causality-cold-convergence :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-is-prefill-wave? wave-gov-tape-cache-target wave-gov-residency-invariant-row-prune)
@@ -276,7 +277,8 @@
          (gx-dn (%ceil-div H 4)))
     (let-values (((res-e trans-e bind-plans unbind-sl)
                   (pre-wired-transient-plan-layer-wave!
-                    stg pool li eids-list wave-ep #f batch: 1 is-prefill?: #f)))
+                    stg pool li eids-list wave-ep #f batch: 1 is-prefill?: #f
+                    defer-evict-to-quiescent?: (slab-mid-decode-evict-defer-to-quiescent? (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv)) #f))))
       (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
       (let ((stage-e2s (and (pair? trans-e)
                             (pre-wired-split-stage-chunk-with-preadvise!
@@ -458,7 +460,8 @@
            (plan-ep  (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1)))
       (let-values (((res-e trans-e bind-plans unbind-sl)
                     (pre-wired-transient-plan-layer-wave!
-                      stg pool li ord-eids plan-ep freq-al batch: B is-prefill?: pf? fused-spine?: fused?)))
+                      stg pool li ord-eids plan-ep freq-al batch: B is-prefill?: pf? fused-spine?: fused?
+                      defer-evict-to-quiescent?: (slab-mid-decode-evict-defer-to-quiescent? (and (not pf?) (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv))) #f))))
         (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
         (let* ((tchunks (if (null? trans-e) (list '()) (pre-wired-transient-chunk-by-n trans-e sc)))
                (nw      (length tchunks))

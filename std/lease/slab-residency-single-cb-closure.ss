@@ -63,6 +63,9 @@
   slab-inram-shared-chunk-admissible?
   slab-split-ind-proportional-max-misses
   slab-calm-cbf-extra-reserve-mib
+  slab-overram-safe-hcap-mib
+  slab-direct-nocache-session-credit-mib
+  slab-mid-decode-evict-defer-to-quiescent?
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -682,6 +685,41 @@
       (if direct-nocache? (fxquotient r 4) (fxquotient r 2))
       r)))
 
+;; Scale-invariant Over-RAM GPU working-set budget ceiling (`OR-CBF-2` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`): reserves >= 52% of `hcap`
+;; (`21300 -> 10224 MiB` on 32 GiB UMA) for OS/Metal heap + MTP/KV + Fisher 5:4
+;; overhang on Over-RAM (`DeltaSwapouts = 0`), while leaving In-RAM untouched.
+(def (slab-overram-safe-hcap-mib
+       (hcap-mib : :fixnum)
+       (cold-evict? : :boolean)) => :fixnum
+  (let ((h (fxmax 0 hcap-mib)))
+    (if cold-evict?
+      (fxquotient (fx* h 48) 100)
+      h)))
+
+;; Bounded self-process RSS session credit (`OR-CBF-3`): credits only THIS worker's
+;; already-allocated Metal/KV/MTP footprint (`<= self-rss-mib` and `<= base + 1536`)
+;; under calm direct `F_NOCACHE` regimes (`press == 0 && swp == 0`), failing closed to `base`.
+(def (slab-direct-nocache-session-credit-mib
+       (base-mib : :fixnum)
+       (self-rss-mib : :fixnum)
+       (press : :fixnum)
+       (swp : :fixnum)
+       (direct-nocache? : :boolean)) => :fixnum
+  (let ((b (fxmax 0 base-mib)))
+    (if (and direct-nocache? (fx<= press 0) (fx<= swp 0) (fx> self-rss-mib b))
+      (fxmin self-rss-mib (fx+ b 1536))
+      b)))
+
+;; Zero-Eviction Mid-Decode Tier-2 Direct Bypass (`SMH-2g` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
+;; defers full-Tier-1 replacement evictions to the quiescent post-turn promoter
+;; whenever GPU-direct Tier-2 is active during decode (`0` mid-decode IOMMU stalls!).
+(def (slab-mid-decode-evict-defer-to-quiescent?
+       (t2-direct-ready? : :boolean)
+       (is-quiescent? : :boolean)) => :boolean
+  (and t2-direct-ready? (not is-quiescent?)))
+
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
@@ -724,4 +762,6 @@
   prefill-handoff-fill-cap:  slab-prefill-handoff-free-fill-cap
   inram-shared-chunk-ok?:    slab-inram-shared-chunk-admissible?
   split-ind-prop-misses:     slab-split-ind-proportional-max-misses
-  calm-cbf-extra-reserve:    slab-calm-cbf-extra-reserve-mib)
+  calm-cbf-extra-reserve:    slab-calm-cbf-extra-reserve-mib
+  overram-safe-hcap:         slab-overram-safe-hcap-mib
+  mid-decode-defer-evict?:   slab-mid-decode-evict-defer-to-quiescent?)

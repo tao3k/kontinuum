@@ -14,7 +14,11 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
         :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
-        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra)
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-overram-safe-hcap-mib
+                 slab-direct-nocache-session-credit-mib
+                 slab-mid-decode-evict-defer-to-quiescent?))
 
 (export tier2-direct-split-ind-and-batch-1cb-pbt-test)
 
@@ -104,4 +108,26 @@
         (let-values (((ke kw zw cd ren?) (ect-moe-spec-row-resident-prune '(1 3 4) '(0.2 0.5 0.3) e2s)))
           (check ke => '(3))
           (check cd => 2)
-          (check (< (abs (- (car kw) 1.0)) 1e-5) => #t))))))
+          (check (< (abs (- (car kw) 1.0)) 1e-5) => #t))))
+
+    (test-case "SMH-2g Mid-Decode Tier-2 Bypass, OR-CBF-2 48% hcap, OR-CBF-3 Self-RSS Credit & OR-L2-2 Tier-2 Expansion"
+      ;; SMH-2g: Active decode with GPU-direct Tier-2 defers Tier-1 evictions to quiescent promoter
+      (check (slab-mid-decode-evict-defer-to-quiescent? #t #f) => #t)
+      (check (slab-mid-decode-evict-defer-to-quiescent? #t #t) => #f)
+      (check (slab-mid-decode-evict-defer-to-quiescent? #f #f) => #f)
+      (check (slab-mid-decode-evict-defer-to-quiescent? #f #t) => #f)
+      (check (pre-wired-split-t2-direct-ready? #f) => #f)
+      ;; OR-CBF-2: Over-RAM safe hcap ceiling preserves 52% non-slab wired headroom while leaving In-RAM untouched
+      (check (slab-overram-safe-hcap-mib 21300 #t) => 10224)
+      (check (slab-overram-safe-hcap-mib 21300 #f) => 21300)
+      (check (slab-overram-safe-hcap-mib 10650 #t) => 5112)
+      (check (slab-overram-safe-hcap-mib 0 #t) => 0)
+      ;; OR-CBF-3: Bounded self-RSS session credit fails closed on pressure, swap, or non-direct mode
+      (check (slab-direct-nocache-session-credit-mib 3253 5589 0 0 #t) => 4789)
+      (check (slab-direct-nocache-session-credit-mib 3253 4000 0 0 #t) => 4000)
+      (check (slab-direct-nocache-session-credit-mib 3253 5589 1 0 #t) => 3253)
+      (check (slab-direct-nocache-session-credit-mib 3253 5589 0 1 #t) => 3253)
+      (check (slab-direct-nocache-session-credit-mib 3253 5589 0 0 #f) => 3253)
+      ;; OR-L2-2: Generous Over-RAM (slack >= 6500 MiB) expands Tier-2 ring to 480 slots inside budget
+      (check (pre-wired-select-overram-l2-stage-cap 3150 10224 40 89 256 8 1856000 2250000 min-sc: 48) => 480)
+      (check (pre-wired-select-overram-l2-stage-cap 3150 9225 40 84 256 8 1856000 2250000 min-sc: 48) => 320))))
