@@ -42,6 +42,7 @@
   frspec-head-size
   adaptive-frspec-k
   draft-frspec-k
+  logits-buf-bytes
   effective-block-size
   initial-active-block-size
   horizon-realized-demand
@@ -300,8 +301,13 @@
 (def (draft-frspec-k
        (k-target   : :fixnum)
        (vocab-size : :fixnum)
-       (draft-cap  : :fixnum := 32768)) => :fixnum
+       (draft-cap  : :fixnum := 65536)) => :fixnum
   (fn.dflash-draft-frspec-k k-target vocab-size draft-cap))
+
+(def (logits-buf-bytes
+       (block-size : :fixnum)
+       (kfr-draft  : :fixnum)) => :fixnum
+  (fn.dflash-logits-buf-bytes block-size kfr-draft))
 
 (def (target-lmhead-shortlist-admissible?
        (cert-rank : :fixnum)

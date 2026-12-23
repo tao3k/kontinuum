@@ -88,7 +88,7 @@
                    (tp e.taps)
                    (ckpt-blk (dflash-ckpt-config-block-size cfg))
                    (eff-blk  (dflash-effective-block-size e.block-size ckpt-blk))
-                   (kfr-draft0 (dflash-draft-frspec-k e.K-fr (eagle-hidden-taps-vocab-size tp)))
+                   (kfr-draft0 (dflash-draft-frspec-k e.K-fr (eagle-hidden-taps-vocab-size tp) e.K-fr-draft))
                    (can-fr-q4? (and (not e.use-full-vocab?) (fx>= e.p-q4-lin-m8 0) (fx>= e.p-q4-lin-m16 0) (fx= (fxmodulo H 64) 0)
                                     (or (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H kfr-draft0 (fx>= e.p-frspec-pack 0) #t)
                                         (and (fx>= e.p-embed 0) (fx>= e.p-f32-q4 0) (fx>= e.p-pack-q4gpu 0)))))

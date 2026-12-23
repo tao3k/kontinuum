@@ -37,6 +37,7 @@
   inram-bg-advise-launch-admissible?
   dflash-horizon-tail-gain-milli
   dflash-draft-frspec-k
+  dflash-logits-buf-bytes
   tiered-bilingual-prefix-counts
   inram-stage-slot-clone-key-admissible?
   inram-ind-cache-stage-slot-clone-key-admissible?

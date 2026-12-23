@@ -47,6 +47,7 @@
   inram-bg-advise-launch-admissible?
   dflash-horizon-tail-gain-milli
   dflash-draft-frspec-k
+  dflash-logits-buf-bytes
   tiered-bilingual-prefix-counts
   inram-stage-slot-clone-key-admissible?
   inram-ind-cache-stage-slot-clone-key-admissible?
@@ -512,22 +513,27 @@
             acc
             (lp (fx+ i 1) (mm cur p) (fx+ acc cur))))))))
 
-;; Pure Lean-bound Decoupled Dual-Capacity FR-Spec Shortlist Law
-;; (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 1):
+;; Pure Lean-bound Decoupled Dual-Capacity FR-Spec Shortlist & Zero-Overshoot Logits Law
+;; (`FullCoverage64kDraftShortlistAndLogitsBoundLaw.lean` Sections 1 & 3):
 ;; preserves `k-target` (`>= V/3`) verbatim for coverage-exact target LM-head while
-;; bounding the drafter `Q4_0_GPU` projection & top-k table to a 64-aligned cap in
-;; `[16384, 32768]` (default `32768`, exact identity when `k-target <= eff-cap`).
+;; sizing the packed `Q4_0_GPU` drafter table to a 64-aligned cap in `[16384, 65536]`
+;; (default `65536`: exact `32` hardware top-k splits, 100% bilingual ASCII core + 3.3x CJK core).
 (def (dflash-draft-frspec-k
        (k-target   : :fixnum)
        (vocab-size : :fixnum)
-       (draft-cap  : :fixnum := 32768)) => :fixnum
-  (let* ((eff-cap  (fx* (fxquotient (clamp-fx draft-cap 16384 32768) 64) 64))
+       (draft-cap  : :fixnum := 65536)) => :fixnum
+  (let* ((eff-cap  (fx* (fxquotient (clamp-fx draft-cap 16384 65536) 64) 64))
          (bounded  (fxmax 0 (fxmin k-target vocab-size)))
          (aligned  (fx* (fxquotient bounded 64) 64)))
     (cond
       ((fx< aligned 256) (fxmin bounded eff-cap))
       ((fx<= aligned eff-cap) aligned)
       (else eff-cap))))
+
+(def (dflash-logits-buf-bytes
+       (block-size : :fixnum)
+       (kfr-draft  : :fixnum)) => :fixnum
+  (fx* (fx* (fxmax 1 block-size) (fxmax 1 kfr-draft)) 4))
 
 ;; Pure Lean-bound Tier-0 Bilingual Prefix Split Law
 ;; (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 1):

@@ -48,24 +48,26 @@
 (def tiered-bilingual-draft-shortlist-and-stage-slot-tail-closure-pbt-test
   (test-suite "TieredBilingualDraftShortlistAndStageSlotTailClosureLaw"
 
-    (test-case "Section 1a: Decoupled K_draft=32768 bounds, identity, and 83+ MiB RAM savings"
-      (check (dflash-draft-frspec-k 88064 262144) => 32768)
+    (test-case "Section 1a: Decoupled K_draft bounds (32K explicit & 64K default), identity, and RAM savings"
+      (check (dflash-draft-frspec-k 88064 262144) => 65536)
+      (check (dflash-draft-frspec-k 88064 262144 32768) => 32768)
+      (check (dflash-frspec-dynamic-head-size 65536) => 63488)
       (check (dflash-frspec-dynamic-head-size 32768) => 30720)
       (check (target-lmhead-shortlist-coverage-admissible? 0 #f #f #t #f 88064 262144) => #t)
       (for-each
         (lambda (k)
           (check (dflash-draft-frspec-k k 262144) => k))
-        '(256 1024 8192 16384 24576 32768))
-      (let-values (((t0-asc t0-cjkN) (tiered-bilingual-prefix-counts 30720 10 256 4096 50000 27000)))
-        (check (>= t0-asc 15000) => #t)
-        (check (>= t0-cjkN 10000) => #t)
-        (check (+ 10 256 4096 t0-asc t0-cjkN) => 30720))
+        '(256 1024 8192 16384 24576 32768 49152 65536))
+      (let-values (((t0-asc t0-cjkN) (tiered-bilingual-prefix-counts 63488 10 256 4096 24084 45794)))
+        (check t0-asc => 24084)
+        (check (>= t0-cjkN 34000) => #t)
+        (check (+ 10 256 4096 t0-asc t0-cjkN) => 63488))
       (let* ((q4-bytes (lambda (k h) (* (quotient (+ k 31) 32) (quotient h 64) 1152)))
              (b-tgt (q4-bytes 88064 2816))
-             (b-drf (q4-bytes 32768 2816)))
-        (check b-drf => 51904512)
+             (b-drf (q4-bytes 65536 2816)))
+        (check b-drf => 103809024)
         (check b-tgt => 139493376)
-        (check (> (- b-tgt b-drf) (* 83 1048576)) => #t)))
+        (check (> (- b-tgt b-drf) (* 34 1048576)) => #t)))
 
     (test-case "Section 1b: emmu-shortlist-build-ranked-core places BOTH ASCII and multi-char CJK inside Tier-0 prefix"
       ;; Synthetic 40K vocab with raw bytes (0..255), cjk-single (256..1255), ascii (1256..21255),

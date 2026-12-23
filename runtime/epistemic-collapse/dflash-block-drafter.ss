@@ -68,7 +68,7 @@
         dflash-fused-ground-diffusion-admissible?
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
-        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-draft-frspec-k dflash-effective-block-size dflash-initial-active-block-size
+        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-draft-frspec-k dflash-logits-buf-bytes dflash-effective-block-size dflash-initial-active-block-size
         dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
         dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
         dflash-engine-sync-turn-prefill!

@@ -178,6 +178,7 @@
                            max-ctx: (max-ctx : :fixnum := 2048) max-frspec-k: (max-frspec-k : :fixnum := 8192) frspec-ids-opt: (fr-ids-opt #f))
   (let* ((taps (discover-eagle-hidden-taps prog)) (spec (current-epistemic-collapse-think-oopp-spec))
          (mram (:- (.@ spec dflash-max-ram-mib) :fixnum))
+         (dkcap (:- (.@ spec dflash-draft-frspec-k) :fixnum))
          (mobs (fl/ (exact->inexact (:- (.@ spec dflash-max-obs-frac-pct) :fixnum)) 100.0))
          (fv?  (:- (.@ spec dflash-use-full-vocab-amx) :boolean))
          (bd   (cond ((fx>= block-size 16) 16) ((fx>= block-size 8) 8) (else 4))))
@@ -186,7 +187,7 @@
         (let* ((H tp.hidden-dim) (V tp.vocab-size)
                (raw-k (if (and (u32vector? fr-ids-opt) (fx>= (u32vector-length fr-ids-opt) 256)) (u32vector-length fr-ids-opt) max-frspec-k))
                (kfr (fxmin V (fxmin +dflash-max-frspec-k+ (fxmax 256 (fx* (fxquotient raw-k 64) 64)))))
-               (kfr-draft (dflash-draft-frspec-k kfr V))
+               (kfr-draft (dflash-draft-frspec-k kfr V dkcap))
                (mctx (fxmax 64 (fxmin 4096 max-ctx))) (egov (or gov (create-entropy-tree-governor)))
                (p-fr (%frspec-pso-for-dtype prog tp.lm-dtype #f)) (p-frb (%frspec-pso-for-dtype prog tp.lm-dtype #t))
                (p-frpk (cond ((fx= tp.lm-dtype 2) (%pso1 prog "mg_dflash_pack_frspec_q4gpu"))
@@ -238,7 +239,7 @@
                 (gpu-prog-alloc-raw-buf! prog 16 0) (gpu-prog-alloc-raw-buf! prog (fx* H 4) 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0)
                 -1 -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) -1 -1 -1 fr-bid -1
-                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd kfr-draft) 4) 0))
+                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (dflash-logits-buf-bytes bd kfr-draft) 0))
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 24) 0))
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 8) 0))
                 sk-bid sk-bytes
