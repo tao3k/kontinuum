@@ -56,6 +56,7 @@
         "execution-residency-governor"
         "profile-bundle"
         "shm-slab-engine"
+        "emmu-slab-sharded-pool"
         "emmu-slab-storage"
         "emmu-slab-arena"
         "interface")))

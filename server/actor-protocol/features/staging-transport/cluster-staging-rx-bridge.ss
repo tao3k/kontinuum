@@ -31,6 +31,7 @@
                  emmu-slab-arena
                  emmu-slab-arena?
                  emmu-slab-arena-bytes-per-block
+                 emmu-arena-direct-read-capable?
                  emmu-slab-release-batch!
                  emmu-seq
                  emmu-seq?
@@ -39,6 +40,7 @@
                  emmu-seq-assemble-from-blocks
                  emmu-seq-block-count
                  emmu-seq-read-blocks-batch!
+                 emmu-seq-borrow-read-blocks!
                  emmu-seq-release-all!)
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
@@ -104,11 +106,11 @@
 (def %relay-scratch-bufs (make-vector +relay-scratch-pool-cap+ #f))
 (def %relay-scratch-busy (%make-fxbox-vec +relay-scratch-pool-cap+))
 (defstruct relay-workbook
-  ((slabs : :vector) (slots : :s32vector) (lens : :s32vector) (offs : :s32vector) (flens : :s32vector))
+  ((slabs : :vector) (slots : :s32vector) (lens : :s32vector) (offs : :s32vector) (flens : :s32vector) (bids : :s32vector))
   id: tao3k/kontinuum#relay-workbook final: #t)
 (def (%new-relay-wb (n : :fixnum)) => relay-workbook
   (make-relay-workbook
-    (make-vector n #f) (make-s32vector n -1) (make-s32vector n 0) (make-s32vector n -1) (make-s32vector n 0)))
+    (make-vector n #f) (make-s32vector n -1) (make-s32vector n 0) (make-s32vector n -1) (make-s32vector n 0) (make-s32vector n -1)))
 (def %relay-wb-bufs
   (let ((v (make-vector +relay-wb-pool-cap+ #f)))
     (let lp ((i 0)) (when (fx< i +relay-wb-pool-cap+) (vector-set! v i (%new-relay-wb +relay-wb-max-cnt+)) (lp (fx+ i 1))))
@@ -231,36 +233,26 @@
 
 (def (%clear-slab-ids! (sids : :s32vector) (n : :fixnum)) => :void
   (let ((lim (fxmin n (s32vector-length sids))))
-    (let lp ((i 0))
-      (when (##fx< i lim)
-        (s32vector-set! sids i -1)
-        (lp (##fx+ i 1)))))
-  (void))
+    (let lp ((i 0)) (when (##fx< i lim) (s32vector-set! sids i -1) (lp (##fx+ i 1))))) (void))
 
 ;; Compact all valid committed slab IDs (`bid >= 0`) from `sids[0..tot-1]` into a dense `s32vector`.
 (def (%compact-committed-slab-ids (sids : :s32vector) (tot : :fixnum) (expected : :fixnum))
-  (let ((dense (make-s32vector expected -1))
-        (lim   (fxmin tot (s32vector-length sids)))
-        (out   0))
+  (let ((dense (make-s32vector expected -1)) (lim (fxmin tot (s32vector-length sids))) (out 0))
     (let lp ((i 0))
       (when (##fx< i lim)
         (let ((bid (s32vector-ref sids i)))
           (when (##fx>= bid 0)
-            (when (##fx< out expected)
-              (s32vector-set! dense out bid))
+            (when (##fx< out expected) (s32vector-set! dense out bid))
             (set! out (##fx+ out 1))))
         (lp (##fx+ i 1))))
     (values dense out)))
 
 ;; Atomic zero-copy `emmu-seq` assembly from newly committed Plane-A slabs with fail-closed rollback.
-;; Returns `(values status seq-or-false)`.
 (def (%assemble-rehydrated-seq!
        (fs : staging-federation-session) (wdid : :string) (arena : :t)
-       (rx : staging-batch-rx-receipt) (base-st : :symbol)
-       (max-seq-blocks : :t) (on-after-assemble : :t))
+       (rx : staging-batch-rx-receipt) (base-st : :symbol) (max-seq-blocks : :t) (on-after-assemble : :t))
   (let ((admitted (staging-batch-rx-receipt-blocks-admitted rx))
-        (tot      (staging-batch-rx-receipt-blocks-total rx))
-        (sids     (staging-batch-rx-receipt-slab-ids rx)))
+        (tot (staging-batch-rx-receipt-blocks-total rx)) (sids (staging-batch-rx-receipt-slab-ids rx)))
     (cond
       ((fx<= admitted 0) (values base-st #f))
       ((not (emmu-slab-arena? arena)) (values 'fail-closed-seq-assembly #f))
@@ -268,88 +260,51 @@
        (let-values (((dense dense-n) (%compact-committed-slab-ids sids tot admitted)))
          (let ((eff-max (if (fixnum? max-seq-blocks) max-seq-blocks admitted)))
            (if (or (not (fx= dense-n admitted)) (fx<= eff-max 0) (fx< eff-max admitted))
-             (begin
-               ;; `emmu-seq-assemble-from-blocks` was NOT called -> release all committed slabs once.
-               (emmu-slab-release-batch! arena dense admitted 0)
-               (%clear-slab-ids! sids tot)
-               (values 'fail-closed-seq-assembly #f))
+             (begin (emmu-slab-release-batch! arena dense admitted 0) (%clear-slab-ids! sids tot) (values 'fail-closed-seq-assembly #f))
              (let ((seq (emmu-seq-assemble-from-blocks arena eff-max dense admitted)))
                (cond
-                 ((not (emmu-seq? seq))
-                  ;; Open-arena `emmu-seq-assemble-from-blocks` releases trailing slabs on `prefix-len == 0`.
-                  (%clear-slab-ids! sids tot)
-                  (values 'fail-closed-seq-assembly #f))
+                 ((not (emmu-seq? seq)) (%clear-slab-ids! sids tot) (values 'fail-closed-seq-assembly #f))
                  ((not (fx= (emmu-seq-block-count seq) admitted))
-                  (emmu-seq-release-all! seq)
-                  (%clear-slab-ids! sids tot)
-                  (values 'fail-closed-seq-assembly #f))
+                  (emmu-seq-release-all! seq) (%clear-slab-ids! sids tot) (values 'fail-closed-seq-assembly #f))
                  (else
-                  (when (procedure? on-after-assemble)
-                    (on-after-assemble seq))
-                  (if (federation-peer-authenticated? fs wdid)
-                    (values base-st seq)
-                    (begin
-                      (emmu-seq-release-all! seq)
-                      (%clear-slab-ids! sids tot)
-                      (values 'fail-closed-revoked-midflight #f)))))))))))))
+                  (when (procedure? on-after-assemble) (on-after-assemble seq))
+                  (if (federation-peer-authenticated? fs wdid) (values base-st seq)
+                    (begin (emmu-seq-release-all! seq) (%clear-slab-ids! sids tot) (values 'fail-closed-revoked-midflight #f)))))))))))))
 
 ;; Credit-conserved pre-authenticated Decode-side batch RX rehydration & optional zero-copy `emmu-seq` assembly.
 (def (cluster-rehydrate-staging-pd-batch!
-       (cs : cluster-state)
-       (req-id : :string)
-       need-decode
-       (arena : :t)
-       (frames-or-offs : :t)
-       (offs-or-lens : :t := #f)
-       target-node-id: (target-node-id : :t := #f)
-       count: (count-opt : :fixnum := -1)
-       dst-slabs: (dst-slabs-opt : :t := #f)
-       risk-cap-mnats: (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+)
-       dedup?: (dedup? : :boolean := #t)
-       chunk-cap: (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)
-       assemble-seq?: (assemble-seq? : :boolean := #f)
-       max-seq-blocks: (max-seq-blocks : :t := #f)
-       prompt-hashes: (prompt-hashes : :list := '())
-       require-0ulp?: (require-0ulp? : :boolean := #f)
-       priority: (priority : :fixnum := 10)
-       on-before-fence: (on-before-fence : :t := #f)
-       on-after-assemble: (on-after-assemble : :t := #f))
+       (cs : cluster-state) (req-id : :string) need-decode (arena : :t) (frames-or-offs : :t) (offs-or-lens : :t := #f)
+       target-node-id: (target-node-id : :t := #f) count: (count-opt : :fixnum := -1) dst-slabs: (dst-slabs-opt : :t := #f)
+       risk-cap-mnats: (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+) dedup?: (dedup? : :boolean := #t)
+       chunk-cap: (chunk-cap : :fixnum := +staging-rx-batch-max-frames+) assemble-seq?: (assemble-seq? : :boolean := #f)
+       max-seq-blocks: (max-seq-blocks : :t := #f) prompt-hashes: (prompt-hashes : :list := '())
+       require-0ulp?: (require-0ulp? : :boolean := #f) priority: (priority : :fixnum := 10)
+       on-before-fence: (on-before-fence : :t := #f) on-after-assemble: (on-after-assemble : :t := #f))
   => cluster-staging-pd-rx-result
-  (let ((fsess  (cluster-staging-federation-session cs))
-        (ledger (cluster-credit-ledger cs)))
+  (let ((fsess (cluster-staging-federation-session cs)) (ledger (cluster-credit-ledger cs)))
     (cond
       ((not (staging-federation-session? fsess))
-       (make-cluster-staging-pd-rx-result
-         'fail-closed-no-federation #f #f #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger)))
+       (make-cluster-staging-pd-rx-result 'fail-closed-no-federation #f #f #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger)))
       ((or (< risk-cap-mnats 0) (> risk-cap-mnats +staging-law3-risk-cap-mnats+))
-       (make-cluster-staging-pd-rx-result
-         'fail-closed-law3 target-node-id #f #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger)))
+       (make-cluster-staging-pd-rx-result 'fail-closed-law3 target-node-id #f #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger)))
       (else
-       (let* ((fs (:- fsess staging-federation-session))
-              (w  (%select-rx-worker cs fs target-node-id require-0ulp?)))
+       (let* ((fs (:- fsess staging-federation-session)) (w (%select-rx-worker cs fs target-node-id require-0ulp?)))
          (if (not (cluster-worker? w))
-           (make-cluster-staging-pd-rx-result
-             'fail-closed-unauthenticated target-node-id #f #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger))
-           (let* ((wk   (:- w cluster-worker))
-                  (nid  (cluster-worker-node-id wk))
-                  (wdid (%rx-worker-eff-did wk)))
+           (make-cluster-staging-pd-rx-result 'fail-closed-unauthenticated target-node-id #f #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger))
+           (let* ((wk (:- w cluster-worker)) (nid (cluster-worker-node-id wk)) (wdid (%rx-worker-eff-did wk)))
              (let-values (((lease _hibs)
-                           (credit-lease-acquire!
-                             ledger nid (string-append req-id ":staging-pd-rx")
+                           (credit-lease-acquire! ledger nid (string-append req-id ":staging-pd-rx")
                              (alist->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
                (if (not (credit-lease? lease))
-                 (make-cluster-staging-pd-rx-result
-                   'fail-closed-credit-unavailable nid wdid #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger))
+                 (make-cluster-staging-pd-rx-result 'fail-closed-credit-unavailable nid wdid #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger))
                  (let* ((rel-cnt-af (make-atomic-fxbox 0))
                         (release!   (%make-rx-credit-release-once! ledger wk (:- lease credit-lease) rel-cnt-af)))
                    (atomic-fxbox-fetch-add! (cluster-worker-inflight-b wk) 1 (memory-order acquire-release))
-                   (with-cleanup-fast
-                     (release!)
+                   (with-cleanup-fast (release!)
                      (let* ((fres     (federation-authenticated-pd-batch-rehydrate!
                                         fs wdid arena frames-or-offs offs-or-lens
-                                        count: count-opt dst-slabs: dst-slabs-opt
-                                        risk-cap-mnats: risk-cap-mnats dedup?: dedup?
-                                        chunk-cap: chunk-cap on-before-fence: on-before-fence))
+                                        count: count-opt dst-slabs: dst-slabs-opt risk-cap-mnats: risk-cap-mnats
+                                        dedup?: dedup? chunk-cap: chunk-cap on-before-fence: on-before-fence))
                             (fst      (staging-federation-dispatch-result-status fres))
                             (rx       (staging-federation-dispatch-result-backend-result fres))
                             (has-rx?  (staging-batch-rx-receipt? rx))
@@ -358,8 +313,7 @@
                             (deduped  (if has-rx? (staging-batch-rx-receipt-blocks-deduped (:- rx staging-batch-rx-receipt)) 0)))
                        (let-values (((final-st seq-opt)
                                      (if (and ok-rx? assemble-seq?)
-                                       (%assemble-rehydrated-seq!
-                                         fs wdid arena (:- rx staging-batch-rx-receipt) fst max-seq-blocks on-after-assemble)
+                                       (%assemble-rehydrated-seq! fs wdid arena (:- rx staging-batch-rx-receipt) fst max-seq-blocks on-after-assemble)
                                        (values fst #f))))
                          (let ((ok? (or (eq? final-st 'ok-rehydrated) (eq? final-st 'ok-deduped))))
                            (release!)
@@ -429,37 +383,63 @@
                           (let-values (((wb wslot) (%acquire-relay-wb! cnt)))
                             (let ((slabs (relay-workbook-slabs wb)) (slots (relay-workbook-slots wb))
                                   (lens  (relay-workbook-lens wb))  (offs  (relay-workbook-offs wb))
-                                  (flens (relay-workbook-flens wb)))
+                                  (flens (relay-workbook-flens wb)) (bids  (relay-workbook-bids wb)))
                               (let init ((i 0))
                                 (when (##fx< i cnt)
-                                  (s32vector-set! lens i pbpb) (s32vector-set! offs i -1) (s32vector-set! flens i 0)
+                                  (s32vector-set! slots i -1) (s32vector-set! lens i pbpb)
+                                  (s32vector-set! offs i -1) (s32vector-set! flens i 0)
                                   (init (##fx+ i 1))))
                               (with-cleanup-fast
                                 (begin (%relay-release-scratch-vec! slabs slots cnt) (%release-relay-wb! wslot))
-                                (%relay-acquire-scratch-into! slabs slots cnt pbpb)
-                                (let ((rrc (emmu-seq-read-blocks-batch! pseq start-idx cnt slabs lens)))
-                                  (if (not (fx= rrc cnt))
+                                ;; Zero-copy Prefill Arena borrow-encode TX (`0` 32 KiB scratch copy, pre-post Seqlock fence!).
+                                (let* ((direct-tx
+                                        (if (emmu-arena-direct-read-capable? parena)
+                                          (emmu-seq-borrow-read-blocks!
+                                            pseq start-idx cnt bids
+                                            (lambda (backing boff bpb bvec n verify-fn)
+                                              (let fill ((i 0))
+                                                (when (##fx< i n)
+                                                  (##vector-set! slabs i backing)
+                                                  (s32vector-set! lens i (##fx+ boff (##fx* (s32vector-ref bvec i) bpb)))
+                                                  (fill (##fx+ i 1))))
+                                              (federation-authenticated-pd-batch-dispatch!
+                                                fs wdid (string-append nid "/kv") block-idx-base slabs
+                                                raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                                flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s
+                                                max-batch-wrs: max-batch-wrs count: n collect-receipts?: #f
+                                                out-offs: offs out-flens: flens src-offs: lens src-len: bpb
+                                                post-encode-verify-fn: verify-fn)))
+                                          -2))
+                                       (ftx
+                                        (if (and (staging-federation-dispatch-result? direct-tx)
+                                                 (not (eq? (staging-federation-dispatch-result-status (:- direct-tx staging-federation-dispatch-result))
+                                                           'fail-closed-seqlock-retry)))
+                                          (:- direct-tx staging-federation-dispatch-result)
+                                          (if (and (fixnum? direct-tx) (fx= direct-tx -1)) #f
+                                            (begin
+                                              (let rst ((i 0)) (when (##fx< i cnt) (s32vector-set! lens i pbpb) (s32vector-set! offs i -1) (s32vector-set! flens i 0) (rst (##fx+ i 1))))
+                                              (%relay-acquire-scratch-into! slabs slots cnt pbpb)
+                                              (and (fx= (emmu-seq-read-blocks-batch! pseq start-idx cnt slabs lens) cnt)
+                                                   (federation-authenticated-pd-batch-dispatch!
+                                                     fs wdid (string-append nid "/kv") block-idx-base slabs
+                                                     raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                                     flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s
+                                                     max-batch-wrs: max-batch-wrs count: cnt collect-receipts?: #f
+                                                     out-offs: offs out-flens: flens)))))))
+                                  (if (not (staging-federation-dispatch-result? ftx))
                                     (begin (release!)
                                       (make-cluster-staging-pd-relay-result 'fail-closed-prefill-read nid wdid #f #f #f 0 0 0 0 (credit-ledger-all-conserved? ledger)))
-                                    (let* ((ftx   (federation-authenticated-pd-batch-dispatch!
-                                                    fs wdid (string-append nid "/kv") block-idx-base slabs
-                                                    raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-                                                    flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s
-                                                    max-batch-wrs: max-batch-wrs count: cnt
-                                                    collect-receipts?: #f out-offs: offs out-flens: flens))
-                                           (ftx-s (staging-federation-dispatch-result-status ftx))
-                                           (br0   (staging-federation-dispatch-result-backend-result ftx))
+                                    (let* ((ftx-s (staging-federation-dispatch-result-status (:- ftx staging-federation-dispatch-result)))
+                                           (br0   (staging-federation-dispatch-result-backend-result (:- ftx staging-federation-dispatch-result)))
                                            (has?  (staging-batch-tx-receipt? br0))
                                            (br    (and has? (:- br0 staging-batch-tx-receipt)))
                                            (tx-st (cond ((and has? (eq? ftx-s 'ok)) (staging-batch-tx-receipt-status br))
-                                                        ((and has? (eq? ftx-s 'ok-ip-escape)) 'ok-ip-escape)
-                                                        (else ftx-s)))
+                                                        ((and has? (eq? ftx-s 'ok-ip-escape)) 'ok-ip-escape) (else ftx-s)))
                                            (dbell (if has? (staging-batch-tx-receipt-doorbells-rung br) 0))
                                            (wrs   (if has? (staging-batch-tx-receipt-wrs-posted br) 0))
                                            (saved (if has? (staging-batch-tx-receipt-shannon-bytes-saved br) 0)))
                                       (if (not (and (eq? tx-st 'ok-chained-fast) (%verify-fast-ring-meta? offs flens cnt)))
-                                        (begin
-                                          (release!)
+                                        (begin (release!)
                                           (let* ((cons? (credit-ledger-all-conserved? ledger))
                                                  (rel?  (fx= (atomic-fxbox-ref rel-cnt-af (memory-order acquire)) 1))
                                                  (txr   (make-cluster-staging-pd-batch-result tx-st nid wdid br0 dbell wrs saved #t rel? cons?)))
@@ -492,7 +472,6 @@
                                                      (txr   (make-cluster-staging-pd-batch-result tx-st nid wdid br0 dbell wrs saved #t rel? cons?))
                                                      (rxr   (make-cluster-staging-pd-rx-result rx-st nid wdid frx rx0 dseq adm ded #t rel? cons?))
                                                      (fst   (cond ((eq? rx-st 'ok-rehydrated) 'ok-relayed)
-                                                                  ((eq? rx-st 'ok-deduped) 'ok-deduped)
-                                                                  (else rx-st))))
+                                                                  ((eq? rx-st 'ok-deduped) 'ok-deduped) (else rx-st))))
                                                 (make-cluster-staging-pd-relay-result
                                                   fst nid wdid txr rxr dseq adm ded dbell saved cons?))))))))))))))))))))))))))

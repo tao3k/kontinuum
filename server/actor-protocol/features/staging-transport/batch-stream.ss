@@ -257,7 +257,7 @@
                                                  (s32vector-set! w.flens j (staging-bucket-frame-bytes bcls))
                                                  (##u8vector-set! w.tkt-act j 1)
                                                  (set! leased (##fx+ j 1)) (acq (##fx+ j 1)))))))))
-                                   (when (and (##fx= leased 0) (##fx< tries 16))
+                                   (when (and (##fx= leased 0) (##fx< tries 64))
                                      (thread-yield!) (retry-acq (##fx+ tries 1))))
                                  (let ((posted 0))
                                    (when (##fx> leased 0)
@@ -356,22 +356,17 @@
 
 ;; Encode `1..N` EMUU-KV slabs into pooled 1-FFI contiguous scratch buffers & stream 32:1.
 (def (staging-wire-transport-send-encoded-kv-batch!
-       (tr : staging-ensemble-wire-transport)
-       (peer-did : :string) (actor-name : :string) (tag : :string)
-       (stream-id : :fixnum) (block-idx-base : :fixnum)
-       (stratum : :symbol) (slabs-vec : :vector)
-       (risk-mnats : :integer := 0)
-       (peer-slot-override : :t := #f)
-       (chunk-cap : :fixnum := +staging-batch-max-wrs+) (collect-receipts? : :boolean := #t)
-       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (count-opt : :fixnum := -1)) => staging-batch-tx-receipt
+       (tr : staging-ensemble-wire-transport) (peer-did : :string) (actor-name : :string) (tag : :string)
+       (stream-id : :fixnum) (block-idx-base : :fixnum) (stratum : :symbol) (slabs-vec : :vector)
+       (risk-mnats : :integer := 0) (peer-slot-override : :t := #f) (chunk-cap : :fixnum := +staging-batch-max-wrs+)
+       (collect-receipts? : :boolean := #t) (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (count-opt : :fixnum := -1)
+       (src-offs-opt : :t := #f) (src-len-opt : :fixnum := -1) (post-encode-verify-fn : :t := #f)) => staging-batch-tx-receipt
   (using (t tr :- staging-ensemble-wire-transport)
     (let ((n (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
       (cond
-        ((fx<= n 0)
-         (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 '#()))
+        ((fx<= n 0) (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 '#()))
         ((> risk-mnats +staging-law3-risk-cap-mnats+)
-         (atomic-fxbox-fetch-add!
-           (staging-transport-endpoint-law3-reject-af t.staging-ep) 1 (memory-order relaxed))
+         (atomic-fxbox-fetch-add! (staging-transport-endpoint-law3-reject-af t.staging-ep) 1 (memory-order relaxed))
          (make-staging-batch-tx-receipt 'fail-closed-law3 n 0 0 0 0 0 0 0 0 (if collect-receipts? (make-vector n #f) '#())))
         (else
          (let ((wb (%acquire-batch-workbook!)))
@@ -380,17 +375,17 @@
              (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order relaxed)) (%release-batch-workbook! wb))
              (using (w wb :- staging-batch-workbook)
                (let* ((slot     (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
-                                  (:- peer-slot-override :fixnum)
-                                  (staging-wire-transport-peer-slot tr peer-did)))
+                                  (:- peer-slot-override :fixnum) (staging-wire-transport-peer-slot tr peer-did)))
                       (thash    (%batch-tag-hash32 tag))
                       (eseq0    (atomic-fxbox-fetch-add! t.epoch-seq-af n (memory-order acquire-release)))
                       (cap      (fxmax 1 (fxmin +staging-batch-max-wrs+ chunk-cap)))
                       (quant?   (and (memq stratum '(active calm ultra-calm)) #t))
+                      (has-so?  (and (s32vector? src-offs-opt) (fx>= src-len-opt 0)))
                       (all-r    (if collect-receipts? (make-vector n #f) '#()))
                       (fast-tot 0) (esc-tot 0) (db-tot 0) (wr-tot 0) (hq-tot 0)
                       (raw-tot  0) (wire-tot 0) (last-st 'ok-chained-fast))
                  (let chunk-lp ((base 0))
-                   (when (##fx< base n)
+                   (when (and (##fx< base n) (not (eq? last-st 'fail-closed-seqlock-retry)))
                      (let ((k (fxmin cap (fx- n base))))
                        (with-cleanup-fast
                          (let rel ((j 0))
@@ -402,49 +397,51 @@
                          (let alp ((j 0))
                            (when (##fx< j k)
                              (let* ((slab (:- (##vector-ref slabs-vec (##fx+ base j)) :u8vector))
-                                    (rlen (##u8vector-length slab))
+                                    (rlen (if has-so? src-len-opt (##u8vector-length slab)))
                                     (elen (staging-kv-encoded-size stratum rlen))
                                     (need (##fx+ +staging-envelope-bytes+ (##fx+ +staging-raw-slab-prefix-bytes+ elen))))
-                               (set! raw-tot (##fx+ raw-tot rlen))
-                               (##u8vector-set! w.pld j 0)
+                               (set! raw-tot (##fx+ raw-tot rlen)) (##u8vector-set! w.pld j 0)
                                (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool need)))
                                  (##vector-set! w.bufs j buf)
-                                 (when pooled? (##u8vector-set! w.pld j 1))
-                                 (s32vector-set! w.lens j -1)))
+                                 (when pooled? (##u8vector-set! w.pld j 1)) (s32vector-set! w.lens j -1)))
                              (alp (##fx+ j 1))))
                          (let ((enc-slice!
                                  (lambda (s e-idx)
                                    (let elp ((j s))
                                      (when (##fx< j e-idx)
-                                       (let* ((slab (:- (##vector-ref slabs-vec (##fx+ base j)) :u8vector))
-                                              (rlen (##u8vector-length slab))
+                                       (let* ((idx  (##fx+ base j))
+                                              (slab (:- (##vector-ref slabs-vec idx) :u8vector))
+                                              (soff (if has-so? (s32vector-ref (:- src-offs-opt :s32vector) idx) 0))
+                                              (rlen (if has-so? src-len-opt (##u8vector-length slab)))
                                               (buf  (:- (##vector-ref w.bufs j) :u8vector))
                                               (written (staging-kv-encode-into!
-                                                         stratum slab 0 rlen buf
+                                                         stratum slab soff rlen buf
                                                          (##fx+ +staging-envelope-bytes+ +staging-raw-slab-prefix-bytes+))))
                                          (when (##fx>= written 0)
-                                           (%batch-stamp-slab-prefix!
-                                             buf +staging-envelope-bytes+ stream-id (##fx+ block-idx-base base j)
-                                             thash written)
+                                           (%batch-stamp-slab-prefix! buf +staging-envelope-bytes+ stream-id (##fx+ block-idx-base idx) thash written)
                                            (s32vector-set! w.lens j (##fx+ +staging-raw-slab-prefix-bytes+ written))))
                                        (elp (##fx+ j 1)))))))
                            (if quant? (%batch-run-smp-slices! k enc-slice!) (enc-slice! 0 k)))
-                         (let vlp ((j 0))
-                           (when (##fx< j k)
-                             (let ((tlen (s32vector-ref w.lens j)))
-                               (when (##fx< tlen +staging-raw-slab-prefix-bytes+)
-                                 (error "staging-wire-transport-send-encoded-kv-batch!: encode failed" stratum j))
-                               (set! wire-tot (##fx+ wire-tot (##fx- tlen +staging-raw-slab-prefix-bytes+))))
-                             (vlp (##fx+ j 1))))
-                         (let ((br (staging-transport-send-capsule-batch!
-                                     t.staging-ep +staging-kind-pd-capsule+ slot 1 (+ eseq0 base)
-                                     risk-mnats w.bufs w.lens w.poffs k k collect-receipts? out-offs-opt out-flens-opt base)))
-                           (set! fast-tot (##fx+ fast-tot (staging-batch-tx-receipt-fast-blocks br))) (set! esc-tot (##fx+ esc-tot (staging-batch-tx-receipt-ip-escaped-blocks br)))
-                           (set! db-tot (##fx+ db-tot (staging-batch-tx-receipt-doorbells-rung br))) (set! wr-tot (##fx+ wr-tot (staging-batch-tx-receipt-wrs-posted br)))
-                           (set! hq-tot (##fx+ hq-tot (staging-batch-tx-receipt-harvest-quanta br))) (set! last-st (staging-batch-tx-receipt-status br))
-                           (when collect-receipts?
-                             (let ((sub (staging-batch-tx-receipt-receipts br)))
-                               (let clp ((j 0)) (when (##fx< j k) (##vector-set! all-r (##fx+ base j) (##vector-ref sub j)) (clp (##fx+ j 1))))))))
+                         ;; Fail-Closed pre-post Seqlock fence: abort BEFORE touching ring if source mutated mid-encode!
+                         (if (and (procedure? post-encode-verify-fn) (not (post-encode-verify-fn)))
+                           (set! last-st 'fail-closed-seqlock-retry)
+                           (begin
+                             (let vlp ((j 0))
+                               (when (##fx< j k)
+                                 (let ((tlen (s32vector-ref w.lens j)))
+                                   (when (##fx< tlen +staging-raw-slab-prefix-bytes+)
+                                     (error "staging-wire-transport-send-encoded-kv-batch!: encode failed" stratum j))
+                                   (set! wire-tot (##fx+ wire-tot (##fx- tlen +staging-raw-slab-prefix-bytes+))))
+                                 (vlp (##fx+ j 1))))
+                             (let ((br (staging-transport-send-capsule-batch!
+                                         t.staging-ep +staging-kind-pd-capsule+ slot 1 (+ eseq0 base)
+                                         risk-mnats w.bufs w.lens w.poffs k k collect-receipts? out-offs-opt out-flens-opt base)))
+                               (set! fast-tot (##fx+ fast-tot (staging-batch-tx-receipt-fast-blocks br))) (set! esc-tot (##fx+ esc-tot (staging-batch-tx-receipt-ip-escaped-blocks br)))
+                               (set! db-tot (##fx+ db-tot (staging-batch-tx-receipt-doorbells-rung br))) (set! wr-tot (##fx+ wr-tot (staging-batch-tx-receipt-wrs-posted br)))
+                               (set! hq-tot (##fx+ hq-tot (staging-batch-tx-receipt-harvest-quanta br))) (set! last-st (staging-batch-tx-receipt-status br))
+                               (when collect-receipts?
+                                 (let ((sub (staging-batch-tx-receipt-receipts br)))
+                                   (let clp ((j 0)) (when (##fx< j k) (##vector-set! all-r (##fx+ base j) (##vector-ref sub j)) (clp (##fx+ j 1))))))))))
                        (chunk-lp (##fx+ base k)))))
                  (let ((ok-blocks (fx+ fast-tot esc-tot)))
                    (when (fx> ok-blocks 0)
@@ -454,6 +451,7 @@
                          (when last-r (atomic-box-set! t.last-receipt-ab last-r (memory-order release))))))
                    (make-staging-batch-tx-receipt
                      (cond
+                       ((eq? last-st 'fail-closed-seqlock-retry) 'fail-closed-seqlock-retry)
                        ((eq? last-st 'fail-closed-integrity) 'fail-closed-integrity)
                        ((and (fx= fast-tot n) (fx= esc-tot 0)) 'ok-chained-fast)
                        ((fx= fast-tot 0) 'ok-ip-escape)
@@ -469,7 +467,8 @@
        (flops : :integer := 1000000) (latency-us : :flonum := 10.0) (achieved-gb-s : :flonum := 4.0)
        (peer-slot-override : :t := #f) (congestion-level : :fixnum := 0)
        (max-batch-wrs : :fixnum := +staging-batch-max-wrs+) (collect-receipts? : :boolean := #f)
-       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (count-opt : :fixnum := -1)) => staging-batch-tx-receipt
+       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (count-opt : :fixnum := -1)
+       (src-offs-opt : :t := #f) (src-len-opt : :fixnum := -1) (post-encode-verify-fn : :t := #f)) => staging-batch-tx-receipt
   (unless (pd-staging-handoff-coordinator? coord)
     (error "pd-staging-dispatch-kv-batch-handoff!: expected pd-staging-handoff-coordinator" coord))
   (let ((n (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
@@ -477,8 +476,8 @@
       (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 '#())
       (let* ((tr (pd-staging-handoff-coordinator-transport coord))
              (pol (staging-ensemble-wire-transport-policy tr))
-             (plan (staging-shannon-select-plan pol raw-floor-q16 fresh? live-h-mbits margin-milli
-                     (u8vector-length (:- (vector-ref slabs-vec 0) :u8vector)) risk-mnats congestion-level: congestion-level))
+             (sbytes (if (fx>= src-len-opt 0) src-len-opt (u8vector-length (:- (vector-ref slabs-vec 0) :u8vector))))
+             (plan (staging-shannon-select-plan pol raw-floor-q16 fresh? live-h-mbits margin-milli sbytes risk-mnats congestion-level: congestion-level))
              (roof (staging-roofline-evaluate pol flops (fx* (staging-framing-plan-effective-payload-bytes plan) n) latency-us achieved-gb-s)))
         (cond
           ((fx< (staging-framing-plan-bucket-class plan) 0) (make-staging-batch-tx-receipt 'fail-closed-oversize n 0 0 0 0 0 0 0 0 '#()))
@@ -491,7 +490,7 @@
                   (br    (staging-wire-transport-send-encoded-kv-batch!
                            tr peer-did actor-name "pd-delta-kv-batch" sid block-idx-base
                            (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk
-                           collect-receipts? out-offs-opt out-flens-opt n))
+                           collect-receipts? out-offs-opt out-flens-opt n src-offs-opt src-len-opt post-encode-verify-fn))
                   (ok-n  (fx+ (staging-batch-tx-receipt-fast-blocks br) (staging-batch-tx-receipt-ip-escaped-blocks br)))
                   (saved (staging-batch-tx-receipt-shannon-bytes-saved br)))
              (when (fx> ok-n 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af coord) ok-n (memory-order relaxed)))

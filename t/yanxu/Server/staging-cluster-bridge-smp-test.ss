@@ -23,6 +23,7 @@
                  interconnect-ep-harvest!
                  interconnect-ep-write-slice!
                  interconnect-ep-read-slice!
+                 interconnect-ep-read-doorbell-stats
                  interconnect-ep-close!
                  register-blind-interconnect-port-capability!)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
@@ -905,6 +906,70 @@
                     (check (u8vector-ref chk-u8 0) => #xA2))
                   (check (emmu-slab-release-batch! arena-d rb-bids 4 0) => 4)
                   (check (emmu-arena-live-blocks arena-d) => 0))
+
+                ;; (e) Zero-copy Prefill borrow-encode TX Seqlock fence (0 phantom doorbells on concurrent
+                ;;     mutation) + 8-thread topology-sharded slab pool & 3-state `released-b` concurrency.
+                (check (emmu-arena-direct-read-capable? arena-p) => #t)
+                (let ((pbids (make-s32vector 4 -1))
+                      (seen-first 0)
+                      (verify-ok-before #f)
+                      (verify-ok-after  #t))
+                  (check (emmu-seq-borrow-read-blocks!
+                           p-seq 0 4 pbids
+                           (lambda (backing boff bpb bvec cnt verify-fn)
+                             (set! seen-first (u8vector-ref backing (fx+ boff (fx* (s32vector-ref bvec 0) bpb))))
+                             (set! verify-ok-before (verify-fn))
+                             ;; Simulate concurrent Prefill slab write -> Seqlock verify-fn MUST flip `#f`!
+                             (emmu-slab-write-bytes! arena-p (s32vector-ref bvec 0) (make-u8vector 4096 #x60) 0 4096)
+                             (set! verify-ok-after (verify-fn))
+                             cnt)) => 4)
+                  (check seen-first => #x60)
+                  (check verify-ok-before => #t)
+                  (check verify-ok-after => #f))
+                ;; Pre-post Seqlock fence in `batch-stream.ss`: abort with 0 doorbells when verify-fn returns `#f`!
+                (let* ((fep (staging-transport-endpoint-fast-ep (staging-ensemble-wire-transport-staging-ep tr)))
+                       (sl4 (vector (make-u8vector 4096 #x11) (make-u8vector 4096 #x22))))
+                  (let-values (((db0 wr0 _cf0) (interconnect-ep-read-doorbell-stats fep)))
+                    (let ((br-retry (staging-wire-transport-send-encoded-kv-batch!
+                                      tr "did:kont:rel-dec" "rel-dec/kv" "seqlock-fence" 1 0 'zero-ulp-exact sl4
+                                      0 #f 8 #f #f #f 2 #f -1 (lambda () #f))))
+                      (let-values (((db1 wr1 _cf1) (interconnect-ep-read-doorbell-stats fep)))
+                        (check (staging-batch-tx-receipt-status br-retry) => 'fail-closed-seqlock-retry)
+                        (check db1 => db0)
+                        (check wr1 => wr0)))))
+                ;; 8-thread topology-sharded slab pool + 3-state `released-b` (`0->1` fast vs `0->2->1` fork) stress!
+                (let ((sh-arena (emmu-arena-create 256 256)))
+                  (with-cleanup-fast
+                    (emmu-arena-destroy! sh-arena)
+                    (let ((thrs
+                            (let mk ((tid 0) (acc '()))
+                              (if (fx>= tid 8) acc
+                                (mk (fx+ tid 1)
+                                    (cons (thread-start!
+                                            (make-thread
+                                              (lambda ()
+                                                (let ((bids (make-s32vector 4 -1)))
+                                                  (let lp ((k 0))
+                                                    (when (fx< k 50)
+                                                      (when (fx= (emmu-slab-alloc-and-fill-batch!
+                                                                   sh-arena 4 bids 0
+                                                                   (lambda (b bo bpb bv off cnt _z)
+                                                                     (let f ((i 0))
+                                                                       (when (fx< i cnt)
+                                                                         (u8vector-set! b (fx+ bo (fx* (s32vector-ref bv (fx+ off i)) bpb)) (fxand (fx+ tid k i) #xFF))
+                                                                         (f (fx+ i 1))))
+                                                                     0)) 0)
+                                                        (let ((seq (emmu-seq-assemble-from-blocks sh-arena 4 bids 4)))
+                                                          (when (emmu-seq? seq)
+                                                            (when (fx= (fxand k 3) 0)
+                                                              (let ((fk (emmu-seq-fork seq)))
+                                                                (when (emmu-seq? fk) (emmu-seq-release-all! fk))))
+                                                            (emmu-seq-release-all! seq))))
+                                                      (lp (fx+ k 1))))))))
+                                          acc))))))
+                      (for-each thread-join! thrs))
+                    (check (emmu-arena-live-blocks sh-arena) => 0)
+                    (check (fx> (emmu-arena-peak-live-blocks sh-arena) 0) => #t)))
 
                 (emmu-seq-release-all! p-seq)
                 (emmu-seq-release-all! p-root)

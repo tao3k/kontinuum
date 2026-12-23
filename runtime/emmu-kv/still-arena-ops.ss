@@ -42,6 +42,7 @@
         still-arena-scatter-write-u8!
         still-arena-gather-read-u8!
         still-arena-borrow-fill-u8!
+        still-arena-borrow-read-u8!
         still-arena-memcpy-addr
         still-arena-live-count
         still-arena-slot-open?
@@ -550,6 +551,37 @@
                               -1
                               (vlp (##fx+ i 1)))))))))
                 :fixnum))))))))
+
+;; Borrow-guarded zero-copy direct-from-slab read (`0` `sl.mu` locks, UAF-free against
+;; `still-arena-close` drain). Invokes `(read-fn backing-u8 base-off bpb bids-s32 bids-off count)`.
+;; Returns result of `read-fn` (or `-2` for file-backed arenas, `-1` on closed/bounds fault).
+(def (still-arena-borrow-read-u8!
+       base-addr (bpb : :fixnum)
+       (bids-s32 : :s32vector) (bids-off : :fixnum)
+       (count : :fixnum) (read-fn : :procedure))
+  (cond
+    ((fx= count 0) 0)
+    ((or (fx< count 0) (fx<= bpb 0) (fx< bids-off 0)
+         (fx> (fx+ bids-off count) (s32vector-length bids-s32)))
+     -1)
+    (else
+     (let-values (((sl base-off) (%lookup-addr base-addr)))
+       (cond
+         ((not sl) -1)
+         ((not (eq? (arena-slot-kind sl) 'mem)) -2)
+         (else
+          (let ((sz (arena-slot-size sl)))
+            (with-arena-borrow sl -1
+              (let ((buf (arena-slot-buf sl)))
+                (if (or (not (%slot-open? sl)) (not (u8vector? buf)))
+                  -1
+                  (let vlp ((i 0))
+                    (if (##fx>= i count)
+                      (read-fn (:- buf :u8vector) (:- base-off :fixnum) bpb bids-s32 bids-off count)
+                      (let ((bid (s32vector-ref bids-s32 (##fx+ bids-off i))))
+                        (if (or (##fx< bid 0) (> (+ base-off (* (+ bid 1) bpb)) sz))
+                          -1
+                          (vlp (##fx+ i 1))))))))))))))))
 
 ;; Address-to-address copy with ordered two-lock unwind-protect and post-lock closed recheck.
 ;; Returns `1` on success, `0` on failure.

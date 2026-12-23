@@ -225,36 +225,35 @@
        achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
        max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
        count: (count-opt : :fixnum := -1) collect-receipts?: (collect-receipts? : :boolean := #f)
-       out-offs: (out-offs : :t := #f) out-flens: (out-flens : :t := #f)) => staging-federation-dispatch-result
+       out-offs: (out-offs : :t := #f) out-flens: (out-flens : :t := #f)
+       src-offs: (src-offs : :t := #f) src-len: (src-len : :fixnum := -1)
+       post-encode-verify-fn: (post-encode-verify-fn : :t := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
       (let ((n (if (fx>= count-opt 0) (fxmin count-opt (vector-length slabs-vec)) (vector-length slabs-vec))))
         (cond
           ((not ps-opt) (:- rej staging-federation-dispatch-result))
           ((fx<= n 0)
-           (make-staging-federation-dispatch-result
-             'fail-closed-empty peer-did 'empty (staging-peer-session-session-epoch (:- ps-opt staging-peer-session)) #f))
+           (make-staging-federation-dispatch-result 'fail-closed-empty peer-did 'empty (staging-peer-session-session-epoch (:- ps-opt staging-peer-session)) #f))
           (else
            (using (ps (:- ps-opt staging-peer-session) :- staging-peer-session)
              (let* ((ctrl      (staging-control-plane-registry-controller fs.control-plane))
                     (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
                     (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
-                    (sample    (u8vector-length (:- (vector-ref slabs-vec 0) :u8vector))))
+                    (sample    (if (fx>= src-len 0) src-len (u8vector-length (:- (vector-ref slabs-vec 0) :u8vector)))))
                (let-values (((ok? hw-route _pslot bcap slot-ov cong-lvl)
-                             (tri-backend-resolve-batch-route!
-                               ctrl peer-did sample eff-iface n ps.die-id eff-plane aligned-offset strided-2d?)))
+                             (tri-backend-resolve-batch-route! ctrl peer-did sample eff-iface n ps.die-id eff-plane aligned-offset strided-2d?)))
                  (if (not ok?)
                    (begin
                      (atomic-fxbox-fetch-add! fs.auth-reject-hardware-af 1 (memory-order acquire-release))
                      (make-staging-federation-dispatch-result 'fail-closed-hardware peer-did hw-route ps.session-epoch #f))
                    (let* ((eff-cap (if (eq? (tri-backend-controller-backend-kind ctrl) 'linux-rocev2)
-                                     (fxmax 1 (fxmin max-batch-wrs bcap))
-                                     (fxmax 1 (fxmin max-batch-wrs +staging-batch-max-wrs+))))
+                                     (fxmax 1 (fxmin max-batch-wrs bcap)) (fxmax 1 (fxmin max-batch-wrs +staging-batch-max-wrs+))))
                           (br      (pd-staging-dispatch-kv-batch-handoff!
                                      fs.coordinator peer-did actor-name block-idx-base slabs-vec
                                      raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
                                      flops latency-us achieved-gb-s slot-ov cong-lvl eff-cap
-                                     collect-receipts? out-offs out-flens n))
+                                     collect-receipts? out-offs out-flens n src-offs src-len post-encode-verify-fn))
                           (bst     (staging-batch-tx-receipt-status br))
                           (sent?   (and (memq bst '(ok-chained-fast ok-mixed-escape ok-ip-escape)) #t))
                           (still?  (and sent? (federation-peer-authenticated? fsess peer-did)))

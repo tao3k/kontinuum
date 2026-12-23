@@ -62,6 +62,7 @@
         emmu-slab-alloc-and-write-batch!
         emmu-slab-alloc-and-fill-batch!
         emmu-arena-direct-fill-capable?
+        emmu-arena-direct-read-capable?
         emmu-slab-read-batch!
         emmu-slab-retain!
         emmu-slab-retain-if-live-gen!
@@ -93,6 +94,7 @@
         emmu-seq-adopt!
         emmu-seq-assemble-from-blocks
         emmu-seq-read-blocks-batch!
+        emmu-seq-borrow-read-blocks!
         emmu-seq-ssm-is-sole-owner
         emmu-seq-take-sole-ssm-slot!
         emmu-seq-restore-ssm-slot!
@@ -161,7 +163,7 @@
     (error "emmu-arena-create: invalid arena dimensions" max-blocks bytes-per-block))
   (%emmu-arena-create-raw max-blocks bytes-per-block %still-arena-mmap-ops
                           still-arena-scatter-write-u8! still-arena-gather-read-u8!
-                          still-arena-borrow-fill-u8!))
+                          still-arena-borrow-fill-u8! still-arena-borrow-read-u8!))
 
 ;; Tokenizer adapter for `byte-dfa.ss` (100% pure Scheme BPE tokenizer, ADR-0204)
 (def %dfa-tok-ops

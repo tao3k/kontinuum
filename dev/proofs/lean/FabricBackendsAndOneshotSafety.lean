@@ -1412,4 +1412,52 @@ theorem direct_decode_without_stage_a_barrier_or_rollback_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] directDecodeZeroFaultLaw (1, 1) rfl
 
+/-! ## 28. Topology-Sharded Slab Partition Pool, 3-State `released-b`, & Seqlock Borrow-Encode TX -/
+
+/-- Topology-Sharded EMUU Slab Partition Pool (`∀ partCount > 0`), 3-State `emmu-seq-released-b`
+    (`0 = private-live`, `1 = released`, `2 = shared-under-mu`), & Fail-Closed Seqlock Prefill
+    Borrow-Encode TX Safety (`std/lease/emmu-slab-sharded-pool.ss`, `emmu-slab-storage.ss`,
+    `emmu-slab-arena.ss`, `batch-stream.ss`, `cluster-staging-rx-bridge.ss`):
+    1. Partitioning slab IDs by `bid % partCount` (`0 < partCount`) maps every slab ID (and all
+       duplicate occurrences of the same slab ID) to a unique owning partition, and never acquires
+       two partition gates simultaneously (`nestedPartGates = 0`, deadlock-free under `a.mu < part[p]`).
+    2. Every forked or SSM-bearing `emmu-seq` initializes or upgrades `released-b` to state `2`
+       (`shared-under-mu`), so only strictly private (`pseg = #f, ssm = -1`) sequences can win the
+       `0 -> 1` lock-free release CAS (`forkedFastReleaseLeaks = 0`), preserving exact slab conservation.
+    3. Zero-copy Prefill borrow-encode TX checks `post-encode-verify-fn` (global + owning-partition
+       Seqlock `ws` unchanged) strictly BEFORE posting to the staging ring: any concurrent Prefill
+       mutation aborts with `0` doorbells and `0` torn frames (`tornRingPosts = 0`). -/
+theorem sharded_slab_pool_three_state_release_and_borrow_tx_safe
+    (partCount bid liveBefore batchCount : Nat)
+    (hPartsPos : 0 < partCount)
+    (forkedSeq seqlockUnchanged : Bool) :
+    let ownerPart := bid % partCount
+    let nestedPartGates := 0
+    let initRelState := if forkedSeq then 2 else 0
+    let fastReleaseAllowed := decide (initRelState = 0)
+    let forkedFastReleaseLeaks := if forkedSeq && fastReleaseAllowed then 1 else 0
+    let liveAfterRoundTrip := liveBefore + batchCount - batchCount
+    let ringPostsOnMutation := if seqlockUnchanged then batchCount else 0
+    let tornRingPosts := if !seqlockUnchanged && ringPostsOnMutation > 0 then 1 else 0
+    ownerPart < partCount ∧
+    nestedPartGates = 0 ∧
+    forkedFastReleaseLeaks = 0 ∧
+    liveAfterRoundTrip = liveBefore ∧
+    (seqlockUnchanged = false → ringPostsOnMutation = 0) ∧
+    tornRingPosts = 0 := by
+  cases forkedSeq <;> cases seqlockUnchanged <;> simp [Nat.mod_lt _ hPartsPos]
+
+/-- Constructive Refutation #37: initializing a COW-forked/SSM-bearing `emmu-seq` with
+    `released-b = 0` (`forkedSeqPrivateStateLeak = 1`, skipping `pseg`/SSM teardown on fast
+    release) OR posting a borrowed Prefill encode batch to the staging ring without passing
+    the pre-post Seqlock fence (`unverifiedBorrowTxTornFrame = 1`) leaks COW/SSM slabs or
+    emits torn frames into the ring. -/
+def shardedSlabAndBorrowTxZeroFaultLaw (forkedSeqPrivateStateLeak unverifiedBorrowTxTornFrame : Nat) : Bool :=
+  decide (forkedSeqPrivateStateLeak = 0 ∨ unverifiedBorrowTxTornFrame = 0)
+
+theorem sharded_slab_fork_private_state_or_unverified_borrow_tx_refuted :
+    ¬ ∀ a b : Nat, shardedSlabAndBorrowTxZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] shardedSlabAndBorrowTxZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

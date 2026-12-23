@@ -14,7 +14,9 @@
 ;;; liveness-validated `emmu-seq-assemble-from-blocks`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/std/lease/emmu-slab-storage)
+        :tao3k/kontinuum/std/lease/emmu-slab-sharded-pool
+        :tao3k/kontinuum/std/lease/emmu-slab-storage
+        :tao3k/kontinuum/std/lease/shm-slab-engine)
 
 (export (import: :tao3k/kontinuum/std/lease/emmu-slab-storage)
         emmu-arena-bench-cow-ops
@@ -34,9 +36,31 @@
         emmu-seq-adopt!
         emmu-seq-assemble-from-blocks
         emmu-seq-read-blocks-batch!
+        emmu-seq-borrow-read-blocks!
         emmu-seq-ssm-is-sole-owner
         emmu-seq-take-sole-ssm-slot!
         emmu-seq-restore-ssm-slot!)
+
+;; 3-state `emmu-seq-released-b` lifecycle: `0 = private-live`, `1 = released`, `2 = shared-under-mu`.
+;; Any COW/mutator op upgrades `0 -> 2` atomically; `emmu-seq-release-all!` fast-paths `0 -> 1` with 0 `a.mu`!
+(def (%seq-upgrade-shared! (seq : emmu-seq)) => :boolean
+  (let ((rb (:- (emmu-seq-released-b seq) AtomicFxBox)))
+    (let lp ()
+      (let ((cur (atomic-fxbox-ref rb (memory-order acquire))))
+        (cond
+          ((##fx= cur 2) #t)
+          ((##fx= cur 1) #f)
+          ((##fx= (atomic-fxbox-compare-and-swap! rb 0 2 (memory-order acquire-release)) 0) #t)
+          (else (lp)))))))
+
+(def (%seq-claim-release! (seq : emmu-seq)) => :boolean
+  (let ((rb (:- (emmu-seq-released-b seq) AtomicFxBox)))
+    (let lp ()
+      (let ((cur (atomic-fxbox-ref rb (memory-order acquire))))
+        (cond
+          ((##fx= cur 1) #f)
+          ((##fx= (atomic-fxbox-compare-and-swap! rb cur 1 (memory-order acquire-release)) cur) #t)
+          (else (lp)))))))
 
 ;; --- O(1) Persistent Prefix-Segment COW Sequences ---
 (def (%pt-seg-release-locked! (seg : emmu-pt-seg))
@@ -104,7 +128,7 @@
       (if (not (%arena-open? a))
         #f
         (with-arena-write-lock a
-          (if (or (not (%arena-open? a)) (%seq-released? parent))
+          (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! parent)))
             #f
             (let* ((nb (emmu-seq-num-blocks parent))
                    (maxb (emmu-seq-max-blocks parent))
@@ -139,7 +163,7 @@
                               ns)))))
                        (child-ssm (if (and (fx>= sid 0) (emmu-slab-arena? sp)) sid -1)))
                   (make-emmu-seq a maxb nb (make-s32vector maxb -1) seg nb child-ssm
-                                 #f #f #f #f (make-atomic-fxbox 0)))))))))))
+                                 #f #f #f #f (make-atomic-fxbox 2)))))))))))
 
 ;; Lock-consistent prefix fork with SSM retain check & block rollback.
 (def (emmu-seq-fork-prefix (parent : :t) (keep-blocks : :fixnum))
@@ -149,7 +173,7 @@
       (if (not (%arena-open? a))
         #f
         (with-arena-write-lock a
-          (if (or (not (%arena-open? a)) (%seq-released? parent))
+          (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! parent)))
             #f
             (let* ((nb (fxmin (fxmax 0 keep-blocks) (emmu-seq-num-blocks parent)))
                    (maxb (emmu-seq-max-blocks parent))
@@ -163,7 +187,7 @@
                   (let lp ((i 0))
                     (if (fx>= i nb)
                       (make-emmu-seq a maxb nb bids #f 0 (if has-ssm? sid -1)
-                                     #f #f #f #f (make-atomic-fxbox 0))
+                                     #f #f #f #f (make-atomic-fxbox (if has-ssm? 2 0)))
                       (let ((bid (%seq-block-at-raw parent i)))
                         (if (fx< (%slab-retain-locked! a bid) 0)
                           (begin
@@ -185,7 +209,7 @@
       (if (not (%arena-open? a))
         #f
         (with-arena-write-lock a
-          (if (or (not (%arena-open? a)) (%seq-released? parent))
+          (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! parent)))
             #f
             (let* ((nb (emmu-seq-num-blocks parent))
                    (maxb (emmu-seq-max-blocks parent))
@@ -222,7 +246,7 @@
   (when (and (emmu-seq? seq) (not (%seq-released? seq)))
     (let ((a (emmu-seq-arena seq)))
       (with-arena-write-lock a
-        (when (and (%arena-open? a) (not (%seq-released? seq))
+        (when (and (%arena-open? a) (%seq-upgrade-shared! seq)
                    (emmu-pt-seg? (emmu-seq-prefix-seg seq)))
           (%seq-detach-prefix-locked! a seq))))))
 
@@ -233,7 +257,7 @@
       (if (not (%arena-open? a))
         -1
         (:- (with-arena-write-lock a
-              (if (or (not (%arena-open? a)) (%seq-released? seq)
+              (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! seq))
                       (fx>= (emmu-seq-num-blocks seq) (emmu-seq-max-blocks seq)))
                 -1
                 (let ((bid (%slab-alloc-zeroed-locked! a)))
@@ -254,7 +278,7 @@
       (if (not (%arena-open? a))
         -1
         (:- (with-arena-write-lock a
-              (if (or (not (%arena-open? a)) (%seq-released? seq)
+              (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! seq))
                       (fx< blk-idx 0) (fx>= blk-idx (emmu-seq-max-blocks seq)))
                 -1
                 (let* ((orig-nb (emmu-seq-num-blocks seq))
@@ -288,11 +312,7 @@
                       (if (not detach-ok?)
                         -1
                         (let* ((old-bid (s32vector-ref bids blk-idx))
-                               (rcs (emmu-slab-arena-refcounts a))
-                               (rc (if (and (fx>= old-bid 0)
-                                            (fx< old-bid (emmu-slab-arena-max-blocks a)))
-                                     (s32vector-ref rcs old-bid)
-                                     0)))
+                               (rc (emmu-slab-refcount a old-bid)))
                           (cond
                            ((fx<= rc 0) -1)
                            ((fx= rc 1) old-bid)
@@ -323,7 +343,7 @@
       (if (not (%arena-open? a))
         -1
         (:- (with-arena-lock (emmu-slab-arena-mu a)
-              (if (or (not (%arena-open? a)) (%seq-released? seq))
+              (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! seq)))
                 -1
                 (let ((sp (emmu-slab-arena-ssm-pool a)))
                   (if (or (not (emmu-slab-arena? sp)) (not (%arena-open? sp)))
@@ -359,20 +379,35 @@
 (def (emmu-seq-block-count (seq : :t))
   (if (or (not (emmu-seq? seq)) (%seq-released? seq))
     0
-    (let ((a (emmu-seq-arena seq)))
-      (:- (with-arena-lock (emmu-slab-arena-mu a)
-            (if (%seq-released? seq) 0 (emmu-seq-num-blocks seq)))
-          :fixnum))))
+    (let* ((s  (:- seq emmu-seq))
+           (a  (emmu-seq-arena s))
+           (ws (%arena-write-seq-af a))
+           (s0 (atomic-fxbox-ref ws (memory-order acquire))))
+      (if (##fx= (##fxand s0 1) 0)
+        (let ((nb (if (%seq-released? s) 0 (emmu-seq-num-blocks s))))
+          (if (##fx= (atomic-fxbox-ref ws (memory-order acquire)) s0) nb
+            (:- (with-arena-lock (emmu-slab-arena-mu a)
+                  (if (%seq-released? s) 0 (emmu-seq-num-blocks s))) :fixnum)))
+        (:- (with-arena-lock (emmu-slab-arena-mu a)
+              (if (%seq-released? s) 0 (emmu-seq-num-blocks s))) :fixnum)))))
 
 (def (emmu-seq-block-at (seq : :t) (idx : :fixnum))
   (if (or (not (emmu-seq? seq)) (%seq-released? seq) (fx< idx 0))
     -1
-    (let ((a (emmu-seq-arena seq)))
-      (:- (with-arena-lock (emmu-slab-arena-mu a)
-            (if (or (%seq-released? seq) (fx>= idx (emmu-seq-num-blocks seq)))
-              -1
-              (%seq-block-at-raw seq idx)))
-          :fixnum))))
+    (let* ((s  (:- seq emmu-seq))
+           (a  (emmu-seq-arena s))
+           (ws (%arena-write-seq-af a))
+           (s0 (atomic-fxbox-ref ws (memory-order acquire))))
+      (if (##fx= (##fxand s0 1) 0)
+        (let ((b (if (or (%seq-released? s) (##fx>= idx (emmu-seq-num-blocks s)))
+                   -1 (%seq-block-at-optimistic s idx))))
+          (if (##fx= (atomic-fxbox-ref ws (memory-order acquire)) s0) b
+            (:- (with-arena-lock (emmu-slab-arena-mu a)
+                  (if (or (%seq-released? s) (fx>= idx (emmu-seq-num-blocks s)))
+                    -1 (%seq-block-at-raw s idx))) :fixnum)))
+        (:- (with-arena-lock (emmu-slab-arena-mu a)
+              (if (or (%seq-released? s) (fx>= idx (emmu-seq-num-blocks s)))
+                -1 (%seq-block-at-raw s idx))) :fixnum)))))
 
 (def (emmu-seq-shared-prefix-blocks (seq : :t))
   (if (or (not (emmu-seq? seq)) (%seq-released? seq))
@@ -395,48 +430,54 @@
                 0)))
           :fixnum))))
 
-;; Exact-once atomic release under `a.mu` with unlocked SSM & external teardown.
+;; Exact-once atomic release: lock-free 3-state `0 -> 1` fast path for private Decode/Relay
+;; `emmu-seq`s (ZERO `a.mu`, ZERO `Completion`), full `with-arena-write-lock` for shared/COW seqs (`2 -> 1`).
 (def (emmu-seq-release-all! (seq : :t))
   (if (not (emmu-seq? seq))
     0
-    (let ((a (emmu-seq-arena seq))
-          (nb 0)
-          (c-h #f) (c-fn #f)
-          (q4-s #f) (q4-fn #f)
-          (sid -1) (sp #f)
-          (claimed? #f))
-      (with-arena-write-lock a
-        (when (fx= (atomic-fxbox-swap! (emmu-seq-released-b seq) 1 (memory-order acquire-release)) 0)
-          (set! claimed? #t)
-          (set! c-h (emmu-seq-c-handle seq))
-          (set! c-fn (emmu-seq-c-free-fn seq))
-          (set! (emmu-seq-c-handle seq) #f)
-          (set! q4-s (emmu-seq-ext-sess seq))
-          (set! q4-fn (emmu-seq-ext-free-fn seq))
-          (set! (emmu-seq-ext-sess seq) #f)
-          (set! sid (emmu-seq-ssm-slot-id seq))
-          (set! sp (emmu-slab-arena-ssm-pool a))
-          (set! (emmu-seq-ssm-slot-id seq) -1)
-          (let ((pseg (emmu-seq-prefix-seg seq))
-                (pblks (emmu-seq-prefix-blocks seq))
-                (cur-nb (emmu-seq-num-blocks seq))
-                (bids (emmu-seq-block-ids seq)))
-            (set! nb cur-nb)
-            (let lp ((i pblks))
-              (when (fx< i cur-nb)
-                (%slab-release-locked! a (s32vector-ref bids i))
-                (lp (fx+ i 1))))
-            (when (emmu-pt-seg? pseg)
-              (%pt-seg-release-locked! pseg))
-            (set! (emmu-seq-prefix-seg seq) #f)
-            (set! (emmu-seq-prefix-blocks seq) 0)
-            (set! (emmu-seq-num-blocks seq) 0))))
-      (when claimed?
-        (when (and c-h c-fn) (c-fn c-h))
-        (when (and q4-s q4-fn) (q4-fn q4-s))
-        (when (and (fx>= sid 0) (emmu-slab-arena? sp))
-          (emmu-slab-release! sp sid)))
-      nb)))
+    (let* ((s  (:- seq emmu-seq))
+           (a  (emmu-seq-arena s))
+           (rb (:- (emmu-seq-released-b s) AtomicFxBox))
+           (st (atomic-fxbox-compare-and-swap! rb 0 1 (memory-order acquire-release))))
+      (cond
+        ((##fx= st 0)
+         ;; Private-live `0 -> 1` won: guaranteed no `pseg`, no `ssm-slot`, no COW handles!
+         (let ((nb   (emmu-seq-num-blocks s))
+               (bids (:- (emmu-seq-block-ids s) :s32vector))
+               (c-h  (emmu-seq-c-handle s)) (c-fn (emmu-seq-c-free-fn s))
+               (q4-s (emmu-seq-ext-sess s)) (q4-fn (emmu-seq-ext-free-fn s)))
+           (set! (emmu-seq-num-blocks s) 0)
+           (set! (emmu-seq-c-handle s) #f)
+           (set! (emmu-seq-ext-sess s) #f)
+           (when (##fx> nb 0) (emmu-slab-release-batch! a bids nb 0))
+           (when (and c-h c-fn) (c-fn c-h))
+           (when (and q4-s q4-fn) (q4-fn q4-s))
+           nb))
+        ((##fx= st 1) 0)
+        (else
+         (let ((nb 0) (c-h #f) (c-fn #f) (q4-s #f) (q4-fn #f) (sid -1) (sp #f) (claimed? #f))
+           (with-arena-write-lock a
+             (when (##fx= (atomic-fxbox-compare-and-swap! rb 2 1 (memory-order acquire-release)) 2)
+               (set! claimed? #t)
+               (set! c-h (emmu-seq-c-handle s)) (set! c-fn (emmu-seq-c-free-fn s))
+               (set! (emmu-seq-c-handle s) #f)
+               (set! q4-s (emmu-seq-ext-sess s)) (set! q4-fn (emmu-seq-ext-free-fn s))
+               (set! (emmu-seq-ext-sess s) #f)
+               (set! sid (emmu-seq-ssm-slot-id s)) (set! sp (emmu-slab-arena-ssm-pool a))
+               (set! (emmu-seq-ssm-slot-id s) -1)
+               (let ((pseg (emmu-seq-prefix-seg s)) (pblks (emmu-seq-prefix-blocks s))
+                     (cur-nb (emmu-seq-num-blocks s)) (bids (emmu-seq-block-ids s)))
+                 (set! nb cur-nb)
+                 (let lp ((i pblks))
+                   (when (fx< i cur-nb) (%slab-release-locked! a (s32vector-ref bids i)) (lp (fx+ i 1))))
+                 (when (emmu-pt-seg? pseg) (%pt-seg-release-locked! pseg))
+                 (set! (emmu-seq-prefix-seg s) #f) (set! (emmu-seq-prefix-blocks s) 0)
+                 (set! (emmu-seq-num-blocks s) 0))))
+           (when claimed?
+             (when (and c-h c-fn) (c-fn c-h))
+             (when (and q4-s q4-fn) (q4-fn q4-s))
+             (when (and (fx>= sid 0) (emmu-slab-arena? sp)) (emmu-slab-release! sp sid)))
+           nb))))))
 
 ;; Atomic adopt — rejects self-adopt and released dst/src; releases old dst refs atomically.
 (def (emmu-seq-adopt! (dst : :t) (src : :t))
@@ -451,9 +492,8 @@
           (src-q4 #f) (src-q4fn #f))
       (with-arena-write-lock a
         (when (and (%arena-open? a)
-                   (not (%seq-released? dst))
-                   (not (%seq-released? src))
-                   (fx= (atomic-fxbox-swap! (emmu-seq-released-b src) 1 (memory-order acquire-release)) 0))
+                   (%seq-upgrade-shared! dst)
+                   (%seq-claim-release! src))
           (let ((old-nb (emmu-seq-num-blocks dst))
                 (old-bids (emmu-seq-block-ids dst))
                 (old-seg (emmu-seq-prefix-seg dst))
@@ -492,56 +532,30 @@
           1)
         0))))
 
-;; Count occurrences of `bid` in `bids-s32[0..limit-1]` to prevent duplicate-bid over-claim.
-(def (%count-bid-in-prefix (bids-s32 : :s32vector) (limit : :fixnum) (bid : :fixnum))
-  (let lp ((k 0) (cnt 0))
-    (if (fx>= k limit)
-      cnt
-      (lp (fx+ k 1) (if (fx= (s32vector-ref bids-s32 k) bid) (fx+ cnt 1) cnt)))))
-
-;; Liveness-, bounds-, and refcount-capacity-validated assembly with zero-leak tail release.
+;; Partition-fenced liveness-, bounds-, and refcount-capacity-validated assembly with
+;; zero-leak tail release (`0` global `a.mu` locks, `0` `Completion` allocations).
 (def (emmu-seq-assemble-from-blocks (a : :t) (max-blocks : :fixnum)
                                     (bids-s32 : :s32vector) (n-blocks : :fixnum))
   (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a))
           (not (s32vector? bids-s32)) (fx<= max-blocks 0) (fx<= n-blocks 0))
     #f
-    (with-arena-write-lock a
-      (if (not (%arena-open? a))
+    (let* ((ar    (:- a emmu-slab-arena))
+           (total (fxmin n-blocks (s32vector-length bids-s32)))
+           (lim   (fxmin max-blocks total))
+           (prefix-len
+            (slab-pool-validate-and-trim-assemble!
+              (%arena-sharded-pool ar) (:- (emmu-slab-arena-closed-b ar) AtomicFxBox)
+              (:- (emmu-slab-arena-refcounts ar) :s32vector)
+              (:- (emmu-slab-arena-gens ar) :u64vector) bids-s32 total lim)))
+      (if (fx= prefix-len 0)
         #f
-        (let* ((maxb (emmu-slab-arena-max-blocks a))
-               (rcs (emmu-slab-arena-refcounts a))
-               (total (fxmin n-blocks (s32vector-length bids-s32)))
-               (lim (fxmin max-blocks total))
-               (prefix-len
-                (let lp ((i 0))
-                  (if (fx>= i lim)
-                    i
-                    (let ((bid (s32vector-ref bids-s32 i)))
-                      (if (and (fx>= bid 0) (fx< bid maxb)
-                               (let ((rc (s32vector-ref rcs bid)))
-                                 (and (fx> rc 0)
-                                      (or (fx> rc i)
-                                          (fx< (%count-bid-in-prefix bids-s32 i bid) rc)))))
-                        (lp (fx+ i 1))
-                        i))))))
-          ;; Release valid trailing blocks past the first gap without stealing prefix-owned refs.
-          (let rel ((j prefix-len))
-            (when (fx< j total)
-              (let ((bid (s32vector-ref bids-s32 j)))
-                (when (and (fx>= bid 0) (fx< bid maxb))
-                  (let ((rc (s32vector-ref rcs bid)))
-                    (when (fx> rc (%count-bid-in-prefix bids-s32 prefix-len bid))
-                      (%slab-release-locked! a bid)))))
-              (rel (fx+ j 1))))
-          (if (fx= prefix-len 0)
-            #f
-            (let ((out-bids (make-s32vector max-blocks -1)))
-              (let mv ((i 0))
-                (when (fx< i prefix-len)
-                  (s32vector-set! out-bids i (s32vector-ref bids-s32 i))
-                  (mv (fx+ i 1))))
-              (make-emmu-seq a max-blocks prefix-len out-bids #f 0 -1
-                             #f #f #f #f (make-atomic-fxbox 0)))))))))
+        (let ((out-bids (make-s32vector max-blocks -1)))
+          (let mv ((i 0))
+            (when (##fx< i prefix-len)
+              (s32vector-set! out-bids i (s32vector-ref bids-s32 i))
+              (mv (##fx+ i 1))))
+          (make-emmu-seq ar max-blocks prefix-len out-bids #f 0 -1
+                         #f #f #f #f (make-atomic-fxbox 0)))))))
 
 ;; Torn-read-safe optimistic block-ID resolver for Seqlock fast path (never throws OOB).
 (def (%seq-block-at-optimistic (seq : emmu-seq) (idx : :fixnum)) => :fixnum
@@ -625,6 +639,66 @@
                :fixnum))
          fast-rc)))))
 
+;; Zero-copy lock-free Seqlock Prefill-side `emmu-seq` borrow read (`0` scratch copy, `0` locks,
+;; `0` atomic writes on `arena`). Invokes `(read-fn backing-u8 base-off bpb bids count verify-fn)`
+;; where `verify-fn` returns `#t` iff neither `global-ws` nor owning partition `ws` changed
+;; since snapshot (Fail-Closed pre-post Seqlock fence!). Returns `read-fn`'s value, `-2` on
+;; concurrent-write retry / unsupported backing, or `-1` on invalid/closed/bounds fault.
+(def (emmu-seq-borrow-read-blocks!
+       (seq : :t) (start-idx : :fixnum) (count : :fixnum)
+       (bids-buf : :s32vector) (read-fn : :procedure))
+  (cond
+    ((or (not (emmu-seq? seq)) (%seq-released? seq) (fx< start-idx 0) (fx<= count 0)
+         (not (s32vector? bids-buf)) (fx< (s32vector-length bids-buf) count)) -1)
+    (else
+     (let* ((s    (:- seq emmu-seq)) (a (emmu-seq-arena s))
+            (brfn (%arena-borrow-read-fn a)) (sbuf (emmu-slab-arena-slab-u8 a))
+            (ops  (emmu-slab-arena-ops a)))
+       (if (not (or (u8vector? sbuf) (and (shm-mmap-ops? ops) (procedure? brfn)))) -2
+         (let* ((ws   (%arena-write-seq-af a)) (pool (%arena-sharded-pool a))
+                (maxb (emmu-slab-arena-max-blocks a)) (bpb (emmu-slab-arena-bytes-per-block a))
+                (rcs  (emmu-slab-arena-refcounts a))
+                (s0   (atomic-fxbox-ref ws (memory-order acquire))))
+           (if (not (##fx= (##fxand s0 1) 0)) -2
+             (let* ((ok-ids? (and (%arena-open? a) (not (%seq-released? s))
+                                  (##fx<= (##fx+ start-idx count) (emmu-seq-num-blocks s))
+                                  (let lp ((i 0))
+                                    (if (##fx>= i count) #t
+                                      (let ((b (%seq-block-at-optimistic s (##fx+ start-idx i))))
+                                        (if (or (##fx< b 0) (##fx>= b maxb)) #f
+                                          (begin (s32vector-set! bids-buf i b) (lp (##fx+ i 1)))))))))
+                    (s1 (atomic-fxbox-ref ws (memory-order acquire))))
+               (cond
+                 ((not (##fx= s1 s0)) -2)
+                 ((not ok-ids?) -1)
+                 (else
+                  (let-values (((samep psnap) (%slab-bids-seqlock-snapshot pool bids-buf 0 count)))
+                    (if (##fx= samep -2) -2
+                      (let ((live-ok?
+                             (and (%arena-open? a)
+                                  (let vlp ((i 0))
+                                    (if (##fx>= i count) #t
+                                      (if (##fx> (s32vector-ref rcs (s32vector-ref bids-buf i)) 0)
+                                        (vlp (##fx+ i 1)) #f))))))
+                        (cond
+                          ((or (not (##fx= (atomic-fxbox-ref ws (memory-order acquire)) s0))
+                               (not (%slab-bids-seqlock-unchanged? pool samep psnap bids-buf 0 count))) -2)
+                          ((not live-ok?) -1)
+                          (else
+                           (let ((verify-fn
+                                   (lambda ()
+                                     (and (%arena-open? a) (not (%seq-released? s))
+                                          (##fx= (atomic-fxbox-ref ws (memory-order acquire)) s0)
+                                          (%slab-bids-seqlock-unchanged? pool samep psnap bids-buf 0 count)))))
+                             (cond
+                               ((and (shm-mmap-ops? ops) (procedure? brfn))
+                                (brfn (emmu-slab-arena-slab-addr a) bpb bids-buf 0 count
+                                      (lambda (backing boff bb bids _boff cnt)
+                                        (read-fn backing boff bb bids cnt verify-fn))))
+                               ((u8vector? sbuf)
+                                (read-fn (:- sbuf :u8vector) 0 bpb bids-buf count verify-fn))
+                               (else -2))))))))))))))))))
+
 ;; Atomic decoupled SSM sole-owner checks and race-free transfers (`a.mu -> sp.mu`).
 (def (emmu-seq-ssm-is-sole-owner (seq : :t))
   (if (or (not (emmu-seq? seq)) (%seq-released? seq))
@@ -651,7 +725,7 @@
         0
         (:- (with-arena-lock (emmu-slab-arena-mu a)
               (if (or (not (%arena-open? a))
-                      (%seq-released? dst) (%seq-released? src))
+                      (not (%seq-upgrade-shared! dst)) (not (%seq-upgrade-shared! src)))
                 0
                 (let ((sp (emmu-slab-arena-ssm-pool a))
                       (sid (emmu-seq-ssm-slot-id src)))
@@ -682,7 +756,7 @@
         0
         (:- (with-arena-lock (emmu-slab-arena-mu a)
               (if (or (not (%arena-open? a))
-                      (%seq-released? dst) (%seq-released? src))
+                      (not (%seq-upgrade-shared! dst)) (not (%seq-upgrade-shared! src)))
                 0
                 (let ((sp (emmu-slab-arena-ssm-pool a))
                       (sid (emmu-seq-ssm-slot-id src)))
