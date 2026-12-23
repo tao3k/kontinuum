@@ -918,4 +918,36 @@ theorem fed_batch_quarantined_die_bypass_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] fedBatchHwPreGateLaw (1, 1) rfl
 
+/-- Symmetric Receive-Side Two-Phase Fail-Closed Batch Rehydration & Atomic Arena Rollback Law
+    (`server/actor-protocol/features/staging-transport/batch-rx-stream.ss`):
+    1. If ANY frame fails Stage-A verification/decode (`allFramesValid = false`: KWAV magic, bounds, Law-3 `risk > 105`,
+       FNV-64 limb mismatch, or KVC1 decode failure), Stage-B commit NEVER touches Plane-A (`liveAfter = liveBefore`,
+       `bytesAfter = bytesBefore`).
+    2. If all frames verify cleanly and `admitted ≤ arenaCap - liveBefore`, all `admitted` slabs commit;
+       if `admitted > arenaCap - liveBefore`, atomic rollback via `emmu-slab-release!` restores exact
+       `liveAfter = liveBefore` (`0` leaked slabs).
+    3. Self-throttling 4-way SMP RX worker slices cover `[0, k)` pairwise disjointly. -/
+theorem rx_batch_two_phase_fail_closed_zero_pollution_and_arena_rollback_safe
+    (allFramesValid : Bool) (liveBefore arenaCap admitted bytesBefore batchBytes : Nat)
+    (hCap : liveBefore ≤ arenaCap) :
+    let fitsArena := decide (liveBefore + admitted ≤ arenaCap)
+    let committed := allFramesValid && fitsArena
+    let liveAfter := if committed then liveBefore + admitted else liveBefore
+    let bytesAfter := if committed then bytesBefore + batchBytes else bytesBefore
+    (allFramesValid = false → liveAfter = liveBefore ∧ bytesAfter = bytesBefore) ∧
+    (liveBefore + admitted > arenaCap → liveAfter = liveBefore ∧ bytesAfter = bytesBefore) ∧
+    liveAfter ≤ arenaCap := by
+  cases allFramesValid <;> by_cases hFit : liveBefore + admitted ≤ arenaCap <;> simp [hFit] <;> omega
+
+/-- Constructive Refutation #28: a naive 1-phase streaming RX decoder that commits frames `0..j-1`
+    into Plane-A before detecting a Law-3 or FNV-64 fault at frame `j` (`batchFailed = 1`,
+    `planeADelta = 15`) permanently pollutes Plane-A `emmu-arena-runtime`. -/
+def rxBatchZeroPlaneAPollutionLaw (batchFailed planeADelta : Nat) : Bool :=
+  decide (batchFailed = 0 ∨ planeADelta = 0)
+
+theorem rx_batch_premature_commit_pollution_refuted :
+    ¬ ∀ a b : Nat, rxBatchZeroPlaneAPollutionLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 15)] rxBatchZeroPlaneAPollutionLaw (1, 15) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

@@ -24,6 +24,7 @@
         "features/staging-transport/ensemble-wire-adapter"
         "features/staging-transport/pd-staging-handoff"
         "features/staging-transport/batch-stream"
+        "features/staging-transport/batch-rx-stream"
         "features/staging-transport/pd-tree-race"
         "features/staging-transport/tri-backend-controller"
         "features/staging-transport/control-plane-handshake"

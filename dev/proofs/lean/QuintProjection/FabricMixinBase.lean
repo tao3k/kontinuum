@@ -373,7 +373,8 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "kvCodecPlaneAOverruns", ty := .int, init := .int 0 },
           { name := "batchPreGateFaults", ty := .int, init := .int 0 },
           { name := "stripedSigmaTailDropFaults", ty := .int, init := .int 0 },
-          { name := "fedBatchHwPreGateFaults", ty := .int, init := .int 0 } ],
+          { name := "fedBatchHwPreGateFaults", ty := .int, init := .int 0 },
+          { name := "rxBatchPrematureCommitFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "postBatchedDoorbell",
             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
@@ -409,7 +410,9 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "stepStripedFourSigmaPartition",
             updates := [("stripedSigmaTailDropFaults", .int 0)] },
           { name := "stepFedAuthBatchHwPreGate",
-            updates := [("fedBatchHwPreGateFaults", .int 0)] } ],
+            updates := [("fedBatchHwPreGateFaults", .int 0)] },
+          { name := "stepRxBatchTwoPhaseRehydrate",
+            updates := [("rxBatchPrematureCommitFaults", .int 0)] } ],
       QntSpec.addInvariants
         [ { name := "invRoceZeroPfcAndDoorbellAmortized",
             expr := .conj
@@ -423,6 +426,7 @@ def roceIbFabricMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "batchPreGateFaults") (.int 0),
                 QntExpr.eq (v "stripedSigmaTailDropFaults") (.int 0),
                 QntExpr.eq (v "fedBatchHwPreGateFaults") (.int 0),
+                QntExpr.eq (v "rxBatchPrematureCommitFaults") (.int 0),
                 QntExpr.ge (v "rocePendingWrs") (.int 0),
                 QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]

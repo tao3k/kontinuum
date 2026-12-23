@@ -1,0 +1,399 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Symmetric High-Speed Receive-Side Batch Rehydration Pipeline (`batch-rx-stream.ss`).
+;;;
+;;; Dual of `batch-stream.ss` over `(actor-protocol +staging-transport)`:
+;;;   - Two-phase strictly Fail-Closed Plane-A isolation: verifies ALL frames in a batch
+;;;     (`KWAV` magic, bucket bounds, Law-3 `risk <= 105`, zero-bignum FNV-64 limbs, 16B
+;;;     raw-slab prefix, `KVC1` header) AND decodes via `StagingKvCodec.` into disjoint
+;;;     pooled buffers BEFORE touching `dedup-cells` or `emmu-arena-runtime`.
+;;;   - Self-throttling 4-way SMP disjoint-slice fan-out keeps each frame L1-hot across
+;;;     `mmap read_slice -> FNV-64 -> StagingKvCodec. decode` with 0 oversubscription.
+;;;   - Atomic `emmu-arena-runtime` rollback on arena capacity exhaustion (`0` slab leaks).
+;;;   - Strictly ZERO C/FFI imports, ZERO OS mutexes, ZERO `thread-sleep!`, `< 400` LOC.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/sync/atomic
+        :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
+                 +kv-codec-hdr-bytes+ staging-kv-header-valid? staging-kv-decode-into!)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+                 emmu-slab-arena? emmu-slab-alloc! emmu-slab-write-bytes! emmu-slab-release!)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
+                 make-slab-pool slab-pool-acquire! slab-pool-release!)
+        (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
+                 blind-interconnect-endpoint blind-interconnect-endpoint-still-buf
+                 interconnect-ep-read-slice!)
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-envelope-bytes+ +staging-kwav-magic+ +staging-law3-risk-cap-mnats+
+                 staging-bucket-max-payload staging-compute-payload-fnv64-limbs)
+        "./objects.ss"
+        "./ensemble-wire-adapter.ss")
+
+(export +staging-rx-batch-max-frames+
+        (struct-out staging-batch-rx-receipt)
+        staging-rx-workbook-pool-stats
+        staging-rx-verify-and-decode-frames-batch!
+        staging-rx-rehydrate-from-endpoint-batch!)
+
+(def +staging-rx-batch-max-frames+ 32)
+(def +rx-workbook-pool-cap+        64)
+(def +rx-dedup-ring-mask+        1023)
+(def +rx-scratch-slab-bytes+    65616)
+
+;; Per-slot Stage-A verification/decode status codes (unboxed fixnums).
+(def +rx-st-ok+        0)
+(def +rx-st-integrity+ 1)
+(def +rx-st-law3+      2)
+(def +rx-st-fnv64+     3)
+(def +rx-st-decode+    4)
+
+(defstruct staging-batch-rx-receipt
+  ((status              : :symbol)    ; 'ok-rehydrated | 'ok-deduped | 'fail-closed-*
+   (blocks-total        : :fixnum)
+   (blocks-admitted     : :fixnum)
+   (blocks-deduped      : :fixnum)
+   (blocks-rejected     : :fixnum)
+   (wire-bytes-total    : :fixnum)
+   (decoded-bytes-total : :fixnum)
+   (slab-ids            : :s32vector) ; committed Plane-A slab IDs (`-1` if deduped/no-arena)
+   (stream-ids          : :s32vector)
+   (block-indices       : :s32vector))
+  id: tao3k/kontinuum#staging-batch-rx-receipt
+  final: #t)
+
+(defstruct staging-rx-workbook
+  ((st       : :s32vector) ; Stage-A per-slot status (`0..4`)
+   (sids     : :s32vector) ; unpacked stream-id
+   (bidxs    : :s32vector) ; unpacked block-idx
+   (wlens    : :s32vector) ; unpacked KVC1 wire bytes
+   (origs    : :s32vector) ; decoded Plane-A bytes
+   (eseqs    : :vector)    ; unpacked 64-bit `epoch_seq`
+   (fbufs    : :vector)    ; pooled raw-frame read buffers (when reading from C11 mmap)
+   (fpld     : :u8vector)  ; 1 if `fbufs[j]` came from `%rx-frame-pool`
+   (dbufs    : :vector)    ; decoded target buffers (caller-owned or `%rx-decode-pool`)
+   (dpld     : :u8vector)) ; 1 if `dbufs[j]` came from `%rx-decode-pool`
+  id: tao3k/kontinuum#staging-rx-workbook
+  final: #t)
+
+(def %rx-wb-pool-q      (make-lf-queue))
+(def %rx-wb-pooled-af   (make-atomic-fxbox 0))
+(def %rx-wb-hits-af     (make-atomic-fxbox 0))
+(def %rx-wb-misses-af   (make-atomic-fxbox 0))
+(def %rx-smp-active-af  (make-atomic-fxbox 0))
+(def %rx-frame-pool     (make-slab-pool +rx-scratch-slab-bytes+ 128 prewarm: 8))
+(def %rx-decode-pool    (make-slab-pool +rx-scratch-slab-bytes+ 128 prewarm: 8))
+
+;; Self-throttling 4-way SMP disjoint-slice fan-out (0 oversubscription under saturated multi-stream).
+(def (%rx-run-smp-slices! (k : :fixnum) (slice-fn : :procedure)) => :void
+  (let ((procs (##current-vm-processor-count)))
+    (if (and (##fx>= procs 2) (##fx>= k 16)
+             (##fx= (atomic-fxbox-compare-and-swap! %rx-smp-active-af 0 1 (memory-order acquire-release)) 0))
+      (with-cleanup-fast
+        (atomic-fxbox-set! %rx-smp-active-af 0 (memory-order release))
+        (let* ((nw (if (##fx> procs 4) 4 procs)) (ts (make-vector (##fx- nw 1) #f)))
+          (let sp ((w 1))
+            (when (##fx< w nw)
+              (##vector-set! ts (##fx- w 1)
+                (spawn slice-fn (##fxquotient (##fx* w k) nw) (##fxquotient (##fx* (##fx+ w 1) k) nw)))
+              (sp (##fx+ w 1))))
+          (slice-fn 0 (##fxquotient k nw))
+          (let jn ((i 0))
+            (when (##fx< i (##fx- nw 1)) (thread-join! (##vector-ref ts i)) (jn (##fx+ i 1))))))
+      (slice-fn 0 k)))
+  (void))
+
+(def (%new-rx-workbook) => staging-rx-workbook
+  (make-staging-rx-workbook
+    (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 0)
+    (make-s32vector 32 0) (make-s32vector 32 0) (make-vector 32 0)
+    (make-vector 32 #f) (make-u8vector 32 0) (make-vector 32 #f) (make-u8vector 32 0)))
+
+(def (%acquire-rx-workbook!) => staging-rx-workbook
+  (let-values (((ok? raw) (lf-queue-try-dequeue! %rx-wb-pool-q)))
+    (if ok?
+      (begin (atomic-fxbox-fetch-add! %rx-wb-pooled-af -1 (memory-order relaxed))
+             (atomic-fxbox-fetch-add! %rx-wb-hits-af 1 (memory-order relaxed))
+             (:- raw staging-rx-workbook))
+      (begin (atomic-fxbox-fetch-add! %rx-wb-misses-af 1 (memory-order relaxed)) (%new-rx-workbook)))))
+
+(def (%release-rx-workbook! (wb : staging-rx-workbook)) => :void
+  (using (w wb :- staging-rx-workbook)
+    (let clr ((i 0))
+      (when (##fx< i 32)
+        (##vector-set! w.fbufs i #f) (##vector-set! w.dbufs i #f) (##vector-set! w.eseqs i 0)
+        (clr (##fx+ i 1)))))
+  (let cas-lp ()
+    (let ((cur (atomic-fxbox-ref %rx-wb-pooled-af (memory-order acquire))))
+      (when (fx< cur +rx-workbook-pool-cap+)
+        (if (fx= (atomic-fxbox-compare-and-swap! %rx-wb-pooled-af cur (fx+ cur 1) (memory-order acquire-release)) cur)
+          (lf-queue-enqueue! %rx-wb-pool-q wb) (cas-lp)))))
+  (void))
+
+(def (staging-rx-workbook-pool-stats) => :list
+  `((pooled . ,(atomic-fxbox-ref %rx-wb-pooled-af (memory-order acquire)))
+    (hits . ,(atomic-fxbox-ref %rx-wb-hits-af (memory-order acquire)))
+    (misses . ,(atomic-fxbox-ref %rx-wb-misses-af (memory-order acquire)))))
+
+(defrules %rx-u32 ()
+  ((_ u off)
+   (let ((o off))
+     (##fxior (##u8vector-ref u o)
+              (##fxarithmetic-shift-left (##u8vector-ref u (##fx+ o 1)) 8)
+              (##fxarithmetic-shift-left (##u8vector-ref u (##fx+ o 2)) 16)
+              (##fxarithmetic-shift-left (##u8vector-ref u (##fx+ o 3)) 24)))))
+
+(def (%rx-u64 (u : :u8vector) (off : :fixnum)) => :integer
+  (let ((lo (%rx-u32 u off)) (hi (%rx-u32 u (##fx+ off 4))))
+    (if (##fx= hi 0) lo
+      (bitwise-ior (arithmetic-shift hi 32) lo))))
+
+(def (%rx-item-fixnum vec (i : :fixnum) (dflt : :fixnum)) => :fixnum
+  (cond ((s32vector? vec) (s32vector-ref vec i))
+        ((vector? vec) (:- (##vector-ref vec i) :fixnum))
+        (else dflt)))
+
+;; Zero-bignum L1-hot single-frame KWAV verify + 16B prefix unpack + StagingKvCodec. decode.
+(def (%rx-verify-and-decode-slot!
+       (w : staging-rx-workbook) (j : :fixnum)
+       (fbuf : :u8vector) (base : :fixnum) (risk-cap : :integer)
+       (dst : :u8vector)) => :void
+  (let ((flen (##u8vector-length fbuf)))
+    (if (or (##fx< base 0) (##fx> (##fx+ base +staging-envelope-bytes+) flen))
+      (s32vector-set! (staging-rx-workbook-st w) j +rx-st-integrity+)
+      (let* ((magic (%rx-u32 fbuf base))
+             (bcls  (##u8vector-ref fbuf (##fx+ base 4)))
+             (plen  (%rx-u32 fbuf (##fx+ base 8)))
+             (mpay  (staging-bucket-max-payload bcls))
+             (pbase (##fx+ base +staging-envelope-bytes+)))
+        (cond
+          ((or (not (##fx= magic +staging-kwav-magic+))
+               (##fx< mpay 0) (##fx< plen +staging-raw-slab-prefix-bytes+)
+               (##fx> plen mpay) (##fx> (##fx+ pbase plen) flen))
+           (s32vector-set! (staging-rx-workbook-st w) j +rx-st-integrity+))
+          ((let ((rlo (%rx-u32 fbuf (##fx+ base 24)))
+                 (rhi (%rx-u32 fbuf (##fx+ base 28))))
+             (or (not (##fx= rhi 0)) (> rlo risk-cap)))
+           (s32vector-set! (staging-rx-workbook-st w) j +rx-st-law3+))
+          (else
+           (let ((exp-lo (%rx-u32 fbuf (##fx+ base 48)))
+                 (exp-hi (%rx-u32 fbuf (##fx+ base 52))))
+             (let-values (((hi lo) (staging-compute-payload-fnv64-limbs fbuf pbase plen)))
+               (if (not (and (##fx= hi exp-hi) (##fx= lo exp-lo)))
+                 (s32vector-set! (staging-rx-workbook-st w) j +rx-st-fnv64+)
+                 (let* ((sid  (%rx-u32 fbuf pbase))
+                        (bidx (%rx-u32 fbuf (##fx+ pbase 4)))
+                        (wlen (%rx-u32 fbuf (##fx+ pbase 12)))
+                        (koff (##fx+ pbase +staging-raw-slab-prefix-bytes+)))
+                   (if (or (not (##fx= (##fx+ +staging-raw-slab-prefix-bytes+ wlen) plen))
+                           (not (staging-kv-header-valid? fbuf koff wlen)))
+                     (s32vector-set! (staging-rx-workbook-st w) j +rx-st-integrity+)
+                     (let-values (((orig _stratum _cid) (staging-kv-decode-into! fbuf koff wlen dst 0)))
+                       (if (##fx< orig 0)
+                         (s32vector-set! (staging-rx-workbook-st w) j +rx-st-decode+)
+                         (begin
+                           (s32vector-set! (staging-rx-workbook-st w) j +rx-st-ok+)
+                           (s32vector-set! (staging-rx-workbook-sids w) j sid)
+                           (s32vector-set! (staging-rx-workbook-bidxs w) j bidx)
+                           (s32vector-set! (staging-rx-workbook-wlens w) j wlen)
+                           (s32vector-set! (staging-rx-workbook-origs w) j orig)
+                           (##vector-set! (staging-rx-workbook-eseqs w) j (%rx-u64 fbuf (##fx+ base 16))))))))))))))))
+  (void))
+
+;; Lock-free CAS `epoch_seq` dedup check matching `staging-transport-admit-rx-frame!`.
+(def (%rx-try-admit-dedup! (ep : staging-transport-endpoint) (eseq : :integer)) => :boolean
+  (let* ((cells (staging-transport-endpoint-dedup-cells ep))
+         (idx   (fxand (if (fixnum? eseq) (##fxand eseq #xFFFF) (:- (bitwise-and eseq #xFFFF) :fixnum)) +rx-dedup-ring-mask+))
+         (cell  (:- (##vector-ref cells idx) AtomicBox)))
+    (let cas-lp ()
+      (let ((prev (atomic-box-ref cell (memory-order acquire))))
+        (cond
+          ((and (integer? prev) (= prev eseq)) #f)
+          ((eq? (atomic-box-compare-and-swap! cell prev eseq (memory-order acquire-release)) prev) #t)
+          (else (cas-lp)))))))
+
+(def (%rx-rollback-slabs! arena (slabs : :s32vector) (upto : :fixnum)) => :void
+  (when (emmu-slab-arena? arena)
+    (let rb ((i 0))
+      (when (##fx< i upto)
+        (let ((bid (s32vector-ref slabs i)))
+          (when (##fx>= bid 0)
+            (emmu-slab-release! arena bid)
+            (s32vector-set! slabs i -1)))
+        (rb (##fx+ i 1)))))
+  (void))
+
+(def (%rx-fail-status-sym (st : :fixnum)) => :symbol
+  (cond ((##fx= st +rx-st-law3+) 'fail-closed-law3)
+        ((##fx= st +rx-st-fnv64+) 'fail-closed-fnv64)
+        ((##fx= st +rx-st-decode+) 'fail-closed-decode)
+        (else 'fail-closed-integrity)))
+
+;; Core two-phase Fail-Closed SMP batch verifier, decoder & atomic Plane-A rehydrator.
+(def (%rx-process-batch!
+       (ep : staging-transport-endpoint) (arena : :t)
+       (n : :fixnum) (source-kind : :symbol)
+       (frames-or-offs : :t) (offs-or-lens : :t)
+       (dst-slabs-opt : :t) (risk-cap : :integer)
+       (dedup? : :boolean) (chunk-cap : :fixnum)) => staging-batch-rx-receipt
+  (using (e ep :- staging-transport-endpoint)
+    (if (fx<= n 0)
+      (make-staging-batch-rx-receipt 'fail-closed-empty 0 0 0 0 0 0 '#s32() '#s32() '#s32())
+      (let* ((cap       (fxmax 1 (fxmin +staging-rx-batch-max-frames+ chunk-cap)))
+             (use-arena? (emmu-slab-arena? arena))
+             (has-dst?  (vector? dst-slabs-opt))
+             (slab-ids  (make-s32vector n -1))
+             (sids-out  (make-s32vector n 0))
+             (bidxs-out (make-s32vector n 0))
+             (wb        (%acquire-rx-workbook!)))
+        (with-cleanup-fast
+          (%release-rx-workbook! wb)
+          (using (w wb :- staging-rx-workbook)
+            (let ((admitted 0) (deduped 0) (wire-tot 0) (dec-tot 0) (fail-st #f)
+                  (sbuf (and (eq? source-kind 'endpoint)
+                             (blind-interconnect-endpoint-still-buf e.fast-ep))))
+              (let chunk-lp ((base 0))
+                (when (and (not fail-st) (##fx< base n))
+                  (let ((k (fxmin cap (fx- n base))))
+                    (with-cleanup-fast
+                      (let rel ((j 0))
+                        (when (##fx< j k)
+                          (when (and (##fx= (##u8vector-ref w.fpld j) 1) (u8vector? (##vector-ref w.fbufs j)))
+                            (slab-pool-release! %rx-frame-pool (:- (##vector-ref w.fbufs j) :u8vector))
+                            (##u8vector-set! w.fpld j 0))
+                          (when (and (##fx= (##u8vector-ref w.dpld j) 1) (u8vector? (##vector-ref w.dbufs j)))
+                            (slab-pool-release! %rx-decode-pool (:- (##vector-ref w.dbufs j) :u8vector))
+                            (##u8vector-set! w.dpld j 0))
+                          (##vector-set! w.fbufs j #f) (##vector-set! w.dbufs j #f)
+                          (rel (##fx+ j 1))))
+                      ;; Stage A1: Acquire disjoint pooled buffers for this chunk (0 Plane-A touch).
+                      (let alp ((j 0))
+                        (when (##fx< j k)
+                          (let ((idx (##fx+ base j)))
+                            (s32vector-set! w.st j +rx-st-integrity+)
+                            (##u8vector-set! w.fpld j 0) (##u8vector-set! w.dpld j 0)
+                            (when (and (eq? source-kind 'endpoint) (not (u8vector? sbuf)))
+                              (let ((flen (%rx-item-fixnum offs-or-lens idx 0)))
+                                (when (##fx> flen 0)
+                                  (let-values (((fb fp?) (slab-pool-acquire! %rx-frame-pool flen)))
+                                    (##vector-set! w.fbufs j fb)
+                                    (when fp? (##u8vector-set! w.fpld j 1))))))
+                            (if has-dst?
+                              (##vector-set! w.dbufs j (##vector-ref (:- dst-slabs-opt :vector) idx))
+                              (let-values (((db dp?) (slab-pool-acquire! %rx-decode-pool +rx-scratch-slab-bytes+)))
+                                (##vector-set! w.dbufs j db)
+                                (when dp? (##u8vector-set! w.dpld j 1)))))
+                          (alp (##fx+ j 1))))
+                      ;; Stage A2: L1-hot 4-way SMP disjoint-slice read + KWAV/Law3/FNV64 + KVC1 decode.
+                      (let ((work-slice!
+                              (lambda (s e-idx)
+                                (let lp ((j s))
+                                  (when (##fx< j e-idx)
+                                    (let ((idx (##fx+ base j))
+                                          (dst (:- (##vector-ref w.dbufs j) :u8vector)))
+                                      (cond
+                                        ((eq? source-kind 'frames)
+                                         (%rx-verify-and-decode-slot!
+                                           wb j (:- (##vector-ref (:- frames-or-offs :vector) idx) :u8vector)
+                                           (%rx-item-fixnum offs-or-lens idx 0) risk-cap dst))
+                                        ((u8vector? sbuf)
+                                         (%rx-verify-and-decode-slot!
+                                           wb j sbuf (%rx-item-fixnum frames-or-offs idx -1) risk-cap dst))
+                                        (else
+                                         (let ((off  (%rx-item-fixnum frames-or-offs idx -1))
+                                               (flen (%rx-item-fixnum offs-or-lens idx 0))
+                                               (fb   (##vector-ref w.fbufs j)))
+                                           (if (and (u8vector? fb) (##fx> flen 0)
+                                                    (fx= (interconnect-ep-read-slice! e.fast-ep off (:- fb :u8vector) 0 flen) 0))
+                                             (%rx-verify-and-decode-slot! wb j (:- fb :u8vector) 0 risk-cap dst)
+                                             (s32vector-set! w.st j +rx-st-integrity+))))))
+                                    (lp (##fx+ j 1)))))))
+                        (%rx-run-smp-slices! k work-slice!))
+                      ;; Stage B1: Strict Fail-Closed Barrier BEFORE touching dedup-cells or Plane-A!
+                      (let chk ((j 0))
+                        (when (and (not fail-st) (##fx< j k))
+                          (let ((st (s32vector-ref w.st j)))
+                            (when (not (##fx= st +rx-st-ok+))
+                              (if (##fx= st +rx-st-law3+)
+                                (atomic-fxbox-fetch-add! e.law3-reject-af 1 (memory-order relaxed))
+                                (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed)))
+                              (set! fail-st (%rx-fail-status-sym st))))
+                          (chk (##fx+ j 1))))
+                      ;; Stage B2: Idempotent dedup + atomic Plane-A `emmu-arena-runtime` commit.
+                      (when (not fail-st)
+                        (let com ((j 0))
+                          (when (and (not fail-st) (##fx< j k))
+                            (let* ((idx  (##fx+ base j))
+                                   (eseq (:- (##vector-ref w.eseqs j) :integer))
+                                   (orig (s32vector-ref w.origs j))
+                                   (wlen (s32vector-ref w.wlens j)))
+                              (s32vector-set! sids-out idx (s32vector-ref w.sids j))
+                              (s32vector-set! bidxs-out idx (s32vector-ref w.bidxs j))
+                              (set! wire-tot (##fx+ wire-tot wlen))
+                              (if (and dedup? (not (%rx-try-admit-dedup! ep eseq)))
+                                (begin
+                                  (atomic-fxbox-fetch-add! e.dedup-hit-af 1 (memory-order relaxed))
+                                  (set! deduped (##fx+ deduped 1)))
+                                (if use-arena?
+                                  (let ((bid (emmu-slab-alloc! arena)))
+                                    (if (or (##fx< bid 0)
+                                            (not (fx= (emmu-slab-write-bytes!
+                                                        arena bid (:- (##vector-ref w.dbufs j) :u8vector) 0 orig) 0)))
+                                      (begin
+                                        (when (##fx>= bid 0) (emmu-slab-release! arena bid))
+                                        (set! fail-st 'fail-closed-arena-full))
+                                      (begin
+                                        (s32vector-set! slab-ids idx bid)
+                                        (set! admitted (##fx+ admitted 1))
+                                        (set! dec-tot (##fx+ dec-tot orig)))))
+                                  (begin
+                                    (set! admitted (##fx+ admitted 1))
+                                    (set! dec-tot (##fx+ dec-tot orig)))))
+                            (com (##fx+ j 1)))))))
+                    (chunk-lp (##fx+ base k)))))
+              (if fail-st
+                (begin
+                  (%rx-rollback-slabs! arena slab-ids n)
+                  (make-staging-batch-rx-receipt fail-st n 0 0 n 0 0 slab-ids sids-out bidxs-out))
+                (begin
+                  (when (fx> admitted 0)
+                    (atomic-fxbox-fetch-add! e.plane-a-bytes-af dec-tot (memory-order release))
+                    (atomic-fxbox-fetch-add! e.admitted-af admitted (memory-order release)))
+                  (make-staging-batch-rx-receipt
+                    (if (fx> admitted 0) 'ok-rehydrated 'ok-deduped)
+                    n admitted deduped 0 wire-tot dec-tot slab-ids sids-out bidxs-out))))))))))
+
+;; Batch verify & decode `1..N` raw KWAV frame u8vectors (with optional Plane-A `emmu-slab-arena`).
+(def (staging-rx-verify-and-decode-frames-batch!
+       (ep : staging-transport-endpoint) (arena : :t)
+       (frames-vec : :vector)
+       (frame-offs-opt : :t := #f)
+       (dst-slabs-opt : :t := #f)
+       (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+)
+       (dedup? : :boolean := #t)
+       (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)) => staging-batch-rx-receipt
+  (%rx-process-batch!
+    ep arena (vector-length frames-vec) 'frames frames-vec frame-offs-opt
+    dst-slabs-opt risk-cap-mnats dedup? chunk-cap))
+
+;; Batch read `1..N` frames by `(offsets-vec, frame-lens-vec)` from live `blind-interconnect-endpoint`
+;; (zero-copy still-buf or L1-hot SMP POSIX `mmap(MAP_SHARED)` read -> verify -> decode -> Plane-A commit).
+(def (staging-rx-rehydrate-from-endpoint-batch!
+       (ep : staging-transport-endpoint) (arena : :t)
+       (offsets-vec : :t) (frame-lens-vec : :t)
+       (count-opt : :fixnum := -1)
+       (dst-slabs-opt : :t := #f)
+       (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+)
+       (dedup? : :boolean := #t)
+       (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)) => staging-batch-rx-receipt
+  (let* ((raw-n (cond ((s32vector? offsets-vec) (s32vector-length offsets-vec))
+                      ((vector? offsets-vec) (vector-length offsets-vec))
+                      (else 0)))
+         (n     (if (fx>= count-opt 0) (fxmin count-opt raw-n) raw-n)))
+    (%rx-process-batch!
+      ep arena n 'endpoint offsets-vec frame-lens-vec
+      dst-slabs-opt risk-cap-mnats dedup? chunk-cap)))

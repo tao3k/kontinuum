@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-rx-stream
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)
 
@@ -669,4 +670,152 @@
                         (check (emmu-slab-read-bytes! arena-d bid rehyd 0 4096) => 0)
                         (check (u8-ref-u32-le rehyd 0) => (if (fx= (fxand i 1) 0) #x3FC00000 #xBFC00000))
                         (check (u8-ref-u32-le rehyd 4092) => (if (fx= (fxand (fx+ i 1023) 1) 0) #x3FC00000 #xBFC00000)))))
-                  (vlp (fx+ i 1)))))))))))
+                  (vlp (fx+ i 1)))))))))
+
+    (test-case "9. Symmetric SMP batch RX rehydration, fail-closed Plane-A isolation, arena rollback & 8-core Bucket-1 contention"
+      (dock-blind-interconnect-port-capability! #t)
+      ;; 9a + 9b. Live TX -> RX batch rehydration into `emmu-arena-runtime` across all strata + idempotent dedup.
+      (let* ((tr      (create-staging-ensemble-wire-transport "did:rx:batch"))
+             (ep      (staging-ensemble-wire-transport-staging-ep tr))
+             (slab0   (%make-f32-kv-slab 1024))
+             (slabs16 (make-vector 16 slab0))
+             (rehyd   (make-u8vector 4096 0)))
+        (with-cleanup-fast
+          (close-staging-ensemble-wire-transport! tr)
+          (check (staging-batch-rx-receipt-status
+                   (staging-rx-verify-and-decode-frames-batch! ep #f '#())) => 'fail-closed-empty)
+          (for-each
+            (lambda (st)
+              (let* ((br    (staging-wire-transport-send-encoded-kv-batch!
+                              tr "did:rx:peer" "decode/kv" "kv-rx" 42 100 st slabs16 10 0 16 #t))
+                     (rcpts (staging-batch-tx-receipt-receipts br))
+                     (offs  (make-s32vector 16 0))
+                     (flens (make-s32vector 16 0))
+                     (arena (emmu-arena-create 24 4096)))
+                (with-cleanup-fast
+                  (emmu-arena-destroy! arena)
+                  (let cp ((i 0))
+                    (when (fx< i 16)
+                      (let ((r (vector-ref rcpts i)))
+                        (s32vector-set! offs i (staging-tx-receipt-arena-offset r))
+                        (s32vector-set! flens i (staging-tx-receipt-frame-bytes r)))
+                      (cp (fx+ i 1))))
+                  (let ((rr (staging-rx-rehydrate-from-endpoint-batch! ep arena offs flens 16 #f 105 #t 16)))
+                    (check (staging-batch-rx-receipt-status rr) => 'ok-rehydrated)
+                    (check (staging-batch-rx-receipt-blocks-admitted rr) => 16)
+                    (check (staging-batch-rx-receipt-blocks-deduped rr) => 0)
+                    (check (staging-batch-rx-receipt-decoded-bytes-total rr) => (fx* 16 4096))
+                    (check (emmu-arena-live-blocks arena) => 16)
+                    (check (s32vector-ref (staging-batch-rx-receipt-stream-ids rr) 0) => 42)
+                    (check (s32vector-ref (staging-batch-rx-receipt-block-indices rr) 15) => 115)
+                    (let ((bid0 (s32vector-ref (staging-batch-rx-receipt-slab-ids rr) 0)))
+                      (check (emmu-slab-read-bytes! arena bid0 rehyd 0 4096) => 0)
+                      (when (eq? st 'zero-ulp-exact)
+                        (check (%u8-eq-range? slab0 rehyd 4096) => #t))))
+                  ;; 9b. Idempotent `epoch_seq` replay deduplicates all 16 frames with 0 new Plane-A slabs,
+                  ;; plus default `count-opt = -1` and partial `count-opt = 4` slice checks.
+                  (let ((rr-dup (staging-rx-rehydrate-from-endpoint-batch! ep arena offs flens)))
+                    (check (staging-batch-rx-receipt-status rr-dup) => 'ok-deduped)
+                    (check (staging-batch-rx-receipt-blocks-admitted rr-dup) => 0)
+                    (check (staging-batch-rx-receipt-blocks-deduped rr-dup) => 16)
+                    (check (emmu-arena-live-blocks arena) => 16))
+                  (let ((rr-part (staging-rx-rehydrate-from-endpoint-batch! ep #f offs flens 4 #f 105 #f 16)))
+                    (check (staging-batch-rx-receipt-status rr-part) => 'ok-rehydrated)
+                    (check (staging-batch-rx-receipt-blocks-admitted rr-part) => 4)))))
+            '(zero-ulp-exact calm ultra-calm))
+          (check (fx> (cdr (assq 'hits (staging-rx-workbook-pool-stats))) 0) => #t)
+
+          ;; 9c + 9d. Two-phase Fail-Closed Plane-A Zero-Pollution, non-zero/negative frame-offs & Atomic Arena-Full Rollback.
+          (let* ((br    (staging-wire-transport-send-encoded-kv-batch!
+                          tr "did:rx:peer" "decode/kv" "kv-fc" 99 0 'calm slabs16 10 0 16 #t))
+                 (rcpts (staging-batch-tx-receipt-receipts br))
+                 (fep   (staging-transport-endpoint-fast-ep ep))
+                 (frames (make-vector 16 #f))
+                 (arena-fc (emmu-arena-create 24 4096)))
+            (with-cleanup-fast
+              (emmu-arena-destroy! arena-fc)
+              (let cp ((i 0))
+                (when (fx< i 16)
+                  (let* ((r   (vector-ref rcpts i))
+                         (buf (make-u8vector (staging-tx-receipt-frame-bytes r) 0)))
+                    (check (interconnect-ep-read-slice! fep (staging-tx-receipt-arena-offset r) buf 0 (u8vector-length buf)) => 0)
+                    (vector-set! frames i buf))
+                  (cp (fx+ i 1))))
+              ;; Positive non-zero `base = 64` offset succeeds; negative `base = -1` fails closed.
+              (let* ((f0    (vector-ref frames 0))
+                     (shift (make-u8vector (fx+ 64 (u8vector-length f0)) 0)))
+                (subu8vector-move! f0 0 (u8vector-length f0) shift 64)
+                (check (staging-batch-rx-receipt-status
+                         (staging-rx-verify-and-decode-frames-batch! ep #f (vector shift) '#s32(64) #f 105 #f 16))
+                       => 'ok-rehydrated)
+                (check (staging-batch-rx-receipt-status
+                         (staging-rx-verify-and-decode-frames-batch! ep #f (vector shift) '#s32(-1) #f 105 #f 16))
+                       => 'fail-closed-integrity))
+              ;; Poison frame 15 payload bit -> fail-closed-fnv64, 0 Plane-A slabs allocated!
+              (let ((f15 (vector-ref frames 15))
+                    (orig-b (u8vector-ref (vector-ref frames 15) (fx+ +staging-envelope-bytes+ 20))))
+                (u8vector-set! f15 (fx+ +staging-envelope-bytes+ 20) (fxxor orig-b #x01))
+                (let ((rr-fnv (staging-rx-verify-and-decode-frames-batch! ep arena-fc frames #f #f 105 #f 16)))
+                  (check (staging-batch-rx-receipt-status rr-fnv) => 'fail-closed-fnv64)
+                  (check (staging-batch-rx-receipt-blocks-admitted rr-fnv) => 0)
+                  (check (emmu-arena-live-blocks arena-fc) => 0))
+                (u8vector-set! f15 (fx+ +staging-envelope-bytes+ 20) orig-b))
+              ;; Poison frame 15 Law-3 risk = 106 -> fail-closed-law3, 0 Plane-A slabs allocated!
+              (let ((f15 (vector-ref frames 15))
+                    (orig-r (u8-ref-u32-le (vector-ref frames 15) 24)))
+                (u8-put-u32-le! f15 24 106)
+                (let ((rr-l3 (staging-rx-verify-and-decode-frames-batch! ep arena-fc frames #f #f 105 #f 16)))
+                  (check (staging-batch-rx-receipt-status rr-l3) => 'fail-closed-law3)
+                  (check (staging-batch-rx-receipt-blocks-admitted rr-l3) => 0)
+                  (check (emmu-arena-live-blocks arena-fc) => 0))
+                (u8-put-u32-le! f15 24 orig-r))
+              ;; Poison frame 15 magic -> fail-closed-integrity, 0 Plane-A slabs allocated!
+              (let ((f15 (vector-ref frames 15)))
+                (u8-put-u32-le! f15 0 #xDEADBEEF)
+                (let ((rr-mg (staging-rx-verify-and-decode-frames-batch! ep arena-fc frames #f #f 105 #f 16)))
+                  (check (staging-batch-rx-receipt-status rr-mg) => 'fail-closed-integrity)
+                  (check (staging-batch-rx-receipt-blocks-admitted rr-mg) => 0)
+                  (check (emmu-arena-live-blocks arena-fc) => 0))
+                (u8-put-u32-le! f15 0 +staging-kwav-magic+))
+              ;; Tiny dst buffer -> fail-closed-decode!
+              (let ((tiny-dst (make-vector 16 (make-u8vector 64 0))))
+                (let ((rr-dec (staging-rx-verify-and-decode-frames-batch! ep #f frames #f tiny-dst 105 #f 16)))
+                  (check (staging-batch-rx-receipt-status rr-dec) => 'fail-closed-decode)
+                  (check (staging-batch-rx-receipt-blocks-admitted rr-dec) => 0)))
+              ;; 9d. Arena capacity = 8 slabs, 16-block valid batch -> atomic rollback (`live-blocks == 0`, 0 leaks!).
+              (let ((small-arena (emmu-arena-create 8 4096)))
+                (with-cleanup-fast
+                  (emmu-arena-destroy! small-arena)
+                  (let ((rr-full (staging-rx-verify-and-decode-frames-batch! ep small-arena frames #f #f 105 #f 16)))
+                    (check (staging-batch-rx-receipt-status rr-full) => 'fail-closed-arena-full)
+                    (check (staging-batch-rx-receipt-blocks-admitted rr-full) => 0)
+                    (check (emmu-arena-live-blocks small-arena) => 0))))))
+
+          ;; 9e. 8-core Bucket-1 contention stress on `batch-stream.ss` (0 leaked slots/tickets, 0 IP deflect).
+          (let* ((tr-c (create-staging-ensemble-wire-transport "did:smp:b1-stress"))
+                 (ep-c (staging-ensemble-wire-transport-staging-ep tr-c)))
+            (with-cleanup-fast
+              (close-staging-ensemble-wire-transport! tr-c)
+              (let ((thrs
+                      (let mk ((tid 0) (acc '()))
+                        (if (fx>= tid 8) (reverse acc)
+                          (mk (fx+ tid 1)
+                              (cons (thread-start!
+                                      (make-thread
+                                        (lambda ()
+                                          (let lp ((b 0))
+                                            (when (fx< b 10)
+                                              (staging-wire-transport-send-encoded-kv-batch!
+                                                tr-c "did:smp:peer" "decode/kv" "b1"
+                                                (fx+ tid 1) (fx* b 16) 'zero-ulp-exact slabs16
+                                                0 (fxmodulo tid 8) 16 #f)
+                                              (lp (fx+ b 1)))))))
+                                    acc))))))
+                (for-each thread-join! thrs))
+              (let-values (((db wr _fl) (interconnect-ep-read-doorbell-stats (staging-transport-endpoint-fast-ep ep-c))))
+                (let ((st (staging-transport-stats ep-c)))
+                  (check wr => (fx* 8 10 16))
+                  (check (fx< db (fxquotient wr 4)) => #t)
+                  (check (cdr (assq 'ip-deflected-qp st)) => 0)
+                  (check (cdr (assq 'inflight-tickets st)) => 0)
+                  (check (cdr (assq 'inflight-arena-slots st)) => 0))))))))))
