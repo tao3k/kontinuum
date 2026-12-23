@@ -809,6 +809,11 @@
                   (check (cluster-staging-pd-relay-result-status r-ok) => 'ok-relayed)
                   (check (cluster-staging-pd-relay-result-blocks-relayed r-ok) => 16)
                   (check (cluster-staging-pd-relay-result-doorbells-rung r-ok) => 1)
+                  ;; Zero-alloc direct `out-offs`/`out-flens` fast-ring meta writeback allocates 0 receipt structs!
+                  (check (vector-length
+                           (staging-batch-tx-receipt-receipts
+                             (cluster-staging-pd-batch-result-batch-receipt
+                               (cluster-staging-pd-relay-result-tx-result r-ok)))) => 0)
                   (check (cluster-staging-pd-relay-result-all-conserved? r-ok) => #t)
                   (check (emmu-seq? dseq) => #t)
                   (check (emmu-seq-block-count dseq) => 16)

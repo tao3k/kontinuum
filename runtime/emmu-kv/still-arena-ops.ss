@@ -106,13 +106,14 @@
   (fx= (atomic-fxbox-ref sl.closed-b (memory-order acquire)) 0))
 
 (defrule (with-arena-borrow sl on-closed body ...)
-  (let ((%sl sl))
-    (if (not (arena-borrow-enter! (arena-slot-closed-b %sl)
-                                  (arena-slot-readers-b %sl)))
+  (let* ((%sl  sl)
+         (%tok (arena-borrow-enter-token! (arena-slot-closed-b %sl)
+                                          (arena-slot-readers-b %sl))))
+    (if (not %tok)
       on-closed
       (unwind-protect
         (begin body ...)
-        (arena-borrow-exit! (arena-slot-readers-b %sl))))))
+        (arena-borrow-exit-token! %tok)))))
 
 (def (%lookup-addr addr)
   (if (or (not (integer? addr)) (<= addr 0))
@@ -171,7 +172,7 @@
                   (sl  (make-arena-slot id 'mem sz buf #f ""
                                         (make-completion-fifo-gate 'still-arena-mem)
                                         (make-atomic-fxbox 0)
-                                        (make-atomic-fxbox 0)
+                                        (create-striped-atomic-bank)
                                         (%make-arena-stripes))))
              (arena-dir-register! %arena-dir id sl)
              (u64vector-set! out-u64 0 base)
@@ -202,7 +203,7 @@
                             (sl   (make-arena-slot id 'file sz #f dev path
                                                    (make-completion-fifo-gate 'still-arena-file)
                                                    (make-atomic-fxbox 0)
-                                                   (make-atomic-fxbox 0)
+                                                   (create-striped-atomic-bank)
                                                    #f)))
                        (arena-dir-register! %arena-dir id sl)
                        (set! committed? #t)

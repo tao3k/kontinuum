@@ -18,7 +18,7 @@
 ;;;      or post-assembly mid-flight UCAN revocation, rolls back every committed Plane-A slab
 ;;;      atomically (`0` leaked slabs, `0` leaked credits).
 ;;;
-;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, `final: #t` structs, `< 260` LOC.
+;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, `final: #t` structs, `< 500` LOC.
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -84,74 +84,81 @@
   id: tao3k/kontinuum#cluster-staging-pd-relay-result
   final: #t)
 
-;; Lock-free 64-slot scratch pool for Prefill `emmu-seq` slab extraction (`0` OS mutexes).
-(def +relay-scratch-pool-cap+ 64)
-(def %relay-scratch-bufs (make-vector +relay-scratch-pool-cap+ #f))
-(def %relay-scratch-busy
-  (let ((v (make-vector +relay-scratch-pool-cap+ #f)))
-    (let lp ((i 0))
-      (when (fx< i +relay-scratch-pool-cap+)
-        (vector-set! v i (make-atomic-fxbox 0))
-        (lp (fx+ i 1))))
+;; Lock-free 256-slot thread-hash-striped scratch pool + 32-slot reusable relay workbooks (`0` OS mutexes).
+(def +relay-scratch-pool-cap+ 256) (def +relay-scratch-pool-mask+ 255)
+(def +relay-wb-pool-cap+ 32) (def +relay-wb-max-cnt+ 32)
+(def (%make-fxbox-vec (n : :fixnum)) => :vector
+  (let ((v (make-vector n #f)))
+    (let lp ((i 0)) (when (fx< i n) (vector-set! v i (make-atomic-fxbox 0)) (lp (fx+ i 1))))
     v))
+(def %relay-scratch-bufs (make-vector +relay-scratch-pool-cap+ #f))
+(def %relay-scratch-busy (%make-fxbox-vec +relay-scratch-pool-cap+))
+(defstruct relay-workbook
+  ((slots : :s32vector) (lens : :s32vector) (offs : :s32vector) (flens : :s32vector))
+  id: tao3k/kontinuum#relay-workbook final: #t)
+(def (%new-relay-wb (n : :fixnum)) => relay-workbook
+  (make-relay-workbook (make-s32vector n -1) (make-s32vector n 0) (make-s32vector n -1) (make-s32vector n 0)))
+(def %relay-wb-bufs
+  (let ((v (make-vector +relay-wb-pool-cap+ #f)))
+    (let lp ((i 0)) (when (fx< i +relay-wb-pool-cap+) (vector-set! v i (%new-relay-wb +relay-wb-max-cnt+)) (lp (fx+ i 1))))
+    v))
+(def %relay-wb-busy (%make-fxbox-vec +relay-wb-pool-cap+))
 
-(def (%relay-acquire-scratch-vec! (count : :fixnum) (bpb : :fixnum))
-  (let ((slabs (make-vector count #f))
-        (slots (make-s32vector count -1)))
+(def (%acquire-relay-wb! (cnt : :fixnum))
+  (if (##fx> cnt +relay-wb-max-cnt+)
+    (values (%new-relay-wb cnt) -1)
+    (let ((start (##fxand (:- (eq?-hash (current-thread)) :fixnum) 31)))
+      (let scan ((step 0))
+        (if (##fx>= step +relay-wb-pool-cap+)
+          (values (%new-relay-wb cnt) -1)
+          (let* ((idx (##fxand (##fx+ start step) 31))
+                 (bf  (:- (##vector-ref %relay-wb-busy idx) AtomicFxBox)))
+            (if (fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
+              (values (:- (##vector-ref %relay-wb-bufs idx) relay-workbook) idx)
+              (scan (##fx+ step 1)))))))))
+
+(def (%release-relay-wb! (wslot : :fixnum)) => :void
+  (when (and (##fx>= wslot 0) (##fx< wslot +relay-wb-pool-cap+))
+    (atomic-fxbox-set! (:- (##vector-ref %relay-wb-busy wslot) AtomicFxBox) 0 (memory-order release)))
+  (void))
+
+(def (%relay-acquire-scratch-into! (slabs : :vector) (slots : :s32vector) (count : :fixnum) (bpb : :fixnum)) => :void
+  (let ((base (##fxand (##fx* (:- (eq?-hash (current-thread)) :fixnum) 17) +relay-scratch-pool-mask+)))
     (let lp ((i 0))
       (when (##fx< i count)
-        (let scan ((s 0))
-          (if (##fx>= s +relay-scratch-pool-cap+)
+        (s32vector-set! slots i -1)
+        (let scan ((step 0))
+          (if (##fx>= step +relay-scratch-pool-cap+)
             (##vector-set! slabs i (make-u8vector bpb 0))
-            (let ((bf (:- (##vector-ref %relay-scratch-busy s) AtomicFxBox)))
+            (let* ((s  (##fxand (##fx+ base step i) +relay-scratch-pool-mask+))
+                   (bf (:- (##vector-ref %relay-scratch-busy s) AtomicFxBox)))
               (if (fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
                 (let ((cur (##vector-ref %relay-scratch-bufs s)))
                   (if (and (u8vector? cur) (fx= (u8vector-length (:- cur :u8vector)) bpb))
-                    (begin
-                      (##vector-set! slabs i cur)
-                      (s32vector-set! slots i s))
+                    (begin (##vector-set! slabs i cur) (s32vector-set! slots i s))
                     (let ((nb (make-u8vector bpb 0)))
                       (##vector-set! %relay-scratch-bufs s nb)
-                      (##vector-set! slabs i nb)
-                      (s32vector-set! slots i s))))
-                (scan (##fx+ s 1))))))
-        (lp (##fx+ i 1))))
-    (values slabs slots)))
+                      (##vector-set! slabs i nb) (s32vector-set! slots i s))))
+                (scan (##fx+ step 1))))))
+        (lp (##fx+ i 1)))))
+  (void))
 
 (def (%relay-release-scratch-vec! (slots : :s32vector) (count : :fixnum)) => :void
   (let lp ((i 0))
     (when (##fx< i count)
       (let ((s (s32vector-ref slots i)))
         (when (and (##fx>= s 0) (##fx< s +relay-scratch-pool-cap+))
-          (atomic-fxbox-set! (:- (##vector-ref %relay-scratch-busy s) AtomicFxBox)
-                             0 (memory-order release))
+          (atomic-fxbox-set! (:- (##vector-ref %relay-scratch-busy s) AtomicFxBox) 0 (memory-order release))
           (s32vector-set! slots i -1)))
       (lp (##fx+ i 1))))
   (void))
 
-(def (%extract-fast-ring-offsets-and-lens (br : :t) (n : :fixnum))
-  (if (not (staging-batch-tx-receipt? br))
-    (values #f #f)
-    (let ((rcpts (staging-batch-tx-receipt-receipts (:- br staging-batch-tx-receipt))))
-      (if (or (not (vector? rcpts)) (fx< (vector-length rcpts) n))
-        (values #f #f)
-        (let ((offs  (make-s32vector n -1))
-              (flens (make-s32vector n 0)))
-          (let lp ((i 0))
-            (if (##fx>= i n)
-              (values offs flens)
-              (let ((r (##vector-ref rcpts i)))
-                (if (and (staging-tx-receipt? r)
-                         (eq? (staging-tx-receipt-route (:- r staging-tx-receipt)) 'fast-ring))
-                  (let ((off  (staging-tx-receipt-arena-offset (:- r staging-tx-receipt)))
-                        (flen (staging-tx-receipt-frame-bytes (:- r staging-tx-receipt))))
-                    (if (and (##fx>= off 0) (##fx> flen 0))
-                      (begin
-                        (s32vector-set! offs i off)
-                        (s32vector-set! flens i flen)
-                        (lp (##fx+ i 1)))
-                      (values #f #f)))
-                  (values #f #f))))))))))
+(def (%verify-fast-ring-meta? (offs : :s32vector) (flens : :s32vector) (n : :fixnum)) => :boolean
+  (let lp ((i 0))
+    (cond
+      ((##fx>= i n) #t)
+      ((and (##fx>= (s32vector-ref offs i) 0) (##fx> (s32vector-ref flens i) 0)) (lp (##fx+ i 1)))
+      (else #f))))
 
 (def (%rx-role-compatible? (cs : cluster-state) (node-id : :string)) => :boolean
   (let ((r (cluster-worker-role cs node-id)))
@@ -428,39 +435,43 @@
                 (let* ((wk   (:- w cluster-worker))
                        (nid  (cluster-worker-node-id wk))
                        (wdid (%rx-worker-eff-did wk))
-                       (lens (make-s32vector cnt pbpb)))
-                  (let-values (((slabs slots) (%relay-acquire-scratch-vec! cnt pbpb)))
-                    (with-cleanup-fast
-                      (%relay-release-scratch-vec! slots cnt)
-                      (let ((rrc (emmu-seq-read-blocks-batch! pseq start-idx cnt slabs lens)))
-                        (if (not (fx= rrc cnt))
-                          (make-cluster-staging-pd-relay-result
-                            'fail-closed-prefill-read nid wdid #f #f #f 0 0 0 0
-                            (credit-ledger-all-conserved? ledger))
-                          (let* ((txr   (cluster-dispatch-staging-pd-batch!
-                                          cs req-id need-decode block-idx-base slabs
-                                          raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-                                          target-node-id: nid
-                                          require-0ulp?: require-0ulp? priority: priority
-                                          flops: flops latency-us: latency-us
-                                          achieved-gb-s: achieved-gb-s max-batch-wrs: max-batch-wrs
-                                          collect-receipts?: #t))
-                                 (tx-st (cluster-staging-pd-batch-result-status txr))
-                                 (tx-br (cluster-staging-pd-batch-result-batch-receipt txr))
-                                 (dbell (cluster-staging-pd-batch-result-doorbells-rung txr))
-                                 (saved (cluster-staging-pd-batch-result-shannon-bytes-saved txr)))
-                            (let-values (((offs flens)
-                                          (if (eq? tx-st 'ok-chained-fast)
-                                            (%extract-fast-ring-offsets-and-lens tx-br cnt)
-                                            (values #f #f))))
-                              (if (not (and (s32vector? offs) (s32vector? flens)))
+                       (slabs (make-vector cnt #f)))
+                  (let-values (((wb wslot) (%acquire-relay-wb! cnt)))
+                    (let ((slots (relay-workbook-slots wb))
+                          (lens  (relay-workbook-lens wb))
+                          (offs  (relay-workbook-offs wb))
+                          (flens (relay-workbook-flens wb)))
+                      (let init ((i 0))
+                        (when (##fx< i cnt)
+                          (s32vector-set! lens i pbpb) (s32vector-set! offs i -1) (s32vector-set! flens i 0)
+                          (init (##fx+ i 1))))
+                      (with-cleanup-fast
+                        (begin (%relay-release-scratch-vec! slots cnt) (%release-relay-wb! wslot))
+                        (%relay-acquire-scratch-into! slabs slots cnt pbpb)
+                        (let ((rrc (emmu-seq-read-blocks-batch! pseq start-idx cnt slabs lens)))
+                          (if (not (fx= rrc cnt))
+                            (make-cluster-staging-pd-relay-result
+                              'fail-closed-prefill-read nid wdid #f #f #f 0 0 0 0
+                              (credit-ledger-all-conserved? ledger))
+                            (let* ((txr   (cluster-dispatch-staging-pd-batch!
+                                            cs req-id need-decode block-idx-base slabs
+                                            raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                            target-node-id: nid
+                                            require-0ulp?: require-0ulp? priority: priority
+                                            flops: flops latency-us: latency-us
+                                            achieved-gb-s: achieved-gb-s max-batch-wrs: max-batch-wrs
+                                            collect-receipts?: #f out-offs: offs out-flens: flens))
+                                   (tx-st (cluster-staging-pd-batch-result-status txr))
+                                   (dbell (cluster-staging-pd-batch-result-doorbells-rung txr))
+                                   (saved (cluster-staging-pd-batch-result-shannon-bytes-saved txr)))
+                              (if (not (and (eq? tx-st 'ok-chained-fast) (%verify-fast-ring-meta? offs flens cnt)))
                                 (make-cluster-staging-pd-relay-result
                                   (if (eq? tx-st 'ok-chained-fast) 'fail-closed-tx-offset-unavailable tx-st)
                                   nid wdid txr #f #f 0 0 dbell saved
                                   (credit-ledger-all-conserved? ledger))
                                 (let* ((rxr   (cluster-rehydrate-staging-pd-batch!
                                                 cs req-id need-decode darena
-                                                (:- offs :s32vector) (:- flens :s32vector)
+                                                offs flens
                                                 target-node-id: nid count: cnt
                                                 risk-cap-mnats: +staging-law3-risk-cap-mnats+
                                                 dedup?: dedup? assemble-seq?: #t

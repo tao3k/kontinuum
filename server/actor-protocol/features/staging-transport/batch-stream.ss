@@ -182,8 +182,8 @@
        (payloads-vec : :vector) (lens-vec : :t)
        (payload-offs-opt : :t := #f)
        (chunk-cap : :fixnum := +staging-batch-max-wrs+)
-       (count-opt : :fixnum := -1)
-       (collect-receipts? : :boolean := #t)) => staging-batch-tx-receipt
+       (count-opt : :fixnum := -1) (collect-receipts? : :boolean := #t)
+       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f) (out-base : :fixnum := 0)) => staging-batch-tx-receipt
   (using (e ep :- staging-transport-endpoint)
     (let* ((n     (if (fx>= count-opt 0) (fxmin count-opt (vector-length payloads-vec)) (vector-length payloads-vec)))
            (cap   (fxmax 1 (fxmin +staging-batch-max-wrs+ chunk-cap)))
@@ -299,6 +299,9 @@
                                                ((##fx= cqe +interconnect-status-ok+)
                                                 (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
                                                 (##u8vector-set! w.done j 1)
+                                                (when (and (s32vector? out-offs-opt) (s32vector? out-flens-opt))
+                                                  (s32vector-set! (:- out-offs-opt :s32vector) (##fx+ out-base idx) (s32vector-ref w.offs j))
+                                                  (s32vector-set! (:- out-flens-opt :s32vector) (##fx+ out-base idx) (s32vector-ref w.flens j)))
                                                 (when collect-receipts?
                                                   (##vector-set! rcpts idx
                                                     (make-staging-tx-receipt 'ok-fast 'fast-ring bcls
@@ -359,8 +362,8 @@
        (stratum : :symbol) (slabs-vec : :vector)
        (risk-mnats : :integer := 0)
        (peer-slot-override : :t := #f)
-       (chunk-cap : :fixnum := +staging-batch-max-wrs+)
-       (collect-receipts? : :boolean := #t)) => staging-batch-tx-receipt
+       (chunk-cap : :fixnum := +staging-batch-max-wrs+) (collect-receipts? : :boolean := #t)
+       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f)) => staging-batch-tx-receipt
   (using (t tr :- staging-ensemble-wire-transport)
     (let ((n (vector-length slabs-vec)))
       (cond
@@ -435,7 +438,7 @@
                              (vlp (##fx+ j 1))))
                          (let ((br (staging-transport-send-capsule-batch!
                                      t.staging-ep +staging-kind-pd-capsule+ slot 1 (+ eseq0 base)
-                                     risk-mnats w.bufs w.lens w.poffs k k collect-receipts?)))
+                                     risk-mnats w.bufs w.lens w.poffs k k collect-receipts? out-offs-opt out-flens-opt base)))
                            (set! fast-tot (##fx+ fast-tot (staging-batch-tx-receipt-fast-blocks br))) (set! esc-tot (##fx+ esc-tot (staging-batch-tx-receipt-ip-escaped-blocks br)))
                            (set! db-tot (##fx+ db-tot (staging-batch-tx-receipt-doorbells-rung br))) (set! wr-tot (##fx+ wr-tot (staging-batch-tx-receipt-wrs-posted br)))
                            (set! hq-tot (##fx+ hq-tot (staging-batch-tx-receipt-harvest-quanta br))) (set! last-st (staging-batch-tx-receipt-status br))
@@ -465,8 +468,8 @@
        (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
        (flops : :integer := 1000000) (latency-us : :flonum := 10.0) (achieved-gb-s : :flonum := 4.0)
        (peer-slot-override : :t := #f) (congestion-level : :fixnum := 0)
-       (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
-       (collect-receipts? : :boolean := #f)) => staging-batch-tx-receipt
+       (max-batch-wrs : :fixnum := +staging-batch-max-wrs+) (collect-receipts? : :boolean := #f)
+       (out-offs-opt : :t := #f) (out-flens-opt : :t := #f)) => staging-batch-tx-receipt
   (unless (pd-staging-handoff-coordinator? coord)
     (error "pd-staging-dispatch-kv-batch-handoff!: expected pd-staging-handoff-coordinator" coord))
   (let ((n (vector-length slabs-vec)))
@@ -487,7 +490,8 @@
                   (chunk (if (eq? (staging-roofline-decision-dispatch-mode roof) 'coalesce-batch) (fxmax 1 (fxmin +staging-batch-max-wrs+ max-batch-wrs)) 1))
                   (br    (staging-wire-transport-send-encoded-kv-batch!
                            tr peer-did actor-name "pd-delta-kv-batch" sid block-idx-base
-                           (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk collect-receipts?))
+                           (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk
+                           collect-receipts? out-offs-opt out-flens-opt))
                   (ok-n  (fx+ (staging-batch-tx-receipt-fast-blocks br) (staging-batch-tx-receipt-ip-escaped-blocks br)))
                   (saved (staging-batch-tx-receipt-shannon-bytes-saved br)))
              (when (fx> ok-n 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af coord) ok-n (memory-order acquire-release)))

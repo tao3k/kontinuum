@@ -13,6 +13,10 @@
 
 (export LockFreeArenaDirectoryPolicy.
         (struct-out lockfree-arena-directory)
+        (struct-out striped-atomic-bank)
+        create-striped-atomic-bank
+        striped-atomic-current-box
+        striped-atomic-sum
         create-arena-directory
         arena-dir-alloc-id!
         arena-dir-register!
@@ -20,6 +24,8 @@
         arena-dir-lookup
         arena-dir-live-count
         arena-dir-stats
+        arena-borrow-enter-token!
+        arena-borrow-exit-token!
         arena-borrow-enter!
         arena-borrow-exit!
         arena-mark-closed!
@@ -28,6 +34,61 @@
         EnableLockFreeArenaDirectory)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def +striped-atomic-count+ 16)
+(def +striped-atomic-mask+  15)
+
+;; 128B cache-line-isolated immortal `AtomicFxBox` (each cell is a 16-slot `##still-copy`
+;; vector >= 176 bytes, preventing false sharing across Apple Silicon P+E clusters & GC compaction).
+(def (%make-padded-still-fxbox) => AtomicFxBox
+  (let* ((b     (make-atomic-fxbox 0))
+         (scell (##still-copy (make-vector 16 0))))
+    (##unchecked-structure-set! b scell 1 #f #f)
+    (:- (##still-copy b) AtomicFxBox)))
+
+(defstruct striped-atomic-bank
+  ((stripes : :vector)
+   (mask    : :fixnum))
+  id: tao3k/kontinuum#striped-atomic-bank
+  final: #t)
+
+(def (create-striped-atomic-bank) => striped-atomic-bank
+  (let ((v (make-vector +striped-atomic-count+ #f)))
+    (let lp ((i 0))
+      (when (##fx< i +striped-atomic-count+)
+        (##vector-set! v i (%make-padded-still-fxbox))
+        (lp (##fx+ i 1))))
+    (make-striped-atomic-bank v +striped-atomic-mask+)))
+
+(def (striped-atomic-current-box (bank : striped-atomic-bank)) => AtomicFxBox
+  (let* ((v   (striped-atomic-bank-stripes bank))
+         (idx (##fxand (:- (eq?-hash (current-thread)) :fixnum)
+                       (striped-atomic-bank-mask bank))))
+    (:- (##vector-ref v idx) AtomicFxBox)))
+
+(def (striped-atomic-sum (bank : striped-atomic-bank)) => :fixnum
+  (let* ((v (striped-atomic-bank-stripes bank))
+         (n (##vector-length v)))
+    (let lp ((i 0) (acc 0))
+      (if (##fx>= i n)
+        acc
+        (lp (##fx+ i 1)
+            (##fx+ acc (:- (atomic-fxbox-ref (:- (##vector-ref v i) AtomicFxBox)
+                                             (memory-order acquire))
+                           :fixnum)))))))
+
+(def (%striped-atomic-any-positive? (bank : striped-atomic-bank)) => :boolean
+  (let* ((v (striped-atomic-bank-stripes bank))
+         (n (##vector-length v)))
+    (let lp ((i 0))
+      (cond
+        ((##fx>= i n) #f)
+        ((##fx> (:- (atomic-fxbox-ref (:- (##vector-ref v i) AtomicFxBox)
+                                      (memory-order sequentially-consistent))
+                    :fixnum)
+                0)
+         #t)
+        (else (lp (##fx+ i 1)))))))
 
 (.def (LockFreeArenaDirectoryPolicy. self)
   feature-name:        'lockfree-arena-directory
@@ -48,7 +109,7 @@
     (make-atomic-box '())
     (make-atomic-fxbox 1)
     (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
+    (create-striped-atomic-bank)
     (make-atomic-fxbox 0)))
 
 (def (arena-dir-alloc-id! (dir : lockfree-arena-directory)) => :fixnum
@@ -105,9 +166,14 @@
                 (atomic-fxbox-fetch-add! rcnt 1 (memory-order relaxed))
                 (lp)))))))))
 
-;; Wait-free lookup: zero mutexes, single acquire read of immutable COW directory.
+;; Wait-free lookup: zero mutexes, zero global cache-line bounce (128B-striped lookup counter).
 (def (arena-dir-lookup (dir : lockfree-arena-directory) (id : :fixnum))
-  (atomic-fxbox-fetch-add! (lockfree-arena-directory-lookups-b dir) 1 (memory-order relaxed))
+  (let ((lb (lockfree-arena-directory-lookups-b dir)))
+    (atomic-fxbox-fetch-add!
+      (if (striped-atomic-bank? lb)
+        (striped-atomic-current-box (:- lb striped-atomic-bank))
+        lb)
+      1 (memory-order relaxed)))
   (let lp ((cur (:- (atomic-box-ref (lockfree-arena-directory-table-box dir)
                                     (memory-order acquire))
                     :list)))
@@ -122,40 +188,63 @@
       :fixnum))
 
 (def (arena-dir-stats (dir : lockfree-arena-directory)) => :list
-  `((live-count  . ,(arena-dir-live-count dir))
-    (lookups     . ,(atomic-fxbox-ref (lockfree-arena-directory-lookups-b dir) (memory-order relaxed)))
-    (cas-retries . ,(atomic-fxbox-ref (lockfree-arena-directory-cas-retries-b dir) (memory-order relaxed)))
-    (global-mutexes . 0)))
+  (let* ((lb   (lockfree-arena-directory-lookups-b dir))
+         (lcnt (if (striped-atomic-bank? lb)
+                 (striped-atomic-sum (:- lb striped-atomic-bank))
+                 (atomic-fxbox-ref lb (memory-order relaxed)))))
+    `((live-count  . ,(arena-dir-live-count dir))
+      (lookups     . ,lcnt)
+      (cas-retries . ,(atomic-fxbox-ref (lockfree-arena-directory-cas-retries-b dir) (memory-order relaxed)))
+      (global-mutexes . 0))))
 
-;; Dekker-fenced wait-free reader borrow enter:
-;; Increment `readers-b` FIRST, then verify `closed-b == 0` under acquire ordering.
-;; If a concurrent close raced in, release immediately and fail closed (#f).
-(def (arena-borrow-enter! closed-b readers-b) => :boolean
+;; N:M work-stealing migration-safe Dekker-fenced wait-free reader borrow enter:
+;; Selects a 128B-isolated stripe token, increments it under `sequentially-consistent` ordering
+;; FIRST, then checks `closed-b == 0` under `sequentially-consistent` ordering.
+;; Returns the EXACT pinned `AtomicFxBox` token to pass to `arena-borrow-exit-token!`, or `#f` if closed.
+(def (arena-borrow-enter-token! closed-b readers)
   (if (not (fx= (:- (atomic-fxbox-ref closed-b (memory-order acquire)) :fixnum) 0))
     #f
-    (begin
-      (atomic-fxbox-fetch-add! readers-b 1 (memory-order acquire-release))
-      (if (fx= (:- (atomic-fxbox-ref closed-b (memory-order acquire)) :fixnum) 0)
-        #t
+    (let ((tok (if (striped-atomic-bank? readers)
+                 (striped-atomic-current-box (:- readers striped-atomic-bank))
+                 readers)))
+      (atomic-fxbox-fetch-add! tok 1 (memory-order sequentially-consistent))
+      (if (fx= (:- (atomic-fxbox-ref closed-b (memory-order sequentially-consistent)) :fixnum) 0)
+        tok
         (begin
-          (atomic-fxbox-fetch-add! readers-b -1 (memory-order release))
+          (atomic-fxbox-fetch-add! tok -1 (memory-order release))
           #f)))))
+
+;; Decrements the EXACT pinned stripe token acquired by `arena-borrow-enter-token!`
+;; (immune to Gambit N:M work-stealing thread migration across P/E processors).
+(def (arena-borrow-exit-token! tok) => :void
+  (atomic-fxbox-fetch-add! tok -1 (memory-order release))
+  (void))
+
+;; Legacy boolean wrapper for single-AtomicFxBox callers.
+(def (arena-borrow-enter! closed-b readers-b) => :boolean
+  (and (arena-borrow-enter-token! closed-b readers-b) #t))
 
 (def (arena-borrow-exit! readers-b) => :void
   (atomic-fxbox-fetch-add! readers-b -1 (memory-order release))
   (void))
 
-;; Exact-once acquire-release CAS close fence (`0 -> 1`).
+;; Exact-once sequentially-consistent Dekker close fence (`0 -> 1`).
 (def (arena-mark-closed! closed-b) => :boolean
-  (fx= (:- (atomic-fxbox-swap! closed-b 1 (memory-order acquire-release)) :fixnum) 0))
+  (fx= (:- (atomic-fxbox-swap! closed-b 1 (memory-order sequentially-consistent)) :fixnum) 0))
 
-;; Cooperative drain until all in-flight lock-free readers exit (`readers-b == 0`).
+;; Cooperative drain until all in-flight lock-free readers exit across every stripe (`sum == 0`).
 ;; Zero `thread-sleep!`, zero condvar, zero use-after-free.
-(def (arena-drain-readers! readers-b) => :void
-  (let lp ()
-    (when (fx> (:- (atomic-fxbox-ref readers-b (memory-order acquire)) :fixnum) 0)
-      (host-thread-yield!)
-      (lp)))
+(def (arena-drain-readers! readers) => :void
+  (if (striped-atomic-bank? readers)
+    (let ((bank (:- readers striped-atomic-bank)))
+      (let lp ()
+        (when (%striped-atomic-any-positive? bank)
+          (host-thread-yield!)
+          (lp))))
+    (let lp ()
+      (when (fx> (:- (atomic-fxbox-ref readers (memory-order sequentially-consistent)) :fixnum) 0)
+        (host-thread-yield!)
+        (lp))))
   (void))
 
 (def LockFreeArenaDirectoryExports

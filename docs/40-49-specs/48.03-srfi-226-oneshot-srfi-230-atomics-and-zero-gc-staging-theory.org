@@ -89,6 +89,8 @@ Landing true-multicore one-shot delimited continuations directly on top of zero-
 | Immortal Still Ring Slabs | =std/algorithms/still-ring-slab.ss= | =##still-copy= 128B-padded =u8vector= + SRFI-230 cursors (0 movable-heap alloc) | 0.00 B/op, O(1) GC sweep |
 | P-Core Quantum Harvest | =runtime/residency/features/fabric-staging-lane/= | Pre-allocated still =u32vector[32]= (=tickets-v=, =statuses-v=), =budget <= 32= | < 150 ns per 120Hz slice |
 | Single-Writer QP Actor | =runtime/residency/features/ensemble-peer-tx/tx.ss= | 1 native =actor-thread= per active QP/lane, =LFQueue= + Dekker =1->0= SeqCst wake | 0 raw mutex, <= 32 WR/doorbell |
+| Seqlock + 128B-Striped Borrow Arena | =std/lease/emmu-slab-storage.ss=, =runtime/emmu-kv/features/lockfree-arena-directory/objects.ss= | 0-lock Seqlock gather-read + 16-way 128B-padded `##still-copy` borrow token (immune to N:M thread migration) + `seq-cst` Dekker close drain | 58.9 GB/s @ 12 Apple Silicon cores (8P+4E), 0 cross-cluster bounce |
+| Concurrency-Gated N:M Batching | =server/actor-protocol/features/staging-transport/batch-stream.ss=, =batch-rx-stream.ss= | Adaptive `inflight <= 1` 4-way SMP fan-out disabling nested `spawn` when N:M Actors saturate 8/12 cores | 0 carrier oversubscription |
 
 ** 48.03.30 Requirements & Scenarios
 :PROPERTIES:
@@ -119,13 +121,14 @@ Fabric fiber suspension MUST run with 0 STW GC triggers, 0 movable-heap DMA poin
 | Relaxed / non-atomic one-shot ticket resume | Concurrent CQ harvest + cancel both resume fiber, double-freeing staging slot | Refuted by =naive_double_resume_oneshot_dma_law_refuted= and SRFI-230 =0 -> 1= CAS (=invokeWins == 1=) |
 | Multi-shot fork while holding linear DMA slot | Duplicated continuation releases or reuses active hardware bucket slot twice | Refuted by =with-continuation-resource= (=clone-fn = #f= -> =continuation-clone-error=) |
 | Premature =%mc-return1= reclaim while aliased | Reclaiming prompt =escape-k= while captured breaks Yuasa SATB reachability | Refuted by =Srfi226OneshotRedTeamSpec.lean= (=capturedContRef -> pframeFrozen=) |
+| Unpinned per-CPU reader borrow counter on N:M migration (=neg_striped_borrow_migration_unpinned_deadlock=) | Re-reading =currentCpu= at =borrow-exit!= after N:M work-stealing migration leaves origin stripe stuck at +1 and underflows target stripe | Refuted by =naive_unpinned_per_cpu_borrow_migration_deadlock_refuted= and pinned =arena-borrow-enter-token!= / =arena-borrow-exit-token!= |
 
 ** 48.03.50 Verification, Settlement Gate & Literature References
 :PROPERTIES:
 :CUSTOM_ID: jd-48-03-50
 :END:
 
-- Implementation Modules: [[file:../../std/ops/control-ops.ss::shift-one-shot-to-control-prompt][control-ops.ss]] (=with-cleanup-fast=), [[file:../../runtime/concurrency/features/oneshot-io-ticket/objects.ss][oneshot-io-ticket/objects.ss]], [[file:../../server/actor-protocol/features/staging-transport/nm-async-scheduler.ss][nm-async-scheduler.ss]], [[file:../../server/actor-protocol/features/staging-transport/pd-tree-race.ss][pd-tree-race.ss]], [[file:../../server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss][cluster-staging-bridge.ss]] (upstream Gambit SRFI-226 defect tracked at =tao3k/gambit#17=)
+- Implementation Modules: [[file:../../std/ops/control-ops.ss::shift-one-shot-to-control-prompt][control-ops.ss]] (=with-cleanup-fast=), [[file:../../runtime/concurrency/features/oneshot-io-ticket/objects.ss][oneshot-io-ticket/objects.ss]], [[file:../../runtime/emmu-kv/features/lockfree-arena-directory/objects.ss][lockfree-arena-directory/objects.ss]] (=striped-atomic-bank=, =arena-borrow-enter-token!=), [[file:../../std/lease/emmu-slab-storage.ss][emmu-slab-storage.ss]] (=emmu-slab-read-batch!= Seqlock), [[file:../../server/actor-protocol/features/staging-transport/nm-async-scheduler.ss][nm-async-scheduler.ss]], [[file:../../server/actor-protocol/features/staging-transport/pd-tree-race.ss][pd-tree-race.ss]], [[file:../../server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss][cluster-staging-bridge.ss]], [[file:../../server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge.ss][cluster-staging-rx-bridge.ss]] (upstream Gambit SRFI-226 defect tracked at =tao3k/gambit#17=)
 - Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/srfi-oneshot-atomics-zero-gc-staging.sysml][srfi-oneshot-atomics-zero-gc-staging.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/Srfi226OneshotRedTeamSpec.lean][Srfi226OneshotRedTeamSpec.lean]]

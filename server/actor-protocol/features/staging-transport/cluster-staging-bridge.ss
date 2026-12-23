@@ -254,7 +254,9 @@
        latency-us: (latency-us : :flonum := 10.0)
        achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
        max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
-       collect-receipts?: (collect-receipts? : :boolean := #f))
+       collect-receipts?: (collect-receipts? : :boolean := #f)
+       out-offs: (out-offs : :t := #f)
+       out-flens: (out-flens : :t := #f))
   => cluster-staging-pd-batch-result
   (let ((fsess  (cluster-staging-federation-session cs))
         (ledger (cluster-credit-ledger cs)))
@@ -303,7 +305,8 @@
                      (let* ((br  (pd-staging-dispatch-kv-batch-handoff!
                                    coord wdid (string-append nid "/kv") block-idx-base slabs-vec
                                    raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
-                                   flops latency-us achieved-gb-s #f 0 max-batch-wrs collect-receipts?))
+                                   flops latency-us achieved-gb-s #f 0 max-batch-wrs collect-receipts?
+                                   out-offs out-flens))
                             (bst (staging-batch-tx-receipt-status br))
                             (ok? (and (or (eq? bst 'ok-chained-fast)
                                           (eq? bst 'ok-mixed-escape)

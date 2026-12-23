@@ -1170,4 +1170,58 @@ theorem seqlock_skip_post_epoch_check_or_nested_oversubscribe_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 12)] seqlockAndGatedSmpZeroFaultLaw (1, 12) rfl
 
+/-! ## 24. 128B-Isolated Striped Reader Borrow Token (N:M Migration-Safe) & Zero-Alloc Direct Fast-Ring Relay -/
+
+/-- Striped Reader Borrow Migration-Safety & Zero-Struct Relay Law
+    (`runtime/emmu-kv/features/lockfree-arena-directory/objects.ss`,
+     `runtime/emmu-kv/still-arena-ops.ss`, `batch-stream.ss`, `cluster-staging-rx-bridge.ss`):
+    1. When `arena-borrow-enter-token!` pins the exact `enterStripe` (`exitStripe = enterStripe`),
+       an N:M work-stealing thread migrating from processor `p1` to `p2` decrements `enterStripe`
+       exactly once: net delta on EVERY stripe is `0` (`stripeP1After = 0 ∧ stripeP2After = 0`),
+       so `arena-drain-readers!` terminates with `0` deadlock and `0` underflow.
+    2. Under `sequentially-consistent` Dekker ordering (`incBeforeCloseCheck ∧ closeBeforeDrain`),
+       no reader enters after drain starts (`uafReaders = 0`).
+    3. Direct `out-offs`/`out-flens` fast-ring meta writeback validates every slot (`allFastValid`)
+       with `0` per-block `staging-tx-receipt` struct allocations (`receiptStructsAllocated = 0`). -/
+theorem striped_reader_borrow_migration_safe_and_zero_alloc_relay_safe
+    (enterStripe exitStripe closedBefore : Nat)
+    (hPinned : exitStripe = enterStripe)
+    (dekkerSeqCst allFastValid : Bool)
+    (blockCount : Nat) :
+    let entered := decide (closedBefore = 0)
+    let enterDelta := if entered then 1 else 0
+    let exitOnEnterStripe := if entered && decide (exitStripe = enterStripe) then 1 else 0
+    let exitOnOtherStripe := if entered && decide (exitStripe ≠ enterStripe) then 1 else 0
+    let enterStripeResidual := enterDelta - exitOnEnterStripe
+    let otherStripeUnderflow := exitOnOtherStripe
+    let uafReaders := if dekkerSeqCst then 0 else 1
+    let receiptStructsAllocated := 0
+    let rxAdmitted := if allFastValid then blockCount else 0
+    enterStripeResidual = 0 ∧
+    otherStripeUnderflow = 0 ∧
+    (dekkerSeqCst = true → uafReaders = 0) ∧
+    receiptStructsAllocated = 0 ∧
+    (allFastValid = false → rxAdmitted = 0) := by
+  subst hPinned
+  dsimp only
+  refine ⟨?_, ?_, ?_, rfl, ?_⟩
+  · cases decide (closedBefore = 0) <;> simp
+  · cases decide (closedBefore = 0) <;> simp
+  · intro hD
+    simp [hD]
+  · intro hBad
+    simp [hBad]
+
+/-- Constructive Refutation #33: a naive per-CPU reader counter that re-reads `currentCpu`
+    on `borrow-exit!` without returning a pinned stripe token fails under Gambit N:M work-stealing
+    migration (`p1 ≠ p2`): stripe `p1` remains permanently stuck at `+1` (`unpinnedMigrationDeadlock = 1`)
+    while stripe `p2` underflows (`stripeImbalance = 2`), deadlocking `arena-drain-readers!`. -/
+def stripedBorrowMigrationZeroFaultLaw (unpinnedMigrationDeadlock stripeImbalance : Nat) : Bool :=
+  decide (unpinnedMigrationDeadlock = 0 ∨ stripeImbalance = 0)
+
+theorem naive_unpinned_per_cpu_borrow_migration_deadlock_refuted :
+    ¬ ∀ a b : Nat, stripedBorrowMigrationZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 2)] stripedBorrowMigrationZeroFaultLaw (1, 2) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

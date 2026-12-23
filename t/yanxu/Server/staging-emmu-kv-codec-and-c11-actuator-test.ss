@@ -20,6 +20,7 @@
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects
         :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
@@ -987,4 +988,56 @@
                     (emmu-seq-release-all! child)
                     (check (emmu-seq-read-blocks-batch! child 0 1 dsts lens) => -1)
                     (emmu-seq-release-all! root)
-                    (check (emmu-arena-live-blocks ga) => 0)))))))))))
+                    (check (emmu-arena-live-blocks ga) => 0)))))))))
+
+    (test-case "9h. 128B-padded striped reader borrow token + Dekker close-drain under 12-thread N:M stress"
+      (let* ((dir      (create-arena-directory))
+             (closed-b (make-atomic-fxbox 0))
+             (readers  (create-striped-atomic-bank))
+             (drained  (make-atomic-fxbox 0))
+             (uaf-err  (make-atomic-fxbox 0))
+             (entered  (make-atomic-fxbox 0))
+             (start-b  (make-atomic-fxbox 0)))
+        (arena-dir-register! dir 77 'live-slot)
+        (let* ((readers-th
+                (let sp ((t 0) (acc '()))
+                  (if (fx>= t 12)
+                    acc
+                    (sp (fx+ t 1)
+                        (cons
+                          (spawn
+                            (lambda ()
+                              (let spin ()
+                                (unless (fx= (atomic-fxbox-ref start-b (memory-order acquire)) 1)
+                                  (thread-yield!) (spin)))
+                              (let lp ((k 0))
+                                (when (fx< k 150)
+                                  (arena-dir-lookup dir 77)
+                                  (let ((tok (arena-borrow-enter-token! closed-b readers)))
+                                    (when tok
+                                      (atomic-fxbox-fetch-add! entered 1 (memory-order relaxed))
+                                      (when (fx= (atomic-fxbox-ref drained (memory-order acquire)) 1)
+                                        (atomic-fxbox-fetch-add! uaf-err 1 (memory-order relaxed)))
+                                      (when (fx= (fxand k 7) 0) (thread-yield!))
+                                      (arena-borrow-exit-token! tok)))
+                                  (lp (fx+ k 1))))))
+                          acc)))))
+               (closer-th
+                (spawn
+                  (lambda ()
+                    (let spin ()
+                      (unless (fx>= (atomic-fxbox-ref entered (memory-order acquire)) 64)
+                        (thread-yield!) (spin)))
+                    (check (arena-mark-closed! closed-b) => #t)
+                    (check (arena-mark-closed! closed-b) => #f)
+                    (arena-drain-readers! readers)
+                    (atomic-fxbox-set! drained 1 (memory-order release))))))
+          (atomic-fxbox-set! start-b 1 (memory-order release))
+          (thread-join! closer-th)
+          (for-each thread-join! readers-th)
+          (check (atomic-fxbox-ref uaf-err (memory-order acquire)) => 0)
+          (check (striped-atomic-sum readers) => 0)
+          (check (arena-borrow-enter-token! closed-b readers) => #f)
+          (let ((st (arena-dir-stats dir)))
+            (check (cdr (assq 'lookups st)) => 1800)
+            (check (cdr (assq 'global-mutexes st)) => 0)))))))
