@@ -242,22 +242,49 @@
                     (ch       (c-kont-ic-open eff-prov c-path qpl)))
                (if (not ch)
                  #f
-                 (let* ((eff-hook (if (fx= eff-prov +interconnect-prov-ip-escape+) #f fault-hook))
-                        (st       (if (procedure? eff-hook)
-                                    (make-%adapter-state
-                                      ch
-                                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                                      (%make-vyukov-seqs +adapter-ring-cap+)
-                                      (##still-copy (make-u32vector +adapter-ring-cap+ 0))
-                                      (##still-copy (make-u32vector +adapter-ring-cap+ 0))
-                                      (##still-copy (make-u32vector +adapter-ring-cap+ 0))
-                                      (##still-copy (make-u32vector +adapter-ring-cap+ 0))
-                                      eff-hook)
-                                    (make-%adapter-state ch #f #f #f #f #f #f #f #f))))
-                   (make-blind-interconnect-endpoint
-                     eff-prov qpl +interconnect-arena-total-bytes+ #f st
-                     %post! %harvest! %write! %read! %close!
-                     (make-atomic-fxbox 0))))))))
+                 (let* ((eff-hook  (if (fx= eff-prov +interconnect-prov-ip-escape+) #f fault-hook))
+                        (closed-af (make-atomic-fxbox 0)))
+                   (if (procedure? eff-hook)
+                     (let ((st (make-%adapter-state
+                                 ch
+                                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                                 (%make-vyukov-seqs +adapter-ring-cap+)
+                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
+                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
+                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
+                                 (##still-copy (make-u32vector +adapter-ring-cap+ 0))
+                                 eff-hook)))
+                       (make-blind-interconnect-endpoint
+                         eff-prov qpl +interconnect-arena-total-bytes+ #f st
+                         %post! %harvest! %write! %read! %close!
+                         closed-af))
+                     ;; Production zero-shackle fast path: captures `ch` & `closed-af` directly
+                     ;; with ZERO `using`, ZERO `%adapter-state` indirection, ZERO heap allocation.
+                     (let ((st (make-%adapter-state ch #f #f #f #f #f #f #f #f))
+                           (fast-post!
+                             (lambda (_ep bucket-cls peer-slot off frame-bytes ticket)
+                               (if (##fx= (atomic-fxbox-ref closed-af (memory-order acquire)) 1)
+                                 +interconnect-status-integrity+
+                                 (c-kont-ic-post-tx ch bucket-cls peer-slot off frame-bytes ticket))))
+                           (fast-harvest!
+                             (lambda (_ep budget out-tickets out-statuses)
+                               (if (##fx= (atomic-fxbox-ref closed-af (memory-order acquire)) 1)
+                                 -1
+                                 (c-kont-ic-harvest-cq ch budget out-tickets out-statuses))))
+                           (fast-write!
+                             (lambda (_ep off src src-off nbytes)
+                               (if (##fx= (atomic-fxbox-ref closed-af (memory-order acquire)) 1)
+                                 -1
+                                 (c-kont-ic-write-slice ch off src src-off nbytes))))
+                           (fast-read!
+                             (lambda (_ep off dst dst-off nbytes)
+                               (if (##fx= (atomic-fxbox-ref closed-af (memory-order acquire)) 1)
+                                 -1
+                                 (c-kont-ic-read-slice ch off dst dst-off nbytes)))))
+                       (make-blind-interconnect-endpoint
+                         eff-prov qpl +interconnect-arena-total-bytes+ #f st
+                         fast-post! fast-harvest! fast-write! fast-read! %close!
+                         closed-af)))))))))
     (make-blind-interconnect-port-capability
       id %open! %close! %post! %harvest! %write! %read!)))
 

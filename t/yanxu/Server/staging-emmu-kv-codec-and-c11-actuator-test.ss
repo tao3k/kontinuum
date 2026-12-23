@@ -91,22 +91,34 @@
             (check cid => +kv-codec-q8-0+)
             (check (fl< (%max-abs-f32-err raw out n-f32) 0.05) => #t)))
 
-        ;; MXFP4 (calm): ~7.1x compression + bounded E2M1 reconstruction error (< 0.5).
+        ;; MXFP4 (calm): ~7.1x compression + bounded E2M1 reconstruction + exact UE8M0 mantissa split!
         (let ((w-mxf (staging-kv-encode-into! 'calm raw 0 rlen wire 0)))
           (check (fx< w-mxf 320) => #t)
+          ;; On raw slab (`amax = 2.1875`, `em=128`, `mm=0x0C0000 < 0x400000`), `eb` MUST be `126`.
+          (check (u8vector-ref wire +kv-codec-hdr-bytes+) => 126)
           (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w-mxf out 0)))
             (check orig => rlen)
             (check st => 'calm)
             (check cid => +kv-codec-mxfp4+)
             (check (fl< (%max-abs-f32-err raw out n-f32) 0.50) => #t)))
+        ;; Exact UE8M0 boundary when `amax = 6.0` (`em=129, mm=0x400000 >= 0x400000`) -> `eb = 128`.
+        (let ((b6 (make-u8vector 128 0)) (w6 (make-u8vector 64 0)))
+          (u8-put-u32-le! b6 0 #x40C00000) ; 6.0f
+          (check (staging-kv-encode-into! 'calm b6 0 128 w6 0) => 33)
+          (check (u8vector-ref w6 +kv-codec-hdr-bytes+) => 128))
 
-        ;; PTQ1 (ultra-calm): ~16x compression + exact orig-bytes restoration on aligned + unaligned tail.
+        ;; PTQ1 (ultra-calm): ~16x compression + non-zero ternary sign fidelity + unaligned tail.
         (let ((w-ptq (staging-kv-encode-into! 'ultra-calm raw 0 896 wire 0)))
           (check w-ptq => 95)
           (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w-ptq out 0)))
             (check orig => 896)
             (check st => 'ultra-calm)
-            (check cid => +kv-codec-ptq1+)))
+            (check cid => +kv-codec-ptq1+)
+            ;; Elem 30 (`+2.125f`) MUST decode strictly positive, Elem 31 (`-2.1875f`) strictly negative!
+            (let ((d30 (##ieee754-32->flonum (fxand (u8-ref-u32-le out (fx* 30 4)) #xFFFFFFFF)))
+                  (d31 (##ieee754-32->flonum (fxand (u8-ref-u32-le out (fx* 31 4)) #xFFFFFFFF))))
+              (check (fl> d30 0.5) => #t)
+              (check (fl< d31 -0.5) => #t))))
 
         ;; Refutation #19: forged Audit0ULP header claiming MXFP4 (cid=2, sid=0) MUST fail closed!
         (let ((w0 (staging-kv-encode-into! 'calm raw 0 rlen wire 0)))
@@ -217,4 +229,26 @@
           (displayln "C11_MMAP_BENCH ops=" n-ops " ops_per_s=" ops-s " us_per_op=" us-op)
           ;; Assert > 50,000 ops/s under heavy parallel gxtest load (standalone gxi hits > 250k ops/s).
           (check (fx> ops-s 50000) => #t))
+        ;; 3d. Hardware 32:1 chained-WR doorbell amortization via bit-8 defer flag (0 new FFI ops!).
+        (let-values (((db0 wr0 fl0) (interconnect-ep-read-doorbell-stats ep)))
+          (let lp ((i 0))
+            (when (fx< i 31)
+              (check (interconnect-ep-post-doorbell!
+                       ep (fxior 0 +interconnect-post-defer-doorbell+) 0 +staging-b0-base+ 4096 (fx+ 50000 i))
+                     => +interconnect-status-ok+)
+              (lp (fx+ i 1))))
+          ;; 31 deferred WRs -> 0 new MMIO doorbells yet!
+          (let-values (((db1 wr1 fl1) (interconnect-ep-read-doorbell-stats ep)))
+            (check (- db1 db0) => 0)
+            (check (- wr1 wr0) => 31)
+            (check (- fl1 fl0) => 0))
+          ;; 32nd WR commits with defer=0 -> 1 single coalesced MMIO doorbell for all 32 WRs!
+          (check (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 50031)
+                 => +interconnect-status-ok+)
+          (let-values (((db2 wr2 fl2) (interconnect-ep-read-doorbell-stats ep)))
+            (check (- db2 db0) => 1)
+            (check (- wr2 wr0) => 32)
+            (check (- fl2 fl0) => 1))
+          ;; Drain all 32 CQEs in ONE bounded VSync harvest quantum!
+          (check (interconnect-ep-harvest! ep 32 tkts sts) => 32))
         (interconnect-ep-close! ep)))))

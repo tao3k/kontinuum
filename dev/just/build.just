@@ -85,12 +85,20 @@ verify-portable-c11:
       '#include "kont_hotpath_kernels.h"' \
       '_Static_assert(sizeof(kont_gpu_dispatch_t) == 256, "256B blind GPU dispatch tape");' \
       '_Static_assert(sizeof(kont_ic_desc_t) == 16, "16B blind interconnect descriptor");' \
+      '_Static_assert(offsetof(kont_ic_ring_t, mmio_doorbells) == KONT_IC_RING_TELEM_OFF, "telemetry offset 384");' \
       'int main(void) {' \
       '  assert(kont_gguf_cursor_can_advance(16, 64, 48) == 1);' \
       '  assert(kont_gguf_cursor_can_advance(16, 64, 49) == 0);' \
       '  assert(kont_m16_bpe_heap_cap_sufficient(32, 93) == 1);' \
       '  assert(kont_m16_bpe_heap_cap_sufficient(32, 10) == 0);' \
-      '  puts("PORTABLE_C11_HEADERS_AND_BOUNDARY_OK (0 .c files in csrc/, 256B GPU tape & bounds verified)");' \
+      '  kont_ic_handle_t *h = kont_ic_open(KONT_IC_PROV_STILL_LOOPBACK, "", 10);' \
+      '  assert(h != NULL);' \
+      '  for (uint32_t i = 0; i < 31; ++i) assert(kont_ic_post_tx(h, KONT_IC_POST_DEFER_DOORBELL, 0, 0x100000u, 4096u, i) == KONT_IC_OK);' \
+      '  assert(atomic_load(&h->ring->mmio_doorbells) == 0u && atomic_load(&h->ring->wrs_posted) == 31u);' \
+      '  assert(kont_ic_post_tx(h, 0u, 0, 0x100000u, 4096u, 31u) == KONT_IC_OK);' \
+      '  assert(atomic_load(&h->ring->mmio_doorbells) == 1u && atomic_load(&h->ring->wrs_posted) == 32u && atomic_load(&h->ring->coalesced_flushes) == 1u);' \
+      '  kont_ic_close(h);' \
+      '  puts("PORTABLE_C11_HEADERS_AND_BOUNDARY_OK (0 .c files in csrc/, 256B GPU tape, 32:1 C11 chained-WR & bounds verified)");' \
       '  return 0;' '}' \
       | {{ darwin_env }} cc -x c {{ cpu_verify_cflags }} -I"$root/csrc/include" - -o "$pdir/verify_portable_headers"; \
     "$pdir/verify_portable_headers"

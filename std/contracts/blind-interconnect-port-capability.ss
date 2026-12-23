@@ -35,6 +35,9 @@
   +interconnect-arena-total-bytes+
   +interconnect-max-uc-qps+
   +interconnect-max-harvest-budget+
+  +interconnect-max-wr-batch+
+  +interconnect-post-defer-doorbell+
+  +interconnect-ring-telem-offset+
   +interconnect-prov-still-loopback+
   +interconnect-prov-file-shm+
   +interconnect-prov-ibverbs-uc+
@@ -76,6 +79,7 @@
   interconnect-ep-harvest!
   interconnect-ep-write-slice!
   interconnect-ep-read-slice!
+  interconnect-ep-read-doorbell-stats
   interconnect-ep-close!
   register-interconnect-native-probe!
   interconnect-probe-native-caps)
@@ -86,6 +90,12 @@
 (def +interconnect-max-uc-qps+ 10)
 ;; 120Hz VSync bounded harvest quantum (`<= 32` CQEs).
 (def +interconnect-max-harvest-budget+ 32)
+;; Chained-WR hardware doorbell batch cap (`1..32` WRs/MMIO doorbell).
+(def +interconnect-max-wr-batch+ 32)
+;; Bit-8 flag on `bucket-cls` deferring PCIe MMIO doorbell for chained-WR batching.
+(def +interconnect-post-defer-doorbell+ 256)
+;; Fixed byte offset of `(mmio_doorbells, wrs_posted, coalesced_flushes)` in `kont_ic_ring_t`.
+(def +interconnect-ring-telem-offset+ 384)
 
 ;; Provider kinds.
 (def +interconnect-prov-still-loopback+ 0)
@@ -378,32 +388,32 @@
                                              'read-arena-slice! ep arena-off dst dst-off nbytes)))
     (if (fixnum? r) r -1)))
 
-;; Direct zero-shackle hot-path calls (0 CLOS lookup, 0 boxing, 0 allocation).
-(def (interconnect-ep-post-doorbell! (ep : blind-interconnect-endpoint)
-                                     (bucket-cls : :fixnum) (peer-slot : :fixnum)
-                                     (arena-off : :fixnum) (frame-bytes : :fixnum)
-                                     (ticket : :fixnum)) => :fixnum
-  (using (e ep :- blind-interconnect-endpoint)
-    (:- (e.post-doorbell-fn ep bucket-cls peer-slot arena-off frame-bytes ticket) :fixnum)))
+;; Direct zero-shackle hot-path calls (0 CLOS lookup, 0 `using`, 0 boxing, 0 allocation).
+(def (interconnect-ep-post-doorbell! ep bucket-cls peer-slot arena-off frame-bytes ticket)
+  ((blind-interconnect-endpoint-post-doorbell-fn ep) ep bucket-cls peer-slot arena-off frame-bytes ticket))
 
-(def (interconnect-ep-harvest! (ep : blind-interconnect-endpoint)
-                               (budget : :fixnum)
-                               (out-tickets : :u32vector)
-                               (out-statuses : :u32vector)) => :fixnum
-  (using (e ep :- blind-interconnect-endpoint)
-    (:- (e.harvest-fn ep budget out-tickets out-statuses) :fixnum)))
+(def (interconnect-ep-harvest! ep budget out-tickets out-statuses)
+  ((blind-interconnect-endpoint-harvest-fn ep) ep budget out-tickets out-statuses))
 
-(def (interconnect-ep-write-slice! (ep : blind-interconnect-endpoint)
-                                   (arena-off : :fixnum) (src : :u8vector)
-                                   (src-off : :fixnum) (nbytes : :fixnum)) => :fixnum
-  (using (e ep :- blind-interconnect-endpoint)
-    (:- (e.write-slice-fn ep arena-off src src-off nbytes) :fixnum)))
+(def (interconnect-ep-write-slice! ep arena-off src src-off nbytes)
+  ((blind-interconnect-endpoint-write-slice-fn ep) ep arena-off src src-off nbytes))
 
-(def (interconnect-ep-read-slice! (ep : blind-interconnect-endpoint)
-                                  (arena-off : :fixnum) (dst : :u8vector)
-                                  (dst-off : :fixnum) (nbytes : :fixnum)) => :fixnum
-  (using (e ep :- blind-interconnect-endpoint)
-    (:- (e.read-slice-fn ep arena-off dst dst-off nbytes) :fixnum)))
+(def (interconnect-ep-read-slice! ep arena-off dst dst-off nbytes)
+  ((blind-interconnect-endpoint-read-slice-fn ep) ep arena-off dst dst-off nbytes))
+
+(def (%u8-le-u64 (buf : :u8vector) (off : :fixnum)) => :integer
+  (let loop ((i 7) (acc 0))
+    (if (fx< i 0)
+      acc
+      (loop (fx- i 1)
+            (bitwise-ior (arithmetic-shift acc 8) (u8vector-ref buf (fx+ off i)))))))
+
+;; Zero-new-FFI read of C11 ring doorbell counters `(mmio-doorbells wrs-posted coalesced-flushes)`.
+(def (interconnect-ep-read-doorbell-stats (ep : blind-interconnect-endpoint))
+  (let ((buf (make-u8vector 24 0)))
+    (if (fx= (interconnect-ep-read-slice! ep +interconnect-ring-telem-offset+ buf 0 24) 0)
+      (values (%u8-le-u64 buf 0) (%u8-le-u64 buf 8) (%u8-le-u64 buf 16))
+      (values 0 0 0))))
 
 (def (interconnect-ep-close! (ep : blind-interconnect-endpoint)) => :void
   (using (e ep :- blind-interconnect-endpoint)

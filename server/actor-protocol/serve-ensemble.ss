@@ -82,6 +82,13 @@
                  create-staging-federation-cadence-state
                  make-staging-federation-cadence-stage
                  staging-federation-cadence-snapshot)
+        (only-in :tao3k/kontinuum/server/actor-protocol/cluster-placement
+                 cluster-state?)
+        (only-in :tao3k/kontinuum/server/actor-protocol/pd-handoff
+                 cluster-register-staging-coordinator!
+                 cluster-register-staging-federation-session!)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge
+                 attach-cluster-staging-failover-bridge!)
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
@@ -103,6 +110,7 @@
         parse-ensemble-listen-addr
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
+        attach-serve-ensemble-staging-to-cluster!
         start-serve-ensemble-listener!
         stop-serve-ensemble-listener!
         serve-ensemble-teardown-fault-count
@@ -408,3 +416,26 @@
                          (lambda (failed rsig)
                            (.call gstage .enqueue-negative-evidence! failed rsig 70 2))))))))
         #t))))
+
+;; One-call production hookup coupling a live `serve-ensemble-handle`'s authenticated
+;; `staging-federation-session`, `pd-staging-handoff-coordinator`, and `staging-control-actor`
+;; directly onto a live `cluster-state` (P/D handoff + automatic disconnect failover).
+(def (attach-serve-ensemble-staging-to-cluster! (ens-hdl : serve-ensemble-handle) cs) => :list
+  (let* ((fs    (serve-ensemble-handle-staging-federation-session ens-hdl))
+         (ca    (serve-ensemble-handle-staging-control-actor ens-hdl))
+         (coord (and (staging-federation-session? fs)
+                     (staging-federation-session-coordinator fs))))
+    (if (not (cluster-state? cs))
+      `((attached? . #f) (reason . invalid-cluster-state))
+      (begin
+        (when (staging-federation-session? fs)
+          (cluster-register-staging-federation-session! cs fs))
+        (when coord
+          (cluster-register-staging-coordinator! cs coord))
+        (let ((bridge-ok? (and (staging-control-actor? ca)
+                               (attach-cluster-staging-failover-bridge!
+                                 cs (serve-ensemble-handle-ehost ens-hdl) ca))))
+          `((attached?           . ,(or (staging-federation-session? fs) (and bridge-ok? #t)))
+            (federation-session? . ,(staging-federation-session? fs))
+            (coordinator?        . ,(and coord #t))
+            (failover-bridge?    . ,(and bridge-ok? #t))))))))

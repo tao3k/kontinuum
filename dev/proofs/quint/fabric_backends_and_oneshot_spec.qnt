@@ -5,7 +5,7 @@
 // POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,
 // Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,
 // Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven
-// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO & EMUU-KV StagingKvCodec + 18 delta mutants.
+// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec & C11 32:1 Doorbells + 19 delta mutants.
 
 module fabric_backends_and_oneshot_base {
   var ascendUbPlaneContention: int
@@ -1795,6 +1795,98 @@ module neg_kv_codec_decode_plane_a_overrun {
     stepRoceLaw3FailClosed,
     stepCongestionTightenAndPhysicalRoute,
     stepEmmuKvCodecRoundTrip__mut,
+    tbFiveReloadSessionStaticMr,
+    resumeOneshotTicketCas,
+    rejectLinearDmaClone,
+    resetOneshotTicket,
+    parkAsyncStagingFiber,
+    {
+      nondet batchN = oneOf(Set(1, 8, 32))
+      harvestVsyncQuantumResume(batchN)
+    },
+    cancelTreeRaceTicket,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      runTreeRaceSpeculativeQuorum(fanout)
+    },
+    stepDualProcessSigkillTakeover,
+    {
+      nondet fanout = oneOf(Set(2, 4))
+      stepClusterTreeraceWithMidflightRevocation(fanout)
+    },
+  }
+
+  run positiveBackendsAndOneshotLifecycleTest =
+    init
+      .then(resumeOneshotTicketCas)
+      .then(resumeOneshotTicketCas)
+      .then(rejectLinearDmaClone)
+      .then(parkAsyncStagingFiber)
+      .then(parkAsyncStagingFiber)
+      .then(cancelTreeRaceTicket)
+      .then(harvestVsyncQuantumResume(1))
+      .then(runTreeRaceSpeculativeQuorum(4))
+      .then(stepClusterTreeraceWithMidflightRevocation(4))
+      .then(tbFiveReloadSessionStaticMr)
+      .then(postBatchedDoorbell(16))
+      .then(enqueueRoceCoalescedWr(4))
+      .then(flushRoceCoalescedDoorbell)
+      .then(stepRoceLaw3FailClosed)
+      .then(quarantineFaultedAscendDie)
+      .expect(and {
+    invAll,
+    (ticketResumeWins == 1),
+    (linearCloneBlocked == 1),
+    (parkedFibers == 0),
+    (leasedArenaSlots == 0),
+    (checkedOutSlabs == 0),
+    (unwindReentryFaults == 0),
+    (pinnedCarriers == 0),
+    (treeRaceWins == 2),
+    (cancelledTickets == 7),
+    (treeraceRevokedWinnerFaults == 0),
+    (clusterCreditLeakFaults == 0),
+    (clusterCreditLeased == 0),
+    (tbFiveMrCount == 1),
+    (roceDoorbells == 2),
+    (roceWrsPosted == 20),
+    (rocePendingWrs == 0),
+    (roceLaw3PhantomDoorbells == 0),
+    (ascendQuarantinedDies == 1)
+  })
+}
+
+module neg_c11_defer_doorbell_phantom_mmio {
+  import fabric_backends_and_oneshot_base.*
+
+  action enqueueRoceCoalescedWr__mut(wrN: int): bool = all {
+    (wrN >= 1),
+    ((rocePendingWrs + wrN) <= 32),
+    rocePendingWrs' = (rocePendingWrs + wrN),
+    roceSubmittedWrs' = (roceSubmittedWrs + wrN),
+    roceDoorbells' = (roceDoorbells + 2),
+    ascendUbPlaneContention' = ascendUbPlaneContention, ascendSub512Fixpipe' = ascendSub512Fixpipe, ascendUnquarantinedDieFaults' = ascendUnquarantinedDieFaults, ascendQuarantinedDies' = ascendQuarantinedDies, rocePfcDeadlocks' = rocePfcDeadlocks, roceQpMutexes' = roceQpMutexes,
+    roceWrsPosted' = roceWrsPosted, roceLaw3PhantomDoorbells' = roceLaw3PhantomDoorbells, audit0UlpCongestionViolations' = audit0UlpCongestionViolations, physicalUcRouteLeakFaults' = physicalUcRouteLeakFaults, kvCodecAudit0UlpDowngrades' = kvCodecAudit0UlpDowngrades, kvCodecPlaneAOverruns' = kvCodecPlaneAOverruns,
+    tbFiveMrCount' = tbFiveMrCount, tbFiveBridgeZeroBound' = tbFiveBridgeZeroBound, tbFiveTxRxMismatch' = tbFiveTxRxMismatch, ticketState' = ticketState, ticketResumeWins' = ticketResumeWins, stwGcTriggered' = stwGcTriggered,
+    movableDmaPtrs' = movableDmaPtrs, linearCloneBlocked' = linearCloneBlocked, parkedFibers' = parkedFibers, pinnedCarriers' = pinnedCarriers, leasedArenaSlots' = leasedArenaSlots, checkedOutSlabs' = checkedOutSlabs,
+    unwindReentryFaults' = unwindReentryFaults, treeRaceWins' = treeRaceWins, cancelledTickets' = cancelledTickets, vsyncQuantumHarvested' = vsyncQuantumHarvested, b3ActiveSlot' = b3ActiveSlot, b3LeaderGen' = b3LeaderGen,
+    b3RegressionFaults' = b3RegressionFaults, clusterCreditTotal' = clusterCreditTotal, clusterCreditFree' = clusterCreditFree, clusterCreditLeased' = clusterCreditLeased, treeraceRevokedWinnerFaults' = treeraceRevokedWinnerFaults, clusterCreditLeakFaults' = clusterCreditLeakFaults,
+  }
+
+  action step = any {
+    quarantineFaultedAscendDie,
+    {
+      nondet batchN = oneOf(Set(4, 16, 32))
+      postBatchedDoorbell(batchN)
+    },
+    {
+      nondet wrN = oneOf(Set(1, 4))
+      enqueueRoceCoalescedWr__mut(wrN)
+    },
+    flushRoceCoalescedDoorbell,
+    stepRoceLaw3FailClosed,
+    stepCongestionTightenAndPhysicalRoute,
+    stepEmmuKvCodecRoundTrip,
     tbFiveReloadSessionStaticMr,
     resumeOneshotTicketCas,
     rejectLinearDmaClone,

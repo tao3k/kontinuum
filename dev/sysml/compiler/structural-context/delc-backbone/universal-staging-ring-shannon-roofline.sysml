@@ -31,8 +31,23 @@ package KontinuumUniversalStagingRingShannonRoofline {
              *     available for peer hot takeover with zero torn reads. */
     }
 
+    requirement def <'REQ-USRF-3'> DualBlindEdgeAndEmmuKvCodecRequirement {
+        doc /* Dual-Blind-Edge FFI Ceiling, EMUU-KV StagingKvCodec Monotonicity & Chained-WR Coalescing:
+             * (1) Native C11 hardware edges MUST remain strictly partitioned into two header-only
+             *     blind actuators (`csrc/` has 0 `.c` files, `ffi-gpu-device.ss <= 13`,
+             *     `ffi-interconnect.ss <= 7`, zero protocol/routing/Shannon/Law-3 logic in C);
+             * (2) Real Shannon-stratified KV wire compression MUST live strictly under
+             *     `runtime/emmu-kv/staging-kv-codec.ss` (`Runtime.EmmuKv`, `StagingKvCodec.`),
+             *     preserving bit-exact non-downgradable `Audit0ULP` (`audit0UlpDowngrades == 0`)
+             *     and unconditional monotonicity `PTQ1 <= MXFP4 <= Q8_0 <= Audit0ULP` across all
+             *     payload lengths with zero hot-path heap allocation;
+             * (3) Hardware doorbell amortization MUST coalesce up to 32 chained WRs into 1 MMIO
+             *     doorbell (`1 <= batchSize <= 32`, `mmioDoorbells <= wrsPosted`). */
+    }
+
     requirement <'REQ-USRF-1'> reqUsrf1 : ShannonRooflineStagingCompressionRequirement;
     requirement <'REQ-USRF-2'> reqUsrf2 : PerBucketBitmapAndPingPongSigkillRequirement;
+    requirement <'REQ-USRF-3'> reqUsrf3 : DualBlindEdgeAndEmmuKvCodecRequirement;
 
     calc def UniversalStagingRingShannonSafe {
         in arenaBytes : Integer;
@@ -42,6 +57,12 @@ package KontinuumUniversalStagingRingShannonRoofline {
         in rawPointersInShm : Integer;
         in dmaOverwriteCount : Integer;
         in sigkillTornCount : Integer;
+        in gpuFfiOps : Integer;
+        in icFfiOps : Integer;
+        in cFilesInCsrc : Integer;
+        in mmioDoorbells : Integer;
+        in wrsPosted : Integer;
+        in audit0UlpDowngrades : Integer;
         return ok : Boolean =
             (arenaBytes == 33554432) and
             (wireBytes > 0) and
@@ -50,19 +71,27 @@ package KontinuumUniversalStagingRingShannonRoofline {
             (wireBytes * 8 >= entropyFloorBits) and
             (rawPointersInShm == 0) and
             (dmaOverwriteCount == 0) and
-            (sigkillTornCount == 0);
+            (sigkillTornCount == 0) and
+            (gpuFfiOps <= 13) and
+            (icFfiOps <= 7) and
+            (cFilesInCsrc == 0) and
+            (mmioDoorbells <= wrsPosted) and
+            (audit0UlpDowngrades == 0);
     }
 
     calc def Audit {
         attribute pUsrfShannonSafe : Boolean =
-            UniversalStagingRingShannonSafe(33554432, 1048576, 8388608, 6291456, 0, 0, 0);
+            UniversalStagingRingShannonSafe(33554432, 1048576, 8388608, 6291456, 0, 0, 0, 13, 7, 0, 1, 32, 0);
         attribute nUsrfRejectRawPointerOrTornSigkill : Boolean =
-            not UniversalStagingRingShannonSafe(33554432, 1048576, 8388608, 6291456, 1, 0, 1);
+            not UniversalStagingRingShannonSafe(33554432, 1048576, 8388608, 6291456, 1, 0, 1, 13, 7, 0, 1, 32, 0);
         attribute nUsrfRejectDmaOverwrite : Boolean =
-            not UniversalStagingRingShannonSafe(33554432, 8388608, 8388608, 4194304, 0, 1, 0);
+            not UniversalStagingRingShannonSafe(33554432, 8388608, 8388608, 4194304, 0, 1, 0, 13, 7, 0, 1, 32, 0);
+        attribute nUsrfRejectFfiBloatOrAuditDowngrade : Boolean =
+            not UniversalStagingRingShannonSafe(33554432, 1048576, 8388608, 6291456, 0, 0, 0, 13, 8, 1, 33, 32, 1);
         return passed : Boolean =
             pUsrfShannonSafe and
             nUsrfRejectRawPointerOrTornSigkill and
-            nUsrfRejectDmaOverwrite;
+            nUsrfRejectDmaOverwrite and
+            nUsrfRejectFfiBloatOrAuditDowngrade;
     }
 }

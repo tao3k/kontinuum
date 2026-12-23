@@ -729,4 +729,25 @@ theorem kv_codec_decode_plane_a_overrun_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(65536, 4096)] kvCodecDecodeDstBoundsLaw (65536, 4096) rfl
 
+/-- C11 Blind Actuator 1..32 Chained-WR Doorbell Amortization Law (`kont_interconnect_actuator.h`):
+    Posting `d` deferred WRs (`d < 32`) followed by `1` flush WR posts `d + 1` total WRs while
+    ringing strictly `1` PCIe MMIO doorbell (`1 ≤ d + 1`, `doorbells ≤ wrsPosted`, `batch ≤ 32`).
+    Auto-flushing at `32` deferred WRs rings strictly `1` doorbell for `32` WRs (`32:1` ratio). -/
+theorem c11_chained_wr_doorbell_amortization_safe
+    (d : Nat) (hBound : d < 32) :
+    let wrs := d + 1
+    let doorbells := 1
+    doorbells ≤ wrs ∧ wrs ≤ 32 ∧ (d ≥ 1 → doorbells < wrs) ∧ (1 ≤ 32) := by
+  omega
+
+/-- Constructive Refutation #21: ringing a C11 MMIO doorbell on every deferred WR (`defer = 1`,
+    `mmioDelta = 1` while `pending < 32`) destroys 32:1 chained-WR PCIe MMIO amortization. -/
+def c11DeferDoorbellSilentLaw (deferFlag mmioDelta : Nat) : Bool :=
+  decide (deferFlag = 0 ∨ mmioDelta = 0)
+
+theorem c11_chained_wr_phantom_doorbell_on_defer_refuted :
+    ¬ ∀ a b : Nat, c11DeferDoorbellSilentLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] c11DeferDoorbellSilentLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

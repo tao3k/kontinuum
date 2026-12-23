@@ -22,13 +22,14 @@
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
-        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
                  staging-kv-encoded-size staging-kv-encode-into!)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+
                  +interconnect-prov-still-loopback+)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-envelope-bytes+
                  +staging-kind-pd-capsule+
                  +staging-law3-risk-cap-mnats+)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
@@ -62,7 +63,8 @@
 (def +staging-raw-slab-prefix-bytes+ 16)
 (def +staging-wire-rx-slab-bytes+    65536)
 (def +staging-wire-rx-pool-cap+      128)
-(def +staging-wire-scratch-bytes+    65552) ;; 64 KiB + 16B prefix
+;; Reserve 64B `KWAV` header headroom + 16B slab prefix + 64 KiB payload for 1-FFI contiguous writes.
+(def +staging-wire-scratch-bytes+    65616)
 (def +staging-wire-tx-pool-cap+       32)
 
 (defstruct staging-ensemble-wire-transport
@@ -145,17 +147,12 @@
               (let ((ex2 (concurrent-table-ref t.peer-slot-map peer-did #f)))
                 (if (fixnum? ex2) (:- ex2 :fixnum) (spin))))))))))
 
+;; Zero-allocation tag hash (`0` `make-u8vector` allocations on every send).
 (def (%staging-wire-tag-hash32 (tag : :string)) => :fixnum
-  (let* ((n (string-length tag))
-         (u (make-u8vector n 0)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (u8vector-set! u i (fxand (char->integer (string-ref tag i)) #xFF))
-        (lp (fx+ i 1))))
-    (let ((h (fnv64-u8vector-range u 0 n)))
-      (if (fixnum? h)
-        (fxand h #xFFFFFFFF)
-        (:- (bitwise-and h #xFFFFFFFF) :fixnum)))))
+  (let ((h (fnv64-string tag)))
+    (if (fixnum? h)
+      (fxand h #xFFFFFFFF)
+      (:- (bitwise-and h #xFFFFFFFF) :fixnum))))
 
 (def (%wire-did (tr : staging-ensemble-wire-transport)) => :string
   (staging-ensemble-wire-transport-did tr))
@@ -212,21 +209,21 @@
         (EnsembleWireTransport-connect-data! t.fallback-host peer-did lane-addrs)
         slot))))
 
-;; Shared 16B-prefixed raw-slab frame packer (zero-length `subu8vector-move!` is an O(1) no-op).
+;; Shared 16B-prefixed raw-slab frame packer at `base` (0 for async, 64 for 1-FFI contiguous sync).
 (def (%stamp-raw-slab-prefix!
-       (buf : :u8vector) (stream-id : :fixnum) (block-idx : :fixnum)
+       (buf : :u8vector) (base : :fixnum) (stream-id : :fixnum) (block-idx : :fixnum)
        (thash : :fixnum) (payload-len : :fixnum)) => :void
-  (u8-put-u32-le! buf 0 (fxand stream-id #xFFFFFFFF))
-  (u8-put-u32-le! buf 4 (fxand block-idx #xFFFFFFFF))
-  (u8-put-u32-le! buf 8 thash)
-  (u8-put-u32-le! buf 12 payload-len)
+  (u8-put-u32-le! buf base (fxand stream-id #xFFFFFFFF))
+  (u8-put-u32-le! buf (fx+ base 4) (fxand block-idx #xFFFFFFFF))
+  (u8-put-u32-le! buf (fx+ base 8) thash)
+  (u8-put-u32-le! buf (fx+ base 12) payload-len)
   (void))
 
 (def (%pack-raw-slab-frame!
-       (buf : :u8vector) (stream-id : :fixnum) (block-idx : :fixnum)
+       (buf : :u8vector) (base : :fixnum) (stream-id : :fixnum) (block-idx : :fixnum)
        (thash : :fixnum) (raw-bytes : :u8vector) (rlen : :fixnum)) => :void
-  (%stamp-raw-slab-prefix! buf stream-id block-idx thash rlen)
-  (subu8vector-move! raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)
+  (%stamp-raw-slab-prefix! buf base stream-id block-idx thash rlen)
+  (subu8vector-move! raw-bytes 0 rlen buf (fx+ base +staging-raw-slab-prefix-bytes+))
   (void))
 
 (def (%resolve-effective-slot
@@ -250,13 +247,14 @@
            (tlen  (fx+ +staging-raw-slab-prefix-bytes+ rlen))
            (thash (%staging-wire-tag-hash32 tag))
            (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
-      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool tlen)))
+      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool (fx+ +staging-envelope-bytes+ tlen))))
         (with-cleanup-fast
           (when pooled?
             (slab-pool-release! t.tx-scratch-pool buf))
-          (%pack-raw-slab-frame! buf stream-id block-idx thash raw-bytes rlen)
+          (%pack-raw-slab-frame! buf +staging-envelope-bytes+ stream-id block-idx thash raw-bytes rlen)
           (let ((rcpt (staging-transport-send-capsule!
-                        t.staging-ep +staging-kind-pd-capsule+ slot 1 eseq 0 buf tlen 0 0)))
+                        t.staging-ep +staging-kind-pd-capsule+ slot 1 eseq 0 buf tlen 0 0
+                        +staging-envelope-bytes+)))
             (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
             (if (eq? (staging-tx-receipt-route rcpt) 'rejected)
               (error "staging-ensemble-wire-transport: fail-closed raw-slab send rejected"
@@ -289,7 +287,7 @@
                      (slab-pool-release! t.tx-scratch-pool buf)))))
           (with-cleanup-fast
             (release-once!)
-            (%pack-raw-slab-frame! buf stream-id block-idx thash raw-bytes rlen)
+            (%pack-raw-slab-frame! buf 0 stream-id block-idx thash raw-bytes rlen)
             (let ((rcpt (staging-nm-async-send-capsule!
                           t.nm-scheduler +staging-kind-pd-capsule+ slot 1 eseq 0 buf tlen
                           0 0 on-ticket-armed release-once!)))
@@ -319,16 +317,18 @@
            (tlen  (fx+ +staging-raw-slab-prefix-bytes+ elen))
            (thash (%staging-wire-tag-hash32 tag))
            (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
-      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool tlen)))
+      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool (fx+ +staging-envelope-bytes+ tlen))))
         (with-cleanup-fast
           (when pooled? (slab-pool-release! t.tx-scratch-pool buf))
-          (let ((written (staging-kv-encode-into! stratum raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)))
+          (let* ((pay-off (fx+ +staging-envelope-bytes+ +staging-raw-slab-prefix-bytes+))
+                 (written (staging-kv-encode-into! stratum raw-bytes 0 rlen buf pay-off)))
             (when (fx< written 0)
               (error "staging-ensemble-wire-transport: fail-closed KV encode failed" stratum rlen))
-            (%stamp-raw-slab-prefix! buf stream-id block-idx thash written)
+            (%stamp-raw-slab-prefix! buf +staging-envelope-bytes+ stream-id block-idx thash written)
             (let ((rcpt (staging-transport-send-capsule!
                           t.staging-ep +staging-kind-pd-capsule+ slot 1 eseq 0
-                          buf (fx+ +staging-raw-slab-prefix-bytes+ written) 0 0)))
+                          buf (fx+ +staging-raw-slab-prefix-bytes+ written) 0 0
+                          +staging-envelope-bytes+)))
               (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
               (if (eq? (staging-tx-receipt-route rcpt) 'rejected)
                 (error "staging-ensemble-wire-transport: fail-closed encoded KV send rejected"
@@ -366,7 +366,7 @@
             (let ((written (staging-kv-encode-into! stratum raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)))
               (when (fx< written 0)
                 (error "staging-ensemble-wire-transport: fail-closed async KV encode failed" stratum rlen))
-              (%stamp-raw-slab-prefix! buf stream-id block-idx thash written)
+              (%stamp-raw-slab-prefix! buf 0 stream-id block-idx thash written)
               (let ((rcpt (staging-nm-async-send-capsule!
                             t.nm-scheduler +staging-kind-pd-capsule+ slot 1 eseq 0
                             buf (fx+ +staging-raw-slab-prefix-bytes+ written)

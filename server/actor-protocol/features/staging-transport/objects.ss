@@ -14,6 +14,7 @@
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+ +interconnect-max-harvest-budget+
+                 +interconnect-post-defer-doorbell+
                  +interconnect-prov-still-loopback+ +interconnect-prov-ip-escape+
                  +interconnect-status-ok+ +interconnect-status-ring-full+
                  +interconnect-status-uc-dropped+ +interconnect-status-qp-cap-evict+
@@ -22,7 +23,8 @@
                  blind-interconnect-endpoint-still-buf
                  interconnect-open-endpoint! interconnect-ep-post-doorbell!
                  interconnect-ep-harvest! interconnect-ep-write-slice!
-                 interconnect-ep-read-slice! interconnect-ep-close!)
+                 interconnect-ep-read-slice! interconnect-ep-read-doorbell-stats
+                 interconnect-ep-close!)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
                  +staging-envelope-bytes+ +staging-kind-sigma-cut+
                  +staging-law3-risk-cap-mnats+ +staging-b3-slot0-off+ +staging-b3-slot1-off+
@@ -58,6 +60,7 @@
   staging-transport-publish-sigma-cut!
   staging-transport-recover-sigma-cut
   staging-transport-harvest-quantum!
+  staging-transport-doorbell-stats
   staging-transport-stats
   staging-write-capsule-into-endpoint!
   StagingTransportExports
@@ -144,8 +147,9 @@
     (interconnect-ep-close! e.ip-escape-ep))
   (void))
 
-;; Write 64B header + payload directly into `target-ep` at `arena-off` (0-copy when `still-buf`).
-;; `fnv` is pre-computed outside any slot/Ping-Pong critical section so all N:M cores hash in parallel.
+;; Write 64B header + payload directly into `target-ep` at `arena-off`.
+;; When `payload-off == 64` (Bucket 0/1/2 contiguous headroom), packs `KWAV` at `[0..64)`
+;; and performs ONE single `interconnect-ep-write-slice!` FFI call (release doorbell publishes).
 (def (staging-write-capsule-into-endpoint!
        (target-ep : blind-interconnect-endpoint)
        (hdr-bank : :u8vector) (hdr-base : :fixnum)
@@ -154,27 +158,38 @@
        (ucan-slot : :fixnum) (epoch-seq : :integer) (risk-mnats : :integer)
        (payload-u8 : :u8vector) (payload-len : :fixnum) (fnv : :integer)
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
-       (commit-gen : :integer)) => :boolean
+       (commit-gen : :integer)
+       (payload-off : :fixnum := 0)) => :boolean
   (let ((sbuf (blind-interconnect-endpoint-still-buf target-ep)))
-    (if (u8vector? sbuf)
-      ;; Zero-copy direct write into `##still-copy` arena backing!
-      (begin
-        (when (fx> payload-len 0)
-          (subu8vector-move! payload-u8 0 payload-len sbuf (fx+ arena-off +staging-envelope-bytes+)))
-        ;; Header written AFTER payload (release visibility for crash safety).
-        (staging-pack-capsule-header!
-          sbuf arena-off bucket-cls kind peer-slot payload-len
-          ucan-slot epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo fnv commit-gen))
-      ;; Cross-process file-backed shared arena: write payload first, header second.
-      (and (or (fx= payload-len 0)
-               (fx= (interconnect-ep-write-slice! target-ep (fx+ arena-off +staging-envelope-bytes+)
-                                                  payload-u8 0 payload-len)
-                    0))
-           (staging-pack-capsule-header!
-             hdr-bank hdr-base bucket-cls kind peer-slot payload-len
-             ucan-slot epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo fnv commit-gen)
-           (fx= (interconnect-ep-write-slice! target-ep arena-off hdr-bank hdr-base +staging-envelope-bytes+)
-                0)))))
+    (if (fx= payload-off +staging-envelope-bytes+)
+      (let ((total (fx+ +staging-envelope-bytes+ payload-len)))
+        (and (staging-pack-capsule-header!
+               payload-u8 0 bucket-cls kind peer-slot payload-len
+               ucan-slot epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo fnv commit-gen)
+             (if (u8vector? sbuf)
+               (begin (subu8vector-move! payload-u8 0 total sbuf arena-off) #t)
+               (fx= (interconnect-ep-write-slice! target-ep arena-off payload-u8 0 total) 0))))
+      (if (u8vector? sbuf)
+        (begin
+          (when (fx> payload-len 0)
+            (subu8vector-move! payload-u8 payload-off (fx+ payload-off payload-len)
+                               sbuf (fx+ arena-off +staging-envelope-bytes+)))
+          (staging-pack-capsule-header!
+            sbuf arena-off bucket-cls kind peer-slot payload-len
+            ucan-slot epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo fnv commit-gen))
+        (and (or (fx= payload-len 0)
+                 (fx= (interconnect-ep-write-slice! target-ep (fx+ arena-off +staging-envelope-bytes+)
+                                                    payload-u8 payload-off payload-len)
+                      0))
+             (staging-pack-capsule-header!
+               hdr-bank hdr-base bucket-cls kind peer-slot payload-len
+               ucan-slot epoch-seq risk-mnats merkle-spine-lo merkle-dirty-lo fnv commit-gen)
+             (fx= (interconnect-ep-write-slice! target-ep arena-off hdr-bank hdr-base +staging-envelope-bytes+)
+                  0))))))
+
+(def (staging-transport-doorbell-stats (ep : staging-transport-endpoint))
+  (using (e ep :- staging-transport-endpoint)
+    (interconnect-ep-read-doorbell-stats e.fast-ep)))
 
 (def (%retry-cooperative (max-yields : :fixnum) (thunk : :procedure)) => :fixnum
   (let lp ((attempt 0))
@@ -206,14 +221,15 @@
        (ucan-slot : :fixnum) (epoch-seq : :integer) (risk-mnats : :integer)
        (payload-u8 : :u8vector) (payload-len : :fixnum) (fnv : :integer)
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
-       (reason-status : :symbol)) => staging-tx-receipt
+       (reason-status : :symbol) (payload-off : :fixnum := 0)) => staging-tx-receipt
   (using (ep e :- staging-transport-endpoint)
     (let* ((off  (%retry-cooperative +nm-coop-max-yields+
                    (lambda () (staging-arena-acquire-tx-offset! ep.ip-geometry bucket-cls))))
            (flen (staging-bucket-frame-bytes bucket-cls)))
       (if (fx< off 0)
         (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq)
-        (try
+        (with-cleanup-fast
+          (staging-arena-release-tx-offset! ep.ip-geometry bucket-cls off)
           (let ((tkt (%retry-cooperative +nm-coop-max-yields+
                        (lambda () (oneshot-ticket-acquire! ep.ticket-bank)))))
             (if (fx< tkt 0)
@@ -222,7 +238,7 @@
                 (if (not (staging-write-capsule-into-endpoint!
                            ep.ip-escape-ep ep.hdr-scratch-bank hdr-base off bucket-cls kind peer-slot
                            ucan-slot epoch-seq risk-mnats payload-u8 payload-len fnv
-                           merkle-spine-lo merkle-dirty-lo 0))
+                           merkle-spine-lo merkle-dirty-lo 0 payload-off))
                   (begin (oneshot-ticket-release! ep.ticket-bank tkt)
                          (make-staging-tx-receipt 'fail-closed-ip-write 'rejected bucket-cls off flen epoch-seq))
                   (let ((rc (interconnect-ep-post-doorbell! ep.ip-escape-ep bucket-cls peer-slot off flen tkt)))
@@ -233,9 +249,7 @@
                         (if (fx= cqe +interconnect-status-ok+)
                           (make-staging-tx-receipt reason-status 'ip-escape bucket-cls off flen epoch-seq)
                           (begin (oneshot-ticket-release! ep.ticket-bank tkt)
-                                 (make-staging-tx-receipt 'fail-closed-ip-cqe 'rejected bucket-cls off flen epoch-seq))))))))))
-          (finally
-            (staging-arena-release-tx-offset! ep.ip-geometry bucket-cls off)))))))
+                                 (make-staging-tx-receipt 'fail-closed-ip-cqe 'rejected bucket-cls off flen epoch-seq)))))))))))))))
 
 ;; Top-level Ensemble capsule TX fusing:
 ;;   Law-3 pre-gate + 10-QP overflow deflection + UC silent-drop idempotent escape +
@@ -245,12 +259,13 @@
        (kind : :fixnum) (peer-slot : :fixnum) (ucan-slot : :fixnum)
        (epoch-seq : :integer) (risk-mnats : :integer)
        (payload-u8 : :u8vector) (payload-len : :fixnum)
-       (merkle-spine-lo : :integer := 0) (merkle-dirty-lo : :integer := 0))
+       (merkle-spine-lo : :integer := 0) (merkle-dirty-lo : :integer := 0)
+       (payload-off : :fixnum := 0))
   => staging-tx-receipt
   (using (e ep :- staging-transport-endpoint)
     (let ((b-cls (staging-select-bucket-class payload-len)))
       (cond
-        ((or (fx< b-cls 0) (fx> payload-len (u8vector-length payload-u8)))
+        ((or (fx< b-cls 0) (fx< payload-off 0) (fx> (fx+ payload-off payload-len) (u8vector-length payload-u8)))
          (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
          (make-staging-tx-receipt 'fail-closed-oversize 'rejected b-cls -1 0 epoch-seq))
         ((> risk-mnats +staging-law3-risk-cap-mnats+)
@@ -258,7 +273,7 @@
          (make-staging-tx-receipt 'fail-closed-law3 'rejected b-cls -1 (staging-bucket-frame-bytes b-cls) epoch-seq))
         (else
          ;; Pre-compute FNV-1a-64 outside TX slot lease so all N:M cores hash in parallel.
-         (let* ((fnv  (staging-compute-payload-fnv64 payload-u8 0 payload-len))
+         (let* ((fnv  (staging-compute-payload-fnv64 payload-u8 payload-off payload-len))
                 (flen (staging-bucket-frame-bytes b-cls))
                 (off  (staging-arena-acquire-tx-offset! e.fast-geometry b-cls)))
            (if (fx< off 0)
@@ -266,7 +281,7 @@
                (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
                (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                      payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
-                                     'ok-ip-deflected))
+                                     'ok-ip-deflected payload-off))
              (let ((tkt (oneshot-ticket-acquire! e.ticket-bank)))
                (if (fx< tkt 0)
                  (begin
@@ -274,15 +289,16 @@
                    (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
                    (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                          payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
-                                         'ok-ip-deflected))
+                                         'ok-ip-deflected payload-off))
                  (let ((hdr-base (fxarithmetic-shift-left (oneshot-ticket-slot tkt) 6))
                        (deflect-status #f))
                    (let ((fast-rcpt
-                           (try
+                           (with-cleanup-fast
+                             (staging-arena-release-tx-offset! e.fast-geometry b-cls off)
                              (staging-write-capsule-into-endpoint!
                                e.fast-ep e.hdr-scratch-bank hdr-base off b-cls kind peer-slot
                                ucan-slot epoch-seq risk-mnats payload-u8 payload-len fnv
-                               merkle-spine-lo merkle-dirty-lo 0)
+                               merkle-spine-lo merkle-dirty-lo 0 payload-off)
                              (let ((rc (interconnect-ep-post-doorbell! e.fast-ep b-cls peer-slot off flen tkt)))
                                (cond
                                  ((fx= rc +interconnect-status-ok+)
@@ -310,14 +326,12 @@
                                  (else
                                   (oneshot-ticket-release! e.ticket-bank tkt)
                                   (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed))
-                                  (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq))))
-                             (finally
-                               (staging-arena-release-tx-offset! e.fast-geometry b-cls off)))))
+                                  (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq)))))))
                      (if (staging-tx-receipt? fast-rcpt)
                        (:- fast-rcpt staging-tx-receipt)
                        (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                              payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
-                                             (:- deflect-status :symbol))))))))))))))
+                                             (:- deflect-status :symbol) payload-off)))))))))))))
 
 ;; Linearizable lock-free idempotent RX admission with Law-3 Fail-Closed isolation of Plane A.
 (def (staging-transport-admit-rx-frame!
