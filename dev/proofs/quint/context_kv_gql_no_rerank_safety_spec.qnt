@@ -12,6 +12,7 @@ module context_kv_gql_no_rerank_safety_spec {
   pure val STRATUM0_BYTES   = 200
   pure val BLOCK_BYTES      = 150
   pure val RESULT_BOUND     = 128
+  pure val BASE_TURN_COST   = 10
 
   // C4 linear block digests for [P1(S0), P2, P3, P4, P5]
   var bufLen: int
@@ -37,6 +38,7 @@ module context_kv_gql_no_rerank_safety_spec {
   var lastPromptTokens: int
   var lastCachedTokens: int
   var lastKvHitMilli: int
+  var lastEffectiveCost: int
   var gqlEpistemicLeaks: int
   var rerankObservedLeaks: int
   var rerankObservedKvDrop: bool
@@ -49,6 +51,7 @@ module context_kv_gql_no_rerank_safety_spec {
   var hitPushdownSmallConjCorner: bool
   var hitNoRerankDominanceCorner: bool
   var hitCapacityPinCorner: bool
+  var hitPhysicalWireClampCorner: bool
 
   pure def prefixMatch5(a1: int, a2: int, a3: int, a4: int, a5: int,
                         b1: int, b2: int, b3: int, b4: int, b5: int, len: int): int =
@@ -62,6 +65,14 @@ module context_kv_gql_no_rerank_safety_spec {
   pure def kvHitMilli(cached: int, prompt: int): int =
     if (prompt <= 0) 0
     else ((if (cached < prompt) cached else prompt) * 1000) / prompt
+
+  pure def clampedWireCached(prompt: int, rawSaved: int): int =
+    if (rawSaved <= 0) 0
+    else if (rawSaved > prompt) prompt
+    else rawSaved
+
+  pure def effectiveTurnCost(prompt: int, rawSaved: int, gen: int): int =
+    BASE_TURN_COST + (prompt - clampedWireCached(prompt, rawSaved)) + gen
 
   action init = all {
     bufLen' = 5,
@@ -79,6 +90,7 @@ module context_kv_gql_no_rerank_safety_spec {
     lastPromptTokens' = 500,
     lastCachedTokens' = 500,
     lastKvHitMilli' = 1000,
+    lastEffectiveCost' = BASE_TURN_COST,
     gqlEpistemicLeaks' = 0,
     rerankObservedLeaks' = 0,
     rerankObservedKvDrop' = false,
@@ -88,7 +100,8 @@ module context_kv_gql_no_rerank_safety_spec {
     hitMonotoneAppendCorner' = false,
     hitPushdownSmallConjCorner' = false,
     hitNoRerankDominanceCorner' = false,
-    hitCapacityPinCorner' = false
+    hitCapacityPinCorner' = false,
+    hitPhysicalWireClampCorner' = false
   }
 
   // Action 1: Tail paragraph edit (P5 -> P5', P1..P4 unchanged -> 4/5 KV hit, 1 evicted, 0 zombies)
@@ -116,6 +129,7 @@ module context_kv_gql_no_rerank_safety_spec {
       lastPromptTokens' = promptToks,
       lastCachedTokens' = cachedToks,
       lastKvHitMilli' = kvHitMilli(cachedToks, promptToks),
+      lastEffectiveCost' = effectiveTurnCost(promptToks, cachedToks, 20),
       gqlEpistemicLeaks' = 0,
       rerankObservedLeaks' = rerankObservedLeaks,
       rerankObservedKvDrop' = rerankObservedKvDrop,
@@ -125,7 +139,8 @@ module context_kv_gql_no_rerank_safety_spec {
       hitMonotoneAppendCorner' = hitMonotoneAppendCorner,
       hitPushdownSmallConjCorner' = hitPushdownSmallConjCorner,
       hitNoRerankDominanceCorner' = hitNoRerankDominanceCorner,
-      hitCapacityPinCorner' = hitCapacityPinCorner
+      hitCapacityPinCorner' = hitCapacityPinCorner,
+      hitPhysicalWireClampCorner' = hitPhysicalWireClampCorner
     }
   }
 
@@ -153,6 +168,7 @@ module context_kv_gql_no_rerank_safety_spec {
       lastPromptTokens' = promptToks,
       lastCachedTokens' = cachedToks,
       lastKvHitMilli' = kvHitMilli(cachedToks, promptToks),
+      lastEffectiveCost' = effectiveTurnCost(promptToks, cachedToks, 20),
       gqlEpistemicLeaks' = 0,
       rerankObservedLeaks' = rerankObservedLeaks,
       rerankObservedKvDrop' = rerankObservedKvDrop,
@@ -162,7 +178,8 @@ module context_kv_gql_no_rerank_safety_spec {
       hitMonotoneAppendCorner' = hitMonotoneAppendCorner,
       hitPushdownSmallConjCorner' = hitPushdownSmallConjCorner,
       hitNoRerankDominanceCorner' = hitNoRerankDominanceCorner,
-      hitCapacityPinCorner' = hitCapacityPinCorner
+      hitCapacityPinCorner' = hitCapacityPinCorner,
+      hitPhysicalWireClampCorner' = hitPhysicalWireClampCorner
     }
   }
 
@@ -187,6 +204,7 @@ module context_kv_gql_no_rerank_safety_spec {
       lastPromptTokens' = promptToks,
       lastCachedTokens' = cachedToks,
       lastKvHitMilli' = kvHitMilli(cachedToks, promptToks),
+      lastEffectiveCost' = effectiveTurnCost(promptToks, cachedToks, 20),
       gqlEpistemicLeaks' = 0,
       rerankObservedLeaks' = rerankObservedLeaks,
       rerankObservedKvDrop' = rerankObservedKvDrop,
@@ -196,7 +214,8 @@ module context_kv_gql_no_rerank_safety_spec {
       hitMonotoneAppendCorner' = true,
       hitPushdownSmallConjCorner' = hitPushdownSmallConjCorner,
       hitNoRerankDominanceCorner' = hitNoRerankDominanceCorner,
-      hitCapacityPinCorner' = hitCapacityPinCorner
+      hitCapacityPinCorner' = hitCapacityPinCorner,
+      hitPhysicalWireClampCorner' = hitPhysicalWireClampCorner
     }
   }
 
@@ -217,6 +236,7 @@ module context_kv_gql_no_rerank_safety_spec {
     lastPromptTokens' = 200,
     lastCachedTokens' = 200,
     lastKvHitMilli' = 1000,
+    lastEffectiveCost' = BASE_TURN_COST,
     gqlEpistemicLeaks' = 0,
     rerankObservedLeaks' = rerankObservedLeaks,
     rerankObservedKvDrop' = rerankObservedKvDrop,
@@ -226,7 +246,8 @@ module context_kv_gql_no_rerank_safety_spec {
     hitMonotoneAppendCorner' = hitMonotoneAppendCorner,
     hitPushdownSmallConjCorner' = hitPushdownSmallConjCorner,
     hitNoRerankDominanceCorner' = hitNoRerankDominanceCorner,
-    hitCapacityPinCorner' = true
+    hitCapacityPinCorner' = true,
+    hitPhysicalWireClampCorner' = hitPhysicalWireClampCorner
   }
 
   // Action 5: Conjunctive GQL query with primary > bound (150 > 128) but exact = 3 <= 128
@@ -246,6 +267,7 @@ module context_kv_gql_no_rerank_safety_spec {
     lastPromptTokens' = lastPromptTokens,
     lastCachedTokens' = lastCachedTokens,
     lastKvHitMilli' = lastKvHitMilli,
+    lastEffectiveCost' = lastEffectiveCost,
     gqlEpistemicLeaks' = 0,
     rerankObservedLeaks' = rerankObservedLeaks,
     rerankObservedKvDrop' = rerankObservedKvDrop,
@@ -255,7 +277,8 @@ module context_kv_gql_no_rerank_safety_spec {
     hitMonotoneAppendCorner' = hitMonotoneAppendCorner,
     hitPushdownSmallConjCorner' = true,
     hitNoRerankDominanceCorner' = hitNoRerankDominanceCorner,
-    hitCapacityPinCorner' = hitCapacityPinCorner
+    hitCapacityPinCorner' = hitCapacityPinCorner,
+    hitPhysicalWireClampCorner' = hitPhysicalWireClampCorner
   }
 
   // Action 6: Adversarial No-Rerank audit (simulating Rerank leak + swap vs GQL+DReD+C4 exact)
@@ -275,6 +298,7 @@ module context_kv_gql_no_rerank_safety_spec {
     lastPromptTokens' = lastPromptTokens,
     lastCachedTokens' = lastCachedTokens,
     lastKvHitMilli' = lastKvHitMilli,
+    lastEffectiveCost' = lastEffectiveCost,
     gqlEpistemicLeaks' = 0,
     rerankObservedLeaks' = 2,
     rerankObservedKvDrop' = true,
@@ -284,7 +308,44 @@ module context_kv_gql_no_rerank_safety_spec {
     hitMonotoneAppendCorner' = hitMonotoneAppendCorner,
     hitPushdownSmallConjCorner' = hitPushdownSmallConjCorner,
     hitNoRerankDominanceCorner' = true,
-    hitCapacityPinCorner' = hitCapacityPinCorner
+    hitCapacityPinCorner' = hitCapacityPinCorner,
+    hitPhysicalWireClampCorner' = hitPhysicalWireClampCorner
+  }
+
+  // Action 7: Physical wire cached_tokens propagation with adversarial over-report clamping
+  action stepPhysicalWireKvPropagation = {
+    val promptToks = 3044
+    val rawSaved   = 3500
+    val clamped    = clampedWireCached(promptToks, rawSaved)
+    all {
+      p1Dig' = p1Dig, p2Dig' = p2Dig, p3Dig' = p3Dig, p4Dig' = p4Dig, p5Dig' = p5Dig,
+      bufLen' = bufLen,
+      bufBytes' = bufBytes,
+      lastHitCount' = lastHitCount,
+      lastEvictedCount' = lastEvictedCount,
+      lastZombieSlabs' = 0,
+      s0PinnedAlive' = s0PinnedAlive,
+      gqlPrimaryCount' = gqlPrimaryCount,
+      gqlExactCount' = gqlExactCount,
+      gqlPushdownOk' = gqlPushdownOk,
+      gqlBindPartitionExact' = gqlBindPartitionExact,
+      turnIndex' = turnIndex + 1,
+      lastPromptTokens' = promptToks,
+      lastCachedTokens' = clamped,
+      lastKvHitMilli' = kvHitMilli(clamped, promptToks),
+      lastEffectiveCost' = effectiveTurnCost(promptToks, rawSaved, 64),
+      gqlEpistemicLeaks' = 0,
+      rerankObservedLeaks' = rerankObservedLeaks,
+      rerankObservedKvDrop' = rerankObservedKvDrop,
+      defeaterRetained' = true,
+      hitTailEditReuseCorner' = hitTailEditReuseCorner,
+      hitInteriorExcisionCorner' = hitInteriorExcisionCorner,
+      hitMonotoneAppendCorner' = hitMonotoneAppendCorner,
+      hitPushdownSmallConjCorner' = hitPushdownSmallConjCorner,
+      hitNoRerankDominanceCorner' = hitNoRerankDominanceCorner,
+      hitCapacityPinCorner' = hitCapacityPinCorner,
+      hitPhysicalWireClampCorner' = (clamped == promptToks)
+    }
   }
 
   action step = any {
@@ -293,19 +354,22 @@ module context_kv_gql_no_rerank_safety_spec {
     stepMonotoneAppend,
     stepCapacityEvict,
     stepGqlPushdownQuery,
-    stepNoRerankDominanceAudit
+    stepNoRerankDominanceAudit,
+    stepPhysicalWireKvPropagation
   }
 
   // Safety Invariants
-  val invBufferCapacityBounded   = bufBytes <= MAX_BUFFER_BYTES
-  val invStratum0AlwaysPinned    = s0PinnedAlive
-  val invZeroZombieSlabs         = lastZombieSlabs == 0
-  val invKvHitEvictNonNeg        = lastHitCount >= 0 and lastEvictedCount >= 0
-  val invGqlPushdownSound        = (gqlExactCount <= RESULT_BOUND) implies gqlPushdownOk
-  val invGqlBindPartitionSound   = gqlBindPartitionExact
-  val invZeroEpistemicLeakage    = gqlEpistemicLeaks == 0
-  val invDefeaterAlwaysRetained  = defeaterRetained
-  val invTurnKvTelemetryBounded  = lastKvHitMilli >= 0 and lastKvHitMilli <= 1000
+  val invBufferCapacityBounded       = bufBytes <= MAX_BUFFER_BYTES
+  val invStratum0AlwaysPinned        = s0PinnedAlive
+  val invZeroZombieSlabs             = lastZombieSlabs == 0
+  val invKvHitEvictNonNeg            = lastHitCount >= 0 and lastEvictedCount >= 0
+  val invGqlPushdownSound            = (gqlExactCount <= RESULT_BOUND) implies gqlPushdownOk
+  val invGqlBindPartitionSound       = gqlBindPartitionExact
+  val invZeroEpistemicLeakage        = gqlEpistemicLeaks == 0
+  val invDefeaterAlwaysRetained      = defeaterRetained
+  val invTurnKvTelemetryBounded      = lastKvHitMilli >= 0 and lastKvHitMilli <= 1000
+  val invWireCachedConserved         = lastCachedTokens >= 0 and lastCachedTokens <= lastPromptTokens
+  val invKvEffectiveCostFloorPositive = lastEffectiveCost >= BASE_TURN_COST
 
   val allSafetyInvariants =
     invBufferCapacityBounded and
@@ -316,7 +380,9 @@ module context_kv_gql_no_rerank_safety_spec {
     invGqlBindPartitionSound and
     invZeroEpistemicLeakage and
     invDefeaterAlwaysRetained and
-    invTurnKvTelemetryBounded
+    invTurnKvTelemetryBounded and
+    invWireCachedConserved and
+    invKvEffectiveCostFloorPositive
 
   val allAdversarialCornersReached =
     hitTailEditReuseCorner and
@@ -324,5 +390,6 @@ module context_kv_gql_no_rerank_safety_spec {
     hitMonotoneAppendCorner and
     hitPushdownSmallConjCorner and
     hitNoRerankDominanceCorner and
-    hitCapacityPinCorner
+    hitCapacityPinCorner and
+    hitPhysicalWireClampCorner
 }

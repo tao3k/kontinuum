@@ -239,7 +239,8 @@
                     (if ack
                       (list 'hdr (%get-u32 ack 0) (%get-u32 ack 1) (%get-u32 ack 3) (%get-u32 ack 4) tlen)
                       (list 'tcp-eof tlen)))))))
-      (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f))))
+      (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f
+              (fxmin (%get-u32 ack 6) (%get-u32 ack 9))))))
 
 (def (remote-moe-full-stream-close! h)
   (when (and (vector? h) (not (vector-ref h 6)))
@@ -247,18 +248,20 @@
     (%client-rpc-step! "stream-client-close" (lambda () (host-port-close! (vector-ref h 0))))))
 
 (def (remote-moe-full-stream-next! h)
-  (let* ((conn    (vector-ref h 0))
-         (vs      (vector-ref h 2))
-         (nprompt (vector-ref h 3))
-         (emitted (vector-ref h 4))
+  (let* ((conn     (vector-ref h 0))
+         (vs       (vector-ref h 2))
+         (nprompt  (vector-ref h 3))
+         (emitted  (vector-ref h 4))
          (last-rss (vector-ref h 5))
-         (frm     (%read-exact-bytes conn 64)))
+         (ncached  (if (fx>= (vector-length h) 8) (fxmin nprompt (fxmax 0 (vector-ref h 7))) 0))
+         (frm      (%read-exact-bytes conn 64)))
     (if (or (not frm) (not (= (%get-u32 frm 0) +full-rpc-magic+)))
       (begin
         (remote-moe-full-stream-close! h)
         (cons 'done
               `((vocab-size            . ,vs)
                 (prompt-tokens-encoded . ,nprompt)
+                (cached-prompt-tokens  . ,ncached)
                 (tokens-generated      . ,emitted)
                 (end-rss-mb            . ,last-rss)
                 (total-nan-inf         . 0))))
@@ -282,6 +285,7 @@
             (cons 'done
                   `((vocab-size            . ,vs)
                     (prompt-tokens-encoded . ,nprompt)
+                    (cached-prompt-tokens  . ,ncached)
                     (tokens-generated      . ,(%get-u32 frm 4))
                     (waves                 . ,(%get-u32 frm 5))
                     (draft-proposed        . ,(%get-u32 frm 6))

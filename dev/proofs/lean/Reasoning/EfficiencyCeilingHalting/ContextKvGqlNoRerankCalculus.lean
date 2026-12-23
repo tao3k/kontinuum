@@ -327,4 +327,94 @@ theorem rank_vector_bridge_mask_equivalence_sound
       · left; simp
       · right; exact ih.mpr h
 
+-- =============================================================================
+-- Theorem 68: Indexed M-Cone Induced-Subgraph Bisimulation for Antichain Waves
+-- =============================================================================
+
+def naiveInducedMConeEdges (allEdges : List (Nat × Nat)) (inActive : Nat -> Bool) : List (Nat × Nat) :=
+  allEdges.filter (fun e => inActive e.1 && inActive e.2)
+
+def indexedOutgoingForActive (allEdges : List (Nat × Nat)) (inActive : Nat -> Bool) (u : Nat) : List Nat :=
+  ((allEdges.filter (fun e => e.1 == u)).filter (fun e => inActive e.2)).map Prod.snd
+
+/-- Theorem 68: Indexed M-Cone Induced-Subgraph Bisimulation:
+    For EVERY active target predicate `inActive`, directed edge inventory `allEdges`,
+    and active source `u` (`inActive u = true`), traversing ONLY `u`'s indexed
+    outgoing adjacency filtered by `inActive v` yields the EXACT same induced edge
+    set and self-loop verdict as scanning all `|E|` edges of the graph. -/
+theorem indexed_mcone_antichain_induced_edge_bisimulation_sound
+    (allEdges : List (Nat × Nat)) (inActive : Nat -> Bool) (u v : Nat)
+    (hu : inActive u = true) :
+    (v ∈ indexedOutgoingForActive allEdges inActive u ↔
+      (u, v) ∈ naiveInducedMConeEdges allEdges inActive) ∧
+    (u ∈ indexedOutgoingForActive allEdges inActive u ↔
+      (u, u) ∈ naiveInducedMConeEdges allEdges inActive) := by
+  have hmain : ∀ w : Nat,
+      w ∈ indexedOutgoingForActive allEdges inActive u ↔
+      (u, w) ∈ naiveInducedMConeEdges allEdges inActive := by
+    intro w
+    unfold indexedOutgoingForActive naiveInducedMConeEdges
+    induction allEdges with
+    | nil => simp
+    | cons hd tl ih =>
+      rcases hd with ⟨a, b⟩
+      by_cases ha : a = u
+      · subst ha
+        cases hb : inActive b
+        · simp only [List.filter, beq_self_eq_true, hb, hu, Bool.and_false]
+          exact ih
+        · simp only [List.filter, beq_self_eq_true, hb, hu, Bool.and_true, List.map_cons, List.mem_cons]
+          constructor
+          · rintro (rfl | htl)
+            · left; rfl
+            · right; exact ih.mp htl
+          · rintro (heq | htl)
+            · left; exact (Prod.mk.inj heq).2
+            · right; exact ih.mpr htl
+      · have hbeq : (a == u) = false := by
+          cases hq : (a == u)
+          · rfl
+          · exact absurd (eq_of_beq hq) ha
+        cases hcond : (inActive a && inActive b)
+        · simp only [List.filter, hbeq, hcond]
+          exact ih
+        · simp only [List.filter, hbeq, hcond, List.mem_cons]
+          constructor
+          · intro htl; right; exact ih.mp htl
+          · rintro (heq | htl)
+            · exact absurd (Prod.mk.inj heq).1.symm ha
+            · exact ih.mpr htl
+  exact ⟨hmain v, hmain u⟩
+
+-- =============================================================================
+-- Theorem 69: Physical OpenAI Wire `cached_tokens` Clamped Conservation Law
+-- =============================================================================
+
+def wireCachedClamped (promptTokens rawSaved : Nat) : Nat :=
+  Nat.min promptTokens rawSaved
+
+def wireUncachedPrefill (promptTokens rawSaved : Nat) : Nat :=
+  promptTokens - wireCachedClamped promptTokens rawSaved
+
+/-- Theorem 69: Physical Wire `cached_tokens` Conservation & Zero-Inflation Law:
+    Clamping raw worker `saved_toks` by `promptTokens` across the binary RPC and
+    OpenAI `usage.prompt_tokens_details.cached_tokens` wire guarantees:
+    1. `0 <= wireCached <= promptTokens`,
+    2. Exact prefill conservation `wireCached + wireUncached = promptTokens`,
+    3. Zero total-token inflation `wireCached + completionTokens <= promptTokens + completionTokens`,
+    4. Bounded milli hit ratio `(wireCached * 1000) / promptTokens <= 1000` for all `promptTokens > 0`. -/
+theorem wire_cached_tokens_clamped_conservation_sound
+    (promptTokens rawSaved completionTokens : Nat) :
+    wireCachedClamped promptTokens rawSaved ≤ promptTokens ∧
+    wireCachedClamped promptTokens rawSaved + wireUncachedPrefill promptTokens rawSaved = promptTokens ∧
+    wireCachedClamped promptTokens rawSaved + completionTokens ≤ promptTokens + completionTokens ∧
+    (promptTokens > 0 -> (wireCachedClamped promptTokens rawSaved * 1000) / promptTokens ≤ 1000) := by
+  unfold wireUncachedPrefill wireCachedClamped
+  have hle : Nat.min promptTokens rawSaved ≤ promptTokens := Nat.min_le_left promptTokens rawSaved
+  refine ⟨hle, by omega, by omega, ?_⟩
+  intro _hpos
+  have hmul : Nat.min promptTokens rawSaved * 1000 ≤ promptTokens * 1000 :=
+    Nat.mul_le_mul_right 1000 hle
+  exact Nat.div_le_of_le_mul hmul
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting

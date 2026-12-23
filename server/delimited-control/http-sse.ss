@@ -303,7 +303,7 @@
                         (unless (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'pre-open) 'defer-headers)
                           (send-headers!))
                         (unless (atomic-box-ref disconn?)
-                          (let-values (((pt ct fr)
+                          (let-values (((pt ct fr cached-pt)
                                         (chat-session-execute-stream!
                                           gw req plan max-toks temp think? effort-w
                                           (lambda (piece) (emit-chunk! http-send-sse-reasoning-delta! piece))
@@ -339,7 +339,9 @@
                                                                    ("finish_reason" fr))))
                                             ("usage" (hash ("prompt_tokens" pt)
                                                            ("completion_tokens" ct)
-                                                           ("total_tokens" (+ pt ct))))))
+                                                           ("total_tokens" (+ pt ct))
+                                                           ("prompt_tokens_details"
+                                                            (hash ("cached_tokens" (fxmin pt (fxmax 0 cached-pt)))))))))
                                     (http-send-sse-done! conn)))))))))))))))))))))
 
 ;; Declarative POO Feature Module Mounts onto `HttpFrameworkServer.`:

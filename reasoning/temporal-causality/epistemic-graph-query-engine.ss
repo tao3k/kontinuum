@@ -31,6 +31,7 @@
   epistemic-index-has-causal-path?
   epistemic-index-sexpr-select-node-ids
   epistemic-index-sexpr-select-with-stats
+  epistemic-index-stratify-mcone-antichain-waves
   epistemic-index-plan-surgical-lateral-bridge)
 
 ;; ============================================================================
@@ -385,10 +386,13 @@
                      base
                      (filter
                        (lambda (r)
-                         (let ((nd (:- (vector-ref nv r) epistemic-org-node)))
+                         (let ((nd (:- (vector-ref nv r) epistemic-org-node))
+                               (fast-srch? (eq? searcher OrgElementsSexprSearcher.)))
                            (let lp ((rs resids))
                              (or (null? rs)
-                                 (and (sexpr-eval-predicate searcher (car rs) nd g ctx)
+                                 (and (if fast-srch?
+                                        (epistemic-sexpr-eval-default-predicate searcher (car rs) nd g ctx #t)
+                                        (sexpr-eval-predicate searcher (car rs) nd g ctx))
                                       (lp (cdr rs)))))))
                        base))))))
             ((or)
@@ -425,9 +429,13 @@
             (else
              (let-values (((cands _st) (epistemic-index-prune-folded-subtrees ix expr ctx)))
                (let ((nv (epistemic-org-graph-index-nodes-vec ix))
-                     (g  (epistemic-org-graph-index-graph ix)))
+                     (g  (epistemic-org-graph-index-graph ix))
+                     (fast-srch? (eq? searcher OrgElementsSexprSearcher.)))
                  (filter (lambda (r)
-                           (sexpr-eval-predicate searcher expr (:- (vector-ref nv r) epistemic-org-node) g ctx))
+                           (let ((nd (:- (vector-ref nv r) epistemic-org-node)))
+                             (if fast-srch?
+                               (epistemic-sexpr-eval-default-predicate searcher expr nd g ctx #t)
+                               (sexpr-eval-predicate searcher expr nd g ctx))))
                          cands))))))))))
 
 (without-observation
@@ -458,6 +466,82 @@
   (let-values (((_pruned-rks pstats) (epistemic-index-prune-folded-subtrees idx expr ctx)))
     (let ((ids (epistemic-index-sexpr-select-node-ids idx expr ctx searcher: searcher engine: engine)))
       (values ids pstats))))
+
+;; Sub-linear O(|A| * deg_A) M-Cone `SCC = 0` Causal Antichain Stratifier (`Theorem 68`):
+;; Traverses ONLY indexed outgoing adjacency of `active-targets` (`ix.out-adj`)
+;; using dense rank-indexed vectors instead of scanning all `|E|` graph edges.
+(def (epistemic-index-stratify-mcone-antichain-waves
+       (idx : epistemic-org-graph-index)
+       (ctx : epistemic-mvcc-query-ctx)
+       (target-ids : :list))
+  (using (ix idx :- epistemic-org-graph-index)
+    (let* ((n           ix.node-count)
+           (id2r        ix.id->rank)
+           (nv          ix.nodes-vec)
+           (active-mask (make-vector n #f))
+           (ordered-rks '()))
+      (for-each
+        (lambda (id)
+          (let ((r (hash-get id2r id)))
+            (when (and (fixnum? r) (not (vector-ref active-mask r)))
+              (vector-set! active-mask r #t)
+              (set! ordered-rks (cons r ordered-rks)))))
+        target-ids)
+      (set! ordered-rks (reverse ordered-rks))
+      (if (null? ordered-rks)
+        (values #t 'empty-antichain '())
+        (let* ((indeg-vec    (make-vector n 0))
+               (children-vec (make-vector n '()))
+               (seen-stamp   (make-vector n -1))
+               (self-loop?   #f)
+               (total        (length ordered-rks)))
+          (for-each
+            (lambda (u-rk)
+              (let ((u-id (epistemic-org-node-id (:- (vector-ref nv u-rk) epistemic-org-node))))
+                (for-each
+                  (lambda (e)
+                    (using (ed e :- epistemic-lateral-edge)
+                      (when (and (epistemic-mvcc-edge-visible? ed ctx)
+                                 (memq ed.rel '(after depends-on causes supports babel-var babel-noweb babel-call)))
+                        (let ((v-rk (hash-get id2r ed.dst-id)))
+                          (when (and (fixnum? v-rk) (vector-ref active-mask v-rk))
+                            (if (fx= u-rk v-rk)
+                              (set! self-loop? #t)
+                              (unless (fx= (vector-ref seen-stamp v-rk) u-rk)
+                                (vector-set! seen-stamp v-rk u-rk)
+                                (vector-set! children-vec u-rk (cons v-rk (vector-ref children-vec u-rk)))
+                                (vector-set! indeg-vec v-rk (fx+ (vector-ref indeg-vec v-rk) 1)))))))))
+                  (hash-ref ix.out-adj u-id '()))))
+            ordered-rks)
+          (if self-loop?
+            (values #f 'mcone-causal-cycle-detected '())
+            (let lp ((remaining ordered-rks) (waves '()) (placed 0))
+              (if (null? remaining)
+                (if (fx= placed total)
+                  (values #t 'mcone-antichain-certified (reverse waves))
+                  (values #f 'mcone-causal-cycle-detected '()))
+                (let ((wave-rks '()) (wave-ids '()) (next-rem '()))
+                  (for-each
+                    (lambda (r)
+                      (if (fx= (vector-ref indeg-vec r) 0)
+                        (begin
+                          (set! wave-rks (cons r wave-rks))
+                          (set! wave-ids (cons (epistemic-org-node-id (:- (vector-ref nv r) epistemic-org-node)) wave-ids)))
+                        (set! next-rem (cons r next-rem))))
+                    remaining)
+                  (if (null? wave-rks)
+                    (values #f 'mcone-causal-cycle-detected '())
+                    (begin
+                      (for-each
+                        (lambda (u-rk)
+                          (for-each
+                            (lambda (v-rk)
+                              (vector-set! indeg-vec v-rk (fx- (vector-ref indeg-vec v-rk) 1)))
+                            (vector-ref children-vec u-rk)))
+                        wave-rks)
+                      (lp (reverse next-rem)
+                          (cons (reverse wave-ids) waves)
+                          (fx+ placed (length wave-rks))))))))))))))
 
 ;; Sub-linear drop-in replacement for `epistemic-plan-surgical-lateral-bridge` using
 ;; precompiled `OrgGraphSearchIndex.` (exact same `epistemic-surgical-bridge-plan` contract!).
@@ -520,7 +604,7 @@
                     (when (and (not is-anc) (or is-foc is-wit)) (set! active-targets (cons nd.id active-targets)))
                     (when (eq? tier 'L1) (set! folded (cons nd.id folded)))))))
             (let-values (((wave-ok? wave-reason waves)
-                          (epistemic-stratify-mcone-antichain-waves ix.graph ctx (reverse active-targets))))
+                          (epistemic-index-stratify-mcone-antichain-waves ix ctx (reverse active-targets))))
               (let* ((act-b   (epistemic-mvcc-query-ctx-active-branch ctx))
                      (whatif? (fx> act-b 0))
                      (wb-ok?  (epistemic-mvcc-committed-writeback-admitted?

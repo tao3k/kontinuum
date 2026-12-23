@@ -231,6 +231,21 @@
       (for-each (lambda (kv) (hash-put! body (car kv) (cdr kv))) extra)
       (write-json-response! resp status body))))
 
+(def (%usage-with-cached (plen : :fixnum) (comp : :fixnum) kont-meta)
+  (let* ((raw-c (cond
+                  ((and (hash-table? kont-meta) (fixnum? (hash-get kont-meta "radix_ttl_cached_tokens")))
+                   (hash-get kont-meta "radix_ttl_cached_tokens"))
+                  ((and (hash-table? kont-meta)
+                        (hash-table? (hash-get kont-meta "c4_graph_kv"))
+                        (fixnum? (hash-get (hash-get kont-meta "c4_graph_kv") "prefill_tokens_saved")))
+                   (hash-get (hash-get kont-meta "c4_graph_kv") "prefill_tokens_saved"))
+                  (else 0)))
+         (cached (fxmin (fxmax 0 plen) (fxmax 0 raw-c))))
+    (hash ("prompt_tokens" plen)
+          ("completion_tokens" comp)
+          ("total_tokens" (fx+ plen comp))
+          ("prompt_tokens_details" (hash ("cached_tokens" cached))))))
+
 (def (write-completion-response! resp
                                  (is-chat? : :boolean)
                                  (req-id : :string)
@@ -275,9 +290,7 @@
               ("created" (now-epoch-s))
               ("model" model-name)
               ("choices" (list choice))
-              ("usage" (hash ("prompt_tokens" plen)
-                             ("completion_tokens" n-gen)
-                             ("total_tokens" (fx+ plen n-gen))))
+              ("usage" (%usage-with-cached plen n-gen kont-meta))
               ("kontinuum" kont-meta)))))
    (else
     (let ((choice (hash ("index" 0)
@@ -290,9 +303,7 @@
               ("created" (now-epoch-s))
               ("model" model-name)
               ("choices" (list choice))
-              ("usage" (hash ("prompt_tokens" plen)
-                             ("completion_tokens" n-gen)
-                             ("total_tokens" (fx+ plen n-gen))))
+              ("usage" (%usage-with-cached plen n-gen kont-meta))
               ("kontinuum" kont-meta)))))))
 
 (def (write-multi-choice-completion-response! resp
@@ -310,9 +321,7 @@
           ("created" (now-epoch-s))
           ("model" model-name)
           ("choices" choices)
-          ("usage" (hash ("prompt_tokens" plen)
-                         ("completion_tokens" total-gen)
-                         ("total_tokens" (fx+ plen total-gen))))
+          ("usage" (%usage-with-cached plen total-gen kont-meta))
           ("kontinuum" kont-meta))))
 
 (def (begin-sse-stream! resp)

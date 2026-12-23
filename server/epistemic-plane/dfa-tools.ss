@@ -563,10 +563,15 @@
                            (reason (cdr (assq 'reason info)))
                            (text (cdr (assq 'text info)))
                            (n-gen (cdr (assq 'n-gen info)))
+                           (ttl-p (assq 'ttl-cached info))
+                           (cached-toks (fxmin (fxmax 0 plen)
+                                               (fxmax 0 (if (and ttl-p (fixnum? (cdr ttl-p))) (cdr ttl-p) 0))))
                            (usage-obj (and include-usage?
                                            (hash ("prompt_tokens" plen)
                                                  ("completion_tokens" n-gen)
-                                                 ("total_tokens" (fx+ plen n-gen)))))
+                                                 ("total_tokens" (fx+ plen n-gen))
+                                                 ("prompt_tokens_details"
+                                                  (hash ("cached_tokens" cached-toks))))))
                            (kont-meta (attach-dfa-meta!
                                         (build-kont-response-meta info plen c4-receipt sse-ms)
                                         info rf-spec)))

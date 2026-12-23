@@ -607,7 +607,7 @@
                                                                       1)))
                                                              (atomic-box-set! egress-h h)))))))))))
                                       (host-port-write-subu8vector!
-                                        (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
+                                        (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0 (fxmin ntoks (fxmax 0 saved-toks))))
                                         0 64 conn)
                                       (force-output conn)
                                       (let* ((host-step-cnt-box (.@ host step-cnt-box))
