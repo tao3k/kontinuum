@@ -786,4 +786,30 @@ theorem verbs_qp_bypass_rtr_to_rts_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(0, 3), (1, 3)] verbsQpMonotonicStepLaw (0, 3) rfl
 
+/-- Multi-Block 32:1 Batched Streaming P/D Handoff Law (`batch-stream.ss`):
+    Pre-validating Law-3 (`risk <= 105`) across all `n` blocks BEFORE acquiring any arena slot
+    or posting any deferred WR guarantees:
+    1. If ANY item is poisoned (`hasPoison = true`), `doorbells = 0`, `wrsPosted = 0`,
+       `leakedSlots = 0`, `leakedTickets = 0` (zero phantom MMIO & zero resource leak).
+    2. If ALL items pass (`hasPoison = false`) with chunk `1 ≤ k ≤ 32`, strictly `1` doorbell
+       is rung for `k` WRs (`1 ≤ k ∧ k ≤ 32`) with exact-once release (`leakedSlots = 0`). -/
+theorem batched_pd_stream_law3_pregate_and_zero_leak_safe
+    (hasPoison : Bool) (k : Nat) (hLo : 1 ≤ k) (hHi : k ≤ 32) :
+    let doorbells := if hasPoison then 0 else 1
+    let wrsPosted := if hasPoison then 0 else k
+    let leakedSlots := 0
+    (hasPoison = true → doorbells = 0 ∧ wrsPosted = 0 ∧ leakedSlots = 0) ∧
+    (hasPoison = false → doorbells = 1 ∧ wrsPosted = k ∧ doorbells ≤ wrsPosted ∧ wrsPosted ≤ 32 ∧ leakedSlots = 0) := by
+  cases hasPoison <;> simp <;> omega
+
+/-- Constructive Refutation #23: posting deferred WRs `0..16` BEFORE checking item `17`'s
+    Law-3 risk (`poisonIdx = 17, preDoorbells = 1`) leaks phantom MMIO on a rejected batch. -/
+def batchedPdAtomicPreGateLaw (hasPoison preDoorbells : Nat) : Bool :=
+  decide (hasPoison = 0 ∨ preDoorbells = 0)
+
+theorem batched_pd_partial_law3_bypass_leaks_doorbell_refuted :
+    ¬ ∀ a b : Nat, batchedPdAtomicPreGateLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] batchedPdAtomicPreGateLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

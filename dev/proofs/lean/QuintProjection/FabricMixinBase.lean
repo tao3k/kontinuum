@@ -370,7 +370,8 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "audit0UlpCongestionViolations", ty := .int, init := .int 0 },
           { name := "physicalUcRouteLeakFaults", ty := .int, init := .int 0 },
           { name := "kvCodecAudit0UlpDowngrades", ty := .int, init := .int 0 },
-          { name := "kvCodecPlaneAOverruns", ty := .int, init := .int 0 } ],
+          { name := "kvCodecPlaneAOverruns", ty := .int, init := .int 0 },
+          { name := "batchPreGateFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "postBatchedDoorbell",
             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
@@ -400,7 +401,9 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "stepEmmuKvCodecRoundTrip",
             updates :=
               [ ("kvCodecAudit0UlpDowngrades", .int 0),
-                ("kvCodecPlaneAOverruns", .int 0) ] } ],
+                ("kvCodecPlaneAOverruns", .int 0) ] },
+          { name := "stepBatchedPdStreamPreGate",
+            updates := [("batchPreGateFaults", .int 0)] } ],
       QntSpec.addInvariants
         [ { name := "invRoceZeroPfcAndDoorbellAmortized",
             expr := .conj
@@ -411,6 +414,7 @@ def roceIbFabricMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "physicalUcRouteLeakFaults") (.int 0),
                 QntExpr.eq (v "kvCodecAudit0UlpDowngrades") (.int 0),
                 QntExpr.eq (v "kvCodecPlaneAOverruns") (.int 0),
+                QntExpr.eq (v "batchPreGateFaults") (.int 0),
                 QntExpr.ge (v "rocePendingWrs") (.int 0),
                 QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]

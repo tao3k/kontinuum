@@ -399,54 +399,57 @@
                 -1))))))))
 
 ;; Crash-safe Bucket-3 Ping-Pong recovery (Process B after Process A `kill -9`):
-;; validates both 8 MiB Ping-Pong slots, picks highest intact `commit-gen` (`memcmp == 0`),
-;; and syncs active slot + monotonic `sigma-commit-af` for lossless multi-generation failover.
+;; Reads both 64B headers first, verifies highest `commit-gen` slot first directly into
+;; `pay` (0 redundant 8 MiB copy; skips older slot unless newer was torn mid-write),
+;; and syncs active slot + monotonic `sigma-commit-af` for lossless multi-gen failover.
 (def (staging-transport-recover-sigma-cut (ep : staging-transport-endpoint))
   => staging-sigma-recovery
   (using (e ep :- staging-transport-endpoint)
-    (let* ((%probe-slot
+    (let* ((%read-hdr
              (lambda (slot-bit)
-               (let* ((off  (staging-bucket3-pingpong-offset slot-bit))
-                      (hbuf (make-u8vector +staging-envelope-bytes+ 0)))
-                 (and (fx= (interconnect-ep-read-slice! e.fast-ep off hbuf 0 +staging-envelope-bytes+) 0)
+               (let ((hbuf (make-u8vector +staging-envelope-bytes+ 0)))
+                 (and (fx= (interconnect-ep-read-slice!
+                             e.fast-ep (staging-bucket3-pingpong-offset slot-bit)
+                             hbuf 0 +staging-envelope-bytes+) 0)
                       (let ((hdr (staging-unpack-capsule-header hbuf 0)))
                         (and hdr
                              (using (h hdr :- staging-capsule-hdr)
-                               (let ((plen h.payload-bytes))
-                                 (and (fx> plen 0) (fx<= plen 8388544) (> h.commit-gen 0)
-                                      (let ((frame (make-u8vector (fx+ +staging-envelope-bytes+ plen) 0)))
-                                        (subu8vector-move! hbuf 0 +staging-envelope-bytes+ frame 0)
-                                        (and (fx= (interconnect-ep-read-slice!
-                                                    e.fast-ep (fx+ off +staging-envelope-bytes+)
-                                                    frame +staging-envelope-bytes+ plen) 0)
-                                             (eq? (staging-verify-capsule-frame
-                                                    frame 0 +staging-law3-risk-cap-mnats+) 'ok)
-                                             (let ((pay (make-u8vector plen 0)))
-                                               (subu8vector-move! frame +staging-envelope-bytes+
-                                                                  (fx+ +staging-envelope-bytes+ plen) pay 0)
-                                               (make-staging-sigma-recovery
-                                                 'recovered slot-bit h.commit-gen h.epoch-seq pay)))))))))))))
-           (s0 (%probe-slot 0))
-           (s1 (%probe-slot 1))
-           (best (cond
-                   ((and (staging-sigma-recovery? s0) (staging-sigma-recovery? s1))
-                    (if (>= (staging-sigma-recovery-commit-gen (:- s1 staging-sigma-recovery))
-                            (staging-sigma-recovery-commit-gen (:- s0 staging-sigma-recovery)))
-                      (:- s1 staging-sigma-recovery) (:- s0 staging-sigma-recovery)))
-                   ((staging-sigma-recovery? s0) (:- s0 staging-sigma-recovery))
-                   ((staging-sigma-recovery? s1) (:- s1 staging-sigma-recovery))
-                   (else #f))))
-      (if (not best)
+                               (and (fx> h.payload-bytes 0)
+                                    (fx<= h.payload-bytes 8388544)
+                                    (> h.commit-gen 0)
+                                    (<= h.risk-lcb-mnats +staging-law3-risk-cap-mnats+)
+                                    hdr))))))))
+           (%verify-slot
+             (lambda (slot-bit hdr)
+               (and hdr
+                    (using (h hdr :- staging-capsule-hdr)
+                      (let* ((off  (staging-bucket3-pingpong-offset slot-bit))
+                             (plen h.payload-bytes)
+                             (pay  (make-u8vector plen 0)))
+                        (and (fx= (interconnect-ep-read-slice!
+                                    e.fast-ep (fx+ off +staging-envelope-bytes+) pay 0 plen) 0)
+                             (= (staging-compute-payload-fnv64 pay 0 plen) h.fnv1a-64)
+                             (make-staging-sigma-recovery
+                               'recovered slot-bit h.commit-gen h.epoch-seq pay)))))))
+           (h0 (%read-hdr 0))
+           (h1 (%read-hdr 1))
+           (g0 (if h0 (staging-capsule-hdr-commit-gen (:- h0 staging-capsule-hdr)) -1))
+           (g1 (if h1 (staging-capsule-hdr-commit-gen (:- h1 staging-capsule-hdr)) -1))
+           (best (if (>= g1 g0)
+                   (or (%verify-slot 1 h1) (%verify-slot 0 h0))
+                   (or (%verify-slot 0 h0) (%verify-slot 1 h1)))))
+      (if (not (staging-sigma-recovery? best))
         (make-staging-sigma-recovery 'no-valid-cut -1 0 0 #f)
-        (let ((rgen (:- (staging-sigma-recovery-commit-gen best) :fixnum)))
-          (staging-arena-bucket3-sync-recovered! e.fast-geometry (staging-sigma-recovery-slot-bit best) rgen)
+        (let* ((b    (:- best staging-sigma-recovery))
+               (rgen (:- (staging-sigma-recovery-commit-gen b) :fixnum)))
+          (staging-arena-bucket3-sync-recovered! e.fast-geometry (staging-sigma-recovery-slot-bit b) rgen)
           (let lp ()
             (let ((cur (atomic-fxbox-ref e.sigma-commit-af (memory-order acquire))))
               (when (and (fx< cur rgen)
                          (not (fx= (atomic-fxbox-compare-and-swap!
                                      e.sigma-commit-af cur rgen (memory-order acquire-release)) cur)))
                 (lp))))
-          best)))))
+          b)))))
 
 ;; 120Hz VSync-bounded zero-alloc harvest quantum (`<= 32` CQEs).
 (def (staging-transport-harvest-quantum!

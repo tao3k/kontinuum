@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)
 
@@ -380,4 +381,106 @@
         (emmu-slab-release! arena-p bid-p)
         (emmu-slab-release! arena-d bid-d)
         (emmu-arena-destroy! arena-p)
-        (emmu-arena-destroy! arena-d)))))
+        (emmu-arena-destroy! arena-d)))
+
+    (test-case "6. 32:1 Chained-WR Batched Streaming P/D Handoff, Law-3 Pre-Gate, 10-QP & UC Escape"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((slab    (%make-f32-kv-slab 1024)) ; 4096 B Plane-A KV block
+             (slabs32 (make-vector 32 slab))
+             (slabs16 (make-vector 16 slab))
+             (slabs4  (make-vector 4 slab))
+             (tr      (create-staging-ensemble-wire-transport "did:batch:prefill"))
+             (coord   (create-pd-staging-handoff-coordinator tr))
+             (sep     (staging-ensemble-wire-transport-staging-ep tr))
+             (fep     (staging-transport-endpoint-fast-ep sep)))
+        ;; 6a. 32-block MXFP4 batch -> strictly 1 MMIO doorbell, 32 WRs, 1 harvest quantum, 0 leaks!
+        (let ((br (staging-wire-transport-send-encoded-kv-batch!
+                    tr "did:batch:decode" "decode/kv" "kv-batch32" 10 0 'calm slabs32)))
+          (check (staging-batch-tx-receipt-status br) => 'ok-chained-fast)
+          (check (staging-batch-tx-receipt-blocks-total br) => 32)
+          (check (staging-batch-tx-receipt-fast-blocks br) => 32)
+          (check (staging-batch-tx-receipt-ip-escaped-blocks br) => 0)
+          (check (staging-batch-tx-receipt-doorbells-rung br) => 1)
+          (check (staging-batch-tx-receipt-wrs-posted br) => 32)
+          (check (staging-batch-tx-receipt-harvest-quanta br) => 1)
+          (check (fx> (staging-batch-tx-receipt-shannon-bytes-saved br) 100000) => #t)
+          (let ((st (staging-transport-stats sep)))
+            (check (cdr (assq 'inflight-tickets st)) => 0)
+            (check (cdr (assq 'inflight-arena-slots st)) => 0)))
+
+        ;; 6b. Law-3 poison at index 17 (`risk = 106 > 105`) -> fail-closed BEFORE any doorbell/WR!
+        (let* ((risks (make-vector 32 10))
+               (lens  (make-s32vector 32 256))
+               (pays  (make-vector 32 (make-u8vector 256 #x42))))
+          (vector-set! risks 17 106)
+          (let-values (((db0 wr0 _fl0) (interconnect-ep-read-doorbell-stats fep)))
+            (let ((br (staging-transport-send-capsule-batch! sep 1 0 1 1000 risks pays lens)))
+              (check (staging-batch-tx-receipt-status br) => 'fail-closed-law3)
+              (check (staging-batch-tx-receipt-doorbells-rung br) => 0)
+              (check (staging-batch-tx-receipt-wrs-posted br) => 0)
+              (let-values (((db1 wr1 _fl1) (interconnect-ep-read-doorbell-stats fep)))
+                (check (- db1 db0) => 0)
+                (check (- wr1 wr0) => 0)))))
+
+        ;; 6c. Apple TB5 10-QP overflow (`peer-slot = 12 >= 10`) -> zero-error IP-escape, 0 fast doorbells!
+        (let ((br (staging-wire-transport-send-encoded-kv-batch!
+                    tr "did:batch:overflow" "decode/kv" "kv-batch16" 11 0 'calm slabs16 0 12)))
+          (check (staging-batch-tx-receipt-status br) => 'ok-ip-escape)
+          (check (staging-batch-tx-receipt-fast-blocks br) => 0)
+          (check (staging-batch-tx-receipt-ip-escaped-blocks br) => 16)
+          (check (staging-batch-tx-receipt-doorbells-rung br) => 0)
+          (let ((st (staging-transport-stats sep)))
+            (check (cdr (assq 'inflight-tickets st)) => 0)
+            (check (cdr (assq 'inflight-arena-slots st)) => 0)))
+
+        ;; 6d. UC silent frame drop (`25%` drop via fault-hook) -> mixed fast + idempotent IP-escape, 0 drops!
+        (with-blind-interconnect-port-capability
+          (make-native-blind-interconnect-port-capability
+            'staging-batch-uc-chaos
+            fault-hook: (lambda (peer _off _flen ticket)
+                          (if (and (fx< peer +interconnect-max-uc-qps+) (fx= (fxand ticket 3) 1))
+                            +interconnect-status-uc-dropped+
+                            +interconnect-status-ok+)))
+          (lambda ()
+            (let* ((tr-uc  (create-staging-ensemble-wire-transport "did:batch:uc-chaos"))
+                   (sep-uc (staging-ensemble-wire-transport-staging-ep tr-uc))
+                   (br     (staging-wire-transport-send-encoded-kv-batch!
+                             tr-uc "did:batch:decode" "decode/kv" "kv-batch-uc" 12 0 'calm slabs32)))
+              (check (fx+ (staging-batch-tx-receipt-fast-blocks br)
+                          (staging-batch-tx-receipt-ip-escaped-blocks br)) => 32)
+              (check (fx> (staging-batch-tx-receipt-ip-escaped-blocks br) 0) => #t)
+              (let ((st (staging-transport-stats sep-uc)))
+                (check (cdr (assq 'inflight-tickets st)) => 0)
+                (check (cdr (assq 'inflight-arena-slots st)) => 0))
+              (close-staging-ensemble-wire-transport! tr-uc))))
+
+        ;; 6e. Roofline `'coalesce-batch` (32:1 -> 1 doorbell) vs `'direct-post` (1:1 -> 4 doorbells)
+        ;;     + coordinator `shannon-bytes-saved` accounting + `chunk-cap` clamping (`8` -> 2 doorbells for 16)!
+        ;; Saturated memory-bound link (`achieved = 135.0 / 150.0 GB/s` -> headroom 0.10 < 0.20) triggers `'coalesce-batch`.
+        (let ((br-coal (pd-staging-dispatch-kv-batch-handoff!
+                         coord "did:batch:decode" "decode/kv" 0 slabs32 39322 #t 200 600 10
+                         1000 10.0 135.0)))
+          (check (staging-batch-tx-receipt-status br-coal) => 'ok-chained-fast)
+          (check (staging-batch-tx-receipt-doorbells-rung br-coal) => 1)
+          (check (staging-batch-tx-receipt-wrs-posted br-coal) => 32)
+          (check (fx> (cdr (assq 'shannon-bytes-saved (pd-staging-coordinator-stats coord))) 0) => #t))
+        ;; Idle link (`achieved = 4.0 / 150.0 GB/s` -> headroom 0.97 >= 0.20) triggers low-latency `'direct-post`.
+        (let ((br-dir (pd-staging-dispatch-kv-batch-handoff!
+                        coord "did:batch:decode" "decode/kv" 32 slabs4 39322 #t 200 600 10
+                        1000 10.0 4.0)))
+          (check (staging-batch-tx-receipt-status br-dir) => 'ok-chained-fast)
+          (check (staging-batch-tx-receipt-doorbells-rung br-dir) => 4)
+          (check (staging-batch-tx-receipt-wrs-posted br-dir) => 4))
+        ;; Explicit `chunk-cap = 8` on 16 blocks MUST split into 2 chunks (`2` doorbells, `16` WRs);
+        ;; oversize `chunk-cap = 64` on 40 blocks MUST clamp to `+staging-batch-max-wrs+ = 32` (`2` doorbells).
+        (let* ((pays16 (make-vector 16 (make-u8vector 256 #x31)))
+               (lens16 (make-s32vector 16 256))
+               (br8    (staging-transport-send-capsule-batch! sep 1 0 1 2000 10 pays16 lens16 #f 8))
+               (pays40 (make-vector 40 (make-u8vector 256 #x32)))
+               (lens40 (make-s32vector 40 256))
+               (br64   (staging-transport-send-capsule-batch! sep 1 0 1 3000 10 pays40 lens40 #f 64)))
+          (check (staging-batch-tx-receipt-doorbells-rung br8) => 2)
+          (check (staging-batch-tx-receipt-wrs-posted br8) => 16)
+          (check (staging-batch-tx-receipt-doorbells-rung br64) => 2)
+          (check (staging-batch-tx-receipt-wrs-posted br64) => 40))
+        (close-pd-staging-handoff-coordinator! coord)))))
