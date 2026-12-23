@@ -3,101 +3,53 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified Authenticated Federation Session & Failover Cascade Orchestrator
-;;; (`server/actor-protocol/features/staging-transport/federation-session.ss`,
-;;;  `48.02`..`48.07`).
-;;;
-;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, `final: #t` structs:
-;;;   - Couples the `librdmacm`-free `staging-control-plane-registry`
-;;;     with `tri-backend-controller` and `pd-staging-handoff-coordinator`
-;;;     under a single fail-closed authenticated federation boundary:
-;;;       1. Unauthenticated or UCAN-revoked peers are deterministically rejected
-;;;          BEFORE a single byte touches the 32 MiB Universal Staging Ring.
-;;;       2. Admitted peers dispatch P/D KV slabs through their verified backend
-;;;          route (`'apple-tb5`, `'linux-rocev2`, `'ascend-hixl`, `'local-shm`)
-;;;          with Shannon First Law adaptive collapse and Law-3 Fail-Closed.
-;;;       3. Revoked peers are barred from checkpointing Bucket-3 `Sigma_c` cuts.
-;;;       4. On `SIGKILL` worker death, `ACL 507015` Ascend die poison, or UCAN
-;;;          compromise, `federation-failover-and-revoke-cascade!` atomically:
-;;;            (a) quarantines any faulted Ascend die;
-;;;            (b) revokes the failed peer's UCAN slot & active sessions;
-;;;            (c) recovers the latest intact Bucket-3 Ping-Pong `Sigma_c` cut
-;;;                (`memcmp == 0`);
-;;;            (d) unifies monotonic revocation epoch across control-plane,
-;;;                Bucket-0 gossip state, and `byzantine-epistemic-mesh`;
-;;;            (e) broadcasts a Bucket-0 CRDT revocation wave to surviving peers
-;;;                so zombie frames are deterministically fenced cluster-wide.
+;;; (`server/actor-protocol/features/staging-transport/federation-session.ss`, `48.02`..`48.07`).
+;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, `final: #t` structs, `< 500` LOC:
+;;;   - Pre-ring fail-closed UCAN admission + tri-backend hardware route enforcement.
+;;;   - Single-block, 32:1 chained-WR batch, and SRFI-226 async/Tree-Race P/D dispatch.
+;;;   - Atomic `SIGKILL` / `ACL 507015` / UCAN revocation cascade + Bucket-3 `Sigma_c` takeover.
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-                 +interconnect-status-ok+
-                 +interconnect-qp-state-reset+
-                 interconnect-ep-program-qp-transition!
-                 interconnect-ep-bringup-uc-qp!)
+                 +interconnect-status-ok+ +interconnect-qp-state-reset+
+                 interconnect-ep-program-qp-transition! interconnect-ep-bringup-uc-qp!)
         (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
-                 byzantine-epistemic-mesh
-                 byzantine-epistemic-mesh?
-                 byzantine-mesh-revocation-epoch
-                 byzantine-mesh-revoke-epoch!)
+                 byzantine-epistemic-mesh byzantine-epistemic-mesh?
+                 byzantine-mesh-revocation-epoch byzantine-mesh-revoke-epoch!)
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
-                 bucket-zero-gossip-state
-                 bucket-zero-gossip-state?
+                 bucket-zero-gossip-state bucket-zero-gossip-state?
                  bucket-zero-advance-revocation-epoch!)
-        "./objects.ss"
-        "./ensemble-wire-adapter.ss"
-        "./pd-staging-handoff.ss"
-        "./pd-tree-race.ss"
-        "./tri-backend-controller.ss"
+        "./objects.ss" "./ensemble-wire-adapter.ss" "./pd-staging-handoff.ss"
+        "./batch-stream.ss" "./pd-tree-race.ss" "./tri-backend-controller.ss"
         "./control-plane-handshake.ss")
 
-(export
-  (struct-out staging-federation-session)
-  (struct-out staging-federation-dispatch-result)
-  (struct-out staging-failover-cascade-report)
-  create-staging-federation-session
-  federation-admit-peer-offer!
-  federation-bringup-peer-qp!
-  federation-peer-authenticated?
-  federation-authenticated-pd-dispatch!
-  federation-authenticated-pd-dispatch-async!
-  federation-authenticated-tree-race!
-  federation-checkpoint-peer-sigma!
-  federation-failover-and-revoke-cascade!
-  federation-session-snapshot)
+(export (struct-out staging-federation-session) (struct-out staging-federation-dispatch-result)
+        (struct-out staging-failover-cascade-report) create-staging-federation-session
+        federation-admit-peer-offer! federation-bringup-peer-qp! federation-peer-authenticated?
+        federation-authenticated-pd-dispatch! federation-authenticated-pd-dispatch-async!
+        federation-authenticated-pd-batch-dispatch! federation-authenticated-tree-race!
+        federation-checkpoint-peer-sigma! federation-failover-and-revoke-cascade!
+        federation-session-snapshot)
 
 (defstruct staging-federation-session
-  ((local-did                : :string)
-   (control-plane            : staging-control-plane-registry)
-   (coordinator              : pd-staging-handoff-coordinator)
-   (auth-dispatch-ok-af      : AtomicFxBox)
-   (auth-reject-unauth-af    : AtomicFxBox)
-   (auth-reject-revoked-af   : AtomicFxBox)
-   (auth-reject-hardware-af  : AtomicFxBox)
-   (sigma-reject-auth-af     : AtomicFxBox)
-   (failover-cascades-af     : AtomicFxBox)
-   (revocation-waves-af      : AtomicFxBox))
-  id: tao3k/kontinuum#staging-federation-session
-  final: #t)
+  ((local-did : :string) (control-plane : staging-control-plane-registry)
+   (coordinator : pd-staging-handoff-coordinator) (auth-dispatch-ok-af : AtomicFxBox)
+   (auth-reject-unauth-af : AtomicFxBox) (auth-reject-revoked-af : AtomicFxBox)
+   (auth-reject-hardware-af : AtomicFxBox) (sigma-reject-auth-af : AtomicFxBox)
+   (failover-cascades-af : AtomicFxBox) (revocation-waves-af : AtomicFxBox))
+  id: tao3k/kontinuum#staging-federation-session final: #t)
 
 (defstruct staging-federation-dispatch-result
-  ((status           : :symbol) ; 'ok | 'ok-ip-escape | 'fail-closed-unauthenticated-peer | 'fail-closed-revoked-peer | 'fail-closed-hardware | 'fail-closed-law3 | 'fail-closed-oversize
-   (peer-did         : :string)
-   (hardware-route   : :symbol)
-   (session-epoch    : :fixnum)
-   (backend-result   : :t))     ; `tri-backend-dispatch-result` or `#f`
-  id: tao3k/kontinuum#staging-federation-dispatch-result
-  final: #t)
+  ((status : :symbol) (peer-did : :string) (hardware-route : :symbol)
+   (session-epoch : :fixnum) (backend-result : :t))
+  id: tao3k/kontinuum#staging-federation-dispatch-result final: #t)
 
 (defstruct staging-failover-cascade-report
-  ((failed-peer-did    : :string)
-   (die-quarantined?   : :boolean)
-   (revoked-sessions   : :fixnum)
-   (effective-epoch    : :fixnum)
-   (sigma-recovery     : staging-sigma-recovery)
-   (gossip-wave-report : :t))   ; `staging-gossip-wave-report` or `#f`
-  id: tao3k/kontinuum#staging-failover-cascade-report
-  final: #t)
+  ((failed-peer-did : :string) (die-quarantined? : :boolean) (revoked-sessions : :fixnum)
+   (effective-epoch : :fixnum) (sigma-recovery : staging-sigma-recovery) (gossip-wave-report : :t))
+  id: tao3k/kontinuum#staging-failover-cascade-report final: #t)
 
 (def (%advance-control-plane-epoch!
        (reg : staging-control-plane-registry)
@@ -194,22 +146,12 @@
 ;; Rejects unknown or revoked peers BEFORE touching `tri-backend-dispatch-pd-kv!`
 ;; or the 32 MiB Universal Staging Ring.
 (def (federation-authenticated-pd-dispatch!
-       (fsess : staging-federation-session)
-       (peer-did : :string)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       batch-wrs: (batch-wrs : :fixnum := 1)
-       aligned-offset: (aligned-offset : :fixnum := 0)
-       strided-2d?: (strided-2d? : :boolean := #f)
-       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
-       flops: (flops : :integer := 1000000)
-       latency-us: (latency-us : :t := #f)
+       (fsess : staging-federation-session) (peer-did : :string) (actor-name : :string)
+       (block-idx : :fixnum) (slab-u8 : :u8vector) (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       batch-wrs: (batch-wrs : :fixnum := 1) aligned-offset: (aligned-offset : :fixnum := 0)
+       strided-2d?: (strided-2d? : :boolean := #f) piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
+       flops: (flops : :integer := 1000000) latency-us: (latency-us : :t := #f)
        achieved-gb-s: (achieved-gb-s : :t := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
@@ -220,41 +162,22 @@
                  (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
                  (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
                  (bres      (tri-backend-dispatch-pd-kv!
-                              ctrl fs.coordinator peer-did actor-name block-idx
-                              slab-u8 raw-floor-q16 fresh? live-h-mbits margin-milli
-                              risk-mnats
-                              iface-name: eff-iface
-                              batch-wrs: batch-wrs
-                              die-id: ps.die-id
-                              plane-sym: eff-plane
-                              aligned-offset: aligned-offset
-                              strided-2d?: strided-2d?
-                              piggyback-gossip?: piggyback-gossip?
-                              flops: flops
-                              latency-us: latency-us
-                              achieved-gb-s: achieved-gb-s)))
+                              ctrl fs.coordinator peer-did actor-name block-idx slab-u8 raw-floor-q16 fresh?
+                              live-h-mbits margin-milli risk-mnats iface-name: eff-iface batch-wrs: batch-wrs
+                              die-id: ps.die-id plane-sym: eff-plane aligned-offset: aligned-offset
+                              strided-2d?: strided-2d? piggyback-gossip?: piggyback-gossip?
+                              flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s)))
             (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
 
 ;; Fail-closed zero-pinned-carrier SRFI-226 async authenticated P/D KV dispatch.
 (def (federation-authenticated-pd-dispatch-async!
-       (fsess : staging-federation-session)
-       (peer-did : :string)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       batch-wrs: (batch-wrs : :fixnum := 1)
-       aligned-offset: (aligned-offset : :fixnum := 0)
-       strided-2d?: (strided-2d? : :boolean := #f)
-       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
-       on-ticket-armed: (on-ticket-armed : :t := #f)
-       flops: (flops : :integer := 1000000)
-       latency-us: (latency-us : :t := #f)
-       achieved-gb-s: (achieved-gb-s : :t := #f)) => staging-federation-dispatch-result
+       (fsess : staging-federation-session) (peer-did : :string) (actor-name : :string)
+       (block-idx : :fixnum) (slab-u8 : :u8vector) (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       batch-wrs: (batch-wrs : :fixnum := 1) aligned-offset: (aligned-offset : :fixnum := 0)
+       strided-2d?: (strided-2d? : :boolean := #f) piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
+       on-ticket-armed: (on-ticket-armed : :t := #f) flops: (flops : :integer := 1000000)
+       latency-us: (latency-us : :t := #f) achieved-gb-s: (achieved-gb-s : :t := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
       (if (not ps-opt)
@@ -264,21 +187,71 @@
                  (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
                  (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
                  (bres      (tri-backend-dispatch-pd-kv-async!
-                              ctrl fs.coordinator peer-did actor-name block-idx
-                              slab-u8 raw-floor-q16 fresh? live-h-mbits margin-milli
-                              risk-mnats
-                              iface-name: eff-iface
-                              batch-wrs: batch-wrs
-                              die-id: ps.die-id
-                              plane-sym: eff-plane
-                              aligned-offset: aligned-offset
-                              strided-2d?: strided-2d?
-                              piggyback-gossip?: piggyback-gossip?
-                              on-ticket-armed: on-ticket-armed
-                              flops: flops
-                              latency-us: latency-us
-                              achieved-gb-s: achieved-gb-s)))
+                              ctrl fs.coordinator peer-did actor-name block-idx slab-u8 raw-floor-q16 fresh?
+                              live-h-mbits margin-milli risk-mnats iface-name: eff-iface batch-wrs: batch-wrs
+                              die-id: ps.die-id plane-sym: eff-plane aligned-offset: aligned-offset
+                              strided-2d?: strided-2d? piggyback-gossip?: piggyback-gossip?
+                              on-ticket-armed: on-ticket-armed flops: flops latency-us: latency-us achieved-gb-s: achieved-gb-s)))
             (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
+
+;; Fail-closed authenticated 32:1 chained-WR multi-block P/D KV batch dispatch:
+;; Enforces pre-ring UCAN admission, tri-backend hardware admission (`TB5`/`RoCEv2`/`Ascend ACL 507015`),
+;; Law-3 pre-gate (`0` doorbells on reject), and post-batch mid-flight revocation fencing.
+(def (federation-authenticated-pd-batch-dispatch!
+       (fsess : staging-federation-session) (peer-did : :string) (actor-name : :string)
+       (block-idx-base : :fixnum) (slabs-vec : :vector)
+       (raw-floor-q16 : :fixnum) (fresh? : :boolean) (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum) (risk-mnats : :integer)
+       aligned-offset: (aligned-offset : :fixnum := 0) strided-2d?: (strided-2d? : :boolean := #f)
+       flops: (flops : :integer := 1000) latency-us: (latency-us : :flonum := 10.0)
+       achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
+       max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)) => staging-federation-dispatch-result
+  (using (fs fsess :- staging-federation-session)
+    (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
+      (cond
+        ((not ps-opt) (:- rej staging-federation-dispatch-result))
+        ((fx<= (vector-length slabs-vec) 0)
+         (make-staging-federation-dispatch-result
+           'fail-closed-empty peer-did 'empty (staging-peer-session-session-epoch (:- ps-opt staging-peer-session)) #f))
+        (else
+         (using (ps (:- ps-opt staging-peer-session) :- staging-peer-session)
+           (let* ((ctrl      (staging-control-plane-registry-controller fs.control-plane))
+                  (eff-iface (if (eq? ps.hardware-route 'downgrade-ip-bypass) "bridge0" "rdma_en0"))
+                  (eff-plane (if (eq? ps.backend-kind 'ascend-hixl) 'hixl-plane-f 'none))
+                  (n         (vector-length slabs-vec))
+                  (sample    (u8vector-length (:- (vector-ref slabs-vec 0) :u8vector))))
+             (let-values (((ok? hw-route _pslot bcap slot-ov cong-lvl)
+                           (tri-backend-resolve-batch-route!
+                             ctrl peer-did sample eff-iface n ps.die-id eff-plane aligned-offset strided-2d?)))
+               (if (not ok?)
+                 (begin
+                   (atomic-fxbox-fetch-add! fs.auth-reject-hardware-af 1 (memory-order acquire-release))
+                   (make-staging-federation-dispatch-result 'fail-closed-hardware peer-did hw-route ps.session-epoch #f))
+                 (let* ((eff-cap (if (eq? (tri-backend-controller-backend-kind ctrl) 'linux-rocev2)
+                                   (fxmax 1 (fxmin max-batch-wrs bcap))
+                                   (fxmax 1 (fxmin max-batch-wrs +staging-batch-max-wrs+))))
+                        (br      (pd-staging-dispatch-kv-batch-handoff!
+                                   fs.coordinator peer-did actor-name block-idx-base slabs-vec
+                                   raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                   flops latency-us achieved-gb-s slot-ov cong-lvl eff-cap))
+                        (bst     (staging-batch-tx-receipt-status br))
+                        (sent?   (and (memq bst '(ok-chained-fast ok-mixed-escape ok-ip-escape)) #t))
+                        (still?  (and sent? (federation-peer-authenticated? fsess peer-did)))
+                        (out-st  (cond
+                                   ((and sent? (not still?))
+                                    (atomic-fxbox-fetch-add! fs.auth-reject-revoked-af 1 (memory-order acquire-release))
+                                    'fail-closed-revoked-midflight)
+                                   ((not sent?) bst)
+                                   ((or (eq? bst 'ok-ip-escape) (memq hw-route '(ip-deflect downgrade-ip-bypass ip-escape-deflect)))
+                                    'ok-ip-escape)
+                                   (else 'ok))))
+                   (when still?
+                     (when (and (eq? (tri-backend-controller-backend-kind ctrl) 'linux-rocev2)
+                                (eq? hw-route 'roce-batched))
+                       (roce-enqueue-wr-coalesced!
+                         ctrl (fxmax 1 (fxmin eff-cap (staging-batch-tx-receipt-wrs-posted br))) force-flush?: #t))
+                     (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
+                   (make-staging-federation-dispatch-result out-st peer-did hw-route ps.session-epoch br)))))))))))
 
 ;; Fail-closed authenticated Federated Tree-Race speculative quorum:
 ;;   1. Filters unauthenticated & UCAN-revoked candidate peers BEFORE launching any SRFI-226 fiber
@@ -480,13 +453,13 @@
 
 (def (federation-session-snapshot (fsess : staging-federation-session)) => :list
   (using (fs fsess :- staging-federation-session)
-    `((local-did                  . ,fs.local-did)
-      (auth-dispatch-ok           . ,(atomic-fxbox-ref fs.auth-dispatch-ok-af (memory-order acquire)))
+    `((local-did . ,fs.local-did)
+      (auth-dispatch-ok . ,(atomic-fxbox-ref fs.auth-dispatch-ok-af (memory-order acquire)))
       (auth-dispatch-reject-unauth . ,(atomic-fxbox-ref fs.auth-reject-unauth-af (memory-order acquire)))
       (auth-dispatch-reject-revoked . ,(atomic-fxbox-ref fs.auth-reject-revoked-af (memory-order acquire)))
-      (auth-dispatch-reject-hw    . ,(atomic-fxbox-ref fs.auth-reject-hardware-af (memory-order acquire)))
+      (auth-dispatch-reject-hw . ,(atomic-fxbox-ref fs.auth-reject-hardware-af (memory-order acquire)))
       (sigma-checkpoint-reject-auth . ,(atomic-fxbox-ref fs.sigma-reject-auth-af (memory-order acquire)))
-      (failover-cascades          . ,(atomic-fxbox-ref fs.failover-cascades-af (memory-order acquire)))
-      (revocation-waves           . ,(atomic-fxbox-ref fs.revocation-waves-af (memory-order acquire)))
-      (control-plane              . ,(staging-control-plane-snapshot fs.control-plane))
-      (coordinator                . ,(pd-staging-coordinator-stats fs.coordinator)))))
+      (failover-cascades . ,(atomic-fxbox-ref fs.failover-cascades-af (memory-order acquire)))
+      (revocation-waves . ,(atomic-fxbox-ref fs.revocation-waves-af (memory-order acquire)))
+      (control-plane . ,(staging-control-plane-snapshot fs.control-plane))
+      (coordinator . ,(pd-staging-coordinator-stats fs.coordinator)))))

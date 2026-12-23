@@ -28,6 +28,9 @@
                  bucket-zero-pack-mesh-bitset-frame!)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
+                 staging-batch-tx-receipt-doorbells-rung
+                 staging-batch-tx-receipt-wrs-posted)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)
@@ -301,6 +304,23 @@
           (check (staging-federation-dispatch-result-status r) => 'ok)
           (check (staging-federation-dispatch-result-hardware-route r) => 'roce-batched))
         (close-pd-staging-handoff-coordinator! coord-r))
+      ;; 2j. Local-SHM authenticated multi-block batch dispatch honors `max-batch-wrs: 8` (`2` doorbells for 16 WRs).
+      (let* ((offs    (make-canonical-staging-bucket-offsets))
+             (coord-b (%make-gossip-coord "did:fed:batch-host" 'local-shm 1 #x00003333))
+             (fs-b    (create-staging-federation-session "did:fed:batch-host" coord-b))
+             (slabs16 (make-vector 16 (%make-pattern-u8 4096 19))))
+        (let-values (((st _s)
+                      (federation-admit-peer-offer!
+                        fs-b (make-staging-handshake-offer
+                               "did:peer:batch-0" 'local-shm "shm0" 211 0 offs 52 1 2 'none 0 #f))))
+          (check st => 'admitted))
+        (let* ((rb (federation-authenticated-pd-batch-dispatch!
+                     fs-b "did:peer:batch-0" "decode/kv" 0 slabs16 32768 #t 400 500 10 max-batch-wrs: 8))
+               (br (staging-federation-dispatch-result-backend-result rb)))
+          (check (staging-federation-dispatch-result-status rb) => 'ok)
+          (check (staging-batch-tx-receipt-doorbells-rung br) => 2)
+          (check (staging-batch-tx-receipt-wrs-posted br) => 16))
+        (close-pd-staging-handoff-coordinator! coord-b))
       (##gc))
 
     ;; ------------------------------------------------------------------------

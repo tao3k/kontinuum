@@ -33,6 +33,7 @@
                  staging-sigma-recovery-status)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
+                 staging-batch-tx-receipt?
                  pd-staging-dispatch-kv-batch-handoff!
                  staging-batch-tx-receipt-fast-blocks
                  staging-batch-tx-receipt-ip-escaped-blocks
@@ -511,37 +512,57 @@
                                                      base-ddesc
                                                      (let* ((d-did (or (cluster-worker-did dw) dnode))
                                                             (kv-aname (string-append dnode "/kv"))
-                                                            (sid (%pd-fx-add! pd next-stream-id 1)))
+                                                            (sid (%pd-fx-add! pd next-stream-id 1))
+                                                            (batch-db 0)
+                                                            (batch-wr 0))
                                                        (set! raw-sid sid)
-                                                       (let lp-slabs ((rest resolved))
-                                                         (when (and (pair? rest) (not staging-auth-reject))
-                                                           (let* ((bp   (car rest))
-                                                                  (bidx (:- (car bp) :fixnum))
-                                                                  (u8   (:- (cdr bp) :u8vector))
-                                                                  (fres (federation-authenticated-pd-dispatch!
-                                                                          fsess d-did kv-aname bidx u8
-                                                                          (if eff-0ulp? 65536 32768) #t 400 500 10))
-                                                                  (fst  (staging-federation-dispatch-result-status fres)))
-                                                             (if (or (eq? fst 'ok) (eq? fst 'ok-ip-escape))
-                                                               (let* ((bres (staging-federation-dispatch-result-backend-result fres))
-                                                                      (hres (and (tri-backend-dispatch-result? bres)
-                                                                                 (tri-backend-dispatch-result-handoff-result bres))))
-                                                                 (set! raw-cnt (fx+ raw-cnt 1))
-                                                                 (set! raw-bytes (fx+ raw-bytes (u8vector-length u8)))
-                                                                 (set! staging-hw-route
-                                                                   (staging-federation-dispatch-result-hardware-route fres))
-                                                                 (when (pd-staging-handoff-result? hres)
-                                                                   (set! staging-saved
-                                                                     (fx+ staging-saved
-                                                                          (pd-staging-handoff-result-shannon-bytes-saved hres))))
-                                                                 (lp-slabs (cdr rest)))
-                                                               (set! staging-auth-reject fst)))))
+                                                       (if (pair? (cdr resolved))
+                                                         (let* ((svec (list->vector (map cdr resolved)))
+                                                                (b0   (:- (caar resolved) :fixnum))
+                                                                (fres (federation-authenticated-pd-batch-dispatch!
+                                                                        fsess d-did kv-aname b0 svec
+                                                                        (if eff-0ulp? 65536 32768) #t 400 500 10))
+                                                                (fst  (staging-federation-dispatch-result-status fres))
+                                                                (bres (staging-federation-dispatch-result-backend-result fres)))
+                                                           (set! staging-hw-route
+                                                             (staging-federation-dispatch-result-hardware-route fres))
+                                                           (if (and (or (eq? fst 'ok) (eq? fst 'ok-ip-escape))
+                                                                    (staging-batch-tx-receipt? bres))
+                                                             (begin
+                                                               (set! raw-cnt (fx+ (staging-batch-tx-receipt-fast-blocks bres)
+                                                                                  (staging-batch-tx-receipt-ip-escaped-blocks bres)))
+                                                               (set! raw-bytes (staging-batch-tx-receipt-raw-bytes-total bres))
+                                                               (set! staging-saved (staging-batch-tx-receipt-shannon-bytes-saved bres))
+                                                               (set! batch-db (staging-batch-tx-receipt-doorbells-rung bres))
+                                                               (set! batch-wr (staging-batch-tx-receipt-wrs-posted bres)))
+                                                             (set! staging-auth-reject fst)))
+                                                         (let* ((bp   (car resolved))
+                                                                (bidx (:- (car bp) :fixnum))
+                                                                (u8   (:- (cdr bp) :u8vector))
+                                                                (fres (federation-authenticated-pd-dispatch!
+                                                                        fsess d-did kv-aname bidx u8
+                                                                        (if eff-0ulp? 65536 32768) #t 400 500 10))
+                                                                (fst  (staging-federation-dispatch-result-status fres)))
+                                                           (if (or (eq? fst 'ok) (eq? fst 'ok-ip-escape))
+                                                             (let* ((bres (staging-federation-dispatch-result-backend-result fres))
+                                                                    (hres (and (tri-backend-dispatch-result? bres)
+                                                                               (tri-backend-dispatch-result-handoff-result bres))))
+                                                               (set! raw-cnt 1)
+                                                               (set! raw-bytes (u8vector-length u8))
+                                                               (set! staging-hw-route
+                                                                 (staging-federation-dispatch-result-hardware-route fres))
+                                                               (when (pd-staging-handoff-result? hres)
+                                                                 (set! staging-saved
+                                                                   (pd-staging-handoff-result-shannon-bytes-saved hres))))
+                                                             (set! staging-auth-reject fst))))
                                                        (append `((delta-stream-id . ,sid)
                                                                  (delta-slab-count . ,raw-cnt)
                                                                  (staging-transport . #t)
                                                                  (staging-authenticated . ,(not staging-auth-reject))
                                                                  (staging-hardware-route . ,staging-hw-route)
-                                                                 (staging-bytes-saved . ,staging-saved))
+                                                                 (staging-bytes-saved . ,staging-saved)
+                                                                 (staging-batch-doorbells . ,batch-db)
+                                                                 (staging-batch-wrs . ,batch-wr))
                                                                base-ddesc)))))
                                                 ((and scoord (pair? miss) (pair? delta-slabs))
                                                  (let ((resolved (%resolve-delta-slabs miss delta-slabs)))

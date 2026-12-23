@@ -527,4 +527,70 @@
                       (check (emmu-slab-read-bytes! arena-d dbid rehyd 0 4096) => 0)
                       (check (u8vector-ref rehyd 0) => (fxand (fx+ #x20 i) #xFF))
                       (check (u8vector-ref rehyd 4095) => (fxand (fx+ #x20 i) #xFF)))
-                    (rlp (fx+ i 1))))))))))))
+                    (rlp (fx+ i 1))))))))))
+
+    (test-case "5. Federation Authenticated 32:1 Batch Dispatch & Hardware/Revocation Pre-Gates"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((tr-l    (create-staging-ensemble-wire-transport
+                        "did:kont:fedb-local" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+             (coord-l (create-pd-staging-handoff-coordinator tr-l))
+             (fsess-l (create-staging-federation-session "did:kont:fedb-local" coord-l #f 1))
+             (cp-l    (staging-federation-session-control-plane fsess-l))
+             (slabs16 (make-vector 16 (make-u8vector 4096 #x3F))))
+        (with-cleanup-fast
+          (close-pd-staging-handoff-coordinator! coord-l)
+          (%admit-peer! fsess-l "did:kont:fb-ok"  'local-shm "shm0" 9100 150 2)
+          (%admit-peer! fsess-l "did:kont:fb-rev" 'local-shm "shm0" 9101 151 2)
+          (staging-handshake-revoke-ucan! cp-l 151 3 #f #f)
+          ;; Unauthenticated & revoked peers rejected BEFORE ringing any doorbell.
+          (let ((ru (federation-authenticated-pd-batch-dispatch!
+                      fsess-l "did:kont:fb-unknown" "dec/kv" 0 slabs16 32768 #t 400 500 10))
+                (rr (federation-authenticated-pd-batch-dispatch!
+                      fsess-l "did:kont:fb-rev" "dec/kv" 0 slabs16 32768 #t 400 500 10))
+                (rl (federation-authenticated-pd-batch-dispatch!
+                      fsess-l "did:kont:fb-ok" "dec/kv" 0 slabs16 32768 #t 400 500 106)))
+            (check (staging-federation-dispatch-result-status ru) => 'fail-closed-unauthenticated-peer)
+            (check (staging-federation-dispatch-result-status rr) => 'fail-closed-revoked-peer)
+            (check (staging-federation-dispatch-result-status rl) => 'fail-closed-law3)
+            (check (%aget (staging-wire-transport-stats tr-l) 'fast-tx) => 0))
+          ;; Admitted peer fires 16:1 single doorbell with zero-receipt-alloc summary receipt.
+          (let* ((rok (federation-authenticated-pd-batch-dispatch!
+                        fsess-l "did:kont:fb-ok" "dec/kv" 0 slabs16 32768 #t 400 500 10))
+                 (br  (staging-federation-dispatch-result-backend-result rok)))
+            (check (staging-federation-dispatch-result-status rok) => 'ok)
+            (check (staging-batch-tx-receipt? br) => #t)
+            (check (staging-batch-tx-receipt-doorbells-rung br) => 1)
+            (check (staging-batch-tx-receipt-wrs-posted br) => 16)
+            (check (vector-length (staging-batch-tx-receipt-receipts br)) => 0)
+            (check (> (staging-batch-tx-receipt-shannon-bytes-saved br) 0) => #t))
+          ;; Explicit `max-batch-wrs: 8` on 16 blocks MUST split into 2 doorbells (`8 + 8`).
+          (let* ((rok8 (federation-authenticated-pd-batch-dispatch!
+                         fsess-l "did:kont:fb-ok" "dec/kv" 16 slabs16 32768 #t 400 500 10 max-batch-wrs: 8))
+                 (br8  (staging-federation-dispatch-result-backend-result rok8)))
+            (check (staging-federation-dispatch-result-status rok8) => 'ok)
+            (check (staging-batch-tx-receipt-doorbells-rung br8) => 2)
+            (check (staging-batch-tx-receipt-wrs-posted br8) => 16))))
+      ;; Ascend `ACL 507015` quarantined die pre-gate rejects multi-block batch with 0 doorbells!
+      (let* ((tr-a    (create-staging-ensemble-wire-transport
+                        "did:kont:fedb-asc" +interconnect-prov-still-loopback+ #f 10 #f StagingAscendHixlPolicy.))
+             (coord-a (create-pd-staging-handoff-coordinator tr-a))
+             (ctrl-a  (create-tri-backend-controller 'ascend-hixl))
+             (cp-a    (create-staging-control-plane-registry ctrl-a))
+             (fsess-a (create-staging-federation-session "did:kont:fedb-asc" coord-a cp-a 1))
+             (slabs8  (make-vector 8 (make-u8vector 4096 #x3F))))
+        (with-cleanup-fast
+          (close-pd-staging-handoff-coordinator! coord-a)
+          (%admit-peer! fsess-a "did:kont:asc-bad"  'ascend-hixl "hixl0" 9200 160 2 'hixl-plane-f 3)
+          (%admit-peer! fsess-a "did:kont:asc-good" 'ascend-hixl "hixl0" 9201 161 2 'hixl-plane-f 1)
+          (ascend-report-die-fault! ctrl-a 3 +ascend-acl-die-poison-code+ #f 4)
+          (let ((rq (federation-authenticated-pd-batch-dispatch!
+                      fsess-a "did:kont:asc-bad" "dec/kv" 0 slabs8 32768 #t 400 500 10))
+                (rg (federation-authenticated-pd-batch-dispatch!
+                      fsess-a "did:kont:asc-good" "dec/kv" 0 slabs8 32768 #t 400 500 10 achieved-gb-s: 185.0)))
+            (check (staging-federation-dispatch-result-status rq) => 'fail-closed-hardware)
+            (check (staging-federation-dispatch-result-hardware-route rq) => 'reject-quarantined-die)
+            (check (staging-federation-dispatch-result-status rg) => 'ok)
+            (check (staging-batch-tx-receipt-doorbells-rung
+                     (staging-federation-dispatch-result-backend-result rg)) => 1)
+            (check (staging-batch-tx-receipt-wrs-posted
+                     (staging-federation-dispatch-result-backend-result rg)) => 8)))))))

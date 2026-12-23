@@ -858,4 +858,64 @@ theorem cluster_pd_batch_precredit_law3_bypass_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(106, 1)] clusterBatchPreCreditLaw3Gate (106, 1) rfl
 
+/-- Machine-checked arithmetic exactness for the division-free PTQ1 5-trit decoder
+    (`runtime/emmu-kv/staging-kv-codec.ss`): `(r * 171) / 512 = r / 3` for ALL byte
+    values `r < 256` (zero integer division in the inner unpack loop). -/
+theorem ptq1_magic_mul_div3_exact (r : Nat) (hR : r < 256) :
+    (r * 171) / 512 = r / 3 := by
+  omega
+
+/-- Self-Throttling SMP Batch Slice Partition & Federation Authenticated Batch Hardware
+    Pre-Gate Law (`batch-stream.ss`, `federation-session.ss`, `pd-handoff.ss`):
+    1. For `16 ≤ k ≤ 32` and `2 ≤ nw ≤ 4`, `s(w) = (w * k) / nw` yields strictly monotonic,
+       disjoint, gap-free contiguous slices covering `[0, k)`.
+    2. Pre-ring UCAN + tri-backend hardware admission (`ACL 507015` die quarantine, Plane-F,
+       512B align) + Law-3 (`risk ≤ 105`) guarantees `0` doorbells on any rejection. -/
+theorem smp_batch_slice_disjoint_and_fed_batch_hw_pregate_safe
+    (k nw w : Nat) (hKLo : 16 ≤ k) (hKHi : k ≤ 32)
+    (hNwLo : 2 ≤ nw) (hNwHi : nw ≤ 4) (hW : w < nw)
+    (authOk hwOk : Bool) (riskMnats : Nat) :
+    let sw := (w * k) / nw
+    let ew := ((w + 1) * k) / nw
+    let admitted := authOk && hwOk && decide (riskMnats ≤ 105)
+    let doorbells := if admitted then 1 else 0
+    (sw < ew ∧ ew ≤ k ∧ (0 * k) / nw = 0 ∧ (nw * k) / nw = k) ∧
+    (admitted = false → doorbells = 0) ∧
+    (admitted = true → doorbells = 1 ∧ doorbells ≤ k) := by
+  have hMono : (w * k) / nw < ((w + 1) * k) / nw := by
+    have hNwPos : 0 < nw := by omega
+    have hNum : w * k + nw ≤ (w + 1) * k := by
+      rw [Nat.add_mul, Nat.one_mul]
+      omega
+    have hDiv : (w * k + nw) / nw ≤ ((w + 1) * k) / nw := Nat.div_le_div_right hNum
+    rw [Nat.add_div_right (w * k) hNwPos] at hDiv
+    omega
+  have hBound : ((w + 1) * k) / nw ≤ k := by
+    have hLe : (w + 1) * k ≤ nw * k := Nat.mul_le_mul_right k (by omega)
+    have hDiv : ((w + 1) * k) / nw ≤ (nw * k) / nw := Nat.div_le_div_right hLe
+    have hEq : (nw * k) / nw = k := Nat.mul_div_right k (by omega)
+    omega
+  have hEnd : (nw * k) / nw = k := Nat.mul_div_right k (by omega)
+  cases authOk <;> cases hwOk <;> by_cases hR : riskMnats ≤ 105 <;> simp [hR] <;> omega
+
+/-- Constructive Refutation #26: overlapping SMP batch slice boundaries (`e0 = 9 > s1 = 8`)
+    corrupt shared scratch workbooks under parallel quantization/FNV hashing. -/
+def smpBatchSliceDisjointLaw (e0 s1 : Nat) : Bool :=
+  decide (e0 ≤ s1)
+
+theorem smp_batch_slice_overlap_corruption_refuted :
+    ¬ ∀ a b : Nat, smpBatchSliceDisjointLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(9, 8)] smpBatchSliceDisjointLaw (9, 8) rfl
+
+/-- Constructive Refutation #27: bypassing Ascend `ACL 507015` die quarantine on a multi-block
+    federated batch (`hwQuarantined = 1`, `doorbells = 1`) rings phantom MMIO on a poisoned die. -/
+def fedBatchHwPreGateLaw (hwQuarantined doorbells : Nat) : Bool :=
+  decide (hwQuarantined = 0 ∨ doorbells = 0)
+
+theorem fed_batch_quarantined_die_bypass_refuted :
+    ¬ ∀ a b : Nat, fedBatchHwPreGateLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] fedBatchHwPreGateLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

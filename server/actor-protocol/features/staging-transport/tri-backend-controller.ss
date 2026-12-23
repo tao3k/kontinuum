@@ -33,35 +33,17 @@
         "./shannon-roofline-policy.ss"
         "./pd-staging-handoff.ss")
 
-(export
-  +tb5-qp-promote-hysteresis+
-  +roce-max-wr-batch+
-  +roce-low-rtt-us+
-  +roce-high-rtt-us+
-  +roce-severe-rtt-us+
-  +roce-recovery-hysteresis+
-  +ascend-align-bytes+
-  +ascend-acl-die-poison-code+
-  (struct-out tri-backend-controller)
-  (struct-out tri-backend-dispatch-result)
-  create-tri-backend-controller
-  tb5-admit-interface!
-  tb5-session-reload!
-  tb5-resolve-peer-qp!
-  roce-record-telemetry!
-  roce-last-rtt-us
-  roce-post-doorbell-batch!
-  roce-enqueue-wr-coalesced!
-  roce-flush-pending-doorbell!
-  roce-effective-batch-cap
-  ib-encode-write-imm
-  ib-decode-write-imm
-  ascend-admit-dma-descriptor!
-  ascend-die-quarantined?
-  ascend-report-die-fault!
-  tri-backend-dispatch-pd-kv!
-  tri-backend-dispatch-pd-kv-async!
-  tri-backend-controller-snapshot)
+(export +tb5-qp-promote-hysteresis+ +roce-max-wr-batch+ +roce-low-rtt-us+
+        +roce-high-rtt-us+ +roce-severe-rtt-us+ +roce-recovery-hysteresis+
+        +ascend-align-bytes+ +ascend-acl-die-poison-code+
+        (struct-out tri-backend-controller) (struct-out tri-backend-dispatch-result)
+        create-tri-backend-controller tb5-admit-interface! tb5-session-reload!
+        tb5-resolve-peer-qp! roce-record-telemetry! roce-last-rtt-us
+        roce-post-doorbell-batch! roce-enqueue-wr-coalesced! roce-flush-pending-doorbell!
+        roce-effective-batch-cap ib-encode-write-imm ib-decode-write-imm
+        ascend-admit-dma-descriptor! ascend-die-quarantined? ascend-report-die-fault!
+        tri-backend-resolve-batch-route! tri-backend-dispatch-pd-kv!
+        tri-backend-dispatch-pd-kv-async! tri-backend-controller-snapshot)
 
 (def +tb5-qp-promote-hysteresis+  2)
 (def +roce-max-wr-batch+          32)
@@ -383,8 +365,6 @@
                    'ok-ip-escape st)))
     (make-tri-backend-dispatch-result out-st hw-route pslot bcap res)))
 
-;; Compute physical ring slot override + congestion level so hardware decisions
-;; (`bridge0` downgrade, Hot-10 UC promotion, RoCEv2 ECN/PFC escape) are physically enforced.
 (def (%tri-backend-physical-route-args (ctrl : tri-backend-controller) (hw-route : :symbol) (pslot : :fixnum))
   (using (c ctrl :- tri-backend-controller)
     (case c.backend-kind
@@ -392,6 +372,18 @@
       ((linux-rocev2) (values (if (eq? hw-route 'ip-escape-deflect) pslot #f)
                               (atomic-fxbox-ref c.roce-congestion-level-af (memory-order acquire))))
       (else           (values #f 0)))))
+
+;; Resolve physical route, slot override, congestion level & batch cap for authenticated batch dispatch.
+(def (tri-backend-resolve-batch-route!
+       (ctrl : tri-backend-controller) (peer-did : :string) (raw-len : :fixnum)
+       (iface-name : :string) (batch-wrs : :fixnum) (die-id : :fixnum)
+       (plane-sym : :symbol) (aligned-offset : :fixnum) (strided-2d? : :boolean))
+  (let-values (((ok? hw-route pslot bcap)
+                (%tri-backend-resolve-route! ctrl peer-did raw-len iface-name batch-wrs die-id plane-sym aligned-offset strided-2d?)))
+    (if (not ok?)
+      (values #f hw-route pslot 0 #f 0)
+      (let-values (((slot-ov cong-lvl) (%tri-backend-physical-route-args ctrl hw-route pslot)))
+        (values #t hw-route pslot bcap slot-ov cong-lvl)))))
 
 (def (%tri-backend-dispatch-common!
        (ctrl : tri-backend-controller) (peer-did : :string) (raw-len : :fixnum)

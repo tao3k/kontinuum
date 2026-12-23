@@ -13,6 +13,7 @@
 
 (import :std/test
         :tao3k/kontinuum/std/ops/binary-cursor-ops
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
@@ -517,4 +518,155 @@
               (u8vector-set! buf pos (fxxor orig 1))
               (check (not (= (staging-compute-payload-fnv64 buf 0 len) base)) => #t)
               (u8vector-set! buf pos orig)))
-          (list 0 262144 524288 786432 1048576 1048578))))))
+          (list 0 262144 524288 786432 1048576 1048578))))
+
+    (test-case "8. Dual-Process POSIX shm Multi-Block StagingKvCodec (MXFP4 + Audit0ULP) Prefill->Decode E2E"
+      (dock-blind-interconnect-port-capability! #t)
+      ;; 8a. Edge-value bit-safety check (+0.0, -0.0, tiny subnormal, NaN, Inf, +/-1.5) for Hi16 LUT MXFP4 & PTQ1.
+      (let ((edge-src (make-u8vector 512 0))
+            (edge-enc (make-u8vector 640 0))
+            (edge-dec (make-u8vector 512 0)))
+        (u8-put-u32-le! edge-src 0  #x00000000) ; +0.0
+        (u8-put-u32-le! edge-src 4  #x80000000) ; -0.0
+        (u8-put-u32-le! edge-src 8  #x00000005) ; subnormal
+        (u8-put-u32-le! edge-src 12 #x7F800000) ; +Inf
+        (u8-put-u32-le! edge-src 16 #x7FC00001) ; NaN
+        (u8-put-u32-le! edge-src 20 #x3FC00000) ; +1.5
+        (u8-put-u32-le! edge-src 24 #xBFC00000) ; -1.5
+        (for-each
+          (lambda (stratum)
+            (let ((w (staging-kv-encode-into! stratum edge-src 0 512 edge-enc 0)))
+              (check (fx> w 16) => #t)
+              (let-values (((olen st _cid) (staging-kv-decode-into! edge-enc 0 w edge-dec 0)))
+                (check olen => 512)
+                (check st => stratum)
+                ;; +Inf and NaN MUST fail-safe to 0.0 (never propagate NaN/Inf).
+                (check (u8-ref-u32-le edge-dec 12) => 0)
+                (check (u8-ref-u32-le edge-dec 16) => 0))))
+          '(active calm ultra-calm)))
+      ;; 8a-ii. Boundary coverage: (1) all-zero Q8_0 encode into dirty dst, (2) MXFP4 lane-1 peak & NaN,
+      ;;        (3) PTQ1 640B (`512 + 128`) remainder MXFP4 sub-block encode/decode into dirty dst.
+      (let ((z128   (make-u8vector 128 0))
+            (dirty  (make-u8vector 128 #xAA))
+            (l1-src (make-u8vector 128 0))
+            (l1-enc (make-u8vector 64 0))
+            (l1-dec (make-u8vector 128 0))
+            (s640   (make-u8vector 640 0))
+            (e640   (make-u8vector 128 0))
+            (d640   (make-u8vector 640 #xAA)))
+        ;; (1) All-zero Q8_0 MUST overwrite dirty destination bytes 16..49 with 0.
+        (check (staging-kv-encode-into! 'active z128 0 128 dirty 0) => 50)
+        (check (u8vector-ref dirty 16) => 0)
+        (check (u8vector-ref dirty 49) => 0)
+        ;; (2) MXFP4 lane-1 (`offset 4`) sole peak `+4.0` (`#x40800000`) MUST round-trip exactly,
+        ;;     and lane-1 NaN (`#x7FC00001`) MUST NOT corrupt lane-0 `+1.5` (`#x3FC00000`).
+        (u8-put-u32-le! l1-src 4 #x40800000)
+        (let ((w1 (staging-kv-encode-into! 'calm l1-src 0 128 l1-enc 0)))
+          (check w1 => 33)
+          (let-values (((o1 _s1 _c1) (staging-kv-decode-into! l1-enc 0 w1 l1-dec 0)))
+            (check o1 => 128)
+            (check (u8-ref-u32-le l1-dec 4) => #x40800000)))
+        (u8-put-u32-le! l1-src 0 #x3FC00000)
+        (u8-put-u32-le! l1-src 4 #x7FC00001)
+        (let ((w2 (staging-kv-encode-into! 'calm l1-src 0 128 l1-enc 0)))
+          (let-values (((o2 _s2 _c2) (staging-kv-decode-into! l1-enc 0 w2 l1-dec 0)))
+            (check o2 => 128)
+            (check (u8-ref-u32-le l1-dec 0) => #x3FC00000)
+            (check (u8-ref-u32-le l1-dec 4) => 0)))
+        ;; (3) PTQ1 640B (`512B PTQ1 + 128B MXFP4 remainder`) MUST decode remainder block at offset 512!
+        (u8-put-u32-le! s640 0 #x3FC00000)
+        (u8-put-u32-le! s640 512 #x3FC00000)
+        (let ((w3 (staging-kv-encode-into! 'ultra-calm s640 0 640 e640 0)))
+          (check w3 => 61)
+          (let-values (((o3 st3 _c3) (staging-kv-decode-into! e640 0 w3 d640 0)))
+            (check o3 => 640)
+            (check st3 => 'ultra-calm)
+            (check (u8-ref-u32-le d640 512) => #x3FC00000))))
+      ;; 8b. Real dual-process POSIX `mmap(MAP_SHARED)` multi-block Prefill->Decode EMUU-KV rehydration.
+      (let* ((shm-path (string-append "/tmp/kontinuum-dual-kv-e2e-" (number->string (##os-getpid)) ".shm"))
+             (child-code
+               (string-append
+                 "(import :tao3k/kontinuum/std/ops/binary-cursor-ops "
+                 "        :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability "
+                 "        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter "
+                 "        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime "
+                 "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter "
+                 "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream) "
+                 "(dock-blind-interconnect-port-capability! #t) "
+                 "(let* ((arena (emmu-arena-create 16 4096)) "
+                 "       (slabs (make-vector 16 #f))) "
+                 "  (let lp ((i 0)) "
+                 "    (when (fx< i 16) "
+                 "      (let ((bid (emmu-slab-alloc! arena)) (u (make-u8vector 4096 0)) (out (make-u8vector 4096 0))) "
+                 "        (let flp ((k 0)) "
+                 "          (when (fx< k 1024) "
+                 "            (u8-put-u32-le! u (fx* k 4) (if (fx= (fxand (fx+ i k) 1) 0) #x3FC00000 #xBFC00000)) "
+                 "            (flp (fx+ k 1)))) "
+                 "        (emmu-slab-write-bytes! arena bid u 0 4096) "
+                 "        (emmu-slab-read-bytes! arena bid out 0 4096) "
+                 "        (vector-set! slabs i out)) "
+                 "      (lp (fx+ i 1)))) "
+                 "  (let* ((tr (create-staging-ensemble-wire-transport \"did:proc:prefill\" "
+                 "               +interconnect-prov-file-shm+ " (object->string shm-path) " 10)) "
+                 "         (br-mx (staging-wire-transport-send-encoded-kv-batch! "
+                 "                  tr \"did:proc:decode\" \"decode/kv\" \"kv-dual\" 70 0 'calm slabs 10 0 16 #f)) "
+                 "         (br-0u (staging-wire-transport-send-encoded-kv-batch! "
+                 "                  tr \"did:proc:decode\" \"decode/kv\" \"kv-dual\" 71 0 'zero-ulp-exact slabs 10 0 16 #f))) "
+                 "    (unless (and (eq? (staging-batch-tx-receipt-status br-mx) 'ok-chained-fast) "
+                 "                 (fx= (staging-batch-tx-receipt-doorbells-rung br-mx) 1) "
+                 "                 (eq? (staging-batch-tx-receipt-status br-0u) 'ok-chained-fast) "
+                 "                 (fx= (staging-batch-tx-receipt-doorbells-rung br-0u) 1)) "
+                 "      (exit 2)) "
+                 "    (close-staging-ensemble-wire-transport! tr)))")))
+        (when (file-exists? shm-path) (delete-file shm-path))
+        (with-cleanup-fast
+          (when (file-exists? shm-path) (delete-file shm-path))
+          (let* ((proc (open-process (list path: "gxi" arguments: (list "-e" child-code)
+                                           stdin-redirection: #f stdout-redirection: #t stderr-redirection: #t)))
+                 (rc   (process-status proc)))
+            (close-port proc)
+            (check rc => 0))
+          ;; Parent Decode process opens the same POSIX mmap file, verifies KWAV + FNV-64 + KVC1,
+          ;; and rehydrates all 16 MXFP4 + 16 Audit0ULP slabs into an independent `emmu-arena-runtime`!
+          (let* ((ep-dec  (interconnect-open-endpoint! +interconnect-prov-file-shm+ shm-path 10))
+                 (arena-d (emmu-arena-create 32 4096))
+                 (fbuf0   (make-u8vector 4096 0))
+                 (fbuf1   (make-u8vector 65536 0))
+                 (dec-u8  (make-u8vector 4096 0))
+                 (rehyd   (make-u8vector 4096 0)))
+            (with-cleanup-fast
+              (interconnect-ep-close! ep-dec)
+              (let vlp ((i 0))
+                (when (fx< i 16)
+                  ;; Verify Bucket-0 MXFP4 frame (`+staging-b0-base+ + i*4096`).
+                  (check (interconnect-ep-read-slice! ep-dec (fx+ +staging-b0-base+ (fx* i 4096)) fbuf0 0 4096) => 0)
+                  (check (staging-verify-capsule-frame fbuf0 0 4096) => 'ok)
+                  (let ((wire-len (u8-ref-u32-le fbuf0 (fx+ +staging-envelope-bytes+ 12))))
+                    (check wire-len => (staging-kv-encoded-size 'calm 4096))
+                    (let-values (((orig st cid)
+                                  (staging-kv-decode-into! fbuf0 (fx+ +staging-envelope-bytes+ 16) wire-len dec-u8 0)))
+                      (check orig => 4096)
+                      (check st => 'calm)
+                      (check cid => +kv-codec-mxfp4+)
+                      (let ((bid (emmu-slab-alloc! arena-d)))
+                        (check (emmu-slab-write-bytes! arena-d bid dec-u8 0 4096) => 0)
+                        (check (emmu-slab-read-bytes! arena-d bid rehyd 0 4096) => 0)
+                        ;; Exact +/-1.5 F32 bits (`0x3FC00000` / `0xBFC00000`) are representable bit-exact in E2M1!
+                        (check (u8-ref-u32-le rehyd 0) => (if (fx= (fxand i 1) 0) #x3FC00000 #xBFC00000))
+                        (check (u8-ref-u32-le rehyd 4092) => (if (fx= (fxand (fx+ i 1023) 1) 0) #x3FC00000 #xBFC00000)))))
+                  ;; Verify Bucket-1 Audit0ULP frame (`+staging-b1-base+ + i*65536`).
+                  (check (interconnect-ep-read-slice! ep-dec (fx+ +staging-b1-base+ (fx* i 65536)) fbuf1 0 4200) => 0)
+                  (check (staging-verify-capsule-frame fbuf1 0 4200) => 'ok)
+                  (let ((wire-len (u8-ref-u32-le fbuf1 (fx+ +staging-envelope-bytes+ 12))))
+                    (check wire-len => (staging-kv-encoded-size 'zero-ulp-exact 4096))
+                    (let-values (((orig st cid)
+                                  (staging-kv-decode-into! fbuf1 (fx+ +staging-envelope-bytes+ 16) wire-len dec-u8 0)))
+                      (check orig => 4096)
+                      (check st => 'zero-ulp-exact)
+                      (check cid => +kv-codec-audit-0ulp+)
+                      (let ((bid (emmu-slab-alloc! arena-d)))
+                        (check (emmu-slab-write-bytes! arena-d bid dec-u8 0 4096) => 0)
+                        (check (emmu-slab-read-bytes! arena-d bid rehyd 0 4096) => 0)
+                        (check (u8-ref-u32-le rehyd 0) => (if (fx= (fxand i 1) 0) #x3FC00000 #xBFC00000))
+                        (check (u8-ref-u32-le rehyd 4092) => (if (fx= (fxand (fx+ i 1023) 1) 0) #x3FC00000 #xBFC00000)))))
+                  (vlp (fx+ i 1)))))))))))
