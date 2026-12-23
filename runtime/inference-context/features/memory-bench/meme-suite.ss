@@ -142,6 +142,43 @@
         ents))
     (values (reverse base) (reverse rules))))
 
+(def (%session-mentions? (s : ics-memory-bench-session) (val : :string)) => :boolean
+  (let lp ((ts (ics-memory-bench-session-turns s)))
+    (cond ((null? ts) #f)
+          ((bench-ci-contains? (cdar ts) val) #t)
+          (else (lp (cdr ts))))))
+
+;;; Extracts `(ent val ts)` bitemporal version facts for multi-version `"history"`
+;;; tracking entities strictly from `ep-ht`'s `entities` + chronological evidence
+;;; `sessions` (NEVER from `after_questions` or `gold_answer`!). Both `before` and
+;;; `after` checkpoints receive the exact same `version-facts`; `:gerbil-ascent`'s
+;;; `cutoff_next` enforces the bitemporal visibility fence (`Theorem 91a`).
+(def (%extract-episode-version-facts ep-ht (all-ss : :list)) => :list
+  (let* ((ents   (hash-ref ep-ht "entities" #f))
+         (ev-ss  (filter (lambda (s) (not (ics-memory-bench-session-is-pollution? s))) all-ss))
+         (base-ts (if (pair? ev-ss) (ics-memory-bench-session-valid-from-ts (car ev-ss)) 202303010900))
+         (out    '()))
+    (when (hash-table? ents)
+      (hash-for-each
+        (lambda (ename info)
+          (when (and (string? ename) (hash-table? info))
+            (let ((hist (hash-ref info "history" #f)))
+              (when (and (list? hist) (pair? hist))
+                (let lp ((vs hist) (idx 0) (prev-ts 0))
+                  (unless (null? vs)
+                    (let* ((v (car vs)))
+                      (when (and (string? v) (fx> (string-length v) 0))
+                        (let* ((hit-s (find (lambda (s) (%session-mentions? s v)) ev-ss))
+                               (raw-ts (if hit-s
+                                         (ics-memory-bench-session-valid-from-ts hit-s)
+                                         (+ base-ts idx)))
+                               ;; Ensure strictly increasing bitemporal timestamps per version
+                               (vts    (if (> raw-ts prev-ts) raw-ts (+ prev-ts 1))))
+                          (set! out (cons (list ename v vts) out))
+                          (lp (cdr vs) (fx+ idx 1) vts))))))))))
+        ents))
+    (reverse out)))
+
 ;;; Compiles one official `MEME` episode JSON hash (`meme_nofiller.json` /
 ;;; `meme_filler32k.json`) into a list of bitemporal `ics-bench-case` records
 ;;; covering BOTH `before_questions` (`checkpoint=before`) and `after_questions`
@@ -158,7 +195,8 @@
          (dep-es  (%extract-dep-edges ep-ht))
          (del-es  (%extract-deleted-entities ep-ht))
          (raw-ss  (let ((s (hash-ref ep-ht "sessions" '()))) (if (list? s) s '())))
-         (all-ss  (map (lambda (s) (%meme-session-hash->bench-session s tenant win-id)) raw-ss)))
+         (all-ss  (map (lambda (s) (%meme-session-hash->bench-session s tenant win-id)) raw-ss))
+         (vfacts  (%extract-episode-version-facts ep-ht all-ss)))
     (let-values (((base-facts cond-rules) (%extract-episode-fact-edb ep-ht root)))
       (let ((build-block
           (lambda (tag blk-key is-after?)
@@ -218,7 +256,8 @@
                                           (cons 'target-entities ents)
                                           (cons 'root-entity root)
                                           (cons 'base-facts base-facts)
-                                          (cons 'cond-rules cond-rules)))
+                                          (cons 'cond-rules cond-rules)
+                                          (cons 'version-facts vfacts)))
                                   acc)))))))))))
         (case ckpt
           ((before) (build-block "before" "before_questions" #f))

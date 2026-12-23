@@ -15,6 +15,7 @@
         "objects"
         "lifecycle"
         "causal-mvcc-ascent"
+        "ascent-bitemporal-dred"
         "interface"
         ;; Feature 1: Open POO & `:gerbil-parser` Dynamic Structural Plugins
         "features/parser-plugins/plugins"

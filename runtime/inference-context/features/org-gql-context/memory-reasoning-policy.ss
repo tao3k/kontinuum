@@ -35,12 +35,14 @@
                  ics-ascent-fact-dred-receipt-retracted-atoms
                  ics-ascent-fact-dred-receipt-absent-entities
                  ics-ascent-fact-dred-receipt-tombstoned-entities)
+        "../../ascent-bitemporal-dred.ss"
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         "./org-multi-doc-epistemic-corpus.ss")
 
 (export
+  (import: "../../ascent-bitemporal-dred.ss")
   TemporalCausalityPolicy.
   AscentDatalogCausalPolicy.
   MultiWindowTenantIsolationPolicy.
@@ -54,6 +56,8 @@
   ics-verify-multi-window-tenant-isolation
   ics-ascent-derive-causal-ledger
   ics-ascent-derive-stratified-fact-ledger
+  ics-ascent-derive-bitemporal-version-lattice
+  ics-ascent-derive-corpus-gotcha-pairing
   ics-bitemporal-ts->calendar-header
   ics-render-chronological-causal-witnesses
   ics-verify-1000m-org-fold-pyramid)
@@ -240,6 +244,63 @@
          (s-tomb (%filter-scoped-edb tombstoned-entities tenant win-id)))
     (ics-ascent-stratified-fact-dred s-deps s-base s-rule s-chg s-tomb)))
 
+;;; Scoped Bitemporal Version-History Lattice via `:gerbil-ascent` (`Theorem 91`):
+;;; Enforces `(tenant, window)` EDB scoping AND strict `ts <= cutoff-ts` bitemporal
+;;; fence so multi-version tracking entities preserve 100% of intermediate versions
+;;; in exact chronological order with ZERO future-timestamp leakage!
+(def (ics-ascent-derive-bitemporal-version-lattice
+       (version-facts : :list)
+       (cutoff-ts : :integer)
+       tenant:    (tenant : :t := #f)
+       window-id: (win-id : :t := #f)) => ics-ascent-bitemporal-version-receipt
+  (let ((s-vf (%filter-scoped-edb version-facts tenant win-id)))
+    (ics-ascent-bitemporal-version-dred s-vf cutoff-ts)))
+
+;;; Corpus-Graph Gotcha-Resolution Causal Pairing via `:gerbil-ascent` (`Theorem 93`):
+;;; Inspects the active `witness-ids` in `corpus`, identifies `outcome_failure` /
+;;; `environment_gotcha` warnings vs `outcome_success` resolutions and real lateral
+;;; `:CONTRADICTS:` / `:SUPERSEDES:` / `:SUPPORTS:` edges, and derives certified
+;;; `(fail-id . succ-id)` resolution pairs + `unresolved-gotchas`!
+(def (ics-ascent-derive-corpus-gotcha-pairing
+       (corpus : ics-multi-doc-epistemic-corpus)
+       (witness-ids : :list)) => ics-ascent-gotcha-pairing-receipt
+  (let* ((g    (ics-multi-doc-epistemic-corpus-graph corpus))
+         (nht  (epistemic-org-graph-nodes-by-id g))
+         (wht  (let ((h (make-hash-table)))
+                 (for-each (lambda (id) (hash-put! h id #t)) witness-ids) h))
+         (warn-ids '())
+         (res-ids  '())
+         (c-edges  '())
+         (r-edges  '())
+         (s-edges  '()))
+    (for-each
+      (lambda (id)
+        (let ((nd (hash-ref nht id #f)))
+          (when nd
+            (let ((ts (epistemic-org-node-tags nd)))
+              (when (or (member "outcome_failure" ts) (member "environment_gotcha" ts))
+                (set! warn-ids (cons id warn-ids)))
+              (when (member "outcome_success" ts)
+                (set! res-ids (cons id res-ids)))))))
+      witness-ids)
+    (if (null? warn-ids)
+      (make-ics-ascent-gotcha-pairing-receipt '() '())
+      (begin
+        (for-each
+          (lambda (e)
+            (let ((u   (epistemic-lateral-edge-src-id e))
+                  (v   (epistemic-lateral-edge-dst-id e))
+                  (rel (epistemic-lateral-edge-rel e)))
+              (when (and (hash-key? wht u) (hash-key? wht v))
+                (cond
+                  ((eq? rel 'contradicts) (set! c-edges (cons (cons u v) c-edges)))
+                  ((eq? rel 'supersedes)  (set! r-edges (cons (cons u v) r-edges)))
+                  ((eq? rel 'supports)    (set! s-edges (cons (cons u v) s-edges)))))))
+          (epistemic-org-graph-edges g))
+        (ics-ascent-derive-gotcha-resolution-pairs
+          (reverse warn-ids) (reverse res-ids)
+          (reverse c-edges) (reverse r-edges) (reverse s-edges))))))
+
 ;; ============================================================================
 ;; 3. Native Org `SCHEDULED` + `:std/time/date` Chronological Witness Policy
 ;; ============================================================================
@@ -266,6 +327,57 @@
             (string-append "SCHEDULED: <" (date->string dt "%Y-%m-%d %a %H:%M")
                            "> (day-before: " (date->string prev "%Y-%m-%d") ")")))))))
 
+(def (%org-safe-inline-summary (s : :string)) => :string
+  ;; Wrap bare `http://` / `https://` URLs in Org verbatim `~...~` (ZERO regex)
+  ;; so underscores inside URLs (e.g. `problem_list.do`) never trigger Orgize
+  ;; subscript/plain-link token-partition hazards in downstream Org scanners.
+  (let* ((n  (string-length s))
+         (os (open-output-string)))
+    (let lp ((i 0))
+      (if (fx>= i n)
+        (get-output-string os)
+        (let ((is-url?
+               (and (or (fx= i 0) (char-whitespace? (string-ref s (fx- i 1))))
+                    (or (and (fx<= (fx+ i 8) n)
+                             (string-ci=? (substring s i (fx+ i 8)) "https://"))
+                        (and (fx<= (fx+ i 7) n)
+                             (string-ci=? (substring s i (fx+ i 7)) "http://"))))))
+          (if is-url?
+            (let end-lp ((j i))
+              (if (or (fx>= j n)
+                      (char-whitespace? (string-ref s j))
+                      (memv (string-ref s j) '(#\| #\] #\) #\> #\" #\' #\, #\;)))
+                (begin
+                  (write-char #\~ os)
+                  (display (substring s i j) os)
+                  (write-char #\~ os)
+                  (lp j))
+                (end-lp (fx+ j 1))))
+            (begin
+              (write-char (string-ref s i) os)
+              (lp (fx+ i 1)))))))))
+
+(def (%node-l1-summary (nd : epistemic-org-node)) => :string
+  (%org-safe-inline-summary
+    (let lp ((ps (epistemic-org-node-props-alist nd)))
+      (cond ((null? ps) (epistemic-org-node-title nd))
+            ((and (pair? (car ps)) (string? (caar ps)) (string-ci=? (caar ps) "L1_ABSTRACT"))
+             (cdar ps))
+            (else (lp (cdr ps)))))))
+
+(def (%group-versions-by-entity (triples : :list)) => :list
+  (let ((order '())
+        (ht    (make-hash-table)))
+    (for-each
+      (lambda (t)
+        (let ((e (car t)))
+          (unless (hash-key? ht e)
+            (set! order (cons e order))
+            (hash-put! ht e '()))
+          (hash-put! ht e (cons t (hash-get ht e)))))
+      triples)
+    (map (lambda (e) (cons e (reverse (hash-get ht e)))) (reverse order))))
+
 ;;; Renders lossless Org-structured chronological witnesses ordered by native Org
 ;;; `SCHEDULED` (preserving Org structure for `emkv2-slab` KV reuse and `oopp_comp=0`!).
 (def (ics-render-chronological-causal-witnesses
@@ -273,7 +385,9 @@
        (witness-ids : :list)
        shadowed-ids:      (shadowed-ids : :list := '())
        ascent-ledger:     (ledger : :list := '())
-       fact-dred-receipt: (dred : :t := #f)) => :string
+       fact-dred-receipt: (dred : :t := #f)
+       version-receipt:   (ver-rec : :t := #f)
+       gotcha-receipt:    (gotcha-rec : :t := #f)) => :string
   (let* ((g   (ics-multi-doc-epistemic-corpus-graph corpus))
          (nht (epistemic-org-graph-nodes-by-id g))
          (rht (ics-multi-doc-epistemic-corpus-raw-text-by-id corpus))
@@ -282,6 +396,9 @@
                 (lambda (a b)
                   (< (epistemic-org-node-valid-start a)
                      (epistemic-org-node-valid-start b)))))
+         (grec (if (ics-ascent-gotcha-pairing-receipt? gotcha-rec)
+                 gotcha-rec
+                 (ics-ascent-derive-corpus-gotcha-pairing corpus witness-ids)))
          (os  (open-output-string)))
     (display "CAUSAL-CUT CHRONOLOGICAL WITNESSES (ordered by native Org SCHEDULED):\n" os)
     (cond
@@ -333,6 +450,48 @@
            (display " | status=" os) (display (symbol->string (cdr st)) os)
            (newline os))
          ledger)))
+    (when (and (ics-ascent-bitemporal-version-receipt? ver-rec)
+               (pair? (ics-ascent-bitemporal-version-receipt-visible-versions ver-rec)))
+      (let ((groups (%group-versions-by-entity
+                      (ics-ascent-bitemporal-version-receipt-visible-versions ver-rec)))
+            (lat-ht (let ((h (make-hash-table)))
+                      (for-each (lambda (t) (hash-put! h (car t) (cadr t)))
+                                (ics-ascent-bitemporal-version-receipt-latest-versions ver-rec))
+                      h)))
+        (display "ASCENT BITEMPORAL VERSION-HISTORY LATTICE (certified earliest -> latest, 0 future leaks):\n" os)
+        (for-each
+          (lambda (grp)
+            (let* ((ent  (car grp))
+                   (vs   (map cadr (cdr grp)))
+                   (latv (hash-ref lat-ht ent "")))
+              (display "  - " os) (display ent os)
+              (display " CHRONOLOGICAL HISTORY (earliest -> latest): " os)
+              (display (string-join vs ", ") os)
+              (when (fx> (string-length latv) 0)
+                (display " | LATEST_AT_CUTOFF: " os) (display latv os))
+              (newline os)))
+          groups)))
+    (when (and (ics-ascent-gotcha-pairing-receipt? grec)
+               (or (pair? (ics-ascent-gotcha-pairing-receipt-gotcha-pairs grec))
+                   (pair? (ics-ascent-gotcha-pairing-receipt-unresolved-gotchas grec))))
+      (let ((gpairs (ics-ascent-gotcha-pairing-receipt-gotcha-pairs grec))
+            (unres  (ics-ascent-gotcha-pairing-receipt-unresolved-gotchas grec)))
+        (when (pair? gpairs)
+          (display "ASCENT CERTIFIED GOTCHA -> VERIFIED RESOLUTION PAIRS (report BOTH warning and verified workaround):\n" os)
+          (for-each
+            (lambda (pr)
+              (let* ((fid (car pr))
+                     (sid (cdr pr))
+                     (fnd (hash-ref nht fid #f))
+                     (snd (hash-ref nht sid #f)))
+                (display "  - GOTCHA_WARNING [" os) (display fid os) (display "]: " os)
+                (display (if fnd (%node-l1-summary fnd) fid) os) (newline os)
+                (display "    --> VERIFIED_RESOLUTION [" os) (display sid os) (display "]: " os)
+                (display (if snd (%node-l1-summary snd) sid) os) (newline os)))
+            gpairs))
+        (when (pair? unres)
+          (display "ASCENT UNRESOLVED GOTCHAS: " os)
+          (display (string-join unres ", ") os) (newline os))))
     (when (pair? shadowed-ids)
       (display "DReD SHADOWED (SUPERSEDED) SESSIONS: " os)
       (display (string-join shadowed-ids ", ") os)
@@ -388,10 +547,14 @@
   render-chronological:    ics-render-chronological-causal-witnesses)
 
 (.def AscentDatalogCausalPolicy.
-  policy-id:                    'ascent-datalog-causal-closure-policy
-  stratified-fact-atom-dred?:   #t
-  derive-causal-ledger:         ics-ascent-derive-causal-ledger
-  derive-stratified-fact-ledger: ics-ascent-derive-stratified-fact-ledger)
+  policy-id:                     'ascent-datalog-causal-closure-policy
+  stratified-fact-atom-dred?:    #t
+  bitemporal-version-lattice?:   #t
+  gotcha-resolution-pairing?:    #t
+  derive-causal-ledger:          ics-ascent-derive-causal-ledger
+  derive-stratified-fact-ledger: ics-ascent-derive-stratified-fact-ledger
+  derive-version-lattice:        ics-ascent-derive-bitemporal-version-lattice
+  derive-gotcha-pairing:         ics-ascent-derive-corpus-gotcha-pairing)
 
 (.def MultiWindowTenantIsolationPolicy.
   policy-id:               'multi-window-tenant-isolation-policy
