@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
                  +kv-codec-hdr-bytes+ staging-kv-header-valid? staging-kv-decode-into!)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-                 emmu-slab-arena? emmu-slab-alloc! emmu-slab-write-bytes! emmu-slab-release!)
+                 emmu-slab-arena? emmu-slab-alloc-and-write-batch! emmu-slab-release-batch!)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
                  make-slab-pool slab-pool-acquire! slab-pool-release!)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
@@ -76,7 +76,11 @@
    (fbufs    : :vector)    ; pooled raw-frame read buffers (when reading from C11 mmap)
    (fpld     : :u8vector)  ; 1 if `fbufs[j]` came from `%rx-frame-pool`
    (dbufs    : :vector)    ; decoded target buffers (caller-owned or `%rx-decode-pool`)
-   (dpld     : :u8vector)) ; 1 if `dbufs[j]` came from `%rx-decode-pool`
+   (dpld     : :u8vector)  ; 1 if `dbufs[j]` came from `%rx-decode-pool`
+   (cbufs    : :vector)    ; compacted non-deduped commit buffers for single-lock batch alloc+write
+   (clens    : :s32vector) ; compacted decoded lengths
+   (cidxs    : :s32vector) ; compacted output indices into `slab-ids`
+   (cbids    : :s32vector)) ; compacted allocated Plane-A slab IDs
   id: tao3k/kontinuum#staging-rx-workbook
   final: #t)
 
@@ -111,7 +115,8 @@
   (make-staging-rx-workbook
     (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 0)
     (make-s32vector 32 0) (make-s32vector 32 0) (make-vector 32 0)
-    (make-vector 32 #f) (make-u8vector 32 0) (make-vector 32 #f) (make-u8vector 32 0)))
+    (make-vector 32 #f) (make-u8vector 32 0) (make-vector 32 #f) (make-u8vector 32 0)
+    (make-vector 32 #f) (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 -1)))
 
 (def (%acquire-rx-workbook!) => staging-rx-workbook
   (let-values (((ok? raw) (lf-queue-try-dequeue! %rx-wb-pool-q)))
@@ -125,7 +130,8 @@
   (using (w wb :- staging-rx-workbook)
     (let clr ((i 0))
       (when (##fx< i 32)
-        (##vector-set! w.fbufs i #f) (##vector-set! w.dbufs i #f) (##vector-set! w.eseqs i 0)
+        (##vector-set! w.fbufs i #f) (##vector-set! w.dbufs i #f)
+        (##vector-set! w.cbufs i #f) (##vector-set! w.eseqs i 0)
         (clr (##fx+ i 1)))))
   (let cas-lp ()
     (let ((cur (atomic-fxbox-ref %rx-wb-pooled-af (memory-order acquire))))
@@ -217,14 +223,12 @@
           (else (cas-lp)))))))
 
 (def (%rx-rollback-slabs! arena (slabs : :s32vector) (upto : :fixnum)) => :void
-  (when (emmu-slab-arena? arena)
-    (let rb ((i 0))
+  (when (and (emmu-slab-arena? arena) (##fx> upto 0))
+    (emmu-slab-release-batch! arena slabs upto 0)
+    (let clr ((i 0))
       (when (##fx< i upto)
-        (let ((bid (s32vector-ref slabs i)))
-          (when (##fx>= bid 0)
-            (emmu-slab-release! arena bid)
-            (s32vector-set! slabs i -1)))
-        (rb (##fx+ i 1)))))
+        (s32vector-set! slabs i -1)
+        (clr (##fx+ i 1)))))
   (void))
 
 (def (%rx-fail-status-sym (st : :fixnum)) => :symbol
@@ -323,37 +327,48 @@
                                 (atomic-fxbox-fetch-add! e.integrity-rej-af 1 (memory-order relaxed)))
                               (set! fail-st (%rx-fail-status-sym st))))
                           (chk (##fx+ j 1))))
-                      ;; Stage B2: Idempotent dedup + atomic Plane-A `emmu-arena-runtime` commit.
+                      ;; Stage B2: Idempotent dedup + single-lock batch-atomic Plane-A `emmu-arena-runtime` commit.
                       (when (not fail-st)
-                        (let com ((j 0))
-                          (when (and (not fail-st) (##fx< j k))
-                            (let* ((idx  (##fx+ base j))
-                                   (eseq (:- (##vector-ref w.eseqs j) :integer))
-                                   (orig (s32vector-ref w.origs j))
-                                   (wlen (s32vector-ref w.wlens j)))
-                              (s32vector-set! sids-out idx (s32vector-ref w.sids j))
-                              (s32vector-set! bidxs-out idx (s32vector-ref w.bidxs j))
-                              (set! wire-tot (##fx+ wire-tot wlen))
-                              (if (and dedup? (not (%rx-try-admit-dedup! ep eseq)))
-                                (begin
-                                  (atomic-fxbox-fetch-add! e.dedup-hit-af 1 (memory-order relaxed))
-                                  (set! deduped (##fx+ deduped 1)))
-                                (if use-arena?
-                                  (let ((bid (emmu-slab-alloc! arena)))
-                                    (if (or (##fx< bid 0)
-                                            (not (fx= (emmu-slab-write-bytes!
-                                                        arena bid (:- (##vector-ref w.dbufs j) :u8vector) 0 orig) 0)))
-                                      (begin
-                                        (when (##fx>= bid 0) (emmu-slab-release! arena bid))
-                                        (set! fail-st 'fail-closed-arena-full))
-                                      (begin
-                                        (s32vector-set! slab-ids idx bid)
-                                        (set! admitted (##fx+ admitted 1))
-                                        (set! dec-tot (##fx+ dec-tot orig)))))
+                        (let ((m 0) (chunk-dec 0))
+                          (let com ((j 0))
+                            (when (##fx< j k)
+                              (let* ((idx  (##fx+ base j))
+                                     (eseq (:- (##vector-ref w.eseqs j) :integer))
+                                     (orig (s32vector-ref w.origs j))
+                                     (wlen (s32vector-ref w.wlens j)))
+                                (s32vector-set! sids-out idx (s32vector-ref w.sids j))
+                                (s32vector-set! bidxs-out idx (s32vector-ref w.bidxs j))
+                                (set! wire-tot (##fx+ wire-tot wlen))
+                                (if (and dedup? (not (%rx-try-admit-dedup! ep eseq)))
                                   (begin
-                                    (set! admitted (##fx+ admitted 1))
-                                    (set! dec-tot (##fx+ dec-tot orig)))))
-                            (com (##fx+ j 1)))))))
+                                    (atomic-fxbox-fetch-add! e.dedup-hit-af 1 (memory-order relaxed))
+                                    (set! deduped (##fx+ deduped 1)))
+                                  (begin
+                                    (if use-arena?
+                                      (begin
+                                        (##vector-set! w.cbufs m (##vector-ref w.dbufs j))
+                                        (s32vector-set! w.clens m orig)
+                                        (s32vector-set! w.cidxs m idx)
+                                        (set! m (##fx+ m 1))
+                                        (set! chunk-dec (##fx+ chunk-dec orig)))
+                                      (begin
+                                        (set! admitted (##fx+ admitted 1))
+                                        (set! dec-tot (##fx+ dec-tot orig)))))))
+                              (com (##fx+ j 1))))
+                          (when (and use-arena? (##fx> m 0))
+                            (if (fx= (emmu-slab-alloc-and-write-batch! arena w.cbufs w.clens m w.cbids 0) 0)
+                              (begin
+                                (let sc ((i 0))
+                                  (when (##fx< i m)
+                                    (s32vector-set! slab-ids (s32vector-ref w.cidxs i) (s32vector-ref w.cbids i))
+                                    (##vector-set! w.cbufs i #f)
+                                    (sc (##fx+ i 1))))
+                                (set! admitted (##fx+ admitted m))
+                                (set! dec-tot (##fx+ dec-tot chunk-dec)))
+                              (begin
+                                (let clr ((i 0))
+                                  (when (##fx< i m) (##vector-set! w.cbufs i #f) (clr (##fx+ i 1))))
+                                (set! fail-st 'fail-closed-arena-full)))))))
                     (chunk-lp (##fx+ base k)))))
               (if fail-st
                 (begin

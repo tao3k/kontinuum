@@ -818,4 +818,38 @@
                   (check (fx< db (fxquotient wr 4)) => #t)
                   (check (cdr (assq 'ip-deflected-qp st)) => 0)
                   (check (cdr (assq 'inflight-tickets st)) => 0)
-                  (check (cdr (assq 'inflight-arena-slots st)) => 0))))))))))
+                  (check (cdr (assq 'inflight-arena-slots st)) => 0)))))
+
+          ;; 9f. Batch-atomic Plane-A `emmu-slab-alloc-and-write-batch!` & `emmu-slab-release-batch!`
+          ;;     (partial-block tail zero-fill, OOM 0-leak reject, bad-len reject, count=0 no-op).
+          (let ((ba (emmu-arena-create 4 4096)))
+            (with-cleanup-fast
+              (emmu-arena-destroy! ba)
+              (let* ((p0   (make-u8vector 1234 #xAB))
+                     (p1   (make-u8vector 4096 #xCD))
+                     (srcs (vector p0 p1))
+                     (lens (s32vector 1234 4096))
+                     (bids (make-s32vector 4 -1))
+                     (rbuf (make-u8vector 4096 #xFF)))
+                ;; count = 0 no-op
+                (check (emmu-slab-alloc-and-write-batch! ba srcs lens 0 bids 0) => 0)
+                (check (emmu-arena-live-blocks ba) => 0)
+                ;; partial + full commit in 1 lock
+                (check (emmu-slab-alloc-and-write-batch! ba srcs lens 2 bids 0) => 0)
+                (check (emmu-arena-live-blocks ba) => 2)
+                (check (emmu-slab-read-bytes! ba (s32vector-ref bids 0) rbuf 0 4096) => 0)
+                (check (u8vector-ref rbuf 0) => #xAB)
+                (check (u8vector-ref rbuf 1233) => #xAB)
+                (check (u8vector-ref rbuf 1234) => 0)
+                (check (u8vector-ref rbuf 4095) => 0)
+                ;; OOM reject (only 2 free slots left, requesting 3) -> -1, live stays 2!
+                (let ((srcs3 (vector p0 p1 p0)) (lens3 (s32vector 1234 4096 1234)) (b3 (make-s32vector 3 -1)))
+                  (check (emmu-slab-alloc-and-write-batch! ba srcs3 lens3 3 b3 0) => -1)
+                  (check (emmu-arena-live-blocks ba) => 2))
+                ;; Bad length (> bpb) reject -> -1, live stays 2!
+                (let ((bad-lens (s32vector 5000 100)) (b2 (make-s32vector 2 -1)))
+                  (check (emmu-slab-alloc-and-write-batch! ba srcs bad-lens 2 b2 0) => -1)
+                  (check (emmu-arena-live-blocks ba) => 2))
+                ;; Single-lock batch release (`bids` has 2 valid + 2 `-1` sentinel entries) -> 2 released, live == 0!
+                (check (emmu-slab-release-batch! ba bids 4 0) => 2)
+                (check (emmu-arena-live-blocks ba) => 0)))))))))

@@ -26,11 +26,18 @@
                  bucket-zero-gossip-state-rev-epoch-af)
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
                  bucket-zero-pack-mesh-bitset-frame!)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+                 emmu-arena-create emmu-arena-destroy! emmu-arena-live-blocks
+                 emmu-slab-read-bytes! emmu-slab-release-batch!)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
                  staging-batch-tx-receipt-doorbells-rung
-                 staging-batch-tx-receipt-wrs-posted)
+                 staging-batch-tx-receipt-wrs-posted
+                 staging-batch-tx-receipt-receipts
+                 staging-wire-transport-send-encoded-kv-batch!)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-rx-stream
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)
@@ -448,4 +455,87 @@
           (check (%alist-ref snap 'failover-cascades 0) => 4)
           (check (%alist-ref snap 'revocation-waves 0) => 1))
         (close-pd-staging-handoff-coordinator! coord-0))
+      (##gc))
+
+    ;; ------------------------------------------------------------------------
+    ;; 4. Authenticated Receive-Side Batch Rehydration + Mid-Flight Revocation Rollback
+    ;; ------------------------------------------------------------------------
+    (test-case "Authenticated federation RX batch rehydration enforces pre-ring auth, Plane-A commit, and mid-flight revocation slab rollback"
+      (let* ((offs    (make-canonical-staging-bucket-offsets))
+             (coord   (%make-gossip-coord "did:fed:rx-host" 'local-shm 1 #x00004444))
+             (tr      (pd-staging-handoff-coordinator-transport coord))
+             (fs      (create-staging-federation-session "did:fed:rx-host" coord #f 1))
+             (cp      (staging-federation-session-control-plane fs))
+             (arena   (emmu-arena-create 64 4096))
+             (slab0   (%make-pattern-u8 4096 73))
+             (slabs16 (make-vector 16 slab0))
+             (tx-br   (staging-wire-transport-send-encoded-kv-batch!
+                        tr "did:peer:rx-ok" "decode/kv" "kv-rx" 1 0 'zero-ulp-exact slabs16 0 #f 16 #t))
+             (tx-rcps (staging-batch-tx-receipt-receipts tx-br))
+             (rx-offs (make-s32vector 16 0))
+             (rx-lens (make-s32vector 16 0)))
+        (let lp ((i 0))
+          (when (fx< i 16)
+            (let ((r (vector-ref tx-rcps i)))
+              (s32vector-set! rx-offs i (staging-tx-receipt-arena-offset r))
+              (s32vector-set! rx-lens i (staging-tx-receipt-frame-bytes r)))
+            (lp (fx+ i 1))))
+
+        ;; 4a. Unauthenticated peer rejected BEFORE reading any frame or allocating Plane-A slabs.
+        (let ((r-unauth (federation-authenticated-pd-batch-rehydrate!
+                          fs "did:peer:rx-unknown" arena rx-offs rx-lens count: 16 dedup?: #t)))
+          (check (staging-federation-dispatch-result-status r-unauth) => 'fail-closed-unauthenticated-peer)
+          (check (emmu-arena-live-blocks arena) => 0))
+
+        ;; 4b. Admit peer -> live endpoint RX rehydration commits 16 exact Plane-A slabs; replay dedups; batch release frees all 16.
+        (let-values (((st _s)
+                      (federation-admit-peer-offer!
+                        fs (make-staging-handshake-offer
+                             "did:peer:rx-ok" 'local-shm "shm0" 401 0 offs 61 1 2 'none 0 #f))))
+          (check st => 'admitted))
+        (let* ((r-ok  (federation-authenticated-pd-batch-rehydrate!
+                        fs "did:peer:rx-ok" arena rx-offs rx-lens count: 16 dedup?: #t))
+               (rx    (staging-federation-dispatch-result-backend-result r-ok))
+               (sids  (staging-batch-rx-receipt-slab-ids rx))
+               (rd    (make-u8vector 4096 0)))
+          (check (staging-federation-dispatch-result-status r-ok) => 'ok-rehydrated)
+          (check (staging-batch-rx-receipt-blocks-admitted rx) => 16)
+          (check (emmu-arena-live-blocks arena) => 16)
+          (check (emmu-slab-read-bytes! arena (s32vector-ref sids 0) rd 0 4096) => 0)
+          (check (equal? rd slab0) => #t)
+          (check (emmu-slab-read-bytes! arena (s32vector-ref sids 15) rd 0 4096) => 0)
+          (check (equal? rd slab0) => #t)
+          ;; Replay with same epoch_seq -> idempotent dedup, 0 new slabs!
+          (let ((r-dup (federation-authenticated-pd-batch-rehydrate!
+                         fs "did:peer:rx-ok" arena rx-offs rx-lens count: 16 dedup?: #t)))
+            (check (staging-federation-dispatch-result-status r-dup) => 'ok-deduped)
+            (check (emmu-arena-live-blocks arena) => 16))
+          (check (emmu-slab-release-batch! arena sids 16 0) => 16)
+          (check (emmu-arena-live-blocks arena) => 0))
+
+        ;; 4c. Mid-flight UCAN revocation fence -> rolls back ALL 16 newly committed Plane-A slabs atomically (`live == 0`)!
+        (let* ((r-mid (federation-authenticated-pd-batch-rehydrate!
+                        fs "did:peer:rx-ok" arena rx-offs rx-lens count: 16 dedup?: #f
+                        on-before-fence:
+                        (lambda (_rx)
+                          (staging-handshake-revoke-ucan!
+                            cp 61 5
+                            (pd-staging-handoff-coordinator-gossip-state coord)
+                            (pd-staging-handoff-coordinator-epistemic-mesh coord)))))
+               (rx-m  (staging-federation-dispatch-result-backend-result r-mid))
+               (sidsm (staging-batch-rx-receipt-slab-ids rx-m)))
+          (check (staging-federation-dispatch-result-status r-mid) => 'fail-closed-revoked-midflight)
+          (check (staging-federation-dispatch-result-hardware-route r-mid) => 'revoked)
+          (check (emmu-arena-live-blocks arena) => 0)
+          (check (s32vector-ref sidsm 0) => -1)
+          (check (s32vector-ref sidsm 15) => -1))
+
+        ;; 4d. Subsequent rehydration from the revoked peer fails closed pre-ring (`0` Plane-A slabs).
+        (let ((r-rev (federation-authenticated-pd-batch-rehydrate!
+                       fs "did:peer:rx-ok" arena rx-offs rx-lens count: 16 dedup?: #f)))
+          (check (staging-federation-dispatch-result-status r-rev) => 'fail-closed-revoked-peer)
+          (check (emmu-arena-live-blocks arena) => 0))
+
+        (emmu-arena-destroy! arena)
+        (close-pd-staging-handoff-coordinator! coord))
       (##gc))))

@@ -203,6 +203,11 @@ def mutantRxBatchPrematurePlaneACommit : QntSpec :=
     (QntSpec.replaceActionUpdate "stepRxBatchTwoPhaseRehydrate"
       "rxBatchPrematureCommitFaults" (.int 1))
 
+def mutantFedRxMidflightRevokeLeaksSlabs : QntSpec :=
+  mkOracleMutant positiveSpec "neg_fed_rx_midflight_revoke_leaks_slabs"
+    (QntSpec.replaceActionUpdate "stepFedRxMidflightRevokeRollback"
+      "fedRxMidflightSlabLeakFaults" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -323,6 +328,11 @@ theorem mutantRxBatchPrematurePlaneACommit_preserves_oracle :
     mutantRxBatchPrematurePlaneACommit.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantFedRxMidflightRevokeLeaksSlabs_preserves_oracle :
+    mutantFedRxMidflightRevokeLeaksSlabs.vars = positiveSpec.vars ∧
+    mutantFedRxMidflightRevokeLeaksSlabs.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -333,7 +343,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate & Two-Phase RX Batch Rehydration + 24 delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration & Mid-Flight RX Revocation Rollback + 25 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -359,7 +369,8 @@ def artifact : QntArtifact where
       mutantBatchedPdPartialLaw3Bypass,
       mutantStripedFourSigmaDropsTailBytes,
       mutantFedBatchBypassesHwPreGate,
-      mutantRxBatchPrematurePlaneACommit ]
+      mutantRxBatchPrematurePlaneACommit,
+      mutantFedRxMidflightRevokeLeaksSlabs ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

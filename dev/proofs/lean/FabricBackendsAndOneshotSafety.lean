@@ -950,4 +950,41 @@ theorem rx_batch_premature_commit_pollution_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 15)] rxBatchZeroPlaneAPollutionLaw (1, 15) rfl
 
+/-- Single-Lock Batch-Atomic Plane-A Slab Commit & Authenticated Federation RX Mid-Flight
+    UCAN Revocation Rollback Law (`std/lease/emmu-slab-storage.ss`, `federation-session.ss`):
+    1. Pre-ring UCAN denial (`preAuth = false`) acquires `0` arena locks and leaves
+       `liveAfter = liveBefore`.
+    2. Single-lock `emmu-slab-alloc-and-write-batch!` checks `liveBefore + count ≤ arenaCap`
+       and `writeOk` atomically under `1` arena lock (vs `2 * count` per-block locks), rolling
+       back completely on OOM or write failure (`liveAfter = liveBefore`).
+    3. Post-batch mid-flight UCAN revocation (`postAuth = false`) atomically releases all
+       `count` newly committed slabs via `emmu-slab-release-batch!`, preserving
+       `liveAfter = liveBefore` with `0` leaked Plane-A slabs. -/
+theorem batch_atomic_slab_write_and_fed_rx_midflight_revocation_rollback_safe
+    (preAuth writeOk postAuth : Bool) (liveBefore count arenaCap : Nat)
+    (hCap : liveBefore ≤ arenaCap) (hCnt : 1 ≤ count) :
+    let fitsArena := decide (liveBefore + count ≤ arenaCap)
+    let arenaLocks := if preAuth then 1 else 0
+    let committed := preAuth && fitsArena && writeOk && postAuth
+    let liveAfter := if committed then liveBefore + count else liveBefore
+    (preAuth = false → arenaLocks = 0 ∧ liveAfter = liveBefore) ∧
+    (liveBefore + count > arenaCap → liveAfter = liveBefore) ∧
+    (writeOk = false → liveAfter = liveBefore) ∧
+    (postAuth = false → liveAfter = liveBefore) ∧
+    (preAuth = true → arenaLocks = 1 ∧ arenaLocks ≤ 2 * count) ∧
+    liveAfter ≤ arenaCap := by
+  cases preAuth <;> cases writeOk <;> cases postAuth <;>
+    by_cases hFit : liveBefore + count ≤ arenaCap <;> simp [hFit] <;> omega
+
+/-- Constructive Refutation #29: failing to invoke `emmu-slab-release-batch!` when a peer's
+    UCAN is revoked mid-flight (`revokedMidflight = 1`, `leakedSlabs = 16`) permanently leaks
+    Plane-A `emmu-arena-runtime` slabs to an unauthorized peer. -/
+def fedRxMidflightZeroSlabLeakLaw (revokedMidflight leakedSlabs : Nat) : Bool :=
+  decide (revokedMidflight = 0 ∨ leakedSlabs = 0)
+
+theorem fed_rx_midflight_revocation_slab_leak_refuted :
+    ¬ ∀ a b : Nat, fedRxMidflightZeroSlabLeakLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 16)] fedRxMidflightZeroSlabLeakLaw (1, 16) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

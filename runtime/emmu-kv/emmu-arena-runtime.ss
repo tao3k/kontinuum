@@ -59,9 +59,11 @@
         emmu-arena-ssm-inplace-borrows
         emmu-arena-bench-cow-ops
         emmu-slab-alloc!
+        emmu-slab-alloc-and-write-batch!
         emmu-slab-retain!
         emmu-slab-retain-if-live-gen!
         emmu-slab-release!
+        emmu-slab-release-batch!
         emmu-slab-refcount
         emmu-slab-gen
         emmu-slab-set-tier!
@@ -152,7 +154,7 @@
 (def (emmu-arena-create (max-blocks : :fixnum) (bytes-per-block : :fixnum))
   (unless (emmu-arena-dimensions-valid? max-blocks bytes-per-block)
     (error "emmu-arena-create: invalid arena dimensions" max-blocks bytes-per-block))
-  (%emmu-arena-create-raw max-blocks bytes-per-block %still-arena-mmap-ops))
+  (%emmu-arena-create-raw max-blocks bytes-per-block %still-arena-mmap-ops still-arena-scatter-write-u8!))
 
 ;; Tokenizer adapter for `byte-dfa.ss` (100% pure Scheme BPE tokenizer, ADR-0204)
 (def %dfa-tok-ops

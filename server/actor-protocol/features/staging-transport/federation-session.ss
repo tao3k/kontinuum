@@ -21,15 +21,20 @@
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state bucket-zero-gossip-state?
                  bucket-zero-advance-revocation-epoch!)
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-law3-risk-cap-mnats+)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+                 emmu-slab-arena? emmu-slab-release-batch!)
         "./objects.ss" "./ensemble-wire-adapter.ss" "./pd-staging-handoff.ss"
-        "./batch-stream.ss" "./pd-tree-race.ss" "./tri-backend-controller.ss"
-        "./control-plane-handshake.ss")
+        "./batch-stream.ss" "./batch-rx-stream.ss" "./pd-tree-race.ss"
+        "./tri-backend-controller.ss" "./control-plane-handshake.ss")
 
 (export (struct-out staging-federation-session) (struct-out staging-federation-dispatch-result)
         (struct-out staging-failover-cascade-report) create-staging-federation-session
         federation-admit-peer-offer! federation-bringup-peer-qp! federation-peer-authenticated?
         federation-authenticated-pd-dispatch! federation-authenticated-pd-dispatch-async!
-        federation-authenticated-pd-batch-dispatch! federation-authenticated-tree-race!
+        federation-authenticated-pd-batch-dispatch! federation-authenticated-pd-batch-rehydrate!
+        federation-authenticated-tree-race!
         federation-checkpoint-peer-sigma! federation-failover-and-revoke-cascade!
         federation-session-snapshot)
 
@@ -253,26 +258,58 @@
                      (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
                    (make-staging-federation-dispatch-result out-st peer-did hw-route ps.session-epoch br)))))))))))
 
-;; Fail-closed authenticated Federated Tree-Race speculative quorum:
-;;   1. Filters unauthenticated & UCAN-revoked candidate peers BEFORE launching any SRFI-226 fiber
-;;      so 0 unauthorized bytes touch the 32 MiB Universal Staging Ring.
-;;   2. Routes EVERY branch through `tri-backend-dispatch-pd-kv-async!` so Apple TB5, Linux RoCEv2,
-;;      and Huawei Ascend (`ACL 507015` die quarantine, 512B align) admission is enforced per branch.
-;;   3. Re-verifies `federation-peer-authenticated?` POST-RESUME before accepting any winner,
-;;      closing the mid-flight UCAN revocation TOCTOU race under true multi-core SMP.
+;; Fail-closed authenticated receive-side batch rehydration into Plane-A `emmu-arena-runtime`:
+;; pre-ring UCAN admission (`0` reads/Plane-A touch on reject), two-stage SMP batch verify+decode+commit,
+;; and post-batch mid-flight UCAN revocation fence with single-lock atomic Plane-A slab rollback.
+(def (federation-authenticated-pd-batch-rehydrate!
+       (fsess : staging-federation-session) (peer-did : :string) (arena : :t)
+       (frames-or-offs : :t) (offs-or-lens : :t := #f)
+       count: (count-opt : :fixnum := -1) dst-slabs: (dst-slabs-opt : :t := #f)
+       risk-cap-mnats: (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+)
+       dedup?: (dedup? : :boolean := #t)
+       chunk-cap: (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)
+       on-before-fence: (on-before-fence : :t := #f)) => staging-federation-dispatch-result
+  (using (fs fsess :- staging-federation-session)
+    (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
+      (if (not ps-opt)
+        (:- rej staging-federation-dispatch-result)
+        (using (ps (:- ps-opt staging-peer-session) :- staging-peer-session)
+          (let* ((ep (staging-ensemble-wire-transport-staging-ep
+                       (pd-staging-handoff-coordinator-transport fs.coordinator)))
+                 (frames? (and (vector? frames-or-offs)
+                               (fx> (vector-length (:- frames-or-offs :vector)) 0)
+                               (u8vector? (vector-ref (:- frames-or-offs :vector) 0))))
+                 (rx (if frames?
+                       (staging-rx-verify-and-decode-frames-batch!
+                         ep arena (:- frames-or-offs :vector) offs-or-lens
+                         dst-slabs-opt risk-cap-mnats dedup? chunk-cap)
+                       (staging-rx-rehydrate-from-endpoint-batch!
+                         ep arena frames-or-offs offs-or-lens count-opt
+                         dst-slabs-opt risk-cap-mnats dedup? chunk-cap)))
+                 (rst (staging-batch-rx-receipt-status rx))
+                 (ok-rx? (and (memq rst '(ok-rehydrated ok-deduped)) #t)))
+            (when (procedure? on-before-fence) (on-before-fence rx))
+            (if (and ok-rx? (not (federation-peer-authenticated? fsess peer-did)))
+              (begin
+                (when (emmu-slab-arena? arena)
+                  (let ((sids (staging-batch-rx-receipt-slab-ids rx))
+                        (tot  (staging-batch-rx-receipt-blocks-total rx)))
+                    (emmu-slab-release-batch! arena sids tot 0)
+                    (let clr ((i 0))
+                      (when (##fx< i tot) (s32vector-set! sids i -1) (clr (##fx+ i 1))))))
+                (atomic-fxbox-fetch-add! fs.auth-reject-revoked-af 1 (memory-order acquire-release))
+                (make-staging-federation-dispatch-result 'fail-closed-revoked-midflight peer-did 'revoked ps.session-epoch rx))
+              (begin
+                (when ok-rx?
+                  (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
+                (make-staging-federation-dispatch-result rst peer-did ps.hardware-route ps.session-epoch rx)))))))))
+
+;; Fail-closed authenticated Federated Tree-Race speculative quorum (pre-ring auth + per-branch hw + post-resume fence).
 (def (federation-authenticated-tree-race!
-       (fsess : staging-federation-session)
-       (peer-dids : :list)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       (max-quanta : :fixnum := 64)
-       aligned-offset: (aligned-offset : :fixnum := 0)
+       (fsess : staging-federation-session) (peer-dids : :list) (actor-name : :string)
+       (block-idx : :fixnum) (slab-u8 : :u8vector) (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       (max-quanta : :fixnum := 64) aligned-offset: (aligned-offset : :fixnum := 0)
        on-branch-armed: (on-branch-armed : :t := #f)) => pd-tree-race-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((admitted-dids admitted-sessions)
@@ -322,16 +359,10 @@
             (atomic-fxbox-fetch-add! fs.auth-dispatch-ok-af 1 (memory-order acquire-release)))
           res)))))
 
-;; Fail-closed authenticated Bucket-3 `Sigma_c` checkpoint:
-;; Allows local self-checkpoint (`peer-did` = `local-did`) or an active admitted peer;
-;; rejects unknown or revoked peers with `-1` before touching Bucket-3 Ping-Pong slots.
+;; Fail-closed authenticated Bucket-3 `Sigma_c` checkpoint (self or admitted active peer only).
 (def (federation-checkpoint-peer-sigma!
-       (fsess : staging-federation-session)
-       (peer-did : :string)
-       (epoch-seq : :integer)
-       (risk-mnats : :integer)
-       (sigma-u8 : :u8vector)
-       (sigma-len : :fixnum := -1)) => :integer
+       (fsess : staging-federation-session) (peer-did : :string) (epoch-seq : :integer)
+       (risk-mnats : :integer) (sigma-u8 : :u8vector) (sigma-len : :fixnum := -1)) => :integer
   (using (fs fsess :- staging-federation-session)
     (let ((self? (string=? peer-did fs.local-did)))
       (if self?
@@ -348,23 +379,12 @@
               (atomic-fxbox-fetch-add! fs.sigma-reject-auth-af 1 (memory-order acquire-release))
               -1)))))))
 
-;; Atomic failover & revocation cascade:
-;;   1. Quarantine faulted Ascend die (if session is `'ascend-hixl` or `acl-code-opt > 0`).
-;;   2. Revoke failed peer's UCAN slot & invalidate all sessions holding it.
-;;   3. Recover latest intact Bucket-3 Ping-Pong `Sigma_c` ternary cut (`memcmp == 0`).
-;;   4. Unify monotonic revocation epoch across control-plane, Bucket-0, and local mesh.
-;;   5. Advance surviving peers' epochs and broadcast a Bucket-0 CRDT revocation wave
-;;      so zombie frames from the dead/compromised peer are fenced cluster-wide.
+;; Atomic failover & revocation cascade: die quarantine -> UCAN revoke -> Bucket-3 `Sigma_c` recovery -> unified epoch & Bucket-0 wave.
 (def (federation-failover-and-revoke-cascade!
-       (fsess : staging-federation-session)
-       (failed-peer-did : :string)
-       (new-epoch : :fixnum)
-       (surviving-peer-coords : :list := '())
-       acl-code: (acl-code-opt : :t := #f)
-       die-id-override: (die-id-override : :t := #f)
-       epoch-seq: (epoch-seq : :integer := 9001)
-       risk-mnats: (risk-mnats : :integer := 20)
-       adversary-frames: (adversary-frames : :list := '())) => staging-failover-cascade-report
+       (fsess : staging-federation-session) (failed-peer-did : :string) (new-epoch : :fixnum)
+       (surviving-peer-coords : :list := '()) acl-code: (acl-code-opt : :t := #f)
+       die-id-override: (die-id-override : :t := #f) epoch-seq: (epoch-seq : :integer := 9001)
+       risk-mnats: (risk-mnats : :integer := 20) adversary-frames: (adversary-frames : :list := '())) => staging-failover-cascade-report
   (using (fs fsess :- staging-federation-session)
     (let* ((cp       fs.control-plane)
            (ctrl     (staging-control-plane-registry-controller cp))

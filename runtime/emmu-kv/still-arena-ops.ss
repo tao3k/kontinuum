@@ -39,6 +39,7 @@
         still-arena-close
         still-arena-atomic-u64
         still-arena-copy-u8
+        still-arena-scatter-write-u8!
         still-arena-memcpy-addr
         still-arena-live-count
         still-arena-slot-open?
@@ -372,6 +373,74 @@
                          1
                          0))))
                  :fixnum))))))))
+
+;; Batch scatter-write `count` disjoint blocks into a single `'mem` or `'file` arena slot
+;; under ONE `with-arena-borrow` + ONE `with-mutex-lock` (`0` redundant zero-fill when `len == bpb`).
+;; Returns `0` on success, `-1` on any bounds/closed/write fault.
+(def (still-arena-scatter-write-u8!
+       base-addr (bpb : :fixnum)
+       (bids-s32 : :s32vector) (bids-off : :fixnum)
+       (srcs-vec : :vector) (lens-s32 : :s32vector)
+       (count : :fixnum) (zero-u8 : :u8vector)) => :fixnum
+  (cond
+    ((fx= count 0) 0)
+    ((or (fx< count 0) (fx<= bpb 0) (fx< bids-off 0)
+         (fx> (fx+ bids-off count) (s32vector-length bids-s32))
+         (fx> count (vector-length srcs-vec))
+         (fx> count (s32vector-length lens-s32))
+         (fx< (u8vector-length zero-u8) bpb))
+     -1)
+    (else
+     (let-values (((sl base-off) (%lookup-addr base-addr)))
+       (if (not sl)
+         -1
+         (let ((sz (arena-slot-size sl)))
+           (if (eq? (arena-slot-kind sl) 'mem)
+             (:- (with-arena-borrow sl -1
+                   (with-mutex-lock (arena-slot-mu sl)
+                     (let ((buf (arena-slot-buf sl)))
+                       (if (or (not (%slot-open? sl)) (not (u8vector? buf)))
+                         -1
+                         (let ((b (:- buf :u8vector)))
+                           ;; Pre-validate every block bounds before mutating a single byte.
+                           (let vlp ((i 0))
+                             (if (fx>= i count)
+                               (let wlp ((j 0))
+                                 (if (fx>= j count)
+                                   0
+                                   (let* ((bid (s32vector-ref bids-s32 (##fx+ bids-off j)))
+                                          (src (:- (##vector-ref srcs-vec j) :u8vector))
+                                          (len (s32vector-ref lens-s32 j))
+                                          (off (:- (+ base-off (* bid bpb)) :fixnum)))
+                                     (when (##fx> len 0)
+                                       (##subu8vector-move! src 0 len b off))
+                                     (when (##fx< len bpb)
+                                       (##subu8vector-move! zero-u8 0 (##fx- bpb len) b (##fx+ off len)))
+                                     (wlp (##fx+ j 1)))))
+                               (let ((bid (s32vector-ref bids-s32 (##fx+ bids-off i)))
+                                     (src (##vector-ref srcs-vec i))
+                                     (len (s32vector-ref lens-s32 i)))
+                                 (if (or (fx< bid 0) (not (u8vector? src))
+                                         (fx< len 0) (fx> len bpb)
+                                         (fx> len (u8vector-length (:- src :u8vector)))
+                                         (> (+ base-off (* (+ bid 1) bpb)) sz))
+                                   -1
+                                   (vlp (##fx+ i 1)))))))))))
+                 :fixnum)
+             (let lp ((i 0))
+               (if (fx>= i count)
+                 0
+                 (let* ((bid (s32vector-ref bids-s32 (fx+ bids-off i)))
+                        (src (vector-ref srcs-vec i))
+                        (len (s32vector-ref lens-s32 i))
+                        (off (* bid bpb)))
+                   (if (or (fx< bid 0) (not (u8vector? src)) (fx< len 0) (fx> len bpb)
+                           (and (fx> len 0)
+                                (not (fx= (still-arena-copy-u8 base-addr off src 0 len 0) 1)))
+                           (and (fx< len bpb)
+                                (not (fx= (still-arena-copy-u8 base-addr (+ off len) zero-u8 0 (fx- bpb len) 0) 1))))
+                     -1
+                     (lp (fx+ i 1)))))))))))))
 
 ;; Address-to-address copy with ordered two-lock unwind-protect and post-lock closed recheck.
 ;; Returns `1` on success, `0` on failure.
