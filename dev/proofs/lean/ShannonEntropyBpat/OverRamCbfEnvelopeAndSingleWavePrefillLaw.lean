@@ -570,14 +570,15 @@ theorem tier2_aware_prefill_strictly_reduces_nvme_and_preserves_nw1
 -- ============================================================================
 
 /-- Admissibility for 1-CB Grouped-GEMM Split-Indirect on general short prompts
-    (`9 <= B <= 64`): unlocks single-CB coalesced Grouped-GEMM for both closed-set
-    shortlists and warmed Over-RAM short prompts (`liveHot * 100 >= cap * 50`) when
-    hardware `args_gate` (`igReady`) guards downstream dense/GDN ops on any miss. -/
+    (`9 <= B <= 64`): unlocks single-CB coalesced Grouped-GEMM for closed-set shortlists
+    (`hasShortlist = true`, any `pos0`, `9 <= B <= 64`) and single-wave warmed short prompts
+    (`pos0 = 0 ∧ B < 64 ∧ liveHot * 100 >= cap * 50`), while excluding multi-chunk pressure-throttled
+    `B = 64` long prefill chunks (`pos0 > 0 ∨ B = 64`) so 4K prefill stays on Over-RAM compaction (`SMH-5b`). -/
 def shortPromptGg1CbAdmissible
-    (B cap liveHot floorQ16 : Nat)
+    (B pos0 cap liveHot floorQ16 : Nat)
     (ggReady igReady hasShortlist : Bool) : Bool :=
   decide (B >= 9) && decide (B <= 64) && ggReady && decide (floorQ16 < 52429) &&
-  (hasShortlist || (igReady && decide (cap > 0) && decide (liveHot * 100 >= cap * 50)))
+  (hasShortlist || (decide (pos0 = 0) && decide (B < 64) && igReady && decide (cap > 0) && decide (liveHot * 100 >= cap * 50)))
 
 /-- When `args_gate` immediately follows `mg_moe_coalesce_res_1cb`, any layer miss
     (`missFlag > 0`) zeroes both indirect Grouped-GEMM grids (`Bkt`) and every
@@ -586,33 +587,39 @@ def ggArgsGateRecurrentSafe (missFlag : Nat) (hasArgsGate : Bool) : Bool :=
   if missFlag == 0 then true else hasArgsGate
 
 theorem short_prompt_gg_1cb_preserves_recurrent_safety
-    (B cap liveHot floorQ16 missFlag : Nat)
-    (hAdmit : shortPromptGg1CbAdmissible B cap liveHot floorQ16 true true false = true) :
-    B >= 9 ∧ B <= 64 ∧ floorQ16 < 52429 ∧
+    (B pos0 cap liveHot floorQ16 missFlag : Nat)
+    (hAdmit : shortPromptGg1CbAdmissible B pos0 cap liveHot floorQ16 true true false = true) :
+    B >= 9 ∧ B < 64 ∧ pos0 = 0 ∧ floorQ16 < 52429 ∧
     liveHot * 100 >= cap * 50 ∧
     ggArgsGateRecurrentSafe missFlag true = true := by
   unfold shortPromptGg1CbAdmissible at hAdmit
-  simp only [Bool.false_or, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq] at hAdmit
-  rcases hAdmit with ⟨⟨⟨⟨hB1, hB2⟩, _⟩, hFl⟩, _, hHot⟩
-  refine ⟨hB1, hB2, hFl, hHot, ?_⟩
+  simp only [Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+  rcases hAdmit with ⟨⟨⟨⟨hB1, _⟩, _⟩, hFl⟩, ⟨⟨⟨⟨hP0, hB64⟩, _⟩, _⟩, hHot⟩⟩
+  refine ⟨hB1, hB64, hP0, hFl, hHot, ?_⟩
   unfold ggArgsGateRecurrentSafe
   split <;> rfl
 
 theorem short_prompt_gg_1cb_fails_closed_without_args_gate_or_warm_pool
     (B cap liveHot floorQ16 : Nat)
     (hCold : liveHot * 100 < cap * 50) :
-    shortPromptGg1CbAdmissible B cap liveHot floorQ16 true true false = false ∧
-    shortPromptGg1CbAdmissible B cap liveHot floorQ16 true false false = false := by
+    shortPromptGg1CbAdmissible B 0 cap liveHot floorQ16 true true false = false ∧
+    shortPromptGg1CbAdmissible B 0 cap liveHot floorQ16 true false false = false ∧
+    shortPromptGg1CbAdmissible 64 0 cap liveHot floorQ16 true true false = false ∧
+    shortPromptGg1CbAdmissible B 64 cap liveHot floorQ16 true true false = false := by
   unfold shortPromptGg1CbAdmissible
   have hNotHot : decide (liveHot * 100 >= cap * 50) = false := by
     simp [Nat.not_le.mpr hCold]
   simp [hNotHot]
 
-/-- Counterexample: Requiring `hasShortlist = true` forces a normal `B = 39` warmed
-    short prompt (`40` layers) into `40` serial CPU-GPU sync micro-waves instead of
-    `1 + M_miss` hardware-indirect Grouped-GEMM CBs (`<= 4 << 40`). -/
+/-- Counterexample: Requiring `hasShortlist = true` forces a normal `B = 38` warmed
+    short prompt (`pos0 = 0`, `40` layers) into `40` serial CPU-GPU sync micro-waves
+    (`2.0s` vs `1.08s`); conversely, admitting `B = 64` or `pos0 > 0` pressure-throttled
+    4K prefill chunks triggers `2,416` uncompacted `sb_misses` (`35s` vs `11.7s`). -/
 theorem counterexample_shortlist_only_gg_forces_40_sync_mw_on_short_prompt :
-    shortPromptGg1CbAdmissible 39 76 60 45430 true true false = true ∧
+    shortPromptGg1CbAdmissible 38 0 76 60 45430 true true false = true ∧
+    shortPromptGg1CbAdmissible 64 0 76 60 45430 true true false = false ∧
+    shortPromptGg1CbAdmissible 32 64 76 60 45430 true true false = false ∧
+    shortPromptGg1CbAdmissible 40 128 76 60 45430 true true true = true ∧
     (1 + 3 < 40) := by
   decide
 
@@ -754,15 +761,19 @@ theorem or_cbf3_self_rss_credit_bounded_and_fail_closed
 -- 9. Zero-Extra-RAM GPU-Direct Tier-2 Ring Horizon Expansion Law (`OR-L2-2`)
 -- ============================================================================
 
-/-- Elastic Tier-2 ring per-layer target & MiB ceiling gated by `slack = budgetMib - dkvMib`:
-    on generous Over-RAM (`slack >= 6500 MiB`), expands shared GPU-direct Tier-2 ring from
-    `8 * nLayers` (`320`) to `12 * nLayers` (`480`, `<= 1152 MiB`) strictly inside the same
-    `budgetMib` envelope (`0 MiB` extra wired RAM, `ΔSwapouts = 0`). -/
-def overramTier2PerLayerTarget (slackMib : Nat) : Nat :=
-  if slackMib >= 6500 then 12 else 8
+/-- Elastic Tier-2 ring per-layer target & MiB ceiling gated by `slack = budgetMib - dkvMib`
+    and Tier-1 residency dominance (`estCap * 2 >= nExperts`, `SMH-5a`):
+    - On generous Over-RAM WITH `>= 50%` Tier-1 residency (`slack >= 6500 ∧ estCap * 2 >= nExperts`),
+      expands shared GPU-direct Tier-2 ring from `8 * nLayers` (`320`) to `12 * nLayers` (`480`,
+      `<= 1152 MiB`) strictly inside `budgetMib` (`0 MiB` extra wired RAM, `ΔSwapouts = 0`).
+    - On tight `< 50%` Over-RAM (e.g. 32 GiB `Qwen4-35B-A3B` at `81/256 = 31.6%`), keeps Tier-2
+      at `8 * nLayers` (`320`) so expanding a globally-thrashed ring never steals permanent
+      per-layer Tier-1 Zipf-head slots (`cap 81 -> 77`, `-168` Tier-1 slots for `+160` Tier-2!). -/
+def overramTier2PerLayerTarget (slackMib estCap nExperts : Nat) : Nat :=
+  if slackMib >= 6500 && estCap * 2 >= nExperts then 12 else 8
 
-def overramTier2MibCap (slackMib : Nat) : Nat :=
-  if slackMib >= 6500 then min 1152 (max 128 (slackMib / 6))
+def overramTier2MibCap (slackMib estCap nExperts : Nat) : Nat :=
+  if slackMib >= 6500 && estCap * 2 >= nExperts then min 1152 (max 128 (slackMib / 6))
   else min 768 (max 128 (slackMib / 8))
 
 def overramTier2BudgetSafe
@@ -771,17 +782,37 @@ def overramTier2BudgetSafe
 
 theorem or_l2_2_generous_overram_expands_t2_ring_within_zero_swap_budget :
     let slack := 10111 - 3150
-    let targetSc := min 512 (40 * overramTier2PerLayerTarget slack)
-    let l2Cap := overramTier2MibCap slack
+    let targetSc := min 512 (40 * overramTier2PerLayerTarget slack 128 256)
+    let l2Cap := overramTier2MibCap slack 128 256
     let stageMib := (targetSc * 2250000 + 1048575) / 1048576
     let t1MinMib := (40 * 75 * 1856000 + 1048575) / 1048576
     targetSc = 480 ∧
     l2Cap = 1152 ∧
     overramTier2BudgetSafe 3150 t1MinMib stageMib 10111 l2Cap = true ∧
-    overramTier2PerLayerTarget (9225 - 3150) = 8 := by
+    overramTier2PerLayerTarget (9225 - 3150) 128 256 = 8 := by
+  decide
+
+theorem smh5a_tier1_dominates_t2_expansion_below_50pct_residency
+    (slackMib estCap nExperts : Nat) (hLt : estCap * 2 < nExperts) :
+    overramTier2PerLayerTarget slackMib estCap nExperts = 8 ∧
+    overramTier2MibCap slackMib estCap nExperts = min 768 (max 128 (slackMib / 8)) := by
+  unfold overramTier2PerLayerTarget overramTier2MibCap
+  have hFalse : decide (estCap * 2 >= nExperts) = false := by
+    simp only [decide_eq_false_iff_not]; omega
+  simp [hFalse]
+
+theorem ce_480_slot_t2_steals_168_t1_slots_on_32gb_qwen35 :
+    let t1Lost := 3384 - 3216
+    let t2Gained := 480 - 320
+    t1Lost = 168 ∧
+    t2Gained = 160 ∧
+    t2Gained < t1Lost ∧
+    40 * overramTier2PerLayerTarget (9585 - 3070) 81 256 = 320 := by
   decide
 
 #print axioms or_l2_2_generous_overram_expands_t2_ring_within_zero_swap_budget
+#print axioms smh5a_tier1_dominates_t2_expansion_below_50pct_residency
+#print axioms ce_480_slot_t2_steals_168_t1_slots_on_32gb_qwen35
 
 -- ============================================================================
 -- 10. Eager Co-Batched `li -> li+1` Lookahead Pre-Resume Bind Law (`SMH-2h`)
@@ -991,8 +1022,66 @@ theorem ce_nd11_22_overlap_loses_slots_without_resident_filter :
     43 - 37 = 6 := by
   decide
 
+/-- `SMH-4a-fix`: Exact `sync-b1-pre` dispatch action when a non-MTP `B = 1` wave executes
+    (including the final cooldown wave where `skipRem: 1 -> 0` before `sync-b1-pre` runs).
+    When a contiguous cooldown stash is already pending (`cdLen >= 1`), extends the stash
+    (`0` GPU CBs) instead of clearing it, preventing permanent post-cooldown KV desync! -/
+inductive MtpSyncB1PreAction where
+  | syncAligned
+  | appendStash
+  | clearDesync
+  deriving DecidableEq, Repr
+
+def mtpSyncB1PreAction (bp mp dr cdStart cdLen cap : Nat) : MtpSyncB1PreAction :=
+  if cdLen >= 1 then
+    if dr = 0 && mtpCooldownStashNextLen bp mp cdStart cdLen cap > 0 then
+      .appendStash
+    else
+      .clearDesync
+  else if dr = 0 && bp + 1 = mp then
+    .syncAligned
+  else
+    .clearDesync
+
+theorem smh4a_final_cooldown_wave_preserves_contiguous_stash
+    (bp k cap maxSeq : Nat)
+    (hK : 1 <= k) (hCap : k < cap) (hSeq : bp + k + 2 < maxSeq) :
+    let mpLast := bp + 1 + k
+    let mpWake := bp + 1 + (k + 1)
+    mtpSyncB1PreAction bp mpLast 0 bp k cap = .appendStash ∧
+    mtpCooldownStashNextLen bp mpLast bp k cap = k + 1 ∧
+    mtpCooldownCatchupAdmissible bp mpWake bp (k + 1) maxSeq = true := by
+  dsimp only
+  have hCapNe : ¬ (cap = 0) := by omega
+  have hKNe : ¬ (k = 0) := by omega
+  have hEq : bp + k + 1 = bp + 1 + k := by omega
+  have hNext : mtpCooldownStashNextLen bp (bp + 1 + k) bp k cap = k + 1 := by
+    unfold mtpCooldownStashNextLen
+    simp [hCapNe, hKNe, hEq, hCap]
+  have hAct : mtpSyncB1PreAction bp (bp + 1 + k) 0 bp k cap = .appendStash := by
+    unfold mtpSyncB1PreAction
+    have hPos : k + 1 > 0 := by omega
+    simp [hK, hNext, hPos]
+  have hAdm : mtpCooldownCatchupAdmissible bp (bp + 1 + (k + 1)) bp (k + 1) maxSeq = true := by
+    unfold mtpCooldownCatchupAdmissible
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨⟨⟨by omega, trivial⟩, by omega⟩, by omega⟩
+  exact ⟨hAct, hNext, hAdm⟩
+
+theorem ce_clearing_stash_on_last_cooldown_wave_destroys_15_states :
+    let bp := 3863
+    let k := 15
+    let mpLast := bp + 1 + k
+    let mpWake := bp + 1 + 16
+    mtpSyncB1PreAction bp mpLast 0 bp k 128 = .appendStash ∧
+    mtpCooldownCatchupAdmissible bp mpWake bp 0 8192 = false ∧
+    mtpCooldownCatchupAdmissible bp mpWake bp 16 8192 = true := by
+  decide
+
 #print axioms smh4a_cooldown_stash_catchup_restores_exact_kv_alignment
 #print axioms ce_unstashed_cooldown_permanently_desyncs_mtp_kv
+#print axioms smh4a_final_cooldown_wave_preserves_contiguous_stash
+#print axioms ce_clearing_stash_on_last_cooldown_wave_destroys_15_states
 #print axioms smh4b_disjoint_premount_strictly_dominates_overlap_padding
 #print axioms ce_nd11_22_overlap_loses_slots_without_resident_filter
 

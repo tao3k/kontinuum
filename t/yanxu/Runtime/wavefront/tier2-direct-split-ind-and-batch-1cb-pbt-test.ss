@@ -129,8 +129,12 @@
       (check (slab-direct-nocache-session-credit-mib 3253 5589 1 0 #t) => 3253)
       (check (slab-direct-nocache-session-credit-mib 3253 5589 0 1 #t) => 3253)
       (check (slab-direct-nocache-session-credit-mib 3253 5589 0 0 #f) => 3253)
-      ;; OR-L2-2: Generous Over-RAM (slack >= 6500 MiB) expands Tier-2 ring to 480 slots inside budget
-      (check (pre-wired-select-overram-l2-stage-cap 3150 10224 40 89 256 8 1856000 2250000 min-sc: 48) => 480)
+      ;; OR-L2-2 + SMH-5a: Generous Over-RAM (`slack >= 6500` AND `est-cap >= 50% E`) expands
+      ;; Tier-2 ring to `480` slots; tight `< 50%` Over-RAM (32 GiB Qwen4-35B-A3B `81..89 / 256`)
+      ;; preserves `320` Tier-2 slots so permanent per-layer Tier-1 Zipf-head slots are never stolen.
+      (check (pre-wired-select-overram-l2-stage-cap 3150 13000 40 128 256 8 1856000 2250000 min-sc: 48) => 480)
+      (check (pre-wired-select-overram-l2-stage-cap 3150 10224 40 89 256 8 1856000 2250000 min-sc: 48) => 320)
+      (check (pre-wired-select-overram-l2-stage-cap 3070 9585 40 81 256 8 1856000 2250000 min-sc: 48) => 320)
       (check (pre-wired-select-overram-l2-stage-cap 3150 9225 40 84 256 8 1856000 2250000 min-sc: 48) => 320))
 
     (test-case "SMH-3a: Multi-bonus batched MTP KV closure preserves base-pos + 1 == main-pos"
@@ -166,4 +170,21 @@
         (check (mtp-cooldown-stash-next-len bp (+ bp 5) -1 0 128) => 0)
         (check (mtp-cooldown-stash-next-len bp (+ bp 1 128) bp 128 128) => 0)
         (check (mtp-cooldown-catchup-admissible? bp (+ bp 1 16) (+ bp 1) 16 8192) => #f)
-        (check (mtp-cooldown-catchup-admissible? bp (+ bp 1 16) bp 16 (+ bp 1 16)) => #f)))))
+        (check (mtp-cooldown-catchup-admissible? bp (+ bp 1 16) bp 16 (+ bp 1 16)) => #f)
+        ;; SMH-4a-fix: Final cooldown wave (`skip-rem: 1 -> 0` with `cd-len = 15`) appends
+        ;; instead of wiping the pending stash; aligned non-cooldown syncs; gaps fail closed.
+        (check (mtp-sync-b1-pre-action bp (+ bp 1 15) 0 bp 15 128) => 'append-stash)
+        (check (mtp-sync-b1-pre-action bp (+ bp 1) 0 -1 0 128) => 'sync-aligned)
+        (check (mtp-sync-b1-pre-action bp (+ bp 1 15) 1 bp 15 128) => 'clear-desync)
+        (check (mtp-sync-b1-pre-action bp (+ bp 1 20) 0 bp 15 128) => 'clear-desync)))
+
+    (test-case "SMH-5b: Short-prompt 1-CB GG admits pos0=0 B<64 & shortlists, excludes multi-chunk B=64/pos0>0"
+      ;; Warmed single-wave short prompt (pos0=0, B<64) and shortlist hops (sl>0, any pos0) remain admitted
+      (check (split-ind-short-prompt-gg-admissible? 38 0 76 60 45430 #t #t 0) => #t)
+      (check (split-ind-short-prompt-gg-admissible? 40 128 76 60 45430 #t #t 64) => #t)
+      ;; Pressure-throttled multi-chunk 4K prefill (B=64 or pos0>0, sl=0) stays on compaction
+      (check (split-ind-short-prompt-gg-admissible? 64 0 76 60 45430 #t #t 0) => #f)
+      (check (split-ind-short-prompt-gg-admissible? 32 64 76 60 45430 #t #t 0) => #f)
+      ;; Cold pool or exact cert still fails closed
+      (check (split-ind-short-prompt-gg-admissible? 38 0 76 20 45430 #t #t 0) => #f)
+      (check (split-ind-short-prompt-gg-admissible? 38 0 76 60 65536 #t #t 0) => #f))))

@@ -41,6 +41,7 @@
   +mtp-cooldown-stash-cap+
   mtp-cooldown-stash-next-len
   mtp-cooldown-catchup-admissible?
+  mtp-sync-b1-pre-action
   mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind
@@ -151,6 +152,23 @@
        (fx= cd-start bp)
        (fx= (fx+ (fx+ bp cd-len) 1) mp)
        (fx< mp max-seq)))
+
+;; Pure Lean-bound Cooldown-Boundary Pre-Sync Action (`SMH-4a-fix`, `mtpSyncB1PreAction`):
+;; when a contiguous cooldown stash is already pending (`cd-len >= 1`, e.g. final cooldown
+;; wave after `skip-rem: 1 -> 0`), extends the stash instead of wiping it!
+(def (mtp-sync-b1-pre-action
+       (bp : :fixnum) (mp : :fixnum) (dr : :fixnum)
+       (cd-start : :fixnum) (cd-len : :fixnum)
+       (cap : :fixnum := +mtp-cooldown-stash-cap+)) => :symbol
+  (cond
+    ((fx>= cd-len 1)
+     (if (and (fx= dr 0)
+              (fx> (mtp-cooldown-stash-next-len bp mp cd-start cd-len cap) 0))
+       'append-stash
+       'clear-desync))
+    ((and (fx= dr 0) (mtp-kv-aligned? bp mp))
+     'sync-aligned)
+    (else 'clear-desync)))
 
 ;; Pure Lean-bound Batched Single-CB Prompt KV Sync Count (`chunkCap = 64`).
 (def (mtp-batched-cb-count (slen : :fixnum)) => :fixnum
@@ -620,28 +638,43 @@
                 (when (>= final-lslot 0)
                   (atomic-box-set! last-slot-box final-lslot)))
               ;; 6. sync-b1-pre-fn: (cur-tok) -> advance `blk.N` KV by 1 (`run_lm = 0`) BEFORE
-              ;;    a non-MTP `B = 1` target step overwrites `main-b-h4[last-slot]` (`base-pos + 1 == main-pos`!).
+              ;;    a non-MTP `B = 1` target step overwrites `main-b-h4[last-slot]` (`base-pos + 1 == main-pos`!),
+              ;;    or append to a pending contiguous cooldown stash (`SMH-4a-fix`, `0` GPU CBs!).
               (lambda (cur-tok)
-                (clear-cd-stash!)
-                (let* ((bp (atomic-box-ref base-pos-box))
-                       (mp (gpu-prog-pos main-g))
-                       (dr (atomic-box-ref last-drafted-box))
-                       (ls (atomic-box-ref last-slot-box)))
-                  (when (mtp-b1-presync-required? bp mp dr max-seq-len)
-                    (s32vector-set! tok1-s32 0 cur-tok)
-                    (gpu-prog-set-pos! mg bp)
-                    (mg-copy-buf! main-g main-b-h4 (* ls CH-bytes) mg b-h4-in 0 CH-bytes)
-                    (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
-                           (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 bp 0 (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?)) -1))
-                           (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
-                           (_rl (gpu-prog-release-tickets! mg))
-                           (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
-                      (when (= rc2 0)
-                        (gpu-prog-mark-mtp-warm! main-g #t)
-                        (let ((np (min (- max-seq-len 2) (+ bp 1))))
-                          (atomic-box-set! base-pos-box np)
-                          (when sl-st
-                            (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
+                (let* ((bp    (:- (atomic-box-ref base-pos-box) :fixnum))
+                       (mp    (:- (gpu-prog-pos main-g) :fixnum))
+                       (dr    (:- (atomic-box-ref last-drafted-box) :fixnum))
+                       (ls    (:- (atomic-box-ref last-slot-box) :fixnum))
+                       (cd-st (:- (atomic-box-ref cd-start-pos-box) :fixnum))
+                       (cd-ln (:- (atomic-box-ref cd-len-box) :fixnum))
+                       (act   (mtp-sync-b1-pre-action bp mp dr cd-st cd-ln +mtp-cooldown-stash-cap+)))
+                  (case act
+                    ((append-stash)
+                     (let* ((nlen (mtp-cooldown-stash-next-len bp mp cd-st cd-ln +mtp-cooldown-stash-cap+))
+                            (idx  (fx- nlen 1))
+                            (cbuf (ensure-cd-buf!)))
+                       (mg-copy-buf! main-g main-b-h4 (fx* ls CH-bytes) mg cbuf (fx* idx CH-bytes) CH-bytes)
+                       (s32vector-set! cd-toks-s32 idx cur-tok)
+                       (atomic-box-set! cd-len-box nlen)))
+                    ((sync-aligned)
+                     (clear-cd-stash!)
+                     (when (mtp-b1-presync-required? bp mp dr max-seq-len)
+                       (s32vector-set! tok1-s32 0 cur-tok)
+                       (gpu-prog-set-pos! mg bp)
+                       (mg-copy-buf! main-g main-b-h4 (* ls CH-bytes) mg b-h4-in 0 CH-bytes)
+                       (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
+                              (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 bp 0 (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?)) -1))
+                              (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                              (_rl (gpu-prog-release-tickets! mg))
+                              (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
+                         (when (= rc2 0)
+                           (gpu-prog-mark-mtp-warm! main-g #t)
+                           (let ((np (min (- max-seq-len 2) (+ bp 1))))
+                             (atomic-box-set! base-pos-box np)
+                             (when sl-st
+                               (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np)))))))
+                    (else
+                     (clear-cd-stash!)))
                   (atomic-box-set! last-slot-box 0)))
               ;; 7. rewind-fn: (target-base-pos target-last-slot) -> O(1) pure-attention blk.N KV rewind
               ;;    for Stage-C open-span boundary rewinds (`SMH-2b`, preserves `base-pos + 1 == main-pos`).

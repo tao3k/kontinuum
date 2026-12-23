@@ -367,6 +367,7 @@
                               (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
                                    (or (and (not df-on?) (not mtp-elig?))
                                        (fx>= fed-eff-n df-smin) tj-pre?)))))
+                     (mtp-was-cd? (jacobi-device-mtp-in-cooldown? d))
                      (mtp-draft-us 0.0)
                      (mtp-admitted? #f))
               ;; Demand-driven ROI admission (`UnifiedSpeculativeRoiGateSafety`):
@@ -703,7 +704,7 @@
                           (moe-certified-sparse-driver-supported? s.moe-sparse-opt))
                      (when (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
                        (pb-session-flush! s))
-                     (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok)
+                     (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok mtp-was-cd?)
                      (let* ((seed s.step-seed)
                             (rc   (moe-sparse-exec-step! s.moe-sparse-opt cur-tok 0.0 seed s.meta4)))
                        (set! s.step-seed (fx+ seed 1))
@@ -729,7 +730,7 @@
                     ;; `FR-Spec` Shortlist LM-Head (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean`).
                     (pure-b1?
                      (pb-session-flush! s)
-                     (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok)
+                     (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok mtp-was-cd?)
                      ;; `SQ-4`: Drain any in-flight DFlash FIFO CB before `t-b1-0` so `t1-ms-ewma`
                      ;; measures pure isolated `B=1` GPU latency without stale prefetch pollution.
                      (when s.dflash-opt
@@ -807,7 +808,7 @@
                             (eff-vn  (fxmin v-n eff-cap))
                             (pos0-v  (if prog (gpu-prog-pos prog) 0))
                             (_b1p    (when (not (eq? draft-src 'mtp))
-                                       (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok)))
+                                       (sync-or-stash-mtp-b1-pre! planner d (and slot #t) cur-tok mtp-was-cd?)))
                             (pdrv-r  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
                             (b1cb0   (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r)
@@ -878,7 +879,8 @@
                               (when (not (eq? draft-src 'mtp))
                                 (sync-or-stash-mtp-non-mtp-post!
                                   planner d (and slot #t) out-accepted n-acc pos0-v
-                                  (and (jacobi-device-driver-last-wave-ncmp? d) #t)))
+                                  (and (jacobi-device-driver-last-wave-ncmp? d) #t)
+                                  mtp-was-cd?))
                               (when (and (eq? draft-src 'mtp) (fx>= eff-vn 2) (not s.mtp-b2-compiled?))
                                 (set! s.mtp-b2-compiled? #t))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))

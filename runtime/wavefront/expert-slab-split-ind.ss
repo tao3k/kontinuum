@@ -67,6 +67,7 @@
   expert-slab-split-ind-batch-ready?
   expert-slab-split-ind-batch-1cb-hits expert-slab-split-ind-batch-sb-compiles expert-slab-split-ind-sb-misses
   split-ind-mark-recur-saved-flag
+  split-ind-short-prompt-gg-admissible?
   split-ind-full-1cb-batch-admissible?
   split-ind-suffix-slice-nd
   split-ind-plan-admit-floor
@@ -201,6 +202,24 @@
 ;; Pure Lean-bound O(1) suffix-slice dispatch count (`split_ind_suffix_slice_bounds_sound`).
 (def (split-ind-suffix-slice-nd (sd : :fixnum) (nA : :fixnum)) => :fixnum
   (if (and (fx>= sd 1) (fx< sd nA)) (fx+ 1 (fx- nA sd)) 0))
+
+;; Pure Lean-bound 1-CB Grouped-GEMM short-prompt admission (`shortPromptGg1CbAdmissible`, `SMH-5b`):
+;; admits closed-set shortlists (`shortlist-len > 0`, any `pos0`, `9 <= B <= 64`) and single-wave
+;; warmed short prompts (`pos0 == 0 ∧ B < 64`), while excluding multi-chunk pressure-throttled
+;; `B = 64` or `pos0 > 0` long prefill waves so 4K prefill stays on Over-RAM compaction.
+(def (split-ind-short-prompt-gg-admissible?
+       (B : :fixnum) (pos0 : :fixnum) (cap : :fixnum) (live-hot : :fixnum) (res-floor-q16 : :fixnum)
+       (gg-ready? : :boolean) (ig-ready? : :boolean) (shortlist-len : :fixnum)) => :boolean
+  (and (fx>= B 9)
+       (fx<= B 64)
+       gg-ready?
+       (fx< res-floor-q16 52429)
+       (or (fx> shortlist-len 0)
+           (and (fx= pos0 0)
+                (fx< B 64)
+                ig-ready?
+                (fx> cap 0)
+                (fx>= (fx* live-hot 100) (fx* cap 50))))))
 
 ;; Pure Lean-bound full-40-layer 1-CB batch gate (`split_ind_full_1cb_batch_residency_gated`):
 ;; admits full `blk-sz = m` on `B > 1` only when residency `>= 75%` or pool proved `consec-clean >= 1`.
@@ -426,14 +445,11 @@
            (ex-p  (:- (.@ SlabConvergencePolicy. exact-min-cap-pct) :fixnum))
            (gdn-ro (:- (gpu-program-wave-gdn-readonly? prog) :fixnum))
            (brec?  (expert-slab-split-ind-table-gated-batch-rec-ready? t))
-           (sl-gg? (and (fx>= B 9)
-                        (fx<= B 64)
-                        (expert-slab-split-ind-table-gg-1cb-ready? t)
-                        (fx< res-floor-q16 52429)
-                        (or (fx> (graph-tape-encoder-shortlist-len enc) 0)
-                            (and (expert-slab-split-ind-table-ind-gate-ready? t)
-                                 (fx> cap 0)
-                                 (fx>= (fx* live-hot 100) (fx* cap 50))))))
+           (sl-gg? (split-ind-short-prompt-gg-admissible?
+                     B pos0 cap live-hot res-floor-q16
+                     (expert-slab-split-ind-table-gg-1cb-ready? t)
+                     (expert-slab-split-ind-table-ind-gate-ready? t)
+                     (graph-tape-encoder-shortlist-len enc)))
            (eff-cd (if sl-gg? 0 cd))
            (eff-fl-root (if sl-gg? (fxmin fl-root res-floor-q16) fl-root))
            (std-ok? (and (live-recurrent-split-single-cb-batch-admissible?

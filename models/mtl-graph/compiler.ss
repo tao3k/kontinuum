@@ -48,6 +48,7 @@
   +mtp-cooldown-stash-cap+
   mtp-cooldown-stash-next-len
   mtp-cooldown-catchup-admissible?
+  mtp-sync-b1-pre-action
   mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind

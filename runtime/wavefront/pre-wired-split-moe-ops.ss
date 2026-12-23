@@ -170,7 +170,8 @@
             (fx< slack 2048)
             (fx<= est-cap (fx+ top-k 10)))
       base-sc
-      (let* ((wide?      (fx>= slack 6500))
+      (let* ((wide?      (and (fx>= slack 6500)
+                              (fx>= (fx* est-cap 2) n-experts)))
              (l2-mib-cap (if wide?
                            (fxmin 1152 (fxmax 128 (fxquotient slack 6)))
                            (fxmin 768  (fxmax 128 (fxquotient slack 8)))))

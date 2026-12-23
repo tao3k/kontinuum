@@ -78,8 +78,10 @@
 ;; states in UMA so canary wake restores exact `base-pos + 1 == main-pos` in 1 batched CB.
 (defrules sync-or-stash-mtp-b1-pre! ()
   ((_ planner d has-slot? cur-tok)
+   (sync-or-stash-mtp-b1-pre! planner d has-slot? cur-tok #f))
+  ((_ planner d has-slot? cur-tok was-cd?)
    (let ((hs? has-slot?)
-         (cd? (jacobi-device-mtp-in-cooldown? d)))
+         (cd? (or was-cd? (jacobi-device-mtp-in-cooldown? d))))
      (cond
        ((.call RateDistortionContractMixin. mtp-b1-presync-admissible? hs? cd?)
         (jacobi-planner-sync-b1-pre! planner cur-tok))
@@ -88,8 +90,10 @@
 
 (defrules sync-or-stash-mtp-non-mtp-post! ()
   ((_ planner d has-slot? out-accepted n-acc pos0 non-compact?)
+   (sync-or-stash-mtp-non-mtp-post! planner d has-slot? out-accepted n-acc pos0 non-compact? #f))
+  ((_ planner d has-slot? out-accepted n-acc pos0 non-compact? was-cd?)
    (let ((hs? has-slot?)
-         (cd? (jacobi-device-mtp-in-cooldown? d))
+         (cd? (or was-cd? (jacobi-device-mtp-in-cooldown? d)))
          (na  n-acc)
          (nc? non-compact?))
      (cond
