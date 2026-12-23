@@ -982,6 +982,36 @@ theorem counterexample_bundled_lookahead_triples_gpu_stall_bytes :
     asyncLookaheadGpuBindSafe true false = true := by
   decide
 
+-- ============================================================================
+-- 13. 1-MiB NVMe-Aligned Direct `F_NOCACHE` Stripe Law (`SMH-9a`)
+-- ============================================================================
+
+/-- `SMH-9a`: A `1 MiB` (`1,048,576 B`) Direct `F_NOCACHE` NVMe stripe unifies every
+    sub-MiB expert tensor (including `576 KiB` Q4_K `gate`/`up` AND `840 KiB` Q6_K
+    `down` on 35B MoE) into strictly `1` aligned `pread` per tensor (`3` vs `4` syscalls),
+    eliminating the split `640 KiB + 200 KiB` unaligned tail read on Q6_K `down`. -/
+def nvme1MibStripeBytes : Nat := 1048576
+
+theorem nvme_1mib_stripe_unifies_sub_mib_q6k_down_tensor
+    (tensorBytes : Nat) (hPos : tensorBytes > 0) (hLe : tensorBytes ≤ nvme1MibStripeBytes) :
+    stripeCount tensorBytes nvme1MibStripeBytes = 1 := by
+  unfold stripeCount nvme1MibStripeBytes at *
+  have h0 : (tensorBytes == 0 || (1048576 == 0)) = false := by
+    cases tensorBytes with
+    | zero => omega
+    | succ _ => rfl
+  simp only [h0, Bool.false_eq_true, ↓reduceIte]
+  have hDiv : (tensorBytes + 1048576 - 1) / 1048576 = 1 := by omega
+  rw [hDiv]
+  rfl
+
+theorem counterexample_640k_splits_q6k_down_while_1mib_is_single_shot :
+    stripeCount 589824 655360 = 1 ∧
+    stripeCount 860160 655360 = 2 ∧
+    stripeCount 589824 nvme1MibStripeBytes = 1 ∧
+    stripeCount 860160 nvme1MibStripeBytes = 1 := by
+  decide
+
 #print axioms counterexample_1to1_core_cap_narrows_nm_actor_protocol
 #print axioms nonblocking_bridge_zero_smp_carrier_pinning
 #print axioms stripe_spans_pairwise_disjoint_and_bounded
@@ -1001,5 +1031,7 @@ theorem counterexample_bundled_lookahead_triples_gpu_stall_bytes :
 #print axioms inflight_slot_never_torn_read_by_gpu
 #print axioms decoupled_lookahead_strictly_cuts_gpu_idle_bytes
 #print axioms counterexample_bundled_lookahead_triples_gpu_stall_bytes
+#print axioms nvme_1mib_stripe_unifies_sub_mib_q6k_down_tensor
+#print axioms counterexample_640k_splits_q6k_down_while_1mib_is_single_shot
 
 end Kontinuum.ShannonEntropyBpat.ActorStagingAndDelimitedContinuationOverlapLaw

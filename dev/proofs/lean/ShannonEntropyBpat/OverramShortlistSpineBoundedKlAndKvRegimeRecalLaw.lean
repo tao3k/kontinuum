@@ -258,7 +258,94 @@ theorem smh4b_counterexample_stale_baseline_false_4k_lockout :
   decide
 
 -- ============================================================================
--- 3. Native `LeanPoo` ProofObject Composition & Selective Recertification
+-- 3. SMH-9d: Miss-Safe Split-Ind Oracle Exit & Cooldown-Stash Rewind Safety
+-- ============================================================================
+
+/-- Pure Split-Ind transient-miss-safe 1-wave oracle-impossibility predicate.
+    When hardware-indirect Split-Ind (`splitIndReady = true`) pays transient SSD
+    staging misses (`deltaSbMisses > 0`), a single wave's additive miss burst
+    against a lucky low-miss `B = 1` calibration cannot prove `E[T_wave] > B * E[T_b1]`;
+    defer to the multi-wave Renewal-Reward aggregate window (`min_obs = 4`, `probe_waves = 3`).
+    On non-Split-Ind Over-RAM (`splitIndReady = false`) or zero-miss Split-Ind waves
+    (`deltaSbMisses = 0`), preserve exact 1-wave oracle fast-exit! -/
+def splitIndMissSafeOracleImpossibleFastExit
+    (rawUs thrUs width : Nat) (splitIndReady : Bool) (deltaSbMisses : Nat) : Bool :=
+  if splitIndReady && decide (deltaSbMisses > 0) then
+    false
+  else
+    oracleImpossibleFastExit rawUs thrUs width
+
+theorem smh9d_zero_miss_and_non_split_ind_preserve_exact_oracle_exit
+    (rawUs thrUs width : Nat) (splitIndReady : Bool) (deltaSbMisses : Nat)
+    (h : splitIndReady = false ∨ deltaSbMisses = 0) :
+    splitIndMissSafeOracleImpossibleFastExit rawUs thrUs width splitIndReady deltaSbMisses =
+      oracleImpossibleFastExit rawUs thrUs width := by
+  unfold splitIndMissSafeOracleImpossibleFastExit
+  rcases h with rfl | rfl <;> simp
+
+theorem smh9d_split_ind_transient_miss_burst_defers_to_renewal_window
+    (rawUs thrUs width deltaSbMisses : Nat) (hMiss : deltaSbMisses > 0) :
+    splitIndMissSafeOracleImpossibleFastExit rawUs thrUs width true deltaSbMisses = false := by
+  unfold splitIndMissSafeOracleImpossibleFastExit
+  have hPos : decide (deltaSbMisses > 0) = true := decide_eq_true hMiss
+  simp [hPos]
+
+/-- Live Silicon Counterexample (`SMH-9d`, `4K+80` Qwen4-35B-A3B):
+    Wave 0 lucky `B = 1` recalibration measures `42_753 us` (`thr = 43_608 us`).
+    Wave 1 `B = 2` hits `10` post-prefill `sb_misses` (`102_826 us > 2 * 43_608 = 87_216 us`),
+    falsely tripping raw `oracleImpossibleFastExit` into a 128-wave lockout (`26.45 -> 16.91 tok/s`).
+    `splitIndMissSafeOracleImpossibleFastExit` suppresses 1-wave lockout on the miss burst
+    while keeping 1-wave fast exit intact for zero-miss Split-Ind AND non-Split-Ind Over-RAM! -/
+theorem smh9d_counterexample_4k_wave1_miss_burst_vs_lucky_b1_cal :
+    oracleImpossibleFastExit 102826 43608 2 = true ∧
+    splitIndMissSafeOracleImpossibleFastExit 102826 43608 2 true 10 = false ∧
+    splitIndMissSafeOracleImpossibleFastExit 102826 43608 2 true 0 = true ∧
+    splitIndMissSafeOracleImpossibleFastExit 102826 43608 2 false 10 = true ∧
+    -- Unbiased 4-wave Renewal-Reward sum `(102826 + 3 * 56500) <= 43608 * (1 + 3 * 2)` (`272326 <= 305256`),
+    -- whereas Wave-1-biased `0.75^3` EWMA (`27*102826 + 37*56500 > 43608 * (27*1 + 37*2)`) falsely locks out!
+    (102826 + 3 * 56500) <= 43608 * (1 + 3 * 2) ∧
+    (27 * 102826 + 37 * 56500) > 43608 * (27 * 1 + 37 * 2) := by
+  decide
+
+/-- Pure `blk.N` MTP KV + cooldown-stash state transition on open-span boundary rewind:
+    returns `(newBasePos, newStashLen)` and NEVER advances `basePos` over uncomputed KV! -/
+def mtpCooldownRewindNextState (bp targetBp cdSt cdLn : Nat) : Nat × Nat :=
+  if targetBp <= bp then
+    (targetBp, 0)
+  else if cdLn > 0 ∧ cdSt = bp ∧ targetBp <= bp + cdLn then
+    (bp, targetBp - bp)
+  else
+    (bp, 0)
+
+theorem mtp_cooldown_rewind_never_advances_bp_past_computed_kv
+    (bp targetBp cdSt cdLn : Nat) :
+    (mtpCooldownRewindNextState bp targetBp cdSt cdLn).1 <= bp := by
+  unfold mtpCooldownRewindNextState
+  by_cases h1 : targetBp <= bp
+  · simp [h1]
+  · by_cases h2 : cdLn > 0 ∧ cdSt = bp ∧ targetBp <= bp + cdLn
+    · simp [h1, h2]
+    · simp [h1, h2]
+
+theorem mtp_cooldown_rewind_preserves_stash_contiguity
+    (bp targetBp cdSt cdLn : Nat)
+    (hGt : bp < targetBp) (hLe : targetBp <= bp + cdLn) (hSt : cdSt = bp) :
+    let st := mtpCooldownRewindNextState bp targetBp cdSt cdLn
+    st.1 = bp ∧ st.1 + st.2 = targetBp := by
+  unfold mtpCooldownRewindNextState
+  have hNotLe : ¬ (targetBp <= bp) := by omega
+  have hPos : cdLn > 0 := by omega
+  simp [hNotLe, hPos, hSt, hLe]
+  omega
+
+theorem mtp_cooldown_rewind_exact_when_target_within_computed_kv
+    (bp targetBp cdSt cdLn : Nat) (hLe : targetBp <= bp) :
+    mtpCooldownRewindNextState bp targetBp cdSt cdLn = (targetBp, 0) := by
+  unfold mtpCooldownRewindNextState
+  simp [hLe]
+
+-- ============================================================================
+-- 4. Native `LeanPoo` ProofObject Composition & Selective Recertification
 -- ============================================================================
 
 abbrev Smh4State := State Smh4Slot Smh4Val
@@ -325,6 +412,11 @@ theorem smh4_leanpoo_selective_recertification
 #print axioms smh4b_kv_recal_symmetric
 #print axioms smh4b_one_clean_b1_wave_clears_recal_and_restores_liveness
 #print axioms smh4b_counterexample_stale_baseline_false_4k_lockout
+#print axioms smh9d_zero_miss_and_non_split_ind_preserve_exact_oracle_exit
+#print axioms smh9d_split_ind_transient_miss_burst_defers_to_renewal_window
+#print axioms smh9d_counterexample_4k_wave1_miss_burst_vs_lucky_b1_cal
+#print axioms mtp_cooldown_rewind_never_advances_bp_past_computed_kv
+#print axioms mtp_cooldown_rewind_preserves_stash_contiguity
 #print axioms smh4_leanpoo_selective_recertification
 #eval IO.println "=== LEANPOO_SMH_4_GREEN ==="
 

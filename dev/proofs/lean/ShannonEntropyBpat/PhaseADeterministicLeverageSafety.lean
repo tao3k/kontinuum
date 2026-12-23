@@ -416,4 +416,54 @@ theorem explicit_opt_in_deadline_still_aborts_when_exceeded :
     prefillDeadlineAborts (effectivePrefillDeadlineMs 0 2300 true) 11390 = false := by
   decide
 
+-- ============================================================================
+-- 6. Specialized Narrow/B1 & Stage-Batched Concurrent GDN Recurrent Replay Law
+-- ============================================================================
+
+/-- Replay recurrence kernel class for linear `ro = 0` write-mode GDN replay (`nAcc >= 1`). -/
+inductive RecurReplayKernelKind where
+  | b1
+  | narrowB
+  | wideB
+  deriving DecidableEq
+
+/-- Pure replay kernel selector matching `recur-replay-kernel-kind`:
+    - `nAcc = 1, dk = 128`: register-resident `mg_gdn_recurrence_b1` (`nv x 1` TGs)
+    - `2 <= nAcc <= 16, dk = 128`: register-resident `mg_gdn_recurrence_narrow_b` (`nv x 1` TGs, 4x faster)
+    - fallback: generic `mg_gdn_recurrence_b`. -/
+def recurReplayKernelForWidth (nAcc dk : Nat) (hasB1 hasNarrow : Bool) : RecurReplayKernelKind :=
+  if nAcc == 1 && dk == 128 && hasB1 then .b1
+  else if 2 ≤ nAcc && nAcc ≤ 16 && dk == 128 && hasNarrow then .narrowB
+  else .wideB
+
+/-- Number of explicit concurrent barriers in stage-batched GDN replay (`compact | conv1d | l2norm`). -/
+def recurReplayStageBatchBarrierCount (nGdn : Nat) (hasCompact : Bool) : Nat :=
+  if nGdn == 0 then 0 else if hasCompact then 3 else 2
+
+/-- T20: Single-token replay (`nAcc = 1, dk = 128`) selects `mg_gdn_recurrence_b1` and
+    MTP narrow linear replay (`2 <= nAcc <= 16, dk = 128`) selects `mg_gdn_recurrence_narrow_b`. -/
+theorem recur_replay_selects_specialized_kernels
+    (nAcc : Nat) (hRange : 2 ≤ nAcc ∧ nAcc ≤ 16) :
+    recurReplayKernelForWidth 1 128 true true = .b1 ∧
+    recurReplayKernelForWidth nAcc 128 true true = .narrowB := by
+  constructor
+  · rfl
+  · unfold recurReplayKernelForWidth
+    have hNe1 : (nAcc == 1) = false := by simp only [beq_eq_false_iff_ne]; omega
+    have hRng : (2 ≤ nAcc && nAcc ≤ 16) = true := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq]; exact hRange
+    simp [hNe1, hRng]
+
+/-- T21: Stage-batched concurrent replay over `nGdn = 30` GDN layers (Qwen4-35B) collapses
+    `90` serial per-layer dispatches (`90` PSO binds) to `2` concurrent barriers (`3` PSO binds)
+    while Stage 4 runs in a serial compute encoder to eliminate WAW hazards on shared `y_out`. -/
+theorem recur_replay_stage_batch_barrier_and_pso_collapse :
+    recurReplayStageBatchBarrierCount 30 false = 2 ∧
+    recurReplayStageBatchBarrierCount 30 true = 3 ∧
+    recurReplayStageBatchBarrierCount 30 false < 30 * 3 := by
+  decide
+
+#print axioms recur_replay_selects_specialized_kernels
+#print axioms recur_replay_stage_batch_barrier_and_pso_collapse
+
 end ShannonEntropyBpat.PhaseADeterministicLeverageSafety

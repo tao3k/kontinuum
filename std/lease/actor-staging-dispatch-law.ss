@@ -158,9 +158,9 @@
 (def (staging-ring-extra-wired-bytes (ring-cap : :fixnum) (stage-cap : :fixnum)) => :fixnum
   (fxmax 0 (fx- ring-cap stage-cap)))
 
-;; Silicon-tuned 640 KiB NVMe stripe size (`3,066 MB/s`, `3x` fewer syscalls/wakeups
-;; vs 256 KiB) shared as the single SSOT across all True N:M async staging paths.
-(def +actor-staging-nvme-stripe-bytes+ 655360)
+;; Silicon-tuned 1-MiB NVMe-aligned stripe (`3,320 MiB/s`, `-39%` 1-expert latency vs 640 KiB
+;; by keeping `840 KiB` Q6_K `down` tensors single-shot) shared as SSOT across True N:M async staging.
+(def +actor-staging-nvme-stripe-bytes+ 1048576)
 
 ;; True N:M decoupled logical Actor concurrency (`ActorStagingAndDelimitedContinuationOverlapLaw.lean` §9):
 ;; splits each `tensor-bytes` Direct `F_NOCACHE` read into NVMe-aligned stripes,

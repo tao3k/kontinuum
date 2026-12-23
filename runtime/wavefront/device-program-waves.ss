@@ -10,13 +10,16 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! pack-gpu-dispatch-256b!
-                 pack-gpu-blit-copy-256b!)
+                 pack-gpu-blit-copy-256b!
+                 pack-gpu-barrier-256b!
+                 tape-record-set-concurrent!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         "ple-host-gather.ss"
         "device-program.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
+  recur-replay-kernel-kind
   gpu-prog-begin-wave!
   gpu-prog-end-wave!
   gpu-prog-compact-emuu-kv-plan!
@@ -42,6 +45,97 @@
   (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
 (def (%write-compute-rec! tape idx kind pso gx gy gz bx by bz bufs imms)
   (pack-gpu-dispatch-256b! tape idx kind pso gx gy gz bx by bz bufs imms))
+
+;; Pure Lean-bound GDN recurrent replay kernel selector (`recurReplayKernelForWidth` in
+;; `PhaseADeterministicLeverageSafety.lean`): selects register-resident `b1` (`n-acc = 1`)
+;; or `narrow-b` (`2 <= n-acc <= 16`, 4x faster than wide `mg_gdn_recurrence_b`) when `dk = 128`.
+(def (recur-replay-kernel-kind (n-acc : :fixnum) (dk : :fixnum)
+                               (has-b1? : :boolean) (has-narrow? : :boolean)) => :symbol
+  (cond
+    ((and (fx= n-acc 1) (fx= dk 128) has-b1?) 'b1)
+    ((and (fx>= n-acc 2) (fx<= n-acc 16) (fx= dk 128) has-narrow?) 'narrow-b)
+    (else 'wide-b)))
+
+;; Stage-batched concurrent GDN replay emitter:
+;;   Stage 1 (concurrent, `cmp?` only): all per-layer `qkv` + `ba` row compacts -> 1 barrier
+;;   Stage 2 (concurrent): all `mg_gdn_conv1d_silu_b` across disjoint `(gdn-qkv[gi], conv_state[gi])` -> 1 barrier
+;;   Stage 3 (concurrent): all `mg_gdn_l2norm_qk_b` across disjoint `gdn-qkv[gi]` -> 1 barrier
+;;   Stage 4 (serial, pinned single PSO): all `mg_gdn_recurrence_{b1,narrow_b,b}` (zero WAW on shared `y_out`).
+(def (%emit-gdn-stage-batched-replay!
+       tape nd0 gdn-conv-ops gdn-l2-ops gdn-rec-ops
+       gdn-qkv gdn-ba plan-b n-acc cmp?
+       p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw)
+  (let ((nd nd0))
+    (when (and cmp? (>= p-cmp 0) (or (pair? gdn-conv-ops) (pair? gdn-rec-ops)))
+      (for-each
+        (lambda (pr)
+          (let* ((gi (car pr)) (op (cdr pr)) (sf (quotient (u32vector-ref op 37) 4)))
+            (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp sf 1 1 256 1 1
+              `((0 ,(vector-ref gdn-qkv gi)) (1 ,plan-b)) `((2 ,sf)))
+            (tape-record-set-concurrent! tape nd #t)
+            (set! nd (+ nd 1))))
+        gdn-conv-ops)
+      (for-each
+        (lambda (pr)
+          (let* ((gi (car pr)) (op (cdr pr)) (ba-f (* 2 (u32vector-ref op 26))))
+            (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp ba-f 1 1 64 1 1
+              `((0 ,(vector-ref gdn-ba gi)) (1 ,plan-b)) `((2 ,ba-f)))
+            (tape-record-set-concurrent! tape nd #t)
+            (set! nd (+ nd 1))))
+        gdn-rec-ops)
+      (pack-gpu-barrier-256b! tape nd)
+      (set! nd (+ nd 1)))
+    (when (and (pair? gdn-conv-ops) (>= p-conv 0))
+      (for-each
+        (lambda (pr)
+          (let* ((gi (car pr)) (op (cdr pr))
+                 (nch (u32vector-ref op 25)) (sf (quotient (u32vector-ref op 37) 4)))
+            (%write-compute-rec! tape nd +dev-disp-threads+ p-conv nch 1 1 256 1 1
+              `((0 ,(vector-ref gdn-qkv gi)) (1 ,(u32vector-ref op 2)) (2 ,(hw (u32vector-ref op 9))) (6 ,plan-b))
+              `((3 ,nch) (4 ,sf) (5 ,n-acc) (7 0)))
+            (tape-record-set-concurrent! tape nd #t)
+            (set! nd (+ nd 1))))
+        gdn-conv-ops)
+      (pack-gpu-barrier-256b! tape nd)
+      (set! nd (+ nd 1)))
+    (when (and (pair? gdn-l2-ops) (>= p-l2 0))
+      (for-each
+        (lambda (pr)
+          (let ((gi (car pr)) (op (cdr pr)))
+            (%write-compute-rec! tape nd +dev-disp-tg+ p-l2 (* 2 (u32vector-ref op 25)) n-acc 1 128 1 1
+              `((0 ,(vector-ref gdn-qkv gi)))
+              `((1 ,(u32vector-ref op 25)) (2 ,(u32vector-ref op 26)) (3 ,(quotient (u32vector-ref op 37) 4)) (4 ,(u32vector-ref op 33))))
+            (tape-record-set-concurrent! tape nd #t)
+            (set! nd (+ nd 1))))
+        gdn-l2-ops)
+      (pack-gpu-barrier-256b! tape nd)
+      (set! nd (+ nd 1)))
+    (for-each
+      (lambda (pr)
+        (let* ((gi (car pr)) (op (cdr pr))
+               (nk (u32vector-ref op 25)) (nv (u32vector-ref op 26)) (dk (u32vector-ref op 27))
+               (ga (u32vector-ref op 28)) (f0 (u32vector-ref op 33))
+               (kind (recur-replay-kernel-kind n-acc dk (>= p-b1 0) (>= p-narrow 0)))
+               (base-bufs `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi))
+                            (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
+                            (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)))))
+          (case kind
+            ((b1)
+             (%write-compute-rec! tape nd +dev-disp-tg+ p-b1 nv 1 1 512 1 1
+               base-bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0)))
+             (set! nd (+ nd 1)))
+            ((narrow-b)
+             (%write-compute-rec! tape nd +dev-disp-tg+ p-narrow nv 1 1 512 1 1
+               base-bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,ga) (12 ,f0)))
+             (set! nd (+ nd 1)))
+            (else
+             (when (>= p-wide 0)
+               (%write-compute-rec! tape nd +dev-disp-tg+ p-wide nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
+                 (append base-bufs `((13 ,plan-b)))
+                 `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,ga) (12 ,f0)))
+               (set! nd (+ nd 1)))))))
+      gdn-rec-ops)
+    nd))
 
 (def (%prog-max-moe-h prog)
   (let ((cached (gpu-program-max-moe-h prog)))
@@ -328,11 +422,14 @@
                                     '()))
                          (p-cmp   (if cmp? (gpu-prog-resolve-pso! prog 1 "mg_compact_rows_by_plan" -1 0 0 0 0) -1))
                          (p-ple   (gpu-prog-resolve-pso! prog 1 "mg_ple_gate_and_conv_b" -1 0 0 0 0))
-                         (p-conv  (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
-                         (p-l2    (gpu-prog-resolve-pso! prog 1 "mg_gdn_l2norm_qk_b" -1 0 0 0 0))
-                         (p-rec   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
-                         (tape    (make-u8vector (* (max 16 (+ (length rpairs) (* n-gdn 5) 4)) +dev-disp-bytes+) 0))
+                         (p-conv   (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
+                         (p-l2     (gpu-prog-resolve-pso! prog 1 "mg_gdn_l2norm_qk_b" -1 0 0 0 0))
+                         (p-b1     (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b1" -1 0 0 0 0))
+                         (p-narrow (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_narrow_b" -1 0 0 0 0))
+                         (p-wide   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
+                         (tape     (make-u8vector (* (max 16 (+ (length rpairs) (* n-gdn 5) 16)) +dev-disp-bytes+) 0))
                          (nd 0) (gi 0) (pos-offs '())
+                         (gdn-convs '()) (gdn-l2s '()) (gdn-recs '())
                          (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
                     (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
                     (do ((i 0 (+ i 1))) ((= i nops))
@@ -343,27 +440,16 @@
                              `((0 ,ple-h4) (1 ,ple-k) (2 ,ple-v) (3 ,(hw (u32vector-ref op 9))) (4 ,(hw (u32vector-ref op 10))) (5 ,(hw (u32vector-ref op 11))) (6 ,(hw (u32vector-ref op 12))) (7 ,(u32vector-ref op 4)))
                              `((8 ,(u32vector-ref op 25)) (9 ,pos0) (10 ,(u32vector-ref op 26)) (11 ,(u32vector-ref op 27)) (12 ,n-acc) (13 ,(u32vector-ref op 33)) (14 ,(u32vector-ref op 20))))
                            (set! pos-offs (cons (+ (* nd +dev-disp-bytes+) 180) pos-offs)) (set! nd (+ nd 1)))
-                          ((and (= k +mg-op-gdn-conv-silu+) (< gi n-gdn) (>= p-conv 0))
-                           (let ((nch (u32vector-ref op 25)) (sf (quotient (u32vector-ref op 37) 4)))
-                             (when (and cmp? (>= p-cmp 0))
-                               (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp sf 1 1 256 1 1 `((0 ,(vector-ref gdn-qkv gi)) (1 ,plan-b)) `((2 ,sf))) (set! nd (+ nd 1)))
-                             (%write-compute-rec! tape nd +dev-disp-threads+ p-conv nch 1 1 256 1 1
-                               `((0 ,(vector-ref gdn-qkv gi)) (1 ,(u32vector-ref op 2)) (2 ,(hw (u32vector-ref op 9))) (6 ,plan-b)) `((3 ,nch) (4 ,sf) (5 ,n-acc) (7 0)))
-                             (set! nd (+ nd 1))))
-                          ((and (= k +mg-op-gdn-l2norm-qk+) (< gi n-gdn) (>= p-l2 0))
-                           (%write-compute-rec! tape nd +dev-disp-tg+ p-l2 (* 2 (u32vector-ref op 25)) n-acc 1 128 1 1 `((0 ,(vector-ref gdn-qkv gi)))
-                             `((1 ,(u32vector-ref op 25)) (2 ,(u32vector-ref op 26)) (3 ,(quotient (u32vector-ref op 37) 4)) (4 ,(u32vector-ref op 33))))
-                           (set! nd (+ nd 1)))
-                          ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn) (>= p-rec 0))
-                           (let ((nv (u32vector-ref op 26)) (dk (u32vector-ref op 27)))
-                             (when (and cmp? (>= p-cmp 0))
-                               (let ((ba-f (* 2 nv)))
-                                 (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp ba-f 1 1 64 1 1 `((0 ,(vector-ref gdn-ba gi)) (1 ,plan-b)) `((2 ,ba-f))) (set! nd (+ nd 1))))
-                             (%write-compute-rec! tape nd +dev-disp-tg+ p-rec nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
-                               `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi)) (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
-                                 (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)) (13 ,plan-b))
-                               `((7 ,(u32vector-ref op 25)) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,(u32vector-ref op 28)) (12 ,(u32vector-ref op 33))))
-                             (set! nd (+ nd 1)) (set! gi (+ gi 1)))))))
+                          ((and (= k +mg-op-gdn-conv-silu+) (< gi n-gdn))
+                           (set! gdn-convs (cons (cons gi op) gdn-convs)))
+                          ((and (= k +mg-op-gdn-l2norm-qk+) (< gi n-gdn))
+                           (set! gdn-l2s (cons (cons gi op) gdn-l2s)))
+                          ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn))
+                           (set! gdn-recs (cons (cons gi op) gdn-recs))
+                           (set! gi (+ gi 1))))))
+                    (set! nd (%emit-gdn-stage-batched-replay!
+                               tape nd (reverse gdn-convs) (reverse gdn-l2s) (reverse gdn-recs)
+                               gdn-qkv gdn-ba plan-b n-acc cmp? p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw))
                     (let ((ent (vector tape nd pos-offs))) (hash-put! cache key ent) ent))))
             (tape (vector-ref entry 0)) (nd (vector-ref entry 1)))
        (when cmp? (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+))
@@ -418,11 +504,14 @@
               (p-kv    (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0))
               (p-cmp   (gpu-prog-resolve-pso! prog 1 "mg_compact_rows_by_plan" -1 0 0 0 0))
               (p-ple   (gpu-prog-resolve-pso! prog 1 "mg_ple_gate_and_conv_b" -1 0 0 0 0))
-              (p-conv  (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
-              (p-l2    (gpu-prog-resolve-pso! prog 1 "mg_gdn_l2norm_qk_b" -1 0 0 0 0))
-              (p-rec   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
-              (tape    (make-u8vector (* (+ (length rpairs) (* n-gdn 5) 48) +dev-disp-bytes+) 0))
+              (p-conv   (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
+              (p-l2     (gpu-prog-resolve-pso! prog 1 "mg_gdn_l2norm_qk_b" -1 0 0 0 0))
+              (p-b1     (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b1" -1 0 0 0 0))
+              (p-narrow (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_narrow_b" -1 0 0 0 0))
+              (p-wide   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
+              (tape     (make-u8vector (* (+ (length rpairs) (* n-gdn 5) 56) +dev-disp-bytes+) 0))
               (nd 0) (gi 0) (qkv-i 0)
+              (gdn-convs '()) (gdn-l2s '()) (gdn-recs '())
               (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
          (set! (gpu-program-last-plan-linear? prog) #f)
          (let ((sp0 (%get-u32-le plan-u8-opt +emmu-kv-off-spine-pos0+)))
@@ -451,23 +540,16 @@
                     `((0 ,(u32vector-ref op 4)) (1 ,(u32vector-ref op 5)) (2 ,plan-b))
                     `((3 ,stride) (4 ,(u32vector-ref op 29)) (5 ,pov)))
                   (set! qkv-i (+ qkv-i 1)) (set! nd (+ nd 1))))
-               ((and (= k +mg-op-gdn-conv-silu+) (< gi n-gdn) (>= p-conv 0))
-                (let ((nch (u32vector-ref op 25)) (sf (quotient (u32vector-ref op 37) 4)))
-                  (when (>= p-cmp 0) (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp sf 1 1 256 1 1 `((0 ,(vector-ref gdn-qkv gi)) (1 ,plan-b)) `((2 ,sf))) (set! nd (+ nd 1)))
-                  (%write-compute-rec! tape nd +dev-disp-threads+ p-conv nch 1 1 256 1 1 `((0 ,(vector-ref gdn-qkv gi)) (1 ,(u32vector-ref op 2)) (2 ,(hw (u32vector-ref op 9))) (6 ,plan-b)) `((3 ,nch) (4 ,sf) (5 ,n-acc) (7 0)))
-                  (set! nd (+ nd 1))))
-               ((and (= k +mg-op-gdn-l2norm-qk+) (< gi n-gdn) (>= p-l2 0))
-                (%write-compute-rec! tape nd +dev-disp-tg+ p-l2 (* 2 (u32vector-ref op 25)) n-acc 1 128 1 1 `((0 ,(vector-ref gdn-qkv gi)))
-                  `((1 ,(u32vector-ref op 25)) (2 ,(u32vector-ref op 26)) (3 ,(quotient (u32vector-ref op 37) 4)) (4 ,(u32vector-ref op 33))))
-                (set! nd (+ nd 1)))
-               ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn) (>= p-rec 0))
-                (let ((nv (u32vector-ref op 26)) (dk (u32vector-ref op 27)))
-                  (when (>= p-cmp 0) (let ((bf (* 2 nv))) (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp bf 1 1 64 1 1 `((0 ,(vector-ref gdn-ba gi)) (1 ,plan-b)) `((2 ,bf))) (set! nd (+ nd 1))))
-                  (%write-compute-rec! tape nd +dev-disp-tg+ p-rec nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
-                    `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi)) (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
-                      (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)) (13 ,plan-b))
-                    `((7 ,(u32vector-ref op 25)) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,(u32vector-ref op 28)) (12 ,(u32vector-ref op 33))))
-                  (set! nd (+ nd 1)) (set! gi (+ gi 1)))))))
+               ((and (= k +mg-op-gdn-conv-silu+) (< gi n-gdn))
+                (set! gdn-convs (cons (cons gi op) gdn-convs)))
+               ((and (= k +mg-op-gdn-l2norm-qk+) (< gi n-gdn))
+                (set! gdn-l2s (cons (cons gi op) gdn-l2s)))
+               ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn))
+                (set! gdn-recs (cons (cons gi op) gdn-recs))
+                (set! gi (+ gi 1))))))
+         (set! nd (%emit-gdn-stage-batched-replay!
+                    tape nd (reverse gdn-convs) (reverse gdn-l2s) (reverse gdn-recs)
+                    gdn-qkv gdn-ba plan-b n-acc #t p-cmp p-conv p-l2 p-b1 p-narrow p-wide hw))
          (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
                 (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -3)))
            (when (= rc 0)

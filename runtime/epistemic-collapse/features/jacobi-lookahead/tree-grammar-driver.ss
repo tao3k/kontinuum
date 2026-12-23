@@ -17,7 +17,8 @@
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-cert-kind
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles
-                 pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-maybe-midturn-promote!
+                 pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops
+                 pre-wired-expert-slab-driver-maybe-midturn-promote!
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-staging
                  pre-wired-expert-slab-driver-live-entropy-mbits pre-wired-expert-slab-driver-res-mass-floor-q16)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
@@ -825,6 +826,9 @@
                             (ho0-sp  (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (pre-wired-expert-slab-driver-handoff-ops pdrv-r)
                                        0))
+                            (sbm0-sp (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (pre-wired-expert-slab-driver-split-ind-sb-misses pdrv-r)
+                                       0))
                             (crk     (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (case (pre-wired-expert-slab-driver-cert-kind pdrv-r)
                                          ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
@@ -890,8 +894,10 @@
                               (when (and (eq? draft-src 'mtp) (fx>= eff-vn 2) (not s.mtp-b2-compiled?))
                                 (set! s.mtp-b2-compiled? #t))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))
-                                (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
-                                  (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn)
+                                (let ((was-cd? (jacobi-device-mtp-in-cooldown? d))
+                                      (miss-b? (and spl-c? (pre-wired-expert-slab-driver? pdrv-r)
+                                                    (fx> (pre-wired-expert-slab-driver-split-ind-sb-misses pdrv-r) sbm0-sp))))
+                                  (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn miss-b?)
                                   (when (and has-m? (not was-cd?) (jacobi-device-mtp-in-cooldown? d)
                                              (.call RateDistortionContractMixin. mtp-cooldown-propagates-to-zero-gpu-aux? spl-c?))
                                     (speculative-roi-gate-sync-overram-infeasible!

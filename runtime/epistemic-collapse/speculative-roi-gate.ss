@@ -186,10 +186,12 @@
        (raw-t : :flonum)
        (w-toks : :flonum)
        (thr-cost : :flonum)
-       (proposed-width : :fixnum := 4)) => :boolean
+       (proposed-width : :fixnum := 4)
+       (transient-miss-burst? : :boolean := #f)) => :boolean
   (let* ((eff-w   (exact->inexact (fxmax 2 proposed-width)))
          (n-bound (flmax eff-w (flmax 1.0 w-toks))))
-    (and (fx= obs-cnt 1)
+    (and (not transient-miss-burst?)
+         (fx= obs-cnt 1)
          (fx< obs-cnt min-obs)
          (fl> raw-t (fl* n-bound thr-cost)))))
 
@@ -619,7 +621,8 @@
        (base-b1-t : :flonum)
        (cold-tape? : :boolean := #f)
        (calibrated? : :boolean := #t)
-       (proposed-width : :fixnum := 4)) => :void
+       (proposed-width : :fixnum := 4)
+       (transient-miss-burst? : :boolean := #f)) => :void
   (using (s g :- speculative-roi-gate)
     (when (and (not cold-tape?) calibrated? (fl> base-b1-t 0.0) (fx> n-acc 0))
       (let* ((w-toks (if admitted? (exact->inexact n-acc) 1.0))
@@ -658,7 +661,7 @@
                  (set! s.mode 0)))
              (if (and admitted?
                       (speculative-roi-oracle-impossible-fast-exit?
-                        1 s.min-obs raw-t w-toks thr proposed-width))
+                        1 s.min-obs raw-t w-toks thr proposed-width transient-miss-burst?))
                (let ((nxt (fxmin s.max-backoff (fxmax s.min-backoff (fx* s.backoff-cur 2)))))
                  (set! s.probe-cnt 0) (set! s.probe-time 0.0) (set! s.probe-toks 0.0)
                  (set! s.backoff-cur nxt)
@@ -714,8 +717,11 @@
                        (set! s.mode 0))))))))
           ;; Active mode (`mode = 0`): unbiased Renewal-Reward `E[T]/E[N]` (`time-ewma <= thr * toks-ewma`).
           (else
-           (let* ((cnt1 (fx+ s.obs-cnt 1))
-                  (alpha (if (fx>= s.min-obs 8) 0.125 0.25))
+           (let* ((cnt1  (fx+ s.obs-cnt 1))
+                  (base-a (if (fx>= s.min-obs 8) 0.125 0.25))
+                  ;; Exact unbiased Renewal-Reward sample mean across `[1 .. min-obs]`
+                  ;; (`alpha = 1/cnt1`), refuting Wave-1 `0.75^3 = 42.2%` initialization bias.
+                  (alpha (flmax base-a (fl/ 1.0 (exact->inexact cnt1))))
                   (keep  (fl- 1.0 alpha))
                   (te1  (if (fx= s.obs-cnt 0) w-t    (fl+ (fl* keep s.time-ewma) (fl* alpha w-t))))
                   (ke1  (if (fx= s.obs-cnt 0) w-toks (fl+ (fl* keep s.toks-ewma) (fl* alpha w-toks))))
@@ -732,7 +738,7 @@
                (else
                 (let ((ora? (and admitted?
                                  (speculative-roi-oracle-impossible-fast-exit?
-                                   cnt1 s.min-obs raw-t w-toks thr proposed-width))))
+                                   cnt1 s.min-obs raw-t w-toks thr proposed-width transient-miss-burst?))))
                   (when (or ora?
                             (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr s.probe-waves))
                     (let ((fast-bk (speculative-roi-fast-exit-backoff ora? s.min-backoff s.max-backoff)))

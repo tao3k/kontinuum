@@ -170,10 +170,11 @@
       (check (actor-staging-nonblocking-pinned-carriers 1000000 4 #t) => 0)
       (check (actor-staging-nonblocking-pinned-carriers 72 12 #t) => 0)
       (check (actor-staging-nonblocking-pinned-carriers 72 4 #f) => 4)
-      ;; Unified SSOT 640 KiB NVMe stripe constant matches Lean proof for Q4_K & Q6_K slices.
-      (check +actor-staging-nvme-stripe-bytes+ => 655360)
+      ;; Unified SSOT 1-MiB NVMe-aligned stripe constant matches Lean proof for Q4_K & Q6_K slices.
+      (check +actor-staging-nvme-stripe-bytes+ => 1048576)
       (check (actor-staging-stripe-count 589824 +actor-staging-nvme-stripe-bytes+) => 1)
-      (check (actor-staging-stripe-count 860160 +actor-staging-nvme-stripe-bytes+) => 2))
+      (check (actor-staging-stripe-count 860160 +actor-staging-nvme-stripe-bytes+) => 1)
+      (check (actor-staging-stripe-count 1572864 +actor-staging-nvme-stripe-bytes+) => 2))
 
     (test-case "Evidence-gated quiescent cross-layer async F_NOCACHE lookahead & Belady non-clobber"
       ;; Admitted iff direct F_NOCACHE, not in T1/T2, forward layer, bounded miss/la, obsFreq >= minObsFreq.

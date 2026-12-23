@@ -469,10 +469,11 @@
 (def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
                                  (verify-us : :flonum) (cold-tape? : :boolean)
                                  (draft-us : :flonum := 0.0)
-                                 (proposed-width : :fixnum := 4)) => :void
+                                 (proposed-width : :fixnum := 4)
+                                 (transient-miss-burst? : :boolean := #f)) => :void
   (using (d drv :- jacobi-device-driver)
     (speculative-roi-gate-observe!
-      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal? proposed-width)
+      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal? proposed-width transient-miss-burst?)
     (when (and (fx> proposed-width 1) (fx> n-acc 0))
       (let* ((dr     (fx- proposed-width 1))
              (passed (exact->inexact (mtp-censored-passed dr n-acc)))

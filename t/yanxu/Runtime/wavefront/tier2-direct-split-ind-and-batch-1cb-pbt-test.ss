@@ -15,6 +15,7 @@
         :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
         :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
         :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/models/mtl-graph/compiler-hc-mtp
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
                  slab-overram-safe-hcap-mib
@@ -204,4 +205,15 @@
       (check (slab-mid-decode-free-fill-admissible? #t #f 50 81 2) => #t)
       (check (slab-mid-decode-free-fill-admissible? #t #f 22 81 1) => #t)
       (check (slab-mid-decode-free-fill-admissible? #f #f 50 81 1) => #t)
-      (check (slab-mid-decode-free-fill-admissible? #t #t 50 81 1) => #t))))
+      (check (slab-mid-decode-free-fill-admissible? #t #t 50 81 1) => #t))
+
+    (test-case "SMH-9e: Specialized GDN recurrent replay kernel selection"
+      (check (recur-replay-kernel-kind 1 128 #t #t) => 'b1)
+      (check (recur-replay-kernel-kind 1 128 #f #t) => 'wide-b)
+      (for-each
+        (lambda (na)
+          (check (recur-replay-kernel-kind na 128 #t #t) => 'narrow-b)
+          (check (recur-replay-kernel-kind na 128 #t #f) => 'wide-b))
+        '(2 3 4 8 16))
+      (check (recur-replay-kernel-kind 17 128 #t #t) => 'wide-b)
+      (check (recur-replay-kernel-kind 2 64 #t #t) => 'wide-b))))

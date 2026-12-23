@@ -15,6 +15,8 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
         :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
+        :tao3k/kontinuum/models/mtl-graph/compiler-hc-mtp
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver)
 
 (export overram-shortlist-spine-bounded-kl-and-kv-regime-recal-pbt-test)
@@ -156,4 +158,46 @@
         (entropy-governor-invalidate-t1! gov)
         (check (entropy-tree-governor-t1-obs-count gov) => 0)
         (entropy-governor-calibrate-t1! gov 165.0)
-        (check (< (abs (- (entropy-tree-governor-t1-ms-ewma gov) 165.0)) 0.01) => #t)))))
+        (check (< (abs (- (entropy-tree-governor-t1-ms-ewma gov) 165.0)) 0.01) => #t)))
+
+    (test-case "SMH-9d miss-safe Split-Ind oracle fast-exit and cooldown-stash rewind safety"
+      ;; Exact 4K+80 silicon counterexample: lucky B=1 = 42.753 ms (thr = 43.608 ms), Wave 1 B=2 = 102.826 ms
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 4 102826.0 1.0 43608.0 2 #f) => #t)
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 4 102826.0 1.0 43608.0 2 #t) => #f)
+      ;; Live OverramMtpSpeculativeRoiPolicy gate: Wave-1 miss burst survives; profitable Waves 2..4 keep MTP active
+      (let ((g (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        (speculative-roi-gate-observe! g #t 1 5000.0 97826.0 0.0 42753.0 #f #t 2 #t)
+        (check (speculative-roi-gate-in-cooldown? g) => #f)
+        (speculative-roi-gate-observe! g #t 2 4500.0 52000.0 0.0 42753.0 #f #t 2 #t)
+        (speculative-roi-gate-observe! g #t 2 4500.0 52000.0 0.0 42753.0 #f #t 2 #t)
+        (speculative-roi-gate-observe! g #t 2 4500.0 52000.0 0.0 42753.0 #f #t 2 #t)
+        (check (speculative-roi-gate-in-cooldown? g) => #f))
+      ;; Genuine 4-wave Over-RAM loss STILL enters cooldown cleanly
+      (let ((g (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        (do ((i 0 (+ i 1))) ((>= i 4))
+          (speculative-roi-gate-observe! g #t 1 5000.0 60000.0 0.0 42753.0 #f #t 2 #t))
+        (check (speculative-roi-gate-in-cooldown? g) => #t)
+        (check (speculative-roi-gate-skip-rem g) => 16))
+      ;; Zero-miss or non-Split-Ind wave STILL exits immediately on Wave 1 (`skip-rem = 128`)
+      (let ((g (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        (speculative-roi-gate-observe! g #t 1 5000.0 97826.0 0.0 42753.0 #f #t 2 #f)
+        (check (speculative-roi-gate-in-cooldown? g) => #t)
+        (check (speculative-roi-gate-skip-rem g) => 128))
+      ;; Cooldown rewind invariant sweep: NEVER advances bp past computed KV; preserves contiguous stash
+      (for-each
+        (lambda (bp)
+          (for-each
+            (lambda (tgt)
+              (for-each
+                (lambda (cln)
+                  (let-values (((nbp nln) (mtp-cooldown-rewind-next-state bp tgt bp cln)))
+                    (check (<= nbp bp) => #t)
+                    (when (<= tgt bp)
+                      (check nbp => tgt)
+                      (check nln => 0))
+                    (when (and (> tgt bp) (<= tgt (+ bp cln)))
+                      (check nbp => bp)
+                      (check (+ nbp nln) => tgt))))
+                '(0 1 4 16)))
+            '(0 5 10 12 14 20 30)))
+        '(0 10 20)))))

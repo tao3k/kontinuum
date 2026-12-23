@@ -42,6 +42,7 @@
   mtp-cooldown-stash-next-len
   mtp-cooldown-catchup-admissible?
   mtp-sync-b1-pre-action
+  mtp-cooldown-rewind-next-state
   mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind
@@ -171,6 +172,22 @@
     (else 'clear-desync)))
 
 ;; Pure Lean-bound Batched Single-CB Prompt KV Sync Count (`chunkCap = 64`).
+;; Pure Lean-bound cooldown-safe open-span boundary rewind transition
+;; (`mtpCooldownRewindNextState` in `OverramShortlistSpineBoundedKlAndKvRegimeRecalLaw.lean`):
+;; NEVER advances `base-pos` past computed `blk.N` KV; preserves valid contiguous stash prefixes.
+(def (mtp-cooldown-rewind-next-state
+       (bp : :fixnum)
+       (target-bp : :fixnum)
+       (cd-st : :fixnum)
+       (cd-ln : :fixnum))
+  (cond
+    ((fx<= target-bp bp)
+     (values target-bp 0))
+    ((and (fx> cd-ln 0) (fx= cd-st bp) (fx<= target-bp (fx+ bp cd-ln)))
+     (values bp (fx- target-bp bp)))
+    (else
+     (values bp 0))))
+
 (def (mtp-batched-cb-count (slen : :fixnum)) => :fixnum
   (if (fx<= slen 0) 0 (fxquotient (fx+ slen (fx- +mtp-batched-chunk-cap+ 1)) +mtp-batched-chunk-cap+)))
 
@@ -677,17 +694,23 @@
                      (clear-cd-stash!)))
                   (atomic-box-set! last-slot-box 0)))
               ;; 7. rewind-fn: (target-base-pos target-last-slot) -> O(1) pure-attention blk.N KV rewind
-              ;;    for Stage-C open-span boundary rewinds (`SMH-2b`, preserves `base-pos + 1 == main-pos`).
+              ;;    for Stage-C open-span boundary rewinds (`SMH-2b`/`SMH-9d`, never skips uncomputed KV!).
               (lambda (target-base-pos target-last-slot)
-                (clear-cd-stash!)
-                (let ((bp (max 0 (min (- max-seq-len 2) target-base-pos))))
-                  (gpu-prog-set-pos! mg bp)
-                  (atomic-box-set! base-pos-box bp)
-                  (when (>= target-last-slot 0)
-                    (atomic-box-set! last-slot-box target-last-slot))
-                  (atomic-box-set! last-drafted-box 0)
-                  (when sl-st
-                    (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) bp))))
+                (let* ((cur-bp (:- (atomic-box-ref base-pos-box) :fixnum))
+                       (tgt-bp (max 0 (min (- max-seq-len 2) target-base-pos)))
+                       (cd-st  (:- (atomic-box-ref cd-start-pos-box) :fixnum))
+                       (cd-ln  (:- (atomic-box-ref cd-len-box) :fixnum)))
+                  (let-values (((nbp nln) (mtp-cooldown-rewind-next-state cur-bp tgt-bp cd-st cd-ln)))
+                    (if (fx> nln 0)
+                      (atomic-box-set! cd-len-box nln)
+                      (clear-cd-stash!))
+                    (gpu-prog-set-pos! mg nbp)
+                    (atomic-box-set! base-pos-box nbp)
+                    (when (>= target-last-slot 0)
+                      (atomic-box-set! last-slot-box target-last-slot))
+                    (atomic-box-set! last-drafted-box 0)
+                    (when sl-st
+                      (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) nbp)))))
               ;; 8. stash-b1-cooldown-fn: (cur-tok) -> zero-CB UMA copy (~1.5 us) of `main-b-h4[last-slot]`
               ;;    into lazy 128-slot ring during MTP cooldown (`SMH-4a`, `0` GPU CBs during cooldown!).
               (lambda (cur-tok)
