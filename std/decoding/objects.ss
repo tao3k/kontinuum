@@ -190,6 +190,11 @@
   aux-preempt-context-match-admissible?/explain
   aux-preempt-context-match-admissible?/meta
   trace-jit-preempt-dflash-admissible?
+  core-calibrated-m8-fill-width
+  core-calibrated-obs-count
+  super-wave-verify-cap
+  deep-verbatim-superwave-admissible?
+  deep-verbatim-effective-r-bps
   dead-token-horizon-cap
   dyadic-small-delta-prefill-chunks
   inram-ind-cache-prefill-width?

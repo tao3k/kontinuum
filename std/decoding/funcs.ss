@@ -55,6 +55,11 @@
   inram-stage-slot-clone-key-admissible?
   inram-ind-cache-stage-slot-clone-key-admissible?
   trace-jit-preempt-dflash-admissible?
+  core-calibrated-m8-fill-width
+  core-calibrated-obs-count
+  super-wave-verify-cap
+  deep-verbatim-superwave-admissible?
+  deep-verbatim-effective-r-bps
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -647,3 +652,63 @@
   (and aux-cand?
        fed-is-tj?
        (or (not df-on?) (not df-not-in-cd?))))
+
+;; Pure Lean-bound Core-Calibrated M=8 Hardware-Quantum Dark-Slot Fill
+;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 1):
+;; expands an admitted core width `core-n in [3, 7]` up to `min(added, 8)`
+;; strictly when `tau8 <= tau-core * 106 / 100` (flat M=8 hardware tile quantum).
+(def (core-calibrated-m8-fill-width
+       (core-n         : :fixnum)
+       (added          : :fixnum)
+       (tau-core-milli : :fixnum)
+       (tau8-milli     : :fixnum)) => :fixnum
+  (let ((lim (fxmin (fxmax 1 added) 8)))
+    (if (and (fx>= core-n 3)
+             (fx< core-n lim)
+             (fx> tau-core-milli 0)
+             (<= (* tau8-milli 100) (* tau-core-milli 106)))
+      lim
+      (fxmin core-n added))))
+
+;; Unbiased right-censored core observation count for calibration EWMAs
+;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 1):
+;; prevents dark-slot tail tokens from biasing `diff-cal-q16` or `emp-p-ewma` downward.
+(def (core-calibrated-obs-count (n-acc : :fixnum) (core-spine-w : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 n-acc) (fxmax 1 core-spine-w)))
+
+;; Predictive B=16 super-wave verify cap
+;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 2):
+;; unlocks full `16` when active diffusion block size is already `>= 16` so stale EWMA
+;; cannot lock out Bellman-evaluated `B=16` trees, while preserving `tile-cliff-cap` for `<= 8`.
+(def (super-wave-verify-cap
+       (active-blk     : :fixnum)
+       (raw-cap        : :fixnum)
+       (tile-cliff-cap : :fixnum)) => :fixnum
+  (if (and (fx>= active-blk 16) (fx>= raw-cap 16))
+    16
+    (fxmin raw-cap tile-cliff-cap)))
+
+;; Deep-context exact verbatim B=16 super-wave preemption admission
+;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 3):
+;; permits long high-confidence verbatim spans (`aux-n >= 12`, `match-len >= 6`)
+;; to run a single wide `B=16` super-wave even over a ready `B=8` neural prefetch.
+(def (deep-verbatim-superwave-admissible?
+       (aux-n          : :fixnum)
+       (match-len      : :fixnum)
+       (raw-cap        : :fixnum)
+       (base-eligible? : :boolean)) => :boolean
+  (and base-eligible?
+       (fx>= aux-n 12)
+       (fx>= match-len 6)
+       (fx>= raw-cap 12)))
+
+;; Effective match-rate prior (bps) for deep-context verbatim super-waves.
+(def (deep-verbatim-effective-r-bps
+       (aux-n          : :fixnum)
+       (match-len      : :fixnum)
+       (raw-cap        : :fixnum)
+       (base-r-bps     : :fixnum)
+       (base-eligible? : :boolean)) => :fixnum
+  (if (deep-verbatim-superwave-admissible? aux-n match-len raw-cap base-eligible?)
+    (fxmax base-r-bps 8500)
+    base-r-bps))

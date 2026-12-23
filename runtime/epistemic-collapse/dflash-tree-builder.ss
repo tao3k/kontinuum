@@ -68,6 +68,9 @@
   make-dflash-tree-scratch
   dflash-tree-scratch-lim-cap
   dflash-tree-scratch-bd-cap
+  dflash-tree-scratch-last-core-n
+  dflash-tree-scratch-last-core-br
+  dflash-tree-scratch-last-core-el
   create-dflash-tree-scratch
   dflash-tree-scratch-admissible?
   dflash-build-entropy-tree!
@@ -131,6 +134,9 @@
 (def make-dflash-tree-scratch                       dft.make-tree-scratch)
 (def dflash-tree-scratch-lim-cap                    dft.tree-scratch-lim-cap)
 (def dflash-tree-scratch-bd-cap                     dft.tree-scratch-bd-cap)
+(def dflash-tree-scratch-last-core-n                dft.tree-scratch-last-core-n)
+(def dflash-tree-scratch-last-core-br               dft.tree-scratch-last-core-br)
+(def dflash-tree-scratch-last-core-el               dft.tree-scratch-last-core-el)
 (def create-dflash-tree-scratch                     dft.create-tree-scratch)
 (def dflash-tree-scratch-admissible?                dft.tree-scratch-admissible?)
 (def dflash-build-entropy-tree!                     dft.build-entropy-tree!)

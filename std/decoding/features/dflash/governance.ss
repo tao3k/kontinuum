@@ -47,6 +47,7 @@
   initial-active-block-size
   horizon-realized-demand
   adaptive-diffusion-block-size
+  super-wave-block-size
   robust-tau-obs-ratio
   lmhead-shortlist-cert-admissible?
   shortlist-prewarm-admissible?
@@ -408,6 +409,26 @@
       ((fx<= top 8) top)
       ((fx< obs-waves 4) cur)
       ((fx<= cur 8) (if (fx>= sat-streak 3) 16 8))
+      ((fx<= max-need-k 6) 8)
+      (else 16))))
+
+;; Predictive single-saturation B=16 super-wave block-size transition
+;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 2):
+;; escalates `8 -> 16` immediately on `sat-streak >= 1` once `obs-waves >= 2`,
+;; and demotes `16 -> 8` immediately on the first wave with `max-need-k <= 6`.
+(def (super-wave-block-size
+       (cfg-blk : :fixnum)
+       (cur-blk : :fixnum)
+       (max-need-k : :fixnum)
+       (obs-waves : :fixnum)
+       (sat-streak : :fixnum)
+       (max-verify-cap : :fixnum := 0)) => :fixnum
+  (let* ((top (dec.dead-token-horizon-cap cfg-blk max-verify-cap))
+         (cur (fxmin top (cond ((fx>= cur-blk 16) 16) ((fx>= cur-blk 8) 8) (else 4)))))
+    (cond
+      ((fx<= top 8) top)
+      ((fx< obs-waves 2) cur)
+      ((fx<= cur 8) (if (fx>= sat-streak 1) 16 8))
       ((fx<= max-need-k 6) 8)
       (else 16))))
 

@@ -69,7 +69,7 @@
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-draft-frspec-k dflash-logits-buf-bytes dflash-effective-block-size dflash-initial-active-block-size
-        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
+        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-super-wave-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
         dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
         dflash-engine-sync-turn-prefill!
         dflash-shortlist-prewarm-admissible?
@@ -550,16 +550,26 @@
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
-        (let* ((prop-n  e.last-prop-n)
-               (spine-w (dflash-tree-spine-capacity prop-n e.last-prop-br))
-               (obs     (dflash-right-censored-emp-p n-acc spine-w))
-               (need-k  (dflash-horizon-realized-demand n-acc prop-n))
-               (nobs    (fx+ e.horizon-obs-waves 1))
-               (nsat    (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
-               (nblk    (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat max-verify-cap)))
+        (let* ((prop-n   e.last-prop-n)
+               (sc       e.tree-scratch)
+               (raw-cn   (if (dflash-tree-scratch? sc) (dflash-tree-scratch-last-core-n sc) prop-n))
+               (core-n   (if (and (fx>= raw-cn 2) (fx<= raw-cn prop-n)) raw-cn prop-n))
+               (core-br  (if (and (dflash-tree-scratch? sc) (fx< core-n prop-n))
+                           (dflash-tree-scratch-last-core-br sc)
+                           e.last-prop-br))
+               (core-el  (if (and (dflash-tree-scratch? sc) (fx< core-n prop-n))
+                           (dflash-tree-scratch-last-core-el sc)
+                           e.last-el))
+               (core-sw  (dflash-tree-spine-capacity core-n core-br))
+               (core-acc (fxmin n-acc core-sw))
+               (obs      (dflash-right-censored-emp-p core-acc core-sw))
+               (need-k   (dflash-horizon-realized-demand n-acc prop-n))
+               (nobs     (fx+ e.horizon-obs-waves 1))
+               (nsat     (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
+               (nblk     (dflash-super-wave-block-size e.max-block-size e.block-size need-k nobs nsat max-verify-cap)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
-          (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 n-acc (fl+ 1.0 e.last-p1-prob) spine-w))
-          (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 n-acc e.last-el spine-w))
+          (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))
+          (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 core-acc core-el core-sw))
           (set! e.horizon-obs-waves nobs)
           (set! e.horizon-sat-streak (if (fx= nblk e.block-size) nsat 0))
           (unless (fx= nblk e.block-size)

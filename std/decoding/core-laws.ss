@@ -198,14 +198,16 @@
   body:
     (if (or (fx>= cert-rank zero-ulp-rank) (fx<= base-pct 0) (fx<= B 1) (fx> B max-batch))
       0
-      (let* ((adapt   (adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
-             (b-floor (cond
-                        ((fx= B 2) b2-floor-pct)
-                        ((fx<= B 4) b4-floor-pct)
-                        ((and live-h-valid? (fx<= live-h-mbits 1500)) b8-calm-floor-pct)
-                        ((and live-h-valid? (fx<= live-h-mbits 2500)) b8-mid-floor-pct)
-                        (else b8-high-floor-pct))))
-        (fxmin max-pct (fxmax adapt b-floor)))))
+      (if (and (fx= cert-rank 0) (fx> B 8))
+        (if (and live-h-valid? (fx<= live-h-mbits 1500)) 150 175)
+        (let* ((adapt   (adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
+               (b-floor (cond
+                          ((fx= B 2) b2-floor-pct)
+                          ((fx<= B 4) b4-floor-pct)
+                          ((and live-h-valid? (fx<= live-h-mbits 1500)) b8-calm-floor-pct)
+                          ((and live-h-valid? (fx<= live-h-mbits 2500)) b8-mid-floor-pct)
+                          (else b8-high-floor-pct))))
+          (fxmin max-pct (fxmax adapt b-floor))))))
 
 ;; Pure Lean-bound Full-Horizon Saturation Guard (`stdDecodingHorizonSaturated` /
 ;; `stdDecodingNextHorizonSatStreak` in Lean 4):

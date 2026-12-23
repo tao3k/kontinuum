@@ -340,23 +340,30 @@
                      ;; and wasted ready DFlash GPU prefetch discards (`0-ULP` GPU verified).
                      (aux-tau8-m  (if df-on? (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 8) 1000.0))) 2600))
                      (aux-tau16-m (if df-on? (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 16) 1000.0))) 2600))
+                     (ec-r-bps    (dec.deep-verbatim-effective-r-bps ec-n ec-ml0 df-cap0 4500 (fx> ec-n 1)))
+                     (fed-ml      (if sx-admit? sx-ml 0))
+                     (fed-r-bps   (if tj-pre? 9000
+                                    (dec.deep-verbatim-effective-r-bps fed-n fed-ml df-cap0 4500 (and (eq? fed-win 'suffix) (fx> fed-n 1)))))
                      (ec-eff-n    (if (fx> ec-n 1)
-                                    (dec.aux-verify-width-cliff-cap ec-n df-cap0 4500 aux-tau8-m aux-tau16-m)
+                                    (dec.aux-verify-width-cliff-cap ec-n df-cap0 ec-r-bps aux-tau8-m aux-tau16-m)
                                     ec-n))
                      (fed-eff-n   (if (fx> fed-n 1)
-                                    (dec.aux-verify-width-cliff-cap fed-n df-cap0 (if tj-pre? 9000 4500) aux-tau8-m aux-tau16-m)
+                                    (dec.aux-verify-width-cliff-cap fed-n df-cap0 fed-r-bps aux-tau8-m aux-tau16-m)
                                     fed-n))
+                     (ec-deep?    (dec.deep-verbatim-superwave-admissible? ec-eff-n ec-ml0 df-cap0 (fx> ec-eff-n 1)))
+                     (fed-deep?   (dec.deep-verbatim-superwave-admissible? fed-eff-n fed-ml df-cap0 (and (eq? fed-win 'suffix) (fx> fed-eff-n 1))))
                      (sx-cand-ec?
-                       (and (dec.aux-preempt-dflash-admissible?
-                              ec-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
-                              (and (fx> ec-eff-n 1)
-                                   (or (and (not df-on?) (not mtp-elig?))
-                                       (fx>= ec-eff-n df-smin))))
-                            (dec.aux-preempt-context-match-admissible?
-                              ec-eff-n ec-ml0 df-smin 5 df-on? (not df-cd?) df-pf-hit? #f
-                              (and (fx> ec-eff-n 1)
-                                   (or (and (not df-on?) (not mtp-elig?))
-                                       (fx>= ec-eff-n df-smin))))))
+                       (or ec-deep?
+                           (and (dec.aux-preempt-dflash-admissible?
+                                  ec-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                                  (and (fx> ec-eff-n 1)
+                                       (or (and (not df-on?) (not mtp-elig?))
+                                           (fx>= ec-eff-n df-smin))))
+                                (dec.aux-preempt-context-match-admissible?
+                                  ec-eff-n ec-ml0 df-smin 5 df-on? (not df-cd?) df-pf-hit? #f
+                                  (and (fx> ec-eff-n 1)
+                                       (or (and (not df-on?) (not mtp-elig?))
+                                           (fx>= ec-eff-n df-smin)))))))
                      (sx-cand-fed?
                        (if (eq? fed-win 'trace-jit)
                          (dec.trace-jit-preempt-dflash-admissible?
@@ -364,16 +371,17 @@
                            (and (fx> fed-eff-n 1)
                                 (or (and (not df-on?) (not mtp-elig?))
                                     (fx>= fed-eff-n df-smin) tj-pre?)))
-                         (and (dec.aux-preempt-dflash-admissible?
-                                fed-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
-                                (and (eq? fed-win 'suffix)
-                                     (or (and (not df-on?) (not mtp-elig?))
-                                         (fx>= fed-eff-n df-smin))))
-                              (dec.aux-preempt-context-match-admissible?
-                                fed-eff-n (if sx-admit? sx-ml 0) df-smin 5 df-on? (not df-cd?) df-pf-hit? #f
-                                (and (eq? fed-win 'suffix)
-                                     (or (and (not df-on?) (not mtp-elig?))
-                                         (fx>= fed-eff-n df-smin)))))))
+                         (or fed-deep?
+                             (and (dec.aux-preempt-dflash-admissible?
+                                    fed-eff-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                                    (and (eq? fed-win 'suffix)
+                                         (or (and (not df-on?) (not mtp-elig?))
+                                             (fx>= fed-eff-n df-smin))))
+                                  (dec.aux-preempt-context-match-admissible?
+                                    fed-eff-n fed-ml df-smin 5 df-on? (not df-cd?) df-pf-hit? #f
+                                    (and (eq? fed-win 'suffix)
+                                         (or (and (not df-on?) (not mtp-elig?))
+                                             (fx>= fed-eff-n df-smin))))))))
                      (mtp-was-cd? (jacobi-device-mtp-in-cooldown? d))
                      (mtp-draft-us 0.0)
                      (mtp-admitted? #f))
@@ -408,12 +416,15 @@
                                           (tau16-m    (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 16) 1000.0))))
                                           (base-el-m  (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0)))))
                                           (tail-gain  (dec.dflash-horizon-tail-gain-milli df-em))
-                                          (df-cap     (if dec-cfg
+                                          (cliff-cap  (if dec-cfg
                                                         (:- (apply-feature-law dec.DflashDecodingProto.
                                                                                'tile-cliff-verify-cap
                                                                                dec-cfg raw-df-cap base-el-m tail-gain tau8-m tau16-m)
                                                             :fixnum)
                                                         (dec.tile-cliff-verify-cap raw-df-cap base-el-m tail-gain tau8-m tau16-m)))
+                                          (df-cap     (dec.super-wave-verify-cap
+                                                        (dflash-block-engine-block-size s.dflash-opt)
+                                                        raw-df-cap cliff-cap))
                                           ;; `SG-5` + `SG-8d/e`: Zero-GPU soft-shadow KV-synthesized `:gerbil-parser` forced-skeleton
                                           ;; branch (`hard-r1? = #f`, verified `0-ULP` by target GPU!).
                                           (soft-gram-aux
@@ -931,10 +942,7 @@
                                 (when s.dflash-opt
                                   (let* ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
                                          (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1))
-                                         (df-vlim (dec.tile-cliff-verify-cap
-                                                    (dec.horizon-commit-verify-cap df-vcap df-hw)
-                                                    (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0))))
-                                                    (dec.dflash-horizon-tail-gain-milli df-em) aux-tau8-m aux-tau16-m)))
+                                         (df-vlim (dec.horizon-commit-verify-cap df-vcap df-hw)))
                                     (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other) df-vlim)
                                     (dflash-engine-observe-emitted-oov! s.dflash-opt out-accepted n-acc)))
                                 (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))

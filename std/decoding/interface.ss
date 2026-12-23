@@ -90,6 +90,11 @@
           aux-preempt-prefetch-aware?: impl.aux-preempt-prefetch-aware?
           aux-preempt-ctx-match?:      impl.aux-preempt-context-match-admissible?
           trace-jit-preempt-df?:       impl.trace-jit-preempt-dflash-admissible?
+          core-calibrated-m8-fill:     impl.core-calibrated-m8-fill-width
+          core-calibrated-obs-count:   impl.core-calibrated-obs-count
+          super-wave-verify-cap:       impl.super-wave-verify-cap
+          deep-verbatim-superwave?:    impl.deep-verbatim-superwave-admissible?
+          deep-verbatim-r-bps:         impl.deep-verbatim-effective-r-bps
           dead-token-horizon-cap:      impl.dead-token-horizon-cap
           streaming-ast-proto:         impl.StreamingAstDecodingProto.
           rule-packs:                  (list impl.BpatGovernorRulePack.
