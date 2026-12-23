@@ -132,6 +132,9 @@
       ((and (##fx>= (s32vector-ref offs i) 0) (##fx> (s32vector-ref flens i) 0)) (lp (##fx+ i 1)))
       (else #f))))
 
+(def (%rx-need->stock-4d need) => stock-4d
+  (if (stock-4d? need) (:- need stock-4d) (alist->stock-4d need)))
+
 (def (%rx-role-compatible? (cs : cluster-state) (node-id : :string)) => :boolean
   (let ((r (cluster-worker-role cs node-id))) (or (eq? r 'decode) (eq? r 'hybrid))))
 (def (%rx-worker-eff-did (w : cluster-worker)) => :string
@@ -258,7 +261,7 @@
            (let* ((wk (:- w cluster-worker)) (nid (cluster-worker-node-id wk)) (wdid (%rx-worker-eff-did wk)))
              (let-values (((lease _hibs)
                            (credit-lease-acquire! ledger nid (string-append req-id ":staging-pd-rx")
-                             (alist->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
+                             (%rx-need->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
                (if (not (credit-lease? lease))
                  (make-cluster-staging-pd-rx-result 'fail-closed-credit-unavailable nid wdid #f #f #f 0 0 #f #f (credit-ledger-all-conserved? ledger))
                  (let* ((rel-cnt-af (make-atomic-fxbox 0))
@@ -337,7 +340,7 @@
                   (let-values (((lease _hibs)
                                 (credit-lease-acquire!
                                   ledger nid req-id
-                                  (alist->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
+                                  (%rx-need->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
                     (if (not (credit-lease? lease))
                       (make-cluster-staging-pd-relay-result 'fail-closed-credit-unavailable nid wdid #f #f #f 0 0 0 0 (credit-ledger-all-conserved? ledger))
                       (let-values (((wb wslot) (%acquire-relay-wb! cnt)))

@@ -86,6 +86,9 @@
   id: tao3k/kontinuum#cluster-staging-treerace-result
   final: #t)
 
+(def (%need->stock-4d need) => stock-4d
+  (if (stock-4d? need) (:- need stock-4d) (alist->stock-4d need)))
+
 (def (%decode-role-compatible? (cs : cluster-state) (node-id : :string)) => :boolean
   (let ((r (cluster-worker-role cs node-id)))
     (or (eq? r 'decode) (eq? r 'hybrid))))
@@ -193,7 +196,7 @@
             (let-values (((lease _hibs)
                           (credit-lease-acquire!
                             ledger nid (string-append req-id ":staging-pd")
-                            (alist->stock-4d need-decode)
+                            (%need->stock-4d need-decode)
                             priority: priority auto-hibernate?: #t)))
               (if (not (credit-lease? lease))
                 (make-cluster-staging-pd-result
@@ -294,7 +297,7 @@
              (let-values (((lease _hibs)
                            (credit-lease-acquire!
                              ledger nid (string-append req-id ":staging-pd-batch")
-                             (alist->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
+                             (%need->stock-4d need-decode) priority: priority auto-hibernate?: #t)))
                (if (not (credit-lease? lease))
                  (make-cluster-staging-pd-batch-result
                    'fail-closed-credit-unavailable nid wdid #f 0 0 0 #f #f (credit-ledger-all-conserved? ledger))
@@ -364,7 +367,7 @@
             (make-cluster-staging-treerace-result
               'fail-closed-unauthenticated #f #f #f 0 0 rej-unauth 0
               (credit-ledger-all-conserved? ledger))
-            (let ((nstock     (alist->stock-4d need-decode))
+            (let ((nstock     (%need->stock-4d need-decode))
                   (rel-cnt-af (make-atomic-fxbox 0)))
               (let-values (((backed-ws backed-dids releasers skipped-credit)
                             (let lp ((ws admitted-ws) (idx 0) (wacc '()) (dacc '()) (racc '()) (skip 0))

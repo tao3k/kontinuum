@@ -36,6 +36,7 @@
                  +staging-b0-base+
                  +staging-b3-slot0-off+)
         (only-in :tao3k/kontinuum/runtime/concurrency/credit-stock
+                 alist->stock-4d
                  stock-4d-zero
                  stock-4d-equal?
                  credit-ledger-node-leased
@@ -1102,12 +1103,14 @@
                             (check (atomic-fxbox-ref bad-zgc (memory-order acquire)) => 0)
                             (check (emmu-arena-live-blocks arena-d2) => 0)
                             (check (credit-ledger-all-conserved? ledger) => #t))
-                          ;; Multi-chunk partial failure (`max-batch-wrs: 8`, Decode arena cap `12 < 16` blocks):
+                          ;; Multi-chunk partial failure (`max-batch-wrs: 8`, Decode arena cap `12 < 16` blocks)
+                          ;; using direct pre-constructed `stock-4d` (0 alist->stock-4d alloc!):
                           ;; chunk 0 commits 8 slabs, chunk 1 fails `fail-closed-arena-full` -> chunk-scoped + outer rollback = 0 leaks, 0 double-release!
-                          (let ((tiny-d (emmu-arena-create 12 2048)))
+                          (let ((tiny-d (emmu-arena-create 12 2048))
+                                (need-s4d (alist->stock-4d need)))
                             (with-cleanup-fast (emmu-arena-destroy! tiny-d)
                               (let ((rf (cluster-relay-staging-pd-seq!
-                                          cs "rel-chunk-rollback-fail" need pseq16 tiny-d 0 131072 #t 4000 0 10
+                                          cs "rel-chunk-rollback-fail" need-s4d pseq16 tiny-d 0 131072 #t 4000 0 10
                                           target-node-id: "rel-dec-12t"
                                           dedup?: #t require-0ulp?: #t max-batch-wrs: 8 collect-rx-meta?: #f)))
                                 (check (cluster-staging-pd-relay-result-status rf) => 'fail-closed-arena-full)
@@ -1116,7 +1119,18 @@
                                 (check (credit-ledger-all-conserved? ledger) => #t)
                                 (let ((st (staging-transport-stats sep)))
                                   (check (cdr (assq 'inflight-tickets st)) => 0)
-                                  (check (cdr (assq 'inflight-arena-slots st)) => 0))))))))))
+                                  (check (cdr (assq 'inflight-arena-slots st)) => 0))))
+                            ;; Direct `stock-4d` success check (`0` alist conversion, exact 4D credit conservation).
+                            (let ((rok (cluster-relay-staging-pd-seq!
+                                         cs "rel-direct-s4d-ok" need-s4d pseq16 arena-d2 0 131072 #t 4000 0 10
+                                         target-node-id: "rel-dec-12t"
+                                         dedup?: #t require-0ulp?: #t collect-rx-meta?: #f)))
+                              (check (cluster-staging-pd-relay-result-status rok) => 'ok-relayed)
+                              (check (cluster-staging-pd-relay-result-all-conserved? rok) => #t)
+                              (let ((ds (cluster-staging-pd-relay-result-decode-seq rok)))
+                                (check (emmu-seq? ds) => #t)
+                                (emmu-seq-release-all! ds))
+                              (check (emmu-arena-live-blocks arena-d2) => 0))))))))
                 ;; 8-thread topology-sharded slab pool + 3-state `released-b` (`0->1` fast vs `0->2->1` fork) stress!
                 (let ((sh-arena (emmu-arena-create 256 256)))
                   (with-cleanup-fast

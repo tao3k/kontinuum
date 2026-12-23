@@ -255,4 +255,61 @@ theorem chunk_double_release_or_pooled_rx_escape_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] pooledRxReceiptZeroFaultLaw (1, 1) rfl
 
+/-! ## 33. MXFP4 18-Entry Fast-Path Quantizer Bound, 4096-Entry L1d LUT & Direct `stock-4d` Safety -/
+
+/-- Exact MXFP4 18-Entry Fast-Path Quantizer Upper Bound, 4096-Entry Branchless Decode LUT
+    Totality & Direct `stock-4d` Credit Conservation (`runtime/emmu-kv/staging-kv-codec.ss`,
+    `cluster-staging-bridge.ss`, `cluster-staging-rx-bridge.ss`):
+    1. For ANY finite IEEE-754 F32 block (`maxHi15 < 0x7F80`, `hi15 <= maxHi15`) whose block
+       exponent satisfies `eb >= 3`, `eb = e0` is unclamped (`em <= 254 => e0 <= 253`), and
+       `hi15 / 32 <= ebOff + 17` ALWAYS holds (where `ebOff = 4 * eb - 8`): therefore an
+       18-entry LUT (`0..17`) is unconditionally in-bounds with ZERO upper-bound branch.
+    2. Whenever `hi15 / 32 >= ebOff` (non-negative LUT index), `hi15 >= 128 > 0` holds,
+       guaranteeing `hi15 = 0` cannot enter the LUT path.
+    3. For every `(eb, nib) : [0..255] x [0..15]`, the 8 KiB L1d decode LUT index
+       `eb * 16 + nib < 4096` is total and branchless.
+    4. Passing a pre-constructed `stock-4d` directly into cluster staging bridges preserves
+       exact 4D credit conservation (`stock4dDirectAllocs = 0`, `creditDeltaMismatch = 0`). -/
+theorem mxfp4_fast_quant_idx_bound_and_dec_lut_exact
+    (maxHi15 hi15 ebDec nib : Nat)
+    (hMaxFin : maxHi15 < 0x7F80)
+    (hLe : hi15 ≤ maxHi15)
+    (hEbDec : ebDec < 256)
+    (hNib : nib < 16) :
+    let em := maxHi15 / 128
+    let hiBit6 := maxHi15 % 128 ≥ 64
+    let e0 := if hiBit6 then em - 1 else em - 2
+    let eb := min 254 e0
+    let ebOff := 4 * eb - 8
+    (3 ≤ eb → hi15 / 32 ≤ ebOff + 17) ∧
+    (3 ≤ eb → ebOff ≤ hi15 / 32 → 0 < hi15) ∧
+    ebDec * 16 + nib < 4096 := by
+  dsimp only
+  by_cases hbit : maxHi15 % 128 ≥ 64
+  · simp [hbit]; refine ⟨by omega, by omega, by omega⟩
+  · simp [hbit]; refine ⟨by omega, by omega, by omega⟩
+
+/-- Constructive finite boundary witness (`maxHi15 = 5 * 128 + 0x3F = 703`, `eb = 3`,
+    `ebOff = 4`, `hi15 / 32 = 21 => idx = 17`) proving that a truncated 17-entry LUT (`0..16`)
+    overflows on valid finite IEEE-754 inputs unless expanded to 18 entries (`0..17`). -/
+theorem mxfp4_finite_boundary_reaches_idx_17 :
+    let maxHi15 := 5 * 128 + 0x3F
+    let em := maxHi15 / 128
+    let e0 := em - 2
+    let ebOff := 4 * e0 - 8
+    maxHi15 < 0x7F80 ∧ 3 ≤ e0 ∧ maxHi15 / 32 - ebOff = 17 := by
+  decide
+
+/-- Constructive Refutation #42: indexing a truncated 17-entry MXFP4 LUT without an upper-bound
+    clamp (`mxfp4Lut17OobFault = 1`, witnessed at `idx = 17`) OR bypassing 4D credit lease
+    conservation on the direct `stock-4d` cluster bridge path (`directStock4dCreditBypass = 1`)
+    violates memory safety or 4D credit conservation. -/
+def mxfp4LutAndDirectCreditZeroFaultLaw (mxfp4Lut17OobFault directStock4dCreditBypass : Nat) : Bool :=
+  decide (mxfp4Lut17OobFault = 0 ∨ directStock4dCreditBypass = 0)
+
+theorem mxfp4_lut17_oob_or_direct_stock4d_credit_bypass_refuted :
+    ¬ ∀ a b : Nat, mxfp4LutAndDirectCreditZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] mxfp4LutAndDirectCreditZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

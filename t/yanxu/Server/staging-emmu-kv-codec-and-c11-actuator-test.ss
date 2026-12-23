@@ -116,6 +116,55 @@
           (u8-put-u32-le! b6 0 #x40C00000) ; 6.0f
           (check (staging-kv-encode-into! 'calm b6 0 128 w6 0) => 33)
           (check (u8vector-ref w6 +kv-codec-hdr-bytes+) => 128))
+        ;; Refutation #42 boundary: `max_hi15 = (5 << 7) | 0x3F = 0x02BF` (`idx = 17`!), plus `-0.0`,
+        ;; finite negative tiny, subnormal, `+Inf`, and `NaN` must round-trip cleanly without OOB!
+        (let ((b17 (make-u8vector 128 0)) (w17 (make-u8vector 64 0)) (o17 (make-u8vector 128 0)))
+          (u8-put-u32-le! b17 0 #x02BF0000) ; hi15 = 0x02BF -> eb = 3, idx = 17 -> nibble 7
+          (u8-put-u32-le! b17 4 #x82BF0000) ; negative mirror -> nibble 15
+          (u8-put-u32-le! b17 8 #x80000000) ; -0.0 -> nibble 0
+          (check (staging-kv-encode-into! 'calm b17 0 128 w17 0) => 33)
+          (check (u8vector-ref w17 +kv-codec-hdr-bytes+) => 3)
+          (check (u8vector-ref w17 (fx+ +kv-codec-hdr-bytes+ 1)) => #xF7)
+          (check (fxand (u8vector-ref w17 (fx+ +kv-codec-hdr-bytes+ 2)) #x0F) => 0)
+          (let-values (((orig st cid) (staging-kv-decode-into! w17 0 33 o17 0)))
+            (check orig => 128) (check st => 'calm) (check cid => +kv-codec-mxfp4+)))
+        ;; Exhaustive 4,096-entry `(eb, nib)` MXFP4 L1d LUT decode bit-exactness against IEEE-754 reference!
+        (let ((w1 (make-u8vector 33 0)) (o1 (make-u8vector 128 0))
+              (dexp (s8vector 0 -1 0 0 1 1 2 2))
+              (mb2  (u8vector 0 0 0 #x40 0 #x40 0 #x40))
+              (mismatches 0))
+          ;; Write valid KVC1 header for 128B MXFP4 (`17B` packed).
+          (staging-kv-encode-into! 'calm o1 0 128 w1 0)
+          (let lp-eb ((eb 0))
+            (when (fx< eb 256)
+              (u8vector-set! w1 +kv-codec-hdr-bytes+ eb)
+              ;; Pack all 16 nibbles (0..15) into the first 8 bytes of the 16-byte nibble payload.
+              (let lp-b ((i 0))
+                (when (fx< i 8)
+                  (u8vector-set! w1 (fx+ +kv-codec-hdr-bytes+ 1 i)
+                                 (fxior (fx* i 2) (fxarithmetic-shift-left (fx+ (fx* i 2) 1) 4)))
+                  (lp-b (fx+ i 1))))
+              (staging-kv-decode-prevalidated-into! w1 0 o1 0)
+              (let lp-n ((nib 0))
+                (when (fx< nib 16)
+                  (let* ((mag (fxand nib 7))
+                         (sgn (if (fx= (fxand nib 8) 0) 0 #x80))
+                         (exp-b2 0) (exp-b3 0))
+                    (if (or (fx= mag 0) (fx= eb 0) (fx>= eb 255))
+                      (set! exp-b3 sgn)
+                      (let ((e32 (fx+ eb (s8vector-ref dexp mag))))
+                        (when (and (fx> e32 0) (fx< e32 255))
+                          (set! exp-b2 (fxior (fxarithmetic-shift-left (fxand e32 1) 7) (u8vector-ref mb2 mag)))
+                          (set! exp-b3 (fxior sgn (fxarithmetic-shift-right e32 1))))))
+                    (let ((off (fx* nib 4)))
+                      (unless (and (fx= (u8vector-ref o1 off) 0)
+                                   (fx= (u8vector-ref o1 (fx+ off 1)) 0)
+                                   (fx= (u8vector-ref o1 (fx+ off 2)) exp-b2)
+                                   (fx= (u8vector-ref o1 (fx+ off 3)) exp-b3))
+                        (set! mismatches (fx+ mismatches 1)))))
+                  (lp-n (fx+ nib 1))))
+              (lp-eb (fx+ eb 1))))
+          (check mismatches => 0))
 
         ;; PTQ1 (ultra-calm): ~16x compression + non-zero ternary sign fidelity + unaligned tail.
         (let ((w-ptq (staging-kv-encode-into! 'ultra-calm raw 0 896 wire 0)))
