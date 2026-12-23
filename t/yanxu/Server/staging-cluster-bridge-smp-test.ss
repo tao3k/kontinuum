@@ -61,6 +61,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-rx-stream
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-tree-race
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
@@ -1057,7 +1058,65 @@
                           (check (credit-ledger-all-conserved? ledger) => #t)
                           (let ((st (staging-transport-stats sep)))
                             (check (cdr (assq 'inflight-tickets st)) => 0)
-                            (check (cdr (assq 'inflight-arena-slots st)) => 0)))))))
+                            (check (cdr (assq 'inflight-arena-slots st)) => 0))
+                          ;; (i) Zero-GC `collect-rx-meta?: #f` pooled RX under 12-core SMP + chunk-scoped partial-fail rollback!
+                          (let ((ok-zgc (make-atomic-fxbox 0))
+                                (bad-zgc (make-atomic-fxbox 0)))
+                            (let ((thrs2
+                                    (let mk2 ((tid 0) (acc '()))
+                                      (if (fx>= tid 12) acc
+                                        (mk2 (fx+ tid 1)
+                                             (cons (thread-start!
+                                                     (make-thread
+                                                       (lambda ()
+                                                         (let lp ((k 0))
+                                                           (when (fx< k 6)
+                                                             (let* ((r (cluster-relay-staging-pd-seq!
+                                                                         cs (string-append "zgc12-" (number->string tid) "-" (number->string k))
+                                                                         need pseq16 arena-d2 0 131072 #t 4000 0 10
+                                                                         target-node-id: "rel-dec-12t"
+                                                                         dedup?: #t require-0ulp?: #t
+                                                                         collect-rx-meta?: #f))
+                                                                    (rxr (cluster-staging-pd-relay-result-rx-result r))
+                                                                    (rx0 (and (cluster-staging-pd-rx-result? rxr)
+                                                                              (cluster-staging-pd-rx-result-rx-receipt rxr)))
+                                                                    (sealed? (and (staging-batch-rx-receipt? rx0)
+                                                                                  (fx= (s32vector-length (staging-batch-rx-receipt-slab-ids rx0)) 0)))
+                                                                    (dseq (cluster-staging-pd-relay-result-decode-seq r)))
+                                                               (if (and (eq? (cluster-staging-pd-relay-result-status r) 'ok-relayed)
+                                                                        (fx= (cluster-staging-pd-relay-result-blocks-relayed r) 16)
+                                                                        sealed? (emmu-seq? dseq) (fx= (emmu-seq-block-count dseq) 16))
+                                                                 (let ((chk-buf (make-u8vector 2048 0)))
+                                                                   (emmu-slab-read-bytes! arena-d2 (emmu-seq-block-at dseq 15) chk-buf 0 2048)
+                                                                   (if (fx= (u8vector-ref chk-buf 0) (fxand (fx+ #x31 15) #xFF))
+                                                                     (atomic-fxbox-fetch-add! ok-zgc 1 (memory-order relaxed))
+                                                                     (atomic-fxbox-fetch-add! bad-zgc 1 (memory-order relaxed)))
+                                                                   (emmu-seq-release-all! dseq))
+                                                                 (begin
+                                                                   (atomic-fxbox-fetch-add! bad-zgc 1 (memory-order relaxed))
+                                                                   (when (emmu-seq? dseq) (emmu-seq-release-all! dseq)))))
+                                                             (lp (fx+ k 1)))))))
+                                                   acc))))))
+                              (for-each thread-join! thrs2))
+                            (check (atomic-fxbox-ref ok-zgc (memory-order acquire)) => 72)
+                            (check (atomic-fxbox-ref bad-zgc (memory-order acquire)) => 0)
+                            (check (emmu-arena-live-blocks arena-d2) => 0)
+                            (check (credit-ledger-all-conserved? ledger) => #t))
+                          ;; Multi-chunk partial failure (`max-batch-wrs: 8`, Decode arena cap `12 < 16` blocks):
+                          ;; chunk 0 commits 8 slabs, chunk 1 fails `fail-closed-arena-full` -> chunk-scoped + outer rollback = 0 leaks, 0 double-release!
+                          (let ((tiny-d (emmu-arena-create 12 2048)))
+                            (with-cleanup-fast (emmu-arena-destroy! tiny-d)
+                              (let ((rf (cluster-relay-staging-pd-seq!
+                                          cs "rel-chunk-rollback-fail" need pseq16 tiny-d 0 131072 #t 4000 0 10
+                                          target-node-id: "rel-dec-12t"
+                                          dedup?: #t require-0ulp?: #t max-batch-wrs: 8 collect-rx-meta?: #f)))
+                                (check (cluster-staging-pd-relay-result-status rf) => 'fail-closed-arena-full)
+                                (check (cluster-staging-pd-relay-result-decode-seq rf) => #f)
+                                (check (emmu-arena-live-blocks tiny-d) => 0)
+                                (check (credit-ledger-all-conserved? ledger) => #t)
+                                (let ((st (staging-transport-stats sep)))
+                                  (check (cdr (assq 'inflight-tickets st)) => 0)
+                                  (check (cdr (assq 'inflight-arena-slots st)) => 0))))))))))
                 ;; 8-thread topology-sharded slab pool + 3-state `released-b` (`0->1` fast vs `0->2->1` fork) stress!
                 (let ((sh-arena (emmu-arena-create 256 256)))
                   (with-cleanup-fast

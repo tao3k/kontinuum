@@ -258,12 +258,12 @@
           ((eq? (atomic-box-compare-and-swap! cell prev eseq (memory-order acquire-release)) prev) #t)
           (else (cas-lp)))))))
 
-(def (%rx-rollback-slabs! arena (slabs : :s32vector) (upto : :fixnum)) => :void
-  (when (and (emmu-slab-arena? arena) (##fx> upto 0))
-    (emmu-slab-release-batch! arena slabs upto 0)
+(def (%rx-rollback-slabs! arena (slabs : :s32vector) (base : :fixnum) (cnt : :fixnum)) => :void
+  (when (and (emmu-slab-arena? arena) (##fx> cnt 0))
+    (emmu-slab-release-batch! arena slabs cnt base)
     (let clr ((i 0))
-      (when (##fx< i upto)
-        (s32vector-set! slabs i -1)
+      (when (##fx< i cnt)
+        (s32vector-set! slabs (##fx+ base i) -1)
         (clr (##fx+ i 1)))))
   (void))
 
@@ -279,7 +279,9 @@
        (n : :fixnum) (source-kind : :symbol)
        (frames-or-offs : :t) (offs-or-lens : :t)
        (dst-slabs-opt : :t) (risk-cap : :integer)
-       (dedup? : :boolean) (chunk-cap : :fixnum)) => staging-batch-rx-receipt
+       (dedup? : :boolean) (chunk-cap : :fixnum)
+       (out-slabs-opt : :t := #f) (out-sids-opt : :t := #f)
+       (out-bidxs-opt : :t := #f) (out-base-opt : :fixnum := 0)) => staging-batch-rx-receipt
   (using (e ep :- staging-transport-endpoint)
     (if (fx<= n 0)
       (make-staging-batch-rx-receipt 'fail-closed-empty 0 0 0 0 0 0 '#s32() '#s32() '#s32())
@@ -288,10 +290,19 @@
              (has-dst?  (vector? dst-slabs-opt))
              (direct?   (and use-arena? (not has-dst?) (emmu-arena-direct-fill-capable? arena)))
              (arena-bpb (if use-arena? (emmu-slab-arena-bytes-per-block (:- arena emmu-slab-arena)) +rx-scratch-slab-bytes+))
-             (slab-ids  (make-s32vector n -1))
-             (sids-out  (make-s32vector n 0))
-             (bidxs-out (make-s32vector n 0))
+             (ext-ok?   (and (s32vector? out-slabs-opt) (s32vector? out-sids-opt) (s32vector? out-bidxs-opt)
+                             (##fx>= out-base-opt 0)
+                             (##fx>= (s32vector-length (:- out-slabs-opt :s32vector)) (##fx+ out-base-opt n))
+                             (##fx>= (s32vector-length (:- out-sids-opt :s32vector)) (##fx+ out-base-opt n))
+                             (##fx>= (s32vector-length (:- out-bidxs-opt :s32vector)) (##fx+ out-base-opt n))))
+             (obase     (if ext-ok? out-base-opt 0))
+             (slab-ids  (if ext-ok? (:- out-slabs-opt :s32vector) (make-s32vector n -1)))
+             (sids-out  (if ext-ok? (:- out-sids-opt :s32vector) (make-s32vector n 0)))
+             (bidxs-out (if ext-ok? (:- out-bidxs-opt :s32vector) (make-s32vector n 0)))
              (wb        (%acquire-rx-workbook!)))
+        (when ext-ok?
+          (let ini ((i 0))
+            (when (##fx< i n) (s32vector-set! slab-ids (##fx+ obase i) -1) (ini (##fx+ i 1)))))
         (atomic-fxbox-fetch-add! %rx-inflight-af 1 (memory-order relaxed))
         (with-cleanup-fast
           (begin (atomic-fxbox-fetch-add! %rx-inflight-af -1 (memory-order relaxed))
@@ -386,8 +397,8 @@
                                      (eseq (:- (##vector-ref w.eseqs j) :integer))
                                      (orig (s32vector-ref w.origs j))
                                      (wlen (s32vector-ref w.wlens j)))
-                                (s32vector-set! sids-out idx (s32vector-ref w.sids j))
-                                (s32vector-set! bidxs-out idx (s32vector-ref w.bidxs j))
+                                (s32vector-set! sids-out (##fx+ obase idx) (s32vector-ref w.sids j))
+                                (s32vector-set! bidxs-out (##fx+ obase idx) (s32vector-ref w.bidxs j))
                                 (set! wire-tot (##fx+ wire-tot wlen))
                                 (if (and dedup? (not (%rx-try-admit-dedup! ep eseq)))
                                   (begin
@@ -435,7 +446,7 @@
                                 (begin
                                   (let sc ((i 0))
                                     (when (##fx< i m)
-                                      (s32vector-set! slab-ids (s32vector-ref w.cidxs i) (s32vector-ref w.cbids i))
+                                      (s32vector-set! slab-ids (##fx+ obase (s32vector-ref w.cidxs i)) (s32vector-ref w.cbids i))
                                       (##vector-set! w.cbufs i #f)
                                       (sc (##fx+ i 1))))
                                   (set! admitted (##fx+ admitted m))
@@ -447,7 +458,7 @@
                     (chunk-lp (##fx+ base k)))))
               (if fail-st
                 (begin
-                  (%rx-rollback-slabs! arena slab-ids n)
+                  (%rx-rollback-slabs! arena slab-ids obase n)
                   (make-staging-batch-rx-receipt fail-st n 0 0 n 0 0 slab-ids sids-out bidxs-out))
                 (begin
                   (when (fx> admitted 0)
@@ -459,31 +470,26 @@
 
 ;; Batch verify & decode `1..N` raw KWAV frame u8vectors (with optional Plane-A `emmu-slab-arena`).
 (def (staging-rx-verify-and-decode-frames-batch!
-       (ep : staging-transport-endpoint) (arena : :t)
-       (frames-vec : :vector)
-       (frame-offs-opt : :t := #f)
-       (dst-slabs-opt : :t := #f)
+       (ep : staging-transport-endpoint) (arena : :t) (frames-vec : :vector)
+       (frame-offs-opt : :t := #f) (dst-slabs-opt : :t := #f)
        (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+)
-       (dedup? : :boolean := #t)
-       (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)) => staging-batch-rx-receipt
+       (dedup? : :boolean := #t) (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)) => staging-batch-rx-receipt
   (%rx-process-batch!
-    ep arena (vector-length frames-vec) 'frames frames-vec frame-offs-opt
-    dst-slabs-opt risk-cap-mnats dedup? chunk-cap))
+    ep arena (vector-length frames-vec) 'frames frames-vec frame-offs-opt dst-slabs-opt risk-cap-mnats dedup? chunk-cap))
 
 ;; Batch read `1..N` frames by `(offsets-vec, frame-lens-vec)` from live `blind-interconnect-endpoint`
-;; (zero-copy still-buf or L1-hot SMP POSIX `mmap(MAP_SHARED)` read -> verify -> decode -> Plane-A commit).
+;; (supports zero-alloc caller-owned `out-slabs/out-sids/out-bidxs` slices at `out-base`).
 (def (staging-rx-rehydrate-from-endpoint-batch!
-       (ep : staging-transport-endpoint) (arena : :t)
-       (offsets-vec : :t) (frame-lens-vec : :t)
-       (count-opt : :fixnum := -1)
-       (dst-slabs-opt : :t := #f)
+       (ep : staging-transport-endpoint) (arena : :t) (offsets-vec : :t) (frame-lens-vec : :t)
+       (count-opt : :fixnum := -1) (dst-slabs-opt : :t := #f)
        (risk-cap-mnats : :integer := +staging-law3-risk-cap-mnats+)
-       (dedup? : :boolean := #t)
-       (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)) => staging-batch-rx-receipt
+       (dedup? : :boolean := #t) (chunk-cap : :fixnum := +staging-rx-batch-max-frames+)
+       (out-slabs-opt : :t := #f) (out-sids-opt : :t := #f)
+       (out-bidxs-opt : :t := #f) (out-base-opt : :fixnum := 0)) => staging-batch-rx-receipt
   (let* ((raw-n (cond ((s32vector? offsets-vec) (s32vector-length offsets-vec))
                       ((vector? offsets-vec) (vector-length offsets-vec))
                       (else 0)))
          (n     (if (fx>= count-opt 0) (fxmin count-opt raw-n) raw-n)))
     (%rx-process-batch!
-      ep arena n 'endpoint offsets-vec frame-lens-vec
-      dst-slabs-opt risk-cap-mnats dedup? chunk-cap)))
+      ep arena n 'endpoint offsets-vec frame-lens-vec dst-slabs-opt risk-cap-mnats dedup? chunk-cap
+      out-slabs-opt out-sids-opt out-bidxs-opt out-base-opt)))

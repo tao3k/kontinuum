@@ -61,12 +61,14 @@
 (def %relay-scratch-busy (%make-fxbox-vec +relay-scratch-pool-cap+))
 (defstruct relay-workbook
   ((slabs : :vector) (slots : :s32vector) (lens : :s32vector) (offs : :s32vector) (flens : :s32vector)
-   (bids : :s32vector) (rel-af : AtomicFxBox))
+   (bids : :s32vector) (rx-sids : :s32vector) (rx-strms : :s32vector) (rx-bidxs : :s32vector)
+   (rel-af : AtomicFxBox))
   id: tao3k/kontinuum#relay-workbook final: #t)
 (def (%new-relay-wb (n : :fixnum)) => relay-workbook
   (make-relay-workbook
     (make-vector n #f) (make-s32vector n -1) (make-s32vector n 0) (make-s32vector n -1) (make-s32vector n 0)
-    (make-s32vector n -1) (%make-padded-fxbox 0)))
+    (make-s32vector n -1) (make-s32vector n -1) (make-s32vector n 0) (make-s32vector n 0)
+    (%make-padded-fxbox 0)))
 (def %relay-wb-bufs
   (let ((v (make-vector +relay-wb-pool-cap+ #f)))
     (let lp ((i 0)) (when (fx< i +relay-wb-pool-cap+) (vector-set! v i (%new-relay-wb +relay-wb-max-cnt+)) (lp (fx+ i 1))))
@@ -304,6 +306,7 @@
        flops: (flops : :integer := 1000) latency-us: (latency-us : :flonum := 10.0)
        achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
        max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
+       collect-rx-meta?: (collect-rx-meta? : :boolean := #t)
        on-before-fence: (on-before-fence : :t := #f) on-after-assemble: (on-after-assemble : :t := #f))
   => cluster-staging-pd-relay-result
   (let ((fsess  (cluster-staging-federation-session cs))
@@ -357,24 +360,25 @@
                                 (init (##fx+ i 1))))
                             (with-cleanup-fast
                               (begin (release!) (%relay-release-scratch-vec! slabs slots cnt) (%release-relay-wb! wslot))
-                              ;; Lease-held chunked loopback RX: reads each TX chunk BEFORE TX releases its ring slots!
+                              ;; Lease-held chunked loopback RX: writes directly into single relay-scoped (or pooled zero-GC)
+                              ;; `rx-sids/rx-strms/rx-bidxs` BEFORE TX releases its ring slots (0 chunk-merge copies).
                               (let* ((sep       (staging-ensemble-wire-transport-staging-ep
                                                   (pd-staging-handoff-coordinator-transport
                                                     (staging-federation-session-coordinator fs))))
-                                     (rx-sids   #f) (rx-strms #f) (rx-bidxs #f) (rx-single #f)
+                                     (rx-sids   (if collect-rx-meta? (make-s32vector cnt -1) (relay-workbook-rx-sids wb)))
+                                     (rx-strms  (if collect-rx-meta? (make-s32vector cnt 0)  (relay-workbook-rx-strms wb)))
+                                     (rx-bidxs  (if collect-rx-meta? (make-s32vector cnt 0)  (relay-workbook-rx-bidxs wb)))
+                                     (rx-owned? #t)
                                      (rx-adm    0) (rx-ded 0) (rx-wire 0) (rx-dec 0) (rx-chunks 0) (rx-fail #f)
                                      (rb-rx!    (lambda ()
-                                                  (cond
-                                                    ((staging-batch-rx-receipt? rx-single)
-                                                     (let ((s (staging-batch-rx-receipt-slab-ids (:- rx-single staging-batch-rx-receipt))))
-                                                       (emmu-slab-release-batch! darena s (s32vector-length s) 0) (%clear-slab-ids! s (s32vector-length s)))
-                                                     (set! rx-single #f))
-                                                    ((s32vector? rx-sids)
-                                                     (emmu-slab-release-batch! darena (:- rx-sids :s32vector) cnt 0)
-                                                     (%clear-slab-ids! (:- rx-sids :s32vector) cnt)))))
+                                                  (when rx-owned?
+                                                    (emmu-slab-release-batch! darena rx-sids cnt 0)
+                                                    (%clear-slab-ids! rx-sids cnt)
+                                                    (set! rx-owned? #f))))
                                      (on-chunk! (lambda (cbase clen coffs cflens)
                                                   (let* ((rx  (staging-rx-rehydrate-from-endpoint-batch!
-                                                                sep darena coffs cflens clen #f +staging-law3-risk-cap-mnats+ dedup? clen))
+                                                                sep darena coffs cflens clen #f +staging-law3-risk-cap-mnats+ dedup? clen
+                                                                rx-sids rx-strms rx-bidxs cbase))
                                                          (rst (staging-batch-rx-receipt-status rx)))
                                                     (if (not (or (eq? rst 'ok-rehydrated) (eq? rst 'ok-deduped)))
                                                       (begin (set! rx-fail rst) #f)
@@ -384,23 +388,8 @@
                                                         (set! rx-ded (##fx+ rx-ded (staging-batch-rx-receipt-blocks-deduped rx)))
                                                         (set! rx-wire (##fx+ rx-wire (staging-batch-rx-receipt-wire-bytes-total rx)))
                                                         (set! rx-dec (##fx+ rx-dec (staging-batch-rx-receipt-decoded-bytes-total rx)))
-                                                        (if (and (##fx= cbase 0) (##fx= clen cnt))
-                                                          (set! rx-single rx)
-                                                          (begin
-                                                            (when (not (s32vector? rx-sids))
-                                                              (set! rx-sids (make-s32vector cnt -1))
-                                                              (set! rx-strms (make-s32vector cnt 0))
-                                                              (set! rx-bidxs (make-s32vector cnt 0)))
-                                                            (let ((cs (staging-batch-rx-receipt-slab-ids rx))
-                                                                  (st (staging-batch-rx-receipt-stream-ids rx))
-                                                                  (bi (staging-batch-rx-receipt-block-indices rx)))
-                                                              (let cp ((j 0))
-                                                                (when (##fx< j clen)
-                                                                  (s32vector-set! (:- rx-sids :s32vector) (##fx+ cbase j) (s32vector-ref cs j))
-                                                                  (s32vector-set! (:- rx-strms :s32vector) (##fx+ cbase j) (s32vector-ref st j))
-                                                                  (s32vector-set! (:- rx-bidxs :s32vector) (##fx+ cbase j) (s32vector-ref bi j))
-                                                                  (cp (##fx+ j 1)))))))
                                                         #t))))))
+                                (unless collect-rx-meta? (%clear-slab-ids! rx-sids cnt))
                                 (with-cleanup-fast (rb-rx!)
                                   (let* ((direct-tx
                                           (if (emmu-arena-direct-read-capable? parena)
@@ -427,7 +416,7 @@
                                             (:- direct-tx staging-federation-dispatch-result)
                                             (if (and (fixnum? direct-tx) (fx= direct-tx -1)) #f
                                               (begin
-                                                (rb-rx!) (set! rx-adm 0) (set! rx-ded 0) (set! rx-wire 0) (set! rx-dec 0) (set! rx-chunks 0) (set! rx-fail #f)
+                                                (rb-rx!) (set! rx-owned? #t) (set! rx-adm 0) (set! rx-ded 0) (set! rx-wire 0) (set! rx-dec 0) (set! rx-chunks 0) (set! rx-fail #f)
                                                 (let rst ((i 0)) (when (##fx< i cnt) (s32vector-set! lens i pbpb) (s32vector-set! offs i -1) (s32vector-set! flens i 0) (rst (##fx+ i 1))))
                                                 (%relay-acquire-scratch-into! slabs slots cnt pbpb)
                                                 (and (fx= (emmu-seq-read-blocks-batch! pseq start-idx cnt slabs lens) cnt)
@@ -457,22 +446,25 @@
                                               (make-cluster-staging-pd-relay-result
                                                 (cond (rx-fail rx-fail) ((eq? tx-st 'ok-chained-fast) 'fail-closed-tx-offset-unavailable) (else tx-st))
                                                 nid wdid txr #f #f 0 0 dbell saved cons?)))
-                                          (let* ((rx0    (if (staging-batch-rx-receipt? rx-single) (:- rx-single staging-batch-rx-receipt)
-                                                           (make-staging-batch-rx-receipt (if (##fx> rx-adm 0) 'ok-rehydrated 'ok-deduped)
-                                                             cnt rx-adm rx-ded 0 rx-wire rx-dec (:- rx-sids :s32vector) (:- rx-strms :s32vector) (:- rx-bidxs :s32vector))))
+                                          (let* ((rx0    (make-staging-batch-rx-receipt (if (##fx> rx-adm 0) 'ok-rehydrated 'ok-deduped)
+                                                           cnt rx-adm rx-ded 0 rx-wire rx-dec rx-sids rx-strms rx-bidxs))
                                                  (base-s (staging-batch-rx-receipt-status rx0)))
                                             (when (procedure? on-before-fence) (on-before-fence rx0))
                                             (if (not (federation-peer-authenticated? fs wdid))
                                               (begin (rb-rx!) (release!)
                                                 (let* ((cons? (credit-ledger-all-conserved? ledger))
                                                        (rel?  (fx= (atomic-fxbox-ref rel-af (memory-order acquire)) 1))
+                                                       (ret-rx (if collect-rx-meta? rx0
+                                                                 (make-staging-batch-rx-receipt base-s cnt rx-adm rx-ded 0 rx-wire rx-dec '#s32() '#s32() '#s32())))
                                                        (txr   (make-cluster-staging-pd-batch-result tx-st nid wdid br0 dbell wrs saved #t rel? cons?))
-                                                       (rxr   (make-cluster-staging-pd-rx-result 'fail-closed-revoked-midflight nid wdid #f rx0 #f 0 0 #t rel? cons?)))
+                                                       (rxr   (make-cluster-staging-pd-rx-result 'fail-closed-revoked-midflight nid wdid #f ret-rx #f 0 0 #t rel? cons?)))
                                                   (make-cluster-staging-pd-relay-result 'fail-closed-revoked-midflight nid wdid txr rxr #f 0 0 dbell saved cons?)))
                                               (let-values (((rx-st dseq)
                                                             (%assemble-rehydrated-seq! fs wdid darena rx0 base-s max-seq-blocks on-after-assemble)))
                                                 (let ((ok? (or (eq? rx-st 'ok-rehydrated) (eq? rx-st 'ok-deduped))))
-                                                  (if ok? (begin (set! rx-single #f) (set! rx-sids #f)) (rb-rx!))
+                                                  (if ok?
+                                                    (begin (set! rx-owned? #f) (unless collect-rx-meta? (%clear-slab-ids! rx-sids cnt)))
+                                                    (rb-rx!))
                                                   (release!)
                                                   (when ok?
                                                     (atomic-fxbox-fetch-add! (cluster-worker-served-b wk) 1 (memory-order relaxed))
@@ -480,8 +472,11 @@
                                                   (let* ((cons? (credit-ledger-all-conserved? ledger))
                                                          (rel?  (fx= (atomic-fxbox-ref rel-af (memory-order acquire)) 1))
                                                          (adm   (if ok? rx-adm 0)) (ded (if ok? rx-ded 0))
+                                                         ;; Seal pooled workbook s32vectors before release so zero pooled refs escape.
+                                                         (ret-rx (if collect-rx-meta? rx0
+                                                                   (make-staging-batch-rx-receipt rx-st cnt adm ded 0 rx-wire rx-dec '#s32() '#s32() '#s32())))
                                                          (txr   (make-cluster-staging-pd-batch-result tx-st nid wdid br0 dbell wrs saved #t rel? cons?))
-                                                         (rxr   (make-cluster-staging-pd-rx-result rx-st nid wdid #f rx0 dseq adm ded #t rel? cons?))
+                                                         (rxr   (make-cluster-staging-pd-rx-result rx-st nid wdid #f ret-rx dseq adm ded #t rel? cons?))
                                                          (fst   (cond ((eq? rx-st 'ok-rehydrated) 'ok-relayed)
                                                                       ((eq? rx-st 'ok-deduped) 'ok-deduped) (else rx-st))))
                                                     (make-cluster-staging-pd-relay-result

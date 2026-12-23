@@ -5,9 +5,9 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Modular Red-Team Delta Mutants (#19-#36: C11 Doorbells, Verbs QP Mailbox,
+Modular Red-Team Delta Mutants (#19-#37: C11 Doorbells, Verbs QP Mailbox,
 32:1 Batched P/D, Two-Stage RX Rehydration, Zero-Copy Arena/Direct-TX,
-Fused C11 mmap TX & Chunked Lease-Held Loopback RX)
+Fused C11 mmap TX, Chunked Lease-Held Loopback RX & Chunk-Scoped Pooled RX)
 (`dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotMutants.lean`).
 
 Factored out of `FabricBackendsAndOneshotSpec.lean` so every Quint projection
@@ -50,7 +50,8 @@ def relayAndDirectTxMutantSpecs : List (String × String × String × QntExpr) :
     ("neg_sharded_slab_fork_or_unverified_borrow_tx", "stepShardedSlabPoolAndBorrowTx", "shardedSlabPoolOrBorrowTxFaults", .int 1),
     ("neg_direct_ring_tx_early_release_or_slot_leak", "stepDirectIntoRingTxAndEscape", "directRingTxOrEscapeFaults", .int 1),
     ("neg_fused_mmap_tx_oversub_or_saturated_drop", "stepFusedMmapTxAndFairShare", "fusedMmapTxOrFairShareFaults", .int 1),
-    ("neg_loopback_tx_slot_aliasing_or_callback_leak", "stepChunkedLeaseHeldLoopbackRx", "loopbackTxAliasingOrCallbackLeakFaults", .int 1) ]
+    ("neg_loopback_tx_slot_aliasing_or_callback_leak", "stepChunkedLeaseHeldLoopbackRx", "loopbackTxAliasingOrCallbackLeakFaults", .int 1),
+    ("neg_chunk_double_release_or_pooled_rx_escape", "stepChunkScopedRxRollbackAndSealedPool", "chunkDoubleReleaseOrPooledEscapeFaults", .int 1) ]
 
 def buildRelayAndDirectTxMutants (pos : QntSpec) : List QntSpec :=
   relayAndDirectTxMutantSpecs.map fun (n, act, var, val) =>

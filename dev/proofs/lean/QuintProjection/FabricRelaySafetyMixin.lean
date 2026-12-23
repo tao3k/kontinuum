@@ -34,7 +34,8 @@ def relayZeroCopyVars : List QntVar :=
     { name := "shardedSlabPoolOrBorrowTxFaults", ty := .int, init := .int 0 },
     { name := "directRingTxOrEscapeFaults", ty := .int, init := .int 0 },
     { name := "fusedMmapTxOrFairShareFaults", ty := .int, init := .int 0 },
-    { name := "loopbackTxAliasingOrCallbackLeakFaults", ty := .int, init := .int 0 } ]
+    { name := "loopbackTxAliasingOrCallbackLeakFaults", ty := .int, init := .int 0 },
+    { name := "chunkDoubleReleaseOrPooledEscapeFaults", ty := .int, init := .int 0 } ]
 
 def relayZeroCopyActions : List QntAction :=
   [ { name := "stepBatchedPdStreamPreGate",
@@ -68,7 +69,9 @@ def relayZeroCopyActions : List QntAction :=
     { name := "stepFusedMmapTxAndFairShare",
       updates := [("fusedMmapTxOrFairShareFaults", .int 0)] },
     { name := "stepChunkedLeaseHeldLoopbackRx",
-      updates := [("loopbackTxAliasingOrCallbackLeakFaults", .int 0)] } ]
+      updates := [("loopbackTxAliasingOrCallbackLeakFaults", .int 0)] },
+    { name := "stepChunkScopedRxRollbackAndSealedPool",
+      updates := [("chunkDoubleReleaseOrPooledEscapeFaults", .int 0)] } ]
 
 def relayZeroCopyConjuncts : List QntExpr :=
   [ QntExpr.eq (v "batchPreGateFaults") (.int 0),
@@ -86,6 +89,7 @@ def relayZeroCopyConjuncts : List QntExpr :=
     QntExpr.eq (v "shardedSlabPoolOrBorrowTxFaults") (.int 0),
     QntExpr.eq (v "directRingTxOrEscapeFaults") (.int 0),
     QntExpr.eq (v "fusedMmapTxOrFairShareFaults") (.int 0),
-    QntExpr.eq (v "loopbackTxAliasingOrCallbackLeakFaults") (.int 0) ]
+    QntExpr.eq (v "loopbackTxAliasingOrCallbackLeakFaults") (.int 0),
+    QntExpr.eq (v "chunkDoubleReleaseOrPooledEscapeFaults") (.int 0) ]
 
 end Kontinuum.QuintProjection.FabricRelaySafetyMixin

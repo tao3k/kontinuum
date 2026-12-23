@@ -2,15 +2,17 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
 -- Modular Umbrella for Hardware-Backend, SRFI-226/230, Zero-GC Staging & EMUU-KV Proofs
--- (30 Sections, 39 Paper-Grounded Constructive `AlgorithmicRefutation` Disproofs).
+-- (32 Sections, 41 Paper-Grounded Constructive `AlgorithmicRefutation` Disproofs).
 --
--- Decomposed into 4 cohesive domain submodules (< 450 LOC each) under `FabricBackends/`:
---   1. `FabricBackends.HardwareAndOneshotCore`          (Sections 1-5,   Refutations #1-#10)
---   2. `FabricBackends.FederationAndRooflineSafety`     (Sections 6-11,  Refutations #11-#22)
+-- Decomposed into 5 cohesive domain submodules (< 450 LOC each) under `FabricBackends/`:
+--   1. `FabricBackends.HardwareAndOneshotCore`            (Sections 1-5,   Refutations #1-#10)
+--   2. `FabricBackends.FederationAndRooflineSafety`       (Sections 6-11,  Refutations #11-#22)
 --   3. `FabricBackends.ClusterBatchAndRxRehydrationSafety` (Sections 12-23, Refutations #23-#32)
---   4. `FabricBackends.ZeroCopyArenaAndDirectTxSafety`  (Sections 24-30, Refutations #33-#39)
+--   4. `FabricBackends.ZeroCopyArenaAndDirectTxSafety`    (Sections 24-29, Refutations #33-#38)
+--   5. `FabricBackends.RelayLoopbackAndHashSafety`        (Sections 30-32, Refutations #39-#41)
 
 import FabricBackends.HardwareAndOneshotCore
 import FabricBackends.FederationAndRooflineSafety
 import FabricBackends.ClusterBatchAndRxRehydrationSafety
 import FabricBackends.ZeroCopyArenaAndDirectTxSafety
+import FabricBackends.RelayLoopbackAndHashSafety
