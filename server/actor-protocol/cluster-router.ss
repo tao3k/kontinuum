@@ -30,7 +30,11 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch
-        :tao3k/kontinuum/server/actor-protocol/pd-handoff)
+        :tao3k/kontinuum/server/actor-protocol/pd-handoff
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
+                 staging-control-actor?)
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge
+                 attach-cluster-staging-failover-bridge!))
 
 (export proto:/kontinuum-cluster
         cluster-worker
@@ -101,6 +105,7 @@
         (vector->list results)))))
 
 (def (start-cluster-router! ensemble-host: (ehost :? ensemble-actor-host := #f)
+                            staging-control-actor: (st-ca : :t := #f)
                             epoch-ledger-path: (ledger-path :? :string := #f))
   => Peer
   (let* ((ahost (and ehost (ensemble-host-actor-host ehost)))
@@ -116,9 +121,12 @@
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (cluster-install-takeover-hook! cs)
-    (when ehost
-      (ensemble-host-set-disconnect-hook! ehost
-        (lambda (peer-did) (mark-worker-down! cs peer-did))))
+    (cond
+      ((and ehost (staging-control-actor? st-ca))
+       (attach-cluster-staging-failover-bridge! cs ehost st-ca))
+      (ehost
+       (ensemble-host-set-disconnect-hook! ehost
+         (lambda (peer-did) (mark-worker-down! cs peer-did)))))
     (let* ((dispatch-pool (start-actor-dispatch-pool! 'kont-cluster-dispatch actor-host: ahost))
            (forward-single-hop!
             (lambda (in-reply require-0ulp? engine-msg)

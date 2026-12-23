@@ -2,27 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Disaggregated P/D Staging Handoff & Profile Resolver
-;;; (`server/actor-protocol/features/staging-transport/pd-staging-handoff.ss`,
-;;;  `48.02`, `48.04`, `48.05`, `48.06`, `48.07`).
-;;;
+;;; Disaggregated P/D Staging Handoff & Profile Resolver (`48.02`, `48.04`-`48.07`).
 ;;; Strictly ZERO C/FFI imports, ZERO OS mutexes, ZERO circular imports:
-;;;   - Resolves `KONTINUUM_STAGING_PROFILE` / `KONTINUUM_STAGING_TRANSPORT_PATH`
-;;;     into POO C4 `StagingShannonRooflinePolicy.` + blind interconnect provider.
-;;;   - Dispatches Prefill -> Decode KV slabs over live `EnsembleWireTransport`
-;;;     (`staging-ensemble-wire-transport`), combining:
-;;;       1. Shannon First Law `1x`/`5x`/`10x`/`19x` adaptive collapse + Law-3 Fail-Closed
-;;;       2. 3-Tier Roofline `'direct-post` vs `'coalesce-batch` dispatch classification
-;;;       3. Apple TB5 10-QP zero-error IP deflection & UC silent-drop idempotent escape
-;;;       4. Bucket-0 4 KiB Byzantine CRDT gossip piggyback & epoch revocation fencing
-;;;       5. Bucket-3 8 MiB Ping-Pong `Sigma_c` checkpoint & `SIGKILL` peer hot-takeover
-;;;       6. 120Hz VSync bounded `<= 32` CQE zero-alloc harvest quantum
+;;; resolves staging profiles, dispatches real EMUU-KV `StagingKvCodec.` frames
+;;; (`Audit0ULP`/`Q8_0`/`MXFP4`/`PTQ1`) over `staging-ensemble-wire-transport` with
+;;; Law-3 gating, Roofline classification, Bucket-0 gossip, Bucket-3 `Sigma_c`, and VSync harvest.
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
+                 staging-kv-decode-into!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+
@@ -80,6 +72,7 @@
   pd-staging-release-gossip-scratch!
   pd-staging-dispatch-kv-handoff!
   pd-staging-dispatch-kv-handoff-async!
+  pd-staging-decode-kv-capsule!
   pd-staging-cancel-handoff-ticket!
   pd-staging-checkpoint-sigma!
   pd-staging-takeover-peer-sigma!
@@ -323,29 +316,30 @@
         (if err-st
           (make-pd-staging-handoff-result err-st plan roof #f 0 #f 0)
           (let* ((tr      c.transport)
-                 (eff-len (staging-framing-plan-effective-payload-bytes plan))
-                 (wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
-                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
-                 (rcpt    (staging-wire-transport-send-raw-slab-receipt!
-                            tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8 peer-slot-override))
-                 (saved   (fxmax 0 (fx- raw-len eff-len)))
-                 (gossip? #f))
-            (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
-              (let-values (((pslot eseq min-ep) (%staging-gossip-peer-meta c peer-did peer-slot-override)))
-                (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
-                  (with-cleanup-fast
-                    (when gpooled? (pd-staging-release-gossip-scratch! coord gbuf))
-                    (bucket-zero-pack-mesh-bitset-frame!
-                      gbuf 0 (:- c.epistemic-mesh byzantine-epistemic-mesh) pslot 1 eseq risk-mnats min-ep)
-                    (staging-transport-send-capsule!
-                      (staging-ensemble-wire-transport-staging-ep tr)
-                      +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0)
-                    (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
-                    (set! gossip? #t)))))
-            (let ((harv (staging-vsync-harvest-quantum!
-                          (staging-ensemble-wire-transport-staging-ep tr) c.vsync-guard)))
-              (%staging-record-handoff-ok! c roof eff-len saved)
-              (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? harv))))))))
+                 (stratum (staging-framing-plan-stratum plan))
+                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release))))
+            (let-values (((rcpt wire-len)
+                          (staging-wire-transport-send-encoded-kv-receipt!
+                            tr peer-did actor-name "pd-delta-kv" sid block-idx
+                            stratum slab-u8 peer-slot-override)))
+              (let ((saved   (fxmax 0 (fx- raw-len wire-len)))
+                    (gossip? #f))
+                (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
+                  (let-values (((pslot eseq min-ep) (%staging-gossip-peer-meta c peer-did peer-slot-override)))
+                    (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
+                      (with-cleanup-fast
+                        (when gpooled? (pd-staging-release-gossip-scratch! coord gbuf))
+                        (bucket-zero-pack-mesh-bitset-frame!
+                          gbuf 0 (:- c.epistemic-mesh byzantine-epistemic-mesh) pslot 1 eseq risk-mnats min-ep)
+                        (staging-transport-send-capsule!
+                          (staging-ensemble-wire-transport-staging-ep tr)
+                          +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0)
+                        (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
+                        (set! gossip? #t)))))
+                (let ((harv (staging-vsync-harvest-quantum!
+                              (staging-ensemble-wire-transport-staging-ep tr) c.vsync-guard)))
+                  (%staging-record-handoff-ok! c roof wire-len saved)
+                  (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? harv))))))))))
 
 ;; Zero-pinned-carrier SRFI-226 async Prefill -> Decode KV slab handoff.
 ;; Parks the caller's one-shot fiber cleanly without pinning carriers and recycles all slabs
@@ -366,38 +360,51 @@
         (if err-st
           (make-pd-staging-handoff-result err-st plan roof #f 0 #f 0)
           (let* ((tr      c.transport)
-                 (eff-len (staging-framing-plan-effective-payload-bytes plan))
-                 (wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
-                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
-                 (rcpt    (staging-wire-transport-send-raw-slab-async!
-                            tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8
-                            on-ticket-armed peer-slot-override))
-                 (saved   (fxmax 0 (fx- raw-len eff-len)))
-                 (gossip? #f))
-            (if (eq? (staging-tx-receipt-status rcpt) 'cancelled)
-              (make-pd-staging-handoff-result 'cancelled plan roof rcpt 0 #f 0)
-              (begin
-                (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
-                  (let-values (((pslot eseq min-ep) (%staging-gossip-peer-meta c peer-did peer-slot-override)))
-                    (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
-                      (let* ((grel-af (and gpooled? (make-atomic-fxbox 0)))
-                             (grelease!
-                               (lambda ()
-                                 (when (and grel-af
-                                            (fx= (atomic-fxbox-compare-and-swap!
-                                                   grel-af 0 1 (memory-order acquire-release)) 0))
-                                   (pd-staging-release-gossip-scratch! coord gbuf)))))
-                        (with-cleanup-fast
-                          (grelease!)
-                          (bucket-zero-pack-mesh-bitset-frame!
-                            gbuf 0 (:- c.epistemic-mesh byzantine-epistemic-mesh) pslot 1 eseq risk-mnats min-ep)
-                          (staging-nm-async-send-capsule!
-                            (staging-ensemble-wire-transport-nm-scheduler tr)
-                            +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0 #f grelease!)
-                          (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
-                          (set! gossip? #t))))))
-                (%staging-record-handoff-ok! c roof eff-len saved)
-                (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? 0)))))))))
+                 (stratum (staging-framing-plan-stratum plan))
+                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release))))
+            (let-values (((rcpt wire-len)
+                          (staging-wire-transport-send-encoded-kv-async!
+                            tr peer-did actor-name "pd-delta-kv" sid block-idx
+                            stratum slab-u8 on-ticket-armed peer-slot-override)))
+              (let ((saved   (fxmax 0 (fx- raw-len wire-len)))
+                    (gossip? #f))
+                (if (eq? (staging-tx-receipt-status rcpt) 'cancelled)
+                  (make-pd-staging-handoff-result 'cancelled plan roof rcpt 0 #f 0)
+                  (begin
+                    (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
+                      (let-values (((pslot eseq min-ep) (%staging-gossip-peer-meta c peer-did peer-slot-override)))
+                        (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
+                          (let* ((grel-af (and gpooled? (make-atomic-fxbox 0)))
+                                 (grelease!
+                                   (lambda ()
+                                     (when (and grel-af
+                                                (fx= (atomic-fxbox-compare-and-swap!
+                                                       grel-af 0 1 (memory-order acquire-release)) 0))
+                                       (pd-staging-release-gossip-scratch! coord gbuf)))))
+                            (with-cleanup-fast
+                              (grelease!)
+                              (bucket-zero-pack-mesh-bitset-frame!
+                                gbuf 0 (:- c.epistemic-mesh byzantine-epistemic-mesh) pslot 1 eseq risk-mnats min-ep)
+                              (staging-nm-async-send-capsule!
+                                (staging-ensemble-wire-transport-nm-scheduler tr)
+                                +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0 #f grelease!)
+                              (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
+                              (set! gossip? #t))))))
+                    (%staging-record-handoff-ok! c roof wire-len saved)
+                    (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? 0)))))))))))
+
+;; Decode a received 16B-raw-slab-prefixed `KVC1` EMUU-KV capsule directly into Plane-A `dst-u8` (0 alloc).
+(def (pd-staging-decode-kv-capsule!
+       (rx-frame-u8 : :u8vector) (rx-off : :fixnum) (rx-len : :fixnum)
+       (dst-plane-a-u8 : :u8vector) (dst-off : :fixnum := 0))
+  (if (fx< rx-len +staging-raw-slab-prefix-bytes+)
+    (values -1 'reject -1)
+    (staging-kv-decode-into!
+      rx-frame-u8
+      (fx+ rx-off +staging-raw-slab-prefix-bytes+)
+      (fx- rx-len +staging-raw-slab-prefix-bytes+)
+      dst-plane-a-u8
+      dst-off)))
 
 ;; Atomic Tree-Race ticket cancellation releasing arena slot + pooled scratch slab exact-once.
 (def (pd-staging-cancel-handoff-ticket!

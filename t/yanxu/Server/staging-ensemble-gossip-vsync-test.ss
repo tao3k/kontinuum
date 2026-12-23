@@ -82,26 +82,28 @@
                     (check (staging-tx-receipt-status rcpt) => 'ok-ip-deflected)
                     (check (staging-tx-receipt-route rcpt) => 'ip-escape)))))
             (lp (fx+ i 1))))
-        ;; Verify exact wire framing landed in the 32 MiB `still-buf` staging arena
+        ;; Verify exact wire framing landed in the real C11 `mmap` 32 MiB staging arena
         ;; (16B prefix + distinct FNV32 tag hash for equal-length 7B tags + exact payload bytes)
         ;; AND oversize >64 KiB Bucket-2 raw-slab send (`70000 B` -> Bucket 2) + 0 leaked TX slabs.
-        (let* ((fbuf (blind-interconnect-endpoint-still-buf
-                       (staging-transport-endpoint-fast-ep
-                         (staging-ensemble-wire-transport-staging-ep tr))))
+        (let* ((fep  (staging-transport-endpoint-fast-ep
+                       (staging-ensemble-wire-transport-staging-ep tr)))
+               (fbuf (make-u8vector 64 0))
                (r1   (staging-wire-transport-send-raw-slab-receipt!
                        tr "did:key:peer-0" "kontinuum-engine" "kv-slab" 7 0 small-slab))
                (p1   (fx+ (staging-tx-receipt-arena-offset r1) +staging-envelope-bytes+))
-               (tag-h1 (list (u8vector-ref fbuf (fx+ p1 8)) (u8vector-ref fbuf (fx+ p1 9))
-                             (u8vector-ref fbuf (fx+ p1 10)) (u8vector-ref fbuf (fx+ p1 11))))
+               (_rd1 (interconnect-ep-read-slice! fep p1 fbuf 0 32))
+               (tag-h1 (list (u8vector-ref fbuf 8) (u8vector-ref fbuf 9)
+                             (u8vector-ref fbuf 10) (u8vector-ref fbuf 11)))
                (big-slab (make-u8vector 70000 #x4B)))
-          (check (u8vector-ref fbuf p1) => 7) ; stream-id = 7 written into arena payload prefix
-          (check (u8vector-ref fbuf (fx+ p1 16)) => (u8vector-ref small-slab 0))
-          (check (u8vector-ref fbuf (fx+ p1 31)) => (u8vector-ref small-slab 15))
+          (check (u8vector-ref fbuf 0) => 7) ; stream-id = 7 written into arena payload prefix
+          (check (u8vector-ref fbuf 16) => (u8vector-ref small-slab 0))
+          (check (u8vector-ref fbuf 31) => (u8vector-ref small-slab 15))
           (let* ((r2 (staging-wire-transport-send-raw-slab-receipt!
                        tr "did:key:peer-0" "kontinuum-engine" "kv-alt1" 7 0 small-slab))
                  (p2 (fx+ (staging-tx-receipt-arena-offset r2) +staging-envelope-bytes+))
-                 (tag-h2 (list (u8vector-ref fbuf (fx+ p2 8)) (u8vector-ref fbuf (fx+ p2 9))
-                               (u8vector-ref fbuf (fx+ p2 10)) (u8vector-ref fbuf (fx+ p2 11)))))
+                 (_rd2 (interconnect-ep-read-slice! fep p2 fbuf 0 32))
+                 (tag-h2 (list (u8vector-ref fbuf 8) (u8vector-ref fbuf 9)
+                               (u8vector-ref fbuf 10) (u8vector-ref fbuf 11))))
             (check (not (equal? tag-h1 tag-h2)) => #t))
           (EnsembleWireTransport-send-raw-slab! tx "did:key:peer-0" "kontinuum-engine" "kv-b2" 9 3 big-slab)
           (let ((r-b2 (staging-wire-transport-last-receipt tr)))

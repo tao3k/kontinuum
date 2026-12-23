@@ -186,29 +186,32 @@
     (test-case "3. 8-thread N:M staging-transport-send-capsule! with live in-flight DMA integrity audit"
       (let* ((corrupt-af  (make-atomic-fxbox 0))
              (audited-af  (make-atomic-fxbox 0))
-             (fast-buf-ab (make-atomic-box #f))
+             (fast-ep-ab  (make-atomic-box #f))
              ;; Hardware-boundary audit hook runs DURING `%harvest!`, BEFORE slot release!
-             ;; Verifies every live in-flight frame in `fast-ep`'s 32 MiB `still-buf` has
-             ;; intact `KWAV` magic, Law-3, FNV-1a-64, and uniform per-thread signature bytes,
+             ;; Reads every live in-flight frame from `fast-ep`'s real C11 32 MiB `mmap` arena
+             ;; and verifies intact `KWAV` magic, Law-3, FNV-1a-64, and per-thread signature bytes,
              ;; while also injecting 12.5% deterministic UC silent drops!
              (audit-cap
                (make-native-blind-interconnect-port-capability
                  'nm-live-integrity-audit
                  fault-hook:
-                 (lambda (_peer off _flen tkt)
-                   (let ((buf (atomic-box-ref fast-buf-ab (memory-order acquire))))
-                     (when (u8vector? buf)
-                       (let ((vrc (staging-verify-capsule-frame buf off +staging-law3-risk-cap-mnats+)))
-                         (if (not (eq? vrc 'ok))
+                 (lambda (_peer off flen tkt)
+                   (let ((fep (atomic-box-ref fast-ep-ab (memory-order acquire))))
+                     (when (blind-interconnect-endpoint? fep)
+                       (let ((snap (make-u8vector flen 0)))
+                         (if (not (fx= (interconnect-ep-read-slice! fep off snap 0 flen) 0))
                            (atomic-fxbox-fetch-add! corrupt-af 1 (memory-order relaxed))
-                           (let* ((hdr  (staging-unpack-capsule-header buf off))
-                                  (plen (staging-capsule-hdr-payload-bytes hdr))
-                                  (p0   (fx+ off +staging-envelope-bytes+))
-                                  (sig  (u8vector-ref buf p0)))
-                             (if (and (fx= (u8vector-ref buf (fx+ p0 (fx- plen 1))) sig)
-                                      (fx= (u8vector-ref buf (fx+ p0 (fxarithmetic-shift-right plen 1))) sig))
-                               (atomic-fxbox-fetch-add! audited-af 1 (memory-order relaxed))
-                               (atomic-fxbox-fetch-add! corrupt-af 1 (memory-order relaxed))))))))
+                           (let ((vrc (staging-verify-capsule-frame snap 0 +staging-law3-risk-cap-mnats+)))
+                             (if (not (eq? vrc 'ok))
+                               (atomic-fxbox-fetch-add! corrupt-af 1 (memory-order relaxed))
+                               (let* ((hdr  (staging-unpack-capsule-header snap 0))
+                                      (plen (staging-capsule-hdr-payload-bytes hdr))
+                                      (p0   +staging-envelope-bytes+)
+                                      (sig  (u8vector-ref snap p0)))
+                                 (if (and (fx= (u8vector-ref snap (fx+ p0 (fx- plen 1))) sig)
+                                          (fx= (u8vector-ref snap (fx+ p0 (fxarithmetic-shift-right plen 1))) sig))
+                                   (atomic-fxbox-fetch-add! audited-af 1 (memory-order relaxed))
+                                   (atomic-fxbox-fetch-add! corrupt-af 1 (memory-order relaxed))))))))))
                    (if (fx= (fxand tkt 7) 1)
                      +interconnect-status-uc-dropped+
                      +interconnect-status-ok+)))))
@@ -216,13 +219,13 @@
         (try
           (let* ((ep      (create-staging-transport-endpoint
                             +interconnect-prov-still-loopback+ #f +interconnect-max-uc-qps+))
-                 (fbuf    (blind-interconnect-endpoint-still-buf (staging-transport-endpoint-fast-ep ep)))
+                 (fep     (staging-transport-endpoint-fast-ep ep))
                  (ok-af   (make-atomic-fxbox 0))
                  (rej-af  (make-atomic-fxbox 0))
                  (n-thr   8)
                  (per-thr 48)
                  (t0      (time->seconds (current-time))))
-            (atomic-box-set! fast-buf-ab fbuf (memory-order release))
+            (atomic-box-set! fast-ep-ab fep (memory-order release))
             (let ((threads
                     (let mk ((tid 0) (acc '()))
                       (if (fx>= tid n-thr)

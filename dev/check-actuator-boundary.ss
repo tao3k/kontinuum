@@ -8,12 +8,16 @@
 ;;; Strictly separates the pure-Scheme control plane from the blind C/FFI
 ;;; hardware actuator layer (`csrc/`):
 ;;;   1. Positive allowlists for `csrc/`, `csrc/include/`, and `csrc/backends/`.
-;;;   2. Monotonic ceiling (`<= 13`) on explicit FFI bindings in `csrc/ffi*.ss`.
-;;;   3. Zero hardcoded `kernel void` shaders in `csrc/backends/metal/` (`<= 1` file).
-;;;   4. Sole-edge FFI confinement: across ALL 8 pure-Scheme planes (`std/`,
+;;;   2. Independent monotonic FFI ceilings: `<= 13` GPU (`ffi-gpu-device.ss`)
+;;;      and `<= 7` Interconnect (`ffi-interconnect.ss`), zero `.c` files.
+;;;   3. Zero hardcoded `kernel void` shaders in `csrc/backends/metal/` (`<= 1` file)
+;;;      and zero protocol/mutex/gossip logic in `kont_interconnect_actuator.h`.
+;;;   4. Dual-blind-edge FFI confinement: across ALL 8 pure-Scheme planes (`std/`,
 ;;;      `profiles/`, `compiler/`, `kernel/`, `models/`, `reasoning/`,
 ;;;      `runtime/`, `server/`), ZERO `csrc/ffi` imports are permitted except
-;;;      the single physical adapter `runtime/substrate-bridge/blind-gpu-device-adapter.ss`.
+;;;      the two symmetric blind physical adapters:
+;;;        - `runtime/substrate-bridge/blind-gpu-device-adapter.ss`
+;;;        - `runtime/substrate-bridge/blind-interconnect-adapter.ss`
 ;;;   5. Zero umbrella `csrc/ffi` or build-time `shader-bundle*` imports in server specs.
 
 (export assert-pure-scheme-control-plane-boundary!
@@ -73,16 +77,18 @@
 (def (assert-pure-scheme-control-plane-boundary! (srcdir : :string)) => :void
   (let ((allowed-subdirs  '("backends" "include"))
         (allowed-backends '("metal" "cuda" "ascend" "rocm" "vulkan"))
-        (allowed-ss       '("build.ss" "ffi-syntax.ss" "ffi-gpu-device.ss"))
+        (allowed-ss       '("build.ss" "ffi-syntax.ss" "ffi-gpu-device.ss" "ffi-interconnect.ss"))
         (allowed-inc      '("kont_container_bounds.h" "kont_gpu_device.h"
                             "kont_gpu_dispatch.h" "kont_hotpath_kernels.h"
+                            "kont_interconnect_actuator.h"
                             "kont_silicon_concurrency.h"))
         (allowed-metal    '("metal_device_actuator.m"
                             "metal_device_types.h"
                             "metal_shader_cache.h"
                             "metal_mmap_and_buffers.h"))
         (metal-dir        (string-append srcdir "/csrc/backends/metal"))
-        (max-ffi          13)
+        (max-gpu-ffi      13)
+        (max-ic-ffi       7)
         (leaks            '()))
     ;; 1. Positive `csrc/` directory and file allowlists
     (set! leaks (%check-entries (string-append srcdir "/csrc") "csrc" allowed-subdirs #t #f "UNALLOWLISTED_CSRC_SUBDIR" leaks))
@@ -98,28 +104,44 @@
             (set! leaks (%check-entries bdir bpfx '() #t #f "UNALLOWLISTED_CSRC_SUBDIR" leaks))
             (set! leaks (%check-entries bdir bpfx '("README.org") #f #f "UNALLOWLISTED_CSRC_FILE" leaks)))))
       allowed-backends)
-    ;; 2. Monotonic ceiling on explicit FFI bindings across `csrc/ffi*.ss`
-    (let ((ffi-cnt 0))
-      (for-each
-        (lambda (name)
-          (when (and (string-prefix? "ffi" name) (string-suffix? ".ss" name))
-            (let ((full (string-append srcdir "/csrc/" name)))
-              (when (file-exists? full)
-                (call-with-input-file full
-                  (lambda (p)
-                    (let lp ()
-                      (let ((ln (read-line p)))
-                        (unless (eof-object? ln)
-                          (let ((cl (%strip-comment ln)))
-                            (when (and (string-prefix? "    (c-kont-" cl)
-                                       (not (%sub-contains? cl "(def ")))
-                              (set! ffi-cnt (fx+ ffi-cnt 1))))
-                          (lp))))))))))
-        allowed-ss)
-      (when (fx> ffi-cnt max-ffi)
-        (set! leaks (cons (string-append "EXPLICIT_FFI_CAP_EXCEEDED: "
-                                         (number->string ffi-cnt) " > " (number->string max-ffi))
-                          leaks))))
+    ;; 2. Independent monotonic ceilings on explicit FFI bindings across `csrc/ffi*.ss`
+    (let ((count-ffi
+            (lambda (fname)
+              (let ((full (string-append srcdir "/csrc/" fname))
+                    (cnt  0))
+                (when (file-exists? full)
+                  (call-with-input-file full
+                    (lambda (p)
+                      (let lp ()
+                        (let ((ln (read-line p)))
+                          (unless (eof-object? ln)
+                            (let ((cl (%strip-comment ln)))
+                              (when (and (string-prefix? "    (c-kont-" cl)
+                                         (not (%sub-contains? cl "(def ")))
+                                (set! cnt (fx+ cnt 1))))
+                            (lp)))))))
+                cnt))))
+      (let ((gpu-cnt (count-ffi "ffi-gpu-device.ss"))
+            (ic-cnt  (count-ffi "ffi-interconnect.ss")))
+        (when (fx> gpu-cnt max-gpu-ffi)
+          (set! leaks (cons (string-append "EXPLICIT_GPU_FFI_CAP_EXCEEDED: "
+                                           (number->string gpu-cnt) " > " (number->string max-gpu-ffi))
+                            leaks)))
+        (when (fx> ic-cnt max-ic-ffi)
+          (set! leaks (cons (string-append "EXPLICIT_INTERCONNECT_FFI_CAP_EXCEEDED: "
+                                           (number->string ic-cnt) " > " (number->string max-ic-ffi))
+                            leaks)))))
+    ;; 2b. Blind interconnect C11 header purity: zero OS mutexes, zero protocol/gossip/Shannon logic.
+    (let ((ic-hdr (string-append srcdir "/csrc/include/kont_interconnect_actuator.h")))
+      (when (file-exists? ic-hdr)
+        (call-with-input-file ic-hdr
+          (lambda (p)
+            (let lp ()
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (when (%sub-contains? ln "pthread_mutex")
+                    (set! leaks (cons "INTERCONNECT_HEADER_OS_MUTEX: kont_interconnect_actuator.h" leaks)))
+                  (lp))))))))
     ;; 3. Metal actuator: <= 1 `.m` TU, <= 4 modular files (< 800L each),
     ;;    zero hardcoded `kernel void` shaders, and zero hidden C/GCD `dispatch_apply`.
     (when (and (file-exists? metal-dir) (eq? (file-type metal-dir) 'directory))
@@ -153,9 +175,10 @@
           (set! leaks (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
                                            (number->string n-files) " > 4")
                             leaks)))))
-    ;; 4. Sole-edge FFI confinement across ALL 8 production planes:
-    ;;    only `runtime/substrate-bridge/blind-gpu-device-adapter.ss` may import `csrc/ffi`.
-    (let ((ffi-adapter-allowlist '("runtime/substrate-bridge/blind-gpu-device-adapter.ss")))
+    ;; 4. Dual-blind-edge FFI confinement across ALL 8 production planes:
+    ;;    only `blind-gpu-device-adapter.ss` and `blind-interconnect-adapter.ss` may import `csrc/ffi`.
+    (let ((ffi-adapter-allowlist '("runtime/substrate-bridge/blind-gpu-device-adapter.ss"
+                                   "runtime/substrate-bridge/blind-interconnect-adapter.ss")))
       (for-each
         (lambda (plane)
           (%for-each-ss (string-append srcdir "/" plane) plane

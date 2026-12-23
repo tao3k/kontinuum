@@ -105,7 +105,7 @@ E-core staging verification MUST reject any capsule with =risk_lcb_mnats > 105=,
 :CUSTOM_ID: jd-48-04-40
 :END:
 
-- Implementation Contract: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract]]
+- Implementation Modules: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][byzantine-epistemic-mesh.ss]], [[file:../../server/epistemic-plane/features/bucket-zero-gossip/objects.ss][bucket-zero-gossip/objects.ss]], [[file:../../server/epistemic-plane/features/bucket-zero-gossip/plane-bridge.ss][bucket-zero-gossip/plane-bridge.ss]], [[file:../../server/actor-protocol/features/staging-transport/federation-gossip-cadence.ss][federation-gossip-cadence.ss]], [[file:../../server/actor-protocol/features/staging-transport/ensemble-control-actor.ss][ensemble-control-actor.ss]]
 - Settlement Fixture: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/bucket-zero-byzantine-crdt-gossip-fabric.sysml][bucket-zero-byzantine-crdt-gossip-fabric.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]

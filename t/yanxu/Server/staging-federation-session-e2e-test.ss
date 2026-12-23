@@ -242,7 +242,7 @@
                (hres   (tri-backend-dispatch-result-handoff-result bres)))
           (check (staging-federation-dispatch-result-status r-fast) => 'ok)
           (check (staging-federation-dispatch-result-session-epoch r-fast) => 3)
-          (check (pd-staging-handoff-result-shannon-bytes-saved hres) => 18000)
+          (check (pd-staging-handoff-result-shannon-bytes-saved hres) => 17892)
           (check (pd-staging-handoff-result-gossip-piggybacked? hres) => #t))
 
         ;; 2e. Authenticated `bridge0` downgraded peer routes via `'ok-ip-escape` with `tb5-bridge-zero-bound == 0`.

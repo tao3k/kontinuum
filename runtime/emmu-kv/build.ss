@@ -17,6 +17,7 @@
         "delc-right-affine-algebra"
         "dtype-cluster-sampler"
         "durable-checkpoint-codec"
+        "staging-kv-codec"
         "emmu-attention-kernels"
         "epoch-continuation-ring"
         "fabric-residency-governor"

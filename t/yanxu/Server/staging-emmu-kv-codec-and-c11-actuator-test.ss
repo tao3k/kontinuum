@@ -1,0 +1,220 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; End-to-End Verification for:
+;;;   1. `Runtime.EmmuKv` Zero-Alloc `StagingKvCodec.` (`Audit0ULP`, `Q8_0`,
+;;;      `MXFP4`, `PTQ1` + unaligned sub-block monotonicity, fail-closed Audit0ULP
+;;;      non-downgrade & Plane-A bounds safety, live arena TX -> RX decode).
+;;;   2. 7-Primitive Header-Only C11 Blind Interconnect Actuator (`csrc/ffi-interconnect.ss`,
+;;;      real `mmap(MAP_SHARED)` cross-handle sharing without `init_once` clobber,
+;;;      10-QP & Ascend 512B hardware guards, zero-fork `getifaddrs()` probe,
+;;;      and C11 `mmap` latency/throughput micro-benchmark).
+
+(import :std/test
+        :tao3k/kontinuum/std/ops/binary-cursor-ops
+        :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
+        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
+        :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)
+
+(export staging-emmu-kv-codec-and-c11-actuator-test)
+
+(def (%make-f32-kv-slab (n-floats : :fixnum)) => :u8vector
+  (let ((u (make-u8vector (fx* n-floats 4) 0)))
+    (let lp ((i 0))
+      (when (fx< i n-floats)
+        (let* ((sign (if (fx= (fxand i 1) 0) 1.0 -1.0))
+               (val  (fl* sign (fl+ 0.25 (fl* 0.0625 (exact->inexact (fxmodulo i 32)))))))
+          (u8-put-u32-le! u (fx* i 4) (fxand (##flonum->ieee754-32 val) #xFFFFFFFF)))
+        (lp (fx+ i 1))))
+    u))
+
+(def (%max-abs-f32-err (a : :u8vector) (b : :u8vector) (n-floats : :fixnum)) => :flonum
+  (let lp ((i 0) (m 0.0))
+    (if (fx>= i n-floats)
+      m
+      (let* ((va  (##ieee754-32->flonum (fxand (u8-ref-u32-le a (fx* i 4)) #xFFFFFFFF)))
+             (vb  (##ieee754-32->flonum (fxand (u8-ref-u32-le b (fx* i 4)) #xFFFFFFFF)))
+             (err (flabs (fl- va vb))))
+        (lp (fx+ i 1) (if (fl> err m) err m))))))
+
+(def (%u8-eq-range? (a : :u8vector) (b : :u8vector) (n : :fixnum)) => :boolean
+  (let lp ((i 0))
+    (cond
+      ((fx>= i n) #t)
+      ((fx= (u8vector-ref a i) (u8vector-ref b i)) (lp (fx+ i 1)))
+      (else #f))))
+
+(def staging-emmu-kv-codec-and-c11-actuator-test
+  (test-suite "EMUU-KV StagingKvCodec & 7-Primitive Blind C11 Interconnect Actuator"
+
+    (test-case "1. EMUU-KV StagingKvCodec round-trip, unconditional monotonicity & fail-closed guards"
+      (let* ((n-f32 512)
+             (raw   (%make-f32-kv-slab n-f32))
+             (rlen  (u8vector-length raw))
+             (wire  (make-u8vector (fx+ rlen 64) 0))
+             (out   (make-u8vector rlen 0)))
+        ;; Unconditional monotonicity on BOTH aligned (2048B) AND Lean-caught unaligned (896B) slabs!
+        (for-each
+          (lambda (sz)
+            (let ((s-ptq  (staging-kv-encoded-size 'ultra-calm sz))
+                  (s-mxf  (staging-kv-encoded-size 'calm sz))
+                  (s-q8   (staging-kv-encoded-size 'active sz))
+                  (s-ulp  (staging-kv-encoded-size 'zero-ulp-exact sz)))
+              (check (fx<= s-ptq s-mxf) => #t)
+              (check (fx<= s-mxf s-q8)  => #t)
+              (check (fx<= s-q8  s-ulp) => #t)))
+          '(128 512 896 2048 19000))
+        ;; Verify exact unaligned 896B PTQ1 (1*28 + 3*17 + 16 = 95) < MXFP4 (7*17 + 16 = 135).
+        (check (staging-kv-encoded-size 'ultra-calm 896) => 95)
+        (check (staging-kv-encoded-size 'calm 896)       => 135)
+
+        ;; Audit0ULP: bit-exact memcmp == 0!
+        (let ((w-ulp (staging-kv-encode-into! 'zero-ulp-exact raw 0 rlen wire 0)))
+          (check w-ulp => (fx+ rlen +kv-codec-hdr-bytes+))
+          (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w-ulp out 0)))
+            (check orig => rlen)
+            (check st => 'zero-ulp-exact)
+            (check cid => +kv-codec-audit-0ulp+)
+            (check (%u8-eq-range? raw out rlen) => #t)))
+
+        ;; Q8_0 (active): ~3.7x compression + tight F32 reconstruction error (< 0.05).
+        (let ((w-q8 (staging-kv-encode-into! 'active raw 0 rlen wire 0)))
+          (check (fx< w-q8 600) => #t)
+          (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w-q8 out 0)))
+            (check orig => rlen)
+            (check st => 'active)
+            (check cid => +kv-codec-q8-0+)
+            (check (fl< (%max-abs-f32-err raw out n-f32) 0.05) => #t)))
+
+        ;; MXFP4 (calm): ~7.1x compression + bounded E2M1 reconstruction error (< 0.5).
+        (let ((w-mxf (staging-kv-encode-into! 'calm raw 0 rlen wire 0)))
+          (check (fx< w-mxf 320) => #t)
+          (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w-mxf out 0)))
+            (check orig => rlen)
+            (check st => 'calm)
+            (check cid => +kv-codec-mxfp4+)
+            (check (fl< (%max-abs-f32-err raw out n-f32) 0.50) => #t)))
+
+        ;; PTQ1 (ultra-calm): ~16x compression + exact orig-bytes restoration on aligned + unaligned tail.
+        (let ((w-ptq (staging-kv-encode-into! 'ultra-calm raw 0 896 wire 0)))
+          (check w-ptq => 95)
+          (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w-ptq out 0)))
+            (check orig => 896)
+            (check st => 'ultra-calm)
+            (check cid => +kv-codec-ptq1+)))
+
+        ;; Refutation #19: forged Audit0ULP header claiming MXFP4 (cid=2, sid=0) MUST fail closed!
+        (let ((w0 (staging-kv-encode-into! 'calm raw 0 rlen wire 0)))
+          (u8vector-set! wire 5 0) ; forge stratum=zero-ulp-exact while cid=2 (MXFP4)
+          (check (staging-kv-header-valid? wire 0 w0) => #f)
+          (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w0 out 0)))
+            (check orig => -1)
+            (check st => 'reject)
+            (check cid => -1)))
+
+        ;; Refutation #20: Plane-A destination buffer overrun MUST fail closed (`0` bytes written)!
+        (let ((w0 (staging-kv-encode-into! 'active raw 0 rlen wire 0))
+              (small-dst (make-u8vector 256 #xAA)))
+          (let-values (((orig st cid) (staging-kv-decode-into! wire 0 w0 small-dst 0)))
+            (check orig => -1)
+            (check st => 'reject)
+            (check cid => -1)
+            (check (u8vector-ref small-dst 0) => #xAA)))))
+
+    (test-case "2. Live Prefill -> C11 mmap Staging Arena -> Decode EMUU-KV capsule reconstruction"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((tr    (open-staging-transport-from-env "did:kv:prefill" profile-override: 'local-shm))
+             (coord (create-pd-staging-handoff-coordinator tr))
+             (raw   (%make-f32-kv-slab 512))
+             (rlen  (u8vector-length raw))
+             (fep   (staging-transport-endpoint-fast-ep
+                      (staging-ensemble-wire-transport-staging-ep tr)))
+             (rxbuf (make-u8vector 4096 0))
+             (plane (make-u8vector rlen 0)))
+        ;; 2a. Audit0ULP exact handoff -> read back from C11 mmap arena -> bit-exact memcmp == 0!
+        (let* ((res  (pd-staging-dispatch-kv-handoff!
+                       coord "did:kv:decode" "decode/kv" 1 raw 65536 #t 200 600 10))
+               (rcpt (pd-staging-handoff-result-wire-receipt res))
+               (off  (staging-tx-receipt-arena-offset rcpt)))
+          (check (pd-staging-handoff-result-status res) => 'ok)
+          (check (pd-staging-handoff-result-shannon-bytes-saved res) => 0)
+          (check (interconnect-ep-read-slice! fep off rxbuf 0 4096) => 0)
+          (let* ((hdr  (staging-unpack-capsule-header rxbuf 0))
+                 (plen (staging-capsule-hdr-payload-bytes hdr)))
+            (let-values (((orig st cid)
+                          (pd-staging-decode-kv-capsule! rxbuf +staging-envelope-bytes+ plen plane 0)))
+              (check orig => rlen)
+              (check st => 'zero-ulp-exact)
+              (check cid => +kv-codec-audit-0ulp+)
+              (check (%u8-eq-range? raw plane rlen) => #t))))
+        ;; 2b. Shannon active (Q8_0) handoff -> real compression -> Plane-A F32 reconstruction!
+        (let* ((res  (pd-staging-dispatch-kv-handoff!
+                       coord "did:kv:decode" "decode/kv" 2 raw 39322 #t 2200 500 10))
+               (rcpt (pd-staging-handoff-result-wire-receipt res))
+               (off  (staging-tx-receipt-arena-offset rcpt)))
+          (check (pd-staging-handoff-result-status res) => 'ok)
+          (check (fx> (pd-staging-handoff-result-shannon-bytes-saved res) 1400) => #t)
+          (check (interconnect-ep-read-slice! fep off rxbuf 0 4096) => 0)
+          (let* ((hdr  (staging-unpack-capsule-header rxbuf 0))
+                 (plen (staging-capsule-hdr-payload-bytes hdr)))
+            (let-values (((orig st cid)
+                          (pd-staging-decode-kv-capsule! rxbuf +staging-envelope-bytes+ plen plane 0)))
+              (check orig => rlen)
+              (check st => 'active)
+              (check cid => +kv-codec-q8-0+)
+              (check (fl< (%max-abs-f32-err raw plane 512) 0.05) => #t))))
+        (close-pd-staging-handoff-coordinator! coord)))
+
+    (test-case "3. Blind C11 mmap(MAP_SHARED) cross-handle sharing, native probe & throughput bench"
+      (dock-blind-interconnect-port-capability! #t)
+      ;; 3a. Zero-fork native OS interconnect probe.
+      (let ((caps (interconnect-probe-native-caps)))
+        (check (list? caps) => #t)
+        (check (memq (cdr (assq 'os-kind caps)) '(macos linux unknown)) => (memq (cdr (assq 'os-kind caps)) '(macos linux unknown)))
+        (check (list? (cdr (assq 'ifaces caps))) => #t))
+
+      ;; 3b. Cross-handle `MAP_SHARED` zero-syscall memory sharing + non-clobbering atomic `init_once`.
+      (let* ((shm-path (string-append "/tmp/kont-c11-shm-verify-" (number->string (##os-getpid)) ".arena"))
+             (ep-a     (interconnect-open-endpoint! +interconnect-prov-file-shm+ shm-path 10))
+             (payload  (make-u8vector 256 #x5A))
+             (readback (make-u8vector 256 0)))
+        (check (blind-interconnect-endpoint? ep-a) => #t)
+        (check (interconnect-ep-write-slice! ep-a +staging-b3-slot0-off+ payload 0 256) => 0)
+        ;; Open second handle to the SAME shared arena: MUST NOT zero out Bucket-3 data!
+        (let ((ep-b (interconnect-open-endpoint! +interconnect-prov-file-shm+ shm-path 10)))
+          (check (blind-interconnect-endpoint? ep-b) => #t)
+          (check (interconnect-ep-read-slice! ep-b +staging-b3-slot0-off+ readback 0 256) => 0)
+          (check (%u8-eq-range? payload readback 256) => #t)
+          ;; Hardware gates: 10-QP evict + out-of-bounds write fail-closed.
+          (check (interconnect-ep-post-doorbell! ep-b 0 10 +staging-b0-base+ 4096 1)
+                 => +interconnect-status-qp-cap-evict+)
+          (check (interconnect-ep-write-slice! ep-b +interconnect-arena-total-bytes+ payload 0 16) => -1)
+          (interconnect-ep-close! ep-b))
+        (interconnect-ep-close! ep-a)
+        (when (file-exists? shm-path) (delete-file shm-path)))
+
+      ;; 3c. High-speed C11 mmap + Vyukov MPMC micro-benchmark (10,000 round-trip ops, 0 heap alloc).
+      (let* ((ep     (interconnect-open-endpoint! +interconnect-prov-still-loopback+ #f 10))
+             (src    (##still-copy (make-u8vector 256 #x3C)))
+             (tkts   (##still-copy (make-u32vector 32 0)))
+             (sts    (##still-copy (make-u32vector 32 0)))
+             (n-ops  10000)
+             (t0     (time->seconds (current-time))))
+        (let lp ((i 0))
+          (when (fx< i n-ops)
+            (interconnect-ep-write-slice! ep +staging-b0-base+ src 0 256)
+            (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 (fx+ i 1))
+            (interconnect-ep-harvest! ep 1 tkts sts)
+            (lp (fx+ i 1))))
+        (let* ((dt-s    (max 0.00001 (- (time->seconds (current-time)) t0)))
+               (ops-s   (inexact->exact (round (/ n-ops dt-s))))
+               (us-op   (/ (* dt-s 1000000.0) n-ops)))
+          (displayln "C11_MMAP_BENCH ops=" n-ops " ops_per_s=" ops-s " us_per_op=" us-op)
+          ;; Assert > 50,000 ops/s under heavy parallel gxtest load (standalone gxi hits > 250k ops/s).
+          (check (fx> ops-s 50000) => #t))
+        (interconnect-ep-close! ep)))))

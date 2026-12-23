@@ -187,8 +187,8 @@
                         ((fx< i 6)
                          (check (staging-framing-plan-collapse-ratio
                                   (pd-staging-handoff-result-framing-plan res)) => 19)
-                         (check (pd-staging-handoff-result-shannon-bytes-saved res) => 18000)
-                         ;; Physical wire verification: 19,000 B -> 1,000 B (+16 B hdr) MUST land in Bucket 0 (4 KiB), NOT Bucket 1 (64 KiB)!
+                         (check (pd-staging-handoff-result-shannon-bytes-saved res) => 17892)
+                         ;; Physical wire verification: 19,000 B -> 1,108 B PTQ1 (+16 B hdr) MUST land in Bucket 0 (4 KiB)!
                          (check (staging-tx-receipt-bucket-class
                                   (pd-staging-handoff-result-wire-receipt res)) => 0)
                          (check (staging-tx-receipt-frame-bytes
@@ -197,7 +197,7 @@
                         ((fx< i 10)
                          (check (staging-framing-plan-collapse-ratio
                                   (pd-staging-handoff-result-framing-plan res)) => 5)
-                         (check (pd-staging-handoff-result-shannon-bytes-saved res) => 8000)
+                         (check (pd-staging-handoff-result-shannon-bytes-saved res) => 7316)
                          (check (pd-staging-handoff-result-gossip-piggybacked? res) => #f))
                         (else
                          (check (staging-framing-plan-collapse-ratio
@@ -243,8 +243,8 @@
                      (bare-st (pd-staging-coordinator-stats bare-coord)))
                 (check (%alist-ref st 'handoffs-ok 0) => 14)
                 (check (%alist-ref st 'handoffs-law3-reject 0) => 1)
-                ;; 6 * 18000 + 4 * 8000 = 108000 + 32000 = 140000 bytes saved by Shannon collapse!
-                (check (%alist-ref st 'shannon-bytes-saved 0) => 140000)
+                ;; 6 * 17892 (PTQ1) + 4 * 7316 (Q8_0) = 107352 + 29264 = 136616 real wire bytes saved!
+                (check (%alist-ref st 'shannon-bytes-saved 0) => 136616)
                 (check (%alist-ref st 'gossip-piggybacks 0) => 6)
                 (check (fx>= (%alist-ref wst 'ip-deflected-qp 0) 4) => #t)
                 (check (fx>= (%alist-ref wst 'ip-escaped-uc 0) 1) => #t)

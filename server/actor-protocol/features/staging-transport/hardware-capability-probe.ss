@@ -39,7 +39,8 @@
                  +interconnect-prov-still-loopback+
                  +interconnect-prov-file-shm+
                  +interconnect-prov-ibverbs-uc+
-                 +interconnect-prov-ascend-p2p+)
+                 +interconnect-prov-ascend-p2p+
+                 interconnect-probe-native-caps)
         "./ensemble-wire-adapter.ss"
         "./pd-staging-handoff.ss"
         "./control-plane-handshake.ss")
@@ -251,28 +252,39 @@
            (else
             (%make-local-shm-cap in.shm-path qlim #t 'auto-local-shm-fallback))))))))
 
-;; Collect sanitized hardware probe input via Tier-1 `HostEnvCap.` & `HostOsTelemetryCap.`
-;; (ZERO C/FFI, ZERO subprocess forks, 100% hermetic-testable).
+;; Collect sanitized hardware probe input via Tier-1 `HostEnvCap.` & native zero-fork
+;; `interconnect-probe-native-caps` (ZERO C/FFI in server, ZERO subprocess forks, hermetic).
 (def (collect-host-staging-hardware-input
        profile-override: (profile-override : :t := #f)
        path-override: (path-override : :t := #f)) => staging-hardware-probe-input
-  (let* ((os-k      (host-os-port-kind))
-         (req-raw   (or profile-override (host-env-get "KONTINUUM_STAGING_PROFILE" #f)))
-         (shm-path  (or path-override (host-env-get "KONTINUUM_STAGING_TRANSPORT_PATH" #f)))
+  (let* ((os-k       (host-os-port-kind))
+         (req-raw    (or profile-override (host-env-get "KONTINUUM_STAGING_PROFILE" #f)))
+         (shm-path   (or path-override (host-env-get "KONTINUUM_STAGING_TRANSPORT_PATH" #f)))
          (ifaces-env (host-env-get "KONTINUUM_STAGING_IFACES" #f))
-         (ifaces    (%split-ifaces-csv ifaces-env))
-         (gid-idx   (%parse-nonneg-fx-env (host-env-get "KONTINUUM_STAGING_GID_INDEX" #f) 0))
-         (ib-imm?   (%parse-bool-env (host-env-get "KONTINUUM_STAGING_IB_IMM" #f) #f))
-         (die-id    (%parse-nonneg-fx-env (host-env-get "KONTINUUM_STAGING_ASCEND_DIE" #f) 0))
-         (plane-raw (host-env-get "KONTINUUM_STAGING_ASCEND_PLANE" #f))
-         (plane-sym (if (and (string? plane-raw) (fx> (string-length (str-trim plane-raw)) 0))
-                      (string->symbol (str-trim plane-raw))
-                      'hixl-plane-f))
-         (npu-env   (host-env-get "KONTINUUM_STAGING_ASCEND_NPU" #f))
-         (npu-pres? (if (string? npu-env)
-                      (%parse-bool-env npu-env #f)
-                      (and (eq? os-k 'linux) (file-exists? "/dev/davinci0"))))
-         (qpl-ov    (%parse-nonneg-fx-env (host-env-get "KONTINUUM_STAGING_QP_LIMIT" #f) 0)))
+         (native-cap (and (not (string? ifaces-env)) (interconnect-probe-native-caps)))
+         (native-os  (let ((p (and (list? native-cap) (assq 'os-kind native-cap))))
+                       (and p (cdr p))))
+         (native-ib? (let ((p (and (list? native-cap) (assq 'sysfs-infiniband? native-cap))))
+                       (and p (cdr p) #t)))
+         (native-ifs (let ((p (and (list? native-cap) (eq? native-os os-k)
+                                   (or (not (eq? os-k 'linux)) native-ib?)
+                                   (assq 'ifaces native-cap))))
+                       (if (and p (list? (cdr p))) (cdr p) '())))
+         (ifaces     (if (string? ifaces-env) (%split-ifaces-csv ifaces-env) native-ifs))
+         (gid-idx    (%parse-nonneg-fx-env (host-env-get "KONTINUUM_STAGING_GID_INDEX" #f) 0))
+         (ib-imm?    (%parse-bool-env (host-env-get "KONTINUUM_STAGING_IB_IMM" #f) #f))
+         (die-id     (%parse-nonneg-fx-env (host-env-get "KONTINUUM_STAGING_ASCEND_DIE" #f) 0))
+         (plane-raw  (host-env-get "KONTINUUM_STAGING_ASCEND_PLANE" #f))
+         (plane-sym  (if (and (string? plane-raw) (fx> (string-length (str-trim plane-raw)) 0))
+                       (string->symbol (str-trim plane-raw))
+                       'hixl-plane-f))
+         (npu-env    (host-env-get "KONTINUUM_STAGING_ASCEND_NPU" #f))
+         (npu-nat?   (let ((p (and (list? native-cap) (assq 'ascend-npu-present? native-cap))))
+                       (and p (cdr p) #t)))
+         (npu-pres?  (if (string? npu-env)
+                       (%parse-bool-env npu-env #f)
+                       (or npu-nat? (and (eq? os-k 'linux) (file-exists? "/dev/davinci0")))))
+         (qpl-ov     (%parse-nonneg-fx-env (host-env-get "KONTINUUM_STAGING_QP_LIMIT" #f) 0)))
     (make-staging-hardware-probe-input
       os-k req-raw ifaces gid-idx ib-imm? die-id plane-sym npu-pres? shm-path qpl-ov)))
 

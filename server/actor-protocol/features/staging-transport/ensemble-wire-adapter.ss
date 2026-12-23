@@ -23,6 +23,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
+                 staging-kv-encoded-size staging-kv-encode-into!)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+
                  +interconnect-prov-still-loopback+)
@@ -48,6 +50,8 @@
   staging-wire-transport-peer-slot
   staging-wire-transport-send-raw-slab-receipt!
   staging-wire-transport-send-raw-slab-async!
+  staging-wire-transport-send-encoded-kv-receipt!
+  staging-wire-transport-send-encoded-kv-async!
   staging-wire-transport-send-shannon-capsule!
   staging-wire-transport-send-shannon-capsule-async!
   staging-wire-transport-last-receipt
@@ -209,13 +213,19 @@
         slot))))
 
 ;; Shared 16B-prefixed raw-slab frame packer (zero-length `subu8vector-move!` is an O(1) no-op).
-(def (%pack-raw-slab-frame!
+(def (%stamp-raw-slab-prefix!
        (buf : :u8vector) (stream-id : :fixnum) (block-idx : :fixnum)
-       (thash : :fixnum) (raw-bytes : :u8vector) (rlen : :fixnum)) => :void
+       (thash : :fixnum) (payload-len : :fixnum)) => :void
   (u8-put-u32-le! buf 0 (fxand stream-id #xFFFFFFFF))
   (u8-put-u32-le! buf 4 (fxand block-idx #xFFFFFFFF))
   (u8-put-u32-le! buf 8 thash)
-  (u8-put-u32-le! buf 12 rlen)
+  (u8-put-u32-le! buf 12 payload-len)
+  (void))
+
+(def (%pack-raw-slab-frame!
+       (buf : :u8vector) (stream-id : :fixnum) (block-idx : :fixnum)
+       (thash : :fixnum) (raw-bytes : :u8vector) (rlen : :fixnum)) => :void
+  (%stamp-raw-slab-prefix! buf stream-id block-idx thash rlen)
   (subu8vector-move! raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)
   (void))
 
@@ -292,6 +302,84 @@
                 (else
                  (atomic-fxbox-fetch-add! t.raw-slabs-sent-af 1 (memory-order relaxed))
                  rcpt)))))))))
+
+;; Zero-allocation Shannon-stratified KV capsule TX: encodes `raw-bytes` via `StagingKvCodec.`
+;; directly into a pooled `tx-scratch-pool` buffer (0 intermediate `subu8vector` allocations).
+;; Returns `(values rcpt encoded-bytes)`.
+(def (staging-wire-transport-send-encoded-kv-receipt!
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string) (actor-name : :string) (tag : :string)
+       (stream-id : :fixnum) (block-idx : :fixnum)
+       (stratum : :symbol) (raw-bytes : :u8vector)
+       (peer-slot-override : :t := #f))
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let* ((slot  (%resolve-effective-slot tr peer-did peer-slot-override))
+           (rlen  (u8vector-length raw-bytes))
+           (elen  (staging-kv-encoded-size stratum rlen))
+           (tlen  (fx+ +staging-raw-slab-prefix-bytes+ elen))
+           (thash (%staging-wire-tag-hash32 tag))
+           (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
+      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool tlen)))
+        (with-cleanup-fast
+          (when pooled? (slab-pool-release! t.tx-scratch-pool buf))
+          (let ((written (staging-kv-encode-into! stratum raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)))
+            (when (fx< written 0)
+              (error "staging-ensemble-wire-transport: fail-closed KV encode failed" stratum rlen))
+            (%stamp-raw-slab-prefix! buf stream-id block-idx thash written)
+            (let ((rcpt (staging-transport-send-capsule!
+                          t.staging-ep +staging-kind-pd-capsule+ slot 1 eseq 0
+                          buf (fx+ +staging-raw-slab-prefix-bytes+ written) 0 0)))
+              (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
+              (if (eq? (staging-tx-receipt-route rcpt) 'rejected)
+                (error "staging-ensemble-wire-transport: fail-closed encoded KV send rejected"
+                       peer-did actor-name (staging-tx-receipt-status rcpt))
+                (begin
+                  (atomic-fxbox-fetch-add! t.raw-slabs-sent-af 1 (memory-order relaxed))
+                  (values rcpt written))))))))))
+
+;; Zero-pinned-carrier SRFI-226 async Shannon KV capsule TX (`0` intermediate heap copies).
+;; Returns `(values rcpt encoded-bytes)`.
+(def (staging-wire-transport-send-encoded-kv-async!
+       (tr : staging-ensemble-wire-transport)
+       (peer-did : :string) (actor-name : :string) (tag : :string)
+       (stream-id : :fixnum) (block-idx : :fixnum)
+       (stratum : :symbol) (raw-bytes : :u8vector)
+       (on-ticket-armed : :t := #f)
+       (peer-slot-override : :t := #f))
+  (using (t tr :- staging-ensemble-wire-transport)
+    (let* ((slot  (%resolve-effective-slot tr peer-did peer-slot-override))
+           (rlen  (u8vector-length raw-bytes))
+           (elen  (staging-kv-encoded-size stratum rlen))
+           (tlen  (fx+ +staging-raw-slab-prefix-bytes+ elen))
+           (thash (%staging-wire-tag-hash32 tag))
+           (eseq  (atomic-fxbox-fetch-add! t.epoch-seq-af 1 (memory-order acquire-release))))
+      (let-values (((buf pooled?) (slab-pool-acquire! t.tx-scratch-pool tlen)))
+        (let* ((rel-af (and pooled? (make-atomic-fxbox 0)))
+               (release-once!
+                 (lambda ()
+                   (when (and rel-af
+                              (fx= (atomic-fxbox-compare-and-swap!
+                                     rel-af 0 1 (memory-order acquire-release)) 0))
+                     (slab-pool-release! t.tx-scratch-pool buf)))))
+          (with-cleanup-fast
+            (release-once!)
+            (let ((written (staging-kv-encode-into! stratum raw-bytes 0 rlen buf +staging-raw-slab-prefix-bytes+)))
+              (when (fx< written 0)
+                (error "staging-ensemble-wire-transport: fail-closed async KV encode failed" stratum rlen))
+              (%stamp-raw-slab-prefix! buf stream-id block-idx thash written)
+              (let ((rcpt (staging-nm-async-send-capsule!
+                            t.nm-scheduler +staging-kind-pd-capsule+ slot 1 eseq 0
+                            buf (fx+ +staging-raw-slab-prefix-bytes+ written)
+                            0 0 on-ticket-armed release-once!)))
+                (atomic-box-set! t.last-receipt-ab rcpt (memory-order release))
+                (cond
+                  ((eq? (staging-tx-receipt-status rcpt) 'cancelled) (values rcpt 0))
+                  ((eq? (staging-tx-receipt-route rcpt) 'rejected)
+                   (error "staging-ensemble-wire-transport: fail-closed async encoded KV send rejected"
+                          peer-did actor-name (staging-tx-receipt-status rcpt)))
+                  (else
+                   (atomic-fxbox-fetch-add! t.raw-slabs-sent-af 1 (memory-order relaxed))
+                   (values rcpt written)))))))))))
 
 ;; Zero-shackle `EnsembleWireTransport-send-raw-slab!` over the 32 MiB 4-bucket staging ring.
 (def (%wire-send-raw-slab!

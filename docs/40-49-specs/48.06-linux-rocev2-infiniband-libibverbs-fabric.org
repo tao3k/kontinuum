@@ -114,8 +114,8 @@ Linux =libibverbs= lanes MUST maintain =pfcDeadlockCount == 0=, =qpMutexCount ==
 :CUSTOM_ID: jd-48-06-50
 :END:
 
-- Implementation Contract: [[file:../../runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel][runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel]]
-- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- Implementation Modules: [[file:../../server/actor-protocol/features/staging-transport/tri-backend-controller.ss::roce-enqueue-wr-coalesced!][tri-backend-controller.ss]] (Roofline-driven chained-WR coalescing, post-Law-3 zero-phantom MMIO, Audit0ULP-preserving ECN/PFC tightening), [[file:../../server/actor-protocol/features/staging-transport/federation-gossip-cadence.ss][federation-gossip-cadence.ss]], [[file:../../server/actor-protocol/features/staging-transport/hardware-capability-probe.ss][hardware-capability-probe.ss]] (=/sys/class/infiniband= gate), [[file:../../csrc/include/kont_interconnect_actuator.h][kont_interconnect_actuator.h]] (=KONTINUUM_HAVE_VERBS=), [[file:../../runtime/residency/features/ensemble-peer-tx/tx.ss::peer-channel][peer-channel]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]] (=roce_coalescing_buffer_conserves_wrs_and_amortizes_doorbells=, =law3_rejected_capsule_emits_zero_roce_doorbells=, Refutations #17–#18)
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/linux-roce-infiniband-fabric.sysml][linux-roce-infiniband-fabric.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
 - Emitted Quint Spec: [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]]

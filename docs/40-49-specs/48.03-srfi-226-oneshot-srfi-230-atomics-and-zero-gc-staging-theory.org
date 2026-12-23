@@ -125,7 +125,7 @@ Fabric fiber suspension MUST run with 0 STW GC triggers, 0 movable-heap DMA poin
 :CUSTOM_ID: jd-48-03-50
 :END:
 
-- Implementation Contract: [[file:../../std/ops/control-ops.ss::shift-one-shot-to-control-prompt][std/ops/control-ops.ss::shift-one-shot-to-control-prompt]]
+- Implementation Modules: [[file:../../std/ops/control-ops.ss::shift-one-shot-to-control-prompt][control-ops.ss]] (=with-cleanup-fast=), [[file:../../runtime/concurrency/features/oneshot-io-ticket/objects.ss][oneshot-io-ticket/objects.ss]], [[file:../../server/actor-protocol/features/staging-transport/nm-async-scheduler.ss][nm-async-scheduler.ss]], [[file:../../server/actor-protocol/features/staging-transport/pd-tree-race.ss][pd-tree-race.ss]], [[file:../../server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss][cluster-staging-bridge.ss]] (upstream Gambit SRFI-226 defect tracked at =tao3k/gambit#17=)
 - Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/srfi-oneshot-atomics-zero-gc-staging.sysml][srfi-oneshot-atomics-zero-gc-staging.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/Srfi226OneshotRedTeamSpec.lean][Srfi226OneshotRedTeamSpec.lean]]

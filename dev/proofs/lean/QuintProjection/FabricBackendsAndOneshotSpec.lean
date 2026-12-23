@@ -163,6 +163,16 @@ def mutantRoceCoalesceDropsPendingOnEscape : QntSpec :=
     (QntSpec.replaceActionUpdate "flushRoceCoalescedDoorbell"
       "roceWrsPosted" (v "roceWrsPosted"))
 
+def mutantKvCodecForgedAudit0UlpDowngrade : QntSpec :=
+  mkOracleMutant positiveSpec "neg_kv_codec_forged_audit0ulp_downgrade"
+    (QntSpec.replaceActionUpdate "stepEmmuKvCodecRoundTrip"
+      "kvCodecAudit0UlpDowngrades" (.int 1))
+
+def mutantKvCodecDecodePlaneAOverrun : QntSpec :=
+  mkOracleMutant positiveSpec "neg_kv_codec_decode_plane_a_overrun"
+    (QntSpec.replaceActionUpdate "stepEmmuKvCodecRoundTrip"
+      "kvCodecPlaneAOverruns" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -243,6 +253,16 @@ theorem mutantRoceCoalesceDropsPendingOnEscape_preserves_oracle :
     mutantRoceCoalesceDropsPendingOnEscape.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantKvCodecForgedAudit0UlpDowngrade_preserves_oracle :
+    mutantKvCodecForgedAudit0UlpDowngrade.vars = positiveSpec.vars ∧
+    mutantKvCodecForgedAudit0UlpDowngrade.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantKvCodecDecodePlaneAOverrun_preserves_oracle :
+    mutantKvCodecDecodePlaneAOverrun.vars = positiveSpec.vars ∧
+    mutantKvCodecDecodePlaneAOverrun.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -253,7 +273,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing & Post-Law-3 Zero-Phantom MMIO + 16 kernel-checked delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO & EMUU-KV StagingKvCodec + 18 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -271,7 +291,9 @@ def artifact : QntArtifact where
       mutantCongestionTighteningDegradesAudit0Ulp,
       mutantBridge0IgnoresSlotOverrideLeaksUc,
       mutantRoceDoorbellBeforeLaw3PhantomMmio,
-      mutantRoceCoalesceDropsPendingOnEscape ]
+      mutantRoceCoalesceDropsPendingOnEscape,
+      mutantKvCodecForgedAudit0UlpDowngrade,
+      mutantKvCodecDecodePlaneAOverrun ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

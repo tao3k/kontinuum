@@ -106,7 +106,7 @@
             (check (tri-backend-dispatch-result-hardware-route d-uc) => 'uc-direct)
             (check (tri-backend-dispatch-result-peer-slot d-uc) => 0)
             (check (pd-staging-handoff-result-shannon-bytes-saved
-                     (tri-backend-dispatch-result-handoff-result d-uc)) => 18000))
+                     (tri-backend-dispatch-result-handoff-result d-uc)) => 17892))
           (let ((d-br (tri-backend-dispatch-pd-kv!
                         ctrl coord "did:tb5:p10" "decode/kv" 1 slab 32768 #t 400 500 10
                         iface-name: "bridge0")))

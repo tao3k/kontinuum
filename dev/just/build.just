@@ -80,9 +80,11 @@ verify-portable-c11:
     printf '%s\n' \
       '#include <assert.h>' '#include <stdio.h>' \
       '#include "kont_gpu_device.h"' '#include "kont_gpu_dispatch.h"' \
+      '#include "kont_interconnect_actuator.h"' \
       '#include "kont_silicon_concurrency.h"' '#include "kont_container_bounds.h"' \
       '#include "kont_hotpath_kernels.h"' \
       '_Static_assert(sizeof(kont_gpu_dispatch_t) == 256, "256B blind GPU dispatch tape");' \
+      '_Static_assert(sizeof(kont_ic_desc_t) == 16, "16B blind interconnect descriptor");' \
       'int main(void) {' \
       '  assert(kont_gguf_cursor_can_advance(16, 64, 48) == 1);' \
       '  assert(kont_gguf_cursor_can_advance(16, 64, 49) == 0);' \

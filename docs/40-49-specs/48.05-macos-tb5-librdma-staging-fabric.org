@@ -124,8 +124,8 @@ macOS TB5 =librdma= endpoints MUST maintain =mrCount == 1=, =activeUcQps <= 10=,
 :CUSTOM_ID: jd-48-05-50
 :END:
 
-- Implementation Contract: [[file:../../runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host][runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host]]
-- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- Implementation Modules: [[file:../../server/actor-protocol/features/staging-transport/tri-backend-controller.ss][tri-backend-controller.ss]], [[file:../../server/actor-protocol/features/staging-transport/hardware-capability-probe.ss][hardware-capability-probe.ss]], [[file:../../server/actor-protocol/features/staging-transport/federation-session.ss][federation-session.ss]], [[file:../../csrc/include/kont_interconnect_actuator.h][kont_interconnect_actuator.h]] (=KONTINUUM_HAVE_VERBS= / =getifaddrs= =rdma_en*= probe), [[file:../../runtime/residency/features/ensemble-host/host.ss::ensemble-actor-host][ensemble-actor-host]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]] (=neg_tb_five_mr_exhaustion_leak=, =neg_bridge0_ignores_slot_override_leaks_uc=)
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/macos-tb-five-librdma-fabric.sysml][macos-tb-five-librdma-fabric.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
 - Emitted Quint Spec: [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]]

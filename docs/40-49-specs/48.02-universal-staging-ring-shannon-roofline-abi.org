@@ -115,11 +115,16 @@ Every bucket class MUST allocate slots via an independent free-slot bitmap (zero
 :CUSTOM_ID: jd-48-02-40
 :END:
 
-- Implementation Contract: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][std/contracts/roofline.ss::RooflineContractMixin.]]
-- Settlement Fixture: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
+- Implementation Contracts & Landed Modules:
+  - Tier-1 Contracts: [[file:../../std/contracts/blind-interconnect-port-capability.ss::BlindInterconnectPortCap.][blind-interconnect-port-capability.ss]], [[file:../../std/contracts/rate-distortion.ss::RateDistortionContractMixin.][rate-distortion.ss]], [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][roofline.ss]]
+  - Header-Only Blind C11 Interconnect Actuator (7 primitives, 0 =.c= files): [[file:../../csrc/include/kont_interconnect_actuator.h][kont_interconnect_actuator.h]], [[file:../../csrc/ffi-interconnect.ss][ffi-interconnect.ss]], [[file:../../runtime/substrate-bridge/blind-interconnect-adapter.ss][blind-interconnect-adapter.ss]]
+  - EMUU-KV Zero-Alloc Shannon Codec (=Audit0ULP=/=Q8_0=/=MXFP4=/=PTQ1=): [[file:../../runtime/emmu-kv/staging-kv-codec.ss::StagingKvCodec.][runtime/emmu-kv/staging-kv-codec.ss]]
+  - Staging Arena & Transport Plane: [[file:../../kernel/ring-buffer/features/staging-arena/objects.ss][staging-arena/objects.ss]], [[file:../../server/actor-protocol/features/staging-transport/ensemble-wire-adapter.ss][ensemble-wire-adapter.ss]], [[file:../../server/actor-protocol/features/staging-transport/pd-staging-handoff.ss][pd-staging-handoff.ss]], [[file:../../server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss][cluster-staging-bridge.ss]]
+  - 128B Zero-Alloc Telemetry Sink (=still-telemetry-sink=): [[file:../../server/actor-protocol/features/staging-transport/pd-staging-handoff.ss::make-staging-transport-telemetry-sink][make-staging-transport-telemetry-sink]] & [[file:../../server/actor-protocol/serve-ensemble.ss][serve-ensemble.ss]]
+- Settlement Fixtures: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]], [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]] (Section 10: =staging_kv_codec_monotonic_and_audit0ulp_inviolable=, =dual_blind_edge_ffi_boundary_bounded=, Refutations #19–#20)
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/universal-staging-ring-shannon-roofline.sysml][universal-staging-ring-shannon-roofline.sysml]]
-- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]
-- Emitted Quint Specification: [[file:../../dev/proofs/quint/universal_staging_ring_fabric_spec.qnt][universal_staging_ring_fabric_spec.qnt]]
+- LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]], [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
+- Emitted Quint Specifications: [[file:../../dev/proofs/quint/universal_staging_ring_fabric_spec.qnt][universal_staging_ring_fabric_spec.qnt]], [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]] (18/18 red-team mutants)
 - Primary Literature:
   1. C. E. Shannon, *"A Mathematical Theory of Communication"* (Source Coding Theorem / First Law), Bell System Technical Journal 1948; T. Berger, *Rate Distortion Theory*, 1971.
   2. S. Williams, A. Waterman, D. Patterson, *"Roofline: An Insightful Visual Performance Model for Multicore Architectures"*, CACM 2009.

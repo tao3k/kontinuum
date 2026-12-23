@@ -116,8 +116,8 @@ Huawei Ascend DaVinci P2P lanes MUST maintain =planeContentionCount == 0=, =sub5
 :CUSTOM_ID: jd-48-07-50
 :END:
 
-- Implementation Contract: [[file:../../profiles/platforms/ascend-cube.ss::AscendCubeMachine.][profiles/platforms/ascend-cube.ss::AscendCubeMachine.]]
-- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
+- Implementation Modules: [[file:../../server/actor-protocol/features/staging-transport/tri-backend-controller.ss][tri-backend-controller.ss]], [[file:../../server/actor-protocol/features/staging-transport/hardware-capability-probe.ss][hardware-capability-probe.ss]] (=/dev/davinci0= & Plane-F isolation gate), [[file:../../csrc/include/kont_interconnect_actuator.h][kont_interconnect_actuator.h]] (512B hardware alignment gate & =KONTINUUM_HAVE_ASCEND_P2P=), [[file:../../profiles/platforms/ascend-cube.ss::AscendCubeMachine.][AscendCubeMachine.]]
+- Settlement Fixture: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]] (=neg_ascend_sub512_or_ub_contention=)
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/huawei-ascend-ptp-hixl-fabric.sysml][huawei-ascend-ptp-hixl-fabric.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean][FabricBackendsAndOneshotSpec.lean]]
 - Emitted Quint Spec: [[file:../../dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt][fabric_backends_and_oneshot_spec.qnt]]

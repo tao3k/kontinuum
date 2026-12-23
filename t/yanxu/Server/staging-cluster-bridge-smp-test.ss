@@ -14,12 +14,24 @@
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-prov-still-loopback+
+                 +interconnect-prov-file-shm+
                  +interconnect-status-ok+
+                 +interconnect-status-ring-full+
                  +interconnect-status-uc-dropped+
+                 interconnect-open-endpoint!
+                 interconnect-ep-post-doorbell!
+                 interconnect-ep-harvest!
+                 interconnect-ep-write-slice!
+                 interconnect-ep-read-slice!
+                 interconnect-ep-close!
                  register-blind-interconnect-port-capability!)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+                 probe-native-interconnect-caps
                  make-native-blind-interconnect-port-capability
                  dock-blind-interconnect-port-capability!)
+        (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+                 +staging-b0-base+
+                 +staging-b3-slot0-off+)
         (only-in :tao3k/kontinuum/runtime/concurrency/credit-stock
                  stock-4d-zero
                  stock-4d-equal?
@@ -90,6 +102,49 @@
 
 (def staging-cluster-bridge-smp-test
   (test-suite "Layer-4 Cluster Staging Bridge, Mid-Flight Revocation & Multi-Core SMP Stress"
+
+    (test-case "0. Fast blind C11 interconnect adapter boundary, MAP_SHARED & probe oracle"
+      (dock-blind-interconnect-port-capability! #t)
+      ;; Native zero-fork getifaddrs probe must parse non-empty interface tokens.
+      (let* ((caps (probe-native-interconnect-caps))
+             (ifs  (and (list? caps) (cdr (assq 'ifaces caps)))))
+        (check (and (list? ifs) (fx> (length ifs) 0)) => #t))
+      ;; Cross-handle MAP_SHARED non-empty path must share live zero-syscall memory.
+      (let* ((sp  (string-append "/tmp/kont-smp-shm-oracle-" (number->string (##os-getpid)) ".arena"))
+             (ea  (interconnect-open-endpoint! +interconnect-prov-file-shm+ sp 10))
+             (eb  (interconnect-open-endpoint! +interconnect-prov-file-shm+ sp 10))
+             (w8  (make-u8vector 64 #x7E))
+             (r8  (make-u8vector 64 0)))
+        (check (interconnect-ep-write-slice! ea +staging-b3-slot0-off+ w8 0 64) => 0)
+        (check (interconnect-ep-read-slice!  eb +staging-b3-slot0-off+ r8 0 64) => 0)
+        (check (u8vector-ref r8 0)  => #x7E)
+        (check (u8vector-ref r8 63) => #x7E)
+        (interconnect-ep-close! eb)
+        (interconnect-ep-close! ea)
+        (when (file-exists? sp) (delete-file sp)))
+      ;; Fault-hook harvest must clamp strictly to `min(len(tickets), len(statuses))`.
+      (let ((fcap (make-native-blind-interconnect-port-capability
+                    'fault-bounds-oracle
+                    fault-hook: (lambda (_p _o _l _t) +interconnect-status-ok+))))
+        (register-blind-interconnect-port-capability! fcap)
+        (with-cleanup-fast
+          (dock-blind-interconnect-port-capability! #t)
+          (let ((ep   (interconnect-open-endpoint! +interconnect-prov-still-loopback+ #f 10))
+                (tkts (make-u32vector 4 0))
+                (sts  (make-u32vector 2 0)))
+            (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 1)
+            (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 2)
+            (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 3)
+            (check (interconnect-ep-harvest! ep 4 tkts sts) => 2)
+            (check (interconnect-ep-harvest! ep 4 tkts sts) => 1)
+            ;; Verify fault-hook Vyukov ring-full backpressure on 257th unharvested SQE.
+            (let fill ((i 0))
+              (when (fx< i 256)
+                (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 (fx+ i 10))
+                (fill (fx+ i 1))))
+            (check (interconnect-ep-post-doorbell! ep 0 0 +staging-b0-base+ 4096 999)
+                   => +interconnect-status-ring-full+)
+            (interconnect-ep-close! ep)))))
 
     (test-case "1. Mid-flight UCAN revocation TOCTOU fence & Ascend ACL 507015 quarantine inside Tree-Race"
       (dock-blind-interconnect-port-capability! #t)

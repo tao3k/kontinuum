@@ -76,7 +76,9 @@
   interconnect-ep-harvest!
   interconnect-ep-write-slice!
   interconnect-ep-read-slice!
-  interconnect-ep-close!)
+  interconnect-ep-close!
+  register-interconnect-native-probe!
+  interconnect-probe-native-caps)
 
 ;; 32 MiB exact staging arena ceiling (`0x2000000`).
 (def +interconnect-arena-total-bytes+ 33554432)
@@ -407,6 +409,16 @@
   (using (e ep :- blind-interconnect-endpoint)
     (e.close-fn ep))
   (void))
+
+(def %interconnect-native-probe-ab (make-atomic-box #f))
+
+(def (register-interconnect-native-probe! proc) => :void
+  (atomic-box-set! %interconnect-native-probe-ab (and (procedure? proc) proc) (memory-order release))
+  (void))
+
+(def (interconnect-probe-native-caps)
+  (let ((fn (atomic-box-ref %interconnect-native-probe-ab (memory-order acquire))))
+    (if (procedure? fn) (fn) #f)))
 
 (for-each materialize-capability-slice!
           (list BlindInterconnectPortCap. UnregisteredBlindInterconnectPortCap.))

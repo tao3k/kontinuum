@@ -46,6 +46,7 @@
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
@@ -156,7 +157,7 @@
 (def staging-pd-handoff-federation-runtime-test
   (test-suite "Cluster P/D Authenticated Staging Federation & Serve-Ensemble Runtime"
 
-    (test-case "0. Fast unit oracle: profile resolution & piggyback peer-slot-override"
+    (test-case "0. Fast unit oracle: profile resolution, env-path, KV decode & piggyback peer-slot-override"
       (check (staging-profile-spec-profile-name (resolve-staging-transport-profile "apple-tb5")) => 'apple-tb5)
       (check (staging-profile-spec-provider-kind
                (resolve-staging-transport-profile 'file-shm "/tmp/staging-prof-check"))
@@ -164,6 +165,27 @@
       (check (staging-profile-spec-provider-kind
                (resolve-staging-transport-profile 'file-shm ""))
              => +interconnect-prov-still-loopback+)
+      ;; `open-staging-transport-from-env` with path-override (non-empty vs empty).
+      (let* ((epath (string-append "/tmp/kont-pd-env-path-" (number->string (##os-getpid)) ".arena"))
+             (tr-p  (open-staging-transport-from-env "did:pd:path" path-override: epath)))
+        (check (staging-ensemble-wire-transport? tr-p) => #t)
+        (close-staging-ensemble-wire-transport! tr-p)
+        (when (file-exists? epath) (delete-file epath)))
+      (check (open-staging-transport-from-env "did:pd:empty" profile-override: "" path-override: "") => #f)
+      ;; `pd-staging-decode-kv-capsule!` fail-closed short buffer & valid KVC1 round-trip.
+      (let* ((raw  (make-u8vector 128 #x55))
+             (wire (make-u8vector 256 0))
+             (out  (make-u8vector 128 0))
+             (wlen (staging-kv-encode-into! 'zero-ulp-exact raw 0 128 wire +staging-raw-slab-prefix-bytes+)))
+        (let-values (((o0 s0 c0) (pd-staging-decode-kv-capsule! wire 0 8 out 0)))
+          (check o0 => -1)
+          (check s0 => 'reject)
+          (check c0 => -1))
+        (let-values (((o1 s1 c1) (pd-staging-decode-kv-capsule! wire 0 (fx+ +staging-raw-slab-prefix-bytes+ wlen) out 0)))
+          (check o1 => 128)
+          (check s1 => 'zero-ulp-exact)
+          (check c1 => +kv-codec-audit-0ulp+)
+          (check (u8vector-ref out 0) => #x55)))
       (let* ((tr0    (open-staging-transport-from-env "did:fast:unit" profile-override: "apple-tb5"))
              (gs0    (create-bucket-zero-gossip-state 16 1))
              (mesh0  (byzantine-mesh-create "did:fast:unit" #xF 3 64))
