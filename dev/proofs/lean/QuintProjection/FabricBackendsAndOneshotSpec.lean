@@ -178,6 +178,11 @@ def mutantC11DeferDoorbellPhantomMmio : QntSpec :=
     (QntSpec.replaceActionUpdate "enqueueRoceCoalescedWr"
       "roceDoorbells" (.add (v "roceDoorbells") (.int 2)))
 
+def mutantVerbsQpSkipRtrToRts : QntSpec :=
+  mkOracleMutant positiveSpec "neg_verbs_qp_skip_rtr_to_rts"
+    (QntSpec.replaceActionUpdate "stepVerbsQpMailboxBringup"
+      "verbsQpIllegalJump" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -273,6 +278,11 @@ theorem mutantC11DeferDoorbellPhantomMmio_preserves_oracle :
     mutantC11DeferDoorbellPhantomMmio.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantVerbsQpSkipRtrToRts_preserves_oracle :
+    mutantVerbsQpSkipRtrToRts.vars = positiveSpec.vars ∧
+    mutantVerbsQpSkipRtrToRts.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -283,7 +293,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec & C11 32:1 Doorbells + 19 delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells & Verbs QP Mailbox + 20 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -304,7 +314,8 @@ def artifact : QntArtifact where
       mutantRoceCoalesceDropsPendingOnEscape,
       mutantKvCodecForgedAudit0UlpDowngrade,
       mutantKvCodecDecodePlaneAOverrun,
-      mutantC11DeferDoorbellPhantomMmio ]
+      mutantC11DeferDoorbellPhantomMmio,
+      mutantVerbsQpSkipRtrToRts ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

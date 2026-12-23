@@ -750,4 +750,40 @@ theorem c11_chained_wr_phantom_doorbell_on_defer_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] c11DeferDoorbellSilentLaw (1, 1) rfl
 
+/-- Zero-New-FFI Verbs UC QP Control-Partition Mailbox Law (`kont_interconnect_actuator.h`):
+    Transitions follow strict monotonic progression `RESET(0) -> INIT(1) -> RTR(2) -> RTS(3)`
+    with `peerSlot < 10`, `remoteQpn > 0`, `1 ≤ pathMtu ≤ 5`, and `icFfi = 7` (0 new exports). -/
+def verbsQpTransitionAllowed (cur tgt remoteQpn pathMtu : Nat) : Bool :=
+  decide (tgt = 0 ∨
+          (cur = 0 ∧ tgt = 1) ∨
+          (cur = 1 ∧ tgt = 2 ∧ remoteQpn > 0 ∧ 1 ≤ pathMtu ∧ pathMtu ≤ 5) ∨
+          (cur = 2 ∧ tgt = 3 ∧ remoteQpn > 0))
+
+theorem verbs_qp_mailbox_monotonic_bringup_safe
+    (peerSlot remoteQpn pathMtu icFfi : Nat)
+    (hSlot : peerSlot < 10) (hQpn : remoteQpn > 0)
+    (hMtuLo : 1 ≤ pathMtu) (hMtuHi : pathMtu ≤ 5) (hFfi : icFfi = 7) :
+    verbsQpTransitionAllowed 0 1 remoteQpn pathMtu = true ∧
+    verbsQpTransitionAllowed 1 2 remoteQpn pathMtu = true ∧
+    verbsQpTransitionAllowed 2 3 remoteQpn pathMtu = true ∧
+    verbsQpTransitionAllowed 0 3 remoteQpn pathMtu = false ∧
+    verbsQpTransitionAllowed 1 3 remoteQpn pathMtu = false ∧
+    peerSlot < 10 ∧ icFfi ≤ 7 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, hSlot, by omega⟩
+  · simp [verbsQpTransitionAllowed]
+  · simp [verbsQpTransitionAllowed, hQpn, hMtuLo, hMtuHi]
+  · simp [verbsQpTransitionAllowed, hQpn]
+  · simp [verbsQpTransitionAllowed]
+  · simp [verbsQpTransitionAllowed]
+
+/-- Constructive Refutation #22: jumping directly from `RESET(0)` or `INIT(1)` to `RTS(3)`
+    without passing `RTR(2)` violates Verbs UC QP bring-up monotonicity. -/
+def verbsQpMonotonicStepLaw (cur tgt : Nat) : Bool :=
+  decide (tgt = 0 ∨ tgt = cur + 1)
+
+theorem verbs_qp_bypass_rtr_to_rts_refuted :
+    ¬ ∀ a b : Nat, verbsQpMonotonicStepLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(0, 3), (1, 3)] verbsQpMonotonicStepLaw (0, 3) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

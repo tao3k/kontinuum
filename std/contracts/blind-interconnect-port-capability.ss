@@ -32,22 +32,15 @@
 
 (export
   ;; Status & Provider Kind Constants (aligned with 48.02 / 48.05 / 48.06 / 48.07)
-  +interconnect-arena-total-bytes+
-  +interconnect-max-uc-qps+
-  +interconnect-max-harvest-budget+
-  +interconnect-max-wr-batch+
-  +interconnect-post-defer-doorbell+
-  +interconnect-ring-telem-offset+
-  +interconnect-prov-still-loopback+
-  +interconnect-prov-file-shm+
-  +interconnect-prov-ibverbs-uc+
-  +interconnect-prov-ascend-p2p+
-  +interconnect-prov-ip-escape+
-  +interconnect-status-ok+
-  +interconnect-status-ring-full+
-  +interconnect-status-uc-dropped+
-  +interconnect-status-qp-cap-evict+
-  +interconnect-status-integrity+
+  +interconnect-arena-total-bytes+ +interconnect-max-uc-qps+ +interconnect-max-harvest-budget+
+  +interconnect-max-wr-batch+ +interconnect-post-defer-doorbell+ +interconnect-post-qp-connect+
+  +interconnect-ring-telem-offset+ +interconnect-qp-mbox-offset+
+  +interconnect-qp-state-reset+ +interconnect-qp-state-init+ +interconnect-qp-state-rtr+
+  +interconnect-qp-state-rts+ +interconnect-qp-cmd-magic+
+  +interconnect-prov-still-loopback+ +interconnect-prov-file-shm+ +interconnect-prov-ibverbs-uc+
+  +interconnect-prov-ascend-p2p+ +interconnect-prov-ip-escape+
+  +interconnect-status-ok+ +interconnect-status-ring-full+ +interconnect-status-uc-dropped+
+  +interconnect-status-qp-cap-evict+ +interconnect-status-integrity+
   ;; Fast-path zero-shackle endpoint struct
   (struct-out blind-interconnect-endpoint)
   ;; Contract, prototypes & validators
@@ -67,35 +60,27 @@
   unregister-blind-interconnect-port-capability!
   active-blind-interconnect-port-capability
   with-blind-interconnect-port-capability
-  ;; CLOS-MOP control-plane surface
-  interconnect-open-endpoint!
-  interconnect-close-endpoint!
-  interconnect-post-doorbell!
-  interconnect-harvest-completions!
-  interconnect-write-arena-slice!
-  interconnect-read-arena-slice!
-  ;; Direct zero-shackle hot-path accessors (0 CLOS dispatch)
-  interconnect-ep-post-doorbell!
-  interconnect-ep-harvest!
-  interconnect-ep-write-slice!
-  interconnect-ep-read-slice!
-  interconnect-ep-read-doorbell-stats
-  interconnect-ep-close!
-  register-interconnect-native-probe!
-  interconnect-probe-native-caps)
+  ;; CLOS-MOP control-plane & direct zero-shackle hot-path accessors
+  interconnect-open-endpoint! interconnect-close-endpoint! interconnect-post-doorbell!
+  interconnect-harvest-completions! interconnect-write-arena-slice! interconnect-read-arena-slice!
+  interconnect-ep-post-doorbell! interconnect-ep-harvest! interconnect-ep-write-slice!
+  interconnect-ep-read-slice! interconnect-ep-read-doorbell-stats interconnect-ep-read-qp-state
+  interconnect-ep-program-qp-transition! interconnect-ep-bringup-uc-qp! interconnect-ep-close!
+  register-interconnect-native-probe! interconnect-probe-native-caps)
 
-;; 32 MiB exact staging arena ceiling (`0x2000000`).
-(def +interconnect-arena-total-bytes+ 33554432)
-;; Apple TB5 hardware QP ceiling (`10` UC QPs).
-(def +interconnect-max-uc-qps+ 10)
-;; 120Hz VSync bounded harvest quantum (`<= 32` CQEs).
-(def +interconnect-max-harvest-budget+ 32)
-;; Chained-WR hardware doorbell batch cap (`1..32` WRs/MMIO doorbell).
-(def +interconnect-max-wr-batch+ 32)
-;; Bit-8 flag on `bucket-cls` deferring PCIe MMIO doorbell for chained-WR batching.
-(def +interconnect-post-defer-doorbell+ 256)
-;; Fixed byte offset of `(mmio_doorbells, wrs_posted, coalesced_flushes)` in `kont_ic_ring_t`.
-(def +interconnect-ring-telem-offset+ 384)
+(def +interconnect-arena-total-bytes+   33554432) ; 32 MiB (`0x2000000`)
+(def +interconnect-max-uc-qps+                10) ; Apple TB5 UC QP ceiling
+(def +interconnect-max-harvest-budget+        32) ; 120Hz VSync CQE budget
+(def +interconnect-max-wr-batch+              32) ; 1..32 chained-WR doorbell cap
+(def +interconnect-post-defer-doorbell+      256) ; bit-8 chained-WR defer flag
+(def +interconnect-post-qp-connect+          512) ; bit-9 Verbs QP mailbox doorbell
+(def +interconnect-ring-telem-offset+        384) ; `kont_ic_ring_t.mmio_doorbells`
+(def +interconnect-qp-mbox-offset+          8192) ; `kont_ic_qp_mailbox_t` offset
+(def +interconnect-qp-state-reset+             0)
+(def +interconnect-qp-state-init+              1)
+(def +interconnect-qp-state-rtr+               2)
+(def +interconnect-qp-state-rts+               3)
+(def +interconnect-qp-cmd-magic+      #x4B515043) ; 'KQPC'
 
 ;; Provider kinds.
 (def +interconnect-prov-still-loopback+ 0)
@@ -408,12 +393,77 @@
       (loop (fx- i 1)
             (bitwise-ior (arithmetic-shift acc 8) (u8vector-ref buf (fx+ off i)))))))
 
+(def (%u8-put-u32-le! (buf : :u8vector) (off : :fixnum) (v : :fixnum)) => :void
+  (##u8vector-set! buf off (##fxand v #xFF))
+  (##u8vector-set! buf (##fx+ off 1) (##fxand (##fxarithmetic-shift-right v 8) #xFF))
+  (##u8vector-set! buf (##fx+ off 2) (##fxand (##fxarithmetic-shift-right v 16) #xFF))
+  (##u8vector-set! buf (##fx+ off 3) (##fxand (##fxarithmetic-shift-right v 24) #xFF))
+  (void))
+
+(def (%u8-ref-u32-le (buf : :u8vector) (off : :fixnum)) => :fixnum
+  (##fxior (##u8vector-ref buf off)
+           (##fxarithmetic-shift-left (##u8vector-ref buf (##fx+ off 1)) 8)
+           (##fxarithmetic-shift-left (##u8vector-ref buf (##fx+ off 2)) 16)
+           (##fxarithmetic-shift-left (##u8vector-ref buf (##fx+ off 3)) 24)))
+
 ;; Zero-new-FFI read of C11 ring doorbell counters `(mmio-doorbells wrs-posted coalesced-flushes)`.
 (def (interconnect-ep-read-doorbell-stats (ep : blind-interconnect-endpoint))
   (let ((buf (make-u8vector 24 0)))
     (if (fx= (interconnect-ep-read-slice! ep +interconnect-ring-telem-offset+ buf 0 24) 0)
       (values (%u8-le-u64 buf 0) (%u8-le-u64 buf 8) (%u8-le-u64 buf 16))
       (values 0 0 0))))
+
+;; Zero-new-FFI read of Verbs UC QP state (`0=RESET, 1=INIT, 2=RTR, 3=RTS, 4=ERR`).
+(def (interconnect-ep-read-qp-state (ep : blind-interconnect-endpoint) (peer-slot : :fixnum)) => :fixnum
+  (if (or (fx< peer-slot 0) (fx>= peer-slot +interconnect-max-uc-qps+))
+    -1
+    (let ((buf (make-u8vector 4 0)))
+      (if (fx= (interconnect-ep-read-slice! ep (fx+ +interconnect-qp-mbox-offset+ 112 (fx* peer-slot 4)) buf 0 4) 0)
+        (%u8-ref-u32-le buf 0)
+        -1))))
+
+;; Zero-new-FFI single-step Verbs QP mailbox transition (`write-slice!` + `KONT_IC_POST_QP_CONNECT`).
+(def (interconnect-ep-program-qp-transition!
+       (ep : blind-interconnect-endpoint) (peer-slot : :fixnum) (target-state : :fixnum)
+       (remote-qpn : :fixnum) (remote-psn : :fixnum := 1) (remote-lid : :fixnum := 0)
+       (gid-index : :fixnum := 0) (path-mtu : :fixnum := 5) (connect-epoch : :fixnum := 1)
+       (remote-gid-opt : :t := #f)) => :fixnum
+  (if (or (fx< peer-slot 0) (fx>= peer-slot +interconnect-max-uc-qps+))
+    +interconnect-status-qp-cap-evict+
+    (let ((cmd (make-u8vector 64 0))
+          (off (fx+ +interconnect-qp-mbox-offset+ 160 (fx* peer-slot 64))))
+      (%u8-put-u32-le! cmd 0 +interconnect-qp-cmd-magic+)
+      (%u8-put-u32-le! cmd 4 remote-qpn)
+      (%u8-put-u32-le! cmd 8 remote-psn)
+      (##u8vector-set! cmd 12 (##fxand remote-lid #xFF))
+      (##u8vector-set! cmd 13 (##fxand (##fxarithmetic-shift-right remote-lid 8) #xFF))
+      (##u8vector-set! cmd 14 (##fxand gid-index #xFF))
+      (##u8vector-set! cmd 15 (##fxand path-mtu #xFF))
+      (%u8-put-u32-le! cmd 16 target-state)
+      (%u8-put-u32-le! cmd 20 connect-epoch)
+      (when (and (u8vector? remote-gid-opt) (fx>= (u8vector-length remote-gid-opt) 16))
+        (subu8vector-move! remote-gid-opt 0 16 cmd 24))
+      (if (fx= (interconnect-ep-write-slice! ep off cmd 0 64) 0)
+        (interconnect-ep-post-doorbell! ep +interconnect-post-qp-connect+ peer-slot off 64 0)
+        +interconnect-status-integrity+))))
+
+;; Drive full monotonic Verbs UC QP bring-up `RESET -> INIT -> RTR -> RTS` with 0 new FFI exports.
+(def (interconnect-ep-bringup-uc-qp!
+       (ep : blind-interconnect-endpoint) (peer-slot : :fixnum)
+       (remote-qpn : :fixnum) (remote-psn : :fixnum := 1) (remote-lid : :fixnum := 0)
+       (gid-index : :fixnum := 0) (path-mtu : :fixnum := 5) (connect-epoch : :fixnum := 1)
+       (remote-gid-opt : :t := #f)) => :fixnum
+  (let ((r0 (interconnect-ep-program-qp-transition!
+              ep peer-slot +interconnect-qp-state-reset+ 0 0 0 0 path-mtu connect-epoch #f)))
+    (if (not (fx= r0 +interconnect-status-ok+)) r0
+      (let ((r1 (interconnect-ep-program-qp-transition!
+                  ep peer-slot +interconnect-qp-state-init+ remote-qpn remote-psn remote-lid gid-index path-mtu connect-epoch remote-gid-opt)))
+        (if (not (fx= r1 +interconnect-status-ok+)) r1
+          (let ((r2 (interconnect-ep-program-qp-transition!
+                      ep peer-slot +interconnect-qp-state-rtr+ remote-qpn remote-psn remote-lid gid-index path-mtu connect-epoch remote-gid-opt)))
+            (if (not (fx= r2 +interconnect-status-ok+)) r2
+              (interconnect-ep-program-qp-transition!
+                ep peer-slot +interconnect-qp-state-rts+ remote-qpn remote-psn remote-lid gid-index path-mtu connect-epoch remote-gid-opt))))))))
 
 (def (interconnect-ep-close! (ep : blind-interconnect-endpoint)) => :void
   (using (e ep :- blind-interconnect-endpoint)

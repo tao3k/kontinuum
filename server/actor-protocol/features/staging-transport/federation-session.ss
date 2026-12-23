@@ -30,6 +30,11 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
+                 +interconnect-status-ok+
+                 +interconnect-qp-state-reset+
+                 interconnect-ep-program-qp-transition!
+                 interconnect-ep-bringup-uc-qp!)
         (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
                  byzantine-epistemic-mesh
                  byzantine-epistemic-mesh?
@@ -40,6 +45,7 @@
                  bucket-zero-gossip-state?
                  bucket-zero-advance-revocation-epoch!)
         "./objects.ss"
+        "./ensemble-wire-adapter.ss"
         "./pd-staging-handoff.ss"
         "./pd-tree-race.ss"
         "./tri-backend-controller.ss"
@@ -51,6 +57,7 @@
   (struct-out staging-failover-cascade-report)
   create-staging-federation-session
   federation-admit-peer-offer!
+  federation-bringup-peer-qp!
   federation-peer-authenticated?
   federation-authenticated-pd-dispatch!
   federation-authenticated-pd-dispatch-async!
@@ -134,32 +141,16 @@
                 (pd-staging-handoff-coordinator-transport coordinator)))))
     (%advance-control-plane-epoch! cp initial-epoch)
     (make-staging-federation-session
-      local-did
-      cp
-      coordinator
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      local-did cp coordinator
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
-(def (federation-admit-peer-offer!
-       (fsess : staging-federation-session)
-       (offer : staging-handshake-offer))
-  (staging-handshake-admit-offer!
-    (staging-federation-session-control-plane fsess)
-    offer))
+(def (federation-admit-peer-offer! (fsess : staging-federation-session) (offer : staging-handshake-offer))
+  (staging-handshake-admit-offer! (staging-federation-session-control-plane fsess) offer))
 
-(def (federation-peer-authenticated?
-       (fsess : staging-federation-session)
-       (peer-did : :string)) => :boolean
-  (let ((sess (staging-handshake-peer-session
-                (staging-federation-session-control-plane fsess)
-                peer-did)))
-    (and (staging-peer-session? sess)
-         (staging-peer-session-active? (:- sess staging-peer-session)))))
+(def (federation-peer-authenticated? (fsess : staging-federation-session) (peer-did : :string)) => :boolean
+  (let ((sess (staging-handshake-peer-session (staging-federation-session-control-plane fsess) peer-did)))
+    (and (staging-peer-session? sess) (staging-peer-session-active? (:- sess staging-peer-session)))))
 
 ;; Shared fail-closed UCAN/session admission guard (0 bytes touch the staging ring on reject).
 (def (%federation-admit-peer-session!
@@ -428,8 +419,15 @@
                          #t)
                        #f))
            (killed   (if has-s?
-                       (let ((uslot (staging-peer-session-ucan-cap-slot
-                                      (:- sess staging-peer-session))))
+                       (let* ((ps    (:- sess staging-peer-session))
+                              (uslot (staging-peer-session-ucan-cap-slot ps))
+                              (pslot (staging-peer-session-peer-slot ps))
+                              (fep   (staging-transport-endpoint-fast-ep
+                                       (staging-ensemble-wire-transport-staging-ep
+                                         (pd-staging-handoff-coordinator-transport coord)))))
+                         (when (and (fx>= pslot 0) (fx< pslot 10))
+                           (interconnect-ep-program-qp-transition!
+                             fep pslot +interconnect-qp-state-reset+ 0 0 0 0 5 new-epoch #f))
                          (if (fx> uslot 0)
                            (staging-handshake-revoke-ucan! cp uslot new-epoch gs mesh)
                            0))
@@ -455,6 +453,30 @@
                     #f)))
         (make-staging-failover-cascade-report
           failed-peer-did quar? killed eff-ep rec wave)))))
+
+;; Program the C11 control-partition QP mailbox (`RESET -> INIT -> RTR -> RTS`) for an
+;; already-admitted direct-UC peer session (`0` new FFI exports; fail-closed on IP-downgraded,
+;; unauthenticated, or revoked peers).
+(def (federation-bringup-peer-qp!
+       (fsess : staging-federation-session) (peer-did : :string)
+       (remote-psn : :fixnum := 1) (remote-lid : :fixnum := 0) (path-mtu : :fixnum := 5)
+       (remote-gid-opt : :t := #f)) => :symbol
+  (using (fs fsess :- staging-federation-session)
+    (let ((sess (staging-handshake-peer-session fs.control-plane peer-did)))
+      (cond
+        ((not (staging-peer-session? sess)) 'reject-unauthenticated)
+        ((not (staging-peer-session-active? (:- sess staging-peer-session))) 'reject-revoked)
+        (else
+         (using (ps (:- sess staging-peer-session) :- staging-peer-session)
+           (if (memq ps.hardware-route '(downgrade-ip-bypass ip-deflect revoked))
+             'skip-ip-bypass
+             (let* ((fep (staging-transport-endpoint-fast-ep
+                           (staging-ensemble-wire-transport-staging-ep
+                             (pd-staging-handoff-coordinator-transport fs.coordinator))))
+                    (rc  (interconnect-ep-bringup-uc-qp!
+                           fep ps.peer-slot ps.qpn remote-psn remote-lid
+                           ps.gid-index path-mtu ps.session-epoch remote-gid-opt)))
+               (if (fx= rc +interconnect-status-ok+) 'rts-ready 'reject-qp-transition)))))))))
 
 (def (federation-session-snapshot (fsess : staging-federation-session)) => :list
   (using (fs fsess :- staging-federation-session)

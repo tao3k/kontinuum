@@ -24,6 +24,7 @@
                  staging-select-bucket-class)
         (only-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
                  vsync-pre-wave-guard
+                 vsync-pre-wave-guard::t
                  vsync-pre-wave-guard?
                  vsync-pre-wave-closed?
                  vsync-pre-wave-ui-headroom-us)
@@ -191,12 +192,11 @@
   (let ((capped (fxmin +interconnect-max-harvest-budget+ (fxmax 1 requested-budget))))
     (if (not (vsync-pre-wave-guard? vsync-guard-opt))
       capped
-      (let ((g (:- vsync-guard-opt vsync-pre-wave-guard)))
-        (cond
-          ((vsync-pre-wave-closed? g) 0)
-          ((fx< (vsync-pre-wave-ui-headroom-us g) +staging-vsync-safe-headroom-us+)
-           (fxmin +staging-vsync-tight-harvest-cap+ capped))
-          (else capped))))))
+      (cond
+        ((vsync-pre-wave-closed? vsync-guard-opt) 0)
+        ((fx< (vsync-pre-wave-ui-headroom-us vsync-guard-opt) +staging-vsync-safe-headroom-us+)
+         (fxmin +staging-vsync-tight-harvest-cap+ capped))
+        (else capped)))))
 
 ;; VSync-aware bounded zero-alloc harvest quantum draining SRFI-226/230 tickets.
 (def (staging-vsync-harvest-quantum!

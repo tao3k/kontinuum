@@ -332,16 +332,28 @@ def tbFiveRdmaMixin : QntSpec.Mixin :=
     [ QntSpec.addVars
         [ { name := "tbFiveMrCount", ty := .int, init := .int 1 },
           { name := "tbFiveBridgeZeroBound", ty := .int, init := .int 0 },
-          { name := "tbFiveTxRxMismatch", ty := .int, init := .int 0 } ],
+          { name := "tbFiveTxRxMismatch", ty := .int, init := .int 0 },
+          { name := "verbsQpState", ty := .int, init := .int 0 },
+          { name := "verbsQpIllegalJump", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "tbFiveReloadSessionStaticMr",
-            updates := [("tbFiveMrCount", .int 1)] } ],
+            updates := [("tbFiveMrCount", .int 1)] },
+          { name := "stepVerbsQpMailboxBringup",
+            updates :=
+              [ ("verbsQpState",
+                 .ite (.lt (v "verbsQpState") (.int 3))
+                   (QntExpr.add (v "verbsQpState") (.int 1))
+                   (.int 0)),
+                ("verbsQpIllegalJump", v "verbsQpIllegalJump") ] } ],
       QntSpec.addInvariants
         [ { name := "invTbFiveSingleMrAndRawIface",
             expr := .conj
               [ QntExpr.eq (v "tbFiveMrCount") (.int 1),
                 QntExpr.eq (v "tbFiveBridgeZeroBound") (.int 0),
-                QntExpr.eq (v "tbFiveTxRxMismatch") (.int 0) ] } ] ]
+                QntExpr.eq (v "tbFiveTxRxMismatch") (.int 0),
+                QntExpr.eq (v "verbsQpIllegalJump") (.int 0),
+                QntExpr.le (.int 0) (v "verbsQpState"),
+                QntExpr.le (v "verbsQpState") (.int 3) ] } ] ]
 
 /-! ## 8. Axis G: Linux RoCEv2 & InfiniBand Zero-PFC & Doorbell Batching Mixin -/
 

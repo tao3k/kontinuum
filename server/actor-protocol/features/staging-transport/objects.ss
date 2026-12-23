@@ -75,6 +75,8 @@
 (defstruct staging-transport-endpoint
   ((fast-ep            : blind-interconnect-endpoint)
    (ip-escape-ep       : blind-interconnect-endpoint)
+   (fast-harvest-fn    : :procedure)   ; pre-bound 0-alloc fast-ep harvester closure
+   (ip-harvest-fn      : :procedure)   ; pre-bound 0-alloc ip-ep harvester closure
    (fast-geometry      : staging-arena-geometry)
    (ip-geometry        : staging-arena-geometry)
    (ticket-bank        : oneshot-io-ticket-bank)
@@ -132,6 +134,8 @@
       (error "create-staging-transport-endpoint: blind interconnect port unregistered" fast-prov))
     (make-staging-transport-endpoint
       fast-ep ip-ep
+      (lambda (lim tkts sts) (interconnect-ep-harvest! fast-ep lim tkts sts))
+      (lambda (lim tkts sts) (interconnect-ep-harvest! ip-ep lim tkts sts))
       (create-staging-arena-geometry) (create-staging-arena-geometry)
       (create-oneshot-io-ticket-bank +ticket-bank-cap+)
       (##still-copy (make-u8vector (fx* +ticket-bank-cap+ +staging-envelope-bytes+) 0))
@@ -196,19 +200,16 @@
     (let ((v (:- (thunk) :fixnum)))
       (if (or (fx>= v 0) (fx>= attempt max-yields)) v (begin (thread-yield!) (lp (fx+ attempt 1)))))))
 
-;; Cooperative N:M completion waiter (0 OS mutexes, 0 `thread-sleep!`):
+;; Cooperative N:M completion waiter (0 OS mutexes, 0 `thread-sleep!`, 0 per-call closures):
 ;; helps drain the shared MPMC ring and yields cleanly until our ticket is completed.
 (def (%await-ticket-completion!
-       (bank : oneshot-io-ticket-bank) (target-ep : blind-interconnect-endpoint) (tkt : :fixnum)) => :fixnum
+       (bank : oneshot-io-ticket-bank) (harvest-fn : :procedure) (tkt : :fixnum)) => :fixnum
   (let lp ((attempt 0))
     (let ((st1 (oneshot-ticket-consume-status! bank tkt)))
       (if (fx>= st1 0)
         st1
         (begin
-          (oneshot-ticket-harvest-batch!
-            bank
-            (lambda (lim tkts sts) (interconnect-ep-harvest! target-ep lim tkts sts))
-            +interconnect-max-harvest-budget+)
+          (oneshot-ticket-harvest-batch! bank harvest-fn +interconnect-max-harvest-budget+)
           (let ((st2 (oneshot-ticket-consume-status! bank tkt)))
             (cond
               ((fx>= st2 0) st2)
@@ -245,7 +246,7 @@
                     (if (not (fx= rc +interconnect-status-ok+))
                       (begin (oneshot-ticket-release! ep.ticket-bank tkt)
                              (make-staging-tx-receipt 'fail-closed-ip-ring 'rejected bucket-cls off flen epoch-seq))
-                      (let ((cqe (%await-ticket-completion! ep.ticket-bank ep.ip-escape-ep tkt)))
+                      (let ((cqe (%await-ticket-completion! ep.ticket-bank ep.ip-harvest-fn tkt)))
                         (if (fx= cqe +interconnect-status-ok+)
                           (make-staging-tx-receipt reason-status 'ip-escape bucket-cls off flen epoch-seq)
                           (begin (oneshot-ticket-release! ep.ticket-bank tkt)
@@ -302,7 +303,7 @@
                              (let ((rc (interconnect-ep-post-doorbell! e.fast-ep b-cls peer-slot off flen tkt)))
                                (cond
                                  ((fx= rc +interconnect-status-ok+)
-                                  (let ((cqe (%await-ticket-completion! e.ticket-bank e.fast-ep tkt)))
+                                  (let ((cqe (%await-ticket-completion! e.ticket-bank e.fast-harvest-fn tkt)))
                                     (cond
                                       ((fx= cqe +interconnect-status-ok+)
                                        (atomic-fxbox-fetch-add! e.fast-tx-af 1 (memory-order relaxed))
@@ -452,10 +453,7 @@
        (ep : staging-transport-endpoint)
        (budget : :fixnum := +interconnect-max-harvest-budget+)) => :fixnum
   (using (e ep :- staging-transport-endpoint)
-    (oneshot-ticket-harvest-batch!
-      e.ticket-bank
-      (lambda (lim tkts sts) (interconnect-ep-harvest! e.fast-ep lim tkts sts))
-      budget)))
+    (oneshot-ticket-harvest-batch! e.ticket-bank e.fast-harvest-fn budget)))
 
 (def (staging-transport-stats (ep : staging-transport-endpoint)) => :list
   (using (e ep :- staging-transport-endpoint)

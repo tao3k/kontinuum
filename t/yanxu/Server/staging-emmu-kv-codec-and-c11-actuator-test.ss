@@ -15,11 +15,14 @@
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)
 
 (export staging-emmu-kv-codec-and-c11-actuator-test)
 
@@ -251,4 +254,130 @@
             (check (- fl2 fl0) => 1))
           ;; Drain all 32 CQEs in ONE bounded VSync harvest quantum!
           (check (interconnect-ep-harvest! ep 32 tkts sts) => 32))
-        (interconnect-ep-close! ep)))))
+        (interconnect-ep-close! ep)))
+
+    (test-case "4. Zero-new-FFI Verbs QP RESET->INIT->RTR->RTS control mailbox & federation revocation reset"
+      (dock-blind-interconnect-port-capability! #t)
+      ;; 4a. Direct C11 control-partition QP mailbox state-machine enforcement.
+      (let ((ep (interconnect-open-endpoint! +interconnect-prov-still-loopback+ #f 10)))
+        (check (interconnect-ep-read-qp-state ep 0) => +interconnect-qp-state-reset+)
+        ;; Illegal skip RESET -> RTS must fail-closed with INTEGRITY.
+        (check (interconnect-ep-program-qp-transition! ep 0 +interconnect-qp-state-rts+ #x201 7 0 0 5 1 #f)
+               => +interconnect-status-integrity+)
+        (check (interconnect-ep-read-qp-state ep 0) => +interconnect-qp-state-reset+)
+        ;; RESET -> INIT succeeds; INIT -> RTS skip must fail-closed; INIT -> RTR with qpn=0 fails.
+        (check (interconnect-ep-program-qp-transition! ep 0 +interconnect-qp-state-init+ #x201 7 0 0 5 1 #f)
+               => +interconnect-status-ok+)
+        (check (interconnect-ep-read-qp-state ep 0) => +interconnect-qp-state-init+)
+        (check (interconnect-ep-program-qp-transition! ep 0 +interconnect-qp-state-rts+ #x201 7 0 0 5 1 #f)
+               => +interconnect-status-integrity+)
+        (check (interconnect-ep-program-qp-transition! ep 0 +interconnect-qp-state-rtr+ 0 7 0 0 5 1 #f)
+               => +interconnect-status-integrity+)
+        ;; Valid monotonic INIT -> RTR -> RTS succeeds; slot 10 evicts via 10-QP ceiling.
+        (check (interconnect-ep-program-qp-transition! ep 0 +interconnect-qp-state-rtr+ #x201 7 0 0 5 1 #f)
+               => +interconnect-status-ok+)
+        (check (interconnect-ep-program-qp-transition! ep 0 +interconnect-qp-state-rts+ #x201 7 0 0 5 1 #f)
+               => +interconnect-status-ok+)
+        (check (interconnect-ep-read-qp-state ep 0) => +interconnect-qp-state-rts+)
+        (check (interconnect-ep-bringup-uc-qp! ep 10 #x202 9 0 0 5 1 #f)
+               => +interconnect-status-qp-cap-evict+)
+        (interconnect-ep-close! ep))
+
+      ;; 4b. Federation session bring-up (`bridge0` skipped, direct UC -> RTS, revoke -> RESET).
+      (let* ((tr    (create-staging-ensemble-wire-transport "did:fed:qp-node" +interconnect-prov-still-loopback+ #f 10))
+             (coord (create-pd-staging-handoff-coordinator tr))
+             (fsess (create-staging-federation-session "did:fed:qp-node" coord #f 1))
+             (fep   (staging-transport-endpoint-fast-ep
+                      (staging-ensemble-wire-transport-staging-ep tr)))
+             (offs  (make-canonical-staging-bucket-offsets)))
+        (check (federation-bringup-peer-qp! fsess "did:fed:unknown") => 'reject-unauthenticated)
+        (let-values (((st-b _sb)
+                      (federation-admit-peer-offer!
+                        fsess (make-staging-handshake-offer
+                                "did:fed:bridge" 'apple-tb5 "bridge0" #x301 0 offs 11 1 2 'none 0 #f))))
+          (check st-b => 'downgraded-ip)
+          (check (federation-bringup-peer-qp! fsess "did:fed:bridge") => 'skip-ip-bypass))
+        (let-values (((st-u su)
+                      (federation-admit-peer-offer!
+                        fsess (make-staging-handshake-offer
+                                "did:fed:tb5" 'apple-tb5 "rdma_en0" #x302 0 offs 12 1 3 'none 0 #f))))
+          (check st-u => 'admitted)
+          (let ((slot (staging-peer-session-peer-slot su)))
+            (check (federation-bringup-peer-qp! fsess "did:fed:tb5" 17 0 5 #f) => 'rts-ready)
+            (check (interconnect-ep-read-qp-state fep slot) => +interconnect-qp-state-rts+)
+            ;; Revocation cascade resets the compromised peer's hardware QP slot back to RESET.
+            (federation-failover-and-revoke-cascade! fsess "did:fed:tb5" 5 '())
+            (check (interconnect-ep-read-qp-state fep slot) => +interconnect-qp-state-reset+)
+            (check (federation-bringup-peer-qp! fsess "did:fed:tb5") => 'reject-revoked)))
+        (close-staging-ensemble-wire-transport! tr)))
+
+    (test-case "5. Live Plane-A emmu-arena-runtime KV slab <-> StagingKvCodec <-> C11 staging ring E2E"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((n-floats 1024)
+             (slab-len (fx* n-floats 4)) ; 4096 B Plane-A KV block
+             (arena-p  (emmu-arena-create 8 slab-len))
+             (arena-d  (emmu-arena-create 8 slab-len))
+             (bid-p    (emmu-slab-alloc! arena-p))
+             (bid-d    (emmu-slab-alloc! arena-d))
+             (src-kv   (%make-f32-kv-slab n-floats))
+             (exported (make-u8vector slab-len 0))
+             (rxbuf    (make-u8vector 8192 0))
+             (decoded  (make-u8vector slab-len 0))
+             (rehyd    (make-u8vector slab-len 0))
+             (tr       (create-staging-ensemble-wire-transport "did:emmu:prefill"))
+             (fep      (staging-transport-endpoint-fast-ep
+                         (staging-ensemble-wire-transport-staging-ep tr))))
+        (check (fx>= bid-p 0) => #t)
+        (check (fx>= bid-d 0) => #t)
+        (check (emmu-slab-write-bytes! arena-p bid-p src-kv 0 slab-len) => 0)
+        (check (emmu-slab-read-bytes! arena-p bid-p exported 0 slab-len) => 0)
+        (check (%u8-eq-range? src-kv exported slab-len) => #t)
+
+        ;; 5a. Audit0ULP exact handoff: Prefill EMUU arena -> C11 mmap ring -> Decode EMUU arena (`memcmp == 0`).
+        (let-values (((rcpt wlen)
+                      (staging-wire-transport-send-encoded-kv-receipt!
+                        tr "did:emmu:decode" "decode/kv" "kv-audit" 1 bid-p 'zero-ulp-exact exported)))
+          (check (staging-tx-receipt-status rcpt) => 'ok-fast)
+          (check wlen => (staging-kv-encoded-size 'zero-ulp-exact slab-len))
+          (let* ((off   (staging-tx-receipt-arena-offset rcpt))
+                 (total (fx+ +staging-envelope-bytes+ +staging-raw-slab-prefix-bytes+ wlen)))
+            (check (interconnect-ep-read-slice! fep off rxbuf 0 total) => 0)
+            (check (staging-verify-capsule-frame rxbuf 0 +staging-law3-risk-cap-mnats+) => 'ok)
+            (let-values (((orig st cid)
+                          (staging-kv-decode-into!
+                            rxbuf (fx+ +staging-envelope-bytes+ +staging-raw-slab-prefix-bytes+) wlen decoded 0)))
+              (check orig => slab-len)
+              (check st => 'zero-ulp-exact)
+              (check cid => +kv-codec-audit-0ulp+)
+              (check (emmu-slab-write-bytes! arena-d bid-d decoded 0 slab-len) => 0)
+              (check (emmu-slab-read-bytes! arena-d bid-d rehyd 0 slab-len) => 0)
+              (check (%u8-eq-range? src-kv rehyd slab-len) => #t))))
+
+        ;; 5b. Shannon calm (MXFP4, 7.3x wire collapse) & ultra-calm (PTQ1, 16x wire collapse) live handoff.
+        (for-each
+          (lambda (spec)
+            (let ((stratum (car spec)) (max-wire (cadr spec)) (max-err (caddr spec)))
+              (let-values (((rcpt wlen)
+                            (staging-wire-transport-send-encoded-kv-receipt!
+                              tr "did:emmu:decode" "decode/kv" "kv-shannon" 2 bid-p stratum exported)))
+                (check (staging-tx-receipt-status rcpt) => 'ok-fast)
+                (check (fx<= wlen max-wire) => #t)
+                (let* ((off   (staging-tx-receipt-arena-offset rcpt))
+                       (total (fx+ +staging-envelope-bytes+ +staging-raw-slab-prefix-bytes+ wlen)))
+                  (check (interconnect-ep-read-slice! fep off rxbuf 0 total) => 0)
+                  (check (staging-verify-capsule-frame rxbuf 0 +staging-law3-risk-cap-mnats+) => 'ok)
+                  (let-values (((orig st _cid)
+                                (staging-kv-decode-into!
+                                  rxbuf (fx+ +staging-envelope-bytes+ +staging-raw-slab-prefix-bytes+) wlen decoded 0)))
+                    (check orig => slab-len)
+                    (check st => stratum)
+                    (check (emmu-slab-write-bytes! arena-d bid-d decoded 0 slab-len) => 0)
+                    (check (emmu-slab-read-bytes! arena-d bid-d rehyd 0 slab-len) => 0)
+                    (check (fl< (%max-abs-f32-err src-kv rehyd n-floats) max-err) => #t))))))
+          '((calm 580 0.65) (ultra-calm 260 1.25)))
+
+        (close-staging-ensemble-wire-transport! tr)
+        (emmu-slab-release! arena-p bid-p)
+        (emmu-slab-release! arena-d bid-d)
+        (emmu-arena-destroy! arena-p)
+        (emmu-arena-destroy! arena-d)))))

@@ -205,7 +205,27 @@
     +fnv64-offset+
     (fnv64-u8vector-range buf off (fx+ off len))))
 
-;; Pack 64B `KWAV` header directly into `buf[base .. base+63]` (0 heap alloc).
+(def (%put-u16-le-fast! buf off v)
+  (##u8vector-set! buf off (##fxand v #xFF))
+  (##u8vector-set! buf (##fx+ off 1) (##fxand (##fxarithmetic-shift-right v 8) #xFF)))
+
+(def (%put-u32-le-fast! buf off v)
+  (let ((x (if (fixnum? v) v (:- (bitwise-and v #xFFFFFFFF) :fixnum))))
+    (##u8vector-set! buf off (##fxand x #xFF))
+    (##u8vector-set! buf (##fx+ off 1) (##fxand (##fxarithmetic-shift-right x 8) #xFF))
+    (##u8vector-set! buf (##fx+ off 2) (##fxand (##fxarithmetic-shift-right x 16) #xFF))
+    (##u8vector-set! buf (##fx+ off 3) (##fxand (##fxarithmetic-shift-right x 24) #xFF))))
+
+(def (%put-u64-le-fast! buf off v)
+  (if (fixnum? v)
+    (begin
+      (%put-u32-le-fast! buf off v)
+      (%put-u32-le-fast! buf (##fx+ off 4) (##fxarithmetic-shift-right v 32)))
+    (begin
+      (%put-u32-le-fast! buf off (:- (bitwise-and v #xFFFFFFFF) :fixnum))
+      (%put-u32-le-fast! buf (##fx+ off 4) (:- (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF) :fixnum)))))
+
+;; Pack 64B `KWAV` header directly into `buf[base .. base+63]` (0 heap alloc on fixnum fields).
 (def (staging-pack-capsule-header!
        (buf : :u8vector) (base : :fixnum)
        (bucket-cls : :fixnum) (payload-kind : :fixnum) (peer-slot : :fixnum)
@@ -214,27 +234,27 @@
        (merkle-spine-lo : :integer) (merkle-dirty-lo : :integer)
        (fnv64 : :integer) (commit-gen : :integer := 0)) => :boolean
   (let ((max-pay (staging-bucket-max-payload bucket-cls)))
-    (if (or (fx< base 0)
-            (fx> (fx+ base +staging-envelope-bytes+) (u8vector-length buf))
-            (fx< max-pay 0)
-            (fx< payload-bytes 0)
-            (fx> payload-bytes max-pay)
-            (fx< peer-slot 0)
-            (fx> peer-slot 65535))
+    (if (or (##fx< base 0)
+            (##fx> (##fx+ base +staging-envelope-bytes+) (##u8vector-length buf))
+            (##fx< max-pay 0)
+            (##fx< payload-bytes 0)
+            (##fx> payload-bytes max-pay)
+            (##fx< peer-slot 0)
+            (##fx> peer-slot 65535))
       #f
       (begin
-        (u8-put-u32-le! buf base +staging-kwav-magic+)
-        (u8vector-set! buf (fx+ base 4) (fxand bucket-cls 3))
-        (u8vector-set! buf (fx+ base 5) (fxand payload-kind 255))
-        (u8-put-u16-le! buf (fx+ base 6) peer-slot)
-        (u8-put-u32-le! buf (fx+ base 8) payload-bytes)
-        (u8-put-u32-le! buf (fx+ base 12) (bitwise-and ucan-slot #xFFFFFFFF))
-        (u8-put-u64-le! buf (fx+ base 16) epoch-seq)
-        (u8-put-u64-le! buf (fx+ base 24) risk-mnats)
-        (u8-put-u64-le! buf (fx+ base 32) merkle-spine-lo)
-        (u8-put-u64-le! buf (fx+ base 40) merkle-dirty-lo)
-        (u8-put-u64-le! buf (fx+ base 48) fnv64)
-        (u8-put-u64-le! buf (fx+ base 56) commit-gen)
+        (%put-u32-le-fast! buf base +staging-kwav-magic+)
+        (##u8vector-set! buf (##fx+ base 4) (##fxand bucket-cls 3))
+        (##u8vector-set! buf (##fx+ base 5) (##fxand payload-kind 255))
+        (%put-u16-le-fast! buf (##fx+ base 6) peer-slot)
+        (%put-u32-le-fast! buf (##fx+ base 8) payload-bytes)
+        (%put-u32-le-fast! buf (##fx+ base 12) ucan-slot)
+        (%put-u64-le-fast! buf (##fx+ base 16) epoch-seq)
+        (%put-u64-le-fast! buf (##fx+ base 24) risk-mnats)
+        (%put-u64-le-fast! buf (##fx+ base 32) merkle-spine-lo)
+        (%put-u64-le-fast! buf (##fx+ base 40) merkle-dirty-lo)
+        (%put-u64-le-fast! buf (##fx+ base 48) fnv64)
+        (%put-u64-le-fast! buf (##fx+ base 56) commit-gen)
         #t))))
 
 (def (staging-unpack-capsule-header (buf : :u8vector) (base : :fixnum))

@@ -54,7 +54,16 @@ extern "C" {
 #define KONT_IC_MAX_HARVEST          32
 #define KONT_IC_MAX_WR_BATCH         32u
 #define KONT_IC_POST_DEFER_DOORBELL  (1u << 8)             /* stage WR in chained batch */
+#define KONT_IC_POST_QP_CONNECT      (1u << 9)             /* drive QP mailbox INIT->RTR->RTS */
 #define KONT_IC_RING_TELEM_OFF       384u                  /* offset of mmio_doorbells */
+#define KONT_IC_QP_MBOX_OFF          8192u                 /* offset of Verbs QP control mailbox */
+#define KONT_IC_QP_MBOX_MAGIC        0x4B51504Du           /* 'KQPM' */
+#define KONT_IC_QP_CMD_MAGIC         0x4B515043u           /* 'KQPC' */
+#define KONT_IC_QP_STATE_RESET       0u
+#define KONT_IC_QP_STATE_INIT        1u
+#define KONT_IC_QP_STATE_RTR         2u
+#define KONT_IC_QP_STATE_RTS         3u
+#define KONT_IC_QP_STATE_ERR         4u
 #define KONT_IC_RING_SLOTS           256u
 #define KONT_IC_RING_MASK            (KONT_IC_RING_SLOTS - 1u)
 #define KONT_IC_INIT_BUSY            0x4B494330u
@@ -104,7 +113,47 @@ _Static_assert(offsetof(kont_ic_ring_t, wrs_posted) == KONT_IC_RING_TELEM_OFF + 
                "wrs_posted pinned at offset 392");
 _Static_assert(offsetof(kont_ic_ring_t, coalesced_flushes) == KONT_IC_RING_TELEM_OFF + 16u,
                "coalesced_flushes pinned at offset 400");
-_Static_assert(sizeof(kont_ic_ring_t) <= KONT_IC_CTRL_BYTES, "ring fits inside 1 MiB control partition");
+_Static_assert(sizeof(kont_ic_ring_t) <= KONT_IC_QP_MBOX_OFF,
+               "ring header fits strictly before QP control mailbox at offset 8192");
+
+/* 64B per-QP control-plane command written by Scheme via existing `kont_ic_write_slice`. */
+typedef struct {
+    uint32_t magic;         /* 'KQPC' */
+    uint32_t remote_qpn;
+    uint32_t remote_psn;
+    uint16_t remote_lid;
+    uint8_t  gid_index;
+    uint8_t  path_mtu;      /* ibv_mtu: 1=256..5=4096 */
+    uint32_t target_state;  /* 0=RESET, 1=INIT, 2=RTR, 3=RTS */
+    uint32_t connect_epoch;
+    uint8_t  remote_gid[16];
+    int32_t  last_rc;
+    uint32_t applied_state;
+    uint32_t applied_epoch;
+    uint8_t  _rsv[12];
+} kont_ic_qp_cmd_t;
+
+/* Fixed-offset Verbs QP handshake mailbox in arena[8192..9008) (0 new FFI exports). */
+typedef struct {
+    uint32_t         magic;            /* offset 0:   'KQPM' */
+    uint16_t         local_lid;        /* offset 4 */
+    uint8_t          local_port_num;   /* offset 6 */
+    uint8_t          local_active_mtu; /* offset 7 */
+    uint32_t         local_qp_count;   /* offset 8 */
+    uint32_t         verbs_active;     /* offset 12 */
+    uint8_t          local_gid[16];    /* offset 16 */
+    uint32_t         local_qpns[KONT_IC_MAX_UC_QPS]; /* offset 32 */
+    uint32_t         local_psns[KONT_IC_MAX_UC_QPS]; /* offset 72 */
+    uint32_t         qp_states[KONT_IC_MAX_UC_QPS];  /* offset 112 */
+    uint8_t          _pad[8];          /* offset 152..159 */
+    kont_ic_qp_cmd_t peer_cmds[KONT_IC_MAX_UC_QPS];  /* offset 160 */
+} kont_ic_qp_mailbox_t;
+
+_Static_assert(sizeof(kont_ic_qp_cmd_t) == 64u, "64B per-QP control command");
+_Static_assert(offsetof(kont_ic_qp_mailbox_t, qp_states) == 112u, "qp_states pinned at +112");
+_Static_assert(offsetof(kont_ic_qp_mailbox_t, peer_cmds) == 160u, "peer_cmds pinned at +160");
+_Static_assert(KONT_IC_QP_MBOX_OFF + sizeof(kont_ic_qp_mailbox_t) <= KONT_IC_CTRL_BYTES,
+               "QP mailbox fits inside 1 MiB control partition");
 
 /* Per-process opaque endpoint handle pointing into the 32 MiB mmap arena. */
 typedef struct kont_ic_handle {
@@ -193,6 +242,19 @@ static inline kont_ic_handle_t *kont_ic_open(
     h->base_ptr      = (uint8_t *)mem;
     h->ring          = (kont_ic_ring_t *)mem;
     kont_ic_ring_init_once(h->ring);
+    kont_ic_qp_mailbox_t *mb = (kont_ic_qp_mailbox_t *)(h->base_ptr + KONT_IC_QP_MBOX_OFF);
+    if (mb->magic != KONT_IC_QP_MBOX_MAGIC) {
+        memset(mb, 0, sizeof(*mb));
+        mb->magic            = KONT_IC_QP_MBOX_MAGIC;
+        mb->local_port_num   = 1u;
+        mb->local_active_mtu = 5u; /* 4096B */
+        mb->local_qp_count   = (h->qp_limit < KONT_IC_MAX_UC_QPS) ? h->qp_limit : KONT_IC_MAX_UC_QPS;
+        for (uint32_t qi = 0u; qi < KONT_IC_MAX_UC_QPS; ++qi) {
+            mb->local_qpns[qi] = 0x100u + qi;
+            mb->local_psns[qi] = 0x1000u + qi;
+            mb->qp_states[qi]  = KONT_IC_QP_STATE_RESET;
+        }
+    }
 #if defined(KONTINUUM_HAVE_VERBS)
     if (h->provider_kind == (uint32_t)KONT_IC_PROV_IBVERBS_UC) {
         int num_devs = 0;
@@ -200,6 +262,15 @@ static inline kont_ic_handle_t *kont_ic_open(
         if (dev_list != NULL && num_devs > 0) {
             h->verbs_ctx = ibv_open_device(dev_list[0]);
             if (h->verbs_ctx != NULL) {
+                struct ibv_port_attr pattr;
+                if (ibv_query_port(h->verbs_ctx, 1u, &pattr) == 0) {
+                    mb->local_lid        = pattr.lid;
+                    mb->local_active_mtu = (uint8_t)pattr.active_mtu;
+                }
+                union ibv_gid lgid;
+                if (ibv_query_gid(h->verbs_ctx, 1u, 0, &lgid) == 0) {
+                    memcpy(mb->local_gid, lgid.raw, 16u);
+                }
                 h->verbs_pd = ibv_alloc_pd(h->verbs_ctx);
                 if (h->verbs_pd != NULL) {
                     /* Strictly 1 static 32 MiB MR (`mrCount == 1`); EMUU main KV pools 0-pinned. */
@@ -210,6 +281,8 @@ static inline kont_ic_handle_t *kont_ic_open(
                     if (h->staging_mr != NULL && h->tx_cq != NULL) {
                         uint32_t nq = (h->qp_limit < KONT_IC_MAX_UC_QPS)
                             ? h->qp_limit : KONT_IC_MAX_UC_QPS;
+                        mb->local_qp_count = nq;
+                        mb->verbs_active   = 1u;
                         for (uint32_t qi = 0u; qi < nq; ++qi) {
                             struct ibv_qp_init_attr qattr;
                             memset(&qattr, 0, sizeof(qattr));
@@ -221,6 +294,9 @@ static inline kont_ic_handle_t *kont_ic_open(
                             qattr.cap.max_send_sge    = 1u;
                             qattr.cap.max_recv_sge    = 1u;
                             h->uc_qps[qi] = ibv_create_qp(h->verbs_pd, &qattr);
+                            if (h->uc_qps[qi] != NULL) {
+                                mb->local_qpns[qi] = h->uc_qps[qi]->qp_num;
+                            }
                         }
                     }
                 }
@@ -256,13 +332,89 @@ static inline void kont_ic_close(kont_ic_handle_t *h) {
     free(h);
 }
 
-/* 3. Blind lock-free doorbell post (10-QP, 512B Ascend, bounds, & 1..32 chained-WR coalescing). */
+/* Strict monotonic Verbs UC QP transition executor driven by control mailbox (`0` new FFI). */
+static inline int32_t kont_ic_apply_qp_cmd(kont_ic_handle_t *h, uint32_t peer_slot) {
+    if (peer_slot >= h->qp_limit || peer_slot >= KONT_IC_MAX_UC_QPS) {
+        return KONT_IC_ERR_QP_CAP_EVICT;
+    }
+    kont_ic_qp_mailbox_t *mb = (kont_ic_qp_mailbox_t *)(h->base_ptr + KONT_IC_QP_MBOX_OFF);
+    if (mb->magic != KONT_IC_QP_MBOX_MAGIC) return KONT_IC_ERR_INTEGRITY;
+    kont_ic_qp_cmd_t *cmd = &mb->peer_cmds[peer_slot];
+    if (cmd->magic != KONT_IC_QP_CMD_MAGIC) {
+        cmd->last_rc = KONT_IC_ERR_INTEGRITY;
+        return KONT_IC_ERR_INTEGRITY;
+    }
+    uint32_t cur = mb->qp_states[peer_slot];
+    uint32_t tgt = cmd->target_state;
+    int valid = 0;
+    if (tgt == KONT_IC_QP_STATE_RESET) {
+        valid = 1;
+    } else if (cur == KONT_IC_QP_STATE_RESET && tgt == KONT_IC_QP_STATE_INIT) {
+        valid = 1;
+    } else if (cur == KONT_IC_QP_STATE_INIT && tgt == KONT_IC_QP_STATE_RTR) {
+        valid = (cmd->remote_qpn != 0u && cmd->path_mtu >= 1u && cmd->path_mtu <= 5u);
+    } else if (cur == KONT_IC_QP_STATE_RTR && tgt == KONT_IC_QP_STATE_RTS) {
+        valid = (cmd->remote_qpn != 0u);
+    }
+    if (!valid) {
+        cmd->last_rc = KONT_IC_ERR_INTEGRITY;
+        return KONT_IC_ERR_INTEGRITY;
+    }
+#if defined(KONTINUUM_HAVE_VERBS)
+    if (h->provider_kind == (uint32_t)KONT_IC_PROV_IBVERBS_UC && h->uc_qps[peer_slot] != NULL) {
+        struct ibv_qp_attr attr;
+        memset(&attr, 0, sizeof(attr));
+        int mask = 0;
+        if (tgt == KONT_IC_QP_STATE_RESET) {
+            attr.qp_state = IBV_QPS_RESET;
+            mask = IBV_QP_STATE;
+        } else if (tgt == KONT_IC_QP_STATE_INIT) {
+            attr.qp_state        = IBV_QPS_INIT;
+            attr.pkey_index      = 0u;
+            attr.port_num        = mb->local_port_num;
+            attr.qp_access_flags = IBV_ACCESS_LOCAL_WRITE;
+            mask = IBV_QP_STATE | IBV_QP_PKEY_INDEX | IBV_QP_PORT | IBV_QP_ACCESS_FLAGS;
+        } else if (tgt == KONT_IC_QP_STATE_RTR) {
+            attr.qp_state           = IBV_QPS_RTR;
+            attr.path_mtu           = (enum ibv_mtu)cmd->path_mtu;
+            attr.dest_qp_num        = cmd->remote_qpn;
+            attr.rq_psn             = cmd->remote_psn & 0xFFFFFFu;
+            attr.ah_attr.dlid       = cmd->remote_lid;
+            attr.ah_attr.port_num   = mb->local_port_num;
+            attr.ah_attr.is_global  = 1u;
+            attr.ah_attr.grh.sgid_index = cmd->gid_index;
+            attr.ah_attr.grh.hop_limit  = 64u;
+            memcpy(attr.ah_attr.grh.dgid.raw, cmd->remote_gid, 16u);
+            mask = IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN;
+        } else if (tgt == KONT_IC_QP_STATE_RTS) {
+            attr.qp_state = IBV_QPS_RTS;
+            attr.sq_psn   = mb->local_psns[peer_slot] & 0xFFFFFFu;
+            mask = IBV_QP_STATE | IBV_QP_SQ_PSN;
+        }
+        if (ibv_modify_qp(h->uc_qps[peer_slot], &attr, mask) != 0) {
+            mb->qp_states[peer_slot] = KONT_IC_QP_STATE_ERR;
+            cmd->last_rc = KONT_IC_ERR_INTEGRITY;
+            return KONT_IC_ERR_INTEGRITY;
+        }
+    }
+#endif
+    mb->qp_states[peer_slot] = tgt;
+    cmd->applied_state       = tgt;
+    cmd->applied_epoch       = cmd->connect_epoch;
+    cmd->last_rc             = KONT_IC_OK;
+    return KONT_IC_OK;
+}
+
+/* 3. Blind lock-free doorbell post (10-QP, 512B Ascend, bounds, QP connect, & 1..32 chained-WR). */
 static inline int32_t kont_ic_post_tx(
     kont_ic_handle_t *h, uint32_t bucket_cls, uint32_t peer_slot,
     uint32_t off, uint32_t frame_bytes, uint32_t ticket)
 {
     uint32_t defer = (bucket_cls & KONT_IC_POST_DEFER_DOORBELL) ? 1u : 0u;
     if (h == NULL || h->ring == NULL) return KONT_IC_ERR_INTEGRITY;
+    if ((bucket_cls & KONT_IC_POST_QP_CONNECT) != 0u) {
+        return kont_ic_apply_qp_cmd(h, peer_slot);
+    }
     if (peer_slot >= h->qp_limit && h->provider_kind != (uint32_t)KONT_IC_PROV_IP_ESCAPE) {
         return KONT_IC_ERR_QP_CAP_EVICT;
     }

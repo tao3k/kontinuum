@@ -86,6 +86,7 @@ verify-portable-c11:
       '_Static_assert(sizeof(kont_gpu_dispatch_t) == 256, "256B blind GPU dispatch tape");' \
       '_Static_assert(sizeof(kont_ic_desc_t) == 16, "16B blind interconnect descriptor");' \
       '_Static_assert(offsetof(kont_ic_ring_t, mmio_doorbells) == KONT_IC_RING_TELEM_OFF, "telemetry offset 384");' \
+      '_Static_assert(sizeof(kont_ic_qp_cmd_t) == 64 && offsetof(kont_ic_qp_mailbox_t, peer_cmds) == 160, "QP mailbox layout");' \
       'int main(void) {' \
       '  assert(kont_gguf_cursor_can_advance(16, 64, 48) == 1);' \
       '  assert(kont_gguf_cursor_can_advance(16, 64, 49) == 0);' \
@@ -97,8 +98,17 @@ verify-portable-c11:
       '  assert(atomic_load(&h->ring->mmio_doorbells) == 0u && atomic_load(&h->ring->wrs_posted) == 31u);' \
       '  assert(kont_ic_post_tx(h, 0u, 0, 0x100000u, 4096u, 31u) == KONT_IC_OK);' \
       '  assert(atomic_load(&h->ring->mmio_doorbells) == 1u && atomic_load(&h->ring->wrs_posted) == 32u && atomic_load(&h->ring->coalesced_flushes) == 1u);' \
+      '  kont_ic_qp_cmd_t cmd = {0}; cmd.magic = KONT_IC_QP_CMD_MAGIC; cmd.remote_qpn = 0x201u; cmd.remote_psn = 7u; cmd.path_mtu = 5u; cmd.connect_epoch = 1u;' \
+      '  cmd.target_state = KONT_IC_QP_STATE_RTS;' \
+      '  assert(kont_ic_write_slice(h, KONT_IC_QP_MBOX_OFF + 160u, (const uint8_t *)&cmd, 64u) == 0);' \
+      '  assert(kont_ic_post_tx(h, KONT_IC_POST_QP_CONNECT, 0, KONT_IC_QP_MBOX_OFF + 160u, 64u, 0) == KONT_IC_ERR_INTEGRITY);' \
+      '  for (uint32_t st = KONT_IC_QP_STATE_INIT; st <= KONT_IC_QP_STATE_RTS; ++st) {' \
+      '    cmd.target_state = st; assert(kont_ic_write_slice(h, KONT_IC_QP_MBOX_OFF + 160u, (const uint8_t *)&cmd, 64u) == 0);' \
+      '    assert(kont_ic_post_tx(h, KONT_IC_POST_QP_CONNECT, 0, KONT_IC_QP_MBOX_OFF + 160u, 64u, 0) == KONT_IC_OK);' \
+      '  }' \
+      '  uint32_t cur_st = 0; assert(kont_ic_read_slice(h, KONT_IC_QP_MBOX_OFF + 112u, (uint8_t *)&cur_st, 4u) == 0 && cur_st == KONT_IC_QP_STATE_RTS);' \
       '  kont_ic_close(h);' \
-      '  puts("PORTABLE_C11_HEADERS_AND_BOUNDARY_OK (0 .c files in csrc/, 256B GPU tape, 32:1 C11 chained-WR & bounds verified)");' \
+      '  puts("PORTABLE_C11_HEADERS_AND_BOUNDARY_OK (0 .c files in csrc/, 256B GPU tape, 32:1 C11 chained-WR, QP mailbox & bounds verified)");' \
       '  return 0;' '}' \
       | {{ darwin_env }} cc -x c {{ cpu_verify_cflags }} -I"$root/csrc/include" - -o "$pdir/verify_portable_headers"; \
     "$pdir/verify_portable_headers"
