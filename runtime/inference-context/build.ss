@@ -49,6 +49,7 @@
         "features/org-gql-context/org-elements-sexpr-search"
         "features/org-gql-context/org-multi-doc-epistemic-corpus"
         "features/org-gql-context/gql-ast-contract-validator"
+        "features/org-gql-context/memory-bench-adapter"
         "features/org-gql-context/uncompressed-kv-precision-search"
         "features/org-gql-context/org-symbiotic-enrich-persistence"
         "features/org-gql-context/org-homoiconic-dsl-ssot"

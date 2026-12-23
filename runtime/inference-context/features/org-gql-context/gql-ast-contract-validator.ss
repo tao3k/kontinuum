@@ -301,6 +301,68 @@
         (set! notes (cons 'closed-parens notes)))
       (values (get-output-string os) (reverse notes)))))
 
+;;; Normalizes Cypher `x.id IN ['a', 'b']` into ISO/IEC 39075:2024 `(x.id = 'a' OR x.id = 'b')`.
+(def (%normalize-in-list (s : :string))
+  (let ((n (string-length s))
+        (os (open-output-string))
+        (changed? #f))
+    (let lp ((i 0))
+      (if (fx>= i n)
+        (values (get-output-string os) changed?)
+        ;; Detect `<lhs> IN [...]` where `<lhs>` is a dotted identifier ending before ` IN [`
+        (let ((rem (fx- n i)))
+          (if (and (fx>= rem 5)
+                   (string-ci=? (substring s i (fx+ i 4)) " IN "))
+            (let skip-sp ((j (fx+ i 4)))
+              (cond
+                ((and (fx< j n) (char-whitespace? (string-ref s j))) (skip-sp (fx+ j 1)))
+                ((and (fx< j n) (char=? (string-ref s j) #\[))
+                 (let find-rb ((k (fx+ j 1)))
+                   (cond
+                     ((fx>= k n) (write-char (string-ref s i) os) (lp (fx+ i 1)))
+                     ((char=? (string-ref s k) #\])
+                      ;; Extract LHS identifier token already written to `os`
+                      (let* ((so-far (get-output-string os))
+                             (sn     (string-length so-far))
+                             (ls     (let back ((p (fx- sn 1)))
+                                       (if (and (fx>= p 0)
+                                                (let ((c (string-ref so-far p)))
+                                                  (or (char-alphabetic? c) (char-numeric? c)
+                                                      (char=? c #\.) (char=? c #\_))))
+                                         (back (fx- p 1))
+                                         (fx+ p 1))))
+                             (lhs    (substring so-far ls sn))
+                             (prefix (substring so-far 0 ls))
+                             (items  (filter (lambda (x) (fx> (string-length x) 0))
+                                             (map string-trim (string-split (substring s (fx+ j 1) k) #\,)))))
+                        (if (and (fx> (string-length lhs) 0) (pair? items))
+                          (begin
+                            (set! os (open-output-string))
+                            (display prefix os)
+                            (write-char #\( os)
+                            (let ilp ((xs items) (first? #t))
+                              (when (pair? xs)
+                                (unless first? (display " OR " os))
+                                (display lhs os)
+                                (display " = " os)
+                                (display (car xs) os)
+                                (ilp (cdr xs) #f)))
+                            (write-char #\) os)
+                            (set! changed? #t)
+                            (lp (fx+ k 1)))
+                          (begin
+                            (set! os (open-output-string))
+                            (display so-far os)
+                            (write-char (string-ref s i) os)
+                            (lp (fx+ i 1))))))
+                     (else (find-rb (fx+ k 1))))))
+                (else
+                 (write-char (string-ref s i) os)
+                 (lp (fx+ i 1)))))
+            (begin
+              (write-char (string-ref s i) os)
+              (lp (fx+ i 1)))))))))
+
 ;;; Tier-2 deterministic basic syntax auto-repair pipeline (never executes LLM).
 (def (ics-gql-deterministic-auto-repair (raw : :string))
   (let* ((s0    (string-trim raw))
@@ -316,8 +378,10 @@
       (when ch-prop? (set! notes (append notes '(normalized-iso-dotted-property))))
       (let-values (((s4 ch-hop?) (%normalize-cypher-hops s3)))
         (when ch-hop? (set! notes (append notes '(normalized-iso-quantified-edge))))
-        (let-values (((s5 bnotes) (%balance-gql-delimiters s4)))
-          (values s5 (append notes bnotes)))))))
+        (let-values (((s4b ch-in?) (%normalize-in-list s4)))
+          (when ch-in? (set! notes (append notes '(normalized-iso-in-to-or))))
+          (let-values (((s5 bnotes) (%balance-gql-delimiters s4b)))
+            (values s5 (append notes bnotes))))))))
 
 ;;; Org-Contract semantic check against optional `epistemic-org-graph-index`:
 ;;; catches hallucinated/ghost `id` literals that do not exist in the live Org corpus!
@@ -441,12 +505,12 @@
             ;; Tier 3: Escalate via Org-Contract repair obligation OR fail closed
             (let* ((can-esc? (and (fx< attempt max-rounds) (or (pair? diags1) (pair? sem1))))
                    (fam      (.ref InferenceContextEmmuKvContractSchema. 'family))
-                   (vids     (%sample-valid-ids idx-opt 24))
+                   (vids     (%sample-valid-ids idx-opt 48))
                    (ob       (and can-esc?
                                   (make-ics-gql-org-contract-repair-obligation
                                     fam +gql-syntax-contract+ attempt max-rounds
                                     q0 q1 diags1 sem1 vids
-                                    '("SUPPORTS" "CAUSES" "SUPERSEDES" "CONTRADICTS" "RESOLVES" "RECTIFIES" "DEPENDS_ON")
+                                    '("SUPPORTS" "CAUSES" "SUPERSEDES" "CONTRADICTS" "RESOLVES" "RECTIFIES" "DEPENDS_ON" "AFTER")
                                     (%build-repair-prompt fam q0 diags1 sem1 vids attempt max-rounds)))))
               (make-ics-gql-ast-validation-receipt
                 #f
