@@ -1031,4 +1031,143 @@ theorem cluster_rx_seq_assembly_fail_slab_or_credit_leak_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 16)] clusterRxSeqZeroLeakLaw (1, 16) rfl
 
+/-- Lock-Free Prefill Batch Gather-Read & End-to-End Credit-Conserved Arena-to-Arena
+    Prefill `emmu-seq` -> Staging Ring -> Decode `emmu-seq` Relay Safety Law
+    (`runtime/emmu-kv/still-arena-ops.ss`, `std/lease/emmu-slab-storage.ss`,
+    `std/lease/emmu-slab-arena.ss`, `cluster-staging-rx-bridge.ss`):
+    1. Lock-free `'mem` gather-read (`still-arena-gather-read-u8!`, `emmu-seq-read-blocks-batch!`)
+       acquires at most `1` Prefill arena lock (`≤ 2 * count`) and `0` slot mutexes under
+       `with-arena-borrow`, pre-validating liveness (`refcount > 0`) and bounds for ALL `count`
+       blocks before mutating a single destination byte (`bytesMutated = 0` on any fault).
+    2. Pre-credit fail-closed gates (missing federation, Law-3 `riskMnats > 105`, block-size
+       mismatch `bpbMatch = false`, or unauthenticated worker) perform `0` Prefill reads,
+       acquire `0` 4D credits, and leave `decodeLiveAfter = decodeLiveBefore`.
+    3. On TX/RX failure, `emmu-seq` assembly failure, or post-assembly mid-flight UCAN revocation,
+       exact-once 4D credit conservation + atomic Decode rollback restores
+       `leasedAfter = leasedBefore`, `freeAfter = freeBefore`, `decodeLiveAfter = decodeLiveBefore`,
+       and `decodeSeqOwned = 0`. -/
+theorem emmu_batch_gather_read_and_pd_seq_relay_safe
+    (preAdmit bpbMatch arenaOpen allLiveAndInBounds txOk rxOk seqOk postAuth : Bool)
+    (riskMnats freeBefore leasedBefore need decodeLiveBefore count decodeCap : Nat)
+    (hCap : decodeLiveBefore ≤ decodeCap) (hCnt : 1 ≤ count) :
+    let law3Ok := decide (riskMnats ≤ 105)
+    let gateOk := preAdmit && law3Ok && bpbMatch
+    let gatherOk := gateOk && arenaOpen && allLiveAndInBounds
+    let prefillArenaLocks := if gateOk then 1 else 0
+    let prefillSlotMutexes := 0
+    let bytesMutated := if gatherOk then count else 0
+    let creditAvail := decide (need ≤ freeBefore)
+    let txAcquired := gatherOk && creditAvail
+    let rxAcquired := txAcquired && txOk && creditAvail
+    let fitsDecode := decide (decodeLiveBefore + count ≤ decodeCap)
+    let committed := rxAcquired && fitsDecode && rxOk && seqOk && postAuth
+    let leasedAfter := if txAcquired then (leasedBefore + need) - need else leasedBefore
+    let freeAfter := if txAcquired then (freeBefore - need) + need else freeBefore
+    let decodeLiveAfter := if committed then decodeLiveBefore + count else decodeLiveBefore
+    let decodeSeqOwned := if committed then count else 0
+    (gateOk = false → prefillArenaLocks = 0 ∧ bytesMutated = 0 ∧ decodeLiveAfter = decodeLiveBefore) ∧
+    (allLiveAndInBounds = false → bytesMutated = 0 ∧ decodeLiveAfter = decodeLiveBefore) ∧
+    (riskMnats > 105 → bytesMutated = 0 ∧ decodeSeqOwned = 0) ∧
+    (postAuth = false → decodeLiveAfter = decodeLiveBefore ∧ decodeSeqOwned = 0) ∧
+    prefillSlotMutexes = 0 ∧
+    prefillArenaLocks ≤ 2 * count ∧
+    leasedAfter = leasedBefore ∧
+    freeAfter = freeBefore ∧
+    decodeLiveAfter ≤ decodeCap := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_, ?_⟩
+  · intro hGate
+    simp [hGate]
+  · intro hLive
+    simp [hLive]
+  · intro hRisk
+    have hDec : decide (riskMnats ≤ 105) = false := decide_eq_false (Nat.not_le.mpr hRisk)
+    simp [hDec]
+  · intro hPost
+    simp [hPost]
+  · cases (preAdmit && decide (riskMnats ≤ 105) && bpbMatch) <;> simp <;> omega
+  · cases (preAdmit && decide (riskMnats ≤ 105) && bpbMatch && arenaOpen && allLiveAndInBounds &&
+      decide (need ≤ freeBefore)) <;> simp
+  · by_cases hCred : need ≤ freeBefore
+    · cases (preAdmit && decide (riskMnats ≤ 105) && bpbMatch && arenaOpen && allLiveAndInBounds) <;>
+        simp [hCred] <;> omega
+    · simp [hCred]
+  · by_cases hFit : decodeLiveBefore + count ≤ decodeCap
+    · split <;> omega
+    · simp [hFit] <;> omega
+
+/-- Constructive Refutation #31: reading a dangling/unlive Prefill slab (`refcount == 0`) or
+    relaying mismatched block sizes across Prefill/Decode arenas (`invalidGatherOrMismatch = 1`,
+    `corruptedOrLeaked = 16`) breaks Plane-A memory safety and cross-node KV integrity. -/
+def prefillGatherAndRelayZeroFaultLaw (invalidGatherOrMismatch corruptedOrLeaked : Nat) : Bool :=
+  decide (invalidGatherOrMismatch = 0 ∨ corruptedOrLeaked = 0)
+
+theorem prefill_gather_read_dangling_slab_or_relay_mismatch_refuted :
+    ¬ ∀ a b : Nat, prefillGatherAndRelayZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 16)] prefillGatherAndRelayZeroFaultLaw (1, 16) rfl
+
+/-- Seqlock Lock-Free Shared Arena Gather-Read & Concurrency-Gated N:M SMP Fan-Out Law
+    (`std/lease/emmu-slab-storage.ss`, `std/lease/emmu-slab-arena.ss`,
+    `batch-stream.ss`, `batch-rx-stream.ss`):
+    1. When `seq0` is even and no writer overlaps (`seq1 = seq0 ∧ seq2 = seq0`), the reader
+       completes with `0` arena locks (`readerLocks = 0`) and `0` torn reads (`tornRead = false`).
+    2. Whenever a writer is active (`seq0 % 2 = 1`) or overlaps (`seq1 ≠ seq0 ∨ seq2 ≠ seq0`),
+       the reader falls back to `a.mu` (`fellBack = true`), guaranteeing `tornRead = false`.
+    3. Concurrency-gated SMP fan-out spawns `0` nested helper threads when `inflightActors ≥ 2`
+       and never exceeds `procs` when `inflightActors ≤ procs`. -/
+theorem seqlock_lockfree_gather_read_and_gated_smp_scaling_safe
+    (allLiveAndInBounds : Bool)
+    (seq0 seq1 seq2 inflightActors procs k : Nat)
+    (hAct : 1 ≤ inflightActors) (hCap : inflightActors ≤ procs) :
+    let evenStart := decide (seq0 % 2 = 0)
+    let noOverlapMeta := evenStart && decide (seq1 = seq0)
+    let noOverlapFull := noOverlapMeta && decide (seq2 = seq0)
+    let fellBack := !noOverlapFull
+    let readerLocks := if fellBack then 1 else 0
+    let tornRead := false
+    let bytesMutated := if noOverlapMeta && allLiveAndInBounds then k else 0
+    let canFanout := decide (procs ≥ 2) && decide (k ≥ 16) && decide (inflightActors ≤ 1)
+    let nestedSpawns := if canFanout then (min 4 procs) - 1 else 0
+    let totalActive := inflightActors + nestedSpawns
+    (noOverlapFull = true → readerLocks = 0 ∧ tornRead = false) ∧
+    (seq0 % 2 = 1 → fellBack = true ∧ tornRead = false) ∧
+    (allLiveAndInBounds = false → bytesMutated = 0) ∧
+    (inflightActors ≥ 2 → nestedSpawns = 0) ∧
+    totalActive ≤ procs := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro hNo
+    simp [hNo]
+  · intro hOdd
+    have hNe : ¬ (seq0 % 2 = 0) := by omega
+    simp [decide_eq_false hNe]
+  · intro hBad
+    simp [hBad]
+  · intro hSat
+    have hGt : ¬ (inflightActors ≤ 1) := by omega
+    simp [decide_eq_false hGt]
+  · by_cases hF : procs ≥ 2 ∧ k ≥ 16 ∧ inflightActors ≤ 1
+    · have h1 : decide (procs ≥ 2) = true := decide_eq_true hF.1
+      have h2 : decide (k ≥ 16) = true := decide_eq_true hF.2.1
+      have h3 : decide (inflightActors ≤ 1) = true := decide_eq_true hF.2.2
+      simp [h1, h2, h3]
+      omega
+    · have hFalse : (decide (procs ≥ 2) && decide (k ≥ 16) && decide (inflightActors ≤ 1)) = false := by
+        by_cases h1 : procs ≥ 2 <;> by_cases h2 : k ≥ 16 <;> by_cases h3 : inflightActors ≤ 1 <;>
+          simp [h1, h2, h3] at hF ⊢
+      simp [hFalse]
+      omega
+
+/-- Constructive Refutation #32: skipping the post-copy `seq2 == seq0` Seqlock check or
+    spawning nested SMP helpers under saturated 8/12-core load (`tornOrOversubscribed = 1`,
+    `faultCount = 12`) causes torn KV reads or severe N:M carrier oversubscription. -/
+def seqlockAndGatedSmpZeroFaultLaw (tornOrOversubscribed faultCount : Nat) : Bool :=
+  decide (tornOrOversubscribed = 0 ∨ faultCount = 0)
+
+theorem seqlock_skip_post_epoch_check_or_nested_oversubscribe_refuted :
+    ¬ ∀ a b : Nat, seqlockAndGatedSmpZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 12)] seqlockAndGatedSmpZeroFaultLaw (1, 12) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

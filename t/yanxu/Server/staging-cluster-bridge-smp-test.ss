@@ -737,4 +737,134 @@
                 (check (cluster-staging-pd-rx-result-status r-post) => 'fail-closed-unauthenticated)
                 (check (cluster-staging-pd-rx-result-credit-acquired? r-post) => #f)
                 (check (%aget (credit-ledger-stats ledger) 'total-acquires) => acq-before)
-                (check (emmu-arena-live-blocks arena) => 0)))))))))
+                (check (emmu-arena-live-blocks arena) => 0)))))))
+
+    (test-case "7. End-to-End Credit-Conserved Arena-to-Arena Prefill emmu-seq -> Staging Ring -> Decode emmu-seq Relay"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((cs      (%make-test-cluster-state))
+             (ledger  (cluster-credit-ledger cs))
+             (tr      (create-staging-ensemble-wire-transport
+                        "did:kont:relay-coord" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+             (coord   (create-pd-staging-handoff-coordinator tr))
+             (fsess   (create-staging-federation-session "did:kont:relay-coord" coord #f 1))
+             (cp      (staging-federation-session-control-plane fsess))
+             (need    '((host-mb . 64) (device-mb . 128) (batch-slots . 1) (kv-pages . 16)))
+             (cap     '((host-mb . 512) (device-mb . 1024) (batch-slots . 8) (kv-pages . 64)))
+             (arena-p (emmu-arena-create 32 4096))
+             (arena-d (emmu-arena-create 32 4096))
+             (arena-m (emmu-arena-create 8 2048)))
+        (with-cleanup-fast
+          (begin (emmu-arena-destroy! arena-p)
+                 (emmu-arena-destroy! arena-d)
+                 (emmu-arena-destroy! arena-m)
+                 (close-pd-staging-handoff-coordinator! coord))
+          ;; Populate 12-block Prefill root `emmu-seq`, O(1) COW `emmu-seq-fork`, and append 4 private tail blocks
+          ;; -> 16-block hybrid COW+private Prefill `emmu-seq`!
+          (let* ((srcs12 (make-vector 12 #f))
+                 (lens12 (make-s32vector 12 4096))
+                 (bids12 (make-s32vector 12 -1)))
+            (let mk ((i 0))
+              (when (fx< i 12)
+                (vector-set! srcs12 i (make-u8vector 4096 (fxand (fx+ #x60 i) #xFF)))
+                (mk (fx+ i 1))))
+            (check (emmu-slab-alloc-and-write-batch! arena-p srcs12 lens12 12 bids12 0) => 0)
+            (let* ((p-root (emmu-seq-assemble-from-blocks arena-p 24 bids12 12))
+                   (p-seq  (emmu-seq-fork p-root)))
+              (let ap ((k 0))
+                (when (fx< k 4)
+                  (let ((tb (emmu-seq-append-new-block! p-seq)))
+                    (check (emmu-slab-write-bytes! arena-p tb (make-u8vector 4096 (fxand (fx+ #x6C k) #xFF)) 0 4096) => 0))
+                  (ap (fx+ k 1))))
+              (check (emmu-seq-block-count p-seq) => 16)
+              ;; (a) Pre-credit gates: no federation, Law-3 > 105, block-size mismatch, unauthenticated worker.
+              (let ((r0 (cluster-relay-staging-pd-seq!
+                          cs "rel-nofed" need p-seq arena-d 0 32768 #t 400 500 10)))
+                (check (cluster-staging-pd-relay-result-status r0) => 'fail-closed-no-federation)
+                (check (emmu-arena-live-blocks arena-d) => 0))
+              (cluster-register-staging-federation-session! cs fsess)
+              (let ((w-unauth (%register-test-worker! cs "rel-unauth" "did:kont:rel-unauth" 'decode #t cap))
+                    (w-dec    (%register-test-worker! cs "rel-dec"    "did:kont:rel-dec"    'decode #t cap)))
+                (%admit-peer! fsess "did:kont:rel-dec" 'local-shm "shm0" 9401 181 2)
+                (let ((r-law3 (cluster-relay-staging-pd-seq!
+                                cs "rel-law3" need p-seq arena-d 0 32768 #t 400 500 106 target-node-id: "rel-dec"))
+                      (r-mis  (cluster-relay-staging-pd-seq!
+                                cs "rel-mis" need p-seq arena-m 0 32768 #t 400 500 10 target-node-id: "rel-dec"))
+                      (r-u    (cluster-relay-staging-pd-seq!
+                                cs "rel-u" need p-seq arena-d 0 32768 #t 400 500 10 target-node-id: "rel-unauth")))
+                  (check (cluster-staging-pd-relay-result-status r-law3) => 'fail-closed-law3)
+                  (check (cluster-staging-pd-relay-result-status r-mis) => 'fail-closed-block-size-mismatch)
+                  (check (cluster-staging-pd-relay-result-status r-u) => 'fail-closed-unauthenticated)
+                  (check (%aget (credit-ledger-stats ledger) 'total-acquires) => 0)
+                  (check (emmu-arena-live-blocks arena-d) => 0))
+
+                ;; (b1) Full end-to-end 16-block Arena-to-Arena `zero-ulp-exact` (`raw-floor-q16 = 65536`) relay:
+                ;;      16:1 single doorbell, bit-for-bit exact across COW prefix + private tail, O(1) COW fork!
+                (let* ((r-ok (cluster-relay-staging-pd-seq!
+                               cs "rel-ok-exact" need p-seq arena-d 0 65536 #f 400 500 10
+                               target-node-id: "rel-dec"
+                               max-seq-blocks: 24
+                               prompt-hashes: '("relh-0" "relh-1")
+                               require-0ulp?: #t))
+                       (dseq (cluster-staging-pd-relay-result-decode-seq r-ok)))
+                  (check (cluster-staging-pd-relay-result-status r-ok) => 'ok-relayed)
+                  (check (cluster-staging-pd-relay-result-blocks-relayed r-ok) => 16)
+                  (check (cluster-staging-pd-relay-result-doorbells-rung r-ok) => 1)
+                  (check (cluster-staging-pd-relay-result-all-conserved? r-ok) => #t)
+                  (check (emmu-seq? dseq) => #t)
+                  (check (emmu-seq-block-count dseq) => 16)
+                  (check (emmu-arena-live-blocks arena-d) => 16)
+                  (check (cluster-worker-warm-blocks cs "rel-dec") => '("relh-0" "relh-1"))
+                  ;; Fork the Decode `emmu-seq` at O(1) COW (`0` new slabs!) & batch-verify all 16 blocks!
+                  (let* ((d-fork (emmu-seq-fork dseq))
+                         (vdsts  (make-vector 16 #f))
+                         (vlens  (make-s32vector 16 4096)))
+                    (check (emmu-seq? d-fork) => #t)
+                    (check (emmu-arena-live-blocks arena-d) => 16)
+                    (let ilp ((i 0))
+                      (when (fx< i 16)
+                        (vector-set! vdsts i (make-u8vector 4096 0))
+                        (ilp (fx+ i 1))))
+                    (check (emmu-seq-read-blocks-batch! d-fork 0 16 vdsts vlens) => 16)
+                    (let vlp ((i 0))
+                      (when (fx< i 16)
+                        (let ((b (vector-ref vdsts i)) (tag (fxand (fx+ #x60 i) #xFF)))
+                          (check (u8vector-ref b 0) => tag)
+                          (check (u8vector-ref b 4095) => tag))
+                        (vlp (fx+ i 1))))
+                    (emmu-seq-release-all! d-fork))
+                  (emmu-seq-release-all! dseq)
+                  (check (emmu-arena-live-blocks arena-d) => 0))
+
+                ;; (b2) Shannon-compressed `calm` (`fresh? = #t`) 16-block Arena-to-Arena relay (>50 KB saved!).
+                (let* ((r-sh (cluster-relay-staging-pd-seq!
+                               cs "rel-ok-calm" need p-seq arena-d 16 32768 #t 400 500 10
+                               target-node-id: "rel-dec"
+                               dedup?: #f
+                               require-0ulp?: #t))
+                       (dseq2 (cluster-staging-pd-relay-result-decode-seq r-sh)))
+                  (check (cluster-staging-pd-relay-result-status r-sh) => 'ok-relayed)
+                  (check (cluster-staging-pd-relay-result-blocks-relayed r-sh) => 16)
+                  (check (cluster-staging-pd-relay-result-doorbells-rung r-sh) => 1)
+                  (check (> (cluster-staging-pd-relay-result-shannon-bytes-saved r-sh) 50000) => #t)
+                  (check (cluster-staging-pd-relay-result-all-conserved? r-sh) => #t)
+                  (check (emmu-seq? dseq2) => #t)
+                  (check (emmu-seq-block-count dseq2) => 16)
+                  (emmu-seq-release-all! dseq2)
+                  (check (emmu-arena-live-blocks arena-d) => 0))
+
+                ;; (c) Mid-flight UCAN revocation during Decode assembly rolls back ALL 16 slabs & credits!
+                (let ((r-rev (cluster-relay-staging-pd-seq!
+                               cs "rel-rev" need p-seq arena-d 32 32768 #f 400 500 10
+                               target-node-id: "rel-dec" dedup?: #f
+                               on-after-assemble:
+                               (lambda (_seq) (staging-handshake-revoke-ucan! cp 181 6 #f #f)))))
+                  (check (cluster-staging-pd-relay-result-status r-rev) => 'fail-closed-revoked-midflight)
+                  (check (cluster-staging-pd-relay-result-decode-seq r-rev) => #f)
+                  (check (cluster-staging-pd-relay-result-all-conserved? r-rev) => #t)
+                  (check (emmu-arena-live-blocks arena-d) => 0)
+                  (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec) (memory-order acquire)) => 0)
+                  (check (stock-4d-equal? (credit-ledger-node-leased ledger "rel-dec") stock-4d-zero) => #t))
+
+                (emmu-seq-release-all! p-seq)
+                (emmu-seq-release-all! p-root)
+                (check (emmu-arena-live-blocks arena-p) => 0)))))))))

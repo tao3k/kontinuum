@@ -213,6 +213,16 @@ def mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit : QntSpec :=
     (QntSpec.replaceActionUpdate "stepClusterRxSeqAssemblyRollback"
       "clusterRxSeqRollbackFaults" (.int 1))
 
+def mutantPdSeqRelayDanglingReadOrMismatchLeak : QntSpec :=
+  mkOracleMutant positiveSpec "neg_pd_seq_relay_dangling_read_or_mismatch_leak"
+    (QntSpec.replaceActionUpdate "stepPdSeqGatherAndRelay"
+      "pdSeqRelayGatherFaults" (.int 1))
+
+def mutantSeqlockTornReadOrNestedOversub : QntSpec :=
+  mkOracleMutant positiveSpec "neg_seqlock_torn_read_or_nested_oversub"
+    (QntSpec.replaceActionUpdate "stepSeqlockReadAndGatedSmp"
+      "seqlockTornOrOversubFaults" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -343,6 +353,16 @@ theorem mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit_preserves_oracle :
     mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantPdSeqRelayDanglingReadOrMismatchLeak_preserves_oracle :
+    mutantPdSeqRelayDanglingReadOrMismatchLeak.vars = positiveSpec.vars ∧
+    mutantPdSeqRelayDanglingReadOrMismatchLeak.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantSeqlockTornReadOrNestedOversub_preserves_oracle :
+    mutantSeqlockTornReadOrNestedOversub.vars = positiveSpec.vars ∧
+    mutantSeqlockTornReadOrNestedOversub.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -353,7 +373,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration, Mid-Flight RX Revocation Rollback & Cluster 4D Credit-Conserved Zero-Copy emmu-seq Assembly Rollback + 26 delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration, Mid-Flight RX Revocation Rollback, Cluster 4D Credit-Conserved Zero-Copy emmu-seq Assembly Rollback, Lock-Free Prefill Gather-Read Arena-to-Arena P/D Seq Relay & Seqlock Shared Arena + Concurrency-Gated N:M SMP Fan-Out + 28 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -381,7 +401,9 @@ def artifact : QntArtifact where
       mutantFedBatchBypassesHwPreGate,
       mutantRxBatchPrematurePlaneACommit,
       mutantFedRxMidflightRevokeLeaksSlabs,
-      mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit ]
+      mutantClusterRxSeqAssemblyFailLeaksSlabsOrCredit,
+      mutantPdSeqRelayDanglingReadOrMismatchLeak,
+      mutantSeqlockTornReadOrNestedOversub ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

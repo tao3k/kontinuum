@@ -89,13 +89,16 @@
 (def %rx-wb-hits-af     (make-atomic-fxbox 0))
 (def %rx-wb-misses-af   (make-atomic-fxbox 0))
 (def %rx-smp-active-af  (make-atomic-fxbox 0))
-(def %rx-frame-pool     (make-slab-pool +rx-scratch-slab-bytes+ 128 prewarm: 8))
-(def %rx-decode-pool    (make-slab-pool +rx-scratch-slab-bytes+ 128 prewarm: 8))
+(def %rx-inflight-af    (make-atomic-fxbox 0))
+(def %rx-frame-pool     (make-slab-pool +rx-scratch-slab-bytes+ 512 prewarm: 16))
+(def %rx-decode-pool    (make-slab-pool +rx-scratch-slab-bytes+ 512 prewarm: 16))
 
-;; Self-throttling 4-way SMP disjoint-slice fan-out (0 oversubscription under saturated multi-stream).
+;; Concurrency-aware self-throttling 4-way SMP fan-out: boosts single-stream bursts (`inflight <= 1`),
+;; disables nested `spawn`/`thread-join!` when multiple N:M Actors already saturate 8/12 cores.
 (def (%rx-run-smp-slices! (k : :fixnum) (slice-fn : :procedure)) => :void
   (let ((procs (##current-vm-processor-count)))
     (if (and (##fx>= procs 2) (##fx>= k 16)
+             (##fx<= (atomic-fxbox-ref %rx-inflight-af (memory-order acquire)) 1)
              (##fx= (atomic-fxbox-compare-and-swap! %rx-smp-active-af 0 1 (memory-order acquire-release)) 0))
       (with-cleanup-fast
         (atomic-fxbox-set! %rx-smp-active-af 0 (memory-order release))
@@ -254,8 +257,10 @@
              (sids-out  (make-s32vector n 0))
              (bidxs-out (make-s32vector n 0))
              (wb        (%acquire-rx-workbook!)))
+        (atomic-fxbox-fetch-add! %rx-inflight-af 1 (memory-order acquire-release))
         (with-cleanup-fast
-          (%release-rx-workbook! wb)
+          (begin (atomic-fxbox-fetch-add! %rx-inflight-af -1 (memory-order release))
+                 (%release-rx-workbook! wb))
           (using (w wb :- staging-rx-workbook)
             (let ((admitted 0) (deduped 0) (wire-tot 0) (dec-tot 0) (fail-st #f)
                   (sbuf (and (eq? source-kind 'endpoint)

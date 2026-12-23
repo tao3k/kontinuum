@@ -59,12 +59,14 @@
   id: tao3k/kontinuum#staging-batch-workbook final: #t)
 (def %wb-pool-q (make-lf-queue)) (def %wb-pooled-af (make-atomic-fxbox 0))
 (def %wb-hits-af (make-atomic-fxbox 0)) (def %wb-misses-af (make-atomic-fxbox 0))
-(def %batch-smp-active-af (make-atomic-fxbox 0))
+(def %batch-smp-active-af (make-atomic-fxbox 0)) (def %batch-inflight-af (make-atomic-fxbox 0))
 
-;; Self-throttling 4-way SMP disjoint-slice fan-out (0 oversubscription under saturated multi-stream).
+;; Concurrency-aware self-throttling 4-way SMP fan-out: boosts single-stream bursts (`inflight <= 1`),
+;; disables nested `spawn`/`thread-join!` when multiple N:M Actors already saturate 8/12 cores.
 (def (%batch-run-smp-slices! (k : :fixnum) (slice-fn : :procedure)) => :void
   (let ((procs (##current-vm-processor-count)))
     (if (and (##fx>= procs 2) (##fx>= k 16)
+             (##fx<= (atomic-fxbox-ref %batch-inflight-af (memory-order acquire)) 1)
              (##fx= (atomic-fxbox-compare-and-swap! %batch-smp-active-af 0 1 (memory-order acquire-release)) 0))
       (with-cleanup-fast
         (atomic-fxbox-set! %batch-smp-active-af 0 (memory-order release))
@@ -189,8 +191,9 @@
       (if (fx<= n 0)
         (make-staging-batch-tx-receipt 'fail-closed-empty 0 0 0 0 0 0 0 0 0 rcpts)
         (let ((wb (%acquire-batch-workbook!)))
+          (atomic-fxbox-fetch-add! %batch-inflight-af 1 (memory-order acquire-release))
           (with-cleanup-fast
-            (%release-batch-workbook! wb)
+            (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order release)) (%release-batch-workbook! wb))
             (using (w wb :- staging-batch-workbook)
               (let* ((bcls-all (if (fx<= n 32) w.bcls (make-s32vector n -1)))
                      (pre-st   (%batch-prevalidate n payloads-vec lens-vec payload-offs-opt risk-spec bcls-all)))
@@ -369,8 +372,9 @@
          (make-staging-batch-tx-receipt 'fail-closed-law3 n 0 0 0 0 0 0 0 0 (if collect-receipts? (make-vector n #f) '#())))
         (else
          (let ((wb (%acquire-batch-workbook!)))
+           (atomic-fxbox-fetch-add! %batch-inflight-af 1 (memory-order acquire-release))
            (with-cleanup-fast
-             (%release-batch-workbook! wb)
+             (begin (atomic-fxbox-fetch-add! %batch-inflight-af -1 (memory-order release)) (%release-batch-workbook! wb))
              (using (w wb :- staging-batch-workbook)
                (let* ((slot     (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
                                   (:- peer-slot-override :fixnum)
@@ -461,7 +465,8 @@
        (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
        (flops : :integer := 1000000) (latency-us : :flonum := 10.0) (achieved-gb-s : :flonum := 4.0)
        (peer-slot-override : :t := #f) (congestion-level : :fixnum := 0)
-       (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)) => staging-batch-tx-receipt
+       (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
+       (collect-receipts? : :boolean := #f)) => staging-batch-tx-receipt
   (unless (pd-staging-handoff-coordinator? coord)
     (error "pd-staging-dispatch-kv-batch-handoff!: expected pd-staging-handoff-coordinator" coord))
   (let ((n (vector-length slabs-vec)))
@@ -482,7 +487,7 @@
                   (chunk (if (eq? (staging-roofline-decision-dispatch-mode roof) 'coalesce-batch) (fxmax 1 (fxmin +staging-batch-max-wrs+ max-batch-wrs)) 1))
                   (br    (staging-wire-transport-send-encoded-kv-batch!
                            tr peer-did actor-name "pd-delta-kv-batch" sid block-idx-base
-                           (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk #f))
+                           (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk collect-receipts?))
                   (ok-n  (fx+ (staging-batch-tx-receipt-fast-blocks br) (staging-batch-tx-receipt-ip-escaped-blocks br)))
                   (saved (staging-batch-tx-receipt-shannon-bytes-saved br)))
              (when (fx> ok-n 0) (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af coord) ok-n (memory-order acquire-release)))

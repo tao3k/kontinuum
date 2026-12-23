@@ -28,6 +28,9 @@
         (struct-out emmu-pt-seg)
         (struct-out emmu-seq)
         with-arena-lock
+        with-arena-write-lock
+        %arena-write-seq-af
+        %slab-read-batch-seqlock-try!
         +page-align+
         +dir-to-mmap+
         +dir-from-mmap+
@@ -43,6 +46,7 @@
         %slab-retain-locked!
         %slab-release-locked!
         %slab-read-bytes-locked!
+        %slab-read-batch-locked!
         %slab-write-bytes-locked!
         %slab-copy-block-locked!
         emmu-arena-create
@@ -73,6 +77,7 @@
         emmu-slab-write-bytes!
         emmu-slab-copy-block!
         emmu-slab-alloc-and-write-batch!
+        emmu-slab-read-batch!
         emmu-slab-release-batch!
         EmmuSlabArenaEngine.)
 
@@ -83,9 +88,15 @@
 (def +slab-arena-max-bytes+ #xFFFFC000)
 (def *ssm-inplace-borrows-b* (make-atomic-fxbox 0))
 
-;; Zero-closure exception-safe FIFO completion-gate guard (`unwind-protect` is built into `:gerbil/core`).
+;; Zero-closure exception-safe FIFO completion-gate guard & Seqlock write guard.
 (defrule (with-arena-lock mu body ...)
   (with-completion-fifo-gate mu body ...))
+
+(defstruct emmu-arena-batch-ctrl
+  ((scatter-fn   : :t)
+   (gather-fn    : :t)
+   (write-seq-af : :t))
+  final: #t)
 
 (defstruct emmu-slab-arena
   ((ops              : :t)       ;; #f (pure u8vector) or shm-mmap-ops
@@ -111,8 +122,17 @@
    (c-view-free-fn   : :t)
    (closed-b         : :t)       ;; single-source atomic-fxbox: 0=open, 1=closed
    (zero-u8          : :t)       ;; pre-allocated zero block buffer (0 B/op alloc zero-fill)
-   (scatter-write-fn : :t))      ;; optional single-lock batch scatter writer for `ops`
+   (scatter-write-fn : :t))      ;; optional batch hook: `#f`, scatter proc, or `(cons scatter gather)`
   final: #t)
+
+(def (%arena-write-seq-af (a : emmu-slab-arena))
+  (emmu-arena-batch-ctrl-write-seq-af (:- (emmu-slab-arena-scatter-write-fn a) emmu-arena-batch-ctrl)))
+
+(defrule (with-arena-write-lock a body ...)
+  (let* ((%a a) (%ws (%arena-write-seq-af %a)))
+    (with-completion-fifo-gate (emmu-slab-arena-mu %a)
+      (atomic-fxbox-fetch-add! %ws 1 (memory-order acquire-release))
+      (unwind-protect (begin body ...) (atomic-fxbox-fetch-add! %ws 1 (memory-order release))))))
 
 ;; Immutable persistent page-table prefix segment (`O(1)` logical COW fork).
 (defstruct emmu-pt-seg
@@ -164,7 +184,8 @@
     (if (fx= rem 0) n (fx+ n (fx- a rem)))))
 
 (def (emmu-arena-create (max-blocks : :fixnum) (bytes-per-block : :fixnum)
-                        (ops : :t := #f) (scatter-write-fn : :t := #f))
+                        (ops : :t := #f) (scatter-write-fn : :t := #f)
+                        (gather-read-fn : :t := #f))
   (if (or (fx<= max-blocks 0) (fx<= bytes-per-block 0))
     #f
     (let* ((raw-bytes (* max-blocks bytes-per-block))
@@ -189,7 +210,8 @@
                    (make-s32vector max-blocks 0) gens
                    (make-s32vector max-blocks 0) (make-s32vector max-blocks 0)
                    0 0 0 0 0 0 #f #f #f #f
-                   (make-atomic-fxbox 0) zero-buf scatter-write-fn)))
+                   (make-atomic-fxbox 0) zero-buf
+                   (make-emmu-arena-batch-ctrl scatter-write-fn gather-read-fn (make-atomic-fxbox 0)))))
               (make-emmu-slab-arena
                #f max-blocks bytes-per-block 0 (:- raw-bytes :fixnum)
                (make-u8vector (:- raw-bytes :fixnum) 0)
@@ -197,14 +219,15 @@
                (make-s32vector max-blocks 0) gens
                (make-s32vector max-blocks 0) (make-s32vector max-blocks 0)
                0 0 0 0 0 0 #f #f #f #f
-               (make-atomic-fxbox 0) zero-buf #f))))))))
+               (make-atomic-fxbox 0) zero-buf
+               (make-emmu-arena-batch-ctrl #f #f (make-atomic-fxbox 0))))))))))
 
 ;; Exact-once acquire-release atomic destroy with lock drain and unlocked teardown.
 (def (emmu-arena-destroy! (a : :t))
   (when (and (emmu-slab-arena? a)
              (fx= (atomic-fxbox-swap! (emmu-slab-arena-closed-b a) 1 (memory-order acquire-release)) 0))
     (let ((cv #f) (cv-fn #f) (sp #f) (ops #f) (addr 0) (alloc-bytes 0))
-      (with-arena-lock (emmu-slab-arena-mu a)
+      (with-arena-write-lock a
         (set! cv (emmu-slab-arena-c-view a))
         (set! cv-fn (emmu-slab-arena-c-view-free-fn a))
         (set! (emmu-slab-arena-c-view a) #f)
@@ -400,16 +423,12 @@
                              (src-off : :fixnum := 0) (len : :fixnum := -1))
   (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a)))
     -1
-    (:- (with-arena-lock (emmu-slab-arena-mu a)
-          (%slab-write-bytes-locked! a bid src-u8 src-off len))
-        :fixnum)))
+    (:- (with-arena-write-lock a (%slab-write-bytes-locked! a bid src-u8 src-off len)) :fixnum)))
 
 (def (emmu-slab-copy-block! (a : :t) (dst-bid : :fixnum) (src-bid : :fixnum))
   (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a)))
     -1
-    (:- (with-arena-lock (emmu-slab-arena-mu a)
-          (%slab-copy-block-locked! a dst-bid src-bid))
-        :fixnum)))
+    (:- (with-arena-write-lock a (%slab-copy-block-locked! a dst-bid src-bid)) :fixnum)))
 
 ;; --- Internal locked slab alloc/retain/release ---
 (def (%slab-alloc-locked! (a : emmu-slab-arena))
@@ -476,26 +495,19 @@
             -1))))))
 
 (def (emmu-slab-alloc! (a : :t))
-  (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a)))
-    -1
-    (:- (with-arena-lock (emmu-slab-arena-mu a)
-          (%slab-alloc-zeroed-locked! a))
-        :fixnum)))
+  (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a))) -1
+    (:- (with-arena-write-lock a (%slab-alloc-zeroed-locked! a)) :fixnum)))
 
 (def (emmu-slab-retain! (a : :t) (bid : :fixnum))
-  (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a)))
-    -1
-    (:- (with-arena-lock (emmu-slab-arena-mu a)
-          (%slab-retain-locked! a bid))
-        :fixnum)))
+  (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a))) -1
+    (:- (with-arena-write-lock a (%slab-retain-locked! a bid)) :fixnum)))
 
 (def (emmu-slab-retain-if-live-gen! (a : :t) (bid : :fixnum) expected-gen)
   (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a))
           (fx< bid 0) (fx>= bid (emmu-slab-arena-max-blocks a)))
     0
-    (:- (with-arena-lock (emmu-slab-arena-mu a)
-          (if (not (%arena-open? a))
-            0
+    (:- (with-arena-write-lock a
+          (if (not (%arena-open? a)) 0
             (let ((rc (s32vector-ref (emmu-slab-arena-refcounts a) bid))
                   (gen (u64vector-ref (emmu-slab-arena-gens a) bid)))
               (if (and (fx> rc 0) (fx< rc +max-slab-refcount+) (= gen expected-gen))
@@ -504,129 +516,178 @@
         :fixnum)))
 
 (def (emmu-slab-release! (a : :t) (bid : :fixnum))
-  (if (not (emmu-slab-arena? a))
-    -1
-    (:- (with-arena-lock (emmu-slab-arena-mu a)
-          (%slab-release-locked! a bid))
-        :fixnum)))
+  (if (not (emmu-slab-arena? a)) -1
+    (:- (with-arena-write-lock a (%slab-release-locked! a bid)) :fixnum)))
 
-;; Single-lock all-or-nothing batch slab allocation + payload scatter write (zero redundant
-;; zero-fill when `len == bpb`; exact tail zero-fill when `len < bpb`; full OOM/write rollback
-;; inside the same lock -> 0 leaked slabs on failure). Returns `0` on success, `-1` on reject.
+;; Single-lock all-or-nothing batch slab allocation + scatter write (0 leaked slabs on failure).
 (def (emmu-slab-alloc-and-write-batch!
        (a : :t) (srcs-vec : :vector) (lens-s32 : :s32vector)
        (count : :fixnum) (out-bids-s32 : :s32vector) (out-off : :fixnum := 0)) => :fixnum
   (cond
     ((fx= count 0) 0)
-    ((or (not (emmu-slab-arena? a)) (not (%arena-open? a))
-         (fx< count 0) (fx< out-off 0)
+    ((or (not (emmu-slab-arena? a)) (not (%arena-open? a)) (fx< count 0) (fx< out-off 0)
          (not (vector? srcs-vec)) (not (s32vector? lens-s32)) (not (s32vector? out-bids-s32))
-         (fx> count (vector-length srcs-vec))
-         (fx> count (s32vector-length lens-s32))
-         (fx> (fx+ out-off count) (s32vector-length out-bids-s32)))
-     -1)
+         (fx> count (vector-length srcs-vec)) (fx> count (s32vector-length lens-s32))
+         (fx> (fx+ out-off count) (s32vector-length out-bids-s32))) -1)
     (else
      (let ((ar (:- a emmu-slab-arena)))
-       (:- (with-arena-lock (emmu-slab-arena-mu ar)
-             (let ((maxb (emmu-slab-arena-max-blocks ar))
-                   (bpb  (emmu-slab-arena-bytes-per-block ar))
-                   (live (emmu-slab-arena-live-blocks ar)))
-               (if (or (not (%arena-open? ar)) (fx> (fx+ live count) maxb))
+       (:- (with-arena-write-lock ar
+             (let ((maxb (emmu-slab-arena-max-blocks ar)) (bpb (emmu-slab-arena-bytes-per-block ar)))
+               (if (or (not (%arena-open? ar)) (fx> (fx+ (emmu-slab-arena-live-blocks ar) count) maxb))
                  -1
-                 ;; Pre-validate all source buffers & lengths before allocating any slab.
                  (let vlp ((i 0))
                    (if (fx< i count)
-                     (let ((src (vector-ref srcs-vec i))
-                           (len (s32vector-ref lens-s32 i)))
-                       (if (or (not (u8vector? src)) (fx< len 0) (fx> len bpb)
-                               (fx> len (u8vector-length (:- src :u8vector))))
-                         -1
-                         (vlp (fx+ i 1))))
-                     ;; Allocate `count` slab IDs (rolling back completely on unexpected shortage).
+                     (let ((src (vector-ref srcs-vec i)) (len (s32vector-ref lens-s32 i)))
+                       (if (or (not (u8vector? src)) (fx< len 0) (fx> len bpb) (fx> len (u8vector-length (:- src :u8vector))))
+                         -1 (vlp (fx+ i 1))))
                      (let alp ((i 0))
                        (if (fx< i count)
                          (let ((bid (%slab-alloc-locked! ar)))
                            (if (fx< bid 0)
-                             (begin
-                               (let rb ((k 0))
-                                 (when (fx< k i)
-                                   (%slab-release-locked! ar (s32vector-ref out-bids-s32 (fx+ out-off k)))
-                                   (s32vector-set! out-bids-s32 (fx+ out-off k) -1)
-                                   (rb (fx+ k 1))))
-                               -1)
-                             (begin
-                               (s32vector-set! out-bids-s32 (fx+ out-off i) bid)
-                               (alp (fx+ i 1)))))
-                         ;; Bulk write via scatter hook, direct u8vector backing, or fallback copy-u8.
-                         (let* ((ops   (emmu-slab-arena-ops ar))
-                                (sfn   (emmu-slab-arena-scatter-write-fn ar))
-                                (zbuf  (:- (emmu-slab-arena-zero-u8 ar) :u8vector))
-                                (wrc
-                                 (cond
-                                   ((and (shm-mmap-ops? ops) (procedure? sfn))
-                                    (sfn (emmu-slab-arena-slab-addr ar) bpb
-                                         out-bids-s32 out-off srcs-vec lens-s32 count zbuf))
-                                   ((u8vector? (emmu-slab-arena-slab-u8 ar))
-                                    (let ((buf (:- (emmu-slab-arena-slab-u8 ar) :u8vector)))
-                                      (let wlp ((j 0))
-                                        (if (fx>= j count)
-                                          0
-                                          (let* ((bid (s32vector-ref out-bids-s32 (fx+ out-off j)))
-                                                 (src (:- (vector-ref srcs-vec j) :u8vector))
-                                                 (len (s32vector-ref lens-s32 j))
-                                                 (off (fx* bid bpb)))
-                                            (when (fx> len 0)
-                                              (subu8vector-move! src 0 len buf off))
-                                            (when (fx< len bpb)
-                                              (subu8vector-move! zbuf 0 (fx- bpb len) buf (fx+ off len)))
-                                            (wlp (fx+ j 1)))))))
-                                   (else
-                                    (let wlp ((j 0))
-                                      (if (fx>= j count)
-                                        0
-                                        (let* ((bid (s32vector-ref out-bids-s32 (fx+ out-off j)))
-                                               (src (:- (vector-ref srcs-vec j) :u8vector))
-                                               (len (s32vector-ref lens-s32 j)))
-                                          (if (or (and (fx> len 0)
-                                                       (not (fx= (%slab-write-bytes-locked! ar bid src 0 len) 0)))
-                                                  (and (fx< len bpb)
-                                                       (not (fx= ((shm-mmap-ops-copy-u8-fn ops)
-                                                                  (+ (emmu-slab-arena-slab-addr ar) (* bid bpb) len)
-                                                                  zbuf 0 (fx- bpb len) +dir-to-mmap+)
-                                                                 0))))
-                                            -1
-                                            (wlp (fx+ j 1))))))))))
-                           (if (and (fixnum? wrc) (fx= wrc 0))
-                             0
-                             (begin
-                               (let rb ((k 0))
-                                 (when (fx< k count)
-                                   (%slab-release-locked! ar (s32vector-ref out-bids-s32 (fx+ out-off k)))
-                                   (s32vector-set! out-bids-s32 (fx+ out-off k) -1)
-                                   (rb (fx+ k 1))))
-                               -1))))))))))
+                             (begin (let rb ((k 0)) (when (fx< k i) (%slab-release-locked! ar (s32vector-ref out-bids-s32 (fx+ out-off k))) (s32vector-set! out-bids-s32 (fx+ out-off k) -1) (rb (fx+ k 1)))) -1)
+                             (begin (s32vector-set! out-bids-s32 (fx+ out-off i) bid) (alp (fx+ i 1)))))
+                         (let* ((ops (emmu-slab-arena-ops ar))
+                                (sfn (emmu-arena-batch-ctrl-scatter-fn (:- (emmu-slab-arena-scatter-write-fn ar) emmu-arena-batch-ctrl)))
+                                (zbuf (:- (emmu-slab-arena-zero-u8 ar) :u8vector))
+                                (wrc (cond
+                                       ((and (shm-mmap-ops? ops) (procedure? sfn))
+                                        (sfn (emmu-slab-arena-slab-addr ar) bpb out-bids-s32 out-off srcs-vec lens-s32 count zbuf))
+                                       ((u8vector? (emmu-slab-arena-slab-u8 ar))
+                                        (let ((buf (:- (emmu-slab-arena-slab-u8 ar) :u8vector)))
+                                          (let wlp ((j 0))
+                                            (if (fx>= j count) 0
+                                              (let* ((bid (s32vector-ref out-bids-s32 (fx+ out-off j))) (src (:- (vector-ref srcs-vec j) :u8vector))
+                                                     (len (s32vector-ref lens-s32 j)) (off (fx* bid bpb)))
+                                                (when (fx> len 0) (subu8vector-move! src 0 len buf off))
+                                                (when (fx< len bpb) (subu8vector-move! zbuf 0 (fx- bpb len) buf (fx+ off len)))
+                                                (wlp (fx+ j 1)))))))
+                                       (else
+                                        (let wlp ((j 0))
+                                          (if (fx>= j count) 0
+                                            (let* ((bid (s32vector-ref out-bids-s32 (fx+ out-off j))) (src (:- (vector-ref srcs-vec j) :u8vector))
+                                                   (len (s32vector-ref lens-s32 j)))
+                                              (if (or (and (fx> len 0) (not (fx= (%slab-write-bytes-locked! ar bid src 0 len) 0)))
+                                                      (and (fx< len bpb) (not (fx= ((shm-mmap-ops-copy-u8-fn ops) (+ (emmu-slab-arena-slab-addr ar) (* bid bpb) len) zbuf 0 (fx- bpb len) +dir-to-mmap+) 0))))
+                                                -1 (wlp (fx+ j 1))))))))))
+                           (if (and (fixnum? wrc) (fx= wrc 0)) 0
+                             (begin (let rb ((k 0)) (when (fx< k count) (%slab-release-locked! ar (s32vector-ref out-bids-s32 (fx+ out-off k))) (s32vector-set! out-bids-s32 (fx+ out-off k) -1) (rb (fx+ k 1)))) -1))))))))))
            :fixnum)))))
 
+;; Internal locked liveness-checked batch gather-read (0 bytes mutated on validation error).
+(def (%slab-read-batch-locked!
+       (ar : emmu-slab-arena) (bids-s32 : :s32vector) (bids-off : :fixnum)
+       (dsts-vec : :vector) (lens-s32 : :s32vector) (count : :fixnum)) => :fixnum
+  (let ((maxb (emmu-slab-arena-max-blocks ar)) (bpb (emmu-slab-arena-bytes-per-block ar))
+        (rcs (emmu-slab-arena-refcounts ar)))
+    (if (not (%arena-open? ar)) -1
+      (let vlp ((i 0))
+        (if (fx< i count)
+          (let ((bid (s32vector-ref bids-s32 (fx+ bids-off i))) (dst (vector-ref dsts-vec i)) (len (s32vector-ref lens-s32 i)))
+            (if (or (fx< bid 0) (fx>= bid maxb) (fx<= (s32vector-ref rcs bid) 0)
+                    (not (u8vector? dst)) (fx< len 0) (fx> len bpb) (fx> len (u8vector-length (:- dst :u8vector))))
+              -1 (vlp (fx+ i 1))))
+          (let* ((ops (emmu-slab-arena-ops ar))
+                 (gfn (emmu-arena-batch-ctrl-gather-fn (:- (emmu-slab-arena-scatter-write-fn ar) emmu-arena-batch-ctrl))))
+            (cond
+              ((and (shm-mmap-ops? ops) (procedure? gfn))
+               (let ((rc (gfn (emmu-slab-arena-slab-addr ar) bpb bids-s32 bids-off dsts-vec lens-s32 count)))
+                 (if (and (fixnum? rc) (fx= rc 0)) 0 -1)))
+              ((u8vector? (emmu-slab-arena-slab-u8 ar))
+               (let ((buf (:- (emmu-slab-arena-slab-u8 ar) :u8vector)))
+                 (let rlp ((j 0))
+                   (if (fx>= j count) 0
+                     (let* ((bid (s32vector-ref bids-s32 (fx+ bids-off j))) (dst (:- (vector-ref dsts-vec j) :u8vector))
+                            (len (s32vector-ref lens-s32 j)) (off (fx* bid bpb)))
+                       (when (fx> len 0) (subu8vector-move! buf off (fx+ off len) dst 0))
+                       (rlp (fx+ j 1)))))))
+              (else
+               (let rlp ((j 0))
+                 (if (fx>= j count) 0
+                   (let* ((bid (s32vector-ref bids-s32 (fx+ bids-off j))) (dst (vector-ref dsts-vec j)) (len (s32vector-ref lens-s32 j)))
+                     (if (or (fx= len 0) (fx= (%slab-read-bytes-locked! ar bid dst 0 len) 0)) (rlp (fx+ j 1)) -1))))))))))))
+
+;; Optimistic 100% lock-free Seqlock gather-read (`0` locks, `0` atomic writes).
+;; Returns `0` (linearizable ok), `-1` (linearizable reject, `0` bytes mutated), or `-2` (retry under `a.mu`).
+(def (%slab-read-batch-seqlock-try!
+       (ar : emmu-slab-arena) ws (s0 : :fixnum)
+       (bids-s32 : :s32vector) (bids-off : :fixnum)
+       (dsts-vec : :vector) (lens-s32 : :s32vector) (count : :fixnum)) => :fixnum
+  (let* ((ops (emmu-slab-arena-ops ar))
+         (gfn (emmu-arena-batch-ctrl-gather-fn (:- (emmu-slab-arena-scatter-write-fn ar) emmu-arena-batch-ctrl)))
+         (sbuf (emmu-slab-arena-slab-u8 ar))
+         (addr (emmu-slab-arena-slab-addr ar))
+         (maxb (emmu-slab-arena-max-blocks ar))
+         (bpb  (emmu-slab-arena-bytes-per-block ar))
+         (rcs  (emmu-slab-arena-refcounts ar)))
+    (if (and (shm-mmap-ops? ops) (not (procedure? gfn))) -2
+      (let* ((valid?
+              (and (%arena-open? ar)
+                   (let vlp ((i 0))
+                     (if (##fx>= i count) #t
+                       (let ((bid (s32vector-ref bids-s32 (##fx+ bids-off i)))
+                             (dst (##vector-ref dsts-vec i))
+                             (len (s32vector-ref lens-s32 i)))
+                         (if (or (##fx< bid 0) (##fx>= bid maxb) (##fx<= (s32vector-ref rcs bid) 0)
+                                 (not (u8vector? dst)) (##fx< len 0) (##fx> len bpb)
+                                 (##fx> len (u8vector-length (:- dst :u8vector))))
+                           #f (vlp (##fx+ i 1))))))))
+             (s1 (atomic-fxbox-ref ws (memory-order acquire))))
+        (cond
+          ((not (##fx= s1 s0)) -2)
+          ((not valid?) -1)
+          (else
+           (let ((rrc (cond
+                        ((and (shm-mmap-ops? ops) (procedure? gfn))
+                         (gfn addr bpb bids-s32 bids-off dsts-vec lens-s32 count))
+                        ((u8vector? sbuf)
+                         (let ((b (:- sbuf :u8vector)))
+                           (let rlp ((j 0))
+                             (if (##fx>= j count) 0
+                               (let* ((bid (s32vector-ref bids-s32 (##fx+ bids-off j)))
+                                      (dst (:- (##vector-ref dsts-vec j) :u8vector))
+                                      (len (s32vector-ref lens-s32 j))
+                                      (off (##fx* bid bpb)))
+                                 (when (##fx> len 0) (##subu8vector-move! b off (##fx+ off len) dst 0))
+                                 (rlp (##fx+ j 1)))))))
+                        (else -2))))
+             (if (not (##fx= (atomic-fxbox-ref ws (memory-order acquire)) s0)) -2
+               (if (and (fixnum? rrc) (##fx= rrc 0)) 0 -1)))))))))
+
+;; Lock-free Seqlock batch slab read with linearizable fallback to `a.mu` on concurrent writes.
+(def (emmu-slab-read-batch!
+       (a : :t) (bids-s32 : :s32vector) (dsts-vec : :vector)
+       (lens-s32 : :s32vector) (count : :fixnum) (bids-off : :fixnum := 0)) => :fixnum
+  (cond
+    ((fx= count 0) 0)
+    ((or (not (emmu-slab-arena? a)) (not (%arena-open? a)) (fx< count 0) (fx< bids-off 0)
+         (not (s32vector? bids-s32)) (not (vector? dsts-vec)) (not (s32vector? lens-s32))
+         (fx> (fx+ bids-off count) (s32vector-length bids-s32))
+         (fx> count (vector-length dsts-vec)) (fx> count (s32vector-length lens-s32))) -1)
+    (else
+     (let* ((ar (:- a emmu-slab-arena)) (ws (%arena-write-seq-af ar))
+            (s0 (atomic-fxbox-ref ws (memory-order acquire)))
+            (rc (if (##fx= (##fxand s0 1) 0)
+                  (%slab-read-batch-seqlock-try! ar ws s0 bids-s32 bids-off dsts-vec lens-s32 count)
+                  -2)))
+       (if (##fx= rc -2)
+         (:- (with-arena-lock (emmu-slab-arena-mu ar)
+               (%slab-read-batch-locked! ar bids-s32 bids-off dsts-vec lens-s32 count)) :fixnum)
+         rc)))))
+
 ;; Single-lock batch release of `count` slab IDs (`bid < 0` entries skipped cleanly).
-;; Returns number of slabs released (`>= 0`), or `-1` on invalid arguments.
 (def (emmu-slab-release-batch!
        (a : :t) (bids-s32 : :s32vector) (count : :fixnum) (off : :fixnum := 0)) => :fixnum
   (cond
     ((fx= count 0) 0)
     ((or (not (emmu-slab-arena? a)) (not (s32vector? bids-s32))
-         (fx< count 0) (fx< off 0)
-         (fx> (fx+ off count) (s32vector-length bids-s32)))
-     -1)
+         (fx< count 0) (fx< off 0) (fx> (fx+ off count) (s32vector-length bids-s32))) -1)
     (else
      (let ((ar (:- a emmu-slab-arena)))
-       (:- (with-arena-lock (emmu-slab-arena-mu ar)
+       (:- (with-arena-write-lock ar
              (let lp ((i 0) (released 0))
-               (if (fx>= i count)
-                 released
+               (if (fx>= i count) released
                  (let ((bid (s32vector-ref bids-s32 (fx+ off i))))
-                   (if (and (fx>= bid 0) (fx>= (%slab-release-locked! ar bid) 0))
-                     (lp (fx+ i 1) (fx+ released 1))
-                     (lp (fx+ i 1) released))))))
+                   (lp (fx+ i 1) (if (and (fx>= bid 0) (fx>= (%slab-release-locked! ar bid) 0)) (fx+ released 1) released))))))
            :fixnum)))))
 
 (def (emmu-slab-refcount (a : :t) (bid : :fixnum))

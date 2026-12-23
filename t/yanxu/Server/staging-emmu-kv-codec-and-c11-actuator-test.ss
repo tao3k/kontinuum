@@ -12,6 +12,8 @@
 ;;;      and C11 `mmap` latency/throughput micro-benchmark).
 
 (import :std/test
+        :std/sync/atomic
+        :std/sync/threads
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/ops/hash-ops
@@ -852,4 +854,137 @@
                   (check (emmu-arena-live-blocks ba) => 2))
                 ;; Single-lock batch release (`bids` has 2 valid + 2 `-1` sentinel entries) -> 2 released, live == 0!
                 (check (emmu-slab-release-batch! ba bids 4 0) => 2)
-                (check (emmu-arena-live-blocks ba) => 0)))))))))
+                (check (emmu-arena-live-blocks ba) => 0))))
+
+          ;; 9g. Lock-free `'mem` batch gather-read `emmu-slab-read-batch!` & single-lock
+          ;;     `emmu-seq-read-blocks-batch!` (including COW `emmu-seq-fork` `prefix-seg`,
+          ;;     dangling/released slab rejection, 0-byte mutation on invalid entry, & 8-thread SMP read).
+          (let ((ga (emmu-arena-create 32 4096)))
+            (with-cleanup-fast
+              (emmu-arena-destroy! ga)
+              (let* ((n    8)
+                     (srcs (make-vector n #f))
+                     (dsts (make-vector n #f))
+                     (lens (make-s32vector n 4096))
+                     (bids (make-s32vector n -1)))
+                (let mk ((i 0))
+                  (when (fx< i n)
+                    (vector-set! srcs i (make-u8vector 4096 (fxand (fx+ #x50 i) #xFF)))
+                    (vector-set! dsts i (make-u8vector 4096 0))
+                    (mk (fx+ i 1))))
+                (check (emmu-slab-alloc-and-write-batch! ga srcs lens n bids 0) => 0)
+                (check (emmu-slab-read-batch! ga bids dsts lens 0 0) => 0)
+                (check (emmu-slab-read-batch! ga bids dsts lens n 0) => 0)
+                (let vlp ((i 0))
+                  (when (fx< i n)
+                    (let ((d (vector-ref dsts i)) (tag (fxand (fx+ #x50 i) #xFF)))
+                      (check (u8vector-ref d 0) => tag)
+                      (check (u8vector-ref d 4095) => tag))
+                    (vlp (fx+ i 1))))
+                ;; Invalid/dangling block ID in tail must reject with `-1` and mutate 0 bytes in dsts[0]!
+                (let ((bad-bids (s32vector (s32vector-ref bids 0) 31))
+                      (d0       (make-u8vector 4096 #xEE))
+                      (d1       (make-u8vector 4096 #xEE))
+                      (blens    (s32vector 4096 4096)))
+                  (check (emmu-slab-read-batch! ga bad-bids (vector d0 d1) blens 2 0) => -1)
+                  (check (u8vector-ref d0 0) => #xEE)
+                  (check (u8vector-ref d1 0) => #xEE))
+                ;; Assemble `emmu-seq`, O(1) COW `emmu-seq-fork` (`prefix-seg` shared), append 2 private
+                ;; tail blocks, and extract all 10 blocks in ONE `emmu-seq-read-blocks-batch!` call!
+                (let* ((root  (emmu-seq-assemble-from-blocks ga 16 bids n))
+                       (child (emmu-seq-fork root)))
+                  (check (emmu-seq? root) => #t)
+                  (check (emmu-seq? child) => #t)
+                  (let* ((tb0 (emmu-seq-append-new-block! child))
+                         (tb1 (emmu-seq-append-new-block! child)))
+                    (check (emmu-slab-write-bytes! ga tb0 (make-u8vector 4096 #x91) 0 4096) => 0)
+                    (check (emmu-slab-write-bytes! ga tb1 (make-u8vector 4096 #x92) 0 4096) => 0)
+                    ;; 8 concurrent SMP reader threads gather-reading the COW child seq simultaneously!
+                    (let* ((err-af (make-atomic-fxbox 0))
+                           (thrs
+                            (let sp ((t 0) (acc '()))
+                              (if (fx>= t 8)
+                                acc
+                                (sp (fx+ t 1)
+                                    (cons
+                                      (spawn
+                                        (lambda ()
+                                          (let ((tdsts (make-vector 10 #f))
+                                                (tlens (make-s32vector 10 4096))
+                                                (obids (make-s32vector 10 -1)))
+                                            (let ilp ((k 0))
+                                              (when (fx< k 10)
+                                                (vector-set! tdsts k (make-u8vector 4096 0))
+                                                (ilp (fx+ k 1))))
+                                            (let rlp ((iter 0))
+                                              (when (fx< iter 8)
+                                                (let ((rc (emmu-seq-read-blocks-batch! child 0 10 tdsts tlens obids)))
+                                                  (unless (and (fx= rc 10)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 0) 0) #x50)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 7) 4095) #x57)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 8) 0) #x91)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 9) 4095) #x92))
+                                                    (atomic-fxbox-fetch-add! err-af 1 (memory-order relaxed))))
+                                                (rlp (fx+ iter 1)))))))
+                                      acc))))))
+                      (for-each thread-join! thrs)
+                      (check (atomic-fxbox-ref err-af (memory-order acquire)) => 0))
+                    ;; Concurrent Seqlock reader-writer stress: 6 lock-free readers on `child` while
+                    ;; 2 concurrent writers repeatedly alloc/write/release & fork/release on `ga`!
+                    (let* ((rw-err (make-atomic-fxbox 0))
+                           (done-w (make-atomic-fxbox 0))
+                           (readers
+                            (let sp ((t 0) (acc '()))
+                              (if (fx>= t 6)
+                                acc
+                                (sp (fx+ t 1)
+                                    (cons
+                                      (spawn
+                                        (lambda ()
+                                          (let ((tdsts (make-vector 10 #f))
+                                                (tlens (make-s32vector 10 4096))
+                                                (obids (make-s32vector 10 -1)))
+                                            (let ilp ((k 0))
+                                              (when (fx< k 10)
+                                                (vector-set! tdsts k (make-u8vector 4096 0))
+                                                (ilp (fx+ k 1))))
+                                            (let rlp ((iter 0))
+                                              (when (fx< iter 32)
+                                                (let ((rc (emmu-seq-read-blocks-batch! child 0 10 tdsts tlens obids)))
+                                                  (unless (and (fx= rc 10)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 0) 0) #x50)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 7) 4095) #x57)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 8) 0) #x91)
+                                                               (fx= (u8vector-ref (vector-ref tdsts 9) 4095) #x92))
+                                                    (atomic-fxbox-fetch-add! rw-err 1 (memory-order relaxed))))
+                                                (rlp (fx+ iter 1)))))))
+                                      acc)))))
+                           (writers
+                            (list
+                              (spawn
+                                (lambda ()
+                                  (let ((wsrcs (vector (make-u8vector 4096 #xA1) (make-u8vector 4096 #xA2)))
+                                        (wlens (s32vector 4096 4096))
+                                        (wbids (make-s32vector 2 -1)))
+                                    (let lp ((k 0))
+                                      (when (and (fx< k 40) (fx= (atomic-fxbox-ref done-w (memory-order acquire)) 0))
+                                        (when (fx= (emmu-slab-alloc-and-write-batch! ga wsrcs wlens 2 wbids 0) 0)
+                                          (emmu-slab-release-batch! ga wbids 2 0))
+                                        (lp (fx+ k 1)))))))
+                              (spawn
+                                (lambda ()
+                                  (let lp ((k 0))
+                                    (when (and (fx< k 40) (fx= (atomic-fxbox-ref done-w (memory-order acquire)) 0))
+                                      (let ((f (emmu-seq-fork root)))
+                                        (when (emmu-seq? f) (emmu-seq-release-all! f)))
+                                      (lp (fx+ k 1)))))))))
+                      (for-each thread-join! readers)
+                      (atomic-fxbox-set! done-w 1 (memory-order release))
+                      (for-each thread-join! writers)
+                      (check (atomic-fxbox-ref rw-err (memory-order acquire)) => 0))
+                    ;; OOB slice rejected cleanly (`-1`), released seq rejected cleanly (`-1`), 0 live blocks after release!
+                    (check (emmu-seq-read-blocks-batch! child 5 6 dsts lens) => -1)
+                    (emmu-seq-release-all! child)
+                    (check (emmu-seq-read-blocks-batch! child 0 1 dsts lens) => -1)
+                    (emmu-seq-release-all! root)
+                    (check (emmu-arena-live-blocks ga) => 0)))))))))))

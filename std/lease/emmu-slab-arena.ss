@@ -33,6 +33,7 @@
         emmu-seq-release-all!
         emmu-seq-adopt!
         emmu-seq-assemble-from-blocks
+        emmu-seq-read-blocks-batch!
         emmu-seq-ssm-is-sole-owner
         emmu-seq-take-sole-ssm-slot!
         emmu-seq-restore-ssm-slot!)
@@ -102,7 +103,7 @@
     (let ((a (emmu-seq-arena parent)))
       (if (not (%arena-open? a))
         #f
-        (with-arena-lock (emmu-slab-arena-mu a)
+        (with-arena-write-lock a
           (if (or (not (%arena-open? a)) (%seq-released? parent))
             #f
             (let* ((nb (emmu-seq-num-blocks parent))
@@ -147,7 +148,7 @@
     (let ((a (emmu-seq-arena parent)))
       (if (not (%arena-open? a))
         #f
-        (with-arena-lock (emmu-slab-arena-mu a)
+        (with-arena-write-lock a
           (if (or (not (%arena-open? a)) (%seq-released? parent))
             #f
             (let* ((nb (fxmin (fxmax 0 keep-blocks) (emmu-seq-num-blocks parent)))
@@ -183,7 +184,7 @@
     (let ((a (emmu-seq-arena parent)))
       (if (not (%arena-open? a))
         #f
-        (with-arena-lock (emmu-slab-arena-mu a)
+        (with-arena-write-lock a
           (if (or (not (%arena-open? a)) (%seq-released? parent))
             #f
             (let* ((nb (emmu-seq-num-blocks parent))
@@ -220,7 +221,7 @@
 (def (emmu-seq-detach-prefix! (seq : :t))
   (when (and (emmu-seq? seq) (not (%seq-released? seq)))
     (let ((a (emmu-seq-arena seq)))
-      (with-arena-lock (emmu-slab-arena-mu a)
+      (with-arena-write-lock a
         (when (and (%arena-open? a) (not (%seq-released? seq))
                    (emmu-pt-seg? (emmu-seq-prefix-seg seq)))
           (%seq-detach-prefix-locked! a seq))))))
@@ -231,7 +232,7 @@
     (let ((a (emmu-seq-arena seq)))
       (if (not (%arena-open? a))
         -1
-        (:- (with-arena-lock (emmu-slab-arena-mu a)
+        (:- (with-arena-write-lock a
               (if (or (not (%arena-open? a)) (%seq-released? seq)
                       (fx>= (emmu-seq-num-blocks seq) (emmu-seq-max-blocks seq)))
                 -1
@@ -252,7 +253,7 @@
     (let ((a (emmu-seq-arena seq)))
       (if (not (%arena-open? a))
         -1
-        (:- (with-arena-lock (emmu-slab-arena-mu a)
+        (:- (with-arena-write-lock a
               (if (or (not (%arena-open? a)) (%seq-released? seq)
                       (fx< blk-idx 0) (fx>= blk-idx (emmu-seq-max-blocks seq)))
                 -1
@@ -404,7 +405,7 @@
           (q4-s #f) (q4-fn #f)
           (sid -1) (sp #f)
           (claimed? #f))
-      (with-arena-lock (emmu-slab-arena-mu a)
+      (with-arena-write-lock a
         (when (fx= (atomic-fxbox-swap! (emmu-seq-released-b seq) 1 (memory-order acquire-release)) 0)
           (set! claimed? #t)
           (set! c-h (emmu-seq-c-handle seq))
@@ -448,7 +449,7 @@
           (old-ssm -1) (sp #f)
           (src-c #f) (src-cfn #f)
           (src-q4 #f) (src-q4fn #f))
-      (with-arena-lock (emmu-slab-arena-mu a)
+      (with-arena-write-lock a
         (when (and (%arena-open? a)
                    (not (%seq-released? dst))
                    (not (%seq-released? src))
@@ -504,7 +505,7 @@
   (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a))
           (not (s32vector? bids-s32)) (fx<= max-blocks 0) (fx<= n-blocks 0))
     #f
-    (with-arena-lock (emmu-slab-arena-mu a)
+    (with-arena-write-lock a
       (if (not (%arena-open? a))
         #f
         (let* ((maxb (emmu-slab-arena-max-blocks a))
@@ -541,6 +542,88 @@
                   (mv (fx+ i 1))))
               (make-emmu-seq a max-blocks prefix-len out-bids #f 0 -1
                              #f #f #f #f (make-atomic-fxbox 0)))))))))
+
+;; Torn-read-safe optimistic block-ID resolver for Seqlock fast path (never throws OOB).
+(def (%seq-block-at-optimistic (seq : emmu-seq) (idx : :fixnum)) => :fixnum
+  (let ((seg   (emmu-seq-prefix-seg seq))
+        (pblks (emmu-seq-prefix-blocks seq)))
+    (if (and (emmu-pt-seg? seg) (##fx< idx pblks))
+      (let ((sbids (emmu-pt-seg-block-ids (:- seg emmu-pt-seg))))
+        (if (and (s32vector? sbids) (##fx>= idx 0) (##fx< idx (s32vector-length sbids)))
+          (s32vector-ref sbids idx) -1))
+      (let ((bids (emmu-seq-block-ids seq)))
+        (if (and (s32vector? bids) (##fx>= idx 0) (##fx< idx (s32vector-length bids)))
+          (s32vector-ref bids idx) -1)))))
+
+;; Lock-free Seqlock Prefill-side `emmu-seq` batch extraction (`0` locks, `0` atomic writes on
+;; uncontended reads; exact linearizable fallback to `a.mu` iff a concurrent writer overlaps).
+;; Returns `count` on success (`>= 0`), or `-1` on any invalid/closed/released/bounds fault.
+(def (emmu-seq-read-blocks-batch!
+       (seq : :t) (start-idx : :fixnum) (count : :fixnum)
+       (dsts-vec : :vector) (lens-s32 : :s32vector)
+       (out-bids-s32 : :t := #f)) => :fixnum
+  (cond
+    ((or (not (emmu-seq? seq)) (%seq-released? seq)
+         (fx< start-idx 0) (fx< count 0)
+         (not (vector? dsts-vec)) (not (s32vector? lens-s32))
+         (fx> count (vector-length dsts-vec))
+         (fx> count (s32vector-length lens-s32))
+         (and out-bids-s32 (or (not (s32vector? out-bids-s32))
+                               (fx< (s32vector-length (:- out-bids-s32 :s32vector)) count))))
+     -1)
+    ((fx= count 0)
+     (let ((a (emmu-seq-arena (:- seq emmu-seq))))
+       (if (not (%arena-open? a))
+         -1
+         (:- (with-arena-lock (emmu-slab-arena-mu a)
+               (if (or (not (%arena-open? a)) (%seq-released? (:- seq emmu-seq))
+                       (fx> start-idx (emmu-seq-num-blocks (:- seq emmu-seq))))
+                 -1
+                 0))
+             :fixnum))))
+    (else
+     (let* ((s    (:- seq emmu-seq))
+            (a    (emmu-seq-arena s))
+            (bids (if (s32vector? out-bids-s32)
+                    (:- out-bids-s32 :s32vector)
+                    (make-s32vector count -1)))
+            (ws   (%arena-write-seq-af a))
+            (s0   (atomic-fxbox-ref ws (memory-order acquire)))
+            (fast-rc
+             (if (not (##fx= (##fxand s0 1) 0))
+               -2
+               (let* ((ok-hdr? (and (%arena-open? a) (not (%seq-released? s))
+                                    (##fx<= (##fx+ start-idx count) (emmu-seq-num-blocks s))))
+                      (ok-ids? (if (not ok-hdr?) #f
+                                 (let lp ((i 0))
+                                   (if (##fx>= i count) #t
+                                     (let ((b (%seq-block-at-optimistic s (##fx+ start-idx i))))
+                                       (if (##fx< b 0) #f
+                                         (begin (s32vector-set! bids i b) (lp (##fx+ i 1)))))))))
+                      (s1 (atomic-fxbox-ref ws (memory-order acquire))))
+                 (cond
+                   ((not (##fx= s1 s0)) -2)
+                   ((not ok-ids?) -1)
+                   (else
+                    (let ((rrc (%slab-read-batch-seqlock-try! a ws s0 bids 0 dsts-vec lens-s32 count)))
+                      (if (##fx= rrc 0) count rrc))))))))
+       (if (##fx= fast-rc -2)
+         (if (not (%arena-open? a))
+           -1
+           (:- (with-arena-lock (emmu-slab-arena-mu a)
+                 (if (or (not (%arena-open? a)) (%seq-released? s)
+                         (fx> (fx+ start-idx count) (emmu-seq-num-blocks s)))
+                   -1
+                   (begin
+                     (let lp ((i 0))
+                       (when (fx< i count)
+                         (s32vector-set! bids i (%seq-block-at-raw s (fx+ start-idx i)))
+                         (lp (fx+ i 1))))
+                     (if (fx= (%slab-read-batch-locked! a bids 0 dsts-vec lens-s32 count) 0)
+                       count
+                       -1))))
+               :fixnum))
+         fast-rc)))))
 
 ;; Atomic decoupled SSM sole-owner checks and race-free transfers (`a.mu -> sp.mu`).
 (def (emmu-seq-ssm-is-sole-owner (seq : :t))

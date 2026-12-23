@@ -27,21 +27,32 @@
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
                  +staging-law3-risk-cap-mnats+)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+                 emmu-slab-arena
                  emmu-slab-arena?
+                 emmu-slab-arena-bytes-per-block
                  emmu-slab-release-batch!
+                 emmu-seq
                  emmu-seq?
+                 emmu-seq-arena
+                 emmu-seq-released?
                  emmu-seq-assemble-from-blocks
                  emmu-seq-block-count
+                 emmu-seq-read-blocks-batch!
                  emmu-seq-release-all!)
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
+        "./objects.ss"
+        "./batch-stream.ss"
         "./batch-rx-stream.ss"
-        "./federation-session.ss")
+        "./federation-session.ss"
+        "./cluster-staging-bridge.ss")
 
 (export
   (struct-out cluster-staging-pd-rx-result)
-  cluster-rehydrate-staging-pd-batch!)
+  (struct-out cluster-staging-pd-relay-result)
+  cluster-rehydrate-staging-pd-batch!
+  cluster-relay-staging-pd-seq!)
 
 (defstruct cluster-staging-pd-rx-result
   ((status           : :symbol)  ; 'ok-rehydrated | 'ok-deduped | 'fail-closed-*
@@ -57,6 +68,90 @@
    (all-conserved?   : :boolean))
   id: tao3k/kontinuum#cluster-staging-pd-rx-result
   final: #t)
+
+(defstruct cluster-staging-pd-relay-result
+  ((status              : :symbol)  ; 'ok-relayed | 'ok-deduped | 'fail-closed-*
+   (node-id             : :t)
+   (peer-did            : :t)
+   (tx-result           : :t)       ; `cluster-staging-pd-batch-result` or `#f`
+   (rx-result           : :t)       ; `cluster-staging-pd-rx-result` or `#f`
+   (decode-seq          : :t)       ; live zero-copy Decode `emmu-seq` or `#f`
+   (blocks-relayed      : :fixnum)
+   (blocks-deduped      : :fixnum)
+   (doorbells-rung      : :fixnum)
+   (shannon-bytes-saved : :integer)
+   (all-conserved?      : :boolean))
+  id: tao3k/kontinuum#cluster-staging-pd-relay-result
+  final: #t)
+
+;; Lock-free 64-slot scratch pool for Prefill `emmu-seq` slab extraction (`0` OS mutexes).
+(def +relay-scratch-pool-cap+ 64)
+(def %relay-scratch-bufs (make-vector +relay-scratch-pool-cap+ #f))
+(def %relay-scratch-busy
+  (let ((v (make-vector +relay-scratch-pool-cap+ #f)))
+    (let lp ((i 0))
+      (when (fx< i +relay-scratch-pool-cap+)
+        (vector-set! v i (make-atomic-fxbox 0))
+        (lp (fx+ i 1))))
+    v))
+
+(def (%relay-acquire-scratch-vec! (count : :fixnum) (bpb : :fixnum))
+  (let ((slabs (make-vector count #f))
+        (slots (make-s32vector count -1)))
+    (let lp ((i 0))
+      (when (##fx< i count)
+        (let scan ((s 0))
+          (if (##fx>= s +relay-scratch-pool-cap+)
+            (##vector-set! slabs i (make-u8vector bpb 0))
+            (let ((bf (:- (##vector-ref %relay-scratch-busy s) AtomicFxBox)))
+              (if (fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
+                (let ((cur (##vector-ref %relay-scratch-bufs s)))
+                  (if (and (u8vector? cur) (fx= (u8vector-length (:- cur :u8vector)) bpb))
+                    (begin
+                      (##vector-set! slabs i cur)
+                      (s32vector-set! slots i s))
+                    (let ((nb (make-u8vector bpb 0)))
+                      (##vector-set! %relay-scratch-bufs s nb)
+                      (##vector-set! slabs i nb)
+                      (s32vector-set! slots i s))))
+                (scan (##fx+ s 1))))))
+        (lp (##fx+ i 1))))
+    (values slabs slots)))
+
+(def (%relay-release-scratch-vec! (slots : :s32vector) (count : :fixnum)) => :void
+  (let lp ((i 0))
+    (when (##fx< i count)
+      (let ((s (s32vector-ref slots i)))
+        (when (and (##fx>= s 0) (##fx< s +relay-scratch-pool-cap+))
+          (atomic-fxbox-set! (:- (##vector-ref %relay-scratch-busy s) AtomicFxBox)
+                             0 (memory-order release))
+          (s32vector-set! slots i -1)))
+      (lp (##fx+ i 1))))
+  (void))
+
+(def (%extract-fast-ring-offsets-and-lens (br : :t) (n : :fixnum))
+  (if (not (staging-batch-tx-receipt? br))
+    (values #f #f)
+    (let ((rcpts (staging-batch-tx-receipt-receipts (:- br staging-batch-tx-receipt))))
+      (if (or (not (vector? rcpts)) (fx< (vector-length rcpts) n))
+        (values #f #f)
+        (let ((offs  (make-s32vector n -1))
+              (flens (make-s32vector n 0)))
+          (let lp ((i 0))
+            (if (##fx>= i n)
+              (values offs flens)
+              (let ((r (##vector-ref rcpts i)))
+                (if (and (staging-tx-receipt? r)
+                         (eq? (staging-tx-receipt-route (:- r staging-tx-receipt)) 'fast-ring))
+                  (let ((off  (staging-tx-receipt-arena-offset (:- r staging-tx-receipt)))
+                        (flen (staging-tx-receipt-frame-bytes (:- r staging-tx-receipt))))
+                    (if (and (##fx>= off 0) (##fx> flen 0))
+                      (begin
+                        (s32vector-set! offs i off)
+                        (s32vector-set! flens i flen)
+                        (lp (##fx+ i 1)))
+                      (values #f #f)))
+                  (values #f #f))))))))))
 
 (def (%rx-role-compatible? (cs : cluster-state) (node-id : :string)) => :boolean
   (let ((r (cluster-worker-role cs node-id)))
@@ -263,3 +358,125 @@
                              (if ok? deduped 0)
                              #t (fx= (atomic-fxbox-ref rel-cnt-af (memory-order acquire)) 1)
                              (credit-ledger-all-conserved? ledger))))))))))))))))
+
+;; End-to-end credit-conserved Arena-to-Arena Prefill `emmu-seq` -> 32:1 Staging TX ->
+;; SMP RX -> zero-copy Decode `emmu-seq` relay (0 pinned carriers, 0 leaked slabs/credits).
+(def (cluster-relay-staging-pd-seq!
+       (cs : cluster-state)
+       (req-id : :string)
+       need-decode
+       (prefill-seq : :t)
+       (decode-arena : :t)
+       (block-idx-base : :fixnum)
+       (raw-floor-q16 : :fixnum)
+       (fresh? : :boolean)
+       (live-h-mbits : :fixnum)
+       (margin-milli : :fixnum)
+       (risk-mnats : :integer)
+       start-idx: (start-idx : :fixnum := 0)
+       block-count: (block-count-opt : :fixnum := -1)
+       target-node-id: (target-node-id : :t := #f)
+       max-seq-blocks: (max-seq-blocks : :t := #f)
+       dedup?: (dedup? : :boolean := #t)
+       prompt-hashes: (prompt-hashes : :list := '())
+       require-0ulp?: (require-0ulp? : :boolean := #f)
+       priority: (priority : :fixnum := 10)
+       flops: (flops : :integer := 1000)
+       latency-us: (latency-us : :flonum := 10.0)
+       achieved-gb-s: (achieved-gb-s : :flonum := 135.0)
+       max-batch-wrs: (max-batch-wrs : :fixnum := +staging-batch-max-wrs+)
+       on-before-fence: (on-before-fence : :t := #f)
+       on-after-assemble: (on-after-assemble : :t := #f))
+  => cluster-staging-pd-relay-result
+  (let ((fsess  (cluster-staging-federation-session cs))
+        (ledger (cluster-credit-ledger cs)))
+    (cond
+      ((not (staging-federation-session? fsess))
+       (make-cluster-staging-pd-relay-result
+         'fail-closed-no-federation #f #f #f #f #f 0 0 0 0 (credit-ledger-all-conserved? ledger)))
+      ((or (< risk-mnats 0) (> risk-mnats +staging-law3-risk-cap-mnats+))
+       (make-cluster-staging-pd-relay-result
+         'fail-closed-law3 target-node-id #f #f #f #f 0 0 0 0 (credit-ledger-all-conserved? ledger)))
+      ((or (not (emmu-seq? prefill-seq)) (emmu-seq-released? prefill-seq)
+           (not (emmu-slab-arena? decode-arena)) (fx< start-idx 0))
+       (make-cluster-staging-pd-relay-result
+         'fail-closed-invalid-seq target-node-id #f #f #f #f 0 0 0 0 (credit-ledger-all-conserved? ledger)))
+      (else
+       (let* ((pseq   (:- prefill-seq emmu-seq))
+              (parena (emmu-seq-arena pseq))
+              (darena (:- decode-arena emmu-slab-arena))
+              (pbpb   (emmu-slab-arena-bytes-per-block parena))
+              (dbpb   (emmu-slab-arena-bytes-per-block darena))
+              (pblks  (emmu-seq-block-count pseq))
+              (cnt    (if (fx>= block-count-opt 0) block-count-opt (fx- pblks start-idx))))
+         (cond
+           ((not (fx= pbpb dbpb))
+            (make-cluster-staging-pd-relay-result
+              'fail-closed-block-size-mismatch target-node-id #f #f #f #f 0 0 0 0
+              (credit-ledger-all-conserved? ledger)))
+           ((or (fx<= cnt 0) (fx> (fx+ start-idx cnt) pblks))
+            (make-cluster-staging-pd-relay-result
+              'fail-closed-invalid-seq target-node-id #f #f #f #f 0 0 0 0
+              (credit-ledger-all-conserved? ledger)))
+           (else
+            (let* ((fs (:- fsess staging-federation-session))
+                   (w  (%select-rx-worker cs fs target-node-id require-0ulp?)))
+              (if (not (cluster-worker? w))
+                (make-cluster-staging-pd-relay-result
+                  'fail-closed-unauthenticated target-node-id #f #f #f #f 0 0 0 0
+                  (credit-ledger-all-conserved? ledger))
+                (let* ((wk   (:- w cluster-worker))
+                       (nid  (cluster-worker-node-id wk))
+                       (wdid (%rx-worker-eff-did wk))
+                       (lens (make-s32vector cnt pbpb)))
+                  (let-values (((slabs slots) (%relay-acquire-scratch-vec! cnt pbpb)))
+                    (with-cleanup-fast
+                      (%relay-release-scratch-vec! slots cnt)
+                      (let ((rrc (emmu-seq-read-blocks-batch! pseq start-idx cnt slabs lens)))
+                        (if (not (fx= rrc cnt))
+                          (make-cluster-staging-pd-relay-result
+                            'fail-closed-prefill-read nid wdid #f #f #f 0 0 0 0
+                            (credit-ledger-all-conserved? ledger))
+                          (let* ((txr   (cluster-dispatch-staging-pd-batch!
+                                          cs req-id need-decode block-idx-base slabs
+                                          raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                                          target-node-id: nid
+                                          require-0ulp?: require-0ulp? priority: priority
+                                          flops: flops latency-us: latency-us
+                                          achieved-gb-s: achieved-gb-s max-batch-wrs: max-batch-wrs
+                                          collect-receipts?: #t))
+                                 (tx-st (cluster-staging-pd-batch-result-status txr))
+                                 (tx-br (cluster-staging-pd-batch-result-batch-receipt txr))
+                                 (dbell (cluster-staging-pd-batch-result-doorbells-rung txr))
+                                 (saved (cluster-staging-pd-batch-result-shannon-bytes-saved txr)))
+                            (let-values (((offs flens)
+                                          (if (eq? tx-st 'ok-chained-fast)
+                                            (%extract-fast-ring-offsets-and-lens tx-br cnt)
+                                            (values #f #f))))
+                              (if (not (and (s32vector? offs) (s32vector? flens)))
+                                (make-cluster-staging-pd-relay-result
+                                  (if (eq? tx-st 'ok-chained-fast) 'fail-closed-tx-offset-unavailable tx-st)
+                                  nid wdid txr #f #f 0 0 dbell saved
+                                  (credit-ledger-all-conserved? ledger))
+                                (let* ((rxr   (cluster-rehydrate-staging-pd-batch!
+                                                cs req-id need-decode darena
+                                                (:- offs :s32vector) (:- flens :s32vector)
+                                                target-node-id: nid count: cnt
+                                                risk-cap-mnats: +staging-law3-risk-cap-mnats+
+                                                dedup?: dedup? assemble-seq?: #t
+                                                max-seq-blocks: max-seq-blocks
+                                                prompt-hashes: prompt-hashes
+                                                require-0ulp?: require-0ulp? priority: priority
+                                                on-before-fence: on-before-fence
+                                                on-after-assemble: on-after-assemble))
+                                       (rx-st (cluster-staging-pd-rx-result-status rxr))
+                                       (dseq  (cluster-staging-pd-rx-result-assembled-seq rxr))
+                                       (adm   (cluster-staging-pd-rx-result-blocks-admitted rxr))
+                                       (ded   (cluster-staging-pd-rx-result-blocks-deduped rxr))
+                                       (fst   (cond
+                                                ((eq? rx-st 'ok-rehydrated) 'ok-relayed)
+                                                ((eq? rx-st 'ok-deduped) 'ok-deduped)
+                                                (else rx-st))))
+                                  (make-cluster-staging-pd-relay-result
+                                    fst nid wdid txr rxr dseq adm ded dbell saved
+                                    (credit-ledger-all-conserved? ledger))))))))))))))))))))

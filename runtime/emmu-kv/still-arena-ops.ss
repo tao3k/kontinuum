@@ -40,6 +40,7 @@
         still-arena-atomic-u64
         still-arena-copy-u8
         still-arena-scatter-write-u8!
+        still-arena-gather-read-u8!
         still-arena-memcpy-addr
         still-arena-live-count
         still-arena-slot-open?
@@ -439,6 +440,70 @@
                                 (not (fx= (still-arena-copy-u8 base-addr off src 0 len 0) 1)))
                            (and (fx< len bpb)
                                 (not (fx= (still-arena-copy-u8 base-addr (+ off len) zero-u8 0 (fx- bpb len) 0) 1))))
+                     -1
+                     (lp (fx+ i 1)))))))))))))
+
+;; Lock-free batch gather-read of `count` blocks from a single `'mem` or `'file` arena slot.
+;; `'mem` path runs under ONE `with-arena-borrow` with ZERO mutex locks (`REQ-DELC-69`),
+;; pre-validating every block bounds before mutating a single destination byte.
+;; Returns `0` on success, `-1` on any bounds/closed/read fault.
+(def (still-arena-gather-read-u8!
+       base-addr (bpb : :fixnum)
+       (bids-s32 : :s32vector) (bids-off : :fixnum)
+       (dsts-vec : :vector) (lens-s32 : :s32vector)
+       (count : :fixnum)) => :fixnum
+  (cond
+    ((fx= count 0) 0)
+    ((or (fx< count 0) (fx<= bpb 0) (fx< bids-off 0)
+         (fx> (fx+ bids-off count) (s32vector-length bids-s32))
+         (fx> count (vector-length dsts-vec))
+         (fx> count (s32vector-length lens-s32)))
+     -1)
+    (else
+     (let-values (((sl base-off) (%lookup-addr base-addr)))
+       (if (not sl)
+         -1
+         (let ((sz (arena-slot-size sl)))
+           (if (eq? (arena-slot-kind sl) 'mem)
+             (:- (with-arena-borrow sl -1
+                   (let ((buf (arena-slot-buf sl)))
+                     (if (or (not (%slot-open? sl)) (not (u8vector? buf)))
+                       -1
+                       (let ((b (:- buf :u8vector)))
+                         (let vlp ((i 0))
+                           (if (fx>= i count)
+                             (let rlp ((j 0))
+                               (if (fx>= j count)
+                                 0
+                                 (let* ((bid (s32vector-ref bids-s32 (##fx+ bids-off j)))
+                                        (dst (:- (##vector-ref dsts-vec j) :u8vector))
+                                        (len (s32vector-ref lens-s32 j))
+                                        (off (:- (+ base-off (* bid bpb)) :fixnum)))
+                                   (when (##fx> len 0)
+                                     (##subu8vector-move! b off (##fx+ off len) dst 0))
+                                   (rlp (##fx+ j 1)))))
+                             (let ((bid (s32vector-ref bids-s32 (##fx+ bids-off i)))
+                                   (dst (##vector-ref dsts-vec i))
+                                   (len (s32vector-ref lens-s32 i)))
+                               (if (or (fx< bid 0) (not (u8vector? dst))
+                                       (fx< len 0) (fx> len bpb)
+                                       (fx> len (u8vector-length (:- dst :u8vector)))
+                                       (> (+ base-off (* (+ bid 1) bpb)) sz))
+                                 -1
+                                 (vlp (##fx+ i 1))))))))))
+                 :fixnum)
+             (let lp ((i 0))
+               (if (fx>= i count)
+                 0
+                 (let* ((bid (s32vector-ref bids-s32 (fx+ bids-off i)))
+                        (dst (vector-ref dsts-vec i))
+                        (len (s32vector-ref lens-s32 i))
+                        (off (* bid bpb)))
+                   (if (or (fx< bid 0) (not (u8vector? dst)) (fx< len 0) (fx> len bpb)
+                           (fx> len (u8vector-length (:- dst :u8vector)))
+                           (> (+ base-off (* (+ bid 1) bpb)) sz)
+                           (and (fx> len 0)
+                                (not (fx= (still-arena-copy-u8 base-addr off dst 0 len 1) 1))))
                      -1
                      (lp (fx+ i 1)))))))))))))
 
