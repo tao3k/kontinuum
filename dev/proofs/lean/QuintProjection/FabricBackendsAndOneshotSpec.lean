@@ -36,6 +36,9 @@ def positiveRuns : List QntRun :=
           .call "stepClusterTreeraceWithMidflightRevocation" [.int 4],
           .call "tbFiveReloadSessionStaticMr" [],
           .call "postBatchedDoorbell" [.int 16],
+          .call "enqueueRoceCoalescedWr" [.int 4],
+          .call "flushRoceCoalescedDoorbell" [],
+          .call "stepRoceLaw3FailClosed" [],
           .call "quarantineFaultedAscendDie" [],
           .expect (.conj
             [ v "invAll",
@@ -52,8 +55,10 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "clusterCreditLeakFaults") (.int 0),
               QntExpr.eq (v "clusterCreditLeased") (.int 0),
               QntExpr.eq (v "tbFiveMrCount") (.int 1),
-              QntExpr.eq (v "roceDoorbells") (.int 1),
-              QntExpr.eq (v "roceWrsPosted") (.int 16),
+              QntExpr.eq (v "roceDoorbells") (.int 2),
+              QntExpr.eq (v "roceWrsPosted") (.int 20),
+              QntExpr.eq (v "rocePendingWrs") (.int 0),
+              QntExpr.eq (v "roceLaw3PhantomDoorbells") (.int 0),
               QntExpr.eq (v "ascendQuarantinedDies") (.int 1) ]) ] } ]
 
 def positiveSpec : QntSpec :=
@@ -148,6 +153,16 @@ def mutantBridge0IgnoresSlotOverrideLeaksUc : QntSpec :=
     (QntSpec.replaceActionUpdate "stepCongestionTightenAndPhysicalRoute"
       "physicalUcRouteLeakFaults" (.int 1))
 
+def mutantRoceDoorbellBeforeLaw3PhantomMmio : QntSpec :=
+  mkOracleMutant positiveSpec "neg_roce_doorbell_before_law3_phantom_mmio"
+    (QntSpec.replaceActionUpdate "stepRoceLaw3FailClosed"
+      "roceLaw3PhantomDoorbells" (.int 1))
+
+def mutantRoceCoalesceDropsPendingOnEscape : QntSpec :=
+  mkOracleMutant positiveSpec "neg_roce_coalesce_drops_pending_on_escape"
+    (QntSpec.replaceActionUpdate "flushRoceCoalescedDoorbell"
+      "roceWrsPosted" (v "roceWrsPosted"))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -218,6 +233,16 @@ theorem mutantBridge0IgnoresSlotOverrideLeaksUc_preserves_oracle :
     mutantBridge0IgnoresSlotOverrideLeaksUc.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantRoceDoorbellBeforeLaw3PhantomMmio_preserves_oracle :
+    mutantRoceDoorbellBeforeLaw3PhantomMmio.vars = positiveSpec.vars ∧
+    mutantRoceDoorbellBeforeLaw3PhantomMmio.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantRoceCoalesceDropsPendingOnEscape_preserves_oracle :
+    mutantRoceCoalesceDropsPendingOnEscape.vars = positiveSpec.vars ∧
+    mutantRoceCoalesceDropsPendingOnEscape.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -227,8 +252,8 @@ def artifact : QntArtifact where
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/FabricBackendsAndOneshotSpec.lean`.\n" ++
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
-    "// Physical Route Override & Audit0ULP-Preserving Congestion Tightening,\n" ++
-    "// macOS TB5, Linux RoCEv2/IB, and Huawei Ascend DaVinci P2P + 14 kernel-checked delta mutants."
+    "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
+    "// RoCEv2 Coalescing & Post-Law-3 Zero-Phantom MMIO + 16 kernel-checked delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -244,7 +269,9 @@ def artifact : QntArtifact where
       mutantTreeraceMidflightRevokedWins,
       mutantClusterTreeraceLeaksLoserCredit,
       mutantCongestionTighteningDegradesAudit0Ulp,
-      mutantBridge0IgnoresSlotOverrideLeaksUc ]
+      mutantBridge0IgnoresSlotOverrideLeaksUc,
+      mutantRoceDoorbellBeforeLaw3PhantomMmio,
+      mutantRoceCoalesceDropsPendingOnEscape ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

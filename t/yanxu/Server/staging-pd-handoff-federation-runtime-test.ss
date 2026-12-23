@@ -156,6 +156,35 @@
 (def staging-pd-handoff-federation-runtime-test
   (test-suite "Cluster P/D Authenticated Staging Federation & Serve-Ensemble Runtime"
 
+    (test-case "0. Fast unit oracle: profile resolution & piggyback peer-slot-override"
+      (check (staging-profile-spec-profile-name (resolve-staging-transport-profile "apple-tb5")) => 'apple-tb5)
+      (check (staging-profile-spec-provider-kind
+               (resolve-staging-transport-profile 'file-shm "/tmp/staging-prof-check"))
+             => +interconnect-prov-file-shm+)
+      (check (staging-profile-spec-provider-kind
+               (resolve-staging-transport-profile 'file-shm ""))
+             => +interconnect-prov-still-loopback+)
+      (let* ((tr0    (open-staging-transport-from-env "did:fast:unit" profile-override: "apple-tb5"))
+             (gs0    (create-bucket-zero-gossip-state 16 1))
+             (mesh0  (byzantine-mesh-create "did:fast:unit" #xF 3 64))
+             (coord0 (create-pd-staging-handoff-coordinator tr0 gossip-state: gs0 epistemic-mesh: mesh0))
+             (slab0  (%make-pattern-u8 2048 11)))
+        (check (pd-staging-handoff-result-status
+                 (pd-staging-dispatch-kv-handoff!
+                   coord0 "did:fast:peer" "decode" 0 slab0 32768 #t 400 500 10
+                   1000000 10.0 4.0 #t 10 0))
+               => 'ok)
+        (let ((st1 (staging-wire-transport-stats tr0)))
+          (check (%alist-ref st1 'ip-deflected-qp 0) => 2)
+          (check (%alist-ref st1 'fast-tx 0) => 0))
+        (check (pd-staging-handoff-result-status
+                 (pd-staging-dispatch-kv-handoff!
+                   coord0 "did:fast:peer" "decode" 1 slab0 32768 #t 400 500 10
+                   1000000 10.0 4.0 #t -1 0))
+               => 'ok)
+        (check (%alist-ref (staging-wire-transport-stats tr0) 'fast-tx 0) => 2)
+        (close-pd-staging-handoff-coordinator! coord0)))
+
     (test-case "1. Live cluster-state authenticated P/D dispatch, mTLS revoke cutoff & takeover cascade"
       (check (procedure? serve-ensemble-handle-staging-federation-session) => #t)
       (check (procedure? serve-ensemble-handle-staging-control-actor) => #t)
@@ -251,10 +280,35 @@
                   (check (>= (%alist-ref tk 'staging-failover-epoch 0) 7) => #t)
                   (check (pair? (%alist-ref st 'staging-federation)) => #t))
 
-                ;; (F) String profile resolution, env-string bootstrap, and monotonic epoch `fxmax` on takeover.
+                ;; (F) String/path profile resolution, piggyback slot-override, and monotonic epoch `fxmax`.
                 (check (staging-profile-spec-profile-name
                          (resolve-staging-transport-profile "apple-tb5"))
                        => 'apple-tb5)
+                (check (staging-profile-spec-provider-kind
+                         (resolve-staging-transport-profile 'file-shm "/tmp/staging-prof-check"))
+                       => +interconnect-prov-file-shm+)
+                (check (staging-profile-spec-provider-kind
+                         (resolve-staging-transport-profile 'file-shm ""))
+                       => +interconnect-prov-still-loopback+)
+                (let* ((tr-c      (pd-staging-handoff-coordinator-transport coord))
+                       (st-before (staging-wire-transport-stats tr-c))
+                       (ip-before (%alist-ref st-before 'ip-deflected-qp 0))
+                       (ft-before (%alist-ref st-before 'fast-tx 0)))
+                  (check (pd-staging-handoff-result-status
+                           (pd-staging-dispatch-kv-handoff!
+                             coord did-b "decode" 90 slab 32768 #t 400 500 10
+                             1000000 10.0 4.0 #t 10 0))
+                         => 'ok)
+                  (let ((st-mid (staging-wire-transport-stats tr-c)))
+                    (check (%alist-ref st-mid 'ip-deflected-qp 0) => (fx+ ip-before 2))
+                    (check (%alist-ref st-mid 'fast-tx 0) => ft-before))
+                  (check (pd-staging-handoff-result-status
+                           (pd-staging-dispatch-kv-handoff!
+                             coord did-b "decode" 91 slab 32768 #t 400 500 10
+                             1000000 10.0 4.0 #t -1 0))
+                         => 'ok)
+                  (let ((st-after (staging-wire-transport-stats tr-c)))
+                    (check (fx> (%alist-ref st-after 'fast-tx 0) ft-before) => #t)))
                 (let ((tr-str (open-staging-transport-from-env
                                 "did:env-str" profile-override: "apple-tb5")))
                   (check (staging-ensemble-wire-transport? tr-str) => #t)

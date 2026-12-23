@@ -352,6 +352,9 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "roceQpMutexes", ty := .int, init := .int 0 },
           { name := "roceDoorbells", ty := .int, init := .int 0 },
           { name := "roceWrsPosted", ty := .int, init := .int 0 },
+          { name := "rocePendingWrs", ty := .int, init := .int 0 },
+          { name := "roceSubmittedWrs", ty := .int, init := .int 0 },
+          { name := "roceLaw3PhantomDoorbells", ty := .int, init := .int 0 },
           { name := "audit0UlpCongestionViolations", ty := .int, init := .int 0 },
           { name := "physicalUcRouteLeakFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
@@ -360,7 +363,22 @@ def roceIbFabricMixin : QntSpec.Mixin :=
             guards := [QntExpr.ge (v "batchN") (.int 1), QntExpr.le (v "batchN") (.int 32)],
             updates :=
               [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
-                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "batchN")) ] },
+                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "batchN")),
+                ("roceSubmittedWrs", QntExpr.add (v "roceSubmittedWrs") (v "batchN")) ] },
+          { name := "enqueueRoceCoalescedWr",
+            params := [{ name := "wrN", ty := .int, domain := .setLit [.int 1, .int 4] }],
+            guards := [QntExpr.ge (v "wrN") (.int 1), QntExpr.le (QntExpr.add (v "rocePendingWrs") (v "wrN")) (.int 32)],
+            updates :=
+              [ ("rocePendingWrs", QntExpr.add (v "rocePendingWrs") (v "wrN")),
+                ("roceSubmittedWrs", QntExpr.add (v "roceSubmittedWrs") (v "wrN")) ] },
+          { name := "flushRoceCoalescedDoorbell",
+            guards := [QntExpr.gt (v "rocePendingWrs") (.int 0)],
+            updates :=
+              [ ("roceDoorbells", QntExpr.add (v "roceDoorbells") (.int 1)),
+                ("roceWrsPosted", QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")),
+                ("rocePendingWrs", .int 0) ] },
+          { name := "stepRoceLaw3FailClosed",
+            updates := [("roceLaw3PhantomDoorbells", .int 0)] },
           { name := "stepCongestionTightenAndPhysicalRoute",
             updates :=
               [ ("audit0UlpCongestionViolations", .int 0),
@@ -370,8 +388,11 @@ def roceIbFabricMixin : QntSpec.Mixin :=
             expr := .conj
               [ QntExpr.eq (v "rocePfcDeadlocks") (.int 0),
                 QntExpr.eq (v "roceQpMutexes") (.int 0),
+                QntExpr.eq (v "roceLaw3PhantomDoorbells") (.int 0),
                 QntExpr.eq (v "audit0UlpCongestionViolations") (.int 0),
                 QntExpr.eq (v "physicalUcRouteLeakFaults") (.int 0),
+                QntExpr.ge (v "rocePendingWrs") (.int 0),
+                QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]
 
 /-! ## 9. Axis H: Huawei Ascend DaVinci P2P Plane Isolation & 512B Alignment Mixin -/

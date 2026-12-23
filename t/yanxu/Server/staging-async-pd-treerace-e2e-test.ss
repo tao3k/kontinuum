@@ -422,15 +422,23 @@
                 ;; Fire single federation cadence tick -> pumps all 6 parked fibers within <= 32 VSync quantum!
                 (staging-federation-cadence-tick! cad)
                 (check (atomic-fxbox-ref done-af (memory-order acquire)) => 6)
-                (let* ((h2   (current-ensemble-health-payload))
-                       (st2  (hash-get h2 "staging_transport"))
+              (let ((h2   (current-ensemble-health-payload)))
+                (let* ((st2  (hash-get h2 "staging_transport"))
                        (nm2  (%alist-ref st2 'nm-async-scheduler))
-                       (cd2  (%alist-ref st2 'federation-cadence)))
+                       (cd2  (%alist-ref st2 'federation-cadence))
+                       (tm2  (%alist-ref st2 'telemetry)))
                   (check (%alist-ref nm2 'parked-fibers) => 0)
                   (check (%alist-ref nm2 'pinned-carriers) => 0)
                   (check (%alist-ref nm2 'inflight-arena-slots) => 0)
-                  (check (%alist-ref cd2 'async-harvested) => 6))
-                ;; Clean reverse-DAG teardown with 0 faults.
+                  (check (%alist-ref cd2 'async-harvested) => 6)
+                  (check (pair? tm2) => #t)))
+              ;; Direct `serve-ensemble` address scheme & federated peer env parsing oracles.
+              (check (and (parse-ensemble-listen-addr "inet4:127.0.0.1:0") #t) => #t)
+              (check (and (parse-ensemble-listen-addr "inet6:::1:0") #t) => #t)
+              (check (and (parse-ensemble-listen-addr "unix:/tmp/kont-addr-test.sock") #t) => #t)
+              (check (parse-ensemble-federated-peers-env "did:a, did:b, did:a, ") => '("did:a" "did:b"))
+              (check (parse-ensemble-federated-peers-env "") => '())
+              ;; Clean reverse-DAG teardown with 0 faults.
                 (stop-serve-ensemble-listener! hdl)
                 (check (serve-ensemble-teardown-fault-count) => 0)
                 (set! hdl #f)))

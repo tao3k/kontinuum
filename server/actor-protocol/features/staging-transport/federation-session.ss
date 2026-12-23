@@ -216,7 +216,10 @@
        batch-wrs: (batch-wrs : :fixnum := 1)
        aligned-offset: (aligned-offset : :fixnum := 0)
        strided-2d?: (strided-2d? : :boolean := #f)
-       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)) => staging-federation-dispatch-result
+       piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
+       flops: (flops : :integer := 1000000)
+       latency-us: (latency-us : :t := #f)
+       achieved-gb-s: (achieved-gb-s : :t := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
       (if (not ps-opt)
@@ -235,7 +238,10 @@
                               plane-sym: eff-plane
                               aligned-offset: aligned-offset
                               strided-2d?: strided-2d?
-                              piggyback-gossip?: piggyback-gossip?)))
+                              piggyback-gossip?: piggyback-gossip?
+                              flops: flops
+                              latency-us: latency-us
+                              achieved-gb-s: achieved-gb-s)))
             (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
 
 ;; Fail-closed zero-pinned-carrier SRFI-226 async authenticated P/D KV dispatch.
@@ -254,7 +260,10 @@
        aligned-offset: (aligned-offset : :fixnum := 0)
        strided-2d?: (strided-2d? : :boolean := #f)
        piggyback-gossip?: (piggyback-gossip? : :boolean := #f)
-       on-ticket-armed: (on-ticket-armed : :t := #f)) => staging-federation-dispatch-result
+       on-ticket-armed: (on-ticket-armed : :t := #f)
+       flops: (flops : :integer := 1000000)
+       latency-us: (latency-us : :t := #f)
+       achieved-gb-s: (achieved-gb-s : :t := #f)) => staging-federation-dispatch-result
   (using (fs fsess :- staging-federation-session)
     (let-values (((ps-opt rej) (%federation-admit-peer-session! fs peer-did)))
       (if (not ps-opt)
@@ -274,7 +283,10 @@
                               aligned-offset: aligned-offset
                               strided-2d?: strided-2d?
                               piggyback-gossip?: piggyback-gossip?
-                              on-ticket-armed: on-ticket-armed)))
+                              on-ticket-armed: on-ticket-armed
+                              flops: flops
+                              latency-us: latency-us
+                              achieved-gb-s: achieved-gb-s)))
             (%federation-record-dispatch-outcome! fs peer-did ps bres)))))))
 
 ;; Fail-closed authenticated Federated Tree-Race speculative quorum:

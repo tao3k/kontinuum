@@ -197,6 +197,19 @@
             (check (%alist-ref snap 'roce-wrs-posted) => 65)
             (check (%alist-ref snap 'roce-congestion-level) => 2)
             (check (>= (%alist-ref snap 'roce-ip-escapes) 2) => #t))
+          ;; Direct coalesced WR return status & multi-WR force-flush override under `'coalesce-batch`.
+          (let* ((ctrl-c (create-tri-backend-controller 'linux-rocev2 10))
+                 (big    (%make-pattern-u8 4500000 31)))
+            (check (roce-enqueue-wr-coalesced! ctrl-c 1 force-flush?: #f) => 'coalesced)
+            (check (roce-enqueue-wr-coalesced! ctrl-c 1 force-flush?: #t) => 'flushed)
+            (let ((d-c (tri-backend-dispatch-pd-kv!
+                         ctrl-c coord "did:roce:d0" "decode/kv" 2 big 0 #f 0 0 10
+                         batch-wrs: 4 flops: 1000 achieved-gb-s: 45.0))
+                  (sc  (tri-backend-controller-snapshot ctrl-c)))
+              (check (tri-backend-dispatch-result-status d-c) => 'ok)
+              (check (%alist-ref sc 'roce-pending-wrs) => 0)
+              (check (%alist-ref sc 'roce-doorbells) => 2)
+              (check (%alist-ref sc 'roce-wrs-posted) => 6)))
           (close-pd-staging-handoff-coordinator! coord)
           (##gc))))
 

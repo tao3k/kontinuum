@@ -46,6 +46,12 @@
                  slab-pool-release!
                  slab-pool-stats)
         :tao3k/kontinuum/reasoning/evolution/transport-interface
+        (only-in :tao3k/kontinuum/std/telemetry/objects
+                 still-telemetry-sink
+                 still-telemetry-sink?
+                 make-still-telemetry-sink
+                 telemetry-sink-slot-index
+                 telemetry-sink-record-slot!)
         (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state
                  bucket-zero-gossip-state?
@@ -66,6 +72,7 @@
   (struct-out pd-staging-handoff-coordinator)
   resolve-staging-transport-profile
   open-staging-transport-from-env
+  make-staging-transport-telemetry-sink
   create-pd-staging-handoff-coordinator
   close-pd-staging-handoff-coordinator!
   pd-staging-handoff-scheduler
@@ -104,6 +111,7 @@
    (gossip-state        : :t)       ; optional `bucket-zero-gossip-state` or `#f`
    (epistemic-mesh      : :t)       ; optional `byzantine-epistemic-mesh` or `#f`
    (telemetry-sink      : :t)       ; optional 128B `still-telemetry-sink` or `#f`
+   (telemetry-slots     : :s8vector) ; pre-resolved O(1) slot indices (`-1` if absent)
    (vsync-guard         : :t)       ; optional `vsync-pre-wave-guard` or `#f`
    (gossip-scratch-pool : slab-buffer-pool) ; lock-free N:M 4 KiB Bucket-0 scratch pool
    (stream-id-af        : AtomicFxBox)
@@ -126,34 +134,25 @@
 
 ;; Resolve a staging transport profile into its POO C4 policy + blind interconnect provider.
 (def (resolve-staging-transport-profile
-       (profile : :t := 'local-shm)
-       (path : :t := #f)) => staging-profile-spec
+       (profile : :t := 'local-shm) (path : :t := #f)) => staging-profile-spec
   (let ((sym (%normalize-profile-sym profile))
         (has-path? (and (string? path) (fx> (string-length path) 0))))
     (case sym
       ((apple-tb5)
-       (make-staging-profile-spec
-         'apple-tb5 StagingAppleTb5Policy.
-         +interconnect-prov-ibverbs-uc+
-         (:- (.@ StagingAppleTb5Policy. qp-limit) :fixnum)))
+       (make-staging-profile-spec 'apple-tb5 StagingAppleTb5Policy.
+         +interconnect-prov-ibverbs-uc+ (:- (.@ StagingAppleTb5Policy. qp-limit) :fixnum)))
       ((linux-rocev2)
-       (make-staging-profile-spec
-         'linux-rocev2 StagingLinuxRocev2Policy.
-         +interconnect-prov-ibverbs-uc+
-         (:- (.@ StagingLinuxRocev2Policy. qp-limit) :fixnum)))
+       (make-staging-profile-spec 'linux-rocev2 StagingLinuxRocev2Policy.
+         +interconnect-prov-ibverbs-uc+ (:- (.@ StagingLinuxRocev2Policy. qp-limit) :fixnum)))
       ((ascend-hixl)
-       (make-staging-profile-spec
-         'ascend-hixl StagingAscendHixlPolicy.
-         +interconnect-prov-ascend-p2p+
-         (:- (.@ StagingAscendHixlPolicy. qp-limit) :fixnum)))
+       (make-staging-profile-spec 'ascend-hixl StagingAscendHixlPolicy.
+         +interconnect-prov-ascend-p2p+ (:- (.@ StagingAscendHixlPolicy. qp-limit) :fixnum)))
       ((file-shm)
-       (make-staging-profile-spec
-         'file-shm StagingLocalShmPolicy.
+       (make-staging-profile-spec 'file-shm StagingLocalShmPolicy.
          (if has-path? +interconnect-prov-file-shm+ +interconnect-prov-still-loopback+)
          +interconnect-max-uc-qps+))
       (else
-       (make-staging-profile-spec
-         'local-shm StagingLocalShmPolicy.
+       (make-staging-profile-spec 'local-shm StagingLocalShmPolicy.
          (if has-path? +interconnect-prov-file-shm+ +interconnect-prov-still-loopback+)
          +interconnect-max-uc-qps+)))))
 
@@ -182,28 +181,58 @@
           fallback-host
           (staging-profile-spec-policy spec))))))
 
+(def +staging-telemetry-slot-tags+
+  '(staging-handoffs-ok
+    staging-law3-rejects
+    staging-shannon-bytes-saved
+    staging-roofline-coalesce
+    staging-roofline-direct
+    staging-wire-bytes-sent
+    staging-sigma-checkpoints
+    staging-sigma-takeovers))
+
+;; Canonical 16-slot 128B `still-telemetry-sink`: slots 0..7 match `byzantine-gossip-plane`
+;; and slots 8..15 record zero-alloc Shannon/Roofline/Sigma staging transport counters.
+(def (make-staging-transport-telemetry-sink) => still-telemetry-sink
+  (make-still-telemetry-sink
+    16
+    (append '(admit-ok admit-rejected tier-c-l0 tier-c-tie
+              peer-votes-ignored dos-clamps crdt-sync-joins revocations)
+            +staging-telemetry-slot-tags+)))
+
+(def (%resolve-staging-telemetry-slots sink-opt) => :s8vector
+  (let ((sv (make-s8vector 8 -1)))
+    (when (still-telemetry-sink? sink-opt)
+      (let ((s (:- sink-opt still-telemetry-sink)))
+        (let lp ((i 0) (tags +staging-telemetry-slot-tags+))
+          (when (pair? tags)
+            (let ((idx (telemetry-sink-slot-index s (car tags))))
+              (when (and (fx>= idx 0) (fx< idx 127))
+                (s8vector-set! sv i idx)))
+            (lp (fx+ i 1) (cdr tags))))))
+    sv))
+
+(def (%record-staging-metric!
+       (c : pd-staging-handoff-coordinator)
+       (slot-k : :fixnum)
+       (val : :fixnum)) => :void
+  (let ((idx (s8vector-ref (pd-staging-handoff-coordinator-telemetry-slots c) slot-k)))
+    (when (fx>= idx 0)
+      (telemetry-sink-record-slot!
+        (:- (pd-staging-handoff-coordinator-telemetry-sink c) still-telemetry-sink)
+        idx val)))
+  (void))
+
 (def (create-pd-staging-handoff-coordinator
        (transport : staging-ensemble-wire-transport)
-       gossip-state: (gossip-state : :t := #f)
-       epistemic-mesh: (epistemic-mesh : :t := #f)
-       telemetry-sink: (telemetry-sink : :t := #f)
-       vsync-guard: (vsync-guard : :t := #f)) => pd-staging-handoff-coordinator
+       gossip-state: (gossip-state : :t := #f) epistemic-mesh: (epistemic-mesh : :t := #f)
+       telemetry-sink: (telemetry-sink : :t := #f) vsync-guard: (vsync-guard : :t := #f)) => pd-staging-handoff-coordinator
   (make-pd-staging-handoff-coordinator
-    transport
-    (EnsembleWireTransport transport)
-    gossip-state
-    epistemic-mesh
-    telemetry-sink
-    vsync-guard
+    transport (EnsembleWireTransport transport)
+    gossip-state epistemic-mesh telemetry-sink (%resolve-staging-telemetry-slots telemetry-sink) vsync-guard
     (make-slab-pool (staging-bucket-frame-bytes 0) 32 prewarm: 4)
-    (make-atomic-fxbox 1)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)))
 
 (def (close-pd-staging-handoff-coordinator! (coord : pd-staging-handoff-coordinator)) => :void
@@ -224,165 +253,151 @@
   (using (c coord :- pd-staging-handoff-coordinator)
     (slab-pool-release! c.gossip-scratch-pool buf)))
 
+;; Shared Shannon x Roofline pre-flight gate & telemetry commit helpers.
+(def (%staging-prepare-handoff
+       (c : pd-staging-handoff-coordinator)
+       (raw-len : :fixnum) (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       (flops : :integer) (latency-us : :flonum) (achieved-gb-s : :flonum)
+       (congestion-level : :fixnum))
+  (let* ((pol     (staging-ensemble-wire-transport-policy (pd-staging-handoff-coordinator-transport c)))
+         (plan    (staging-shannon-select-plan
+                    pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats
+                    congestion-level: congestion-level))
+         (eff-len (staging-framing-plan-effective-payload-bytes plan))
+         (roof    (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
+    (cond
+      ((fx< (staging-framing-plan-bucket-class plan) 0)
+       (values plan roof 'fail-closed-oversize))
+      ((not (staging-framing-plan-admitted-by-law3? plan))
+       (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-law3-rejects-af c) 1 (memory-order acquire-release))
+       (%record-staging-metric! c 1 1)
+       (values plan roof 'fail-closed-law3))
+      (else
+       (values plan roof #f)))))
+
+(def (%staging-record-handoff-ok!
+       (c : pd-staging-handoff-coordinator)
+       (roof : staging-roofline-decision)
+       (eff-len : :fixnum)
+       (saved : :fixnum)) => :void
+  (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af c) 1 (memory-order acquire-release))
+  (%record-staging-metric! c 0 1)
+  (%record-staging-metric! c (if (eq? (staging-roofline-decision-dispatch-mode roof) 'coalesce-batch) 3 4) 1)
+  (%record-staging-metric! c 5 eff-len)
+  (when (fx> saved 0)
+    (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-bytes-saved-af c) saved (memory-order acquire-release))
+    (%record-staging-metric! c 2 saved))
+  (void))
+
+(def (%staging-gossip-peer-meta
+       (c : pd-staging-handoff-coordinator) (peer-did : :string) (peer-slot-override : :t))
+  (let* ((tr     (pd-staging-handoff-coordinator-transport c))
+         (pslot  (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
+                   (:- peer-slot-override :fixnum)
+                   (staging-wire-transport-peer-slot tr peer-did)))
+         (eseq   (atomic-fxbox-fetch-add!
+                   (staging-ensemble-wire-transport-epoch-seq-af tr) 1 (memory-order acquire-release)))
+         (gs     (pd-staging-handoff-coordinator-gossip-state c))
+         (min-ep (if (bucket-zero-gossip-state? gs)
+                   (atomic-fxbox-ref
+                     (bucket-zero-gossip-state-rev-epoch-af (:- gs bucket-zero-gossip-state))
+                     (memory-order acquire))
+                   0)))
+    (values pslot eseq min-ep)))
+
 ;; Prefill -> Decode Shannon-Roofline KV slab handoff over live `EnsembleWireTransport`.
 (def (pd-staging-dispatch-kv-handoff!
-       (coord : pd-staging-handoff-coordinator)
-       (peer-did : :string)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       (flops : :integer := 1000000)
-       (latency-us : :flonum := 10.0)
-       (achieved-gb-s : :flonum := 4.0)
-       (piggyback-gossip? : :boolean := #f)
-       (peer-slot-override : :t := #f)
+       (coord : pd-staging-handoff-coordinator) (peer-did : :string) (actor-name : :string)
+       (block-idx : :fixnum) (slab-u8 : :u8vector) (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       (flops : :integer := 1000000) (latency-us : :flonum := 10.0) (achieved-gb-s : :flonum := 4.0)
+       (piggyback-gossip? : :boolean := #f) (peer-slot-override : :t := #f)
        (congestion-level : :fixnum := 0)) => pd-staging-handoff-result
   (using (c coord :- pd-staging-handoff-coordinator)
-    (let* ((tr       c.transport)
-           (pol      (staging-ensemble-wire-transport-policy tr))
-           (raw-len  (u8vector-length slab-u8))
-           (plan     (staging-shannon-select-plan
-                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats
-                       congestion-level: congestion-level))
-           (eff-len  (staging-framing-plan-effective-payload-bytes plan))
-           (roof     (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
-      (cond
-        ((fx< (staging-framing-plan-bucket-class plan) 0)
-         (make-pd-staging-handoff-result 'fail-closed-oversize plan roof #f 0 #f 0))
-        ((not (staging-framing-plan-admitted-by-law3? plan))
-         (atomic-fxbox-fetch-add! c.law3-rejects-af 1 (memory-order acquire-release))
-         (make-pd-staging-handoff-result 'fail-closed-law3 plan roof #f 0 #f 0))
-        (else
-         (let* ((wire-u8 (if (fx< eff-len raw-len)
-                           (subu8vector slab-u8 0 eff-len)
-                           slab-u8))
-                (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
-                (rcpt    (staging-wire-transport-send-raw-slab-receipt!
-                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8 peer-slot-override))
-                (saved   (fxmax 0 (fx- raw-len eff-len)))
-                (gossip? #f))
-           ;; Optional Bucket-0 4 KiB Byzantine CRDT gossip piggyback onto same peer slot
-           ;; using an exclusively leased slab from `gossip-scratch-pool`.
-           (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
-             (let* ((mesh    (:- c.epistemic-mesh byzantine-epistemic-mesh))
-                    (pslot   (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
-                               (:- peer-slot-override :fixnum)
-                               (staging-wire-transport-peer-slot tr peer-did)))
-                    (eseq    (atomic-fxbox-fetch-add!
-                               (staging-ensemble-wire-transport-epoch-seq-af tr)
-                               1 (memory-order acquire-release)))
-                    (min-ep  (if (bucket-zero-gossip-state? c.gossip-state)
-                               (atomic-fxbox-ref
-                                 (bucket-zero-gossip-state-rev-epoch-af
-                                   (:- c.gossip-state bucket-zero-gossip-state))
-                                 (memory-order acquire))
-                               0)))
-               (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
-                 (with-cleanup-fast
-                   (when gpooled?
-                     (pd-staging-release-gossip-scratch! coord gbuf))
-                   (bucket-zero-pack-mesh-bitset-frame!
-                     gbuf 0 mesh pslot 1 eseq risk-mnats min-ep)
-                   (staging-transport-send-capsule!
-                     (staging-ensemble-wire-transport-staging-ep tr)
-                     +staging-kind-probe-256b+ pslot 1 eseq risk-mnats
-                     gbuf 256 0 0)
-                   (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
-                   (set! gossip? #t)))))
-           (let ((harv (staging-vsync-harvest-quantum!
-                         (staging-ensemble-wire-transport-staging-ep tr) c.vsync-guard)))
-             (atomic-fxbox-fetch-add! c.handoffs-ok-af 1 (memory-order acquire-release))
-             (when (fx> saved 0)
-               (atomic-fxbox-fetch-add! c.bytes-saved-af saved (memory-order acquire-release)))
-             (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? harv))))))))
+    (let ((raw-len (u8vector-length slab-u8)))
+      (let-values (((plan roof err-st)
+                    (%staging-prepare-handoff
+                      c raw-len raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                      flops latency-us achieved-gb-s congestion-level)))
+        (if err-st
+          (make-pd-staging-handoff-result err-st plan roof #f 0 #f 0)
+          (let* ((tr      c.transport)
+                 (eff-len (staging-framing-plan-effective-payload-bytes plan))
+                 (wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
+                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
+                 (rcpt    (staging-wire-transport-send-raw-slab-receipt!
+                            tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8 peer-slot-override))
+                 (saved   (fxmax 0 (fx- raw-len eff-len)))
+                 (gossip? #f))
+            (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
+              (let-values (((pslot eseq min-ep) (%staging-gossip-peer-meta c peer-did peer-slot-override)))
+                (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
+                  (with-cleanup-fast
+                    (when gpooled? (pd-staging-release-gossip-scratch! coord gbuf))
+                    (bucket-zero-pack-mesh-bitset-frame!
+                      gbuf 0 (:- c.epistemic-mesh byzantine-epistemic-mesh) pslot 1 eseq risk-mnats min-ep)
+                    (staging-transport-send-capsule!
+                      (staging-ensemble-wire-transport-staging-ep tr)
+                      +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0)
+                    (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
+                    (set! gossip? #t)))))
+            (let ((harv (staging-vsync-harvest-quantum!
+                          (staging-ensemble-wire-transport-staging-ep tr) c.vsync-guard)))
+              (%staging-record-handoff-ok! c roof eff-len saved)
+              (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? harv))))))))
 
 ;; Zero-pinned-carrier SRFI-226 async Prefill -> Decode KV slab handoff.
 ;; Parks the caller's one-shot fiber cleanly without pinning carriers and recycles all slabs
 ;; exact-once across normal resume, multi-hop UC->IP escape, or Tree-Race cancellation.
 (def (pd-staging-dispatch-kv-handoff-async!
-       (coord : pd-staging-handoff-coordinator)
-       (peer-did : :string)
-       (actor-name : :string)
-       (block-idx : :fixnum)
-       (slab-u8 : :u8vector)
-       (raw-floor-q16 : :fixnum)
-       (fresh? : :boolean)
-       (live-h-mbits : :fixnum)
-       (margin-milli : :fixnum)
-       (risk-mnats : :integer)
-       (flops : :integer := 1000000)
-       (latency-us : :flonum := 10.0)
-       (achieved-gb-s : :flonum := 4.0)
-       (piggyback-gossip? : :boolean := #f)
-       (on-ticket-armed : :t := #f)
-       (peer-slot-override : :t := #f)
-       (congestion-level : :fixnum := 0)) => pd-staging-handoff-result
+       (coord : pd-staging-handoff-coordinator) (peer-did : :string) (actor-name : :string)
+       (block-idx : :fixnum) (slab-u8 : :u8vector) (raw-floor-q16 : :fixnum) (fresh? : :boolean)
+       (live-h-mbits : :fixnum) (margin-milli : :fixnum) (risk-mnats : :integer)
+       (flops : :integer := 1000000) (latency-us : :flonum := 10.0) (achieved-gb-s : :flonum := 4.0)
+       (piggyback-gossip? : :boolean := #f) (on-ticket-armed : :t := #f)
+       (peer-slot-override : :t := #f) (congestion-level : :fixnum := 0)) => pd-staging-handoff-result
   (using (c coord :- pd-staging-handoff-coordinator)
-    (let* ((tr       c.transport)
-           (pol      (staging-ensemble-wire-transport-policy tr))
-           (raw-len  (u8vector-length slab-u8))
-           (plan     (staging-shannon-select-plan
-                       pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats
-                       congestion-level: congestion-level))
-           (eff-len  (staging-framing-plan-effective-payload-bytes plan))
-           (roof     (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
-      (cond
-        ((fx< (staging-framing-plan-bucket-class plan) 0)
-         (make-pd-staging-handoff-result 'fail-closed-oversize plan roof #f 0 #f 0))
-        ((not (staging-framing-plan-admitted-by-law3? plan))
-         (atomic-fxbox-fetch-add! c.law3-rejects-af 1 (memory-order acquire-release))
-         (make-pd-staging-handoff-result 'fail-closed-law3 plan roof #f 0 #f 0))
-        (else
-         (let* ((wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
-                (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
-                (rcpt    (staging-wire-transport-send-raw-slab-async!
-                           tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8
-                           on-ticket-armed peer-slot-override))
-                (saved   (fxmax 0 (fx- raw-len eff-len)))
-                (gossip? #f))
-           (if (eq? (staging-tx-receipt-status rcpt) 'cancelled)
-             (make-pd-staging-handoff-result 'cancelled plan roof rcpt 0 #f 0)
-             (begin
-               (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
-                 (let* ((mesh    (:- c.epistemic-mesh byzantine-epistemic-mesh))
-                        (pslot   (if (and (fixnum? peer-slot-override) (fx>= (:- peer-slot-override :fixnum) 0))
-                                   (:- peer-slot-override :fixnum)
-                                   (staging-wire-transport-peer-slot tr peer-did)))
-                        (eseq    (atomic-fxbox-fetch-add!
-                                   (staging-ensemble-wire-transport-epoch-seq-af tr)
-                                   1 (memory-order acquire-release)))
-                        (min-ep  (if (bucket-zero-gossip-state? c.gossip-state)
-                                   (atomic-fxbox-ref
-                                     (bucket-zero-gossip-state-rev-epoch-af
-                                       (:- c.gossip-state bucket-zero-gossip-state))
-                                     (memory-order acquire))
-                                   0)))
-                   (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
-                     (let* ((grel-af (and gpooled? (make-atomic-fxbox 0)))
-                            (grelease!
-                              (lambda ()
-                                (when (and grel-af
-                                           (fx= (atomic-fxbox-compare-and-swap!
-                                                  grel-af 0 1 (memory-order acquire-release)) 0))
-                                  (pd-staging-release-gossip-scratch! coord gbuf)))))
-                       (with-cleanup-fast
-                         (grelease!)
-                         (bucket-zero-pack-mesh-bitset-frame!
-                           gbuf 0 mesh pslot 1 eseq risk-mnats min-ep)
-                         (staging-nm-async-send-capsule!
-                           (staging-ensemble-wire-transport-nm-scheduler tr)
-                           +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0 #f grelease!)
-                         (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
-                         (set! gossip? #t))))))
-               (atomic-fxbox-fetch-add! c.handoffs-ok-af 1 (memory-order acquire-release))
-               (when (fx> saved 0)
-                 (atomic-fxbox-fetch-add! c.bytes-saved-af saved (memory-order acquire-release)))
-               (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? 0)))))))))
+    (let ((raw-len (u8vector-length slab-u8)))
+      (let-values (((plan roof err-st)
+                    (%staging-prepare-handoff
+                      c raw-len raw-floor-q16 fresh? live-h-mbits margin-milli risk-mnats
+                      flops latency-us achieved-gb-s congestion-level)))
+        (if err-st
+          (make-pd-staging-handoff-result err-st plan roof #f 0 #f 0)
+          (let* ((tr      c.transport)
+                 (eff-len (staging-framing-plan-effective-payload-bytes plan))
+                 (wire-u8 (if (fx< eff-len raw-len) (subu8vector slab-u8 0 eff-len) slab-u8))
+                 (sid     (atomic-fxbox-fetch-add! c.stream-id-af 1 (memory-order acquire-release)))
+                 (rcpt    (staging-wire-transport-send-raw-slab-async!
+                            tr peer-did actor-name "pd-delta-kv" sid block-idx wire-u8
+                            on-ticket-armed peer-slot-override))
+                 (saved   (fxmax 0 (fx- raw-len eff-len)))
+                 (gossip? #f))
+            (if (eq? (staging-tx-receipt-status rcpt) 'cancelled)
+              (make-pd-staging-handoff-result 'cancelled plan roof rcpt 0 #f 0)
+              (begin
+                (when (and piggyback-gossip? (byzantine-epistemic-mesh? c.epistemic-mesh))
+                  (let-values (((pslot eseq min-ep) (%staging-gossip-peer-meta c peer-did peer-slot-override)))
+                    (let-values (((gbuf gpooled?) (pd-staging-acquire-gossip-scratch! coord)))
+                      (let* ((grel-af (and gpooled? (make-atomic-fxbox 0)))
+                             (grelease!
+                               (lambda ()
+                                 (when (and grel-af
+                                            (fx= (atomic-fxbox-compare-and-swap!
+                                                   grel-af 0 1 (memory-order acquire-release)) 0))
+                                   (pd-staging-release-gossip-scratch! coord gbuf)))))
+                        (with-cleanup-fast
+                          (grelease!)
+                          (bucket-zero-pack-mesh-bitset-frame!
+                            gbuf 0 (:- c.epistemic-mesh byzantine-epistemic-mesh) pslot 1 eseq risk-mnats min-ep)
+                          (staging-nm-async-send-capsule!
+                            (staging-ensemble-wire-transport-nm-scheduler tr)
+                            +staging-kind-probe-256b+ pslot 1 eseq risk-mnats gbuf 256 0 0 #f grelease!)
+                          (atomic-fxbox-fetch-add! c.gossip-piggyback-af 1 (memory-order acquire-release))
+                          (set! gossip? #t))))))
+                (%staging-record-handoff-ok! c roof eff-len saved)
+                (make-pd-staging-handoff-result 'ok plan roof rcpt saved gossip? 0)))))))))
 
 ;; Atomic Tree-Race ticket cancellation releasing arena slot + pooled scratch slab exact-once.
 (def (pd-staging-cancel-handoff-ticket!
@@ -409,7 +424,8 @@
                   (staging-ensemble-wire-transport-staging-ep c.transport)
                   peer-slot ucan-slot epoch-seq risk-mnats sigma-u8 len 0 0)))
       (when (> gen 0)
-        (atomic-fxbox-fetch-add! c.sigma-ckpts-af 1 (memory-order acquire-release)))
+        (atomic-fxbox-fetch-add! c.sigma-ckpts-af 1 (memory-order acquire-release))
+        (%record-staging-metric! c 6 1))
       gen)))
 
 ;; Peer `SIGKILL` hot-takeover: recover latest intact Bucket-3 `Sigma_c` cut (`memcmp == 0`)
@@ -423,6 +439,7 @@
                  (staging-ensemble-wire-transport-staging-ep c.transport))))
       (when (eq? (staging-sigma-recovery-status rec) 'recovered)
         (atomic-fxbox-fetch-add! c.sigma-takeovers-af 1 (memory-order acquire-release))
+        (%record-staging-metric! c 7 1)
         (let ((next-ep min-revocation-epoch))
           (when (bucket-zero-gossip-state? c.gossip-state)
             (let* ((gs  (:- c.gossip-state bucket-zero-gossip-state))

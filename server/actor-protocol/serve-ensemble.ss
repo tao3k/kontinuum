@@ -51,8 +51,13 @@
                  staging-ensemble-wire-transport-nm-scheduler
                  close-staging-ensemble-wire-transport!
                  staging-wire-transport-stats)
+        (only-in :tao3k/kontinuum/std/telemetry/objects
+                 still-telemetry-sink?
+                 telemetry-sink-snapshot->alist)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
-                 create-pd-staging-handoff-coordinator)
+                 make-staging-transport-telemetry-sink
+                 create-pd-staging-handoff-coordinator
+                 pd-staging-handoff-coordinator-telemetry-sink)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/hardware-capability-probe
                  staging-hardware-capability?
                  open-staging-transport-from-probe
@@ -63,6 +68,7 @@
                  staging-control-plane-snapshot)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
                  staging-federation-session?
+                 staging-federation-session-coordinator
                  create-staging-federation-session
                  federation-session-snapshot)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
@@ -94,6 +100,7 @@
         serve-ensemble-handle-staging-federation-session
         serve-ensemble-handle-staging-control-actor
         serve-ensemble-handle-staging-federation-cadence
+        parse-ensemble-listen-addr
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
@@ -213,7 +220,8 @@
                                   (create-pd-staging-handoff-coordinator
                                     st-tr
                                     gossip-state: (create-bucket-zero-gossip-state 64 1)
-                                    epistemic-mesh: (byzantine-mesh-create did 3 1 2048))
+                                    epistemic-mesh: (byzantine-mesh-create did 3 1 2048)
+                                    telemetry-sink: (make-staging-transport-telemetry-sink))
                                   st-cp)))
                    (st-ca  (and (staging-federation-session? st-fs)
                                 (spawn-staging-control-actor!
@@ -268,7 +276,13 @@
                                  `((control-plane . ,(staging-control-plane-snapshot st-cp)))
                                  '())
                                (if (staging-federation-session? st-fs)
-                                 `((federation-session . ,(federation-session-snapshot st-fs)))
+                                 (let ((tsink (pd-staging-handoff-coordinator-telemetry-sink
+                                                (staging-federation-session-coordinator st-fs))))
+                                   (append
+                                     `((federation-session . ,(federation-session-snapshot st-fs)))
+                                     (if (still-telemetry-sink? tsink)
+                                       `((telemetry . ,(telemetry-sink-snapshot->alist tsink)))
+                                       '())))
                                  '())
                                (if (staging-control-actor? st-ca)
                                  `((control-actor . ,(staging-control-actor-snapshot st-ca)))
@@ -328,9 +342,7 @@
   (let ((s (or raw (host-env-get "KONTINUUM_ENSEMBLE_FEDERATED_PEERS" #f))))
     (if (not (and (string? s) (fx> (string-length s) 0)))
       '()
-      (:- (filter (lambda (x) (fx> (string-length x) 0))
-                  (map %trim-ws (string-split s #\,)))
-          :list))))
+      (%dedup-peer-dids (map %trim-ws (string-split s #\,))))))
 
 (def (%dedup-peer-dids (xs : :list)) => :list
   (let ((seen (make-hash-table)))

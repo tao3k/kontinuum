@@ -557,4 +557,102 @@ theorem naive_controller_ignoring_slot_override_leaks_bridge0_to_uc_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 0)] physicalSlotEscapeEnforcementLaw (1, 0) rfl
 
+/-! ## 9. Roofline-Driven RoCEv2 Doorbell Coalescing & Post-Law-3 Zero-Phantom MMIO -/
+
+structure RoceCoalesceState where
+  pendingWrs : Nat
+  wrsPosted : Nat
+  doorbells : Nat
+  submittedWrs : Nat
+
+def roceCoalesceInv (s : RoceCoalesceState) : Prop :=
+  s.wrsPosted + s.pendingWrs = s.submittedWrs ∧
+  s.doorbells ≤ s.wrsPosted
+
+def roceCoalesceEnqueue (s : RoceCoalesceState) (w : Nat) : RoceCoalesceState :=
+  { s with pendingWrs := s.pendingWrs + w, submittedWrs := s.submittedWrs + w }
+
+def roceCoalesceFlushChunk (s : RoceCoalesceState) (cap : Nat) : RoceCoalesceState :=
+  let chunk := min s.pendingWrs cap
+  if chunk = 0 then s
+  else
+    { s with
+      pendingWrs := s.pendingWrs - chunk,
+      wrsPosted := s.wrsPosted + chunk,
+      doorbells := s.doorbells + 1 }
+
+/-- Roofline-driven RoCEv2 chained-WR coalescing (`48.02` x `48.06`, Kalia et al. ATC 2016):
+    (1) Enqueue + bounded chunk flush (`1 ≤ chunk ≤ cap ≤ 32`) strictly conserve total WRs
+        (`wrsPosted + pendingWrs = submittedWrs`, zero dropped or duplicated WRs);
+    (2) MMIO amortization `doorbells ≤ wrsPosted` holds inductively;
+    (3) Coalescing `k ≥ 2` WRs (`k ≤ cap`) into one flushed chunk rings strictly 1 doorbell
+        versus `k` unbatched doorbells (`1 < k`). -/
+theorem roce_coalescing_buffer_conserves_wrs_and_amortizes_doorbells
+    (s : RoceCoalesceState) (w cap k : Nat)
+    (hInv : roceCoalesceInv s)
+    (hCapPos : 1 ≤ cap) (hCapLe : cap ≤ 32)
+    (hkGe : 2 ≤ k) (hkLe : k ≤ cap) :
+    roceCoalesceInv (roceCoalesceEnqueue s w) ∧
+    roceCoalesceInv (roceCoalesceFlushChunk s cap) ∧
+    min s.pendingWrs cap ≤ 32 ∧
+    let burst := roceCoalesceFlushChunk (roceCoalesceEnqueue ⟨0, 0, 0, 0⟩ k) cap
+    burst.wrsPosted = k ∧ burst.pendingWrs = 0 ∧ burst.doorbells = 1 ∧ burst.doorbells < k := by
+  rcases hInv with ⟨hCons, hAmort⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · dsimp only [roceCoalesceInv, roceCoalesceEnqueue]
+    omega
+  · dsimp only [roceCoalesceInv, roceCoalesceFlushChunk]
+    split
+    · exact ⟨hCons, hAmort⟩
+    · dsimp only
+      omega
+  · omega
+  · dsimp only [roceCoalesceFlushChunk, roceCoalesceEnqueue]
+    have hMin : min k cap = k := Nat.min_eq_left hkLe
+    have hNe : k ≠ 0 := by omega
+    simp [hMin, hNe]
+  · dsimp only [roceCoalesceFlushChunk, roceCoalesceEnqueue]
+    have hMin : min k cap = k := Nat.min_eq_left hkLe
+    have hNe : k ≠ 0 := by omega
+    simp [hMin, hNe]
+  · dsimp only [roceCoalesceFlushChunk, roceCoalesceEnqueue]
+    have hMin : min k cap = k := Nat.min_eq_left hkLe
+    have hNe : k ≠ 0 := by omega
+    simp [hMin, hNe]
+  · dsimp only [roceCoalesceFlushChunk, roceCoalesceEnqueue]
+    have hMin : min k cap = k := Nat.min_eq_left hkLe
+    have hNe : k ≠ 0 := by omega
+    simp [hMin, hNe]
+    omega
+
+/-- Post-Law-3 RoCEv2 doorbell commit gate: any capsule with `riskMnats > 105` fails closed
+    BEFORE enqueuing or ringing an MMIO doorbell (`doorbells' = doorbells`, `wrsPosted' = wrsPosted`). -/
+theorem law3_rejected_capsule_emits_zero_roce_doorbells
+    (s : RoceCoalesceState) (riskMnats w : Nat)
+    (hReject : riskMnats > 105) :
+    let s' := if riskMnats ≤ 105 then roceCoalesceEnqueue s w else s
+    s'.doorbells = s.doorbells ∧ s'.wrsPosted = s.wrsPosted ∧ s'.pendingWrs = s.pendingWrs := by
+  have hNot : ¬ riskMnats ≤ 105 := by omega
+  simp [hNot]
+
+/-- Constructive Refutation #17: ringing a RoCEv2 MMIO doorbell BEFORE Law-3 risk admission
+    (`law3Rejected = 1, doorbellDelta = 1`) leaks phantom PCIe MMIO writes on rejected frames. -/
+def roceLaw3ZeroPhantomMmioLaw (law3Rejected doorbellDelta : Nat) : Bool :=
+  decide (law3Rejected = 0 ∨ doorbellDelta = 0)
+
+theorem naive_roce_doorbell_before_law3_leaks_phantom_mmio_refuted :
+    ¬ ∀ a b : Nat, roceLaw3ZeroPhantomMmioLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] roceLaw3ZeroPhantomMmioLaw (1, 1) rfl
+
+/-- Constructive Refutation #18: dropping buffered `pendingWrs = 5` on RoCEv2 PFC congestion
+    escape violates WR conservation (`submitted = 5 > posted + pending = 0`). -/
+def roceCoalesceConservationLaw (submitted accounted : Nat) : Bool :=
+  decide (submitted ≤ accounted)
+
+theorem naive_coalesce_buffer_drops_pending_on_congestion_escape_refuted :
+    ¬ ∀ a b : Nat, roceCoalesceConservationLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(5, 0)] roceCoalesceConservationLaw (5, 0) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety
