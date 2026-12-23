@@ -41,6 +41,7 @@
   init-tau-for-regime
   frspec-head-size
   adaptive-frspec-k
+  draft-frspec-k
   effective-block-size
   initial-active-block-size
   horizon-realized-demand
@@ -296,6 +297,12 @@
        (hidden-dim : :fixnum)) => :fixnum
   (dec.frspec-adaptive-k-v2 vocab-size req-k ram-lim-mb base-mb hidden-dim))
 
+(def (draft-frspec-k
+       (k-target   : :fixnum)
+       (vocab-size : :fixnum)
+       (draft-cap  : :fixnum := 32768)) => :fixnum
+  (fn.dflash-draft-frspec-k k-target vocab-size draft-cap))
+
 (def (target-lmhead-shortlist-admissible?
        (cert-rank : :fixnum)
        (hard-esc? : :boolean)
@@ -432,9 +439,13 @@
       (hash-put! ht (u32vector-ref ids i) #t))))
 
 (def (plan-frspec-tail-pin! (ids : :u32vector) core-ht (k-fr : :fixnum)
-                            (vocab-size : :fixnum) ctx-toks)
-  (let* ((k-head  (dec.frspec-dynamic-head-size k-fr))
-         (tail-n  (fx- (fxmin k-fr (u32vector-length ids)) k-head)))
+                            (vocab-size : :fixnum) ctx-toks
+                            (k-fr-target : :fixnum := -1))
+  (let* ((vlen    (u32vector-length ids))
+         (eff-tgt (if (fx> k-fr-target k-fr) (fxmin k-fr-target vlen) (fxmin k-fr vlen)))
+         (eff-drf (fxmin k-fr eff-tgt))
+         (k-head  (dec.frspec-dynamic-head-size eff-drf))
+         (tail-n  (fx- eff-drf k-head)))
     (if (or (fx<= tail-n 0) (not (hash-table? core-ht)) (not (pair? ctx-toks)))
       (values 0 #f)
       (let ((cur-tail (make-hash-table-eqv))
@@ -457,14 +468,34 @@
               (lp (cdr xs)))))
         (if (fx<= wn 0)
           (values 0 #f)
-          (let ((filled wn))
-            (do ((i 0 (fx+ i 1))) ((or (fx>= i tail-n) (fx>= filled tail-n)))
+          (let ((filled wn)
+                (evicted (make-u32vector wn 0))
+                (ev-n 0))
+            (do ((i 0 (fx+ i 1))) ((fx>= i tail-n))
               (let ((old-tk (u32vector-ref ids (fx+ k-head i))))
                 (when (and (not (hash-key? core-ht old-tk))
                            (not (hash-key? seen old-tk)))
-                  (hash-put! seen old-tk #t)
-                  (u32vector-set! want filled old-tk)
-                  (set! filled (fx+ filled 1)))))
+                  (if (fx< filled tail-n)
+                    (begin
+                      (hash-put! seen old-tk #t)
+                      (u32vector-set! want filled old-tk)
+                      (set! filled (fx+ filled 1)))
+                    (when (fx< ev-n wn)
+                      (u32vector-set! evicted ev-n old-tk)
+                      (set! ev-n (fx+ ev-n 1)))))))
+            ;; Duplicate-free swap invariant (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean`):
+            ;; if any newly pinned token already resides in target-only suffix `[eff-drf .. eff-tgt)`,
+            ;; swap that suffix slot with a unique evicted draft-tail token so `[0 .. eff-tgt)` stays injective.
+            (when (and (fx> eff-tgt eff-drf) (fx> ev-n 0))
+              (let ((want-ht (make-hash-table-eqv))
+                    (ev-i 0))
+                (do ((r 0 (fx+ r 1))) ((fx>= r wn))
+                  (hash-put! want-ht (u32vector-ref want r) #t))
+                (do ((j eff-drf (fx+ j 1))) ((or (fx>= j eff-tgt) (fx>= ev-i ev-n)))
+                  (let ((st (u32vector-ref ids j)))
+                    (when (hash-key? want-ht st)
+                      (u32vector-set! ids j (u32vector-ref evicted ev-i))
+                      (set! ev-i (fx+ ev-i 1)))))))
             (do ((i 0 (fx+ i 1))) ((fx>= i filled))
               (u32vector-set! ids (fx+ k-head i) (u32vector-ref want i)))
             (values wn #t)))))))

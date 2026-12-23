@@ -68,7 +68,7 @@
         dflash-fused-ground-diffusion-admissible?
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
-        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size dflash-initial-active-block-size
+        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-draft-frspec-k dflash-effective-block-size dflash-initial-active-block-size
         dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
         dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
         dflash-engine-sync-turn-prefill!
@@ -697,7 +697,7 @@
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)
-      (fr-q4gpu? . ,(fx>= e.fr-q4gpu-bid 0)) (k-fr . ,e.K-fr) (use-full-vocab? . ,e.use-full-vocab?)
+      (fr-q4gpu? . ,(fx>= e.fr-q4gpu-bid 0)) (k-fr . ,e.K-fr) (k-fr-draft . ,e.K-fr-draft) (use-full-vocab? . ,e.use-full-vocab?)
       (fc-in-mult . ,e.fc-in-mult) (block-size . ,e.block-size) (head-dim . ,e.hd) (n-layers . ,e.n-layers) (ram-mb . ,e.ram-mb)
       (base-pos . ,e.base-pos) (ctx-len . ,e.ctx-len) (pending-stash . ,e.pending-stash) (ctx-epoch . ,e.ctx-epoch)
       (ctx-rebases . ,e.ctx-rebases) (loop-vetoes . ,e.loop-vetoes) (total-blocks . ,e.total-blocks) (total-proposed . ,e.total-proposed)

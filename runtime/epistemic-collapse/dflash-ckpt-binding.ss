@@ -88,8 +88,9 @@
                    (tp e.taps)
                    (ckpt-blk (dflash-ckpt-config-block-size cfg))
                    (eff-blk  (dflash-effective-block-size e.block-size ckpt-blk))
+                   (kfr-draft0 (dflash-draft-frspec-k e.K-fr (eagle-hidden-taps-vocab-size tp)))
                    (can-fr-q4? (and (not e.use-full-vocab?) (fx>= e.p-q4-lin-m8 0) (fx>= e.p-q4-lin-m16 0) (fx= (fxmodulo H 64) 0)
-                                    (or (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H e.K-fr (fx>= e.p-frspec-pack 0) #t)
+                                    (or (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H kfr-draft0 (fx>= e.p-frspec-pack 0) #t)
                                         (and (fx>= e.p-embed 0) (fx>= e.p-f32-q4 0) (fx>= e.p-pack-q4gpu 0)))))
                    (kv-extra (if real? (* n-lay (* 2 kvdim) (eagle-qrow-bytes H +eagle-dt-q4-0+)) 0))
                    (base-w-bytes (+ (* H (eagle-qrow-bytes fc-c +eagle-dt-q4-0+)) kv-extra
@@ -100,7 +101,7 @@
                    (ram-lim  (if real? (fxmax +dflash-max-ram-mb+ e.max-ram-mb) 128))
                    (base-nokv-mb (fxmax 1 (%cdiv (+ base-w-bytes tap-ex (* 6 1048576)) 1048576)))
                    (fr-req-mb (if can-fr-q4?
-                                (%cdiv (* (%cdiv e.K-fr 32) (fxquotient H 64) +dflash-q4gpu-tile-bytes+) 1048576)
+                                (%cdiv (* (%cdiv kfr-draft0 32) (fxquotient H 64) +dflash-q4gpu-tile-bytes+) 1048576)
                                 0))
                    (eff-mctx (if real?
                                (dflash-effective-max-ctx e.max-ctx ram-lim base-nokv-mb kv-bpt fr-req-mb)
@@ -108,18 +109,17 @@
                    (_sync-mctx (set! e.max-ctx eff-mctx))
                    (kv-bytes (* e.max-ctx kv-bpt))
                    (base-mb  (fxmax 1 (%cdiv (+ base-w-bytes kv-bytes tap-ex (* 6 1048576)) 1048576)))
-                   (eff-kfr  (if can-fr-q4?
-                               (dflash-adaptive-frspec-k (eagle-hidden-taps-vocab-size tp) e.K-fr ram-lim base-mb H)
-                               e.K-fr))
+                   (eff-kfr-d (if can-fr-q4?
+                                (fxmin kfr-draft0 (dflash-adaptive-frspec-k (eagle-hidden-taps-vocab-size tp) kfr-draft0 ram-lim base-mb H))
+                                kfr-draft0))
                    (_sync-kfr (begin
                                 (set! e.block-size eff-blk)
                                 (set! e.max-block-size eff-blk)
                                 (set! e.horizon-obs-waves 0)
                                 (set! e.horizon-sat-streak 0)
-                                (when (and (fx> eff-kfr 0) (fx< eff-kfr e.K-fr))
-                                  (set! e.K-fr eff-kfr)
-                                  (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 eff-kfr)))))
-                   (fr-q4-bytes (if can-fr-q4? (* (%cdiv e.K-fr 32) (fxquotient H 64) +dflash-q4gpu-tile-bytes+) 0))
+                                (set! e.K-fr-draft (fxmin e.K-fr (fxmax 256 eff-kfr-d)))
+                                (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr-draft))))
+                   (fr-q4-bytes (if can-fr-q4? (* (%cdiv e.K-fr-draft 32) (fxquotient H 64) +dflash-q4gpu-tile-bytes+) 0))
                    (w-bytes (+ base-w-bytes fr-q4-bytes))
                    (ram-mb (fxmax 1 (%cdiv (+ w-bytes kv-bytes tap-ex (* 6 1048576)) 1048576)))
                    (can-pk? (and (fx>= e.p-pack-q4gpu 0) (fx>= e.p-q4-lin-m8 0) (fx>= e.p-q4-lin-m16 0)
@@ -133,7 +133,7 @@
                 (let* ((max-16 (max (* H fc-c 2) (* qkv-d H 2) (* H qdim 2) (* Id H 2) (* H Id 2)))
                        (max-q4 (max (* H (eagle-qrow-bytes fc-c +eagle-dt-q4-0+)) (* qkv-d (eagle-qrow-bytes H +eagle-dt-q4-0+))
                                     (* H (eagle-qrow-bytes qdim +eagle-dt-q4-0+)) (* Id (eagle-qrow-bytes H +eagle-dt-q4-0+))
-                                    (* H (eagle-qrow-bytes Id +eagle-dt-q4-0+)) (if can-fr-q4? (* e.K-fr (eagle-qrow-bytes H +eagle-dt-q4-0+)) 0)))
+                                    (* H (eagle-qrow-bytes Id +eagle-dt-q4-0+)) (if can-fr-q4? (* e.K-fr-draft (eagle-qrow-bytes H +eagle-dt-q4-0+)) 0)))
                        (bf16-tmp (if (fx>= e.p-bf16-q4 0) (gpu-prog-alloc-raw-buf! e.prog (fxmax 16 max-16) 0) -1))
                        (q4-tmp (if can-pk? (gpu-prog-alloc-raw-buf! e.prog (fxmax 16 max-q4) 0) -1))
                        (pk? (and can-pk? (fx>= q4-tmp 0))) (lays (make-vector n-lay #f))
@@ -220,22 +220,22 @@
                           (let ((n-sl (fxmin e.K-fr (u32vector-length shortlist-u32))))
                             (when (fx> n-sl 0)
                               (do ((i 0 (fx+ i 1))) ((fx>= i n-sl)) (u32vector-set! e.frspec-ids-u32 i (u32vector-ref shortlist-u32 i)))
-                              (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr))
+                              (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr-draft))
                               (%sync-frspec-tail-set! e)
                               (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 n-sl))))
                         (when can-fr-q4?
-                          (if (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H e.K-fr (fx>= e.p-frspec-pack 0) #t)
+                          (if (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H e.K-fr-draft (fx>= e.p-frspec-pack 0) #t)
                             (let ((fbid (gpu-prog-alloc-raw-buf! e.prog fr-q4-bytes 0)))
                               (when (fx>= fbid 0)
-                                (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient H 64) 128
+                                (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr-draft 32) (fxquotient H 64) 128
                                           `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev fbid)))
-                                          `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le '(0)))))
+                                          `((3 ,(u32s->u8v-le (list e.K-fr-draft))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le '(0)))))
                                 (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                                   (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk)) (gpu-prog-release-tickets! e.prog))
                                 (set! e.fr-q4gpu-bid fbid)))
                             (when (and (fx>= bf16-tmp 0) (fx>= q4-tmp 0))
                               (let ((fbid (dflash-pack-any-lmhead-q4gpu! e.prog (eagle-hidden-taps-lm-wid tp) (eagle-hidden-taps-lm-dtype tp)
-                                            e.frspec-ids-u32 e.K-fr H e.p-embed e.p-f32-q4 e.p-pack-q4gpu bf16-tmp max-16 q4-tmp e.tape-u8)))
+                                            e.frspec-ids-u32 e.K-fr-draft H e.p-embed e.p-f32-q4 e.p-pack-q4gpu bf16-tmp max-16 q4-tmp e.tape-u8)))
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
@@ -302,14 +302,15 @@
       (if (fx<= n-sl 0) #f
         (begin
           (do ((i 0 (fx+ i 1))) ((fx>= i n-sl)) (u32vector-set! e.frspec-ids-u32 i (u32vector-ref ids-u32 i)))
-          (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr))
+          (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr-draft))
+          (%sync-frspec-tail-set! e)
           (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 n-sl)
           (when (and e.has-weights? (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
-                     (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
+                     (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr-draft #t #t))
             (let ((tp e.taps))
-              (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
+              (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr-draft 32) (fxquotient e.H 64) 128
                         `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                        `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le '(0)))))
+                        `((3 ,(u32s->u8v-le (list e.K-fr-draft))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le '(0)))))
               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
                 (gpu-prog-release-tickets! e.prog))
@@ -338,18 +339,19 @@
     (if (not (and e.has-weights? (not e.use-full-vocab?)
                   (fx>= e.frspec-ids-bid 0) (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
                   (pair? ctx-toks)
-                  (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t)))
+                  (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr-draft #t #t)))
       #f
       (let* ((kfr    e.K-fr)
-             (khead  (dflash-frspec-dynamic-head-size kfr))
-             (tail-n (fx- (fxmin kfr (u32vector-length e.frspec-ids-u32)) khead))
+             (kdrf   e.K-fr-draft)
+             (khead  (dflash-frspec-dynamic-head-size kdrf))
+             (tail-n (fx- (fxmin kdrf (u32vector-length e.frspec-ids-u32)) khead))
              (sig    (%frspec-toks-sig ctx-toks)))
         (if (or (not sig)
                 (not (dflash-frspec-async-plan-admissible? (:- (vector-ref sig 0) :fixnum) tail-n (current-commit-barrier-depth))))
           #f
           (begin
             (unless (hash-table? e.frspec-core-set)
-              (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 kfr)))
+              (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 kdrf)))
             (let* ((core-ht e.frspec-core-set)
                    (vsz     (eagle-hidden-taps-vocab-size e.taps))
                    (scratch (make-u32vector kfr 0))
@@ -362,7 +364,7 @@
                       (default-ws-pool-submit-async! 1 1
                         (lambda (_wid _sbuf _lo _hi)
                           (let-values (((added changed?)
-                                        (dflash-plan-frspec-tail-pin! scratch core-ht kfr vsz ctx-toks)))
+                                        (dflash-plan-frspec-tail-pin! scratch core-ht kdrf vsz ctx-toks kfr)))
                             (vector-set! res-box 0 (vector scratch added changed?))))
                         1)))
               #t)))))))
@@ -386,9 +388,9 @@
            (let-values (((ids n) (eagle-build-frspec-ids-u32 (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr #f)))
              (when (fx> n 0) (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids n))))
           ((and (fx>= e.p-frspec-pack 0)
-                (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
+                (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr-draft #t #t))
            (unless (hash-table? e.frspec-core-set)
-             (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
+             (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr-draft)))
            (let* ((sig     (%frspec-toks-sig ctx-toks))
                   (pre-res (and (pair? ph) (ws-async-handle? (cdr ph)) (%frspec-sig=? ps sig)
                                 (begin (ws-pool-await-async! (cdr ph))
@@ -399,14 +401,14 @@
                        (when ch?
                          (let* ((src   (:- (vector-ref pre-res 0) :u32vector))
                                 (kfr   e.K-fr)
-                                (khead (dflash-frspec-dynamic-head-size kfr)))
+                                (khead (dflash-frspec-dynamic-head-size e.K-fr-draft)))
                            (do ((i khead (fx+ i 1))) ((fx>= i kfr))
                              (u32vector-set! e.frspec-ids-u32 i (u32vector-ref src i)))))
                        ch?)
                      (let-values (((_added ch?)
                                    (dflash-plan-frspec-tail-pin!
-                                     e.frspec-ids-u32 e.frspec-core-set e.K-fr
-                                     (eagle-hidden-taps-vocab-size e.taps) ctx-toks)))
+                                     e.frspec-ids-u32 e.frspec-core-set e.K-fr-draft
+                                     (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr)))
                        ch?))))
              (when changed?
                ;; `PO-3b` (`fifoFrspecAsyncSafe`): drain any pending async ticket BEFORE
@@ -415,11 +417,12 @@
                (%dflash-drain-pending-ground! e)
                (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
                (let ((tp e.taps)
-                     (khead (dflash-frspec-dynamic-head-size e.K-fr)))
-                 (let-values (((tn-base gx) (dflash-frspec-pack-slice-plan e.K-fr khead #t)))
+                     (kdrf  e.K-fr-draft)
+                     (khead (dflash-frspec-dynamic-head-size e.K-fr-draft)))
+                 (let-values (((tn-base gx) (dflash-frspec-pack-slice-plan kdrf khead #t)))
                    (%pack2d! e.tape-u8 0 e.p-frspec-pack gx (fxquotient e.H 64) 128
                              `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                             `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
+                             `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
                    (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                      (when (fx>= tk 0)
                        (set! e.pending-ground-tk tk)))
@@ -428,9 +431,9 @@
   (void))
 
 (def (%sync-frspec-tail-set! (e : dflash-block-engine)) => :void
-  (let* ((kfr   e.K-fr)
-         (khead (dflash-frspec-dynamic-head-size kfr))
-         (lim   (fxmin kfr (u32vector-length e.frspec-ids-u32)))
+  (let* ((kdrf  e.K-fr-draft)
+         (khead (dflash-frspec-dynamic-head-size kdrf))
+         (lim   (fxmin kdrf (u32vector-length e.frspec-ids-u32)))
          (tht   (if (hash-table? e.frspec-tail-set)
                   (begin (hash-clear! e.frspec-tail-set) e.frspec-tail-set)
                   (let ((h (make-hash-table-eqv))) (set! e.frspec-tail-set h) h))))
@@ -441,7 +444,7 @@
 ;; Online rate-limited mid-turn OOV dynamic tail-pinning
 ;; (`CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean` Section 2):
 ;; observes committed target tokens in O(n-acc) (`~0.1 us`); any token absent
-;; from `core-set U tail-set` is queued and asynchronously pinned into `[k-head .. k-fr)`
+;; from `core-set U tail-set` is queued and asynchronously pinned into `[k-head .. k-fr-draft)`
 ;; on Metal's serial FIFO queue (0 ms host wait!) once `oov-tail-repack-admissible?` holds.
 (def (dflash-engine-observe-emitted-oov! (eng : dflash-block-engine)
                                          (acc-toks : :s32vector)
@@ -449,12 +452,12 @@
   (using (e eng :- dflash-block-engine)
     (let ((has-pk? (and e.has-weights? (not e.use-full-vocab?)
                         (fx>= e.frspec-ids-bid 0) (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
-                        (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))))
+                        (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr-draft #t #t))))
       (if (or (not has-pk?) (fx<= n-acc 0))
         0
         (begin
           (unless (hash-table? e.frspec-core-set)
-            (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
+            (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr-draft)))
           (unless (hash-table? e.frspec-tail-set)
             (%sync-frspec-tail-set! e))
           (set! e.oov-waves-since-repack (fx+ e.oov-waves-since-repack 1))
@@ -482,16 +485,17 @@
                   (set! e.oov-waves-since-repack 0)
                   (let-values (((_ad ch?)
                                 (dflash-plan-frspec-tail-pin!
-                                  e.frspec-ids-u32 e.frspec-core-set e.K-fr vsz toks)))
+                                  e.frspec-ids-u32 e.frspec-core-set e.K-fr-draft vsz toks e.K-fr)))
                     (when ch?
                       (%dflash-drain-pending-ground! e)
                       (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
                       (let ((tp e.taps)
-                            (khead (dflash-frspec-dynamic-head-size e.K-fr)))
-                        (let-values (((tn-base gx) (dflash-frspec-pack-slice-plan e.K-fr khead #t)))
+                            (kdrf  e.K-fr-draft)
+                            (khead (dflash-frspec-dynamic-head-size e.K-fr-draft)))
+                        (let-values (((tn-base gx) (dflash-frspec-pack-slice-plan kdrf khead #t)))
                           (%pack2d! e.tape-u8 0 e.p-frspec-pack gx (fxquotient e.H 64) 128
                                     `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                                    `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
+                                    `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
                           (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                             (when (fx>= tk 0)
                               (set! e.pending-ground-tk tk)))

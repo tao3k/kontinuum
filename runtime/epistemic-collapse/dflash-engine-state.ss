@@ -133,7 +133,8 @@
    (frspec-tail-set : :t)
    (oov-pending-rev : :list)
    (oov-waves-since-repack : :fixnum)
-   (ground-tape-cache : :t))
+   (ground-tape-cache : :t)
+   (K-fr-draft : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -185,6 +186,7 @@
         (let* ((H tp.hidden-dim) (V tp.vocab-size)
                (raw-k (if (and (u32vector? fr-ids-opt) (fx>= (u32vector-length fr-ids-opt) 256)) (u32vector-length fr-ids-opt) max-frspec-k))
                (kfr (fxmin V (fxmin +dflash-max-frspec-k+ (fxmax 256 (fx* (fxquotient raw-k 64) 64)))))
+               (kfr-draft (dflash-draft-frspec-k kfr V))
                (mctx (fxmax 64 (fxmin 4096 max-ctx))) (egov (or gov (create-entropy-tree-governor)))
                (p-fr (%frspec-pso-for-dtype prog tp.lm-dtype #f)) (p-frb (%frspec-pso-for-dtype prog tp.lm-dtype #t))
                (p-frpk (cond ((fx= tp.lm-dtype 2) (%pso1 prog "mg_dflash_pack_frspec_q4gpu"))
@@ -236,7 +238,7 @@
                 (gpu-prog-alloc-raw-buf! prog 16 0) (gpu-prog-alloc-raw-buf! prog (fx* H 4) 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0)
                 -1 -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) -1 -1 -1 fr-bid -1
-                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd kfr) 4) 0))
+                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd kfr-draft) 4) 0))
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 24) 0))
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 8) 0))
                 sk-bid sk-bytes
@@ -258,7 +260,7 @@
                 (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
                   (f64vector (dflash-init-tau-for-regime ir? cr? 0 16 #f) (dflash-init-tau-for-regime ir? cr? 1 16 #f) (dflash-init-tau-for-regime ir? cr? 2 16 #f)))
                 (%dflash-inram-strided? prog) (%dflash-coal-ready? prog)
-                (%build-frspec-core-set fr-u32 kfr) 0
+                (%build-frspec-core-set fr-u32 kfr-draft) 0
                 0.0 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 #f -1 0 -1 0 0 0.0
                 (make-speculative-roi-gate-from-policy
@@ -272,7 +274,7 @@
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
-                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table)))))))))
+                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

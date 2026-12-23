@@ -92,7 +92,8 @@
                  inram-prefill-splitk-prewarm-positions
                  inram-prewarm-compacted-positions
                  inram-prewarm-decode-positions
-                 inram-shortlist-prewarm-positions)
+                 inram-shortlist-prewarm-positions
+                 inram-stage-slot-clone-key-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port))
 
@@ -135,16 +136,21 @@
          (cap (fxmax min-entries (fx* nl entries-per-layer))))
     (fx< tot cap)))
 
-;; Bijective `stage-slot = 0 -> 1` eligibility (`RED-NEG-PRDV-65A`):
-;; clones BOTH interior (`run-lm? = #f`) AND prefill tail (`run-lm? = #t`, `B >= 16`)
-;; entries whose `tokb` matches `stage-slot = 0`, closing 100% of double-buffered prefill!
+;; Bijective `stage-slot = 0 -> 1` eligibility
+;; (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 2):
+;; clones interior (`run-lm? = #f`), wide tail (`B >= 16`), AND dyadic small prefill tail
+;; (`B in {1, 2, 4, 8}`, non-shortlist) entries whose `tokb` matches `stage-slot = 0`.
 (def (inram-stage-slot-clone-eligible? k (tok0 : :fixnum)) => :boolean
   (and (list? k)
        (fx>= (length k) 12)
        (equal? (list-ref k 10) tok0)
-       (or (eq? (list-ref k 4) #f)
-           (let ((bw (list-ref k 3)))
-             (and (fixnum? bw) (fx>= bw 16))))))
+       (let ((bw  (list-ref k 3))
+             (slb (list-ref k 6)))
+         (and (fixnum? bw)
+              (inram-stage-slot-clone-key-admissible?
+                (and (list-ref k 4) #t)
+                bw
+                (and (fixnum? slb) (fx>= slb 0)))))))
 (def (inram-prewarm-batch-cap (inram-strided? : :boolean)
                               (prefill-cap : :fixnum)
                               (legacy-cap : :fixnum)) => :fixnum
@@ -546,7 +552,18 @@
                                                                              lm?: #f certs-opt: '(zero-ulp-exact)))))))
                                           (if cs32
                                             (slot-super32-with-prewarm-mode! cs32 tenc #f #t bw pos-h body)
-                                            (%with-prewarm-presubmit-sync! tenc nops bw pos-h #f body)))))
+                                            (%with-prewarm-presubmit-sync! tenc nops bw pos-h #f body)))
+                                        ;; Also close final dyadic prefill tail (`lm? = #t`, `sslot = 1`, `B in {1, 2, 4, 8}`)
+                                        ;; so multi-chunk turns ending on `stage-slot = 1` suffer zero `ind-cache` misses.
+                                        (when (and (fx= sslot 1) (fx<= bw 8))
+                                          (let ((body-t (lambda ()
+                                                          (set! (gpu-program-last-plan-linear? prog) #t)
+                                                          (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                                 drv tenc (list bw) (list pos-h)
+                                                                                 lm?: #t certs-opt: '(zero-ulp-exact)))))))
+                                            (if cs32
+                                              (slot-super32-with-prewarm-mode! cs32 tenc #t #t bw pos-h body-t)
+                                              (%with-prewarm-presubmit-sync! tenc nops bw pos-h #t body-t))))))
                                     '(1 2 4 8 16)))
                                 pf-sk-pos))
                             (inram-ind-cache-prefill-stage-slots #t))))

@@ -36,6 +36,9 @@
   inram-bg-advise-layer-admissible?
   inram-bg-advise-launch-admissible?
   dflash-horizon-tail-gain-milli
+  dflash-draft-frspec-k
+  tiered-bilingual-prefix-counts
+  inram-stage-slot-clone-key-admissible?
   decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal-q16
   hw-tau-bucket

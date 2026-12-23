@@ -46,6 +46,9 @@
   inram-bg-advise-layer-admissible?
   inram-bg-advise-launch-admissible?
   dflash-horizon-tail-gain-milli
+  dflash-draft-frspec-k
+  tiered-bilingual-prefix-counts
+  inram-stage-slot-clone-key-admissible?
   band-select-3
   ;; 2. Functional-First Higher-Order Combinators
   pipe-vals
@@ -507,3 +510,58 @@
           (if (fx>= i 8)
             acc
             (lp (fx+ i 1) (mm cur p) (fx+ acc cur))))))))
+
+;; Pure Lean-bound Decoupled Dual-Capacity FR-Spec Shortlist Law
+;; (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 1):
+;; preserves `k-target` (`>= V/3`) verbatim for coverage-exact target LM-head while
+;; bounding the drafter `Q4_0_GPU` projection & top-k table to a 64-aligned cap in
+;; `[16384, 32768]` (default `32768`, exact identity when `k-target <= eff-cap`).
+(def (dflash-draft-frspec-k
+       (k-target   : :fixnum)
+       (vocab-size : :fixnum)
+       (draft-cap  : :fixnum := 32768)) => :fixnum
+  (let* ((eff-cap  (fx* (fxquotient (clamp-fx draft-cap 16384 32768) 64) 64))
+         (bounded  (fxmax 0 (fxmin k-target vocab-size)))
+         (aligned  (fx* (fxquotient bounded 64) 64)))
+    (cond
+      ((fx< aligned 256) (fxmin bounded eff-cap))
+      ((fx<= aligned eff-cap) aligned)
+      (else eff-cap))))
+
+;; Pure Lean-bound Tier-0 Bilingual Prefix Split Law
+;; (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 1):
+;; partitions `[0 .. k-head-draft)` after `pin + bytes + cjk1` so BOTH top multi-char CJK
+;; (40% reservation) AND top ASCII/code (60% reservation) sit inside the drafter's
+;; immutable core prefix while conserving 100% of the target `[0 .. lim)` token set.
+(def (tiered-bilingual-prefix-counts
+       (k-head-draft : :fixnum)
+       (np           : :fixnum)
+       (nb           : :fixnum)
+       (nc1          : :fixnum)
+       (na           : :fixnum)
+       (ncN          : :fixnum))
+  (let* ((fixed     (fx+ (fxmax 0 np) (fx+ (fxmax 0 nb) (fxmax 0 nc1))))
+         (avail     (fxmax 0 (fx- (fxmax 0 k-head-draft) fixed)))
+         (na0       (fxmax 0 na))
+         (ncN0      (fxmax 0 ncN))
+         (want-cjk  (fxmin ncN0 (fxquotient (fx* avail 40) 100)))
+         (want-asc  (fxmin na0 (fxmax 0 (fx- avail want-cjk))))
+         (rem1      (fxmax 0 (fx- avail (fx+ want-cjk want-asc))))
+         (extra-cjk (fxmin (fx- ncN0 want-cjk) rem1))
+         (rem2      (fxmax 0 (fx- rem1 extra-cjk)))
+         (extra-asc (fxmin (fx- na0 want-asc) rem2)))
+    (values (fx+ want-asc extra-asc) (fx+ want-cjk extra-cjk))))
+
+;; Pure Lean-bound Bijective `stage-slot = 0 -> 1` Dyadic Prefill Tail Clone Law
+;; (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 2):
+;; clones all interior (`run-lm? = #f`), wide tail (`bw >= 16`), AND dyadic small
+;; prefill tail (`bw in {1, 2, 4, 8}`, non-shortlist) entries so final dyadic prefill
+;; chunks landing on `stage-slot = 1` suffer ZERO tape misses.
+(def (inram-stage-slot-clone-key-admissible?
+       (run-lm?          : :boolean)
+       (bw               : :fixnum)
+       (shortlist-active? : :boolean)) => :boolean
+  (or (not run-lm?)
+      (fx>= bw 16)
+      (and (not shortlist-active?)
+           (or (fx= bw 1) (fx= bw 2) (fx= bw 4) (fx= bw 8)))))

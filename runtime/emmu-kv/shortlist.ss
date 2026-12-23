@@ -17,6 +17,10 @@
         (only-in :clan/poo/type define-type Record String Bool validate)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/cjk/objects
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 dflash-draft-frspec-k
+                 frspec-dynamic-head-size
+                 tiered-bilingual-prefix-counts)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/types)
 
@@ -241,10 +245,38 @@
         (u32vector-set! out k (u32vector-ref bytes-v i)) (set! k (fx+ k 1)))
       (do ((i 0 (fx+ i 1))) ((fx= i nc1))
         (u32vector-set! out k (u32vector-ref cjk1-v i)) (set! k (fx+ k 1)))
-      (do ((i 0 (fx+ i 1))) ((fx= i na))
-        (u32vector-set! out k (u32vector-ref asc-v i)) (set! k (fx+ k 1)))
-      (do ((i 0 (fx+ i 1))) ((fx= i ncN))
-        (u32vector-set! out k (u32vector-ref cjkN-v i)) (set! k (fx+ k 1)))
+      ;; Tiered Bilingual Prefix (`TieredBilingualDraftShortlistAndStageSlotTailClosureLaw.lean` Section 1):
+      ;; when `out-n > k-draft` (e.g. `88064 > 32768`), emit top ASCII AND top multi-char CJK
+      ;; strictly inside `[0 .. k-head-draft)` before emitting the remaining target-only suffix,
+      ;; conserving 100% of the target `[0 .. out-n)` token set while keeping BOTH languages hot for DFlash!
+      (let ((k-drf (dflash-draft-frspec-k out-n v)))
+        (if (and (fx> out-n k-drf) (fx> k-drf 0))
+          (let ((k-head-d (frspec-dynamic-head-size k-drf)))
+            (let-values (((t0-asc t0-cjkN) (tiered-bilingual-prefix-counts k-head-d np nb nc1 na ncN)))
+              (do ((i 0 (fx+ i 1))) ((fx= i t0-asc))
+                (u32vector-set! out k (u32vector-ref asc-v i)) (set! k (fx+ k 1)))
+              (do ((i 0 (fx+ i 1))) ((fx= i t0-cjkN))
+                (u32vector-set! out k (u32vector-ref cjkN-v i)) (set! k (fx+ k 1)))
+              ;; Fill `[k .. k-drf)` dynamic tail with next-ranked bilingual tokens before remaining target suffix.
+              (let ((rem-asc  (fx- na t0-asc))
+                    (rem-cjkN (fx- ncN t0-cjkN))
+                    (tail-gap (fxmax 0 (fx- k-drf k))))
+                (let* ((tc (fxmin rem-cjkN (fxquotient (fx* tail-gap 40) 100)))
+                       (ta (fxmin rem-asc (fxmax 0 (fx- tail-gap tc)))))
+                  (do ((i t0-asc (fx+ i 1))) ((fx= i (fx+ t0-asc ta)))
+                    (u32vector-set! out k (u32vector-ref asc-v i)) (set! k (fx+ k 1)))
+                  (do ((i t0-cjkN (fx+ i 1))) ((fx= i (fx+ t0-cjkN tc)))
+                    (u32vector-set! out k (u32vector-ref cjkN-v i)) (set! k (fx+ k 1)))
+                  ;; Remaining target-only suffix `[k-drf .. out-n)` preserves 100% set equality!
+                  (do ((i (fx+ t0-asc ta) (fx+ i 1))) ((fx= i na))
+                    (u32vector-set! out k (u32vector-ref asc-v i)) (set! k (fx+ k 1)))
+                  (do ((i (fx+ t0-cjkN tc) (fx+ i 1))) ((fx= i ncN))
+                    (u32vector-set! out k (u32vector-ref cjkN-v i)) (set! k (fx+ k 1)))))))
+          (begin
+            (do ((i 0 (fx+ i 1))) ((fx= i na))
+              (u32vector-set! out k (u32vector-ref asc-v i)) (set! k (fx+ k 1)))
+            (do ((i 0 (fx+ i 1))) ((fx= i ncN))
+              (u32vector-set! out k (u32vector-ref cjkN-v i)) (set! k (fx+ k 1))))))
       (do ((i 0 (fx+ i 1))) ((fx= i bl-fill))
         (u32vector-set! out k (u32vector-ref biling-v i)) (set! k (fx+ k 1)))
       (do ((i 0 (fx+ i 1))) ((fx= i fill-n))

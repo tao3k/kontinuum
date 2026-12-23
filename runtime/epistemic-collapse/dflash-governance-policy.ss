@@ -46,6 +46,7 @@
   %dflash-coal-ready?
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
+  dflash-draft-frspec-k
   dflash-effective-block-size
   dflash-initial-active-block-size
   dflash-horizon-realized-demand
@@ -151,6 +152,7 @@
 (def dflash-init-tau-for-regime                   dfg.init-tau-for-regime)
 (def dflash-frspec-head-size                      dfg.frspec-head-size)
 (def dflash-adaptive-frspec-k                     dfg.adaptive-frspec-k)
+(def dflash-draft-frspec-k                        dfg.draft-frspec-k)
 (def dflash-effective-block-size                  dfg.effective-block-size)
 (def dflash-initial-active-block-size             dfg.initial-active-block-size)
 (def dflash-horizon-realized-demand               dfg.horizon-realized-demand)
