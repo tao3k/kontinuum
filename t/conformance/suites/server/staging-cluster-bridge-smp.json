@@ -10,7 +10,8 @@
   "sources": [
     "server/actor-protocol/features/staging-transport/pd-tree-race.ss",
     "server/actor-protocol/features/staging-transport/federation-session.ss",
-    "server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss"
+    "server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss",
+    "server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge.ss"
   ],
   "implArgs": [
     "t/yanxu/Server/staging-cluster-bridge-smp-test.ss"

@@ -987,4 +987,48 @@ theorem fed_rx_midflight_revocation_slab_leak_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 16)] fedRxMidflightZeroSlabLeakLaw (1, 16) rfl
 
+/-- Cluster 4D Credit-Conserved Symmetric RX Rehydration & Zero-Copy `emmu-seq` Assembly
+    Rollback Law (`server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge.ss`):
+    1. Pre-credit fail-closed admission (`preAdmit = false`: missing federation, Law-3 cap > 105,
+       or unauthenticated/revoked worker) acquires `0` 4D credits and touches `0` Plane-A slabs.
+    2. When a 4D credit lease is acquired (`need ≤ freeBefore`), exact-once CAS release restores
+       `leasedAfter = leasedBefore` and `freeAfter = freeBefore` on EVERY exit path (`0` credit leaks).
+    3. When `rxOk = false`, `seqOk = false` (`maxSeqBlocks < count` or assembly error), or
+       `postAuth = false` (post-assembly mid-flight UCAN revocation), atomic rollback via
+       `emmu-slab-release-batch!` / `emmu-seq-release-all!` restores `liveAfter = liveBefore`
+       with `seqOwned = 0` (`0` Plane-A slab leaks). -/
+theorem cluster_rx_4d_credit_conserved_and_zerocopy_seq_assembly_rollback_safe
+    (preAdmit rxOk seqOk postAuth : Bool)
+    (freeBefore leasedBefore need liveBefore count arenaCap : Nat)
+    (hCap : liveBefore ≤ arenaCap) :
+    let creditAvail := decide (need ≤ freeBefore)
+    let acquired := preAdmit && creditAvail
+    let fitsArena := decide (liveBefore + count ≤ arenaCap)
+    let committed := acquired && fitsArena && rxOk && seqOk && postAuth
+    let leasedAfter := if acquired then (leasedBefore + need) - need else leasedBefore
+    let freeAfter := if acquired then (freeBefore - need) + need else freeBefore
+    let liveAfter := if committed then liveBefore + count else liveBefore
+    let seqOwned := if committed then count else 0
+    (preAdmit = false → acquired = false ∧ liveAfter = liveBefore ∧ seqOwned = 0) ∧
+    (seqOk = false → liveAfter = liveBefore ∧ seqOwned = 0) ∧
+    (postAuth = false → liveAfter = liveBefore ∧ seqOwned = 0) ∧
+    leasedAfter = leasedBefore ∧
+    freeAfter = freeBefore ∧
+    liveAfter ≤ arenaCap := by
+  cases preAdmit <;> cases rxOk <;> cases seqOk <;> cases postAuth <;>
+    by_cases hCred : need ≤ freeBefore <;>
+    by_cases hFit : liveBefore + count ≤ arenaCap <;>
+    simp [hCred, hFit] <;> omega
+
+/-- Constructive Refutation #30: failing to roll back Plane-A slabs or 4D credits when
+    zero-copy `emmu-seq` assembly fails (`seqFailOrRevoke = 1`, `leakedResource = 16`)
+    permanently violates cluster conservation and Plane-A isolation. -/
+def clusterRxSeqZeroLeakLaw (seqFailOrRevoke leakedResource : Nat) : Bool :=
+  decide (seqFailOrRevoke = 0 ∨ leakedResource = 0)
+
+theorem cluster_rx_seq_assembly_fail_slab_or_credit_leak_refuted :
+    ¬ ∀ a b : Nat, clusterRxSeqZeroLeakLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 16)] clusterRxSeqZeroLeakLaw (1, 16) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

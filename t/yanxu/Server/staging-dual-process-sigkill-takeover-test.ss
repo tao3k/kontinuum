@@ -12,25 +12,33 @@
 ;;;      and UCAN-revoked candidate peers before touching the 32 MiB Universal Staging Ring.
 
 (import :std/test
+        :std/actor
         :std/sync/atomic
         :std/os/signal
         :std/os/pid
         :tao3k/kontinuum/std/ops/control-ops
+        :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        :tao3k/kontinuum/server/actor-protocol/cluster-placement
+        :tao3k/kontinuum/server/actor-protocol/pd-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-tree-race
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge)
 
 (export staging-dual-process-sigkill-takeover-test)
 
@@ -73,6 +81,71 @@
     "    (let ((cg (staging-transport-publish-sigma-cut! ep 1 7 (fx+ 5000 g) 25 buf len 0 0))) "
     "      (when (fx= cg 3) (display \"READY\\n\") (force-output)) "
     "      (when (fx< g 200) (lp (fx+ g 1))))))"))
+
+(def (%make-f32-kv-slab (seed : :fixnum)) => :u8vector
+  (let ((u (make-u8vector 4096 0)))
+    (let lp ((i 0))
+      (when (fx< i 1024)
+        (let* ((sgn (if (fx= (fxand (fx+ i seed) 1) 0) 1.0 -1.0))
+               (val (fl* sgn (fl+ 0.5 (fl* 0.125 (exact->inexact (fxmodulo (fx+ i seed) 16)))))))
+          (u8-put-u32-le! u (fx* i 4) (fxand (##flonum->ieee754-32 val) #xFFFFFFFF)))
+        (lp (fx+ i 1))))
+    u))
+
+(def (%build-child-batch-and-sigma-worker-expr (shm-path : :string) (sigma-len : :fixnum)) => :string
+  (string-append
+    "(import :tao3k/kontinuum/std/ops/binary-cursor-ops "
+    "        :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability "
+    "        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter "
+    "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects "
+    "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy "
+    "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter "
+    "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream) "
+    "(dock-blind-interconnect-port-capability! #t) "
+    "(let* ((tr (create-staging-ensemble-wire-transport "
+    "             \"did:kont:prefill-a\" +interconnect-prov-file-shm+ " (object->string shm-path)
+    "             10 #f StagingLocalShmPolicy.)) "
+    "       (ep (staging-ensemble-wire-transport-staging-ep tr)) "
+    "       (mk (lambda (seed) "
+    "             (let ((u (make-u8vector 4096 0))) "
+    "               (let lp ((i 0)) "
+    "                 (when (fx< i 1024) "
+    "                   (let* ((sgn (if (fx= (fxand (fx+ i seed) 1) 0) 1.0 -1.0)) "
+    "                          (val (fl* sgn (fl+ 0.5 (fl* 0.125 (exact->inexact (fxmodulo (fx+ i seed) 16))))))) "
+    "                     (u8-put-u32-le! u (fx* i 4) (fxand (##flonum->ieee754-32 val) #xFFFFFFFF))) "
+    "                   (lp (fx+ i 1)))) u))) "
+    "       (ex16 (let ((v (make-vector 16 #f))) (let lp ((i 0)) (when (fx< i 16) (vector-set! v i (mk i)) (lp (fx+ i 1)))) v)) "
+    "       (cm16 (let ((v (make-vector 16 #f))) (let lp ((i 0)) (when (fx< i 16) (vector-set! v i (mk (fx+ 100 i))) (lp (fx+ i 1)))) v)) "
+    "       (bx (staging-wire-transport-send-encoded-kv-batch! tr \"did:kont:decode-b\" \"dec/kv\" \"kv\" 11 0 'zero-ulp-exact ex16 12 #f 16 #t)) "
+    "       (bc (staging-wire-transport-send-encoded-kv-batch! tr \"did:kont:decode-b\" \"dec/kv\" \"kv\" 12 0 'calm cm16 12 #f 16 #t)) "
+    "       (ext (lambda (br) "
+    "              (let* ((rs (staging-batch-tx-receipt-receipts br)) (n (vector-length rs))) "
+    "                (let lp ((i 0) (os '()) (ls '())) "
+    "                  (if (fx>= i n) (list (reverse os) (reverse ls)) "
+    "                    (let ((r (vector-ref rs i))) "
+    "                      (lp (fx+ i 1) (cons (staging-tx-receipt-arena-offset r) os) "
+    "                          (cons (staging-tx-receipt-frame-bytes r) ls)))))))) "
+    "       (meta (list (ext bx) (ext bc))) "
+    "       (len " (number->string sigma-len) ") "
+    "       (sbuf (make-u8vector len 0))) "
+    "  (write meta) (newline) (force-output) "
+    "  (let lp ((g 1)) "
+    "    (let fill ((i 0)) "
+    "      (when (fx< i len) "
+    "        (u8vector-set! sbuf i (fxand (fx+ (fx* g 131) i) #xFF)) "
+    "        (fill (fx+ i 1)))) "
+    "    (let ((cg (staging-transport-publish-sigma-cut! ep 1 77 (fx+ 8000 g) 20 sbuf len 0 0))) "
+    "      (when (fx= cg 3) (display \"BATCH_AND_SIGMA_READY\\n\") (force-output)) "
+    "      (when (fx< g 200) (lp (fx+ g 1))))))"))
+
+(def (%list->s32vector (xs : :list)) => :s32vector
+  (let* ((n (length xs))
+         (v (make-s32vector n 0)))
+    (let lp ((i 0) (rest xs))
+      (when (fx< i n)
+        (s32vector-set! v i (:- (car rest) :fixnum))
+        (lp (fx+ i 1) (cdr rest))))
+    v))
 
 (def (%admit-peer!
        (fsess : staging-federation-session)
@@ -369,4 +442,125 @@
           (let ((geom (create-staging-arena-geometry)))
             (check (staging-arena-bucket3-sync-recovered! geom 1 5) => 5)
             (check (staging-arena-bucket3-next-write-slot geom) => 0)
-            (check (staging-arena-bucket3-sync-recovered! geom 1 2) => 5)))))))
+            (check (staging-arena-bucket3-sync-recovered! geom 1 2) => 5)))))
+
+    (test-case "4. True dual-process POSIX file-shm 32:1 EMUU-KV TX -> Cluster RX zero-copy emmu-seq + real SIGKILL failover"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((shm-path  (string-append "/tmp/kontinuum-dual-batch-sigkill-"
+                                       (number->string (getpid)) ".shm"))
+             (sigma-len 1572864)
+             (child-expr (%build-child-batch-and-sigma-worker-expr shm-path sigma-len)))
+        (when (file-exists? shm-path) (delete-file shm-path))
+        (with-cleanup-fast
+          (when (file-exists? shm-path) (delete-file shm-path))
+          (let* ((proc       (open-process
+                               (list path: "gxi"
+                                     arguments: (list "-e" child-expr)
+                                     stdin-redirection: #f
+                                     stdout-redirection: #t
+                                     stderr-redirection: #f)))
+                 (child-pid  (process-pid proc))
+                 (meta       (read proc))
+                 (_nl        (read-line proc))
+                 (ready-line (read-line proc)))
+            (check ready-line => "BATCH_AND_SIGMA_READY")
+            (let* ((ex-pair  (car meta))
+                   (cm-pair  (cadr meta))
+                   (ex-offs  (%list->s32vector (car ex-pair)))
+                   (ex-flens (%list->s32vector (cadr ex-pair)))
+                   (cm-offs  (%list->s32vector (car cm-pair)))
+                   (cm-flens (%list->s32vector (cadr cm-pair)))
+                   ;; Process B attaches non-destructively to the SAME POSIX `file-shm` 32 MiB ring.
+                   (tr-b     (create-staging-ensemble-wire-transport
+                               "did:kont:decode-b" +interconnect-prov-file-shm+ shm-path 10 #f StagingLocalShmPolicy.))
+                   (coord-b  (create-pd-staging-handoff-coordinator tr-b))
+                   (fsess-b  (create-staging-federation-session "did:kont:decode-b" coord-b #f 1))
+                   (cs-b     (make-cluster-state
+                               #f #f #f #f '()
+                               (make-atomic-fxbox 1)
+                               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                               (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                   (ledger-b (cluster-credit-ledger cs-b))
+                   (arena-b  (emmu-arena-create 64 4096))
+                   (need     '((host-mb . 64) (device-mb . 128) (batch-slots . 1) (kv-pages . 16)))
+                   (cap      '((host-mb . 512) (device-mb . 1024) (batch-slots . 8) (kv-pages . 64))))
+              (with-cleanup-fast
+                (begin (emmu-arena-destroy! arena-b)
+                       (close-pd-staging-handoff-coordinator! coord-b))
+                (cluster-register-staging-federation-session! cs-b fsess-b)
+                (let ((w-a (make-cluster-worker
+                             "n-prefill-a" "did:kont:prefill-a" (Handle "did:kont:prefill-a" "n-prefill-a")
+                             "audit" #t
+                             (make-atomic-fxbox 1) (make-atomic-fxbox 1)
+                             (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                             (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+                  (cluster-state-register-worker! cs-b w-a)
+                  (cluster-set-worker-role! cs-b "n-prefill-a" 'hybrid)
+                  (cluster-set-worker-credit! cs-b "n-prefill-a" cap))
+                (%admit-peer! fsess-b "did:kont:prefill-a" 'local-shm "shm0" 7001 77 2)
+                ;; 1. Cross-process MAP_SHARED rehydration of 16 `zero-ulp-exact` blocks into live `emmu-seq` (`memcmp == 0`).
+                (let* ((r-ex  (cluster-rehydrate-staging-pd-batch!
+                                cs-b "dual-ex" need arena-b ex-offs ex-flens
+                                target-node-id: "n-prefill-a" count: 16 dedup?: #t assemble-seq?: #t require-0ulp?: #t))
+                       (seq-ex (cluster-staging-pd-rx-result-assembled-seq r-ex))
+                       (r-cm  (cluster-rehydrate-staging-pd-batch!
+                                cs-b "dual-cm" need arena-b cm-offs cm-flens
+                                target-node-id: "n-prefill-a" count: 16 dedup?: #t assemble-seq?: #t require-0ulp?: #t))
+                       (seq-cm (cluster-staging-pd-rx-result-assembled-seq r-cm))
+                       (chk    (make-u8vector 4096 0)))
+                  (check (cluster-staging-pd-rx-result-status r-ex) => 'ok-rehydrated)
+                  (check (cluster-staging-pd-rx-result-blocks-admitted r-ex) => 16)
+                  (check (cluster-staging-pd-rx-result-all-conserved? r-ex) => #t)
+                  (check (emmu-seq? seq-ex) => #t)
+                  (check (emmu-seq-block-count seq-ex) => 16)
+                  (check (cluster-staging-pd-rx-result-status r-cm) => 'ok-rehydrated)
+                  (check (cluster-staging-pd-rx-result-blocks-admitted r-cm) => 16)
+                  (check (cluster-staging-pd-rx-result-all-conserved? r-cm) => #t)
+                  (check (emmu-seq? seq-cm) => #t)
+                  (check (emmu-seq-block-count seq-cm) => 16)
+                  (check (emmu-arena-live-blocks arena-b) => 32)
+                  ;; Verify exact bit-for-bit `memcmp == 0` across all 16 `zero-ulp-exact` slabs!
+                  (let vlp ((i 0))
+                    (when (fx< i 16)
+                      (check (emmu-slab-read-bytes! arena-b (emmu-seq-block-at seq-ex i) chk 0 4096) => 0)
+                      (check (%u8vector-memcmp-zero? chk (%make-f32-kv-slab i)) => #t)
+                      (vlp (fx+ i 1))))
+                  ;; Verify bounded MXFP4 float reconstruction across all 16 `calm` slabs!
+                  (let clp ((i 0))
+                    (when (fx< i 16)
+                      (check (emmu-slab-read-bytes! arena-b (emmu-seq-block-at seq-cm i) chk 0 4096) => 0)
+                      (let* ((ref (%make-f32-kv-slab (fx+ 100 i)))
+                             (v-got (##ieee754-32->flonum (u8-ref-u32-le chk 0)))
+                             (v-ref (##ieee754-32->flonum (u8-ref-u32-le ref 0))))
+                        ;; OCP MXFP4 E2M1 grid over [-2.375, 2.375] has exact max rounding error <= 0.5.
+                        (check (fl> (fl* v-got v-ref) 0.0) => #t)
+                        (check (fl<= (flabs (fl- v-got v-ref)) 0.51) => #t))
+                      (clp (fx+ i 1))))
+                  ;; 2. Genuine POSIX `SIGKILL` (`kill -9`) on Child Process A -> Bucket-3 `Sigma_c` takeover + UCAN fence!
+                  (kill child-pid SIGKILL)
+                  (let ((exit-st (process-status proc)))
+                    (close-port proc)
+                    (check (fxand exit-st #x7F) => SIGKILL))
+                  (let* ((rep  (federation-failover-and-revoke-cascade! fsess-b "did:kont:prefill-a" 5 '()))
+                         (rec  (staging-failover-cascade-report-sigma-recovery rep))
+                         (rgen (staging-sigma-recovery-commit-gen rec))
+                         (rpay (staging-sigma-recovery-payload-u8 rec)))
+                    (check (staging-sigma-recovery-status rec) => 'recovered)
+                    (check (>= rgen 3) => #t)
+                    (check (%u8vector-memcmp-zero? rpay (%make-sigma-pattern sigma-len rgen)) => #t))
+                  ;; 3. Post-SIGKILL revocation fences any subsequent RX rehydration pre-credit (`0` credit churn)!
+                  (let* ((acq-before (%aget (credit-ledger-stats ledger-b) 'total-acquires))
+                         (r-dead (cluster-rehydrate-staging-pd-batch!
+                                   cs-b "dual-dead" need arena-b ex-offs ex-flens
+                                   target-node-id: "n-prefill-a" count: 16 dedup?: #f assemble-seq?: #t)))
+                    (check (cluster-staging-pd-rx-result-status r-dead) => 'fail-closed-unauthenticated)
+                    (check (cluster-staging-pd-rx-result-credit-acquired? r-dead) => #f)
+                    (check (%aget (credit-ledger-stats ledger-b) 'total-acquires) => acq-before))
+                  ;; 4. Clean release of both zero-copy assembled `emmu-seq`s -> `0` live Plane-A slabs, `100%` credits conserved!
+                  (emmu-seq-release-all! seq-ex)
+                  (emmu-seq-release-all! seq-cm)
+                  (check (emmu-arena-live-blocks arena-b) => 0)
+                  (check (credit-ledger-all-conserved? ledger-b) => #t))))))))))

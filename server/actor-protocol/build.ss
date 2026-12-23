@@ -38,6 +38,7 @@
         "cluster-race-quorum-dispatch"
         "pd-handoff"
         "features/staging-transport/cluster-staging-bridge"
+        "features/staging-transport/cluster-staging-rx-bridge"
         "cluster-router"
         "types"
         "objects"

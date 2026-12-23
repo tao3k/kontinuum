@@ -52,6 +52,7 @@
                  cluster-register-staging-federation-session!)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
@@ -61,7 +62,8 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge)
 
 (export staging-cluster-bridge-smp-test)
 
@@ -593,4 +595,146 @@
             (check (staging-batch-tx-receipt-doorbells-rung
                      (staging-federation-dispatch-result-backend-result rg)) => 1)
             (check (staging-batch-tx-receipt-wrs-posted
-                     (staging-federation-dispatch-result-backend-result rg)) => 8)))))))
+                     (staging-federation-dispatch-result-backend-result rg)) => 8)))))
+
+    (test-case "6. Cluster 4D Credit-Conserved Symmetric RX Rehydration & Zero-Copy emmu-seq Assembly + Rollback"
+      (dock-blind-interconnect-port-capability! #t)
+      (let* ((cs     (%make-test-cluster-state))
+             (ledger (cluster-credit-ledger cs))
+             (tr     (create-staging-ensemble-wire-transport
+                       "did:kont:rx-cluster-coord" +interconnect-prov-still-loopback+ #f 10 #f StagingLocalShmPolicy.))
+             (coord  (create-pd-staging-handoff-coordinator tr))
+             (fsess  (create-staging-federation-session "did:kont:rx-cluster-coord" coord #f 1))
+             (cp     (staging-federation-session-control-plane fsess))
+             (need   '((host-mb . 64) (device-mb . 128) (batch-slots . 1) (kv-pages . 16)))
+             (cap    '((host-mb . 512) (device-mb . 1024) (batch-slots . 8) (kv-pages . 64)))
+             (tiny   '((host-mb . 4) (device-mb . 4) (batch-slots . 0) (kv-pages . 0)))
+             (arena  (emmu-arena-create 32 4096))
+             (slabs16 (let ((v (make-vector 16 #f)))
+                        (let lp ((i 0))
+                          (when (fx< i 16)
+                            (vector-set! v i (make-u8vector 4096 (fxand (fx+ #x40 i) #xFF)))
+                            (lp (fx+ i 1))))
+                        v)))
+        (with-cleanup-fast
+          (begin (emmu-arena-destroy! arena)
+                 (close-pd-staging-handoff-coordinator! coord))
+          ;; Populate 16 zero-ulp-exact frames in the staging ring and capture arena offsets & frame lengths.
+          (let* ((tx    (staging-wire-transport-send-encoded-kv-batch!
+                          tr "did:kont:rx-dec" "decode/kv" "kv" 77 0 'zero-ulp-exact slabs16 15 #f 16 #t))
+                 (rcpts (staging-batch-tx-receipt-receipts tx))
+                 (offs  (make-s32vector 16 0))
+                 (flens (make-s32vector 16 0)))
+            (let lp ((i 0))
+              (when (fx< i 16)
+                (let ((r (vector-ref rcpts i)))
+                  (s32vector-set! offs i (staging-tx-receipt-arena-offset r))
+                  (s32vector-set! flens i (staging-tx-receipt-frame-bytes r)))
+                (lp (fx+ i 1))))
+            ;; (a) Pre-credit gates: no federation, Law-3 cap > 105, unauth worker, low credit -> 0 Plane-A touch.
+            (let ((r-nofed (cluster-rehydrate-staging-pd-batch!
+                             cs "rx-nofed" need arena offs flens count: 16 assemble-seq?: #t)))
+              (check (cluster-staging-pd-rx-result-status r-nofed) => 'fail-closed-no-federation)
+              (check (cluster-staging-pd-rx-result-credit-acquired? r-nofed) => #f)
+              (check (emmu-arena-live-blocks arena) => 0))
+            (cluster-register-staging-federation-session! cs fsess)
+            (let ((w-unauth (%register-test-worker! cs "rx-unauth" "did:kont:rx-unauth" 'decode #t cap))
+                  (w-low    (%register-test-worker! cs "rx-low"    "did:kont:rx-low"    'decode #t tiny))
+                  (w-dec    (%register-test-worker! cs "rx-dec"    "did:kont:rx-dec"    'decode #t cap)))
+              (%admit-peer! fsess "did:kont:rx-low" 'local-shm "shm0" 9300 170 2)
+              (%admit-peer! fsess "did:kont:rx-dec" 'local-shm "shm0" 9301 171 2)
+              (let ((r-law3 (cluster-rehydrate-staging-pd-batch!
+                              cs "rx-law3" need arena offs flens target-node-id: "rx-dec"
+                              count: 16 risk-cap-mnats: 106 assemble-seq?: #t))
+                    (r-unauth (cluster-rehydrate-staging-pd-batch!
+                                cs "rx-u" need arena offs flens target-node-id: "rx-unauth"
+                                count: 16 assemble-seq?: #t)))
+                (check (cluster-staging-pd-rx-result-status r-law3) => 'fail-closed-law3)
+                (check (cluster-staging-pd-rx-result-credit-acquired? r-law3) => #f)
+                (check (cluster-staging-pd-rx-result-status r-unauth) => 'fail-closed-unauthenticated)
+                (check (cluster-staging-pd-rx-result-credit-acquired? r-unauth) => #f)
+                (check (%aget (credit-ledger-stats ledger) 'total-acquires) => 0)
+                (check (emmu-arena-live-blocks arena) => 0))
+              (let ((r-low (cluster-rehydrate-staging-pd-batch!
+                             cs "rx-low" need arena offs flens target-node-id: "rx-low"
+                             count: 16 assemble-seq?: #t)))
+                (check (cluster-staging-pd-rx-result-status r-low) => 'fail-closed-credit-unavailable)
+                (check (cluster-staging-pd-rx-result-all-conserved? r-low) => #t)
+                (check (emmu-arena-live-blocks arena) => 0))
+
+              ;; (b) Authenticated 16-block rehydration + zero-copy `emmu-seq` assembly + idempotent dedup!
+              (let* ((r-ok (cluster-rehydrate-staging-pd-batch!
+                             cs "rx-ok" need arena offs flens target-node-id: "rx-dec"
+                             count: 16 dedup?: #t assemble-seq?: #t
+                             prompt-hashes: '("rxh-0" "rxh-1") require-0ulp?: #t))
+                     (seq  (cluster-staging-pd-rx-result-assembled-seq r-ok))
+                     (chk  (make-u8vector 4096 0)))
+                (check (cluster-staging-pd-rx-result-status r-ok) => 'ok-rehydrated)
+                (check (cluster-staging-pd-rx-result-blocks-admitted r-ok) => 16)
+                (check (cluster-staging-pd-rx-result-credit-acquired? r-ok) => #t)
+                (check (cluster-staging-pd-rx-result-credit-released? r-ok) => #t)
+                (check (cluster-staging-pd-rx-result-all-conserved? r-ok) => #t)
+                (check (emmu-seq? seq) => #t)
+                (check (emmu-seq-block-count seq) => 16)
+                (check (emmu-arena-live-blocks arena) => 16)
+                (check (atomic-fxbox-ref (cluster-worker-served-b w-dec) (memory-order acquire)) => 1)
+                (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec) (memory-order acquire)) => 0)
+                (check (cluster-worker-warm-blocks cs "rx-dec") => '("rxh-0" "rxh-1"))
+                (let vlp ((i 0))
+                  (when (fx< i 16)
+                    (let ((bid (emmu-seq-block-at seq i)))
+                      (check (fx>= bid 0) => #t)
+                      (check (emmu-slab-read-bytes! arena bid chk 0 4096) => 0)
+                      (check (u8vector-ref chk 0) => (fxand (fx+ #x40 i) #xFF))
+                      (check (u8vector-ref chk 4095) => (fxand (fx+ #x40 i) #xFF)))
+                    (vlp (fx+ i 1))))
+                ;; Second pass with `dedup?: #t` deduplicates all 16 frames cleanly (`0` new slabs).
+                (let ((r-dup (cluster-rehydrate-staging-pd-batch!
+                               cs "rx-dup" need arena offs flens target-node-id: "rx-dec"
+                               count: 16 dedup?: #t assemble-seq?: #t)))
+                  (check (cluster-staging-pd-rx-result-status r-dup) => 'ok-deduped)
+                  (check (cluster-staging-pd-rx-result-blocks-deduped r-dup) => 16)
+                  (check (cluster-staging-pd-rx-result-assembled-seq r-dup) => #f)
+                  (check (cluster-staging-pd-rx-result-all-conserved? r-dup) => #t)
+                  (check (emmu-arena-live-blocks arena) => 16))
+                (emmu-seq-release-all! seq)
+                (check (emmu-arena-live-blocks arena) => 0))
+
+              ;; (c) Zero-copy `emmu-seq` assembly failure (`max-seq-blocks < admitted`) rolls back ALL 16 slabs & credit!
+              (let ((r-badseq (cluster-rehydrate-staging-pd-batch!
+                                cs "rx-badseq" need arena offs flens target-node-id: "rx-dec"
+                                count: 16 dedup?: #f assemble-seq?: #t max-seq-blocks: 4)))
+                (check (cluster-staging-pd-rx-result-status r-badseq) => 'fail-closed-seq-assembly)
+                (check (cluster-staging-pd-rx-result-assembled-seq r-badseq) => #f)
+                (check (cluster-staging-pd-rx-result-credit-acquired? r-badseq) => #t)
+                (check (cluster-staging-pd-rx-result-credit-released? r-badseq) => #t)
+                (check (cluster-staging-pd-rx-result-all-conserved? r-badseq) => #t)
+                (check (emmu-arena-live-blocks arena) => 0)
+                (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec) (memory-order acquire)) => 0))
+
+              ;; (d) Post-assembly mid-flight UCAN revocation destroys `emmu-seq`, frees ALL 16 slabs & conserves credit!
+              (let ((r-rev (cluster-rehydrate-staging-pd-batch!
+                             cs "rx-rev-mid" need arena offs flens target-node-id: "rx-dec"
+                             count: 16 dedup?: #f assemble-seq?: #t
+                             on-after-assemble:
+                             (lambda (seq)
+                               (check (emmu-seq-block-count seq) => 16)
+                               (staging-handshake-revoke-ucan! cp 171 5 #f #f)))))
+                (check (cluster-staging-pd-rx-result-status r-rev) => 'fail-closed-revoked-midflight)
+                (check (cluster-staging-pd-rx-result-assembled-seq r-rev) => #f)
+                (check (cluster-staging-pd-rx-result-credit-acquired? r-rev) => #t)
+                (check (cluster-staging-pd-rx-result-credit-released? r-rev) => #t)
+                (check (cluster-staging-pd-rx-result-all-conserved? r-rev) => #t)
+                (check (emmu-arena-live-blocks arena) => 0)
+                (check (atomic-fxbox-ref (cluster-worker-inflight-b w-dec) (memory-order acquire)) => 0)
+                (check (stock-4d-equal? (credit-ledger-node-leased ledger "rx-dec") stock-4d-zero) => #t))
+
+              ;; Post-revocation retry rejected BEFORE credit acquisition (`0` credit churn).
+              (let* ((acq-before (%aget (credit-ledger-stats ledger) 'total-acquires))
+                     (r-post (cluster-rehydrate-staging-pd-batch!
+                               cs "rx-post-rev" need arena offs flens target-node-id: "rx-dec"
+                               count: 16 dedup?: #f assemble-seq?: #t)))
+                (check (cluster-staging-pd-rx-result-status r-post) => 'fail-closed-unauthenticated)
+                (check (cluster-staging-pd-rx-result-credit-acquired? r-post) => #f)
+                (check (%aget (credit-ledger-stats ledger) 'total-acquires) => acq-before)
+                (check (emmu-arena-live-blocks arena) => 0)))))))))
