@@ -16,6 +16,7 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         "./types.ss")
 
 (export (import: "./types.ss")
@@ -24,6 +25,7 @@
         slab-buffer-pool-buf-bytes
         slab-buffer-pool-max-pooled
         make-slab-pool
+        make-slab-pool-sharded
         slab-pool-acquire!
         slab-pool-release!
         slab-pool-stats
@@ -35,12 +37,18 @@
         slab-lease-release!
         make-slab-buffer-pool-iface)
 
-(def +slab-pool-shards+ 16)
-(def +slab-pool-shard-mask+ 15)
+;; Topology-derived power-of-two shard count from live Gambit SMP processor count (0 hardcoded core count).
+(def (%resolve-shard-count (req : :fixnum)) => :fixnum
+  (let* ((raw (if (##fx> req 0) req (##current-vm-processor-count)))
+         (tgt (fxmax 2 (fxmin 64 raw))))
+    (let lp ((p 2)) (if (##fx>= p tgt) p (lp (##fxarithmetic-shift-left p 1))))))
 
-;; 128B+ cache-line-isolated pinned `AtomicFxBox` (0 false sharing across Apple Silicon P+E clusters).
+;; Hardware-probed cache-line-isolated pinned `AtomicFxBox` (0 hardcoded cache-line size).
+(def (%cacheline-words) => :fixnum
+  (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8)))
+
 (def (%make-padded-fxbox (init : :fixnum)) => AtomicFxBox
-  (let* ((cell (##still-copy (make-vector 16 0)))
+  (let* ((cell (##still-copy (make-vector (%cacheline-words) 0)))
          (b    (##still-copy (make-atomic-fxbox 0))))
     (##vector-set! cell 0 init)
     (##unchecked-structure-set! b cell 1 #f #f)
@@ -58,25 +66,30 @@
   final: #t)
 
 (defstruct slab-buffer-pool
-  ((buf-bytes  :- :fixnum)
-   (max-pooled :- :fixnum)
-   (shards     : :vector))
+  ((buf-bytes   :- :fixnum)
+   (max-pooled  :- :fixnum)
+   (shard-count :- :fixnum)
+   (shard-mask  :- :fixnum)
+   (shards      : :vector))
   final: #t)
 
-(def (%slab-shard-idx) => :fixnum
-  (##fxand (:- (eq?-hash (current-thread)) :fixnum) +slab-pool-shard-mask+))
+(def (%slab-shard-idx (mask : :fixnum)) => :fixnum
+  (##fxand (:- (eq?-hash (current-thread)) :fixnum) mask))
 
-(def (make-slab-pool (buf-bytes : :fixnum)
-                     (max-pooled : :fixnum := 512)
-                     prewarm: (prewarm : :fixnum := 0))
+(def (make-slab-pool-sharded (buf-bytes : :fixnum)
+                             (max-pooled : :fixnum := 512)
+                             prewarm: (prewarm : :fixnum := 0)
+                             shards: (shards-opt : :fixnum := 0))
   => slab-buffer-pool
   (let* ((cap    (fxmax 0 max-pooled))
          (nw     (fxmin cap (fxmax 0 prewarm)))
-         (base-c (fxquotient cap +slab-pool-shards+))
-         (rem-c  (fxmodulo cap +slab-pool-shards+))
-         (shards (make-vector +slab-pool-shards+ #f)))
+         (nsh    (%resolve-shard-count shards-opt))
+         (smask  (##fx- nsh 1))
+         (base-c (fxquotient cap nsh))
+         (rem-c  (fxmodulo cap nsh))
+         (shards (make-vector nsh #f)))
     (let lp ((i 0))
-      (when (##fx< i +slab-pool-shards+)
+      (when (##fx< i nsh)
         (let ((sc (fx+ base-c (if (##fx< i rem-c) 1 0))))
           (##vector-set! shards i
             (make-slab-pool-shard
@@ -89,8 +102,8 @@
     (let pw ((k 0) (si 0))
       (when (##fx< k nw)
         (let find ((step 0))
-          (when (##fx< step +slab-pool-shards+)
-            (let* ((idx (##fxand (##fx+ si step) +slab-pool-shard-mask+))
+          (when (##fx< step nsh)
+            (let* ((idx (##fxand (##fx+ si step) smask))
                    (sh  (:- (##vector-ref shards idx) slab-pool-shard))
                    (cur (atomic-fxbox-ref (slab-pool-shard-pooled-b sh) (memory-order relaxed))))
               (if (##fx< cur (slab-pool-shard-cap sh))
@@ -98,9 +111,15 @@
                   (lf-queue-enqueue! (slab-pool-shard-q sh) (make-u8vector buf-bytes))
                   (atomic-fxbox-fetch-add! (slab-pool-shard-pooled-b sh) 1 (memory-order release))
                   (atomic-fxbox-fetch-add! (slab-pool-shard-misses-b sh) 1 (memory-order relaxed))
-                  (pw (##fx+ k 1) (##fxand (##fx+ idx 1) +slab-pool-shard-mask+)))
+                  (pw (##fx+ k 1) (##fxand (##fx+ idx 1) smask)))
                 (find (##fx+ step 1))))))))
-    (make-slab-buffer-pool buf-bytes cap shards)))
+    (make-slab-buffer-pool buf-bytes cap nsh smask shards)))
+
+(def (make-slab-pool (buf-bytes : :fixnum)
+                     (max-pooled : :fixnum := 512)
+                     prewarm: (prewarm : :fixnum := 0))
+  => slab-buffer-pool
+  (make-slab-pool-sharded buf-bytes max-pooled prewarm: prewarm shards: 0))
 
 ;; Acquire a reusable `u8vector` of size `p.buf-bytes` if `need-bytes <= p.buf-bytes`
 ;; (or exact `need-bytes` when `exact?: #t`). Returns `(values buf from-pool?)`.
@@ -113,7 +132,9 @@
     (if (not fit?)
       (values (make-u8vector need-bytes) #f)
       (let* ((shards p.shards)
-             (s0     (%slab-shard-idx))
+             (nsh    p.shard-count)
+             (smask  p.shard-mask)
+             (s0     (%slab-shard-idx smask))
              (home   (:- (##vector-ref shards s0) slab-pool-shard)))
         (atomic-fxbox-fetch-add! (slab-pool-shard-inflight-b home) 1 (memory-order relaxed))
         ;; Fast path: local thread-striped shard (`0` cross-core bouncing).
@@ -125,11 +146,11 @@
               (values (:- raw0 :u8vector) #t))
             ;; Steal path: scan neighbor shards with non-zero pooled count before allocating.
             (let steal ((step 1))
-              (if (##fx>= step +slab-pool-shards+)
+              (if (##fx>= step nsh)
                 (begin
                   (atomic-fxbox-fetch-add! (slab-pool-shard-misses-b home) 1 (memory-order relaxed))
                   (values (make-u8vector p.buf-bytes) #t))
-                (let* ((idx (##fxand (##fx+ s0 step) +slab-pool-shard-mask+))
+                (let* ((idx (##fxand (##fx+ s0 step) smask))
                        (sh  (:- (##vector-ref shards idx) slab-pool-shard)))
                   (if (##fx> (atomic-fxbox-ref (slab-pool-shard-pooled-b sh) (memory-order relaxed)) 0)
                     (let-values (((ok? raw) (lf-queue-try-dequeue! (slab-pool-shard-q sh))))
@@ -165,16 +186,18 @@
   (if (not (##fx= (##u8vector-length buf) p.buf-bytes))
     #f
     (let* ((shards p.shards)
-           (s0     (%slab-shard-idx))
+           (nsh    p.shard-count)
+           (smask  p.shard-mask)
+           (s0     (%slab-shard-idx smask))
            (home   (:- (##vector-ref shards s0) slab-pool-shard)))
       (atomic-fxbox-fetch-add! (slab-pool-shard-inflight-b home) -1 (memory-order relaxed))
       (let lp ((step 0))
         => :boolean
-        (if (##fx>= step +slab-pool-shards+)
+        (if (##fx>= step nsh)
           (begin
             (atomic-fxbox-fetch-add! (slab-pool-shard-drops-b home) 1 (memory-order relaxed))
             #f)
-          (let* ((idx (##fxand (##fx+ s0 step) +slab-pool-shard-mask+))
+          (let* ((idx (##fxand (##fx+ s0 step) smask))
                  (sh  (:- (##vector-ref shards idx) slab-pool-shard)))
             (if (%try-push-shard! sh buf)
               (begin
@@ -183,10 +206,10 @@
               (lp (##fx+ step 1)))))))))
 
 (def (slab-pool-stats (p : slab-buffer-pool)) => :list
-  (let ((shards p.shards)
+  (let ((shards p.shards) (nsh p.shard-count)
         (pooled 0) (inflight 0) (hits 0) (misses 0) (releases 0) (drops 0))
     (let lp ((i 0))
-      (when (##fx< i +slab-pool-shards+)
+      (when (##fx< i nsh)
         (let ((sh (:- (##vector-ref shards i) slab-pool-shard)))
           (set! pooled   (fx+ pooled   (atomic-fxbox-ref (slab-pool-shard-pooled-b sh)   (memory-order acquire))))
           (set! inflight (fx+ inflight (atomic-fxbox-ref (slab-pool-shard-inflight-b sh) (memory-order acquire))))
@@ -197,7 +220,7 @@
         (lp (##fx+ i 1))))
     `((buf-bytes . ,p.buf-bytes)
       (max-pooled . ,p.max-pooled)
-      (shards . ,+slab-pool-shards+)
+      (shards . ,nsh)
       (pooled . ,(fxmax 0 pooled))
       (inflight . ,(fxmax 0 inflight))
       (hits . ,hits)

@@ -233,6 +233,11 @@ def mutantSplitLeaseToctouOrphanFrame : QntSpec :=
     (QntSpec.replaceActionUpdate "stepSingleLeaseEndToEndRelay"
       "splitLeaseOrphanFrames" (.int 1))
 
+def mutantUnfrozenShardOrUnborrowedScatterWrite : QntSpec :=
+  mkOracleMutant positiveSpec "neg_unfrozen_shard_or_unborrowed_scatter_write"
+    (QntSpec.replaceActionUpdate "stepShardedCreditAndBorrowWrite"
+      "shardedCreditOrBorrowWriteFaults" (.int 1))
+
 theorem mutantOneshotStwGcOrDoubleResume_preserves_oracle :
     mutantOneshotStwGcOrDoubleResume.vars = positiveSpec.vars ∧
     mutantOneshotStwGcOrDoubleResume.invariants = positiveSpec.invariants :=
@@ -383,6 +388,11 @@ theorem mutantSplitLeaseToctouOrphanFrame_preserves_oracle :
     mutantSplitLeaseToctouOrphanFrame.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantUnfrozenShardOrUnborrowedScatterWrite_preserves_oracle :
+    mutantUnfrozenShardOrUnborrowedScatterWrite.vars = positiveSpec.vars ∧
+    mutantUnfrozenShardOrUnborrowedScatterWrite.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
   header :=
@@ -393,7 +403,7 @@ def artifact : QntArtifact where
     "// POO-unified Axes E-H: SRFI-226 One-Shot N:M Async Staging / Tree-Race / Zero-GC,\n" ++
     "// Dual-Process SIGKILL Multi-Gen Takeover, Mid-Flight Revocation & 4D Credit Conservation,\n" ++
     "// Physical Route Override, Audit0ULP-Preserving Congestion Tightening, Roofline-Driven\n" ++
-    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration, Mid-Flight RX Revocation Rollback, Cluster 4D Credit-Conserved Zero-Copy emmu-seq Assembly Rollback, Lock-Free Prefill Gather-Read Arena-to-Arena P/D Seq Relay, Seqlock Shared Arena + Concurrency-Gated N:M SMP Fan-Out, 128B-Striped N:M Migration-Safe Reader Borrow Token & Single-Lease End-to-End 4D Relay + 30 delta mutants."
+    "// RoCEv2 Coalescing, Post-Law-3 Zero-Phantom MMIO, EMUU-KV StagingKvCodec, C11 32:1 Doorbells, Verbs QP Mailbox, 32:1 Batched P/D Pre-Gate, 4-Way Striped Sigma_c Partition, Fed-Batch HW Pre-Gate, Two-Stage RX Batch Rehydration, Mid-Flight RX Revocation Rollback, Cluster 4D Credit-Conserved Zero-Copy emmu-seq Assembly Rollback, Lock-Free Prefill Gather-Read Arena-to-Arena P/D Seq Relay, Seqlock Shared Arena + Concurrency-Gated N:M SMP Fan-Out, 128B-Striped N:M Migration-Safe Reader Borrow Token, Single-Lease End-to-End 4D Relay & 16-Shard Lock-Free 4D Credit Bank + Borrow-Guarded Split Scatter-Write + 31 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantOneshotStwGcOrDoubleResume,
@@ -425,7 +435,8 @@ def artifact : QntArtifact where
       mutantPdSeqRelayDanglingReadOrMismatchLeak,
       mutantSeqlockTornReadOrNestedOversub,
       mutantStripedBorrowMigrationUnpinnedDeadlock,
-      mutantSplitLeaseToctouOrphanFrame ]
+      mutantSplitLeaseToctouOrphanFrame,
+      mutantUnfrozenShardOrUnborrowedScatterWrite ]
   deltaBase := some "fabric_backends_and_oneshot_base"
 
 end Kontinuum.QuintProjection.FabricBackendsAndOneshot

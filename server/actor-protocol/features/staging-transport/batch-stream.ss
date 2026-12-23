@@ -12,96 +12,96 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
-        :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
-                 staging-kv-encoded-size staging-kv-encode-into!)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
-                 slab-pool-acquire! slab-pool-release!)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec staging-kv-encoded-size staging-kv-encode-into!)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool slab-pool-acquire! slab-pool-release!)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-                 +interconnect-max-harvest-budget+ +interconnect-post-defer-doorbell+
-                 +interconnect-status-ok+ +interconnect-status-uc-dropped+
-                 +interconnect-status-qp-cap-evict+ +interconnect-status-ring-full+
+                 +interconnect-max-harvest-budget+ +interconnect-post-defer-doorbell+ +interconnect-status-ok+
+                 +interconnect-status-uc-dropped+ +interconnect-status-qp-cap-evict+ +interconnect-status-ring-full+
                  blind-interconnect-endpoint blind-interconnect-endpoint-still-buf
-                 interconnect-ep-write-slice! interconnect-ep-post-doorbell!
-                 interconnect-ep-read-doorbell-stats)
+                 interconnect-ep-write-slice! interconnect-ep-post-doorbell! interconnect-ep-read-doorbell-stats)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
                  +staging-envelope-bytes+ +staging-kind-pd-capsule+ +staging-law3-risk-cap-mnats+
-                 staging-select-bucket-class staging-bucket-frame-bytes
-                 staging-compute-payload-fnv64-limbs staging-pack-capsule-header-limbs!
-                 staging-arena-acquire-tx-offset! staging-arena-release-tx-offset!)
+                 staging-select-bucket-class staging-bucket-frame-bytes staging-compute-payload-fnv64-limbs
+                 staging-pack-capsule-header-limbs! staging-arena-acquire-tx-offset! staging-arena-release-tx-offset!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
                  oneshot-io-ticket-bank oneshot-ticket-slot oneshot-ticket-acquire!
-                 oneshot-ticket-consume-status! oneshot-ticket-release!
-                 oneshot-ticket-harvest-batch!)
-        "./objects.ss"
-        "./shannon-roofline-policy.ss"
-        "./ensemble-wire-adapter.ss"
-        "./pd-staging-handoff.ss")
+                 oneshot-ticket-consume-status! oneshot-ticket-release! oneshot-ticket-harvest-batch!)
+        "./objects.ss" "./shannon-roofline-policy.ss" "./ensemble-wire-adapter.ss" "./pd-staging-handoff.ss")
 
 (export +staging-batch-max-wrs+ (struct-out staging-batch-tx-receipt)
         staging-batch-workbook-pool-stats staging-transport-send-capsule-batch!
         staging-wire-transport-send-encoded-kv-batch! pd-staging-dispatch-kv-batch-handoff!)
 
-(def +staging-batch-max-wrs+ 32) (def +batch-coop-max-yields+ 65536) (def +batch-workbook-pool-cap+ 64)
+(def (%batch-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+(def +staging-batch-max-wrs+ 32) (def +batch-coop-max-yields+ 65536)
+(def +batch-workbook-pool-cap+ (%batch-pow2-cap (fx* 2 (##current-vm-processor-count)) 8 128)) (def +batch-workbook-pool-mask+ (fx- +batch-workbook-pool-cap+ 1))
 (defstruct staging-batch-tx-receipt
-  ((status : :symbol) (blocks-total : :fixnum) (fast-blocks : :fixnum)
-   (ip-escaped-blocks : :fixnum) (doorbells-rung : :fixnum) (wrs-posted : :fixnum)
-   (harvest-quanta : :fixnum) (raw-bytes-total : :fixnum) (wire-bytes-total : :fixnum)
-   (shannon-bytes-saved : :fixnum) (receipts : :vector))
+  ((status : :symbol) (blocks-total : :fixnum) (fast-blocks : :fixnum) (ip-escaped-blocks : :fixnum)
+   (doorbells-rung : :fixnum) (wrs-posted : :fixnum) (harvest-quanta : :fixnum) (raw-bytes-total : :fixnum)
+   (wire-bytes-total : :fixnum) (shannon-bytes-saved : :fixnum) (receipts : :vector))
   id: tao3k/kontinuum#staging-batch-tx-receipt final: #t)
 (defstruct staging-batch-workbook
   ((bcls : :s32vector) (offs : :s32vector) (tkts : :s32vector) (flens : :s32vector)
    (cqes : :s32vector) (tkt-act : :u8vector) (fnv-hi : :u32vector) (fnv-lo : :u32vector)
-   (bufs : :vector) (pld : :u8vector) (lens : :s32vector) (poffs : :vector) (done : :u8vector))
+   (bufs : :vector) (pld : :u8vector) (lens : :s32vector) (poffs : :vector) (done : :u8vector) (pool-slot : :fixnum))
   id: tao3k/kontinuum#staging-batch-workbook final: #t)
-(def %wb-pool-q (make-lf-queue)) (def %wb-pooled-af (make-atomic-fxbox 0))
-(def %wb-hits-af (make-atomic-fxbox 0)) (def %wb-misses-af (make-atomic-fxbox 0))
-(def %batch-smp-active-af (make-atomic-fxbox 0)) (def %batch-inflight-af (make-atomic-fxbox 0))
-
-;; Concurrency-aware self-throttling 4-way SMP fan-out: boosts single-stream bursts (`inflight <= 1`),
-;; disables nested `spawn`/`thread-join!` when multiple N:M Actors already saturate 8/12 cores.
-(def (%batch-run-smp-slices! (k : :fixnum) (slice-fn : :procedure)) => :void
-  (let ((procs (##current-vm-processor-count)))
-    (if (and (##fx>= procs 2) (##fx>= k 16)
-             (##fx<= (atomic-fxbox-ref %batch-inflight-af (memory-order acquire)) 1)
-             (##fx= (atomic-fxbox-compare-and-swap! %batch-smp-active-af 0 1 (memory-order acquire-release)) 0))
-      (with-cleanup-fast
-        (atomic-fxbox-set! %batch-smp-active-af 0 (memory-order release))
-        (let* ((nw (fxmin 4 procs)) (ts (make-vector (##fx- nw 1) #f)))
-          (let sp ((w 1))
-            (when (##fx< w nw)
-              (##vector-set! ts (##fx- w 1) (spawn slice-fn (##fxquotient (##fx* w k) nw) (##fxquotient (##fx* (##fx+ w 1) k) nw)))
-              (sp (##fx+ w 1))))
-          (slice-fn 0 (##fxquotient k nw))
-          (let jn ((i 0)) (when (##fx< i (##fx- nw 1)) (thread-join! (##vector-ref ts i)) (jn (##fx+ i 1))))))
-      (slice-fn 0 k)))
-  (void))
-
-(def (%new-batch-workbook) => staging-batch-workbook
+(def (%new-batch-workbook (slot : :fixnum := -1)) => staging-batch-workbook
   (make-staging-batch-workbook
     (make-s32vector 32 -1) (make-s32vector 32 -1) (make-s32vector 32 -1) (make-s32vector 32 0)
     (make-s32vector 32 -1) (make-u8vector 32 0) (make-u32vector 32 0) (make-u32vector 32 0)
-    (make-vector 32 #f) (make-u8vector 32 0) (make-s32vector 32 0)
-    (make-vector 32 +staging-envelope-bytes+) (make-u8vector 32 0)))
+    (make-vector 32 #f) (make-u8vector 32 0) (make-s32vector 32 0) (make-vector 32 +staging-envelope-bytes+) (make-u8vector 32 0) slot))
+(def %wb-slots (make-vector +batch-workbook-pool-cap+ #f)) (def %wb-busy (make-vector +batch-workbook-pool-cap+ #f))
+(let ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8))))
+  (let init-wb ((i 0))
+    (when (fx< i +batch-workbook-pool-cap+)
+      (let* ((cell (##still-copy (make-vector clw 0))) (b (##still-copy (make-atomic-fxbox 0))))
+        (##unchecked-structure-set! b cell 1 #f #f) (vector-set! %wb-busy i (:- b AtomicFxBox)))
+      (init-wb (fx+ i 1)))))
+(def %wb-hits-af (make-atomic-fxbox 0)) (def %wb-misses-af (make-atomic-fxbox 0))
+(def %batch-smp-active-af (make-atomic-fxbox 0)) (def %batch-inflight-af (make-atomic-fxbox 0))
 
+(def (%batch-run-smp-slices! (k : :fixnum) (slice-fn : :procedure)) => :void
+  (let ((procs (##current-vm-processor-count)))
+    (if (and (##fx>= procs 2) (##fx>= k 16) (##fx<= (atomic-fxbox-ref %batch-inflight-af (memory-order acquire)) 1)
+             (##fx= (atomic-fxbox-compare-and-swap! %batch-smp-active-af 0 1 (memory-order acquire-release)) 0))
+      (with-cleanup-fast (atomic-fxbox-set! %batch-smp-active-af 0 (memory-order release))
+        (let* ((nw (fxmin 4 procs)) (ts (make-vector (##fx- nw 1) #f)))
+          (let sp ((w 1)) (when (##fx< w nw) (##vector-set! ts (##fx- w 1) (spawn slice-fn (##fxquotient (##fx* w k) nw) (##fxquotient (##fx* (##fx+ w 1) k) nw))) (sp (##fx+ w 1))))
+          (slice-fn 0 (##fxquotient k nw))
+          (let jn ((i 0)) (when (##fx< i (##fx- nw 1)) (thread-join! (##vector-ref ts i)) (jn (##fx+ i 1))))))
+      (slice-fn 0 k))) (void))
+
+;; Lock-free 32-slot 128B-isolated thread-hash-striped workbook pool (0 `LFQueue` alloc/CAS contention).
 (def (%acquire-batch-workbook!) => staging-batch-workbook
-  (let-values (((ok? raw) (lf-queue-try-dequeue! %wb-pool-q)))
-    (if ok?
-      (begin (atomic-fxbox-fetch-add! %wb-pooled-af -1 (memory-order relaxed)) (atomic-fxbox-fetch-add! %wb-hits-af 1 (memory-order relaxed)) (:- raw staging-batch-workbook))
-      (begin (atomic-fxbox-fetch-add! %wb-misses-af 1 (memory-order relaxed)) (%new-batch-workbook)))))
+  (let ((start (##fxand (:- (eq?-hash (current-thread)) :fixnum) +batch-workbook-pool-mask+)))
+    (let scan ((step 0)) => staging-batch-workbook
+      (if (##fx>= step +batch-workbook-pool-cap+)
+        (begin (atomic-fxbox-fetch-add! %wb-misses-af 1 (memory-order relaxed)) (%new-batch-workbook -1))
+        (let* ((idx (##fxand (##fx+ start step) +batch-workbook-pool-mask+)) (bf (:- (##vector-ref %wb-busy idx) AtomicFxBox)))
+          (if (##fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
+            (let ((cur (##vector-ref %wb-slots idx)))
+              (if (staging-batch-workbook? cur)
+                (begin (atomic-fxbox-fetch-add! %wb-hits-af 1 (memory-order relaxed)) (:- cur staging-batch-workbook))
+                (let ((fresh (%new-batch-workbook idx)))
+                  (##vector-set! %wb-slots idx fresh) (atomic-fxbox-fetch-add! %wb-misses-af 1 (memory-order relaxed)) fresh)))
+            (scan (##fx+ step 1))))))))
 (def (%release-batch-workbook! (wb : staging-batch-workbook)) => :void
-  (let ((bufs (staging-batch-workbook-bufs wb))) (let clr ((i 0)) (when (##fx< i 32) (##vector-set! bufs i #f) (clr (##fx+ i 1)))))
-  (let cas-lp ()
-    (let ((cur (atomic-fxbox-ref %wb-pooled-af (memory-order acquire))))
-      (when (fx< cur +batch-workbook-pool-cap+)
-        (if (fx= (atomic-fxbox-compare-and-swap! %wb-pooled-af cur (fx+ cur 1) (memory-order acquire-release)) cur)
-          (lf-queue-enqueue! %wb-pool-q wb) (cas-lp)))))
-  (void))
+  (let ((bufs (staging-batch-workbook-bufs wb)) (idx (staging-batch-workbook-pool-slot wb)))
+    (let clr ((i 0)) (when (##fx< i 32) (##vector-set! bufs i #f) (clr (##fx+ i 1))))
+    (when (and (##fx>= idx 0) (##fx< idx +batch-workbook-pool-cap+))
+      (atomic-fxbox-set! (:- (##vector-ref %wb-busy idx) AtomicFxBox) 0 (memory-order release)))) (void))
 (def (staging-batch-workbook-pool-stats) => :list
-  `((pooled . ,(atomic-fxbox-ref %wb-pooled-af (memory-order acquire))) (hits . ,(atomic-fxbox-ref %wb-hits-af (memory-order acquire))) (misses . ,(atomic-fxbox-ref %wb-misses-af (memory-order acquire)))))
+  (let ((pooled (let lp ((i 0) (c 0))
+                  (if (##fx>= i +batch-workbook-pool-cap+) c
+                    (lp (##fx+ i 1) (if (and (staging-batch-workbook? (##vector-ref %wb-slots i))
+                                             (##fx= (atomic-fxbox-ref (:- (##vector-ref %wb-busy i) AtomicFxBox) (memory-order acquire)) 0))
+                                      (##fx+ c 1) c))))))
+    `((pooled . ,pooled) (hits . ,(atomic-fxbox-ref %wb-hits-af (memory-order acquire))) (misses . ,(atomic-fxbox-ref %wb-misses-af (memory-order acquire))))))
 
 (def (%batch-tag-hash32 (tag : :string)) => :fixnum
   (let ((h (fnv64-string tag))) (if (fixnum? h) (fxand h #xFFFFFFFF) (:- (bitwise-and h #xFFFFFFFF) :fixnum))))

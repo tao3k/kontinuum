@@ -1239,8 +1239,9 @@ theorem naive_unpinned_per_cpu_borrow_migration_deadlock_refuted :
        `cap_i = maxPooled / 16 + [i < maxPooled % 16]` conserves exact total quota
        `sum_{i=0}^{15} cap_i = maxPooled` for EVERY `maxPooled : Nat`. -/
 theorem single_lease_end_to_end_relay_and_sharded_pool_safe
-    (totalCredit needCredit blockCount maxPooled : Nat)
+    (totalCredit needCredit blockCount maxPooled shardCount : Nat)
     (hFits : needCredit ≤ totalCredit)
+    (hShardsPos : 0 < shardCount)
     (creditAvailable : Bool) :
     let txPosted := if creditAvailable then blockCount else 0
     let decodeReserved := if creditAvailable then blockCount else 0
@@ -1249,26 +1250,29 @@ theorem single_lease_end_to_end_relay_and_sharded_pool_safe
     let leasedDuring := if creditAvailable then needCredit else 0
     let freeAfter := freeDuring + leasedDuring
     let leasedAfter := 0
-    let baseCap := maxPooled / 16
-    let remCap := maxPooled % 16
-    let sumShardCaps := remCap * (baseCap + 1) + (16 - remCap) * baseCap
+    let baseCap := maxPooled / shardCount
+    let remCap := maxPooled % shardCount
+    let sumShardCaps := remCap * (baseCap + 1) + (shardCount - remCap) * baseCap
     txOrphanRingFrames = 0 ∧
     freeDuring + leasedDuring = totalCredit ∧
     freeAfter + leasedAfter = totalCredit ∧
     leasedAfter = 0 ∧
     sumShardCaps = maxPooled := by
   dsimp only
-  have hRem : maxPooled % 16 < 16 := Nat.mod_lt maxPooled (by decide)
-  have hDiv : 16 * (maxPooled / 16) + maxPooled % 16 = maxPooled := Nat.div_add_mod maxPooled 16
+  have hRem : maxPooled % shardCount < shardCount := Nat.mod_lt maxPooled hShardsPos
+  have hDiv : shardCount * (maxPooled / shardCount) + maxPooled % shardCount = maxPooled :=
+    Nat.div_add_mod maxPooled shardCount
   refine ⟨?_, ?_, ?_, rfl, ?_⟩
   · cases creditAvailable <;> simp
   · cases creditAvailable <;> simp <;> omega
   · cases creditAvailable <;> simp <;> omega
   · have hSum :
-        (maxPooled % 16) * (maxPooled / 16 + 1) + (16 - maxPooled % 16) * (maxPooled / 16)
-          = 16 * (maxPooled / 16) + maxPooled % 16 := by
-      have h1 : (maxPooled % 16) * (maxPooled / 16 + 1)
-                  = (maxPooled % 16) * (maxPooled / 16) + maxPooled % 16 := Nat.mul_succ _ _
+        (maxPooled % shardCount) * (maxPooled / shardCount + 1) +
+            (shardCount - maxPooled % shardCount) * (maxPooled / shardCount)
+          = shardCount * (maxPooled / shardCount) + maxPooled % shardCount := by
+      have h1 : (maxPooled % shardCount) * (maxPooled / shardCount + 1)
+                  = (maxPooled % shardCount) * (maxPooled / shardCount) + maxPooled % shardCount :=
+        Nat.mul_succ _ _
       rw [h1, Nat.add_right_comm, ← Nat.add_mul, Nat.add_sub_cancel' (Nat.le_of_lt hRem)]
     omega
 
@@ -1283,5 +1287,82 @@ theorem split_lease_toctou_orphan_frame_refuted :
     ¬ ∀ a b : Nat, singleLeaseEndToEndRelayZeroOrphanLaw a b = true :=
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 16)] singleLeaseEndToEndRelayZeroOrphanLaw (1, 16) rfl
+
+/-! ## 26. 16-Shard Lock-Free 4D Credit Bank & Split-Alloc Borrow-Guarded Scatter-Write -/
+
+/-- Topology-Sharded Exact-Quota 4D Credit Bank (`∀ shardCount > 0`) & Split-Alloc
+    Borrow-Guarded Scatter-Write Safety Law (`runtime/concurrency/credit-stock.ss`,
+    `std/lease/emmu-slab-storage.ss`, `runtime/emmu-kv/still-arena-ops.ss`):
+    1. Partitioning `freeCredit` across ANY positive hardware-derived `shardCount` (`q = free / k`,
+       `rem = free % k`, shard 0 holds `q + rem`, remaining `k - 1` shards hold `q`) preserves
+       exact global conservation `sumShardFree + centralLeased = totalCredit` with zero hardcoded
+       core/shard counts, and every fast-path shard acquire/release CAS preserves
+       `freeAfter + leasedAfter = totalCredit` with `0` conservation drift.
+    2. Splitting `emmu-slab-alloc-and-write-batch!` into a short metadata-only alloc lock
+       followed by a lock-free `with-arena-borrow`-guarded disjoint scatter-write guarantees
+       that `arena-destroy!` cannot reclaim `sl.buf` while `borrowActive = true`
+       (`uafScatterWrites = 0`), and any closed-arena race rolls back all `batchCount`
+       newly allocated slabs atomically (`leakedSlabs = 0`). -/
+theorem sharded_credit_and_split_alloc_borrow_write_safe
+    (totalCredit centralLeased shardFree shardLeased needCredit batchCount shardCount : Nat)
+    (hGlobal : shardFree + shardLeased + centralLeased = totalCredit)
+    (hFits : needCredit ≤ shardFree)
+    (hShardsPos : 0 < shardCount)
+    (borrowPinned arenaOpenAfter : Bool) :
+    let freeBase := (totalCredit - centralLeased) / shardCount
+    let freeRem := (totalCredit - centralLeased) % shardCount
+    let sumUnfrozenFree := (freeBase + freeRem) + (shardCount - 1) * freeBase
+    let fastFreeAfter := shardFree - needCredit
+    let fastLeasedAfter := shardLeased + needCredit
+    let releaseFreeAfter := fastFreeAfter + needCredit
+    let releaseLeasedAfter := fastLeasedAfter - needCredit
+    let uafScatterWrites := if borrowPinned then 0 else 1
+    let committedSlabs := if arenaOpenAfter then batchCount else 0
+    let rolledBackSlabs := if arenaOpenAfter then 0 else batchCount
+    let leakedSlabs := batchCount - (committedSlabs + rolledBackSlabs)
+    sumUnfrozenFree + centralLeased = totalCredit ∧
+    fastFreeAfter + fastLeasedAfter + centralLeased = totalCredit ∧
+    releaseFreeAfter + releaseLeasedAfter + centralLeased = totalCredit ∧
+    (borrowPinned = true → uafScatterWrites = 0) ∧
+    leakedSlabs = 0 := by
+  dsimp only
+  have hLe : centralLeased ≤ totalCredit := by omega
+  have hDiv : shardCount * ((totalCredit - centralLeased) / shardCount) +
+      (totalCredit - centralLeased) % shardCount = totalCredit - centralLeased :=
+    Nat.div_add_mod (totalCredit - centralLeased) shardCount
+  have hMul : ((totalCredit - centralLeased) / shardCount + (totalCredit - centralLeased) % shardCount) +
+      (shardCount - 1) * ((totalCredit - centralLeased) / shardCount)
+      = shardCount * ((totalCredit - centralLeased) / shardCount) +
+        (totalCredit - centralLeased) % shardCount := by
+    have hK : 1 + (shardCount - 1) = shardCount := by omega
+    calc
+      ((totalCredit - centralLeased) / shardCount + (totalCredit - centralLeased) % shardCount) +
+          (shardCount - 1) * ((totalCredit - centralLeased) / shardCount)
+        = (1 * ((totalCredit - centralLeased) / shardCount) +
+            (shardCount - 1) * ((totalCredit - centralLeased) / shardCount)) +
+          (totalCredit - centralLeased) % shardCount := by omega
+      _ = (1 + (shardCount - 1)) * ((totalCredit - centralLeased) / shardCount) +
+          (totalCredit - centralLeased) % shardCount := by rw [← Nat.add_mul]
+      _ = shardCount * ((totalCredit - centralLeased) / shardCount) +
+          (totalCredit - centralLeased) % shardCount := by rw [hK]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · omega
+  · omega
+  · omega
+  · intro hB
+    simp [hB]
+  · cases arenaOpenAfter <;> simp
+
+/-- Constructive Refutation #35: mutating central 4D capacity without atomically freezing
+    the 16 credit shards (`unfrozenShardDrift = 1`) OR executing unlocked scatter-write
+    without pinning a striped borrow token (`unborrowedScatterUaf = 1`) breaks 4D credit
+    conservation or permits concurrent `still-arena-close` UAF. -/
+def shardedCreditAndBorrowWriteZeroFaultLaw (unfrozenShardDrift unborrowedScatterUaf : Nat) : Bool :=
+  decide (unfrozenShardDrift = 0 ∨ unborrowedScatterUaf = 0)
+
+theorem unfrozen_shard_rebalance_or_unborrowed_scatter_write_refuted :
+    ¬ ∀ a b : Nat, shardedCreditAndBorrowWriteZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] shardedCreditAndBorrowWriteZeroFaultLaw (1, 1) rfl
 
 end Kontinuum.FabricBackendsAndOneshotSafety

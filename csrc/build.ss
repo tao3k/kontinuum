@@ -21,7 +21,8 @@
 
 (def %darwin-cc (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization") (else "")))
 (def %darwin-ld (cond-expand (darwin "-Wl,-no_compact_unwind") (else "")))
-(def (%cc) (string-append "-I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512" %darwin-cc))
+(def (%cc-opt) (let ((v (getenv "KONTINUUM_CC_OPT" "-O2"))) (if (fx> (string-length v) 0) (string-append v " ") "")))
+(def (%cc) (string-append (%cc-opt) "-I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512" %darwin-cc))
 (def (%ld) (string-append "-L" (native-runtime-dir) " -lkontinuum_substrate" (if (fx> (string-length %darwin-ld) 0) (string-append " " %darwin-ld) "")))
 
 (def (%ffi-row m) `(gxc: ,m "-cc-options" ,(%cc) "-ld-options" ,(%ld)))

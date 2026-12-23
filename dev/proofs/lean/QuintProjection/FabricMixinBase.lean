@@ -380,7 +380,8 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "pdSeqRelayGatherFaults", ty := .int, init := .int 0 },
           { name := "seqlockTornOrOversubFaults", ty := .int, init := .int 0 },
           { name := "stripedBorrowMigrationFaults", ty := .int, init := .int 0 },
-          { name := "splitLeaseOrphanFrames", ty := .int, init := .int 0 } ],
+          { name := "splitLeaseOrphanFrames", ty := .int, init := .int 0 },
+          { name := "shardedCreditOrBorrowWriteFaults", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "postBatchedDoorbell",
             params := [{ name := "batchN", ty := .int, domain := .setLit [.int 4, .int 16, .int 32] }],
@@ -430,7 +431,9 @@ def roceIbFabricMixin : QntSpec.Mixin :=
           { name := "stepStripedBorrowMigrationAndZeroAllocRelay",
             updates := [("stripedBorrowMigrationFaults", .int 0)] },
           { name := "stepSingleLeaseEndToEndRelay",
-            updates := [("splitLeaseOrphanFrames", .int 0)] } ],
+            updates := [("splitLeaseOrphanFrames", .int 0)] },
+          { name := "stepShardedCreditAndBorrowWrite",
+            updates := [("shardedCreditOrBorrowWriteFaults", .int 0)] } ],
       QntSpec.addInvariants
         [ { name := "invRoceZeroPfcAndDoorbellAmortized",
             expr := .conj
@@ -451,6 +454,7 @@ def roceIbFabricMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "seqlockTornOrOversubFaults") (.int 0),
                 QntExpr.eq (v "stripedBorrowMigrationFaults") (.int 0),
                 QntExpr.eq (v "splitLeaseOrphanFrames") (.int 0),
+                QntExpr.eq (v "shardedCreditOrBorrowWriteFaults") (.int 0),
                 QntExpr.ge (v "rocePendingWrs") (.int 0),
                 QntExpr.eq (QntExpr.add (v "roceWrsPosted") (v "rocePendingWrs")) (v "roceSubmittedWrs"),
                 QntExpr.le (v "roceDoorbells") (v "roceWrsPosted") ] } ] ]

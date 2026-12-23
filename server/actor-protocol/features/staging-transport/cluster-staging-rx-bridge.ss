@@ -84,9 +84,14 @@
   id: tao3k/kontinuum#cluster-staging-pd-relay-result
   final: #t)
 
-;; Lock-free 256-slot thread-hash-striped scratch pool + 32-slot reusable relay workbooks (`0` OS mutexes).
-(def +relay-scratch-pool-cap+ 256) (def +relay-scratch-pool-mask+ 255)
-(def +relay-wb-pool-cap+ 32) (def +relay-wb-max-cnt+ 32)
+;; Topology-derived power-of-two scratch & relay workbook pools (`0` hardcoded core/pool counts, `0` OS mutexes).
+(def (%relay-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
+(def +relay-scratch-pool-cap+ (%relay-pow2-cap (fx* 16 (##current-vm-processor-count)) 64 1024))
+(def +relay-scratch-pool-mask+ (fx- +relay-scratch-pool-cap+ 1))
+(def +relay-wb-pool-cap+ (%relay-pow2-cap (fx* 2 (##current-vm-processor-count)) 8 128))
+(def +relay-wb-pool-mask+ (fx- +relay-wb-pool-cap+ 1))
+(def +relay-wb-max-cnt+ +staging-batch-max-wrs+)
 (def (%make-fxbox-vec (n : :fixnum)) => :vector
   (let ((v (make-vector n #f)))
     (let lp ((i 0)) (when (fx< i n) (vector-set! v i (make-atomic-fxbox 0)) (lp (fx+ i 1))))
@@ -108,11 +113,11 @@
 (def (%acquire-relay-wb! (cnt : :fixnum))
   (if (##fx> cnt +relay-wb-max-cnt+)
     (values (%new-relay-wb cnt) -1)
-    (let ((start (##fxand (:- (eq?-hash (current-thread)) :fixnum) 31)))
+    (let ((start (##fxand (:- (eq?-hash (current-thread)) :fixnum) +relay-wb-pool-mask+)))
       (let scan ((step 0))
         (if (##fx>= step +relay-wb-pool-cap+)
           (values (%new-relay-wb cnt) -1)
-          (let* ((idx (##fxand (##fx+ start step) 31))
+          (let* ((idx (##fxand (##fx+ start step) +relay-wb-pool-mask+))
                  (bf  (:- (##vector-ref %relay-wb-busy idx) AtomicFxBox)))
             (if (fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
               (values (:- (##vector-ref %relay-wb-bufs idx) relay-workbook) idx)

@@ -17,7 +17,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
-        :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-cacheline-bytes)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
                  +kv-codec-hdr-bytes+ staging-kv-header-valid? staging-kv-decode-into!)
@@ -40,8 +40,11 @@
         staging-rx-verify-and-decode-frames-batch!
         staging-rx-rehydrate-from-endpoint-batch!)
 
+(def (%rx-pow2-cap (tgt : :fixnum) (lo : :fixnum) (hi : :fixnum)) => :fixnum
+  (let ((c (fxmax lo (fxmin hi tgt)))) (let lp ((p lo)) (if (##fx>= p c) p (lp (##fxarithmetic-shift-left p 1))))))
 (def +staging-rx-batch-max-frames+ 32)
-(def +rx-workbook-pool-cap+        64)
+(def +rx-workbook-pool-cap+        (%rx-pow2-cap (fx* 2 (##current-vm-processor-count)) 8 128))
+(def +rx-workbook-pool-mask+       (fx- +rx-workbook-pool-cap+ 1))
 (def +rx-dedup-ring-mask+        1023)
 (def +rx-scratch-slab-bytes+    65616)
 
@@ -80,12 +83,19 @@
    (cbufs    : :vector)    ; compacted non-deduped commit buffers for single-lock batch alloc+write
    (clens    : :s32vector) ; compacted decoded lengths
    (cidxs    : :s32vector) ; compacted output indices into `slab-ids`
-   (cbids    : :s32vector)) ; compacted allocated Plane-A slab IDs
+   (cbids    : :s32vector) ; compacted allocated Plane-A slab IDs
+   (pool-slot : :fixnum))
   id: tao3k/kontinuum#staging-rx-workbook
   final: #t)
 
-(def %rx-wb-pool-q      (make-lf-queue))
-(def %rx-wb-pooled-af   (make-atomic-fxbox 0))
+(def %rx-wb-slots       (make-vector +rx-workbook-pool-cap+ #f))
+(def %rx-wb-busy        (make-vector +rx-workbook-pool-cap+ #f))
+(let ((clw (fxmax 8 (fxquotient (fxmax 64 (host-hw-cacheline-bytes)) 8))))
+  (let init-rx ((i 0))
+    (when (fx< i +rx-workbook-pool-cap+)
+      (let* ((cell (##still-copy (make-vector clw 0))) (b (##still-copy (make-atomic-fxbox 0))))
+        (##unchecked-structure-set! b cell 1 #f #f) (vector-set! %rx-wb-busy i (:- b AtomicFxBox)))
+      (init-rx (fx+ i 1)))))
 (def %rx-wb-hits-af     (make-atomic-fxbox 0))
 (def %rx-wb-misses-af   (make-atomic-fxbox 0))
 (def %rx-smp-active-af  (make-atomic-fxbox 0))
@@ -114,20 +124,30 @@
       (slice-fn 0 k)))
   (void))
 
-(def (%new-rx-workbook) => staging-rx-workbook
+(def (%new-rx-workbook (slot : :fixnum := -1)) => staging-rx-workbook
   (make-staging-rx-workbook
     (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 0)
     (make-s32vector 32 0) (make-s32vector 32 0) (make-vector 32 0)
     (make-vector 32 #f) (make-u8vector 32 0) (make-vector 32 #f) (make-u8vector 32 0)
-    (make-vector 32 #f) (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 -1)))
+    (make-vector 32 #f) (make-s32vector 32 0) (make-s32vector 32 0) (make-s32vector 32 -1) slot))
 
+;; Lock-free 32-slot 128B-isolated thread-hash-striped RX workbook pool (0 `LFQueue` contention).
 (def (%acquire-rx-workbook!) => staging-rx-workbook
-  (let-values (((ok? raw) (lf-queue-try-dequeue! %rx-wb-pool-q)))
-    (if ok?
-      (begin (atomic-fxbox-fetch-add! %rx-wb-pooled-af -1 (memory-order relaxed))
-             (atomic-fxbox-fetch-add! %rx-wb-hits-af 1 (memory-order relaxed))
-             (:- raw staging-rx-workbook))
-      (begin (atomic-fxbox-fetch-add! %rx-wb-misses-af 1 (memory-order relaxed)) (%new-rx-workbook)))))
+  (let ((start (##fxand (:- (eq?-hash (current-thread)) :fixnum) +rx-workbook-pool-mask+)))
+    (let scan ((step 0)) => staging-rx-workbook
+      (if (##fx>= step +rx-workbook-pool-cap+)
+        (begin (atomic-fxbox-fetch-add! %rx-wb-misses-af 1 (memory-order relaxed)) (%new-rx-workbook -1))
+        (let* ((idx (##fxand (##fx+ start step) +rx-workbook-pool-mask+))
+               (bf  (:- (##vector-ref %rx-wb-busy idx) AtomicFxBox)))
+          (if (##fx= (atomic-fxbox-compare-and-swap! bf 0 1 (memory-order acquire-release)) 0)
+            (let ((cur (##vector-ref %rx-wb-slots idx)))
+              (if (staging-rx-workbook? cur)
+                (begin (atomic-fxbox-fetch-add! %rx-wb-hits-af 1 (memory-order relaxed)) (:- cur staging-rx-workbook))
+                (let ((fresh (%new-rx-workbook idx)))
+                  (##vector-set! %rx-wb-slots idx fresh)
+                  (atomic-fxbox-fetch-add! %rx-wb-misses-af 1 (memory-order relaxed))
+                  fresh)))
+            (scan (##fx+ step 1))))))))
 
 (def (%release-rx-workbook! (wb : staging-rx-workbook)) => :void
   (using (w wb :- staging-rx-workbook)
@@ -135,18 +155,21 @@
       (when (##fx< i 32)
         (##vector-set! w.fbufs i #f) (##vector-set! w.dbufs i #f)
         (##vector-set! w.cbufs i #f) (##vector-set! w.eseqs i 0)
-        (clr (##fx+ i 1)))))
-  (let cas-lp ()
-    (let ((cur (atomic-fxbox-ref %rx-wb-pooled-af (memory-order acquire))))
-      (when (fx< cur +rx-workbook-pool-cap+)
-        (if (fx= (atomic-fxbox-compare-and-swap! %rx-wb-pooled-af cur (fx+ cur 1) (memory-order acquire-release)) cur)
-          (lf-queue-enqueue! %rx-wb-pool-q wb) (cas-lp)))))
+        (clr (##fx+ i 1))))
+    (when (and (##fx>= w.pool-slot 0) (##fx< w.pool-slot +rx-workbook-pool-cap+))
+      (atomic-fxbox-set! (:- (##vector-ref %rx-wb-busy w.pool-slot) AtomicFxBox) 0 (memory-order release))))
   (void))
 
 (def (staging-rx-workbook-pool-stats) => :list
-  `((pooled . ,(atomic-fxbox-ref %rx-wb-pooled-af (memory-order acquire)))
-    (hits . ,(atomic-fxbox-ref %rx-wb-hits-af (memory-order acquire)))
-    (misses . ,(atomic-fxbox-ref %rx-wb-misses-af (memory-order acquire)))))
+  (let ((pooled (let lp ((i 0) (c 0))
+                  (if (##fx>= i +rx-workbook-pool-cap+) c
+                    (lp (##fx+ i 1)
+                        (if (and (staging-rx-workbook? (##vector-ref %rx-wb-slots i))
+                                 (##fx= (atomic-fxbox-ref (:- (##vector-ref %rx-wb-busy i) AtomicFxBox) (memory-order acquire)) 0))
+                          (##fx+ c 1) c))))))
+    `((pooled . ,pooled)
+      (hits . ,(atomic-fxbox-ref %rx-wb-hits-af (memory-order acquire)))
+      (misses . ,(atomic-fxbox-ref %rx-wb-misses-af (memory-order acquire))))))
 
 (defrules %rx-u32 ()
   ((_ u off)
