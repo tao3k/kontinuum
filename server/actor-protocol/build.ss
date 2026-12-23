@@ -23,6 +23,7 @@
         "features/staging-transport/nm-async-scheduler"
         "features/staging-transport/ensemble-wire-adapter"
         "features/staging-transport/pd-staging-handoff"
+        "features/staging-transport/batch-direct-tx"
         "features/staging-transport/batch-stream"
         "features/staging-transport/batch-rx-stream"
         "features/staging-transport/pd-tree-race"

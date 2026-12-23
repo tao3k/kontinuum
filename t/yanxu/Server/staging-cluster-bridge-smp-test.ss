@@ -25,7 +25,9 @@
                  interconnect-ep-read-slice!
                  interconnect-ep-read-doorbell-stats
                  interconnect-ep-close!
-                 register-blind-interconnect-port-capability!)
+                 register-blind-interconnect-port-capability!
+                 make-hermetic-blind-interconnect-port-capability
+                 with-blind-interconnect-port-capability)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
                  probe-native-interconnect-caps
                  make-native-blind-interconnect-port-capability
@@ -926,8 +928,9 @@
                   (check seen-first => #x60)
                   (check verify-ok-before => #t)
                   (check verify-ok-after => #f))
-                ;; Pre-post Seqlock fence in `batch-stream.ss`: abort with 0 doorbells when verify-fn returns `#f`!
-                (let* ((fep (staging-transport-endpoint-fast-ep (staging-ensemble-wire-transport-staging-ep tr)))
+                ;; Pre-post Seqlock fence in `batch-direct-tx.ss`: abort with 0 doorbells & 0 leaked TX slots!
+                (let* ((sep (staging-ensemble-wire-transport-staging-ep tr))
+                       (fep (staging-transport-endpoint-fast-ep sep))
                        (sl4 (vector (make-u8vector 4096 #x11) (make-u8vector 4096 #x22))))
                   (let-values (((db0 wr0 _cf0) (interconnect-ep-read-doorbell-stats fep)))
                     (let ((br-retry (staging-wire-transport-send-encoded-kv-batch!
@@ -936,7 +939,41 @@
                       (let-values (((db1 wr1 _cf1) (interconnect-ep-read-doorbell-stats fep)))
                         (check (staging-batch-tx-receipt-status br-retry) => 'fail-closed-seqlock-retry)
                         (check db1 => db0)
-                        (check wr1 => wr0)))))
+                        (check wr1 => wr0)
+                        (let ((st (staging-transport-stats sep)))
+                          (check (cdr (assq 'inflight-tickets st)) => 0)
+                          (check (cdr (assq 'inflight-arena-slots st)) => 0))))))
+                ;; (f) Single-pass direct-into-ring TX (`0` `tx-scratch-pool` acquires on `sbuf`-backed ring!) +
+                ;;     10-QP overflow direct IP-escape (`0` fast doorbells, `0` leaked TX slots/tickets).
+                (with-blind-interconnect-port-capability
+                  (make-hermetic-blind-interconnect-port-capability)
+                  (lambda ()
+                    (let* ((tr-sb  (create-staging-ensemble-wire-transport "did:kont:direct-sbuf"))
+                           (sep-sb (staging-ensemble-wire-transport-staging-ep tr-sb))
+                           (txp0   (cdr (assq 'tx-scratch-pool (staging-wire-transport-stats tr-sb))))
+                           (h0     (+ (cdr (assq 'hits txp0)) (cdr (assq 'misses txp0))))
+                           (sl8    (make-vector 8 (make-u8vector 2048 #x33)))
+                           (br-f   (staging-wire-transport-send-encoded-kv-batch!
+                                     tr-sb "did:kont:rel-dec" "rel-dec" "direct-sbuf" 2 0 'calm sl8 0 0 8 #f))
+                           (br-q   (staging-wire-transport-send-encoded-kv-batch!
+                                     tr-sb "did:kont:rel-dec" "rel-dec" "direct-qp12" 3 0 'calm sl8 0 12 8 #f))
+                           (br-sl  (staging-wire-transport-send-encoded-kv-batch!
+                                     tr-sb "did:kont:rel-dec" "rel-dec" "direct-seqlock" 4 0 'zero-ulp-exact sl8
+                                     0 0 8 #f #f #f 8 #f -1 (lambda () #f)))
+                           (txp1   (cdr (assq 'tx-scratch-pool (staging-wire-transport-stats tr-sb))))
+                           (h1     (+ (cdr (assq 'hits txp1)) (cdr (assq 'misses txp1))))
+                           (st     (staging-transport-stats sep-sb)))
+                      (check (staging-batch-tx-receipt-status br-f) => 'ok-chained-fast)
+                      (check (staging-batch-tx-receipt-fast-blocks br-f) => 8)
+                      (check (staging-batch-tx-receipt-status br-q) => 'ok-ip-escape)
+                      (check (staging-batch-tx-receipt-ip-escaped-blocks br-q) => 8)
+                      (check (staging-batch-tx-receipt-doorbells-rung br-q) => 0)
+                      (check (staging-batch-tx-receipt-status br-sl) => 'fail-closed-seqlock-retry)
+                      (check (staging-batch-tx-receipt-doorbells-rung br-sl) => 0)
+                      (check (- h1 h0) => 0)
+                      (check (cdr (assq 'inflight-tickets st)) => 0)
+                      (check (cdr (assq 'inflight-arena-slots st)) => 0)
+                      (close-staging-ensemble-wire-transport! tr-sb))))
                 ;; 8-thread topology-sharded slab pool + 3-state `released-b` (`0->1` fast vs `0->2->1` fork) stress!
                 (let ((sh-arena (emmu-arena-create 256 256)))
                   (with-cleanup-fast

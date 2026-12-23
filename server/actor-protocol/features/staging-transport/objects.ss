@@ -57,7 +57,7 @@
   (struct-out staging-sigma-recovery)
   create-staging-transport-endpoint
   close-staging-transport-endpoint!
-  staging-transport-send-capsule!
+  staging-transport-send-capsule! staging-transport-send-via-ip-escape!
   staging-transport-admit-rx-frame!
   staging-transport-publish-sigma-cut!
   staging-transport-recover-sigma-cut
@@ -224,7 +224,7 @@
               ((fx>= attempt +nm-coop-max-yields+) -1)
               (else (thread-yield!) (lp (fx+ attempt 1))))))))))
 
-(def (%send-via-ip-escape!
+(def (staging-transport-send-via-ip-escape!
        (e : staging-transport-endpoint)
        (bucket-cls : :fixnum) (kind : :fixnum) (peer-slot : :fixnum)
        (ucan-slot : :fixnum) (epoch-seq : :integer) (risk-mnats : :integer)
@@ -288,7 +288,7 @@
            (if (fx< off 0)
              (begin
                (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
-               (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+               (staging-transport-send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                      payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
                                      'ok-ip-deflected payload-off))
              (let ((tkt (oneshot-ticket-acquire! e.ticket-bank)))
@@ -296,7 +296,7 @@
                  (begin
                    (staging-arena-release-tx-offset! e.fast-geometry b-cls off)
                    (atomic-fxbox-fetch-add! e.ip-deflect-qp-af 1 (memory-order relaxed))
-                   (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+                   (staging-transport-send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                          payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
                                          'ok-ip-deflected payload-off))
                  (let ((hdr-base (fxarithmetic-shift-left (oneshot-ticket-slot tkt) 6))
@@ -338,7 +338,7 @@
                                   (make-staging-tx-receipt 'fail-closed-integrity 'rejected b-cls off flen epoch-seq)))))))
                      (if (staging-tx-receipt? fast-rcpt)
                        (:- fast-rcpt staging-tx-receipt)
-                       (%send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
+                       (staging-transport-send-via-ip-escape! ep b-cls kind peer-slot ucan-slot epoch-seq risk-mnats
                                              payload-u8 payload-len fnv merkle-spine-lo merkle-dirty-lo
                                              (:- deflect-status :symbol) payload-off)))))))))))))
 

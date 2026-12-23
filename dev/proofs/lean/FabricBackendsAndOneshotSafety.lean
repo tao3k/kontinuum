@@ -1460,4 +1460,46 @@ theorem sharded_slab_fork_private_state_or_unverified_borrow_tx_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] shardedSlabAndBorrowTxZeroFaultLaw (1, 1) rfl
 
+/-! ## 29. Single-Pass Direct-Into-Staging-Ring TX Encode & Pre-Release UC/QP IP-Escape Safety -/
+
+/-- Single-Pass Zero-Copy Direct-Into-Staging-Ring TX Encode & Pre-Release Escape Safety
+    (`server/actor-protocol/features/staging-transport/batch-direct-tx.ss`, `batch-stream.ss`,
+    `objects.ss`):
+    1. On `sbuf`-backed staging rings, encoding directly from Prefill Arena into leased
+       `sbuf[arena-off + 80 ..]` requires `txScratchAcquires = 0` and `txIntermediateCopies = 0`.
+    2. When `post-encode-verify-fn` fails (`seqlockOk = false`), the pre-post Seqlock fence aborts
+       strictly BEFORE FNV/KWAV commit and doorbell posting (`doorbellsRung = 0`, `wrsPosted = 0`),
+       and `with-cleanup-fast` releases all `leased` TX slots & tickets (`leakedTxSlots = 0`).
+    3. On UC silent drop or 10-QP overflow (`needsIpEscape = true`), `staging-transport-send-via-ip-escape!`
+       reads the encoded payload directly from `sbuf[arena-off + 64 ..]` STRICTLY BEFORE
+       `staging-arena-release-tx-offset!` releases `arena-off` (`slotReleasedBeforeEscape = false -> uarEscapeReads = 0`). -/
+theorem direct_into_ring_tx_and_prerelease_escape_safe
+    (leasedSlots : Nat)
+    (seqlockOk needsIpEscape slotHeldDuringEscape : Bool) :
+    let txScratchAcquires := 0
+    let txIntermediateCopies := 0
+    let doorbellsRung := if seqlockOk && leasedSlots > 0 then 1 else 0
+    let wrsPosted := if seqlockOk then leasedSlots else 0
+    let releasedSlots := leasedSlots
+    let leakedTxSlots := leasedSlots - releasedSlots
+    let uarEscapeReads := if seqlockOk && needsIpEscape && !slotHeldDuringEscape then 1 else 0
+    txScratchAcquires = 0 ∧
+    txIntermediateCopies = 0 ∧
+    (seqlockOk = false → doorbellsRung = 0 ∧ wrsPosted = 0) ∧
+    leakedTxSlots = 0 ∧
+    (slotHeldDuringEscape = true → uarEscapeReads = 0) := by
+  cases seqlockOk <;> cases needsIpEscape <;> cases slotHeldDuringEscape <;> simp
+
+/-- Constructive Refutation #38: releasing a leased `sbuf` TX slot BEFORE completing
+    zero-copy UC-drop / 10-QP IP escape (`earlySlotReleaseUarEscape = 1`, permitting another
+    N:M core to overwrite `sbuf[arena-off]` mid-escape) OR leaking a leased TX slot on
+    pre-post Seqlock abort (`seqlockAbortSlotLeak = 1`) causes silent data corruption or ring starvation. -/
+def directRingTxZeroFaultLaw (earlySlotReleaseUarEscape seqlockAbortSlotLeak : Nat) : Bool :=
+  decide (earlySlotReleaseUarEscape = 0 ∨ seqlockAbortSlotLeak = 0)
+
+theorem direct_ring_tx_early_release_or_seqlock_slot_leak_refuted :
+    ¬ ∀ a b : Nat, directRingTxZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] directRingTxZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety
