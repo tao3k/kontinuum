@@ -47,6 +47,7 @@
         "features/org-gql-context/org-metadata-ssot"
         "features/org-gql-context/org-temporal-memory-dsl"
         "features/org-gql-context/org-elements-sexpr-search"
+        "features/org-gql-context/org-multi-doc-epistemic-corpus"
         "features/org-gql-context/uncompressed-kv-precision-search"
         "features/org-gql-context/org-symbiotic-enrich-persistence"
         "features/org-gql-context/org-homoiconic-dsl-ssot"

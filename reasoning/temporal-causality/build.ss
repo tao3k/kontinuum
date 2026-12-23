@@ -50,6 +50,7 @@
         "think-risk-semiring"
         "think-deduction"
         "think-stream"
+        "beyond-transformer-deliberation"
         "features/declarative-operator/types"
         "types"
         "features/declarative-operator/objects"
