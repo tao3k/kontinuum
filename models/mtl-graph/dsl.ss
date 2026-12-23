@@ -36,7 +36,8 @@
         :tao3k/kontinuum/runtime/wavefront/per-expert-sliced-driver
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
-                 +oopp-prefill-rc-timeout+ oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
+                 +oopp-prefill-rc-timeout+ oopp-run-prefill-wave! oopp-run-prefill-chunks-async!
+                 current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window)
         (only-in :tao3k/kontinuum/std/decoding/objects
                  dyadic-small-delta-prefill-chunks
                  dyadic-prefill-decompose)
@@ -598,9 +599,44 @@
             (when mtp ((vector-ref mtp 2) eff-pids))))
         (let* ((mtp    (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
+               (eff-s32 (if mtp-pf
+                          (let ((v (make-s32vector n 0)))
+                            (let lp-v ((xs eff-pids) (i 0))
+                              (when (and (pair? xs) (< i n))
+                                (s32vector-set! v i (car xs))
+                                (lp-v (cdr xs) (+ i 1))))
+                            v)
+                          '#s32()))
+               (mtp-synced-end st)
+               (outer-pc-hook (current-oopp-post-chunk-hook))
+               (outer-pc-win  (current-oopp-post-chunk-tail-window))
+               ;; `SMH-3b`: Uncompacted per-chunk zero-hole `blk.N` prompt KV sync!
+               ;; Syncs every uncompacted prefill chunk `[c0 .. c0 + cb)` into `blk.N`
+               ;; immediately while `main-b-h4[0..cb-1]` is live, eliminating multi-chunk
+               ;; zero-KV softmax dilution on 4K+ prompts while falling back to the
+               ;; Lean-proven `<= 32` tail sync whenever `gpu-prog-oopp-compacted?` is `#t`.
+               (mtp-pc-hook
+                 (and mtp-pf
+                      (lambda (p c0 cb _tot-pf)
+                        (when outer-pc-hook (outer-pc-hook p c0 cb _tot-pf))
+                        (when (and (not (gpu-prog-oopp-compacted? p)) (> cb 0))
+                          (let* ((end-p (+ c0 cb))
+                                 (mc    (if (and (>= n 2) (< c0 (- n 1)))
+                                          (min cb (max 0 (- (- n 2) c0)))
+                                          0))
+                                 (lslot (if (>= end-p tot) (- cb 1) -1)))
+                            (if (> mc 0)
+                              (let ((min2 (make-s32vector mc 0)))
+                                (do ((j 0 (+ j 1))) ((>= j mc))
+                                  (s32vector-set! min2 j (s32vector-ref eff-s32 (+ c0 j 1))))
+                                (mtp-pf min2 mc c0 lslot 0))
+                              (when (>= lslot 0)
+                                (mtp-pf '#s32() 0 c0 lslot 0)))
+                            (set! mtp-synced-end (max mtp-synced-end end-p)))))))
                (sync-mtp-segment!
                  (lambda (seg-start seg-end)
-                   (when (and mtp-pf (> seg-end seg-start))
+                   (when (and mtp-pf (> seg-end seg-start)
+                              (or (gpu-prog-oopp-compacted? g) (< mtp-synced-end seg-end)))
                      (let* ((seg-len (- seg-end seg-start))
                             (csz     (max 1 (min 2048 (if (> (*prefill-chunk-size*) 0) (*prefill-chunk-size*) 1))))
                             (chunks  (plan-optimal-prefill-chunks seg-len csz))
@@ -620,13 +656,20 @@
                             (soff    (mtp-oopp-src-off comp? mc last-cb b-fin ecap))
                             (sc0     (max 0 (- (- seg-end 1) slen))))
                        (if (> slen 0)
-                         (let ((min2 (make-s32vector slen 0))
-                               (tail (take-range eff-pids (+ sc0 1) (+ sc0 1 slen))))
-                           (let lp ((xs tail) (j 0)) (when (and (pair? xs) (< j slen)) (s32vector-set! min2 j (car xs)) (lp (cdr xs) (+ j 1))))
+                         (let ((min2 (make-s32vector slen 0)))
+                           (do ((j 0 (+ j 1))) ((>= j slen))
+                             (s32vector-set! min2 j (s32vector-ref eff-s32 (+ sc0 j 1))))
                            (mtp-pf min2 slen sc0 lslot soff))
                          (mtp-pf '#s32() 0 sc0 lslot soff))))))
+               (run-pf-seg!
+                 (lambda (lo hi)
+                   (if mtp-pc-hook
+                     (parameterize ((current-oopp-post-chunk-hook mtp-pc-hook)
+                                    (current-oopp-post-chunk-tail-window (max outer-pc-win tot)))
+                       (model-session-prefill-delta! sess (take-range eff-pids lo hi) tot))
+                     (model-session-prefill-delta! sess (take-range eff-pids lo hi) tot))))
                (rc1 (if (> anc st)
-                      (model-session-prefill-delta! sess (take-range eff-pids st anc) tot)
+                      (run-pf-seg! st anc)
                       0)))
           (if (= rc1 +oopp-prefill-rc-timeout+)
             (begin
@@ -641,7 +684,7 @@
               (when (and snap-hook (not over?) (= (gpu-prog-pos g) anc))
                 (snap-hook))
               (let ((rc2 (if (> tot anc)
-                           (model-session-prefill-delta! sess (take-range eff-pids anc tot) tot)
+                           (run-pf-seg! anc tot)
                            0)))
                 (if (= rc2 +oopp-prefill-rc-timeout+)
                   (begin

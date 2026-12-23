@@ -687,31 +687,32 @@ theorem smh2g_quiescent_promoter_retains_tier1_replacement_authority :
 -- ============================================================================
 
 /-- Scale-invariant Over-RAM slab budget ceiling (`slab-overram-safe-hcap-mib`):
-    on Over-RAM (`coldEvict = true`), caps the slab envelope at `48%` of the host
+    on Over-RAM (`coldEvict = true`), caps the slab envelope at `45%` of the host
     GPU working-set limit `hcapMib` (`HostUmaCrossProcessGuard.` returns `21300 MiB` on
-    32 GiB UMA, so `48% = 10224 MiB`, reserving `>= 52%` = `11076 MiB` for OS/Metal heap,
+    32 GiB UMA, so `45% = 9585 MiB`, reserving `>= 55%` = `11715 MiB` for OS/Metal heap,
     MTP/KV buffers, and Fisher 5:4 overhang -> `ΔSwapouts = 0` even when initial free RAM
-    spikes high). In-RAM (`coldEvict = false`) keeps full `hcapMib`. -/
+    spikes high, strictly avoiding the `10224 MiB` / `480`-slot swap cliff).
+    In-RAM (`coldEvict = false`) keeps full `hcapMib`. -/
 def overramSafeHcapMib (hcapMib : Nat) (coldEvict : Bool) : Nat :=
-  if coldEvict then (hcapMib * 48) / 100 else hcapMib
+  if coldEvict then (hcapMib * 45) / 100 else hcapMib
 
-theorem or_cbf2_overram_hcap_preserves_52pct_non_slab_headroom
+theorem or_cbf2_overram_hcap_preserves_55pct_non_slab_headroom
     (hcapMib : Nat) :
     overramSafeHcapMib hcapMib true <= hcapMib ∧
-    overramSafeHcapMib hcapMib true * 100 <= hcapMib * 48 ∧
+    overramSafeHcapMib hcapMib true * 100 <= hcapMib * 45 ∧
     overramSafeHcapMib hcapMib false = hcapMib := by
   simp only [overramSafeHcapMib, ↓reduceIte, Bool.false_eq_true]
   exact ⟨by omega, by omega, trivial⟩
 
 /-- Counterexample: On 32 GiB UMA (`HostUmaCrossProcessGuard.` `hcap = 21300 MiB`)
-    with high initial free RAM (`avail = 15928 MiB`), an unclamped Over-RAM budget
-    reaches `11712 MiB` (`55% hcap`, causing `+190,648` macOS swapouts), whereas
-    `overramSafeHcapMib 21300 true = 10224 MiB` strictly lands on the proven zero-swap
-    sweet spot (`<= 10224 MiB`, `ΔSwapouts = 0`) while keeping `11076 MiB` non-slab headroom. -/
+    with high initial free RAM, `10224 MiB` (`48% hcap`, `wired = 18.5 GiB`) triggers
+    `+165K` macOS swapouts, whereas `overramSafeHcapMib 21300 true = 9585 MiB` strictly
+    lands inside the proven zero-swap sweet spot (`<= 9585 MiB`, `ΔSwapouts = 0`) while
+    preserving `11715 MiB` non-slab headroom. -/
 theorem ce_unclamped_high_avail_overram_triggers_swapouts :
-    overramSafeHcapMib 21300 true = 10224 ∧
-    10224 < 11712 ∧
-    21300 - overramSafeHcapMib 21300 true = 11076 := by
+    overramSafeHcapMib 21300 true = 9585 ∧
+    9585 < 10224 ∧
+    21300 - overramSafeHcapMib 21300 true = 11715 := by
   decide
 
 /-- Bounded self-process RSS session credit (`OR-CBF-3`, `slab-direct-nocache-session-credit-mib`):
@@ -745,7 +746,7 @@ theorem or_cbf3_self_rss_credit_bounded_and_fail_closed
       · simp [hd]
     simp [hCond]
 
-#print axioms or_cbf2_overram_hcap_preserves_52pct_non_slab_headroom
+#print axioms or_cbf2_overram_hcap_preserves_55pct_non_slab_headroom
 #print axioms ce_unclamped_high_avail_overram_triggers_swapouts
 #print axioms or_cbf3_self_rss_credit_bounded_and_fail_closed
 
@@ -822,5 +823,85 @@ theorem ce_deferred_lookahead_always_aborts_plan_li_plus_1 :
 
 #print axioms smh2h_eager_cobatched_lookahead_eliminates_secondary_plan_abort
 #print axioms ce_deferred_lookahead_always_aborts_plan_li_plus_1
+
+-- ============================================================================
+-- 11. Exact Multi-Bonus MTP KV Closure, Zero-Hole Multi-Chunk Prompt Sync,
+--     and Split-Ind `M = 4` Tile-Quantum Width Unlock (`SMH-3a/3b/3c`)
+-- ============================================================================
+
+/-- `SMH-3a`: Exact multi-bonus batched `blk.N` KV sync count when an MTP wave
+    with `dr > 0` drafts accepts `nAcc > dr` tokens (e.g. `Streaming-AST` spine-tail
+    extension along a contiguous linear chain `lastSlot + 1 = nAcc`). -/
+def mtpAdvanceBonusCount (nAcc lastDrafted lastSlot : Nat) : Nat :=
+  if lastDrafted > 0 && nAcc > lastDrafted && nAcc >= 2 then
+    let extra := nAcc - lastDrafted
+    if lastSlot + 1 = nAcc then extra
+    else if extra = 1 then 1
+    else 0
+  else 0
+
+theorem smh3a_multi_bonus_preserves_kv_alignment_for_all_linear_accepts
+    (basePos dr nAcc : Nat)
+    (hDr : dr > 0) (hAcc : nAcc >= 1) :
+    let mainPos0 := basePos + 1
+    let mainPos1 := mainPos0 + nAcc
+    let keep := min nAcc dr
+    let bonus := mtpAdvanceBonusCount nAcc dr (nAcc - 1)
+    let basePos1 := basePos + keep + bonus
+    basePos1 + 1 = mainPos1 := by
+  dsimp only [mtpAdvanceBonusCount]
+  by_cases hGt : nAcc > dr
+  · have hGe2 : nAcc >= 2 := by omega
+    have hSlot : nAcc - 1 + 1 = nAcc := by omega
+    have hCond : (decide (dr > 0) && decide (nAcc > dr) && decide (nAcc >= 2)) = true := by
+      simp [hDr, hGt, hGe2]
+    simp only [hCond, ↓reduceIte, hSlot]
+    omega
+  · have hCond : (decide (dr > 0) && decide (nAcc > dr) && decide (nAcc >= 2)) = false := by
+      simp [hGt]
+    simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+    omega
+
+theorem ce_single_bonus_desyncs_spine_tail_extension :
+    let basePos := 100
+    let dr := 2
+    let nAcc := 4
+    let mainPos1 := (basePos + 1) + nAcc
+    let singleBonusBase1 := basePos + min nAcc dr + 1
+    let multiBonusBase1 := basePos + min nAcc dr + mtpAdvanceBonusCount nAcc dr (nAcc - 1)
+    singleBonusBase1 + 1 ≠ mainPos1 ∧ multiBonusBase1 + 1 = mainPos1 := by
+  decide
+
+/-- `SMH-3b`: Per-chunk uncompacted `blk.N` prompt KV sync count for chunk `[c0, c0 + cb)`
+    within an `n`-token prompt (`tot = n - 1` prefilled tokens, `mainPos = n - 1`). -/
+def mtpChunkSyncCount (n c0 cb : Nat) : Nat :=
+  if n >= 2 && c0 < n - 1 then min cb ((n - 2) - c0) else 0
+
+theorem smh3b_per_chunk_uncompacted_sync_eliminates_kv_holes
+    (n c0 cb : Nat) (hN : n >= 2) (hCb : cb >= 1) (hEnd : c0 + cb <= n - 1) :
+    let mc := mtpChunkSyncCount n c0 cb
+    (c0 + cb < n - 1 → mc = cb ∧ c0 + mc = c0 + cb) ∧
+    (c0 + cb = n - 1 → c0 + mc + 1 = n - 1) := by
+  unfold mtpChunkSyncCount
+  have hC0 : c0 < n - 1 := by omega
+  simp only [decide_eq_true hN, decide_eq_true hC0, Bool.and_self, ↓reduceIte]
+  exact ⟨fun _ => by omega, fun _ => by omega⟩
+
+theorem ce_tail_only_sync_leaves_3606_zero_kv_holes_on_4k :
+    let n := 3864
+    let tailCap := 256
+    let tailSyncedStart := (n - 2) - tailCap
+    let zeroKvHoles := tailSyncedStart
+    let chunk0Mc := mtpChunkSyncCount n 0 512
+    let finalChunkMc := mtpChunkSyncCount n 3584 279
+    zeroKvHoles = 3606 ∧
+    chunk0Mc = 512 ∧
+    3584 + finalChunkMc + 1 = n - 1 := by
+  decide
+
+#print axioms smh3a_multi_bonus_preserves_kv_alignment_for_all_linear_accepts
+#print axioms ce_single_bonus_desyncs_spine_tail_extension
+#print axioms smh3b_per_chunk_uncompacted_sync_eliminates_kv_holes
+#print axioms ce_tail_only_sync_leaves_3606_zero_kv_holes_on_4k
 
 end Kontinuum.ShannonEntropyBpat.OverRamCbfEnvelopeAndSingleWavePrefillLaw

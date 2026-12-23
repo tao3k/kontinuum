@@ -42,6 +42,7 @@
   mtp-optimal-draft-topk
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
+  mtp-advance-bonus-count
   mtp-kv-aligned?
   mtp-b1-presync-required?
   mtp-batched-cb-count

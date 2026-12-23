@@ -686,15 +686,15 @@
       r)))
 
 ;; Scale-invariant Over-RAM GPU working-set budget ceiling (`OR-CBF-2` in
-;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`): reserves >= 52% of `hcap`
-;; (`21300 -> 10224 MiB` on 32 GiB UMA) for OS/Metal heap + MTP/KV + Fisher 5:4
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`): reserves >= 55% of `hcap`
+;; (`21300 -> 9585 MiB` on 32 GiB UMA) for OS/Metal heap + MTP/KV + Fisher 5:4
 ;; overhang on Over-RAM (`DeltaSwapouts = 0`), while leaving In-RAM untouched.
 (def (slab-overram-safe-hcap-mib
        (hcap-mib : :fixnum)
        (cold-evict? : :boolean)) => :fixnum
   (let ((h (fxmax 0 hcap-mib)))
     (if cold-evict?
-      (fxquotient (fx* h 48) 100)
+      (fxquotient (fx* h 45) 100)
       h)))
 
 ;; Bounded self-process RSS session credit (`OR-CBF-3`): credits only THIS worker's

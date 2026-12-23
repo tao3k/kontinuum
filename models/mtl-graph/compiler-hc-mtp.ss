@@ -35,6 +35,7 @@
   mtp-optimal-draft-topk
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
+  mtp-advance-bonus-count
   mtp-kv-aligned?
   mtp-b1-presync-required?
   mtp-batched-cb-count
@@ -88,6 +89,20 @@
 ;; returns `#f`, eliminating both duplicate `(h_P, t_{P+1})` KV writes and `B = 1` stalls!
 (def (mtp-advance-bonus-required? (n-acc : :fixnum) (last-drafted : :fixnum)) => :boolean
   (and (fx> last-drafted 0) (fx> n-acc last-drafted) (fx>= n-acc 2)))
+
+;; Pure Lean-bound Exact Multi-Bonus Batched MTP Advance Count (`SMH-3a`):
+;; When `dr > 0` and target accepts `n-acc > dr` (`n-acc >= 2`) along a contiguous linear
+;; chain (`last-slot == n-acc - 1`, e.g. `Streaming-AST` spine-tail extension), sync ALL
+;; `extra = n-acc - dr` remaining accepted positions in ONE batched `cb = extra` CB,
+;; preserving `base-pos' + 1 == main-pos'` for EVERY `n-acc >= 1` (`0` permanent KV desyncs!).
+(def (mtp-advance-bonus-count (n-acc : :fixnum) (last-drafted : :fixnum) (last-slot : :fixnum)) => :fixnum
+  (if (mtp-advance-bonus-required? n-acc last-drafted)
+    (let ((extra (fx- n-acc last-drafted)))
+      (cond
+        ((fx= last-slot (fx- n-acc 1)) extra)
+        ((fx= extra 1) 1)
+        (else 0)))
+    0))
 
 ;; Pure Lean-bound Inductive MTP KV Alignment Invariant
 ;; (`Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety.lean` Section 3):
@@ -427,25 +442,41 @@
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np0  (min (- max-seq-len 2) (+ bp0 keep)))
                        (dakb (mtp-optimal-draft-topk (*mtp-draft-topk*) top-k over-ram?)))
-                  ;; Only run the synchronous bonus KV sync (`run_lm=0`) when a speculative MTP
-                  ;; wave (`dr > 0`) accepted ALL drafts plus the bonus token (`n-acc > dr >= 1`);
-                  ;; NEVER run on `B = 1` (`dr == 0`) waves (zero duplicate KV & zero `B=1` stall!).
-                  (let ((bonus
-                          (if (and (mtp-advance-bonus-required? n-acc dr) (< (+ np0 2) max-seq-len)
-                                   (pair? rest) (pair? (car rest)) (>= (length (car rest)) n-acc))
-                            (let* ((toks (car rest))
-                                   (prev-tok (if (>= n-acc 2) (list-ref toks (- n-acc 2)) (car toks)))
-                                   (prev-slot (max 0 (- last-slot 1))))
-                              (s32vector-set! tok1-s32 0 prev-tok)
-                              (gpu-prog-set-pos! mg np0)
-                              (mg-copy-buf! main-g main-b-h4 (* prev-slot CH-bytes) mg b-h4-in 0 CH-bytes)
-                              (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
-                                     (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 np0 0 dakb) -1))
-                                     (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
-                                     (_rl (gpu-prog-release-tickets! mg))
-                                     (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
-                                (if (= rc2 0) 1 0)))
-                            0)))
+                  ;; `SMH-3a`: Sync ALL `bc = mtp-advance-bonus-count(n-acc, dr, last-slot)`
+                  ;; remaining accepted positions in ONE single batched `blk.N` CB (`run_lm=0`)
+                  ;; whenever `dr > 0` and `n-acc > dr` (including `Streaming-AST` spine-tail
+                  ;; extensions `n-acc >= dr + 2`), preserving `base-pos' + 1 == main-pos'`!
+                  ;; NEVER runs on `B = 1` (`dr == 0`) waves (`0` duplicate KV & `0` `B=1` stall).
+                  (let* ((raw-bc (mtp-advance-bonus-count n-acc dr last-slot))
+                         (bc     (min raw-bc
+                                      (max 0 (- (- max-seq-len 2) np0))
+                                      (max 1 (gpu-prog-batch-cap mg))))
+                         (bonus
+                           (if (and (> bc 0)
+                                    (pair? rest) (pair? (car rest)) (>= (length (car rest)) n-acc))
+                             (let* ((toks      (car rest))
+                                    (linear?   (= last-slot (- n-acc 1)))
+                                    (src-slot  (if linear? (max 0 (- dr 1)) (max 0 (- last-slot 1))))
+                                    (t-start   (if linear? (max 0 (- dr 1)) (max 0 (- n-acc 2))))
+                                    (in-s32    (if (= bc 1) tok1-s32 (make-s32vector bc 0)))
+                                    (out-b     (if (= bc 1) out1-s32 (make-s32vector bc -1))))
+                               (if (= bc 1)
+                                 (s32vector-set! in-s32 0 (list-ref toks t-start))
+                                 (let lp-t ((xs (let drp ((ys toks) (k t-start))
+                                                  (if (or (<= k 0) (null? ys)) ys (drp (cdr ys) (- k 1)))))
+                                            (j 0))
+                                   (when (and (pair? xs) (< j bc))
+                                     (s32vector-set! in-s32 j (car xs))
+                                     (lp-t (cdr xs) (+ j 1)))))
+                               (gpu-prog-set-pos! mg np0)
+                               (mg-copy-buf! main-g main-b-h4 (* src-slot CH-bytes) mg b-h4-in 0 (* bc CH-bytes))
+                               (let* ((rc0 (gpu-prog-begin-wave! mg in-s32 bc 0 #f))
+                                      (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops bc np0 0 dakb) -1))
+                                      (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                      (_rl (gpu-prog-release-tickets! mg))
+                                      (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg bc 0 1 out-b st4) -1)))
+                                 (if (= rc2 0) bc 0)))
+                             0)))
                     (atomic-box-update! base-pos-box
                       (lambda (cur) (min (- max-seq-len 2) (+ cur keep bonus))))
                     (atomic-box-set! last-slot-box (max 0 last-slot))
