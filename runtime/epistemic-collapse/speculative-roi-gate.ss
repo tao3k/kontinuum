@@ -424,10 +424,10 @@
     (else 'none)))
 
 ;; Pure Lean-bound Assumption-Free Empirical Direct-Microsecond Renewal-Reward MTP Horizon
-;; (`shannonMtpDirectUsOptimalWidth` in `ShannonMtpHorizonAndStagingRingLaw.lean`):
+;; (`shannonMtpDirectUsOptimalWidth` in `ShannonMtpHorizonAndStagingRingLaw.lean`, `SMH-12`):
 ;; compares empirical per-width accepted yield `e2-m/e3-m/e4-m` (milli-tokens) directly
-;; against empirical wave latencies `t2-us/t3-us/t4-us` (us), eliminating both `b1-cal? = #f`
-;; blindness and the falsified geometric `p_2 = p_1^2` assumption on 1-layer MTP sidecars.
+;; against empirical wave latencies `t2-us/t3-us/t4-us` (us) via global argmax across `{2, 3, 4}`,
+;; never letting a non-convex `B = 3` dip mask a strictly superior aligned `M = 4` (`B = 4`) quantum!
 (def (shannon-mtp-adaptive-verify-width-direct-us
        (p-bp : :fixnum)
        (e2-m : :fixnum)
@@ -440,20 +440,24 @@
        (max-rollout : :fixnum)) => :fixnum
   (let* ((eff-hw (fxmax 1 hw-cap))
          (max-w  (fxmin (fxmax 0 max-rollout) (fx- eff-hw 1)))
-         (eff-p  (fxmax 0 (fxmin 10000 p-bp))))
+         (eff-p  (fxmax 0 (fxmin 10000 p-bp)))
+         (has3?  (and (fx> t3-us 0) (fx> e3-m 0)))
+         (has4?  (and (fx>= max-w 3) (fx> t4-us 0) (fx> e4-m 0))))
     (cond
       ((fx<= max-w 0) 1)
       ((or (fx= max-w 1) (fx<= t2-us 0) (fx<= e2-m 0)) 2)
-      ((or (fx<= t3-us 0) (fx<= e3-m 0))
+      ((and (not has3?) (not has4?))
        (if (fx>= eff-p 7500) 3 2))
-      ((> (* e3-m t2-us) (* e2-m t3-us))
-       (if (fx>= max-w 3)
-         (cond
-           ((or (fx<= t4-us 0) (fx<= e4-m 0)) (if (fx>= eff-p 8500) 4 3))
-           ((> (* e4-m t3-us) (* e3-m t4-us)) 4)
-           (else 3))
-         3))
-      (else 2))))
+      ((and (fx>= max-w 3) (not has4?) (fx>= eff-p 8500))
+       4)
+      (else
+       (let* ((use3? (and has3? (> (* e3-m t2-us) (* e2-m t3-us))))
+              (bw    (if use3? 3 2))
+              (be    (if use3? e3-m e2-m))
+              (bt    (if use3? t3-us t2-us)))
+         (if (and has4? (> (* e4-m bt) (* be t4-us)))
+           4
+           bw))))))
 
 ;; Pure Lean-bound Over-RAM linear MTP purity (`ShannonMtpHorizonAndStagingRingLaw.lean` §5c):
 ;; prevents aux sibling tree-grafting on Over-RAM recurrent MoE (`gdn-ro = 2` tree compaction

@@ -200,17 +200,20 @@ def shannonMtpDirectUsOptimalWidth
   let effHw := max 1 hwCap
   let maxW := min maxRollout (effHw - 1)
   let effP := min 10000 pBp
+  let has3 := decide (t3Us > 0 ∧ e3M > 0)
+  let has4 := decide (maxW >= 3 ∧ t4Us > 0 ∧ e4M > 0)
   if maxW = 0 then 1
   else if maxW = 1 ∨ t2Us = 0 ∨ e2M = 0 then 2
-  else if t3Us = 0 ∨ e3M = 0 then
+  else if !has3 then
     if effP >= 7500 then 3 else 2
-  else if e3M * t2Us > e2M * t3Us then
-    if maxW >= 3 then
-      if t4Us = 0 ∨ e4M = 0 then
-        if effP >= 8500 then 4 else 3
-      else if e4M * t3Us > e3M * t4Us then 4 else 3
-    else 3
-  else 2
+  else if maxW >= 3 && !has4 && effP >= 8500 then
+    4
+  else
+    let use3 := has3 && decide (e3M * t2Us > e2M * t3Us)
+    let bw := if use3 then 3 else 2
+    let be := if use3 then e3M else e2M
+    let bt := if use3 then t3Us else t2Us
+    if has4 && decide (e4M * bt > be * t4Us) then 4 else bw
 
 theorem shannon_mtp_direct_us_width_bounded
     (pBp e2M e3M e4M t2Us t3Us t4Us hwCap maxRollout : Nat) (hHw : hwCap >= 1) :
@@ -228,26 +231,33 @@ theorem shannon_mtp_direct_us_width_bounded
     · split
       · split <;> omega
       · split
-        · split
-          · split
-            · split <;> omega
-            · split <;> omega
-          · omega
-        · omega
+        · rename_i _ _ _ hProbe4
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hProbe4
+          omega
+        · by_cases h4 : (decide (min maxRollout (hwCap - 1) ≥ 3 ∧ t4Us > 0 ∧ e4M > 0) &&
+                         decide (e4M * (if (decide (t3Us > 0 ∧ e3M > 0) && decide (e3M * t2Us > e2M * t3Us)) = true then t3Us else t2Us) >
+                                 (if (decide (t3Us > 0 ∧ e3M > 0) && decide (e3M * t2Us > e2M * t3Us)) = true then e3M else e2M) * t4Us)) = true
+          · rw [ite_eq_left_of_eq_true _ _ (eq_true h4)]
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at h4
+            omega
+          · rw [ite_eq_right_of_eq_false _ _ (eq_false h4)]
+            split <;> omega
 
-/-- Empirical silicon theorem + counterexample refuting geometric `p_2 = p_1^2`
-    extrapolation on 1-layer MTP sidecars:
-    - Degraded 1-layer step-2 (`e2 = 1820`, `t2 = 71000`, `e3 = 1860`, `t3 = 95000`):
-      empirical Renewal-Reward rejects `B = 3` and locks onto `B = 2`!
-    - Genuine high-yield step-2 (`e2 = 1820`, `t2 = 71000`, `e3 = 2500`, `t3 = 85000`,
-      `e4 = 3050`, `t4 = 96000`): unlocks `B = 4` and is strictly scale-invariant!
-    - Moderate prose (`p = 60%`, `t3 = 0`): never wastes a speculative `B = 3` probe. -/
+/-- Empirical silicon theorem + non-convex `M = 4` quantum witness (`SMH-12`):
+    - Degraded 1-layer step-2 & step-3 (`e2=1820/71ms, e3=1860/95ms, e4=1900/115ms`) -> `B = 2`!
+    - Genuine high-yield step-2/3 (`e2=1820/71ms, e3=2500/85ms, e4=3050/96ms`) -> `B = 4`!
+    - Non-convex `M = 4` tile-quantum witness (`DEC-CODE-160`: `t2=69.6ms, t3=82.6ms, t4=56.5ms`):
+      probes `B = 4` when `t4 = 0, p >= 85%` even after `B = 3` dipped, and locks onto `B = 4`
+      (`2200/56.5ms = 39.0 tok/s` vs `1750/69.6ms = 25.2 tok/s`), while remaining scale-invariant! -/
 theorem smh11a_direct_us_horizon_dominates_blind_b1_uncalibrated_freeze :
     shannonMtpDirectUsOptimalWidth 8000 1820 1860 1900 71000 95000 115000 4 3 = 2 ∧
     shannonMtpDirectUsOptimalWidth 8000 1820 2500 3050 71000 85000 96000 4 3 = 4 ∧
     shannonMtpDirectUsOptimalWidth 8000 1820 2500 2650 71000 85000 96000 4 3 = 3 ∧
     shannonMtpDirectUsOptimalWidth 6000 1600 0 0 71000 0 0 4 3 = 2 ∧
     shannonMtpDirectUsOptimalWidth 8000 1820 0 0 71000 0 0 4 3 = 3 ∧
+    shannonMtpDirectUsOptimalWidth 8500 1750 1900 0 69558 82628 0 4 3 = 4 ∧
+    shannonMtpDirectUsOptimalWidth 7800 1750 1900 0 69558 82628 0 4 3 = 2 ∧
+    shannonMtpDirectUsOptimalWidth 7800 1750 1900 2200 69558 82628 56471 4 3 = 4 ∧
     shannonMtpDirectUsOptimalWidth 8000 1820 2500 3050 142000 170000 192000 4 3 = 4 := by
   decide
 

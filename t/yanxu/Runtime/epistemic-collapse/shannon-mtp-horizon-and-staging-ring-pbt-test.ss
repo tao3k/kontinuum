@@ -198,6 +198,12 @@
       ;; Moderate prose (p=60%, t3=0) does not waste speculative B=3 probe; high p=80% probes B=3
       (check (shannon-mtp-adaptive-verify-width-direct-us 6000 1600 0 0 71000 0 0 4 3) => 2)
       (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 0 0 71000 0 0 4 3) => 3)
+      ;; SMH-12 non-convex M=4 quantum witness (t2=69.6ms, t3=82.6ms dip, t4=56.5ms):
+      ;; refuses B=4 cold probe at p=78% (< 85%, preventing 1-layer blk.40 step-3 miss blowup!),
+      ;; probes B=4 at p >= 85%, and locks onto B=4 whenever observed e4/t4 beats e2/t2 & e3/t3!
+      (check (shannon-mtp-adaptive-verify-width-direct-us 7800 1750 1900 0 69558 82628 0 4 3) => 2)
+      (check (shannon-mtp-adaptive-verify-width-direct-us 8500 1750 1900 0 69558 82628 0 4 3) => 4)
+      (check (shannon-mtp-adaptive-verify-width-direct-us 7800 1750 1900 2200 69558 82628 56471 4 3) => 4)
       ;; Exact scale invariance (2x latencies -> identical decision)
       (check (shannon-mtp-adaptive-verify-width-direct-us 8000 1820 2500 3050 142000 170000 192000 4 3) => 4)
       ;; Split-Ind Over-RAM preserves profile rollout cap on 1-layer MTP sidecars

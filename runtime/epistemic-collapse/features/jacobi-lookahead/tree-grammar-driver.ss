@@ -681,7 +681,7 @@
                                                              vn))
                                                          vn))
                                                      (en1 (if (and (fx>= en0 2) (fx< en0 verify-cap) (pair? mtp-aux-branches))
-                                                            (collapse-extend-linear-spine-from-aux! s.frontier-cache s.v-toks-buf s.v-pars-buf en0 mtp-aux-branches (fxmin 4 verify-cap) (if (and over-m? has-m?) 4 0))
+                                                            (collapse-extend-linear-spine-from-aux! s.frontier-cache s.v-toks-buf s.v-pars-buf en0 mtp-aux-branches (fxmin 6 verify-cap) (if (and over-m? has-m?) 4 0))
                                                             en0)))
                                                 (if (and (overram-linear-mtp-aux-graft-admissible? over-m? has-r? has-m?)
                                                          (pair? mtp-aux-branches)

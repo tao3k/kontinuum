@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
--- Modular Umbrella for `ShannonMtpHorizonAndStagingRingLaw` (`SMH-1` .. `SMH-11c`)
+-- Modular Umbrella for `ShannonMtpHorizonAndStagingRingLaw` (`SMH-1` .. `SMH-12`)
 -- (`Kontinuum.ShannonEntropyBpat.ShannonMtpHorizonAndStagingRingLaw`).
 --
 -- Decomposed into 3 cohesive submodules (< 450 LOC each) under
