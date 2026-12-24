@@ -27,11 +27,16 @@
                  logit-entropy-sensor-fresh-polls
                  logit-entropy-sensor-last-wave-spine-h
                  logit-entropy-sensor-last-wave-min-margin)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver?
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-set-bt-mcde-active!)
         (only-in :tao3k/kontinuum/runtime/beyond-transformer/types
                  beyond-transformer-session?
                  beyond-transformer-verdict-should-close?)
         (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
                  beyond-transformer-observe-wave!
+                 beyond-transformer-evaluate-mcde-moe!
                  beyond-transformer-session-stats)
         "worker-acceleration-telemetry.ss")
 
@@ -238,8 +243,13 @@
                             bt-sess-opt n-acc in-think? (fx>= close-think-tok 0)
                             bt-spin? bt-h-mb bt-m-mi c-risk-m cur-kv)))
            (bt-fold? (and bt-verd (beyond-transformer-verdict-should-close? bt-verd)))
+           (bt-mcde? (and (beyond-transformer-session? bt-sess-opt)
+                          (beyond-transformer-evaluate-mcde-moe! bt-sess-opt bt-h-mb bt-m-mi)))
+           (_set-mcde (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+                        (when (pre-wired-expert-slab-driver? pdrv)
+                          (pre-wired-expert-slab-driver-set-bt-mcde-active! pdrv (and bt-mcde? #t)))))
            (_pub-bt  (when (and (beyond-transformer-session? bt-sess-opt)
-                                (or bt-fold? (fx= (fxand waves 7) 0)))
+                                (or bt-fold? bt-mcde? (fx= (fxand waves 7) 0)))
                        (worker-set-live-beyond-transformer-stats!
                          (beyond-transformer-session-stats bt-sess-opt))))
            (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))

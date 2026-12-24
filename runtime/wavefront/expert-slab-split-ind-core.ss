@@ -65,6 +65,7 @@
    (moe-entry-ops : :s32vector) (layer-end-ops : :s32vector)
    (pso-gu-ind-v : :s32vector) (pso-dn-ind-v : :s32vector)
    (pso-conv-orig : :fixnum) (pso-conv-gated : :fixnum)
+   (pso-conv-l2-orig : :fixnum) (pso-conv-l2-gated : :fixnum)
    (pso-gdn-orig : :fixnum)  (pso-gdn-gated : :fixnum) (pso-gdn-fb : :fixnum) (pso-gdn-fb-gated : :fixnum)
    (pso-gdn-narrow : :fixnum) (pso-gdn-narrow-gated : :fixnum) (pso-gdn-tree-narrow : :fixnum) (pso-gdn-c16 : :fixnum) (pso-gdn-c16-gated : :fixnum)
    (pso-ple-orig : :fixnum)  (pso-ple-gated : :fixnum)
@@ -287,6 +288,8 @@
            (has-ple? (and (gpu-prog-has-ple? prog) #t))
            (p-co     (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0) -1))
            (p-cg     (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b_gated" -1 0 0 0 0) -1))
+           (p-cl2o   (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_l2norm_b" -1 0 0 0 0) -1))
+           (p-cl2g   (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_l2norm_b_gated" -1 0 0 0 0) -1))
            (p-go     (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b1" -1 0 0 0 0) -1))
            (p-gg     (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b1_gated" -1 0 0 0 0) -1))
            (p-gfb    (if has-rec? (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0) -1))
@@ -380,7 +383,7 @@
                   (when (fx>= rkr 0) (gpu-prog-free-buf! prog rkr) (set! rkr -1)))
                 (make-expert-slab-split-ind-table
                   nl E K cap has-rec? rec-ok? brec-ok? b-res res-bytes max-b sres entries ends
-                  p-gu-v p-dn-v p-co p-cg p-go p-gg p-gfb p-gfbg p-gn p-gng p-gt p-gc16 p-gc16g p-po p-pg
+                  p-gu-v p-dn-v p-co p-cg p-cl2o p-cl2g p-go p-gg p-gfb p-gfbg p-gn p-gng p-gt p-gc16 p-gc16g p-po p-pg
                   gbufs ubufs dbufs wbufs seids mflag
                   (make-u32vector 1 0) (make-u32vector 1 0)
                   (make-u8vector (fx* 1024 +dev-disp-bytes+) 0) 1024
@@ -561,6 +564,8 @@
     #t
     (let ((p-co   (expert-slab-split-ind-table-pso-conv-orig tbl))
           (p-cg   (expert-slab-split-ind-table-pso-conv-gated tbl))
+          (p-cl2o (expert-slab-split-ind-table-pso-conv-l2-orig tbl))
+          (p-cl2g (expert-slab-split-ind-table-pso-conv-l2-gated tbl))
           (p-go   (expert-slab-split-ind-table-pso-gdn-orig tbl))
           (p-gg   (expert-slab-split-ind-table-pso-gdn-gated tbl))
           (p-gfb  (expert-slab-split-ind-table-pso-gdn-fb tbl))
@@ -604,6 +609,13 @@
                (and (or b1? bg-ok? (not (fx= (fxand (%rec-imm-u32 tape off 7 0) 1) 0)))
                     (append-mf! off p-cg 8)
                     (lp (fx+ r 1))))
+              ((and (fx>= p-cl2o 0) (fx= pso p-cl2o))
+               (let ((ro? (not (fx= (fxand (%rec-imm-u32 tape off 7 0) 1) 0))))
+                 (if (fx>= p-cl2g 0)
+                   (and (or b1? bg-ok? ro?)
+                        (append-mf! off p-cl2g 11)
+                        (lp (fx+ r 1)))
+                   (and (not b1?) ro? (lp (fx+ r 1))))))
               ((and (fx>= p-po 0) (fx= pso p-po))
                (and (append-mf! off p-pg 15) (lp (fx+ r 1))))
               ((and (fx>= p-go 0) (fx= pso p-go))

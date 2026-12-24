@@ -74,4 +74,16 @@
         (check (BeyondTransformerComponentIface-certify-depth-exit! comp sess 32 40 4200 3000) => #t)
         (check (BeyondTransformerComponentIface-certify-depth-exit! comp sess 32 40 2000 3000) => #f)
         (let ((m (BeyondTransformerComponentIface-metrics comp)))
-          (check (cdr (assq 'depth-exits-cert m)) => 1))))))
+          (check (cdr (assq 'depth-exits-cert m)) => 1))))
+
+    (test-case "BT-5: Live Margin-Certified Upper-Layer Routed-MoE Compaction (MCDE-MoE)"
+      (check (bt-mcde-moe-admissible? #f #f #t 120 8500) => #t)
+      (check (bt-mcde-moe-admissible? #t #f #t 120 8500) => #f)
+      (check (bt-mcde-moe-admissible? #f #t #t 120 8500) => #f)
+      (check (bt-mcde-moe-admissible? #f #f #t 500 8500) => #f)
+      (check (bt-mcde-moe-admissible? #f #f #t 120 4200) => #f)
+      (let ((s-ok (create-beyond-transformer-session #t #f))
+            (s-js (create-beyond-transformer-session #f #t)))
+        (check (beyond-transformer-evaluate-mcde-moe! s-ok 120 8500) => #t)
+        (check (beyond-transformer-evaluate-mcde-moe! s-ok 500 8500) => #f)
+        (check (beyond-transformer-evaluate-mcde-moe! s-js 120 8500) => #f)))))

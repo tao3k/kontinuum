@@ -182,7 +182,9 @@
                    (live-n (s32vector-ref live-v li))
                    (over?  (pre-wired-transient-staging-evict-cold-mmap? stg))
                    (eff-max-sw (if over? (fxmin 2 max-sw) max-sw))
-                   (free-budget (if (fx>= live-n lcap) 0 (ect-moe-prefill-handoff-free-fill-cap live-n lcap over?)))
+                   (free-budget (if (fx>= live-n lcap) 0
+                                  (let ((raw-fb (ect-moe-prefill-handoff-free-fill-cap live-n lcap over?)))
+                                    (if over? (fxmin 4 raw-fb) raw-fb))))
                    (eff-adv (if (or over? (fx>= live-n lcap)) 0 max-adv))
                    (cands  (if (and (fx>= live-n lcap) (not (or allow-sw? armed?))) '()
                              (expert-extract-top-candidates phv-l E min-hits (fx+ (fxmax free-budget (fxmax 8 eff-max-sw)) eff-adv))))

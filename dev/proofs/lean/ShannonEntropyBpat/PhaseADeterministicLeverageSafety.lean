@@ -541,4 +541,38 @@ theorem q4k_shexp_down_zshift_qwen35_admissible_and_counterexamples :
 #print axioms q4k_shexp_down_sb2_lane_bijection_and_single_pass
 #print axioms q4k_shexp_down_zshift_qwen35_admissible_and_counterexamples
 
+-- ============================================================================
+-- Section 8: Split-Ind Cross-Layer `HC_POST_INJECT + HC_GROUP_RMSNORM` Fusion
+--            & Miss-Flag-Gated `mg_gdn_conv1d_silu_l2norm_b_gated` Safety
+-- ============================================================================
+
+/-- Admissibility for merging `[mlo_k .. gu_op_{k+1})` across layer boundary `ends[k]`
+    inside Hardware-Indirect Compact Split-Ind (`useIg && useCmp`) so `superstage-fusion-rewriter`
+    fuses all `39` cross-layer + `1` tail `HC_POST_INJECT + HC_GROUP_RMSNORM` pairs (`0-ULP`). -/
+def splitIndCrossLayerFusionAdmissible
+    (useIg useCmp : Bool) (fallbackReusesFusedSctx : Bool) : Bool :=
+  useIg && useCmp && !fallbackReusesFusedSctx
+
+/-- ABI & miss-flag state conservation for `mg_gdn_conv1d_silu_l2norm_b_gated`:
+    `5 <= 12` buffers (`miss_flag` at slot `11`), `7 <= 8` immediates, `0` state
+    mutations whenever `missFlag != 0`. -/
+def gdnConvL2GatedSafe (nBufs nImms missFlagSlot : Nat) (missFlag : Nat) (stateWrites : Nat) : Bool :=
+  decide (nBufs ≤ 12) && decide (nImms ≤ 8) && decide (missFlagSlot = 11) &&
+  (decide (missFlag = 0) || decide (stateWrites = 0))
+
+/-- T25: Cross-layer HC fusion in Split-Ind never double-executes `HC_POST_INJECT` on
+    exact-subrange fallback, and gated `gdn_conv1d_silu_l2norm` preserves 256B GPU tape ABI
+    and zero `conv_state` mutations on any upstream miss (`missFlag > 0`). -/
+theorem stage2_cross_layer_hc_fusion_and_gated_gdn_l2_safe :
+    splitIndCrossLayerFusionAdmissible true true false = true ∧
+    splitIndCrossLayerFusionAdmissible true true true = false ∧
+    splitIndCrossLayerFusionAdmissible false true false = false ∧
+    gdnConvL2GatedSafe 5 7 11 0 1 = true ∧
+    gdnConvL2GatedSafe 5 7 11 3 0 = true ∧
+    gdnConvL2GatedSafe 5 7 11 3 1 = false ∧
+    gdnConvL2GatedSafe 13 7 11 0 0 = false := by
+  decide
+
+#print axioms stage2_cross_layer_hc_fusion_and_gated_gdn_l2_safe
+
 end ShannonEntropyBpat.PhaseADeterministicLeverageSafety

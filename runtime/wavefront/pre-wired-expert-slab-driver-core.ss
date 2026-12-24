@@ -10,7 +10,8 @@
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  staging-ring-hit-admissible?
                  +staging-ring-max-credits+
-                 staging-ring-credit-inc)
+                 staging-ring-credit-inc
+                 split-ind-prefill-harvest-admissible?)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile host-uma-probe-gguf-weight-profile host-uma-weight-profile-active-working-set-mib)
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-mid-decode-evict-defer-to-quiescent?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/holographic-residency-corouting
@@ -92,7 +93,8 @@
    (staging : :t) (split-up : :t)
    (be-prefill-pruned : :fixnum) (be-env-cap : :fixnum) (be-safe-budget-mib : :fixnum)
    (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t) (residency-stratum : :t) (shared-chunk-mode? : :boolean)
-   (layer-cache : :t) (prefetch-actor : :t) (live-entropy-mbits : :fixnum) (entropy-updates : :fixnum))
+   (layer-cache : :t) (prefetch-actor : :t) (live-entropy-mbits : :fixnum) (entropy-updates : :fixnum)
+   (bt-mcde-active? : :boolean))
   transparent: #t)
 
 (def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
@@ -101,13 +103,17 @@
     -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
     (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
     'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0
-    #f #f 0 0 0 0 0 #f #f #f #f #f -1 0))
+    #f #f 0 0 0 0 0 #f #f #f #f #f -1 0 #f))
 
 (def (pre-wired-expert-slab-driver-set-live-entropy-mbits! (drv : pre-wired-expert-slab-driver) (h-mbits : :fixnum)) => :void
   (set! (pre-wired-expert-slab-driver-live-entropy-mbits drv) h-mbits)
   (when (fx>= h-mbits 0)
     (set! (pre-wired-expert-slab-driver-entropy-updates drv)
       (fx+ (pre-wired-expert-slab-driver-entropy-updates drv) 1)))
+  (void))
+
+(def (pre-wired-expert-slab-driver-set-bt-mcde-active! (drv : pre-wired-expert-slab-driver) (active? : :boolean)) => :void
+  (set! (pre-wired-expert-slab-driver-bt-mcde-active? drv) active?)
   (void))
 
 (def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
@@ -761,4 +767,55 @@
                   (when (and (fx>= prev-top2 0) (not (fx= prev-top2 prev-top1)))
                     (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-top2 eids)))
                 (lp (fx+ idx 1) top1 top2 (if (fx= li 0) top1 lay0-top1)))))))))
+  (void))
+
+;; Split-Ind Short-Prompt Prefill Router Harvest (`OAL-2`, `9 <= B <= 64`, `0` GPU syncs):
+;; Populates `phv-l`, warms the `(li-1) -> li` corouter on the final prompt token, and arms
+;; `prefill-pending? = #t` so `expert-handoff-prefill-to-decode!` fills empty pre-wired
+;; Tier-1 slots right before Decode Wave 0 (`0` evictions, `0 B` extra wired RAM).
+(def (%split-ind-harvest-prefill-wave!
+       (drv : pre-wired-expert-slab-driver) (lvec : :vector) (B : :fixnum)) => :void
+  (let ((stg-raw (pre-wired-expert-slab-driver-staging drv))
+        (pool-raw (pre-wired-expert-slab-driver-pool drv)))
+    (when (and (pre-wired-transient-staging? stg-raw)
+               (pre-wired-pool-state? pool-raw)
+               (fx>= B 9) (fx<= B 64))
+      (let* ((stg  (:- stg-raw pre-wired-transient-staging))
+             (pool (:- pool-raw pre-wired-pool-state))
+             (prog (pre-wired-expert-slab-driver-prog drv))
+             (phvv (pre-wired-transient-staging-prefill-hist-vec stg))
+             (m    (vector-length lvec)))
+        (let ((live-v (pre-wired-transient-staging-layer-live-hot stg))
+              (any-free? #f))
+          (let lp ((idx 0) (prev-t1 -1))
+            (if (fx>= idx m)
+              (when any-free?
+                (set! (pre-wired-transient-staging-prefill-pending? stg) #t))
+              (let* ((lay   (:- (vector-ref lvec idx) pre-wired-slab-layer))
+                     (li    (pre-wired-slab-layer-layer-idx lay))
+                     (K     (pre-wired-slab-layer-top-k lay))
+                     (E     (pre-wired-slab-layer-n-experts lay))
+                     (lcap  (pre-wired-pool-layer-cap pool li))
+                     (need  (fx* B K))
+                     (ids   (if (fx<= need (u32vector-length (pre-wired-expert-slab-driver-tmp-ids-u32 drv)))
+                              (pre-wired-expert-slab-driver-tmp-ids-u32 drv)
+                              (let ((nv (make-u32vector need 0)))
+                                (set! (pre-wired-expert-slab-driver-tmp-ids-u32 drv) nv) nv)))
+                     (phv-l (:- (vector-ref phvv li) :s32vector))
+                     (lastb (fx* (fx- B 1) K))
+                     (t1    -1)
+                     (ce    '()))
+                (when (fx< (s32vector-ref live-v li) lcap)
+                  (set! any-free? #t))
+                (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
+                (do ((i 0 (fx+ i 1))) ((fx>= i need))
+                  (let ((e (u32vector-ref ids i)))
+                    (when (and (fx>= e 0) (fx< e E))
+                      (s32vector-set! phv-l e (fxmin 65535 (fx+ (s32vector-ref phv-l e) 1)))
+                      (when (fx>= i lastb)
+                        (when (fx= i lastb) (set! t1 e))
+                        (set! ce (cons e ce))))))
+                (when (and (fx> li 0) (fx>= prev-t1 0) (pair? ce))
+                  (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-t1 ce))
+                (lp (fx+ idx 1) t1))))))))
   (void))

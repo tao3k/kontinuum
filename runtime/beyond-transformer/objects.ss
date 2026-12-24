@@ -33,10 +33,11 @@
   BeyondTransformerComponentIface-certify-depth-exit!
   BeyondTransformerComponentIface-metrics
 
-  ;; Pure Lean-bound laws (`BT-1..BT-4`)
+  ;; Pure Lean-bound laws (`BT-1..BT-5`)
   bt-think-fold-admissible?
   bt-lemma-capsule-bytes-bounded?
   bt-depth-exit-admissible?
+  bt-mcde-moe-admissible?
 
   ;; Policy & session constructors
   default-beyond-transformer-policy
@@ -47,6 +48,7 @@
   ;; Core wave evaluation & depth-exit certification
   beyond-transformer-observe-wave!
   beyond-transformer-certify-depth-exit!
+  beyond-transformer-evaluate-mcde-moe!
   beyond-transformer-session-stats
 
   ;; Lock-free `still` telemetry
@@ -131,6 +133,22 @@
        (fx< layer total-layers)
        (fx> lipschitz-bound-milli 0)
        (fx>= margin-milli lipschitz-bound-milli)))
+
+;; Pure Lean-bound `BT-5` Margin-Certified Upper-Layer Routed-MoE Compaction (`MCDE-MoE`):
+;; Strictly fail-closed on `exact-lossless?`, `json-constrained?`, disabled depth-exit,
+;; entropy > 400 mbits, or logit margin < 5000 milli (`5.0` logit gap).
+(def (bt-mcde-moe-admissible?
+       (exact-lossless? : :boolean)
+       (json-constrained? : :boolean)
+       (depth-exit-enabled? : :boolean)
+       (live-entropy-mbits : :fixnum)
+       (live-margin-milli : :fixnum)) => :boolean
+  (and (not exact-lossless?)
+       (not json-constrained?)
+       depth-exit-enabled?
+       (fx>= live-entropy-mbits 0)
+       (fx<= live-entropy-mbits 400)
+       (fx>= live-margin-milli 5000)))
 
 ;; ============================================================================
 ;; 2. Zero-Mutex 128B `still` Telemetry Sink
@@ -329,6 +347,24 @@
         (when ok?
           (set! s.depth-exits-cert (fx+ s.depth-exits-cert 1))
           (%bt-tel-add! 7 1))
+        ok?))))
+
+;; Live `BT-5` Margin-Certified Upper-Layer Routed-MoE Compaction evaluator:
+;; Certifies upper-layer `k_keep_r0: 3 -> 2` compaction strictly on ultra-calm high-margin
+;; waves (`h <= 400 mbits`, `margin >= 5000 milli`), incrementing `mcde` telemetry on hit.
+(def (beyond-transformer-evaluate-mcde-moe!
+       (sess : beyond-transformer-session)
+       (live-entropy-mbits : :fixnum)
+       (live-margin-milli : :fixnum)) => :boolean
+  (using (s sess :- beyond-transformer-session)
+    (using (p s.policy :- beyond-transformer-policy)
+      (let* ((ex-loss? (eq? p.mode 'exact-lossless))
+             (jc-blk?  (and p.json-strict-bypass? s.json-constrained?))
+             (ok?      (bt-mcde-moe-admissible?
+                         ex-loss? jc-blk? p.depth-exit-enabled?
+                         live-entropy-mbits live-margin-milli)))
+        (when ok?
+          (beyond-transformer-certify-depth-exit! sess 20 40 live-margin-milli 5000))
         ok?))))
 
 (def (beyond-transformer-session-stats (sess : beyond-transformer-session)) => :list

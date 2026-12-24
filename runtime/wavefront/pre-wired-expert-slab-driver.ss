@@ -5,6 +5,7 @@
 (import :std/sync/concurrent
         (only-in :clan/poo/object .@ .+ .o)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law split-ind-prefill-harvest-admissible?)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile host-uma-probe-gguf-weight-profile host-uma-weight-profile-active-working-set-mib)
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-mid-decode-evict-defer-to-quiescent?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/holographic-residency-corouting
@@ -31,7 +32,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
-        (only-in "expert-slab-split-ind.ss" current-split-ind-plan-resume-stager split-ind-plan-select-non-t1)
+        (only-in "expert-slab-split-ind.ss" current-split-ind-plan-resume-stager current-bt-mcde-active? split-ind-plan-select-non-t1)
         (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state expert-slab-coal-ind-state? expert-slab-coal-ind-state-ready?)
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?)
         "./pre-wired-expert-slab-driver-core.ss")
@@ -41,6 +42,7 @@
   pre-wired-expert-slab-driver-create pre-wired-expert-slab-driver-bind-hook pre-wired-expert-slab-driver-finalize!
   pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate! pre-wired-expert-slab-driver-set-mass-floor-q16!
   pre-wired-expert-slab-driver-set-live-entropy-mbits!
+  pre-wired-expert-slab-driver-set-bt-mcde-active!
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook!
@@ -186,7 +188,11 @@
                            pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-expert-slab-driver-live-entropy-mbits drv)))))
         (if (and (fixnum? ir-tk) (fx>= ir-tk 0))
           (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ir-tk)
-          (let* ((_bw (pre-wired-transient-begin-wave! stg)) (_ho (when (fx<= B 16) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv)))))
+          (let* ((_bw (pre-wired-transient-begin-wave! stg))
+                 (_la (let ((sup0 (pre-wired-expert-slab-driver-split-up drv)))
+                        (when (pre-wired-split-up-staging? sup0)
+                          (pre-wired-split-reap-pending-lookahead! stg sup0 prog pool -1))))
+                 (_ho (when (fx<= B 16) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv)))))
                  (lays (pre-wired-expert-slab-driver-layers drv)) (lvec (list->vector in-lays)) (fpl (fxmax 0 (current-fused-prefill-spine-row)))
                  (wave-lm? (not (fx= run-lmhead 0)))
                  (sub! (lambda (lo hi rlm (skip-pre-router? #f)) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb wave-lm? skip-pre-router?)))))
@@ -195,6 +201,7 @@
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
                              (and (fx>= B 1) (fx<= B 64)
                                   (parameterize ((current-layer-prefetch-actor (pre-wired-expert-slab-driver-prefetch-actor drv))
+                                                 (current-bt-mcde-active? (pre-wired-expert-slab-driver-bt-mcde-active? drv))
                                                  (current-split-ind-plan-resume-stager
                                                    (lambda (li b rb flr fls km (p50? #f))
                                                      (%stage-layer-for-plan-resume!
@@ -207,10 +214,15 @@
                 (if (fx= B 1)
                   (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
                   (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1)))
-                (when (and (fx<= B 8)
-                           (fx= op-end (gpu-prog-op-count prog))
-                           (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)))
-                  (%split-ind-harvest-b1-wave! drv lvec B))
+                (cond
+                  ((and (fx<= B 8)
+                        (fx= op-end (gpu-prog-op-count prog))
+                        (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)))
+                   (%split-ind-harvest-b1-wave! drv lvec B))
+                  ((split-ind-prefill-harvest-admissible?
+                     B op-end (gpu-prog-op-count prog)
+                     (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)))
+                   (%split-ind-harvest-prefill-wave! drv lvec B)))
                 ind-tk)
               (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
 

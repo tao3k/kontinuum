@@ -41,7 +41,12 @@
   staging-ring-lookahead-credit-safe?
   staging-ring-second-chance-action-with-inflight
   staging-ring-lookahead-async-safe?
-  async-lookahead-gpu-bind-safe?)
+  async-lookahead-gpu-bind-safe?
+  inter-wave-async-la-admissible?
+  split-ind-prefill-harvest-admissible?
+  handoff-free-slot-safe?
+  graded-corouter-la-admissible?
+  direct-us-sample-admissible?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -307,3 +312,45 @@
        (dma-done? : :boolean)
        (inflight? : :boolean)) => :boolean
   (and dma-done? (not inflight?)))
+
+;; Over-RAM Inter-Wave Async Lookahead, Split-Ind Prefill Handoff & Direct-us Guard
+;; (`OverRamAsyncLookaheadAndHandoffLaw.lean` OAL-1..4):
+(def (inter-wave-async-la-admissible?
+       (cold-dontneed? : :boolean)
+       (in-t1? : :boolean) (in-t2? : :boolean)
+       (pinned? : :boolean) (inflight? : :boolean)
+       (slot-gpu-ep : :fixnum) (completed-ep : :fixnum) (credits : :fixnum)
+       (enqueued : :fixnum) (max-enq : :fixnum := 4)) => :boolean
+  (and cold-dontneed?
+       (not in-t1?) (not in-t2?)
+       (not pinned?) (not inflight?)
+       (fx<= slot-gpu-ep completed-ep)
+       (fx= credits 0)
+       (fx<= max-enq 4)
+       (fx< enqueued max-enq)))
+
+(def (split-ind-prefill-harvest-admissible?
+       (B : :fixnum) (op-end : :fixnum) (total-ops : :fixnum)
+       (split-up-ready? : :boolean)) => :boolean
+  (and split-up-ready? (fx>= B 9) (fx<= B 64) (fx= op-end total-ops)))
+
+(def (handoff-free-slot-safe?
+       (slot : :fixnum) (bcap : :fixnum) (lcap : :fixnum) (live-n : :fixnum)) => :boolean
+  (and (fx>= slot bcap) (fx< slot lcap) (fx< live-n lcap)))
+
+(def (graded-corouter-la-admissible?
+       (in-t1? : :boolean) (in-t2? : :boolean)
+       (cur-layer : :fixnum) (next-layer : :fixnum) (n-layers : :fixnum)
+       (miss-n : :fixnum) (la-n : :fixnum)
+       (cand-freq : :fixnum) (min-freq : :fixnum := 1)) => :boolean
+  (and (not in-t1?) (not in-t2?)
+       (fx= next-layer (fx+ cur-layer 1))
+       (fx< next-layer n-layers)
+       (fx<= miss-n 4)
+       (fx< la-n 2)
+       (fx>= min-freq 1)
+       (fx>= cand-freq min-freq)))
+
+(def (direct-us-sample-admissible?
+       (cold-tape? : :boolean) (w-us : :fixnum) (max-wave-us : :fixnum := 180000)) => :boolean
+  (and (not cold-tape?) (fx>= w-us 1) (fx<= w-us max-wave-us)))

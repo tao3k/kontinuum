@@ -498,37 +498,39 @@
           (begin
             (set! d.mtp-passed-ewma (fl+ (fl* 0.75 d.mtp-passed-ewma) (fl* 0.25 passed)))
             (set! d.mtp-tested-ewma (fl+ (fl* 0.75 d.mtp-tested-ewma) (fl* 0.25 tested)))))
-        ;; Always record scale-invariant direct per-width wave latencies (us) & empirical yields (milli-tok).
+        ;; Always record scale-invariant direct per-width wave latencies (us) & empirical yields (milli-tok),
+        ;; rejecting cold-fill / OS-contention spikes (`> 180 ms`) via `OAL-4` so `mtp_w2_us` never inverts.
         (when (not cold-tape?)
           (let* ((d-us    (flmax 0.0 draft-us))
                  (v-us    (flmax 0.0 verify-us))
                  (w-us    (flmax 1.0 (flmin 2000000.0 (fl+ d-us v-us))))
                  (acc-m   (fl* 1000.0 (exact->inexact n-acc))))
-            (cond
-              ((fx= dr 1)
-               (set! d.mtp-w2-us-ewma
-                 (if (fl<= d.mtp-w2-us-ewma 0.0) w-us
-                   (fl+ (fl* 0.75 d.mtp-w2-us-ewma) (fl* 0.25 w-us))))
-               (set! d.mtp-e2-m-ewma
-                 (if (fl<= d.mtp-e2-m-ewma 0.0) acc-m
-                   (fl+ (fl* 0.75 d.mtp-e2-m-ewma) (fl* 0.25 acc-m)))))
-              ((fx= dr 2)
-               (set! d.mtp-w3-us-ewma
-                 (if (fl<= d.mtp-w3-us-ewma 0.0) w-us
-                   (fl+ (fl* 0.75 d.mtp-w3-us-ewma) (fl* 0.25 w-us))))
-               (set! d.mtp-e3-m-ewma
-                 (if (fl<= d.mtp-e3-m-ewma 0.0) acc-m
-                   (fl+ (fl* 0.75 d.mtp-e3-m-ewma) (fl* 0.25 acc-m)))))
-              (else
-               (set! d.mtp-w4-us-ewma
-                 (if (fl<= d.mtp-w4-us-ewma 0.0) w-us
-                   (fl+ (fl* 0.75 d.mtp-w4-us-ewma) (fl* 0.25 w-us))))
-               (set! d.mtp-e4-m-ewma
-                 (if (fl<= d.mtp-e4-m-ewma 0.0) acc-m
-                   (fl+ (fl* 0.75 d.mtp-e4-m-ewma) (fl* 0.25 acc-m))))))
-            (when (and (not d.b1-cal?) (fl> d.mtp-w2-us-ewma 0.0) (fl> d.mtp-w3-us-ewma 0.0))
-              (set! d.mtp-marg-num-ewma (flmax 0.0 (fl- d.mtp-w3-us-ewma d.mtp-w2-us-ewma)))
-              (set! d.mtp-entry-num-ewma d.mtp-w2-us-ewma))))
+            (when (fl<= w-us 180000.0)
+              (cond
+                ((fx= dr 1)
+                 (set! d.mtp-w2-us-ewma
+                   (if (fl<= d.mtp-w2-us-ewma 0.0) w-us
+                     (fl+ (fl* 0.75 d.mtp-w2-us-ewma) (fl* 0.25 w-us))))
+                 (set! d.mtp-e2-m-ewma
+                   (if (fl<= d.mtp-e2-m-ewma 0.0) acc-m
+                     (fl+ (fl* 0.75 d.mtp-e2-m-ewma) (fl* 0.25 acc-m)))))
+                ((fx= dr 2)
+                 (set! d.mtp-w3-us-ewma
+                   (if (fl<= d.mtp-w3-us-ewma 0.0) w-us
+                     (fl+ (fl* 0.75 d.mtp-w3-us-ewma) (fl* 0.25 w-us))))
+                 (set! d.mtp-e3-m-ewma
+                   (if (fl<= d.mtp-e3-m-ewma 0.0) acc-m
+                     (fl+ (fl* 0.75 d.mtp-e3-m-ewma) (fl* 0.25 acc-m)))))
+                (else
+                 (set! d.mtp-w4-us-ewma
+                   (if (fl<= d.mtp-w4-us-ewma 0.0) w-us
+                     (fl+ (fl* 0.75 d.mtp-w4-us-ewma) (fl* 0.25 w-us))))
+                 (set! d.mtp-e4-m-ewma
+                   (if (fl<= d.mtp-e4-m-ewma 0.0) acc-m
+                     (fl+ (fl* 0.75 d.mtp-e4-m-ewma) (fl* 0.25 acc-m))))))
+              (when (and (not d.b1-cal?) (fl> d.mtp-w2-us-ewma 0.0) (fl> d.mtp-w3-us-ewma 0.0))
+                (set! d.mtp-marg-num-ewma (flmax 0.0 (fl- d.mtp-w3-us-ewma d.mtp-w2-us-ewma)))
+                (set! d.mtp-entry-num-ewma d.mtp-w2-us-ewma)))))
         (when (and (not cold-tape?) d.b1-cal? (fl> d.base-b1-us 1.0))
           (let* ((dr-fl     (exact->inexact dr))
                  (d-us      (flmax 0.0 draft-us))

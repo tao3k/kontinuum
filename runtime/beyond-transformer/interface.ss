@@ -25,9 +25,11 @@
         bt-think-fold-admissible?
         bt-lemma-capsule-bytes-bounded?
         bt-depth-exit-admissible?
+        bt-mcde-moe-admissible?
         create-beyond-transformer-session
         beyond-transformer-observe-wave!
         beyond-transformer-certify-depth-exit!
+        beyond-transformer-evaluate-mcde-moe!
         beyond-transformer-metrics
         beyond-transformer-component-sealed?))
   features: (.o))

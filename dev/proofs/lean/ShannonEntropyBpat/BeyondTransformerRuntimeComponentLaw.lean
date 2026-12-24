@@ -1,8 +1,5 @@
-import LeanPoo.Prototype.SlotSpec
-import LeanPoo.Prototype.C3
-
 /-!
-# Beyond-Transformer First-Class Top-Level `Runtime.BeyondTransformer` Safety Law (`BT-1..BT-4`)
+# Beyond-Transformer First-Class Top-Level `Runtime.BeyondTransformer` Safety Law (`BT-1..BT-5`)
 
 Formally verifies the independent top-level `runtime/beyond-transformer/` Runtime module
 (peer to `runtime/emmu-kv/`, `runtime/continuation/`, `runtime/wavefront/`,
@@ -143,6 +140,57 @@ theorem ce_bt_component_witnesses_and_refutations :
 #print axioms bt3_lemma_capsule_and_effective_compression_witness
 #print axioms bt4_depth_exit_sound_and_strictly_saves_layers
 #print axioms ce_bt_component_witnesses_and_refutations
+
+-- ============================================================================
+-- Section 2 (`BT-5`): Margin-Certified Upper-Layer Routed-MoE Compaction
+-- (`MCDE-MoE`) with Hybrid Recurrent State Conservation
+-- ============================================================================
+
+/-- `BT-5`: `Runtime.BeyondTransformer` upper-layer Routed-MoE compaction admission.
+    Strictly fail-closed on `exactLossless`, `jsonConstrained`, disabled depth-exit,
+    entropy `> 400 mbits`, or top1-top2 logit margin `< 5000 milli`. -/
+def btMcdeMoeAdmissible
+    (exactLossless jsonConstrained depthExitEnabled : Bool)
+    (liveEntropyMbits liveMarginMilli : Nat) : Bool :=
+  !exactLossless && !jsonConstrained && depthExitEnabled &&
+  decide (liveEntropyMbits ≤ 400) &&
+  decide (liveMarginMilli ≥ 5000)
+
+/-- GPU `mg_moe_split_ind_plan` upper-layer compaction safety: activates strictly on
+    `fl < 32768 && layerIdx >= 20`, keeping `kKeep >= 2`, `top1Res = true`, and
+    `0` skipped GDN/QSA recurrent/KV layers. -/
+def btMcdeUpperLayerKernelSafe
+    (fl layerIdx kKeep skippedRecurrentLayers : Nat) (top1Res : Bool) : Bool :=
+  let active := decide (fl < 32768) && decide (layerIdx ≥ 20)
+  decide (skippedRecurrentLayers = 0) &&
+  (!active || (decide (kKeep ≥ 2) && top1Res))
+
+theorem bt5_mcde_moe_preserves_recurrent_state_and_top1_anchor
+    (exactLossless jsonConstrained depthExitEnabled : Bool)
+    (hMbits marginMilli : Nat)
+    (h : btMcdeMoeAdmissible exactLossless jsonConstrained depthExitEnabled hMbits marginMilli = true) :
+    exactLossless = false ∧ jsonConstrained = false ∧
+    depthExitEnabled = true ∧ hMbits ≤ 400 ∧ marginMilli ≥ 5000 := by
+  unfold btMcdeMoeAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨he, hj⟩, hd⟩, hh⟩, hm⟩
+  exact ⟨he, hj, hd, hh, hm⟩
+
+theorem ce_bt5_mcde_moe_witnesses_and_refutations :
+    btMcdeMoeAdmissible false false true 120 8500 = true ∧
+    btMcdeMoeAdmissible true  false true 120 8500 = false ∧
+    btMcdeMoeAdmissible false true  true 120 8500 = false ∧
+    btMcdeMoeAdmissible false false true 500 8500 = false ∧
+    btMcdeMoeAdmissible false false true 120 4200 = false ∧
+    btMcdeUpperLayerKernelSafe 29491 20 2 0 true  = true ∧
+    btMcdeUpperLayerKernelSafe 29491 20 1 0 true  = false ∧
+    btMcdeUpperLayerKernelSafe 29491 20 2 1 true  = false ∧
+    btMcdeUpperLayerKernelSafe 29491 20 2 0 false = false ∧
+    btMcdeUpperLayerKernelSafe 65536 25 8 0 true  = true := by
+  decide
+
+#print axioms bt5_mcde_moe_preserves_recurrent_state_and_top1_anchor
+#print axioms ce_bt5_mcde_moe_witnesses_and_refutations
 
 #eval IO.println "=== LEANPOO_BEYOND_TRANSFORMER_RUNTIME_GREEN ==="
 

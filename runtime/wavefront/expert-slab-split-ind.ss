@@ -75,10 +75,12 @@
   split-ind-plan-resume-admissible?
   split-ind-plan-select-non-t1
   current-split-ind-plan-resume-stager
+  current-bt-mcde-active?
   expert-slab-split-ind-close!
   expert-slab-split-ind-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
+(def current-bt-mcde-active? (make-parameter #f))
 (def (split-ind-plan-admit-floor (is-root? : :boolean) (fl : :fixnum)) => :fixnum
   (cond
     ((fx>= fl 52429) fl)
@@ -436,7 +438,13 @@
            (ck    (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
            (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
            (h-ok?  (fx>= live-h-mbits 0))
-           (fl-root (:- (.call SlabConvergencePolicy. admit-root-floor-q16 res-floor-q16 h-ok? live-h-mbits) :fixnum))
+           (fl-root0 (:- (.call SlabConvergencePolicy. admit-root-floor-q16 res-floor-q16 h-ok? live-h-mbits) :fixnum))
+           ;; `BT-5` (`Runtime.BeyondTransformer` Margin-Certified Upper-Layer Routed-MoE Compaction):
+           ;; Signals `fl_root = 29491` (`45% < 32768`) strictly under `BoundedKl` (`res-floor < 52429`)
+           ;; + `ultra-calm` (`fl-root0 <= 32768`) when `Runtime.BeyondTransformer` certified high margin.
+           (fl-root (if (and (current-bt-mcde-active?) (fx< res-floor-q16 52429) (fx<= fl-root0 32768))
+                      29491
+                      fl-root0))
            (fl-spec (if (fx<= B 1)
                       fl-root
                       (:- (.call SlabConvergencePolicy. admit-spec-floor-q16 res-floor-q16 h-ok? live-h-mbits) :fixnum)))
@@ -626,7 +634,7 @@
                                             (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
                                               (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t last-res-mk))))
                                            ((and (fx< mk e) (fx< m-hi hi))
-                                            (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm? sctx1 #f) (cdr hs)) hits-n nm bailed? last-res-mk))
+                                            (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm? (if (and ig-used? cmp-used?) #f sctx1) #f) (cdr hs)) hits-n nm bailed? last-res-mk))
                                            (else
                                             (hlp (cdr hs) hits-n nm bailed? last-res-mk))))))))))))))))))))))))
 

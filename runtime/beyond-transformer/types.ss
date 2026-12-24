@@ -115,6 +115,8 @@
                  [(.cc Function. inputs: [Integer] outputs: [Bool])]
                bt-depth-exit-admissible?:
                  [(.cc Function. inputs: [Bool Integer Integer Integer Integer] outputs: [Bool])]
+               bt-mcde-moe-admissible?:
+                 [(.cc Function. inputs: [Bool Bool Bool Integer Integer] outputs: [Bool])]
                create-beyond-transformer-session:
                  [(.cc Function. inputs: [] optional: [Bool Bool] outputs: [BeyondTransformerSessionType])]
                beyond-transformer-observe-wave!:
@@ -125,6 +127,10 @@
                beyond-transformer-certify-depth-exit!:
                  [(.cc Function.
                        inputs: [BeyondTransformerSessionType Integer Integer Integer Integer]
+                       outputs: [Bool])]
+               beyond-transformer-evaluate-mcde-moe!:
+                 [(.cc Function.
+                       inputs: [BeyondTransformerSessionType Integer Integer]
                        outputs: [Bool])]
                beyond-transformer-metrics:
                  [(.cc Function. inputs: [] outputs: [List])]

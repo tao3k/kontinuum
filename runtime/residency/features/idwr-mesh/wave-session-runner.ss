@@ -93,6 +93,10 @@
                  create-beyond-transformer-session
                  beyond-transformer-session-exit-think!
                  beyond-transformer-session-stats)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver?
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-set-bt-mcde-active!)
         "./full-rt-feature-assembly.ss"
         (only-in "./worker-acceleration-telemetry.ss"
                  worker-set-live-causal-stats!
@@ -189,6 +193,9 @@
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
          (bt-sess (create-beyond-transformer-session in-think? (not in-think?)))
+         (_rst-mcde (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+                      (when (pre-wired-expert-slab-driver? pdrv)
+                        (pre-wired-expert-slab-driver-set-bt-mcde-active! pdrv #f))))
          (cgov  (and stab ((.@ cac create-session) in-think?)))
          (bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
          (bf-enter!          (.@ bf enter-wave!))
@@ -374,6 +381,9 @@
               ((.@ jl trace-jit-flush-tail!) tjb-opt))
             (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov)))
             (worker-set-live-beyond-transformer-stats! (beyond-transformer-session-stats bt-sess))
+            (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+              (when (pre-wired-expert-slab-driver? pdrv)
+                (pre-wired-expert-slab-driver-set-bt-mcde-active! pdrv #f)))
             (when (and bslv (fx> waves 0))
               (worker-set-live-bpat-stats! ((.@ bf stats) bslv)))
             (finish-kv-observe!)
