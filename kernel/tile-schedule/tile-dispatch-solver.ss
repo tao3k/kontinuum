@@ -229,7 +229,8 @@
             (b-cls (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
             (k64?  (fx= (bitwise-and K 63) 0))
             (k128? (fx= (bitwise-and K 127) 0))
-            (key   (list (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K) k64? k128? sxhalf? require-0ulp-body?))
+            (k256? (fx= (bitwise-and K 255) 0))
+            (key   (list (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K) k64? k128? k256? sxhalf? require-0ulp-body?))
             (cached
               (.call self memo-ref-or-compute +tile-engine-cache+ key
                 (lambda ()
@@ -242,6 +243,8 @@
                                            (tile-solver-paired-k-divisible?
                                              (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma)
                                              K (tile-kernel-descriptor-tile-k c))
+                                           (or (not (eq? (tile-kernel-descriptor-feature-name c) 'kmajor-prefetch-q4k-mma))
+                                               (fx= (bitwise-and K 255) 0))
                                            (tile-descriptor-predict-us c snap b-cls N K))))))
                       (if (not best)
                         'none
@@ -305,6 +308,7 @@
            (b-cls  (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
            (k64?   (fx= (bitwise-and K 63) 0))
            (k128?  (fx= (bitwise-and K 127) 0))
+           (k256?  (fx= (bitwise-and K 255) 0))
            (dlen   (length descriptors))
            (head-p (if (pair? descriptors) (tile-kernel-descriptor-pso-name (car descriptors)) ""))
            (ckey   (list catalog-id dlen head-p))
@@ -313,7 +317,7 @@
                          (tile-solver-calibration-zero-shift-factor cal)
                          (tile-solver-calibration-fp32-epilogue-factor cal)
                          (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K)
-                         k64? k128? sxhalf? require-0ulp-body?))
+                         k64? k128? k256? sxhalf? require-0ulp-body?))
            (cached
              (.call UnifiedTileEngine. memo-ref-or-compute +tile-engine-cache+ mkey
                (lambda ()
@@ -326,6 +330,8 @@
                                           (tile-solver-paired-k-divisible?
                                             (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma)
                                             K (tile-kernel-descriptor-tile-k c))
+                                          (or (not (eq? (tile-kernel-descriptor-feature-name c) 'kmajor-prefetch-q4k-mma))
+                                              (fx= (bitwise-and K 255) 0))
                                           (tile-descriptor-predict-us c snap b-cls N K cal))))))
                      (if (not best)
                        'none

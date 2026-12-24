@@ -36,6 +36,9 @@
   dflash-unified-asymmetric-tau-lane
   dflash-effective-inram-zero-ulp-tau
   dflash-prefetch-reuse-admissible?
+  dflash-decoupled-wide-draft-admissible?
+  dflash-decoupled-draft-block-size
+  dflash-decoupled-verify-cap
   dflash-commit-should-stash-b1?
   dflash-fused-ground-diffusion-admissible?
   dflash-tap-hamming-in-flight-action
@@ -146,6 +149,9 @@
 (def dflash-unified-asymmetric-tau-lane           dfg.unified-asymmetric-tau-lane)
 (def dflash-effective-inram-zero-ulp-tau          dfg.effective-inram-zero-ulp-tau)
 (def dflash-prefetch-reuse-admissible?            dfg.prefetch-reuse-admissible?)
+(def dflash-decoupled-wide-draft-admissible?      dfg.decoupled-wide-draft-admissible?)
+(def dflash-decoupled-draft-block-size            dfg.decoupled-draft-block-size)
+(def dflash-decoupled-verify-cap                  dfg.decoupled-verify-cap)
 (def dflash-commit-should-stash-b1?               dfg.commit-should-stash-b1?)
 (def dflash-fused-ground-diffusion-admissible?    dfg.fused-ground-diffusion-admissible?)
 (def dflash-tap-hamming-in-flight-action          dfg.tap-hamming-in-flight-action)

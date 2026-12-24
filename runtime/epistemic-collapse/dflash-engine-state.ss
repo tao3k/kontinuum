@@ -108,7 +108,7 @@
    (last-tap-rows : :fixnum) (tap-rows-min : :fixnum) (tap-rows-max : :fixnum)
    (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum)
    (pending-ground-tk : :fixnum)
-   (prefetch-valid? : :boolean) (prefetch-anchor : :fixnum) (prefetch-epoch : :fixnum) (prefetch-tk : :fixnum)
+   (prefetch-valid? : :boolean) (prefetch-anchor : :fixnum) (prefetch-epoch : :fixnum) (prefetch-tk : :fixnum) (prefetch-bd : :fixnum)
    (prefetch-hits : :fixnum) (prefetch-discards : :fixnum)
    (clean-diff-ms-ewma : :flonum)
    (roi-gate : speculative-roi-gate)
@@ -143,10 +143,12 @@
       (set! e.prefetch-tk -1)
       (set! e.prefetch-valid? #f)
       (set! e.prefetch-anchor -1)
+      (set! e.prefetch-bd 0)
       (set! e.prefetch-discards (fx+ e.prefetch-discards 1))
       (gpu-prog-wait-ticket! e.prog tk)
       (gpu-prog-release-tickets! e.prog)))
   (set! e.prefetch-valid? #f)
+  (set! e.prefetch-bd 0)
   (void))
 
 (def (%dflash-drain-pending-ground! (e : dflash-block-engine)) => :void
@@ -263,7 +265,7 @@
                 (%dflash-inram-strided? prog) (%dflash-coal-ready? prog)
                 (%build-frspec-core-set fr-u32 kfr-draft) 0
                 0.0 0.0 0.0 1.0 0 1 0 0
-                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 #f -1 0 -1 0 0 0.0
+                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 #f -1 0 -1 0 0 0 0.0
                 (make-speculative-roi-gate-from-policy
                   (if (%dflash-inram-strided? prog) InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))
                 0

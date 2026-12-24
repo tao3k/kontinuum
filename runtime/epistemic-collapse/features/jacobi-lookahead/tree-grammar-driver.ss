@@ -422,7 +422,11 @@
                                                                                dec-cfg raw-df-cap base-el-m tail-gain tau8-m tau16-m)
                                                             :fixnum)
                                                         (dec.tile-cliff-verify-cap raw-df-cap base-el-m tail-gain tau8-m tau16-m)))
-                                          (df-cap     (dec.super-wave-verify-cap
+                                          (df-ir?     (let ((pd (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+                                                        (and (pre-wired-expert-slab-driver? pd)
+                                                             (pre-wired-expert-slab-driver-inram-strided? pd))))
+                                          (df-cap     (dflash-decoupled-verify-cap
+                                                        df-ir?
                                                         (dflash-block-engine-block-size s.dflash-opt)
                                                         raw-df-cap cliff-cap))
                                           ;; `SG-5` + `SG-8d/e`: Zero-GPU soft-shadow KV-synthesized `:gerbil-parser` forced-skeleton

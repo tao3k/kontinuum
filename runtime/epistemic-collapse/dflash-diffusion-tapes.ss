@@ -750,6 +750,7 @@
                   (set! e.prefetch-anchor next-anchor)
                   (set! e.prefetch-epoch e.ctx-epoch)
                   (set! e.prefetch-tk tk)
+                  (set! e.prefetch-bd e.block-size)
                   #t)))
             ;; Defensive fallback if custom checkpoint exceeds 256 records
             (let ((gtk (gpu-prog-submit-tape! e.prog g-u8 g-ci)))
@@ -761,7 +762,8 @@
                     (set! e.prefetch-valid? #t)
                     (set! e.prefetch-anchor next-anchor)
                     (set! e.prefetch-epoch e.ctx-epoch)
-                    (set! e.prefetch-tk dtk))
+                    (set! e.prefetch-tk dtk)
+                    (set! e.prefetch-bd e.block-size))
                   #t)))))))))
 
 ;; Async post-commit block-diffusion prefetch (`UnifiedDecodeParityAndGovernanceSafety.lean`):
@@ -779,7 +781,8 @@
           (set! e.prefetch-valid? #t)
           (set! e.prefetch-anchor anchor-tok)
           (set! e.prefetch-epoch e.ctx-epoch)
-          (set! e.prefetch-tk tk)))))
+          (set! e.prefetch-tk tk)
+          (set! e.prefetch-bd e.block-size)))))
   (void))
 
 ;; Shared single-CB parallel block-diffusion forward pass (`B_d in {4, 8, 16}` -> `<= 256 B` readback).
@@ -790,12 +793,14 @@
          (bd e.block-size)
          (reuse? (dflash-prefetch-reuse-admissible?
                    e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
-                   anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f)))
+                   anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f
+                   e.prefetch-bd bd)))
     (if reuse?
       (let ((tk e.prefetch-tk))
         (set! e.prefetch-tk -1)
         (set! e.prefetch-valid? #f)
         (set! e.prefetch-anchor -1)
+        (set! e.prefetch-bd 0)
         (set! e.pending-ground-tk -1)
         (set! e.prefetch-hits (fx+ e.prefetch-hits 1))
         (gpu-prog-wait-ticket! e.prog tk)

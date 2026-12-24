@@ -33,6 +33,9 @@
   unified-asymmetric-tau-lane
   effective-inram-zero-ulp-tau
   prefetch-reuse-admissible?
+  decoupled-wide-draft-admissible?
+  decoupled-draft-block-size
+  decoupled-verify-cap
   commit-should-stash-b1?
   fused-ground-diffusion-admissible?
   tap-hamming-in-flight-action
@@ -250,14 +253,48 @@
        (req-epoch : :fixnum)
        (pending-stash : :fixnum)
        (veto-active? : :boolean)
-       (hard-escape? : :boolean)) => :boolean
+       (hard-escape? : :boolean)
+       (pf-bd : :fixnum := 0)
+       (req-bd : :fixnum := 0)) => :boolean
   (and valid?
        (fx>= pf-tk 0)
        (fx= pf-anchor req-anchor)
        (fx= pf-epoch req-epoch)
        (fx= pending-stash 0)
        (not veto-active?)
-       (not hard-escape?)))
+       (not hard-escape?)
+       (or (fx<= req-bd 0) (fx= pf-bd req-bd))))
+
+;; Pure Lean-bound Decoupled Wide-Block Async Drafting & Adaptive Verify-Width Laws
+;; (`DecoupledWideDraftAdaptiveVerifyLaw.lean`):
+;; keeps In-RAM async background drafting at `16` (`0 B` extra RAM) so per-wave
+;; renewal selection observes the live 15-slot survival curve before choosing verify width.
+(def (decoupled-wide-draft-admissible?
+       (inram-strided? : :boolean)
+       (max-blk : :fixnum)
+       (raw-verify-cap : :fixnum)) => :boolean
+  (and inram-strided? (fx>= max-blk 16) (fx> raw-verify-cap 8)))
+
+(def (decoupled-draft-block-size
+       (inram-strided? : :boolean)
+       (max-blk : :fixnum)
+       (cur-blk : :fixnum)
+       (raw-verify-cap : :fixnum)) => :fixnum
+  (cond
+    ((decoupled-wide-draft-admissible? inram-strided? max-blk raw-verify-cap) 16)
+    ((fx>= max-blk 8) (if (and (fx>= cur-blk 16) (fx>= max-blk 16)) 16 8))
+    (else 4)))
+
+(def (decoupled-verify-cap
+       (inram-strided? : :boolean)
+       (active-bd : :fixnum)
+       (raw-cap : :fixnum)
+       (cliff-cap : :fixnum)) => :fixnum
+  (let ((rc (fxmax 1 raw-cap))
+        (cc (fxmax 1 cliff-cap)))
+    (if (and inram-strided? (fx>= active-bd 16) (fx> rc 8))
+      (fxmin rc active-bd)
+      (fxmin cc rc))))
 
 (def (init-tau-for-cert (inram-strided? : :boolean) (cert-rank : :fixnum) (width-bucket : :fixnum)) => :flonum
   (let ((eff (effective-cert-rank inram-strided? cert-rank)))

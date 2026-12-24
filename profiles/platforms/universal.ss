@@ -29,6 +29,8 @@
         :tao3k/kontinuum/profiles/inference/model-graph-families
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q4k-tiles
+                 +kmajor-prefetch-q4k-op-catalog+)
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "./types.ss"
         "./funcs.ss")
@@ -69,7 +71,8 @@
   implementation-name:     'clos-mop-universal-ops
   zero-ulp-exact?:         #t
   extension-id:            (.@ UniversalMachineSpec ops-ext-id)
-  ops:                     (append +paired-k-verify-op-catalog+
+  ops:                     (append +kmajor-prefetch-q4k-op-catalog+
+                                   +paired-k-verify-op-catalog+
                                    +paired-k-shortlist-op-catalog+
                                    +paired-k-mega-op-catalog+
                                    +zshift-hoisted-op-catalog+)

@@ -64,6 +64,9 @@
         dflash-unified-asymmetric-tau-lane
         dflash-effective-inram-zero-ulp-tau
         dflash-prefetch-reuse-admissible?
+        dflash-decoupled-wide-draft-admissible?
+        dflash-decoupled-draft-block-size
+        dflash-decoupled-verify-cap
         dflash-commit-should-stash-b1?
         dflash-fused-ground-diffusion-admissible?
         dflash-tap-hamming-in-flight-action
@@ -431,7 +434,8 @@
     (and e.has-weights?
          (dflash-prefetch-reuse-admissible?
            e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
-           anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f))))
+           anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f
+           e.prefetch-bd e.block-size))))
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
@@ -455,7 +459,8 @@
         (let* ((canary (if ir? 4 8))
                (pf-hit? (dflash-prefetch-reuse-admissible?
                           e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
-                          anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f))
+                          anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f
+                          e.prefetch-bd e.block-size))
                (tau2-m  (inexact->exact (round (fl* (%dflash-tau-for-width e 2) 1000.0))))
                (tau8-m  (inexact->exact (round (fl* (%dflash-tau-for-width e 8) 1000.0))))
                (tau-eff (dflash-effective-predraft-tau-milli tau2-m tau8-m e.block-size))

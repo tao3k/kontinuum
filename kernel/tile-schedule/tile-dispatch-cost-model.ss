@@ -203,11 +203,12 @@
 (def (tile-solver-q4k-superblock-reread-factor
        (uses-matrix? : :boolean) (dtype : :symbol) (staged-w : :fixnum)
        (bk : :fixnum) (K : :fixnum)
-       (bn : :fixnum := 0) (N : :fixnum := 0) (cus : :fixnum := 0)) => :flonum
+       (bn : :fixnum := 0) (N : :fixnum := 0) (cus : :fixnum := 0)
+       (hoisted-header? : :boolean := #f)) => :flonum
   (let ((wide-n-sat? (and (fx= staged-w 1) (fx>= bn 64) (fx> cus 0)
                           (fx>= N (fx* 3 (fx* cus bn))) (fx< K N))))
     (if (and uses-matrix? (eq? dtype 'q4_k) (fx>= staged-w 1) (fx< bk 128)
-             (fx= (bitwise-and K 255) 0) (not wide-n-sat?))
+             (fx= (bitwise-and K 255) 0) (not wide-n-sat?) (not hoisted-header?))
       1.12
       1.0)))
 
@@ -343,8 +344,9 @@
                               (fx>= (fx* bm rpw) 16))
                          1.65)
                         (else 1.0)))
+           (hoisted-q4k? (eq? d.feature-name 'kmajor-prefetch-q4k-mma))
            (sb-reread (tile-solver-q4k-superblock-reread-factor
-                        mma? dt d.staged-weights bk K bn N cus))
+                        mma? dt d.staged-weights bk K bn N cus hoisted-q4k?))
            (bn16-pen  (tile-solver-narrow-bn16-tg-penalty
                         mma? bn d.staged-weights N))
            (w-bytes   (* w-mult pass-w nf kf bpw coal-pen spill-pen sb-reread bn16-pen))

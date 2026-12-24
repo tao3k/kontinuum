@@ -59,6 +59,7 @@
         "graph-dispatch-encoder.ss"
         "superstage-fusion-rewriter.ss"
         "gpu-weight-arena.ss"
+        "q4k-gpu-weight-arena.ss"
         "super32-graph-rewriter.ss"
         "mimo-flash-rewriter.ss"
         "super-topm-rewriter.ss"
@@ -82,6 +83,7 @@
   rewriter-stack-upgrade-deferred-arena!
   c4-rewriter-stack-free-owned!
   c4-rewriter-stack-set-q4gpu!
+  c4-rewriter-stack-set-q4kgpu!
   c4-rewriter-stack-set-pvm!
   c4-rewriter-stack-set-super32!
   c4-rewriter-stack-set-mimo-flash!
@@ -176,6 +178,7 @@
    external-post-op     ;; saved external `post-op-hook` `(tag . fn)` or `#f`
    superstage-bank      ;; `#f` or `superstage-fusion-bank` (0-ULP GDN+L2 & RMSNorm+Merge)
    q4gpu-entry          ;; `#f` or `(vector arena mode min-b max-b)`
+   q4kgpu-entry         ;; `#f` or `(vector arena min-b max-b)`
    pvm-bank             ;; `#f` or `persistent-megakernel-bank`
    super32-bank         ;; `#f` or `super32-layer-bank`
    mimo-flash-bank      ;; `#f` or `mimo-flash-bank` (Dim 3 exact KV-shared Split-K)
@@ -190,7 +193,7 @@
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
 
 ;; Restore raw `op-rewriter`, `pre-submit-hook`, and `post-op-hook` onto `tenc`.
 (def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps prev-po) => :void
@@ -217,7 +220,7 @@
                               (tenc : graph-tape-encoder)) => :void
   (using (st stack :- c4-rewriter-stack)
     (let ((any-active?
-            (and (or st.superstage-bank st.q4gpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
+            (and (or st.superstage-bank st.q4gpu-entry st.q4kgpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
                      st.super-topm-bank st.mimo-sparse-topm st.certified-super32
                      st.holographic-tap st.holographic-moe-cr st.logit-entropy-sens)
                  #t)))
@@ -255,6 +258,13 @@
                   (vector-ref q4 1)
                   (vector-ref q4 2)
                   (vector-ref q4 3))))
+            (when (vector? st.q4kgpu-entry)
+              (let ((q4k (:- st.q4kgpu-entry :vector)))
+                (q4kgpu-arena-install-rewriter!
+                  (:- (vector-ref q4k 0) q4kgpu-weight-arena)
+                  tenc
+                  (vector-ref q4k 1)
+                  (vector-ref q4k 2))))
             (when (persistent-megakernel-bank? st.pvm-bank)
               (persistent-megakernel-bank-install-rewriter!
                 tenc (:- st.pvm-bank persistent-megakernel-bank)))
@@ -393,6 +403,34 @@
                                 (c4-rewriter-stack-set-q4gpu!
                                   stack tenc a mode: 'pareto-f32 min-b: q4-min-b max-b: 64))
                               a)))))
+         (est-kb   (if (and prog (not (q4gpu-weight-arena? q4ar)) (or (not has-moe?) inram?))
+                     (q4kgpu-arena-estimate-bytes prog)
+                     0))
+         (est-kmb  (quotient (+ est-kb 1048575) 1048576))
+         (admit-q4k (and (fx> est-kmb 0)
+                         (<= est-kb +q4gpu-auto-max-dense-bytes+)
+                         (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-kmb floor-ram-mb)
+                         (if has-moe?
+                           (and (fx>= avail-ram-mb (fx+ est-kmb 16384))
+                                (q4gpu-arena-moe-inram-headroom-admissible?
+                                  #t inram? #f allow-pack? 0 avail-ram-mb est-kmb
+                                  (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
+                                  +q4gpu-moe-inram-max-pack-mib+))
+                           (wave-gov-dense-arena-admissible?
+                             #f #f allow-pack? 0 avail-ram-mb est-kmb
+                             (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp))))
+         (q4kar    (and admit-q4k
+                        (with-catch
+                          (lambda (e)
+                            (display "[c4-stack] q4kgpu-arena attach skipped: " (host-console-error-port))
+                            (display-exception e (host-console-error-port))
+                            #f)
+                          (lambda ()
+                            (let ((a (q4kgpu-arena-create prog)))
+                              (when (q4kgpu-weight-arena? a)
+                                (c4-rewriter-stack-set-q4kgpu!
+                                  stack tenc a min-b: 3 max-b: 64))
+                              a)))))
          (les      (and prog
                         (entropy-sensor-attach-admissible?
                           #t (and (logit-entropy-sensor? (c4-rewriter-stack-logit-entropy-sens stack)) #t) 528)
@@ -427,8 +465,9 @@
       (mimo-flash            . ,(and (mimo-flash-bank? mimo) #t))
       (logit-entropy-sensor  . ,(and (logit-entropy-sensor? les) #t))
       (q4gpu-arena           . ,(and (q4gpu-weight-arena? q4ar) #t))
+      (q4kgpu-arena          . ,(and (q4kgpu-weight-arena? q4kar) #t))
       (persistent-megakernel . ,(and (persistent-megakernel-bank? pvm) #t))
-      (est-pack-mb           . ,est-mb)
+      (est-pack-mb           . ,(if (fx> est-mb 0) est-mb est-kmb))
       (active-layers         . ,(c4-rewriter-stack-active-layers stack)))))
 
 ;; Quiescent deferred upgrade: attaches packed `Q4_0_GPU` arena + Persistent Megakernel VM
@@ -497,6 +536,35 @@
                                                  (c4-rewriter-stack-set-pvm! stack tenc b))
                                                b))))))
                          (and (q4gpu-weight-arena? q4ar) #t))))
+           (has-q4k? (and (vector? st.q4kgpu-entry) #t))
+           (est-kb   (if (and prog (not has-q4?) (not q4-ok?) (not has-q4k?) (or (not has-moe?) inram?))
+                       (q4kgpu-arena-estimate-bytes prog)
+                       0))
+           (est-kmb  (quotient (+ est-kb 1048575) 1048576))
+           (admit-q4k (and (fx> est-kmb 0)
+                           (<= est-kb +q4gpu-auto-max-dense-bytes+)
+                           (if has-moe?
+                             (and (fx>= avail-ram-mb (fx+ est-kmb 16384))
+                                  (q4gpu-arena-moe-inram-headroom-admissible?
+                                    #t inram? has-q4k? allow-pack? active-turns avail-ram-mb est-kmb
+                                    (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
+                                    +q4gpu-moe-inram-max-pack-mib+))
+                             (wave-gov-dense-arena-admissible?
+                               #f has-q4k? allow-pack? active-turns avail-ram-mb est-kmb
+                               (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp))))
+           (q4k-ok?  (if (not admit-q4k)
+                       #f
+                       (let ((a (with-catch
+                                  (lambda (e)
+                                    (display "[c4-stack] deferred q4kgpu-arena upgrade skipped: " (host-console-error-port))
+                                    (display-exception e (host-console-error-port))
+                                    #f)
+                                  (lambda ()
+                                    (let ((ar (q4kgpu-arena-create prog)))
+                                      (when (q4kgpu-weight-arena? ar)
+                                        (c4-rewriter-stack-set-q4kgpu! stack tenc ar min-b: 3 max-b: 64))
+                                      ar)))))
+                         (and (q4kgpu-weight-arena? a) #t))))
            (lw-floor (lightweight-accel-floor-ram-mb floor-ram-mb))
            (g-cnt    (if prog (length (super-topm-discover-global-layers prog)) 0))
            (est-env  (if (fx> g-cnt 0) (fx* g-cnt 4) 0))
@@ -551,7 +619,7 @@
                                   (when (holographic-router-tap? tap) (holographic-router-tap-free! tap))
                                   (when (holographic-moe-corouter? cr) (holographic-moe-corouter-free! cr))
                                   #f))))))))
-      (or q4-ok? cs-ok? hm-ok?))))
+      (or q4-ok? q4k-ok? cs-ok? hm-ok?))))
 
 ;; Deterministic owned-GPU teardown BEFORE `model-session-close!` (`Theorem FDLS-8` & `RWH-7`).
 (def (c4-rewriter-stack-free-owned! (stack : c4-rewriter-stack)
@@ -563,9 +631,11 @@
           (les  st.logit-entropy-sens)
           (htap st.holographic-tap)
           (hcr  st.holographic-moe-cr)
-          (q4   (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
+          (q4   (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0)))
+          (q4k  (and (vector? st.q4kgpu-entry) (vector-ref (:- st.q4kgpu-entry :vector) 0))))
       (set! st.superstage-bank #f)
       (set! st.q4gpu-entry #f)
+      (set! st.q4kgpu-entry #f)
       (set! st.pvm-bank #f)
       (set! st.mimo-flash-bank #f)
       (set! st.certified-super32 #f)
@@ -587,7 +657,9 @@
       (when (mimo-flash-bank? mimo)
         (with-catch %composable-rewriter-stack-record-fault! (lambda () (mimo-flash-bank-free! (:- mimo mimo-flash-bank)))))
       (when (q4gpu-weight-arena? q4)
-        (with-catch %composable-rewriter-stack-record-fault! (lambda () (q4gpu-arena-free! (:- q4 q4gpu-weight-arena)))))))
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (q4gpu-arena-free! (:- q4 q4gpu-weight-arena)))))
+      (when (q4kgpu-weight-arena? q4k)
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (q4kgpu-arena-free! (:- q4k q4kgpu-weight-arena)))))))
   (void))
 
 (def (c4-rewriter-stack-set-q4gpu! (stack : c4-rewriter-stack)
@@ -600,6 +672,18 @@
     (set! st.q4gpu-entry
       (if (q4gpu-weight-arena? arena)
         (vector arena mode min-b max-b)
+        #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
+(def (c4-rewriter-stack-set-q4kgpu! (stack : c4-rewriter-stack)
+                                    (tenc : graph-tape-encoder)
+                                    arena
+                                    min-b: (min-b : :fixnum := 3)
+                                    max-b: (max-b : :fixnum := 64)) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.q4kgpu-entry
+      (if (q4kgpu-weight-arena? arena)
+        (vector arena min-b max-b)
         #f))
     (c4-rewriter-stack-sync! stack tenc)))
 
@@ -753,6 +837,7 @@
       (when st.external-prev (set! acc (cons 'caller-external acc)))
       (when (superstage-fusion-bank? st.superstage-bank) (set! acc (cons 'superstage-fusion acc)))
       (when (vector? st.q4gpu-entry) (set! acc (cons 'q4gpu-arena acc)))
+      (when (vector? st.q4kgpu-entry) (set! acc (cons 'q4kgpu-arena acc)))
       (when (persistent-megakernel-bank? st.pvm-bank) (set! acc (cons 'persistent-megakernel acc)))
       (when (super32-layer-bank? st.super32-bank) (set! acc (cons 'super32 acc)))
       (when (mimo-flash-bank? st.mimo-flash-bank) (set! acc (cons 'mimo-flash acc)))
