@@ -54,6 +54,8 @@
   suffix-drafter-observe-token!
   suffix-drafter-seed-tokens!
   suffix-drafter-propose-from-root!
+  mtp-suffix-tip-extend-count
+  suffix-drafter-extend-linear-tip!
   suffix-drafter-peek-readonly!
   suffix-drafter-stats
   build-fused-r1-suffix-tree!
@@ -727,6 +729,88 @@
                     (s32vector-set! out-toks (fx+ 1 k) (s32vector-ref hist (fx+ best-p (fx+ 1 k))))
                     (s32vector-set! out-pars (fx+ 1 k) k)))))))))))
 
+;; Pure Lean-bound linear spine-tip suffix extension count
+;; (`HandoffShortlistSpineAndLookaheadLaw.lean`):
+;; strictly requires an active linear MTP spine (`cur-n >= 2`), exact backward
+;; context match `match-len >= max(3, min-match-len)` covering the live spine tip,
+;; and bounds total wave width `<= min(max-cap, verify-cap)` with zero branching.
+(def (mtp-suffix-tip-extend-count
+       (cur-n : :fixnum) (match-len : :fixnum) (min-match-len : :fixnum)
+       (avail-after : :fixnum) (max-cap : :fixnum) (verify-cap : :fixnum)) => :fixnum
+  (let ((eff-cap (fxmin max-cap verify-cap)))
+    (if (and (fx>= cur-n 2)
+             (fx< cur-n eff-cap)
+             (fx>= match-len (fxmax 3 min-match-len))
+             (fx> avail-after 0))
+      (fxmin avail-after (fx- eff-cap cur-n))
+      0)))
+
+;; Zero-GPU pure-linear MTP spine-tip extension using the live suffix index
+;; (prompt + `<think>` + answer history): matches backwards over the virtual
+;; sequence `ring[0..tlen-1] ++ v-toks[0..cur-n-2]` anchored at `v-toks[cur-n-1]`
+;; with zero allocations and extends strictly linearly (`v-pars[dst] = dst - 1`).
+(def (suffix-drafter-extend-linear-tip!
+       (drv : suffix-window-drafter)
+       (ring : :s32vector) (tlen : :fixnum)
+       (v-toks : :s32vector) (v-pars : :s32vector)
+       (cur-n : :fixnum) (max-cap : :fixnum) (verify-cap : :fixnum)
+       (min-match-len : :fixnum := 3)) => :fixnum
+  (let ((eff-cap (fxmin max-cap verify-cap)))
+    (if (or (fx< cur-n 2) (fx>= cur-n eff-cap))
+      cur-n
+      (using (d drv :- suffix-window-drafter)
+        (let* ((tip  (s32vector-ref v-toks (fx- cur-n 1)))
+               (post (and (fx>= tip 0) (fx> d.len 1) (hash-get d.postings tip))))
+          (if (not (s32vector? post))
+            cur-n
+            (let* ((rv      (:- post :s32vector))
+                   (cnt     (fxmin +suffix-drafter-postings-per-tok+ (s32vector-ref rv 0)))
+                   (hist    d.history)
+                   (hlen    d.len)
+                   (pref-n  (fx- cur-n 1))
+                   (best-m  0)
+                   (best-p  -1))
+              (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
+                (let ((pos (s32vector-ref rv (fx+ 1 i))))
+                  (when (and (fx>= pos 1) (fx< (fx+ pos 1) hlen))
+                    (let ((mlen
+                            (let lp ((k 1))
+                              (cond
+                                ((or (fx> k +suffix-drafter-max-match-back+) (fx< (fx- pos k) 0))
+                                 k)
+                                ((fx<= k pref-n)
+                                 (if (fx= (s32vector-ref hist (fx- pos k))
+                                          (s32vector-ref v-toks (fx- pref-n k)))
+                                   (lp (fx+ k 1))
+                                   k))
+                                (else
+                                 (let ((ri (fx- tlen (fx- k pref-n))))
+                                   (if (and (fx>= ri 0)
+                                            (fx= (s32vector-ref hist (fx- pos k))
+                                                 (s32vector-ref ring ri)))
+                                     (lp (fx+ k 1))
+                                     k)))))))
+                      (when (or (fx> mlen best-m)
+                                (and (fx= mlen best-m) (fx> pos best-p)))
+                        (set! best-m mlen)
+                        (set! best-p pos))))))
+              (if (fx< best-p 0)
+                cur-n
+                (let ((add (mtp-suffix-tip-extend-count
+                             cur-n best-m min-match-len
+                             (fx- hlen (fx+ best-p 1))
+                             max-cap verify-cap)))
+                  (if (fx<= add 0)
+                    cur-n
+                    (begin
+                      (do ((j 0 (fx+ j 1))) ((fx>= j add))
+                        (let ((dst (fx+ cur-n j)))
+                          (s32vector-set! v-toks dst (s32vector-ref hist (fx+ best-p (fx+ 1 j))))
+                          (s32vector-set! v-pars dst (fx- dst 1))))
+                      (set! d.spine-hits (fx+ d.spine-hits 1))
+                      (when (fx> best-m d.max-match-len) (set! d.max-match-len best-m))
+                      (fx+ cur-n add))))))))))))
+
 (.def (SuffixWindowTreeDrafter. self [AlgorithmEngineBase.])
   feature-name:        'decode-suffix-window-multibranch-tree-and-r0-r1-fusion
   implementation-name: 'inverted-8k-suffix-amx-tree-fused-r1-and-six-guard-r0-executor
@@ -734,6 +818,8 @@
   create:              create-suffix-window-drafter
   seed-tokens!:        suffix-drafter-seed-tokens!
   propose-from-root!:  suffix-drafter-propose-from-root!
+  mtp-suffix-tip-extend-count
+  suffix-drafter-extend-linear-tip!
   build-fused-r1!:     build-fused-r1-suffix-tree!
   exec-r0-cst-span!:   execute-r0-six-guard-cst-span!
   stats:               suffix-drafter-stats)

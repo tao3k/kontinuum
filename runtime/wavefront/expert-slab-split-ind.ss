@@ -437,8 +437,10 @@
            (max-b (expert-slab-split-ind-table-max-ind-b t))
            (ck    (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
            (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
-           (h-ok?  (fx>= live-h-mbits 0))
-           (fl-root0 (:- (.call SlabConvergencePolicy. admit-root-floor-q16 res-floor-q16 h-ok? live-h-mbits) :fixnum))
+           (sl-len0 (graph-tape-encoder-shortlist-len enc))
+           (eff-h   (:- (.call SlabConvergencePolicy. effective-shortlist-entropy-mbits res-floor-q16 sl-len0 live-h-mbits) :fixnum))
+           (h-ok?   (fx>= eff-h 0))
+           (fl-root0 (:- (.call SlabConvergencePolicy. admit-root-floor-q16 res-floor-q16 h-ok? eff-h) :fixnum))
            ;; `BT-5` (`Runtime.BeyondTransformer` Margin-Certified Upper-Layer Routed-MoE Compaction):
            ;; Signals `fl_root = 29491` (`45% < 32768`) strictly under `BoundedKl` (`res-floor < 52429`)
            ;; + `ultra-calm` (`fl-root0 <= 32768`) when `Runtime.BeyondTransformer` certified high margin.
@@ -447,8 +449,8 @@
                       fl-root0))
            (fl-spec (if (fx<= B 1)
                       fl-root
-                      (:- (.call SlabConvergencePolicy. admit-spec-floor-q16 res-floor-q16 h-ok? live-h-mbits) :fixnum)))
-           (kmin-r  (:- (.call SlabConvergencePolicy. admit-root-k-min K res-floor-q16 h-ok? live-h-mbits) :fixnum))
+                      (:- (.call SlabConvergencePolicy. admit-spec-floor-q16 res-floor-q16 h-ok? eff-h) :fixnum)))
+           (kmin-r  (:- (.call SlabConvergencePolicy. admit-root-k-min K res-floor-q16 h-ok? eff-h) :fixnum))
            (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
            (ex-p  (:- (.@ SlabConvergencePolicy. exact-min-cap-pct) :fixnum))
            (gdn-ro (:- (gpu-program-wave-gdn-readonly? prog) :fixnum))
@@ -484,7 +486,7 @@
         ((not (or std-ok? ckpt-mode-b?))
          #f)
         (else
-         (case (.call SlabConvergencePolicy. entropy-stratum res-floor-q16 h-ok? live-h-mbits)
+         (case (.call SlabConvergencePolicy. entropy-stratum res-floor-q16 h-ok? eff-h)
            ((ultra-calm) (set! (expert-slab-split-ind-table-ultra-calm-waves t) (fx+ (expert-slab-split-ind-table-ultra-calm-waves t) 1)))
            ((calm)       (set! (expert-slab-split-ind-table-calm-waves t) (fx+ (expert-slab-split-ind-table-calm-waves t) 1)))
            (else         (set! (expert-slab-split-ind-table-active-waves t) (fx+ (expert-slab-split-ind-table-active-waves t) 1))))

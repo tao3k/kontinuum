@@ -41,6 +41,7 @@
 
 (export
   handoff-victim-effective-misses
+  overram-handoff-swap-admissible?
   overram-midturn-quiescent-promote-admissible?
   expert-apply-shift-dynamic-decay!
   expert-handoff-prefill-to-decode!
@@ -84,6 +85,29 @@
   (if (fx= dt 0)
     (fxmin 256 (fxmax (fxmax 0 tick-misses) (fxmax 0 decode-waves)))
     (fxmin 256 (fxmax 0 tick-misses))))
+
+;; Pure Lean-bound Over-RAM destructive handoff swap gate
+;; (`HandoffShortlistSpineAndLookaheadLaw.lean`):
+;; suppresses synchronous destructive Pass-B swaps on closed-set grammar shortlist
+;; waves (`shortlist-len > 0`) and on short prompts (`total-phv-hits < 512`, i.e.
+;; `< 64` tokens on `K = 8`, or `hits < 4`) when Tier-1 is already full (`live-n >= lcap`),
+;; while preserving zero-eviction free-slot fills (`live-n < lcap`) and genuine
+;; long-prompt topic shifts (`total-phv-hits >= 512` and `hits >= 4`).
+(def (overram-handoff-swap-admissible?
+       (over-ram? : :boolean)
+       (shortlist-len : :fixnum)
+       (live-n : :fixnum)
+       (lcap : :fixnum)
+       (total-phv-hits : :fixnum)
+       (hits : :fixnum)
+       (min-hits : :fixnum)) => :boolean
+  (if (not over-ram?)
+    (fx>= hits min-hits)
+    (and (fx<= shortlist-len 0)
+         (if (fx>= live-n lcap)
+           (and (fx>= total-phv-hits 512)
+                (fx>= hits (fxmax 4 min-hits)))
+           (fx>= hits min-hits)))))
 
 ;; Pure Lean-bound mid-turn batched quiescent promotion gate (`Law OMR-3`):
 ;; strictly Over-RAM, cooldown >= 12 waves, >= 24 accumulated Split-Ind misses,
@@ -141,7 +165,9 @@
 ;;   Pass A: Zero-eviction fill of FREE dynamic slots `[bcap .. cap - 1]` from prefill histogram.
 ;;   Pass B: When `shift-armed?`, bounded quiescent replacement of coldest decayed dynamic slots.
 ;;   Pass C: Bounded non-blocking `MADV_WILLNEED` for next hottest cold prompt experts.
-(def (expert-handoff-prefill-to-decode! (drv : pre-wired-expert-slab-driver)) => :void
+(def (expert-handoff-prefill-to-decode!
+       (drv : pre-wired-expert-slab-driver)
+       (shortlist-len : :fixnum := 0)) => :void
   (let ((stg-raw (pre-wired-expert-slab-driver-staging drv))
         (pool-raw (pre-wired-expert-slab-driver-pool drv)))
     (when (and (pre-wired-transient-staging? stg-raw)
@@ -186,8 +212,21 @@
                                   (let ((raw-fb (ect-moe-prefill-handoff-free-fill-cap live-n lcap over?)))
                                     (if over? (fxmin 4 raw-fb) raw-fb))))
                    (eff-adv (if (or over? (fx>= live-n lcap)) 0 max-adv))
-                   (cands  (if (and (fx>= live-n lcap) (not (or allow-sw? armed?))) '()
-                             (expert-extract-top-candidates phv-l E min-hits (fx+ (fxmax free-budget (fxmax 8 eff-max-sw)) eff-adv))))
+                   (tot-phv (if (and over? (fx>= live-n lcap))
+                              (let lp ((e 0) (acc 0))
+                                (if (fx>= e E) acc
+                                  (lp (fx+ e 1) (fx+ acc (s32vector-ref phv-l e)))))
+                              512))
+                   (sw-allowed-layer? (and (or allow-sw? armed?)
+                                           (or (not over?)
+                                               (and (fx<= shortlist-len 0)
+                                                    (or (fx< live-n lcap)
+                                                        (fx>= tot-phv 512))))))
+                   (cand-min-hits (if (and over? (fx>= live-n lcap))
+                                    (fxmax 4 min-hits)
+                                    min-hits))
+                   (cands  (if (and (fx>= live-n lcap) (not sw-allowed-layer?)) '()
+                             (expert-extract-top-candidates phv-l E cand-min-hits (fx+ (fxmax free-budget (fxmax 8 eff-max-sw)) eff-adv))))
                    (binds  '()) (unb '()) (res '())
                    (fills  0) (swaps 0) (advs 0))
               (for-each
@@ -217,7 +256,9 @@
                              (set! fills (fx+ fills 1))
                              (set! (pre-wired-transient-staging-handoff-fills stg)
                                (fx+ (pre-wired-transient-staging-handoff-fills stg) 1))))
-                          ((and (or allow-sw? armed?) (fx< swaps eff-max-sw))
+                          ((and (or allow-sw? armed?)
+                                (fx< swaps eff-max-sw)
+                                (overram-handoff-swap-admissible? over? shortlist-len live-n lcap tot-phv hits min-hits))
                            (let-values (((vic vf vhalo?)
                                          (%find-coldest-handoff-victim
                                            slots nl dtv-l phv-l (pre-wired-pool-state-tick-counter pool)

@@ -33,6 +33,8 @@
   staging-ring-write-slot-safe?
   staging-ring-extra-wired-bytes
   actor-staging-lookahead-admissible?
+  overram-piggyback-lookahead-cap
+  two-hop-corouter-lookahead-admissible?
   staging-ring-lookahead-slot-safe?
   +staging-ring-max-credits+
   staging-ring-credit-inc
@@ -234,6 +236,40 @@
        (fx<= miss-n max-base-miss)
        (fx< la-issued la-cap)
        (fx>= obs-freq min-obs-freq)))
+
+;; Pure Lean-bound piggyback NVMe lookahead cap (`HandoffShortlistSpineAndLookaheadLaw.lean`):
+;; bounds `miss-n + la-cap <= 6` and `la-cap <= 3` inside one parallel `F_NOCACHE` queue batch.
+(def (overram-piggyback-lookahead-cap (miss-n : :fixnum)) => :fixnum
+  (cond
+    ((fx<= miss-n 0) 0)
+    ((fx<= miss-n 2) 3)
+    ((fx<= miss-n 4) 2)
+    (else 0)))
+
+;; Pure Lean-bound 2-hop Co-Router lookahead admission (`li < target-li <= li + 2 < n-layers`).
+(def (two-hop-corouter-lookahead-admissible?
+       (direct-nocache? : :boolean)
+       (in-t1? : :boolean)
+       (in-t2? : :boolean)
+       (li : :fixnum)
+       (target-li : :fixnum)
+       (n-layers : :fixnum)
+       (miss-n : :fixnum)
+       (la-issued : :fixnum)
+       (la-cap : :fixnum)
+       (obs-freq : :fixnum)
+       (min-obs-freq : :fixnum)) => :boolean
+  (and direct-nocache?
+       (not in-t1?)
+       (not in-t2?)
+       (fx< li target-li)
+       (fx<= target-li (fx+ li 2))
+       (fx< target-li n-layers)
+       (fx>= miss-n 1)
+       (fx<= miss-n 4)
+       (fx< la-issued la-cap)
+       (fx<= la-cap 3)
+       (fx>= obs-freq (fxmax 2 min-obs-freq))))
 
 ;; Belady forward-distance & 3-domain QSBR slot safety for speculative lookahead
 ;; (`lookahead_prestage_never_evicts_current_or_future_wave_layer`):

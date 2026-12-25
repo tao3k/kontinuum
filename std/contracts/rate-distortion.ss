@@ -78,6 +78,21 @@
         h-mbits
         -1))
 
+  ;; Closed-set grammar shortlist entropy projection (`HandoffShortlistSpineAndLookaheadLaw.lean`):
+  ;; Under `BoundedKl` (`raw-floor-q16 < 52429`), a closed-set grammar shortlist
+  ;; (`0 < shortlist-len <= 1024`, matching `nd-shortlist-stride-padded-len` 16-stride
+  ;; padding for 2..64 enum tokens and excluding wide `> 1024` FR-Spec vocab shortlists)
+  ;; has bounded conditional entropy and deterministic R1 collapse, preventing stale
+  ;; open-prose entropy from forcing conservative strata. Strictly immune on
+  ;; `ZeroUlpExact` and `ArgmaxInvariant`.
+  effective-shortlist-entropy-mbits:
+    (lambda ((raw-floor-q16 : :fixnum) (shortlist-len : :fixnum) (live-h-mbits : :fixnum))
+      (if (and (fx< raw-floor-q16 52429)
+               (fx> shortlist-len 0)
+               (fx<= shortlist-len 1024))
+        0
+        live-h-mbits))
+
   entropy-stratum:
     (lambda ((raw-floor-q16 : :fixnum) (live-h-valid? : :boolean) (live-h-mbits : :fixnum))
       (cond

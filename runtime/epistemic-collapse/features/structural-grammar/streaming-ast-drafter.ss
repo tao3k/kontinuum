@@ -204,11 +204,14 @@
 
 (def (%piece-starts-unfenced-code? (piece : :string)) => :boolean
   (let ((n (string-length piece)))
-    (and (fx>= n 3)
+    (and (fx>= n 2)
          (or (string=? piece "import") (string=? piece "from")
              (string=? piece "def") (string=? piece "class")
              (string=? piece "async") (string=? piece "struct")
-             (string=? piece "fn ") (string=? piece "(def")))))
+             (string=? piece "fn ") (string=? piece "(def")
+             (string=? piece "(define") (string=? piece "define")
+             (string=? piece "(let") (string=? piece "(lambda")
+             (string=? piece "(cond") (string=? piece "{\"")))))
 
 (def (%ast-scan-piece! (s : streaming-ast-drafter) (tid : :fixnum) (piece : :string)) => :void
   (let ((n (string-length piece))
