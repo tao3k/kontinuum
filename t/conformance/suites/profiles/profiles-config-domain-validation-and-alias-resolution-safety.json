@@ -1,0 +1,36 @@
+{
+  "name": "profiles-config-domain-validation-and-alias-resolution-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_config_domain_validation_and_alias_resolution_safety_spec.qnt",
+  "main": "profiles_config_domain_validation_and_alias_resolution_safety_spec",
+  "sources": [
+    "profiles/config/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sl < 100 or sl > 1500 or hs < 10 or hs > 100 or tmb < 32 or tmx < 64 or tmb > tmx or jp < 0 or py < baseYield or hops > 8) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "high-jitter-and-alias-corner",
+      "predicate": "sliceUs == 1500 and hostSharePct == 50 and thinkMinBudget == 256 and thinkingMaxTokens == 1024 and jitterPct == 20 and pacedYieldUs == 1000 and aliasHops == 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-budget-or-cyclic-alias",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "budget-or-cyclic-alias",
+      "traceFile": "dev/proofs/attacks/profiles-config-domain-validation-and-alias-resolution-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

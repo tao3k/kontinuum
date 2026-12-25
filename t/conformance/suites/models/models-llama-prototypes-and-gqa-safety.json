@@ -1,0 +1,36 @@
+{
+  "name": "models-llama-prototypes-and-gqa-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_llama_prototypes_and_gqa_safety_spec.qnt",
+  "main": "models_llama_prototypes_and_gqa_safety_spec",
+  "sources": [
+    "models/llama/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (hdim <= 0 or hdim % 2 != 0 or nh % nk != 0 or eb <= 0 or kvb <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "llama31-8b-gqa-kv-corner",
+      "predicate": "nLayers == 32 and headDim == 128 and gqaGroup == 4 and kvElemBytes == 1 and kvBytesPerTok == 65536 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-gqa-or-dtype",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-gqa-or-dtype",
+      "traceFile": "dev/proofs/attacks/models-llama-prototypes-and-gqa-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

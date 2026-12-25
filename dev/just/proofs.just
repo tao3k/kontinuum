@@ -1,110 +1,110 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-# Typecheck, adversarial-test, and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
-[group('proofs')]
-verify-quint:
-    quint typecheck dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
-    quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
-    quint typecheck dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
-    quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
-    quint typecheck dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
-    quint typecheck dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
-    quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
-    quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
-    quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
-    quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
-    quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
-    quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
-    quint typecheck dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
-    quint typecheck dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
-    quint test dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
-    quint test dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
-    quint typecheck dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
-    quint typecheck dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt
-    quint test dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
-    quint test dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
-    quint typecheck dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
-    quint typecheck dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline_adversarial.qnt
-    quint test dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
-    quint test dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
-    quint typecheck dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
-    quint typecheck dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
-    quint test dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
-    quint test dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
-    quint typecheck dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
-    quint typecheck dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
-    quint test dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
-    quint test dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
-    quint typecheck dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
-    quint typecheck dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
-    quint test dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
-    quint test dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
-    quint typecheck dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
-    quint typecheck dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
-    quint test dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
-    quint typecheck dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt
-    quint typecheck dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt
-    quint test dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt
-    quint typecheck dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler.qnt
-    quint typecheck dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler_adversarial.qnt
-    quint test dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler.qnt
-    quint typecheck dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt
-    quint typecheck dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt
-    quint test dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt
-    quint typecheck dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot.qnt
-    quint typecheck dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot_adversarial.qnt
-    quint test dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot.qnt
-    quint typecheck dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
-    quint typecheck dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
-    quint test dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
-    quint typecheck dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt
-    quint typecheck dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt
-    quint test dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt
-    quint typecheck dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl.qnt
-    quint typecheck dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl_adversarial.qnt
-    quint test dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl.qnt
-    quint typecheck dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx.qnt
-    quint typecheck dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt
-    quint test dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx.qnt
-    quint typecheck dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle.qnt
-    quint typecheck dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle_adversarial.qnt
-    quint test dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle.qnt
+# Thin Formal Verification Facade delegating orchestration to `dev/formal-dispatch.sh`
+# (`LeanPoo.Verification` / `leanpoo-verify` + FunFlow fallback).
 
-# Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
-[group('proofs')]
-verify-lean:
-    lean dev/proofs/lean/ContinuationKV.lean
-    lean dev/proofs/lean/StreamingDualSlot.lean
-    lean dev/proofs/lean/AdaptivePrefillChunking.lean
-    lean dev/proofs/lean/KvTieringClosedLoopItl.lean
-    lean dev/proofs/lean/AsyncPrefetchEnvelopeItl.lean
-    lean dev/proofs/lean/CostGatedPrefetchLongCtx.lean
-    lean dev/proofs/lean/DramSlabPoolLifecycle.lean
-    lean dev/proofs/lean/ContinuationTreeContract.lean
-    lean dev/proofs/lean/TreeCancelRadixRefinement.lean
-    lean dev/proofs/lean/MultiLevelTreeRefinement.lean
-    lean dev/proofs/lean/CpuSimdQ4Invariance.lean
-    lean dev/proofs/lean/HardwareBackendTaxonomy.lean
+formal_workers := env_var_or_default("KONTINUUM_FORMAL_WORKERS", GERBIL_BUILD_CORES)
+quint_sim_steps := env_var_or_default("KONTINUUM_QUINT_STEPS", "25")
+quint_sim_samples := env_var_or_default("KONTINUUM_QUINT_SAMPLES", "2000")
+lean_poo_dir := env_var_or_default("KONTINUUM_LEAN_POO_DIR", "../lean-poo")
 
-# Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
+formal_env := "KONTINUUM_ROOT=\"" + justfile_directory() + "\" KONTINUUM_LEAN_POO_DIR=\"" + lean_poo_dir + "\" KONTINUUM_FORMAL_WORKERS=\"" + formal_workers + "\" KONTINUUM_QUINT_STEPS=\"" + quint_sim_steps + "\" KONTINUUM_QUINT_SAMPLES=\"" + quint_sim_samples + "\" KONTINUUM_MAX_HEAP=\"" + gerbil_max_heap + "\" GERBIL_PATH=\"" + GERBIL_PATH + "\" GERBIL_LOADPATH=\"" + GERBIL_PATH + "/lib:" + GERBIL_PATH + "/smp-home/lib\""
+
+[private]
+_dispatch cmd *args:
+    @{{ formal_env }} bash "{{ justfile_directory() }}/dev/formal-dispatch.sh" "{{ cmd }}" {{ args }}
+
+[private]
+_formal scope *args:
+    @KONTINUUM_QUINT_STEPS="{{ quint_sim_steps }}" KONTINUUM_QUINT_SAMPLES="{{ quint_sim_samples }}" \
+      {{ run_env }} gerbil env gxi "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" \
+      dev/verify-formal-funflow.ss --scope "{{ scope }}" --workers "{{ formal_workers }}" {{ args }}
+
 [group('proofs')]
-verify-formal: verify-quint verify-lean
+list-formal *args: (_formal "all" "--list" args)
+
+[group('proofs')]
+verify-lean *args: (_dispatch "lean" args)
+
+[group('proofs')]
+verify-lean-suite suite *args: (_dispatch "lean-suite" suite args)
+
+[group('proofs')]
+verify-quint *args: (_dispatch "quint" args)
+
+[group('proofs')]
+verify-quint-all *args: (_dispatch "quint" args)
+
+[group('proofs')]
+verify-quint-spec spec *args: (_dispatch "quint-spec" spec args)
+
+[group('proofs')]
+verify-quint-policy *args: (_dispatch "quint-policy" args)
+
+[group('proofs')]
+verify-quint-dir dir *args: (_dispatch "quint-dir" dir args)
+
+[group('proofs')]
+emit-leanpoo-quint *args: (_dispatch "emit-quint" args)
+
+[group('proofs')]
+verify-leanpoo-quint *args: (_dispatch "verify-leanpoo-quint" args)
+
+[group('proofs')]
+verify-leanpoo-quint-bmc *args: (_dispatch "verify-leanpoo-quint-bmc" args)
+
+[group('proofs')]
+verify-cbmc *args: (_formal "cbmc" args)
+
+[group('proofs')]
+verify-cbmc-harness harness *args: (_dispatch "cbmc-harness" harness args)
+
+[group('proofs')]
+verify-formal *args: (_dispatch "formal" args)
+
+[group('proofs')]
+verify-formal-audit *args: (_dispatch "audit" args)
+
+[group('proofs')]
+verify-conformance *args: (_dispatch "conformance" args)
+
+[group('proofs')]
+verify-repo-discovery *args: (_dispatch "discovery" args)
+
+[group('proofs')]
+verify-mutations *args: (_dispatch "mutations" args)
+
+[group('proofs')]
+verify-formal-unit unit *args: (_dispatch "unit" unit args)
+
+[group('proofs')]
+verify-formal-scope +targets: (_dispatch "scope" targets)
+
+[group('proofs')]
+verify-formal-changed base="HEAD": (_dispatch "changed" base)
+
+[group('proofs')]
+paper id="":
+    @KONTINUUM_PAPER={{ quote(id) }} {{ run_env }} gerbil env gxi -e '(import :clan/poo/object "./init.ss") (display ((.get (.get Dev paper) report) (getenv "KONTINUUM_PAPER")))'
+
+[group('proofs')]
+verify-docs *dirs:
+    @{{ run_env }} GERBIL_LOADPATH="{{ GERBIL_PATH }}/smp-lib:{{ GERBIL_PATH }}/smp-home/lib:{{ GERBIL_PATH }}/lib" \
+      gerbil env gxi "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" dev/verify-docs-funflow.ss \
+      --workers "{{ formal_workers }}" --gxi "$(command -v gxi)" \
+      --gerbil-path "{{ GERBIL_PATH }}" \
+      --gerbil-loadpath "{{ GERBIL_PATH }}/smp-lib:{{ GERBIL_PATH }}/smp-home/lib:{{ GERBIL_PATH }}/lib" {{ dirs }}
+
+[group('proofs')]
+plan-docs-settlement *args:
+    @{{ run_env }} GERBIL_LOADPATH="{{ GERBIL_PATH }}/smp-lib:{{ GERBIL_PATH }}/smp-home/lib:{{ GERBIL_PATH }}/lib" \
+      gerbil env gxi "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" dev/docs-settlement-plan.ss {{ args }}
+
+[group('proofs')]
+verify-shannon-adversarial:
+    @python3 "{{ justfile_directory() }}/dev/proofs/quint/verify_shannon_boundary_adversarial.py"
+
+[group('proofs')]
+verify-openapi-contract-gate:
+    @python3 "{{ justfile_directory() }}/dev/verify_openapi_contract_gate.py"

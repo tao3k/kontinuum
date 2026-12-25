@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "lossless-gemv-cegar-planner",
+  "kind": "optimization-refinement",
+  "property": "naive-uncoalesced-expert-reads-and-full-wave-tail-dominate-cegar-planner",
+  "leanTheorem": "LosslessGemvCegarSidecarSafety.lossless_gemv_naive_uncoalesced_and_full_tail_refuted",
+  "witness": {
+    "waveTokens": 4,
+    "topK": 4,
+    "uniqueExperts": 4,
+    "fullWaveB": 8,
+    "dirtyMask": 5,
+    "exitLayer": 18,
+    "totalLayers": 32
+  }
+}

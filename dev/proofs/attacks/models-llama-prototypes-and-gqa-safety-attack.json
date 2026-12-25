@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "nLayers": 32,
+        "hiddenDim": 4096,
+        "nHeads": 32,
+        "nKvHeads": 8,
+        "headDim": 128,
+        "gqaGroup": 4,
+        "kvElemBytes": 2,
+        "kvBytesPerTok": 131072,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_nondivisible_gqa_odd_head_dim_or_unknown_kv_dtype",
+      "state": {
+        "nLayers": 32,
+        "hiddenDim": 4096,
+        "nHeads": 30,
+        "nKvHeads": 7,
+        "headDim": 127,
+        "gqaGroup": 0,
+        "kvElemBytes": 0,
+        "kvBytesPerTok": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

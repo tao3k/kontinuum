@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "compiler-sync-governor-safety",
+  "name": "negative-epoch-or-stale-memo-bypass",
+  "depth": 3,
+  "initial": {
+    "curEpoch": 0,
+    "memoSize": 0,
+    "oracleBuilt": false,
+    "oraclePublished": false,
+    "negativeEpochHits": 0,
+    "staleMemoAdmits": 0
+  },
+  "steps": [
+    {
+      "action": "publish_epoch_one",
+      "state": {
+        "curEpoch": 1,
+        "memoSize": 0,
+        "oracleBuilt": false,
+        "oraclePublished": false,
+        "negativeEpochHits": 0,
+        "staleMemoAdmits": 0
+      }
+    },
+    {
+      "action": "stale_memo_insert_epoch_zero",
+      "state": {
+        "curEpoch": 1,
+        "memoSize": 1,
+        "oracleBuilt": false,
+        "oraclePublished": false,
+        "negativeEpochHits": 0,
+        "staleMemoAdmits": 1
+      }
+    },
+    {
+      "action": "buggy_negative_epoch_publish_bypass",
+      "state": {
+        "curEpoch": -1,
+        "memoSize": 1,
+        "oracleBuilt": false,
+        "oraclePublished": false,
+        "negativeEpochHits": 1,
+        "staleMemoAdmits": 1
+      }
+    }
+  ]
+}

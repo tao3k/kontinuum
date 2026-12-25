@@ -1,0 +1,41 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Canonical Yuanxu Module Interface (`runtime/wavefront/interface.ss`).
+
+(import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
+        "types.ss"
+        (prefix-in "objects.ss" impl.))
+
+(export WavefrontEngine)
+
+(.def WavefrontEngine
+  identity: 'wavefront
+  tags: '(kontinuum
+          kontinuum.layer.runtime
+          kontinuum.cap.wavefront-execution
+          kontinuum.cap.gpu-tape-compiler
+          kontinuum.cap.expert-slab-residency
+          kontinuum.assurance.lossless-0ulp)
+  core:
+  (.o admissions: (.o)
+      scope-contract: WavefrontScopeType
+      exports:
+      (export-impl-slots impl.
+        wavefront-substrate-id
+        wavefront-active-features))
+  features: '(epistemic-wave-governor
+              unified-wave-compiler
+              geometric-wave-horizon
+              compute-dag-installer
+              dense-router
+              expert-planner
+              gguf-tokenizer
+              wavefront-runtime
+              spine-lda-wavefront
+              core-schedulers
+              elastic-wavefront-moe
+              spine-migration
+              device-slab))

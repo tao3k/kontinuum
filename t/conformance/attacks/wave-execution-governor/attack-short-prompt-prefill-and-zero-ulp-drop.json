@@ -1,0 +1,7 @@
+{
+  "name": "short-prompt-prefill-and-zero-ulp-drop",
+  "description": "RED-NEG-WEG-2: Short B=13 runLm=false prompt misclassified as non-prefill or ZeroUlp staging-fit drop.",
+  "steps": [
+    {"op": "prefill-phase", "fused": false, "runLm": false, "batch": 13, "alphaQ16": 0, "claimedPrefill": false, "claimedSpine": 12}
+  ]
+}

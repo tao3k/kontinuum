@@ -166,7 +166,7 @@ module cost_gated_prefetch_longctx {
     costBypassFastCount' = costBypassFastCount,
   }
 
-  // Pre-BPE arrival hint kicks Stage-1 disjoint reservation + Stage-2 SMP copy (free overlap).
+  // Pre-BPE arrival hint kicks Stage-1 disjoint reservation + Stage-2 fan-out copy (free overlap).
   action kickPreBpeHintPrefetch(s: int): bool = all {
     s.in(SESS),
     sessTier.get(s) == "dram",
@@ -190,7 +190,7 @@ module cost_gated_prefetch_longctx {
     costBypassFastCount' = costBypassFastCount,
   }
 
-  // Background SMP worker finishes copying DRAM->HBM and updates online copy-rate EWMA.
+  // Background fan-out worker finishes copying DRAM->HBM and updates online copy-rate EWMA.
   action completeBgCopy(s: int, obsRate: int): bool = all {
     s.in(SESS),
     sessTier.get(s) == "dram",

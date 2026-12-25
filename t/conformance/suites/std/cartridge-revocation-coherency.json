@@ -1,0 +1,27 @@
+{
+  "name": "cartridge-revocation-coherency",
+  "extends": "quint-itf-gxi",
+  "main": "cartridge_revocation_coherency_spec",
+  "sources": [
+    "std/algorithms/proof-carrying-skill-cartridge.ss",
+    "std/algorithms/epistemic-decision-collapse.ss"
+  ],
+  "implArgs": [
+    "t/conformance/cartridge-revocation-coherency-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "val nextRev = trueForeignRevEpoch + 1",
+    "mutant": "val nextRev = trueForeignRevEpoch + 2"
+  },
+  "adversarialGoals": [
+    {
+      "name": "foreign-revocation-corner",
+      "predicate": "trueForeignRevEpoch >= 2 and bankOcc and bankRevEpoch < trueForeignRevEpoch",
+      "mode": "reach"
+    },
+    {
+      "name": "zero-stale-serve-and-launder",
+      "predicate": "invAll"
+    }
+  ]
+}

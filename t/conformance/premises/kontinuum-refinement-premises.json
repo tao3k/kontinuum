@@ -1,0 +1,936 @@
+{
+  "premiseRules": [
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-raw-box-${self.opTag}",
+      "domain": "concurrency-safety",
+      "pattern": "${self.opPattern}",
+      "$variants": [
+        { "opTag": "set-box", "opPattern": "(set-box!" },
+        { "opTag": "unbox", "opPattern": "(unbox " },
+        { "opTag": "unsafe-set-box", "opPattern": "(##set-box!" },
+        { "opTag": "unsafe-unbox", "opPattern": "(##unbox " }
+      ]
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-raw-${self.syncTag}",
+      "domain": "concurrency-safety",
+      "pattern": "${self.syncPattern}",
+      "$variants": [
+        { "syncTag": "condvar", "syncPattern": "(make-condition-variable" },
+        { "syncTag": "condvar-signal", "syncPattern": "(condition-variable-signal!" },
+        { "syncTag": "condvar-broadcast", "syncPattern": "(condition-variable-broadcast!" },
+        { "syncTag": "make-mutex", "syncPattern": "(make-mutex" },
+        { "syncTag": "mutex-lock", "syncPattern": "(mutex-lock!" },
+        { "syncTag": "mutex-unlock", "syncPattern": "(mutex-unlock!" },
+        { "syncTag": "make-spinlock", "syncPattern": "(make-spinlock" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "closed-attack-witness-schema-registry",
+      "domain": "formal-evidence",
+      "kind": "closedRegistry",
+      "roots": ["dev/proofs/attacks"],
+      "suffixes": [".json"],
+      "extractPrefix": "leanpoo.",
+      "registry": {
+        "$import": "t/conformance/prod-planes.json#attackSchemaRegistry"
+      }
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "atomic-cell-capability-contract-across-files",
+      "domain": "concurrency-safety",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["std/contracts", "runtime/concurrency"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "requiredTokens": [
+        "make-atomic-box",
+        "atomic-box-ref",
+        "atomic-box-set!",
+        "atomic-box-compare-and-swap!",
+        "atomic-box-swap!"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "lean-code-bound-bridge-across-files",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "CodeBoundEmpiricalProtocols",
+        "LiveRefutationReceipts",
+        "bind_code_contract"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "suite-jsonproto-forbid-${self.tag}",
+      "domain": "formal-evidence",
+      "kind": "forbidPattern",
+      "roots": ["t/conformance/suites"],
+      "suffixes": [".json"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "conformance-cmd", "pat": "\"conformanceCmd\"" },
+        { "tag": "conformance-args", "pat": "\"conformanceArgs\"" },
+        { "tag": "trace-max-samples", "pat": "\"traceMaxSamples\"" },
+        { "tag": "trace-max-steps", "pat": "\"traceMaxSteps\"" },
+        { "tag": "inline-replay-flag", "pat": "\"--replay-attack\"" },
+        { "tag": "inline-attack-cmd", "pat": "\"cmd\":" },
+        { "tag": "inline-attack-args", "pat": "\"args\":" },
+        { "tag": "raw-domains-override", "pat": "\"domains\":" },
+        { "tag": "raw-domains-append", "pat": "\"domains+\":" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "suite-jsonproto-require-extends-per-file",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "roots": ["t/conformance/suites"],
+      "suffixes": [".json"],
+      "requiredTokens": ["\"extends\""]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "single-authority-collapse-forbid-${self.tag}",
+      "domain": "single-authority-anti-fallback",
+      "kind": "forbidPattern",
+      "roots": [
+        "runtime/residency/features/idwr-mesh",
+        "server/delimited-control"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "byte-dfa-engine", "pat": "std/algorithms/byte-dfa" },
+        { "tag": "compile-regex-c-dfa", "pat": "compile-regex->c-dfa" },
+        { "tag": "quotient-json-schema", "pat": "quotient-json-schema" },
+        { "tag": "quotient-dfa-collapse", "pat": "quotient-dfa-collapse" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "nodecode-schema-projection-no-silent-string-coercion",
+      "domain": "single-authority-anti-fallback",
+      "kind": "forbidSequenceAfter",
+      "roots": ["runtime/residency/features/idwr-mesh"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "trigger": "%yuanxu-node->schema-walist",
+      "resetTrigger": "(def ",
+      "windowLines": 45,
+      "forbiddenTokens": [
+        "(else (walist",
+        "(else             (walist"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "nodecode-lr-stream-no-unconstrained-else-fallback",
+      "domain": "single-authority-anti-fallback",
+      "kind": "forbidSequenceAfter",
+      "roots": ["runtime/residency/features/idwr-mesh"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "trigger": "(memq 'number kinds)",
+      "resetTrigger": "(def ",
+      "windowLines": 25,
+      "forbiddenTokens": [
+        "resolve-decode-strategy"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "gateway-response-format-must-guard-lr-snapshot",
+      "domain": "single-authority-anti-fallback",
+      "kind": "callsiteMustGuard",
+      "roots": ["server/delimited-control"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "calleeTokens": [
+        "(slot-dfa-normalize-and-compile-lr-snapshot"
+      ],
+      "guardTokens": [
+        "invalid-response-format"
+      ],
+      "windowLines": 6
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "coordinator-zero-gpu-stack-import-${self.tag}",
+      "domain": "coordinator-isolation",
+      "kind": "forbidPattern",
+      "roots": ["server/delimited-control"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "slot-dfa-gpu-bridge", "pat": "idwr-nodecode-collapse/dfa-collapse" },
+        { "tag": "slot-collapse-gpu-bridge", "pat": "idwr-nodecode-collapse/nodecode-collapse" },
+        { "tag": "models-mtl-graph", "pat": "models/mtl-graph/" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "startup-boot-plane-forbid-monolithic-governor-${self.tag}",
+      "domain": "startup-decoupling",
+      "kind": "forbidPattern",
+      "roots": ["${self.root}"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "memory-governor/governor",
+      "$variants": [
+        { "tag": "route-dispatch", "root": "server/wire/features/route-dispatch" },
+        { "tag": "residency-wave-guard", "root": "runtime/residency/features/residency-wave-guard" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "startup-boot-plane-forbid-eager-shader-ast-${self.tag}",
+      "domain": "startup-decoupling",
+      "kind": "forbidPattern",
+      "roots": ["${self.root}"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "graph-ast/graph-pipeline-objects",
+      "$variants": [
+        { "tag": "delimited-control", "root": "server/delimited-control" }
+      ]
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-poo-record-any-escape",
+      "domain": "poo-contract-safety",
+      "pattern": "[Any]"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-poo-record-unsealed-escape",
+      "domain": "poo-contract-safety",
+      "pattern": "sealed: #f"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-legacy-defclass",
+      "domain": "poo-contract-safety",
+      "pattern": "(defclass "
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-legacy-chat-algorithm-namespace",
+      "domain": "feature-scope-boundary",
+      "pattern": ":tao3k/kontinuum/std/algorithms/chat"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-legacy-c4-graph-kv",
+      "domain": "single-authority-anti-fallback",
+      "pattern": "c4-graph-kv"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "feature-scope-forbid-private-objects-${self.tag}",
+      "domain": "feature-scope-boundary",
+      "pattern": ":tao3k/kontinuum/${self.feat}/objects",
+      "$variants": [
+        { "tag": "http-decision-stream", "feat": "server/http-plane/features/decision-stream" },
+        { "tag": "http-causal-operator", "feat": "server/http-plane/features/causal-operator" },
+        { "tag": "http-escalation-stream", "feat": "server/http-plane/features/escalation-stream" },
+        { "tag": "wire-route-dispatch", "feat": "server/wire/features/route-dispatch" },
+        { "tag": "evo-event-wire-guard", "feat": "reasoning/evolution/features/event-driven-wire-guard" },
+        { "tag": "cont-think-trap", "feat": "runtime/continuation/features/think-trap" },
+        { "tag": "emmu-dram-residency", "feat": "runtime/emmu-kv/features/dram-residency" },
+        { "tag": "emmu-fabric-session", "feat": "runtime/emmu-kv/features/fabric-session" },
+        { "tag": "emmu-gguf-tensor-index", "feat": "runtime/emmu-kv/features/gguf-tensor-index" },
+        { "tag": "emmu-kv-planner", "feat": "runtime/emmu-kv/features/kv-planner" },
+        { "tag": "emmu-lockfree-arena-dir", "feat": "runtime/emmu-kv/features/lockfree-arena-directory" },
+        { "tag": "emmu-mesh-sync-governor", "feat": "runtime/emmu-kv/features/mesh-serving-sync-governor" },
+        { "tag": "emmu-silicon-bank-gov", "feat": "runtime/emmu-kv/features/silicon-bank-governor" },
+        { "tag": "emmu-strata-residency", "feat": "runtime/emmu-kv/features/strata-residency" },
+        { "tag": "engine-state-index", "feat": "runtime/inference-engine/features/engine-state-index" },
+        { "tag": "recurrent-tier-block-pool", "feat": "runtime/recurrent-state/features/tier-block-pool" }
+      ]
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "feature-scope-forbid-private-types-${self.tag}",
+      "domain": "feature-scope-boundary",
+      "pattern": ":tao3k/kontinuum/${self.feat}/types",
+      "$variants": [
+        { "tag": "http-decision-stream", "feat": "server/http-plane/features/decision-stream" },
+        { "tag": "http-causal-operator", "feat": "server/http-plane/features/causal-operator" },
+        { "tag": "http-escalation-stream", "feat": "server/http-plane/features/escalation-stream" },
+        { "tag": "wire-route-dispatch", "feat": "server/wire/features/route-dispatch" },
+        { "tag": "evo-event-wire-guard", "feat": "reasoning/evolution/features/event-driven-wire-guard" },
+        { "tag": "emmu-dram-residency", "feat": "runtime/emmu-kv/features/dram-residency" },
+        { "tag": "emmu-fabric-session", "feat": "runtime/emmu-kv/features/fabric-session" },
+        { "tag": "emmu-gguf-tensor-index", "feat": "runtime/emmu-kv/features/gguf-tensor-index" },
+        { "tag": "emmu-kv-planner", "feat": "runtime/emmu-kv/features/kv-planner" },
+        { "tag": "emmu-lockfree-arena-dir", "feat": "runtime/emmu-kv/features/lockfree-arena-directory" },
+        { "tag": "emmu-mesh-sync-governor", "feat": "runtime/emmu-kv/features/mesh-serving-sync-governor" },
+        { "tag": "emmu-silicon-bank-gov", "feat": "runtime/emmu-kv/features/silicon-bank-governor" },
+        { "tag": "emmu-strata-residency", "feat": "runtime/emmu-kv/features/strata-residency" },
+        { "tag": "engine-state-index", "feat": "runtime/inference-engine/features/engine-state-index" },
+        { "tag": "recurrent-tier-block-pool", "feat": "runtime/recurrent-state/features/tier-block-pool" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-core-scheme-heavy-ffi-${self.tag}",
+      "domain": "thin-blind-actuator-boundary",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "profiles/inference",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "begin-ffi", "pat": "begin-ffi" },
+        { "tag": "c-lambda", "pat": "c-lambda" },
+        { "tag": "c-declare", "pat": "c-declare" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-lower-tier-upward-import-${self.tag}",
+      "domain": "layer-hierarchy-purity",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "profiles/inference"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": ":tao3k/kontinuum/${self.upTier}/",
+      "$variants": [
+        { "tag": "runtime", "upTier": "runtime" },
+        { "tag": "server", "upTier": "server" },
+        { "tag": "models", "upTier": "models" },
+        { "tag": "kernel", "upTier": "kernel" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-wavefront-blocking-hack-${self.tag}",
+      "domain": "data-plane-determinism",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "thread-sleep", "pat": "thread-sleep!" },
+        { "tag": "open-process", "pat": "(open-process" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-wavefront-model-hardcode-${self.tag}",
+      "domain": "model-blind-architecture",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "gemma4", "pat": "Gemma-4" },
+        { "tag": "deepseek", "pat": "DeepSeek" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "thin-blind-metal-actuator-forbid-${self.tag}",
+      "domain": "thin-blind-actuator-boundary",
+      "kind": "forbidPattern",
+      "roots": ["csrc/backends/metal"],
+      "suffixes": [".m", ".h"],
+      "commentPrefixes": ["//", "/*", "*"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "pthread-mutex", "pat": "pthread_mutex_t" },
+        { "tag": "dusa-policy", "pat": "dusa" },
+        { "tag": "ascent-policy", "pat": "ascent" },
+        { "tag": "bit58-strided-ffi", "pat": "gpu_addr_strided_flag" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar16-roofline-constitution-lean-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/InferenceContextSystem"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "ar1_b1_roofline_ceiling",
+        "ar1_bgt1_required_beyond_b1_wall",
+        "ar2_inram_zero_churn_closure",
+        "ar2_overram_forbids_inram_swap_storm",
+        "ar3_inram_prefill_zero_cpu_sync",
+        "ar4_inram_bgt1_zero_rollback",
+        "ar5_kmsl_dual_stamp_prevents_poisoning",
+        "ar5_fast_path_hard_contract_forbids_silent_fallback",
+        "ar6_pure_scheme_strided_e2addr_exact"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar16-roofline-constitution-sysml-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/sysml"],
+      "suffixes": [".sysml"],
+      "requiredTokens": [
+        "AR1_HardwareRooflineBgt1Necessity",
+        "AR2_InRamVsOverRamZeroChurnBifurcation",
+        "AR3_GpuNativePrefillSingleCbGroupedGemm",
+        "AR4_ZeroRollbackBgt1AndLinearPleAdmission",
+        "AR5_KmslDualStampAndFailClosedFastPathContract",
+        "AR6_ThinBlindActuatorPureSchemeCore"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-silent-catch-swallow-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "kernel/tile-pipeline",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "false", "pat": "with-catch (lambda (_) #f)" },
+        { "tag": "empty-list", "pat": "with-catch (lambda (_) '())" },
+        { "tag": "void", "pat": "with-catch (lambda (_) (void))" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-kernel-and-models-impurity-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": [
+        "kernel/tile-pipeline",
+        "models"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "begin-ffi", "pat": "begin-ffi" },
+        { "tag": "c-lambda", "pat": "c-lambda" },
+        { "tag": "thread-sleep", "pat": "thread-sleep!" },
+        { "tag": "open-process", "pat": "(open-process" },
+        { "tag": "host-users-path", "pat": "/Users/" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "thin-blind-metal-actuator-hardening-${self.tag}",
+      "domain": "thin-blind-actuator-boundary",
+      "kind": "forbidPattern",
+      "roots": ["csrc/backends/metal"],
+      "suffixes": [".m", ".h"],
+      "commentPrefixes": ["//", "/*", "*"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "std-mutex", "pat": "std::mutex" },
+        { "tag": "pthread-cond", "pat": "pthread_cond" },
+        { "tag": "dispatch-sync", "pat": "dispatch_sync" },
+        { "tag": "shell-popen", "pat": "popen(" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar710-beyond-bandwidth-lean-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/InferenceContextSystem"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "ar7_universal_bandwidth_inversion",
+        "ar7_universal_kv_dominance_halves_throughput",
+        "ar7_dynamic_budget_strict_net_bpat_gain",
+        "ar8_single_authority_zero_stacking",
+        "ar9_prefill_achieves_full_matrix_tile",
+        "ar10_cache_total_dependency_closure",
+        "ar10_universal_four_plane_fail_closed",
+        "red_neg_ar15_partial_dependency_closure_rejected"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar710-beyond-bandwidth-quint-projection-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/QuintProjection"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "Kontinuum.QuintProjection.IcsRooflineAndEngineeringConstitution",
+        "rc_trace_soundness",
+        "neg1DraftBandwidthInversion",
+        "neg6PartialDependencyClosure",
+        "neg10StrictContractBypass",
+        "IcsRooflineAndEngineeringConstitution.artifact"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar710-beyond-bandwidth-sysml-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/sysml"],
+      "suffixes": [".sysml"],
+      "requiredTokens": [
+        "AR7a_UniversalDraftOverheadRatio",
+        "AR7b_UniversalKvToWeightRatio",
+        "AR8_UniversalControlPlaneAuthorityConservation",
+        "AR9_UniversalMatrixTileOccupancySaturation",
+        "AR10_UniversalCausalDependencyClosureAndFailClosed"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "rfc-0106-modular-index-integrity",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["docs/00-09-rfcs"],
+      "suffixes": [".org"],
+      "requiredTokens": [
+        "#+INCLUDE: \"01.06/01-core-algebra-and-requirements.org\"",
+        "#+INCLUDE: \"01.06/02-super32-corouting-and-org-hologram.org\"",
+        "#+INCLUDE: \"01.06/03-micro-graphar-and-scale-free-kv-laws.org\"",
+        "#+INCLUDE: \"01.06/04-expert-slab-residency-and-nodecode-convergence.org\"",
+        "#+INCLUDE: \"01.06/05-topic-sediment-hot-reload-and-roofline-constitution.org\""
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ads16-abliterated-dynamical-stability-lean-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/InferenceContextSystem"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "theorem ads1a_strict_contraction_decreases_energy",
+        "theorem ads1b_multistep_exponential_contraction",
+        "theorem ads1c_postnorm_rms_floor_bounds_gain",
+        "theorem ads2a_zero_extra_wave_observer_conservation",
+        "theorem ads2b_centered_relative_recurrence_scale_invariant",
+        "theorem ads3a_prompt_zone_strictly_protected",
+        "theorem ads3b_generated_periodic_clone_strictly_attenuated",
+        "theorem ads4a_step_preserves_causal_egress_and_dual_epoch",
+        "theorem ads4b_well_founded_termination_measure_decreases",
+        "theorem ads6_domain_scoped_epistemic_separation",
+        "theorem ads1d_two_sided_gdn_contraction_band",
+        "theorem ads2c_healthy_only_calibration_immune_to_loop_poisoning",
+        "theorem ads5b_tier_b_closure_trailer_restores_balanced_syntax",
+        "theorem ads7a_speculative_drafter_vetoes_periodic_loop",
+        "theorem ads7b_bgt1_partial_wave_causal_truncation",
+        "theorem ads8_inadmissible_dynamic_config_preserves_certified_envelope",
+        "theorem red_neg_ads1_fp32_upcast_without_contraction_standing_wave",
+        "theorem red_neg_ads4_extra_lookahead_wave_halves_throughput",
+        "theorem red_neg_ads9_naive_ast_guard_misses_boilerplate_and_unclosed_loops",
+        "theorem red_neg_ads11_suffix_drafter_turbocharges_repetition_loop",
+        "theorem red_neg_ads12_unguarded_ema_poisoned_by_loop",
+        "theorem red_neg_ads15_unvalidated_dynamic_config_disables_governor"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ads16-abliterated-dynamical-stability-quint-projection-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/QuintProjection"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "theorem ads_trace_soundness",
+        "def neg1Fp32WithoutContractionStandingWave",
+        "def neg4ExtraLookaheadWaveHalvesTps",
+        "def neg5GlobalNoveltyEvictsPromptAnchor",
+        "def neg6RollbackPastCommittedEgress",
+        "def neg8UnboundedExcisionLivelock",
+        "def neg10UnscopedEndorserVetoesOpenProse",
+        "def neg11SuffixDrafterTurbochargesLoop",
+        "def neg12EmaCalibrationLoopPoisoning",
+        "def neg13OverdampedGdnMemoryAmnesia",
+        "def neg14UnclosedStopCorruptsParser",
+        "def neg15UnvalidatedDynamicConfigDisablesGov",
+        "IcsAbliteratedDynamicalStability.artifact"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ads16-abliterated-dynamical-stability-sysml-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/sysml"],
+      "suffixes": [".sysml"],
+      "requiredTokens": [
+        "ADS1_StrictGdnSpectralContractionAndPostNormFloor",
+        "ADS2_ZeroExtraWaveObserverAndCenteredCalibration",
+        "ADS3_TwoZonePromptProtectedRollingTailNovelty",
+        "ADS4_CausalEgressDualEpochAndWellFoundedTermination",
+        "ADS5_TwoTierStructureIndependentStoppingLattice",
+        "ADS6_DomainScopedEpistemicSeparation",
+        "ADS7_AntiLoopSpeculativeVetoAndPartialWaveTruncation",
+        "ADS8_AdmissibleDynamicConfigEnvelopeAndTwoSidedBand",
+        "ADS9_SelfContainedRuntimeModuleBoundary"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-static-magic-abliterated-governor-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": ["std", "runtime", "kernel"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "poincare-hamming-max", "pat": "+poincare-hamming-loop-max+" },
+        { "tag": "induction-toxicity-bp", "pat": "+induction-tail-toxicity-bp+" },
+        { "tag": "shannon-stop-floor-mn", "pat": "+shannon-stop-gain-floor-mn+" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-std-abliterated-domain-leakage-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": ["std"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "abliterated-regime", "pat": "classify-abliterated-step-regime" },
+        { "tag": "poincare-telemetry", "pat": "poincare-step-telemetry" },
+        { "tag": "two-zone-novelty", "pat": "two-zone-novelty" },
+        { "tag": "novelty-conservation", "pat": "novelty-conservation" },
+        { "tag": "speculative-loop-veto", "pat": "speculative-loop-veto" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar1-10-roofline-assume-guarantee-closure",
+      "domain": "formal-evidence",
+      "kind": "assumeGuaranteeClosure",
+      "roots": [
+        "dev/proofs/lean/InferenceContextSystem",
+        "dev/proofs/lean/QuintProjection"
+      ],
+      "suffixes": [".lean"],
+      "nodes": [
+        {
+          "id": "thin-blind-metal-actuator-plane",
+          "rank": 0,
+          "assumes": [
+            "thin-blind-metal-actuator-forbid-pthread-mutex",
+            "thin-blind-metal-actuator-forbid-dusa-policy",
+            "thin-blind-metal-actuator-forbid-ascent-policy",
+            "thin-blind-metal-actuator-forbid-bit58-strided-ffi",
+            "thin-blind-metal-actuator-hardening-std-mutex",
+            "thin-blind-metal-actuator-hardening-dispatch-sync"
+          ],
+          "guarantees": ["actuator-thin-blind-pure"]
+        },
+        {
+          "id": "pure-scheme-core-and-kernel-plane",
+          "rank": 1,
+          "assumes": [
+            "actuator-thin-blind-pure",
+            "zero-core-scheme-heavy-ffi-begin-ffi",
+            "zero-core-scheme-heavy-ffi-c-lambda",
+            "zero-lower-tier-upward-import-runtime",
+            "zero-wavefront-blocking-hack-thread-sleep",
+            "zero-silent-catch-swallow-false",
+            "zero-kernel-and-models-impurity-begin-ffi",
+            "zero-static-magic-abliterated-governor-poincare-hamming-max",
+            "zero-static-magic-abliterated-governor-induction-toxicity-bp",
+            "zero-static-magic-abliterated-governor-shannon-stop-floor-mn",
+            "zero-std-abliterated-domain-leakage-abliterated-regime",
+            "zero-std-abliterated-domain-leakage-poincare-telemetry",
+            "zero-std-abliterated-domain-leakage-two-zone-novelty",
+            "zero-std-abliterated-domain-leakage-novelty-conservation",
+            "zero-std-abliterated-domain-leakage-speculative-loop-veto",
+            "gdn-strict-upper-contraction-bound-radar",
+            "dynamical-stability-server-idwr-mesh-wiring"
+          ],
+          "guarantees": ["scheme-core-and-kernel-pure"]
+        },
+        {
+          "id": "formal-roofline-constitution-plane",
+          "rank": 2,
+          "assumes": [
+            "scheme-core-and-kernel-pure",
+            "ar16-roofline-constitution-lean-presence",
+            "ar16-roofline-constitution-sysml-presence",
+            "ar710-beyond-bandwidth-lean-presence",
+            "ar710-beyond-bandwidth-quint-projection-presence",
+            "ar710-beyond-bandwidth-sysml-presence",
+            "ads16-abliterated-dynamical-stability-lean-presence",
+            "ads16-abliterated-dynamical-stability-quint-projection-presence",
+            "ads16-abliterated-dynamical-stability-sysml-presence",
+            "rfc-0106-modular-index-integrity"
+          ],
+          "guarantees": ["ar1-10-and-ads1-6-constitution-closed"]
+        }
+      ]
+    },
+    {
+      "name": "kmsl-generator-manifest-amx-gdn-coverage-radar",
+      "domain": "scientific-code-engineering",
+      "tier": "advisory",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["kernel/tile-pipeline/features/graph-ast"],
+      "suffixes": [".ss"],
+      "startMarker": "+msl-generator-rel-paths+",
+      "endMarker": ";;",
+      "requiredTokens": [
+        "compact-moe-amx-tiles.ss",
+        "compact-amx-tiles.ss",
+        "banked-gdn-mimo-tiles.ss",
+        "grouped-verify-attn-tiles.ss",
+        "coalesced-lmhead-mma-tiles.ss",
+        "graph-amx-algebra.ss"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "gdn-strict-upper-contraction-bound-radar",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["kernel/tile-pipeline/features/graph-ast"],
+      "suffixes": ["hc-ssm-gdn-wy.ss", "hc-ssm-gdn-ser.ss"],
+      "requiredTokens": [
+        "gdn_rho_max",
+        "gdn_log_decay_ceil"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "dynamical-stability-server-idwr-mesh-wiring",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "profiles/config",
+        "runtime/config",
+        "runtime/residency/features/idwr-mesh",
+        "server/idwr-mesh"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "DynamicalStabilityConfigDomain.",
+        "active-serve-dynamical-stability-enabled?",
+        "DynamicalStabilityFeature",
+        "mesh-gateway-apply-stability-and-stream!",
+        "stability-bridge-advance-egress!"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "dflash-dynamical-stability-joint-atomicity-wiring",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "kernel/tile-pipeline/features/graph-ast",
+        "runtime/epistemic-collapse",
+        "runtime/residency/features/idwr-mesh"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "dflash-novelty-filtered-net-gain-admissible?",
+        "dflash-coord-rollback-plan",
+        "dflash-ground-rebase-needed?",
+        "dflash-prefer-frspec-over-full-amx?",
+        "dflash-frspec-q4gpu-pack-admissible?",
+        "dflash-tap-layer-index-aligned?",
+        "dflash-frspec-shortlist-complete?",
+        "dflash-tap-grid-rows",
+        "dflash-prefill-ground-plan",
+        "dflash-engine-set-frspec-shortlist!",
+        "dflash-engine-sync-prefill-context!",
+        "mg_dflash_pack_frspec_q6k_q4gpu",
+        "dflash-tap-sample-fresh?",
+        "stability-loop-evidence-sound?",
+        "dflash-engine-veto-periodic-loop!",
+        "dflash-engine-sample-tap-hamming-dist!",
+        "dflash-aligned-verify-cap",
+        "dflash-single-authority-cooldown",
+        "dflash-kv-hole-size",
+        "dflash-effective-step-obs-ms",
+        "dflash-cooldown-next-state",
+        "dflash-rejected-draft-commits-buffer?",
+        "dflash-block-engine-last-obs-ms",
+        "full-rt-wave-session-rollback-dflash!",
+        "CB-ATOM-1"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "native-std-make-bundle-no-legacy-unbundled-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": [
+        "build.ss"
+      ],
+      "suffixes": [".ss"],
+      "commentPrefixes": [";"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "cas-true", "pat": "cas: #t" },
+        { "tag": "json-proto-source-import", "pat": "./profiles/inference/json-proto-codec.ss" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "native-std-make-bundle-and-csrc-cc-parity-wiring",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "build.ss",
+        "csrc/build.ss"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "%normalize-make-compile-args",
+        "defbuild-script",
+        "%scheme-row",
+        "ffi-sidecar-spec"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "prefill-roofline-and-decode-velocity-formal-wiring",
+      "domain": "wavefront-prefill-roofline",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+        "runtime/wavefront/ple-host-gather.ss",
+        "runtime/wavefront/oopp-wave-planner.ss",
+        "runtime/wavefront/graph-dispatch-encoder.ss",
+        "runtime/wavefront/pre-wired-inram-strided.ss",
+        "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+        "runtime/epistemic-collapse/dflash-block-drafter.ss"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "ple-parallel-batch-admissible?",
+        "ple-gather-batch!",
+        "oopp-hc-gdn-moe-pyramid-admissible?",
+        "pyramid-hc-gdn-moe",
+        "current-oopp-post-chunk-hook",
+        "graph-tape-patch-oopp-kv-pos!",
+        "dflash-chunk-ground-plan",
+        "dflash-engine-on-prefill-chunk!"
+      ]
+    }
+  ]
+}

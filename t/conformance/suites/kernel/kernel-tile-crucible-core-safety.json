@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-crucible-core-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_crucible_core_safety_spec.qnt",
+  "main": "kernel_tile_crucible_core_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/crucible.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "regimes-2-and-cow-corner",
+      "predicate": "cacheRegimeCount == 2 and not(badRegimeOrNanMeasAdmitted) and tileCrucibleSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-regime-or-nan-meas",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-regime-or-nan-meas",
+      "traceFile": "dev/proofs/attacks/kernel-tile-crucible-core-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

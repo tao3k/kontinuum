@@ -1,0 +1,32 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "umaRejectLowMargin",
+      "availMb": 14800,
+      "swapoutPs": 0,
+      "pressure": 0,
+      "marginMb": 2560
+    },
+    {
+      "action": "umaRejectActiveSwapout",
+      "availMb": 14800,
+      "swapoutPs": 48,
+      "pressure": 0,
+      "marginMb": 4096
+    },
+    {
+      "action": "umaRejectCriticalPressure",
+      "availMb": 14800,
+      "swapoutPs": 0,
+      "pressure": 2,
+      "marginMb": 4096
+    },
+    {
+      "action": "jsonSpecRejectLowMargin",
+      "monoMarginMb": 3072,
+      "poolMarginMb": 2560,
+      "minCapPct": 44
+    }
+  ]
+}

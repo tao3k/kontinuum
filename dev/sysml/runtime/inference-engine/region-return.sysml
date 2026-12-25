@@ -119,4 +119,10 @@ package ProgramBranchOwner {
         return : Boolean;
         liveOwner and currentResult and held and atCut and grammarAndContractAccepted
     }
+
+    calc def PreviewCoversSupportedTotals {
+        doc /* A replayable preview begins at this wait's live cursor. For every supported mass in 1..R, some preview word is accepted exactly when the minimum word lies below floor(R/2)+1. The provider consumes the first admissible word in stream order. */
+        in wordRange : Integer; in previewMinimum : Integer; in wordCount : Integer; return : Boolean;
+        wordCount > 0 and wordRange > 0 and previewMinimum >= 0 and 2*previewMinimum <= wordRange
+    }
 }

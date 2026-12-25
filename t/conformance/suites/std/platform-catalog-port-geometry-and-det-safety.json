@@ -1,0 +1,36 @@
+{
+  "name": "platform-catalog-port-geometry-and-det-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/platform_catalog_port_geometry_and_det_safety_spec.qnt",
+  "main": "platform_catalog_port_geometry_and_det_safety_spec",
+  "sources": [
+    "std/contracts/platform-catalog-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextFmt < 0 or nextFmt > 2 or nextDet < -1 or nextDet > 1) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "platform-catalog-geometry-digest-and-det-corner",
+      "predicate": "kvDim >= 128 and kvDtype == 6 and formatKind == 2 and detFlag == 1 and slotBytes > 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-invalid-dtype-oob-det-or-negative-digest-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "invalid-dtype-oob-det-flag-or-negative-digest-bypass",
+      "traceFile": "dev/proofs/attacks/platform-catalog-port-geometry-and-det-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "csr-graph",
+  "kind": "algebraic-law",
+  "property": "naive-unverified-topo-and-forward-parent-tree-preserve-dag-soundness",
+  "witness": {
+    "nNodes": 3,
+    "cycleEdges": [[0, 1], [1, 2], [2, 0]],
+    "badParentVec": [-1, 2, 0]
+  },
+  "expected": {
+    "cycleAcyclic": false,
+    "cycleTopoOrder": false,
+    "badTreeValid": false
+  },
+  "actual": {
+    "naiveCycleAdmitted": true,
+    "naiveForwardParentAdmitted": true
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.SingleHostCsrDfaAndVectorExpLogprobsSafety",
+    "leanTheorem": "csr_graph_naive_cyclic_topo_and_forward_parent_refuted"
+  }
+}

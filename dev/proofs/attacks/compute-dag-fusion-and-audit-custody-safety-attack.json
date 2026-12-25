@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "compute-dag-fusion-and-audit-custody-safety",
+  "name": "audit0ulp-q8-override-or-forged-generation-bypass",
+  "depth": 2,
+  "initial": {
+    "compiledCount": 1,
+    "repairedCount": 0,
+    "rejectedCount": 0,
+    "lastGeneration": 1,
+    "lastSavedDispatches": 0,
+    "unsafeDag": false
+  },
+  "steps": [
+    {
+      "action": "compileValidDag",
+      "state": {
+        "compiledCount": 2,
+        "repairedCount": 0,
+        "rejectedCount": 0,
+        "lastGeneration": 2,
+        "lastSavedDispatches": 12,
+        "unsafeDag": false
+      }
+    },
+    {
+      "action": "buggy_admit_audit0ulp_q8_override_or_zero_generation",
+      "state": {
+        "compiledCount": 3,
+        "repairedCount": 0,
+        "rejectedCount": 0,
+        "lastGeneration": 0,
+        "lastSavedDispatches": 99,
+        "unsafeDag": true
+      }
+    }
+  ]
+}

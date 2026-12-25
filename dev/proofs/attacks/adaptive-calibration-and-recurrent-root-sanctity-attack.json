@@ -1,0 +1,31 @@
+{
+  "module": "Kontinuum.ShannonEntropyBpat.AdaptiveCalibrationAndRecurrentRootSanctity",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/AdaptiveCalibrationAndRecurrentRootSanctity.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/adaptive_calibration_and_recurrent_root_sanctity_spec.qnt",
+  "attacks": [
+    {
+      "id": "SHANNON-HARDCODED-T1-PRIOR-LOCKIN",
+      "category": "zero-hardcode-first-obs-t1-calibration",
+      "theorem": "shannon_adaptive_calibration_and_row0_sanctity_certificate",
+      "description": "Observed directly on live Gemma-4-26B silicon (df_roi_skip=14 despite spec 22.46 ms/tok beating real B=1 26.1 ms/tok): create-entropy-tree-governor initialized t1-ms-ewma to a hardcoded 22.5 ms machine prior and converged at 0.80/0.20, inflating tau(B) and c_obs by +16% and tripping false SpeculativeRoiGate cooldowns. Snapping 100% on obsCount==0 via entropy-governor-next-t1-ms-ewma + steady-state pass-2 warm calibration eliminates hardcoded machine priors across all models."
+    },
+    {
+      "id": "SHANNON-DIFFUSION-CAL-ROOT-DILUTION-ATTENUATION",
+      "category": "laplace-marginal-speculative-gain-calibration",
+      "theorem": "diffCalHotPatch_selective_recertification",
+      "description": "Observed directly on live Gemma-4-26B silicon (prop/blk=3.58 despite E[L_acc]=2.61 = 73% acceptance and df_cal=1.12x): dflash-calibrated-diffusion-el scales marginal speculative gain (raw_el - 1), yet dflash-update-diffusion-cal-q16 updated via total ratio real_acc / raw_el, which is strictly attenuated by the +1 root token whenever Conditioning Reduces Entropy yields d_real > d_raw > 0. Laplace-smoothed marginal ratio ((real_acc-1)+0.25)/((raw_el-1)+0.25) eliminates attenuation bias and strictly accelerates retreat when overconfident."
+    },
+    {
+      "id": "SHANNON-RECURRENT-GDN-ROW0-SINGLE-EXPERT-COLLAPSE",
+      "category": "recurrent-gdn-row0-multi-expert-sanctity",
+      "theorem": "shannon_adaptive_calibration_and_row0_sanctity_certificate",
+      "description": "In per-expert-sliced-moe-split-ind-tiles.ss, under bounded-kl (fl=39322 < 42598), committed Row 0 (b==0) collapsed k_admit from k_min=2 down to 1, allowing a single resident expert to be renormalized by up to 2.0x and corrupt recurrent GDN hidden state. Enforcing k_admit = k_min strictly on Row 0 unconditionally blocks single-expert collapse."
+    },
+    {
+      "id": "SHANNON-RECURRENT-GDN-ROW0-OVERSTRICT-BKL-REGRESSION-COUNTEREXAMPLE",
+      "category": "empirical-overstrict-bkl-mass-refutation",
+      "theorem": "shannon_adaptive_calibration_and_row0_sanctity_certificate",
+      "description": "Empirically discovered and refuted on live Qwen4-35B Over-RAM silicon (hot=4776/114 = 44.5%): disabling multi-expert bkl_mass (res_k >= k_min && res_w >= 0.60*tot_w) and forcing top1_res && fl_admit=fl simultaneously on Row 0 spiked superblock misses from 552 to 955 (+73%) and regressed decode from 10.33 to 7.52 tok/s. Enforcing k_admit = k_min (banning single-expert collapse) while preserving both multi-expert admission paths (bkl_mass and top1 multi-expert) achieves both recurrent coherence and high superblock hit rate."
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "attack_catalog_id": "wavefront-inram-strided-and-dflash-roofline-v1",
+  "component": "runtime/wavefront/features/elastic-wavefront-moe",
+  "json_prototypes": [
+    "runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-roofline-default.json",
+    "runtime/epistemic-collapse/features/jacobi-lookahead/specs/dflash-drafter-default.json"
+  ],
+  "scheme_policies": [
+    "runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy.ss",
+    "runtime/epistemic-collapse/dflash-config-and-taps.ss"
+  ],
+  "lean_proof": "dev/proofs/lean/Wavefront/InRamStridedAndDflashRooflineSafety.lean",
+  "quint_spec": "dev/proofs/quint/wavefront_inram_strided_and_dflash_roofline_spec.qnt",
+  "backward_search_counterexamples": [
+    {
+      "id": "RED-NEG-IR-1",
+      "law": "IR-1 / AR-2",
+      "title": "34 GiB Over-RAM Qwen4-35B on 32 GiB host admitted into In-RAM zero-copy strided binding causes swap thrash",
+      "bad_state": { "file_mib": 34816, "ram_mib": 32768, "max_file_ram_pct": 70 },
+      "expected_outcome": "inramStridedAdmissible = false (routes to Over-RAM staging)",
+      "lean_theorem": "red_neg_ir1_overram_34gb_refuted",
+      "quint_invariant": "invOverRamExclusion"
+    },
+    {
+      "id": "RED-NEG-IR-2",
+      "law": "IR-4 / AR-3",
+      "title": "Legacy 24 MiB moe-tmp silently fails B=512 Gemma-4-26B Grouped GEMM (needs 44 MiB) and falls back to scalar GEMV",
+      "bad_state": { "alloc_mib": 24, "batch": 512, "top_k": 8, "hidden_dim": 2816 },
+      "expected_outcome": "moeTmpBytesSufficient = false (64 MiB default required)",
+      "lean_theorem": "red_neg_ir2_legacy_24mib_moe_tmp_refuted",
+      "quint_invariant": "invInRamZeroChurn"
+    },
+    {
+      "id": "RED-NEG-IR-3",
+      "law": "IR-3 / AR-4",
+      "title": "In-RAM Gemma-4-26B (16.4 GiB on 32 GiB) forced through Two-Tier staging instead of 1-CB Grouped-GEMM at B=16/512",
+      "bad_state": { "file_mib": 16800, "ram_mib": 32768, "batch": 16, "moe_tmp_ok": true },
+      "expected_outcome": "inramStridedAdmissible = true and dispatchMode = groupedGemm1cb",
+      "lean_theorem": "red_neg_ir3_inram_gemma4_admitted_1cb",
+      "quint_invariant": "invInRamZeroChurn"
+    },
+    {
+      "id": "RED-NEG-IR-4",
+      "law": "IR-4 / AR-9",
+      "title": "OOPP prefill without inline MoE hook splits 30 layers into 60 CBs and 60 CPU sync stalls per chunk",
+      "bad_state": { "inram_active": true, "oopp_hook_installed": false },
+      "expected_outcome": "inramZeroDeficitActive = false (must install inline OOPP MoE hook)",
+      "lean_theorem": "red_neg_ir4_missing_oopp_hook_refuted",
+      "quint_invariant": "invInRamZeroChurn"
+    },
+    {
+      "id": "RED-NEG-DF-1",
+      "law": "DF-1 / AR-1",
+      "title": "Hardcoded 128 MiB DFlash RAM cap rejects real trained 290 MiB dflash-gemma4-26b on 32 GiB host",
+      "bad_state": { "ram_mb": 290, "host_ram_mib": 32768, "cap_hi": 128, "cap_lo": 128 },
+      "expected_outcome": "legacy 128 MiB cap rejects; 512 MiB high-RAM cap admits",
+      "lean_theorem": "red_neg_df1_legacy_128mib_cap_refuted",
+      "quint_invariant": "invDFlashLoadSound"
+    },
+    {
+      "id": "RED-NEG-DF-2",
+      "law": "DF-2 / AR-1",
+      "title": "Hardcoded 3-tap fc projection mismatches 6-tap Gemma-4 DFlash fc.weight [2816, 16896]",
+      "bad_state": { "fc_cols": 16896, "k_taps": 3, "hidden_dim": 2816 },
+      "expected_outcome": "dflashFcLinearityExact = false (must slice K_tap = 6 from config.json)",
+      "lean_theorem": "red_neg_df2_hardcoded_3tap_mismatch_refuted",
+      "quint_invariant": "invDFlashLoadSound"
+    },
+    {
+      "id": "RED-NEG-DF-3",
+      "law": "DF-3 / AR-1",
+      "title": "Q4_0_GPU tile pack staging buffer allocated as Private (mode=1) silently drops CPU writes and zeroes all draft layers",
+      "bad_state": { "raw_tmp_storage_mode": 1 },
+      "expected_outcome": "dflashQ4GpuStagingSound = false (must allocate mode=0 Shared)",
+      "lean_theorem": "red_neg_df3_private_q4gpu_staging_refuted",
+      "quint_invariant": "invDFlashLoadSound"
+    },
+    {
+      "id": "RED-NEG-DF-4",
+      "law": "DF-4 / AR-7",
+      "title": "Unprofitable DFlash wave (E[L]=1.10, tau=1.30, obs=0.20) would regress decode tok/s if admitted",
+      "bad_state": { "el_bps": 11000, "tau_bps": 13000, "obs_bps": 2000 },
+      "expected_outcome": "dflashNetGainAdmissible = false (strictly gated until speedup > 1.03x)",
+      "lean_theorem": "red_neg_df4_unprofitable_dflash_wave_refuted",
+      "quint_invariant": "invDFlashNetGain"
+    }
+  ]
+}

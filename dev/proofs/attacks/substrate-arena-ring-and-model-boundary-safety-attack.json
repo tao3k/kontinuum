@@ -1,0 +1,50 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "substrate-arena-ring-and-model-boundary-safety",
+  "name": "invalid-geometry-negative-slab-or-zero-ops-bench-bypass",
+  "depth": 2,
+  "initial": {
+    "maxBlocks": 32,
+    "bytesPerBlock": 256,
+    "liveBlocks": 0,
+    "ringCapacity": 64,
+    "ringEpoch": 0,
+    "nHeads": 4,
+    "nKvHeads": 2,
+    "hiddenDim": 64,
+    "benchOps": 100,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "allocValidBlock",
+      "state": {
+        "maxBlocks": 32,
+        "bytesPerBlock": 256,
+        "liveBlocks": 1,
+        "ringCapacity": 64,
+        "ringEpoch": 1,
+        "nHeads": 4,
+        "nKvHeads": 2,
+        "hiddenDim": 64,
+        "benchOps": 100,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_invalid_gqa_or_zero_ops_bench",
+      "state": {
+        "maxBlocks": 0,
+        "bytesPerBlock": 0,
+        "liveBlocks": -1,
+        "ringCapacity": 0,
+        "ringEpoch": -1,
+        "nHeads": 5,
+        "nKvHeads": 2,
+        "hiddenDim": 63,
+        "benchOps": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

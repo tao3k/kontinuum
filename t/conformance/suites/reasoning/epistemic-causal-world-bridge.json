@@ -1,0 +1,35 @@
+{
+  "name": "epistemic-causal-world-bridge",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "lineage_attributed_long_horizon_evolution_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-causal-world-bridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-causal-world-bridge-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "lineage-long-horizon-evolution-corner",
+      "predicate": "promotions >= 1 and rollbacks >= 1 and goodhartAccepted == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "lineage-long-horizon-evolution-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-causal-bridge-naive-low-authority-override"
+    }
+  ]
+}

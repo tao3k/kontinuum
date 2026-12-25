@@ -1,0 +1,36 @@
+{
+  "name": "std-contracts-epistemic-sediment-port-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_contracts_epistemic_sediment_port_safety_spec.qnt",
+  "main": "std_contracts_epistemic_sediment_port_safety_spec",
+  "sources": [
+    "std/contracts/epistemic-sediment-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if ((overrideKind == 1 and nextActive != 0) or (overrideKind == 0 and nextActive != newId)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "scoped-disable-and-cas-corner",
+      "predicate": "globalSedId == 2 and overrideKind == 1 and activeSedId == 0 and casWins == 2 and remoteRegId == 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-scope-leak-or-bad-id",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "scope-leak-or-bad-id",
+      "traceFile": "dev/proofs/attacks/std-contracts-epistemic-sediment-port-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

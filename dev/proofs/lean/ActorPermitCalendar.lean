@@ -1,6 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.ActorPermitCalendar
 
@@ -141,4 +144,80 @@ theorem range_yield_wins (wake b early tail save restore : Nat) (long : wake < e
 
 #print axioms atomic_peer_bound
 #print axioms range_yield_wins
+
+/-! ## Code-Bound Model-Graph Family Catalog & Admissibility Safety
+    (`profiles/inference/model-graph-families.ss`) -/
+
+private def familyCatalogAdmitOk (archIdLen : Nat) (protoAdmissible : Bool) : Bool :=
+  decide (1 ≤ archIdLen ∧ archIdLen ≤ 128) && protoAdmissible
+
+theorem familyCatalogAdmitFailClosed (archIdLen : Nat) (protoAdmissible : Bool) :
+    familyCatalogAdmitOk archIdLen protoAdmissible = true ↔
+      ((1 ≤ archIdLen ∧ archIdLen ≤ 128) ∧ protoAdmissible = true) := by
+  simp [familyCatalogAdmitOk, Bool.and_eq_true, decide_eq_true_eq]
+
+private def buggyFamilyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (6, 0, false) => [("registerValidFamily", (6, 1, false))]
+  | (6, 1, false) => [("buggy_empty_arch_or_inadmissible_proto", (0, 2, true))]
+  | _ => []
+
+private def buggyFamilySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (6, 0, false))
+    [(6, 0, false), (6, 1, false), (0, 2, true)]
+    buggyFamilyStep
+
+theorem backwardSearchRefutesFamilyBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyFamilySys [(0, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (6, 0, false)
+          , steps := [("registerValidFamily", (6, 1, false)),
+                      ("buggy_empty_arch_or_inadmissible_proto", (0, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedFamilyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (6, 0, false) => [("registerValidFamily", (6, 1, false))]
+  | (6, 1, false) => [("rejectEmptyArchOrInadmissibleProto", (6, 1, false))]
+  | _ => []
+
+private def fixedFamilySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (6, 0, false))
+    [(6, 0, false), (6, 1, false), (0, 2, true)]
+    fixedFamilyStep
+
+theorem backwardSearchFixedFamilyExhausts :
+    (LeanPoo.Verification.backwardSearch fixedFamilySys [(0, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedFamilyAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyFamilySys [(0, 2, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("archIdLen", Lean.Json.num s.1),
+           ("registeredCount", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedFamilyAttackJson).isOk == true
+#guard (exportedFamilyAttackJson.splitOn "buggy_empty_arch_or_inadmissible_proto").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  modelGraphFamilyCatalogAndAdmissibilitySafetyEntry
+  proves: [firstFree_exact,
+           admission_exact,
+           atomic_peer_bound,
+           range_yield_wins,
+           familyCatalogAdmitFailClosed,
+           backwardSearchRefutesFamilyBypass,
+           backwardSearchFixedFamilyExhausts]
+
 end Kontinuum.ActorPermitCalendar

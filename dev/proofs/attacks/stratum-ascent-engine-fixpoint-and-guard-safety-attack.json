@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "stratum-ascent-engine-fixpoint-and-guard-safety",
+  "name": "stale-post-reset-memo-or-negative-spine-hash-bypass",
+  "depth": 2,
+  "initial": {
+    "memoEpoch": 0,
+    "memoEntries": 1,
+    "activeNodes": 2,
+    "invalidatedNodes": 0,
+    "picEligible": 1,
+    "spineHash": 42,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "memoResetValidEpoch",
+      "state": {
+        "memoEpoch": 1,
+        "memoEntries": 0,
+        "activeNodes": 2,
+        "invalidatedNodes": 0,
+        "picEligible": 1,
+        "spineHash": 42,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_stale_memo_or_negative_spine_hash",
+      "state": {
+        "memoEpoch": 1,
+        "memoEntries": 65,
+        "activeNodes": 2,
+        "invalidatedNodes": 0,
+        "picEligible": 1,
+        "spineHash": -7,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "tile-catalog-config-domain-and-calibration-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_catalog_config_domain_and_calibration_safety_spec.qnt",
+  "main": "tile_catalog_config_domain_and_calibration_safety_spec",
+  "sources": [
+    "profiles/config/tile-catalog.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeConfig' = if (rejectedCount < 0) true else unsafeConfig,",
+    "mutant": "unsafeConfig' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "calibrated-sram-and-sealed-bundle-corner",
+      "predicate": "validatedCount >= 2 and rejectedCount >= 2 and sramCeiling >= 8192 and sramCeiling <= 65536",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-traversal-or-unsealed-catalog-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "path-traversal-unaligned-sram-or-unsealed-catalog-bypass",
+      "traceFile": "dev/proofs/attacks/tile-catalog-config-domain-and-calibration-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

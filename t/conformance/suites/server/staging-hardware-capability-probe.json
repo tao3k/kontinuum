@@ -1,0 +1,20 @@
+{
+  "name": "staging-hardware-capability-probe",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/hardware-capability-probe.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-hardware-capability-probe-test.ss"
+  ],
+  "fault": {
+    "anchor": "tbFiveMrCount' = 1,",
+    "mutant": "tbFiveMrCount' = (tbFiveMrCount + 1),"
+  }
+}

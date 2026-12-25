@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Who still needs numerical execution after the receipts arrive?
+#+language: en
+#+date: 2026-12-04
+
+* Problem and alternative hypotheses
+
+In [[https://github.com/openai/openai-agents-python/issues/867][Agents SDK issue 867]], a user described token work starting while an input check was outstanding. The SDK now documents a blocking mode. In [[https://github.com/openai/openai-agents-python/issues/5327][issue 5327]], a completed ticket-creation tool and an interrupted sibling could leave the session without the completed tool result. Treating an entire batch as failed could repeat an effect. The reporter's fixture concerns recovery. It supplies neither a production failure frequency nor a transferable timing measurement. [[https://github.com/openai/openai-agents-python/blob/main/docs/guardrails.md][SDK execution modes]]
+
+The [[file:graph-kv-recovery-demand.org][previous study]] assumed a consumer could resolve one demand at an event. This study asks how the governor learns the *identities* of outstanding numerical producers when two different owners hold the plan and the delivered evidence. We considered these mechanisms before selecting the cross-owner reconciliation problem.
+
+| Candidate | What could be saved | Strong comparator and disqualifier |
+|-----------+---------------------+-----------------------------------|
+| Compile shared guards or forced spans | Model calls or single-token submissions before execution | Existing decision-panel and forced-span proofs already cover observed equivalence and original token IDs. A blocking guard can already prevent a speculative call. A new proposal must add a cheaper source of evidence. |
+| Reconcile addressed demand and completed evidence | Control transfers and inquiries to determine the remaining exact submissions | Give the comparator packed bitmaps, complete delta replay, memoization and an explicit native residual index where available. A missing tool receipt must go back to its owner. |
+| Move only the physical pages still needed after joint demand | Wasted transfers and stalls on speculative branches | A native model selector and prefetcher can already supply actual page demand. Branch uncertainty and versioning determine what else a continuation can contribute. See the [[file:graph-kv-lookahead.org][M4 study]]. |
+
+Set reconciliation across hosts has an established literature. The Minsky–Trachtenberg–Zippel work uses algebraic descriptions of sets. Minisketch implements capacity-bounded BCH reconciliation; rateless IBLTs explore wider, initially unknown differences. These are competing candidates if their domain, decoding and failure contracts qualify. The contribution tested here concerns exact admission, effect custody and the economics of deciding where to maintain the result. [[https://ecommons.cornell.edu/entities/publication/082e1fef-66c7-48a3-b03e-8b950d1a3842][Original research]] · [[https://github.com/bitcoin-core/minisketch][Minisketch]] · [[https://dspace.mit.edu/entities/publication/a6315819-c34a-4a2c-8218-e811d665dff3][Rateless reconciliation]]
+
+* From a certified cover to a dispatch decision
+
+D is the immutable set of addressed obligations at a plan revision. An ID resolves to its observer, original input or input family, numerical producer, authorization, effect address and delivery responsibility. C is the subset whose original observation already has equivalent, accessible evidence at the declared cut. A cheap structural decision may establish coverage. A classifier prediction or the absence of an acknowledgement cannot establish coverage. Shared numerical producers are interned before this comparison. Delivery order remains in the original plan.
+
+POO must supply the binding of IDs, distinct receipt membership, the subset relation and a complete authoritative snapshot at the requested epoch. These can be guaranteed when the original plan issues the IDs and a qualified owner conditionally inserts each settlement once. If checking these properties requires a fresh scan, charge it to every policy that needs it. A count, hash or sketch cannot establish its own authority. Only unresolved pure calculations may be submitted. An uncertain external effect requires receipt reconciliation. A pure producer with a valid value in an ordinary memo also stays out of device dispatch.
+
+For each set record its count, the sum of its IDs and their squared sum. Subtracting the cover summary from the demand summary gives the residual summary under the certified partition. For two distinct remaining IDs with sum s and squared sum q, their squared distance is 2q−s². Its integer square root and s determine both IDs. Validate range, parity, distinctness and the re-encoded summary. For 0–1023 and at most 1,024 distinct keys, the full fields fit 11, 20 and 30 bits respectively, together in one 64-bit payload word. Authentication, version envelopes and any receipt payload are separate. Lean proves uniqueness for zero, one and two remaining IDs and verifies the packing arithmetic. Two different possible residuals with identical local input rule out a zero-message solution when timing itself carries no information.
+
+Two negative controls matter. The triples {1,5,6} and {2,3,7} have identical moments. Larger counts require another exact representation or a full comparison. Worse, let D={1,5,6,8} and C={2,3,7}. Subtraction decodes the plausible singleton {8}, which even passes an address-membership check. The true difference also contains 1,5,6. Verifying C⊆D is essential. A source change invalidating the original grant or a missing committed tool result cannot be repaired by decoding the ID again.
+
+Once a reader knows the exact residual, it may install it at the receipt owner by a version-checked handoff. With D fixed, a newly covered ID is removed and a coverage withdrawal reinstates the corresponding demand. The owner can then publish a complete small snapshot after a reader missed an update. The handoff requires the same plan and authority and an atomic check of the source watermark. If that check fails, replay a complete chain or obtain a fresh cut. Snapshots can replace a missing intermediate edge for a latest-cut read. A consumer requesting a historical cut still needs that exact version. Changes to D require a new seal or separately established joint-update semantics.
+
+* Common budget and comparisons
+
+The fixture admits 512 original obligations in a 1,024-address universe and starts with 510 distinct covering receipts. Each of the following 63 cuts withdraws one covering receipt and adds another. Every read therefore has two remaining pure producers. Their numerical keys are cold for this invoice, e.g. the remaining scorers read private inputs for this resume while the settled structural results are input-invariant over the admitted family. All arms may use any already-valid memo. Any common numerical saving changes the common term only. Original effect identities and the numerical binding are fixed by the observer contract.
+
+The common ceiling is 9,210 synthetic units in 64 cuts. Canonical bitmaps and receipts belong to the original owners. Each arm may use the same additional 64 machine words for summaries, scratch, a bounded update pair and a packed transfer. Historical retention is a separate precondition. Each query has the same authority to request a full snapshot, replay a complete retained update, and offer a handoff. Here a gap means that no cheap complete lineage is available, even after a retry. A delayed packet backed by a cheap retained log is an intact lineage for pricing. Whole schedules are compared on identical gaps.
+
+- Common work is 1,022 units for initial plan/receipt admission, 28 per query (two for the shared cut checks, 24 for two cold numerical calls, two for addressed delivery), and four per later cut for validating/deduplicating two updates. Total 3,066. The 510 covered values are assumed already in the consumer's paid receipt store and carry no new payload in this workload.
+- A full 16-word bitmap costs 96 (16 times one source read, four link units, one receiver compare). A usable packed pair of changes costs eight (two for reading/packing, four for transport, two for receiver application). These prices assume bulk or predefined addressing. If a compressed bitmap, retained-root difference or journal replay costs less, use its price.
+- Maintaining moments initially costs four per admitted ID on each side, totaling 4,088. It costs eight for two later changes. The concrete tariff charges 17 per query for packed-state access, transfer and decode/validation (1+4+12). The 12 is a scenario parameter, independent of the finite-test interpreter. A full fallback costs another 96. At the stated prices moments first beat full bitmaps at 58 queries. Four overflow fallbacks still fit the 64-query comparison with the same common work; five reverse the ranking.
+- A handoff costs ten once (read/pack two IDs, four transfer units, two installation units, two watermark/publication units) after the first full comparison. Each later snapshot costs eight for reading/packing, transport and decoding, plus two owner-side updates. A native already-paid residual index serves the first response for eight and has the same ten-unit later price. Its initial state must actually be available.
+
+| Policy over 64 cuts | Intact lineage | One genuine gap | Two genuine gaps |
+|---------------------+----------------+-----------------+------------------|
+| Complete bitmap every time | 9210 | 9210 | 9210 |
+| Two moments and exact count | 8746 | 8746 | 8746 |
+| Complete first bitmap, then packed deltas when available | 3666 | 3754 | 3842 |
+| Complete first bitmap, then hand off the residual | 3802 | 3802 | 3802 |
+| Native residual already kept and paid for | 3704 | 3704 | 3704 |
+
+A native implementation bootstrapping by the same handoff costs 3,802. Handoff beats delta replay when 10+2r < 88g for r subsequent cuts with g irreparable gaps. Reprice the 88 as the actual cost difference between fallback and the best eligible replay. The savings concern learning the dispatch set. All five admitted policies perform the same 128 numerical calls in this fixture.
+
+* Online decision without a gap forecast
+
+The break-even equation uses realized gaps. A governor cannot count future gaps at the initial cut. For 63 subsequent events we also tested every deterministic policy that waits or makes one irrevocable handoff, with no future information. The comparison is to the cheaper of the two fixed policies on the realized trace. The native prepaid index constitutes a separate starting condition. Dynamic evictions, randomized policies, reinstallation and a prior distribution are outside this decision class.
+
+Wait until the first irreparable gap, pay for its full comparison, then hand off if any cuts remain. The worst regret is exactly 134 work units. Lean proves both that this policy attains the bound and that every causal policy in this class has at least one such costly trace. For a lower-bound witness, supply gaps until the policy hands off, then supply intact edges. Waiting is useful on late clustered failures: gaps at cuts 60 and 62 give a total of 3,770, versus 3,802 for immediate handoff and 3,842 for deltas. One early gap followed by uninterrupted delivery is the adverse control. This is a bounded regret result under the specified tariffs, not a per-trace profit guarantee.
+
+* Evidence and design decision
+
+Use the existing receipt owner and journal as the first place to look. A sealed direct difference preserves the original work and tolerates discontinuous readers. A compact algebraic summary is worth considering where the two owners cannot maintain such a difference and where a real link price exceeds its setup, update and fallback burden. Before selecting a representation, acquire the actual distribution of residual sizes, the costs of receipt qualification and complete replay, the number of irreparable revision gaps and the availability of an existing owner index. No GPU speedup follows from this study.
+
+[[file:../proofs/lean/GraphKvResidualDispatch.lean][Lean proofs]] · [[file:../proofs/quint/transactional-plan-rollback/graph_kv_residual_dispatch.qnt][Quint finite checks]] · [[file:../sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::requirement def ResidualDispatch][SysML contract]]. Run =just paper graph-kv-residual-dispatch=. Quint enumerates all 3⁷ valid demand/coverage pairs on seven addresses along with receipt withdrawals, stale installs, missing lineage, effects and online cost controls.

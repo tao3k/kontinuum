@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "bufLen": 8,
+        "cursorPos": 0,
+        "portClosed": false,
+        "safeSubpath": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_path_traversal_oob_slice_or_closed_port_seek_bypass",
+      "state": {
+        "bufLen": 8,
+        "cursorPos": 16,
+        "portClosed": true,
+        "safeSubpath": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

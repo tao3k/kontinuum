@@ -1,0 +1,44 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-tflops": 400.0,
+  "baseline-config": {
+    "sku": "ascend-910c",
+    "fusion-mode": "unfused",
+    "chunk-size": 32,
+    "head-dim": 64
+  },
+  "factor-axes": [
+    {
+      "name": "sku",
+      "domain": ["ascend-910b", "ascend-910c"],
+      "default": "ascend-910c",
+      "kind": "pipeline-sync",
+      "description": "Huawei Ascend NPU target physics (910B vs 910C)"
+    },
+    {
+      "name": "fusion-mode",
+      "domain": ["unfused", "fused"],
+      "default": "unfused",
+      "kind": "fusion",
+      "description": "unfused=token-by-token AIV recurrence vs fused=1 AIC : 2 AIV Chunked-WY Cube super-wave"
+    },
+    {
+      "name": "chunk-size",
+      "domain": [16, 32],
+      "default": 32,
+      "kind": "tiling",
+      "description": "Fractal Cube WY chunk length C (16 or 32; seq_len=64 -> 4 or 2 chunks)"
+    },
+    {
+      "name": "head-dim",
+      "domain": [64],
+      "default": 64,
+      "kind": "tiling",
+      "description": "GDN recurrent head state dimension D (16-aligned fractal Cube)"
+    }
+  ]
+}

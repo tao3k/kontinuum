@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "hotCap": 8192,
+        "hotReq": 1024,
+        "warmReq": 512,
+        "totalReq": 1536,
+        "effectValid": true,
+        "alistWellFormed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_malformed_or_over_budget",
+      "state": {
+        "hotCap": 8192,
+        "hotReq": 16384,
+        "warmReq": 512,
+        "totalReq": 16896,
+        "effectValid": false,
+        "alistWellFormed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-graph-query-engine",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_org_contract_emmu_kv_layer_spec.qnt",
+  "main": "ics_org_contract_emmu_kv_layer_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-graph-query-engine.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-graph-query-engine-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "org-contract-dred-and-publish-corner",
+      "predicate": "lastMountAdmitted and dredInvalidSections.size() >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "org-contract-emmu-kv-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-query-naive-unfiltered-reach-and-retracted-cycle"
+    }
+  ]
+}

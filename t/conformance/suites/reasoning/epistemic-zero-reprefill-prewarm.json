@@ -1,0 +1,37 @@
+{
+  "name": "epistemic-zero-reprefill-prewarm",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_zero_reprefill_focal_prewarm_spec.qnt",
+  "main": "ics_zero_reprefill_focal_prewarm_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-zero-reprefill-prewarm-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-zero-reprefill-prewarm-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "zero-reprefill-focal-hop-and-prewarm-corner",
+      "predicate": "zeroReprefillHops >= 1 and prewarmedWidths >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-reprefill-focal-prewarm-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-zero-reprefill-naive-gdn-and-swa-bleed"
+    }
+  ]
+}

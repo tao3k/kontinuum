@@ -1,0 +1,52 @@
+:PROPERTIES:
+:ID: kontinuum-emmu-kv-stratum-policy-root
+:CONTRACT_ID: context.org.v1
+:CONTRACT_REVISION: 1
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Kontinuum EMUU-KV Stratum Org Contract Policy (Hard Boundary + Soft Advisory)
+#+language: en
+
+* EMUU-KV Inference Context Policy Contract
+:PROPERTIES:
+:ID: contract-inference-emmu-kv-doc
+:CONTRACT_ID: contract.inference.emmu-kv.v1
+:CONTRACT_SCOPE: document
+:END:
+
+#+begin_src scheme :org-contract
+(assert-org-element "emmu-kv.require-verify-track" error
+  (bindings
+   (bind file-properties (org-elements property-drawer (child-of scope))))
+  (org-elements node-property (child-of file-properties)
+                (property key "EMUU_VERIFY_TRACK"))
+  (expect exactly 1)
+  (message "Inference Context document must declare root :EMUU_VERIFY_TRACK:")
+  (fix "Add :EMUU_VERIFY_TRACK: strict-bit-zero-ulp to the root :PROPERTIES: drawer"))
+
+(assert-org-element "emmu-kv.require-stratum-zero-anchor" error
+  (bindings)
+  (org-elements node-property (descendant-of scope)
+                (property key "EMUU_STRATUM")
+                (property value "0"))
+  (expect exactly 1)
+  (message "Inference Context document must declare exactly one Stratum-0 Anchor (:EMUU_STRATUM: 0)")
+  (fix "Annotate the immutable root section with :EMUU_STRATUM: 0"))
+
+(assert-org-element "emmu-kv.require-emmu-stratum-sections" error
+  (bindings)
+  (org-elements node-property (descendant-of scope)
+                (property key "EMUU_STRATUM"))
+  (expect at-least 2)
+  (message "Inference Context document must declare at least Stratum-0 Anchor plus one EMUU-KV section")
+  (fix "Add at least one :EMUU_STRATUM: 1 or :EMUU_STRATUM: 2 section"))
+
+(assert-org-element "emmu-kv.advise-discourse-notes" warning
+  (bindings)
+  (org-elements headline (descendant-of scope)
+                (property title "Discourse Notes"))
+  (expect at-least 1)
+  (message "Advisory: consider adding '* Discourse Notes' for open-ended divergent reasoning")
+  (fix "Optionally add a '* Discourse Notes' section without restricting prose"))
+#+end_src

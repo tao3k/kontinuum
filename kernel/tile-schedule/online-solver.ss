@@ -7,7 +7,7 @@
 ;;;
 ;;; Bridges the offline `ContinuationSchedule.lean` / `OnlineContinuationSchedule.lean`
 ;;; cost & page-budget equations (`./funcs.ss`) directly into `kontinuum-serve`
-;;; with ZERO `:clan/poo` or platform-specific Metal dependencies.
+;;; with ZERO platform-specific Metal dependencies (composable with POO profiles).
 ;;;
 ;;; Drives online runtime decisions:
 ;;;   1. Backend hardware tile profile (`metal` / `cuda` / `ascend` / `cpu`) ->

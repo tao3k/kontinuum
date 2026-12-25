@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-ops-fusion-syntax-safety",
+  "description": "Adversarial attack claiming an unadmitted transform op or non-positive softcap bypassed the closed 8-op alphabet.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "alphabetSize": 8,
+        "admittedPipes": 0,
+        "rejectedSpecs": 0,
+        "unverifiedOpOrBoundsBreachObserved": false,
+        "fusionSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_op_or_nonpositive_softcap_bypass",
+      "state": {
+        "alphabetSize": 9,
+        "admittedPipes": 1,
+        "rejectedSpecs": 0,
+        "unverifiedOpOrBoundsBreachObserved": true,
+        "fusionSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

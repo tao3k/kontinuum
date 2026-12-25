@@ -30,4 +30,4 @@
                           mla-latent: impl.MLAState.
                           hybrid-ssm: impl.HybridSSMState.)
           contracts: (.o recurrent-state: impl.RecurrentStateContract)))
-  features: (.o))
+  features: '(tier-block-pool))

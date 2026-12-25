@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "slotCount": 7,
+        "scopeSealed": true,
+        "depKeyValid": true,
+        "payloadValid": true,
+        "slotKnown": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_empty_dep_or_unsealed",
+      "state": {
+        "slotCount": 0,
+        "scopeSealed": false,
+        "depKeyValid": false,
+        "payloadValid": false,
+        "slotKnown": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

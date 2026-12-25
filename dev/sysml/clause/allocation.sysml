@@ -16,6 +16,11 @@ package ClauseAllocation {
     private import GraphClauseHandoff::*;
     private import ClauseFullEvaluation::*;
 
+    part graphHandoffModel : Kontinuum::FormalArtifact { doc /* dev/proofs/quint/transactional-plan-rollback/graph_clause_handoff.qnt */ }
+    part graphCancelCustodyProof : Kontinuum::FormalArtifact { doc /* dev/proofs/lean/GraphCancelCustody.lean */ }
+    part gambitActorHandoffProof : Kontinuum::FormalArtifact { doc /* dev/proofs/lean/GambitActorHandoff.lean */ }
+    part concurrencyVerification : Kontinuum::YuanxuModule { doc /* scenarios/concurrency-verification/interface.ss */ }
+
     dependency publicationDrivesClearance from kontinuumEngine::compilerPlane::graphIr to GraphClearance;
     dependency pooPublishesHead from PublishPooSnapshot to kontinuumEngine::compilerPlane::graphIr;
     dependency ascentSelectsReads from SelectClauseObservations to kontinuumEngine::compilerPlane::ascentScheduler;
@@ -24,7 +29,7 @@ package ClauseAllocation {
     dependency ascentExecutesFullEvaluation from EvaluateClauseFully to kontinuumEngine::compilerPlane::ascentScheduler;
     dependency authorizeOriginalBranch from AuthorizeTicketUse to SameBranchInstance;
     dependency authorizeOriginalSubmission from AuthorizeTicketUse to SameMetalSubmission;
-    dependency workerReturnsCapturedBorrow from kontinuumEngine::runtimePlane::threadScheduler to ReturnCpuBorrow;
+    dependency workerReturnsCapturedBorrow from GerbilActorProtocol::threadScheduler to ReturnCpuBorrow;
     dependency admitAgainstCustody from AdmitCpuBorrow to kontinuumEngine::runtimePlane::recurrentState;
     dependency returnToCustody from ReturnCpuBorrow to kontinuumEngine::runtimePlane::recurrentState;
     dependency closeBranchAdmission from RevokeBranch to kontinuumEngine::runtimePlane::recurrentState;
@@ -32,7 +37,7 @@ package ClauseAllocation {
     dependency lateReceiptForHostDrain from CancelGraphClause to ReturnRevokedCpuBorrow;
     dependency ackCarriesCapturedInstance from AcknowledgeCpuQuiescence to SameBranchInstance;
     dependency gerbilOwnsRevocation from RevokeBranch to kontinuumEngine::runtimePlane::inferenceEngine;
-    dependency schedulerRoutesWakes from RouteFiberWake to kontinuumEngine::runtimePlane::threadScheduler;
+    dependency schedulerRoutesWakes from RouteFiberWake to GerbilActorProtocol::threadScheduler;
     dependency branchOwnsOneShotClaim from ClaimClauseResume to kontinuumEngine::runtimePlane::inferenceEngine;
     dependency resumeThroughDelimitedControl from ResumeClauseContinuation to kontinuumEngine::runtimePlane::continuation;
     dependency runtimeReleasesHost from DrainHostKv to kontinuumEngine::runtimePlane::recurrentState;
@@ -40,9 +45,9 @@ package ClauseAllocation {
     dependency ownerMaintainsCursor from kontinuumEngine::runtimePlane::inferenceEngine to ClauseRevisionCursor;
     dependency decisionInstallGuard from graphOrderedClauseHandoff to MayInstallGraphDecision;
     dependency claimAndCommitGuard from graphOrderedClauseHandoff to TicketHasGraphClearance;
-    dependency graphHandoffEvidence from kontinuumEngine::verificationPlane::graphHandoffModel to graphOrderedClauseHandoff;
-    dependency cancelScheduleEvidence from kontinuumEngine::verificationPlane::graphHandoffModel to cancellationCustody;
-    dependency cancelAlgebraEvidence from kontinuumEngine::verificationPlane::graphCancelCustodyProof to cancellationCustody;
+    dependency graphHandoffEvidence from graphHandoffModel to graphOrderedClauseHandoff;
+    dependency cancelScheduleEvidence from graphHandoffModel to cancellationCustody;
+    dependency cancelAlgebraEvidence from graphCancelCustodyProof to cancellationCustody;
     dependency checkpointRecordsReads from ClauseCheckpoint to DependencyFootprint;
     dependency decoderOwnsFootprint from kontinuumEngine::compilerPlane::contractDecoder to DependencyFootprint;
     dependency decoderRegistersReads from kontinuumEngine::compilerPlane::contractDecoder
@@ -62,8 +67,8 @@ package ClauseAllocation {
     dependency custodyForHostKv from kontinuumEngine::runtimePlane::recurrentState to cpuCustody;
     dependency graphOwnsSourceVersion from kontinuumEngine::compilerPlane::graphIr to sourceVersion;
     dependency engineTracksRevision from kontinuumEngine::runtimePlane::inferenceEngine to revisionCursor;
-    dependency concurrencyOwnsOneShotCas from kontinuumEngine::runtimePlane::concurrency to PrevalidatedOneShotNextState;
-    dependency concurrencyOwnsNurseryCas from kontinuumEngine::runtimePlane::concurrency to NurseryRefillAllowed;
-    dependency handoffProofDischargesControl from kontinuumEngine::verificationPlane::gambitActorHandoffProof to kontinuumEngine::runtimePlane::concurrency;
-    dependency verificationExercisesActorReply from kontinuumEngine::verificationPlane::concurrencyVerification to DirectReplyCompletionSafe;
+    dependency concurrencyOwnsOneShotCas from GerbilActorProtocol::concurrency to PrevalidatedOneShotNextState;
+    dependency concurrencyOwnsNurseryCas from GerbilActorProtocol::concurrency to NurseryRefillAllowed;
+    dependency handoffProofDischargesControl from gambitActorHandoffProof to GerbilActorProtocol::concurrency;
+    dependency verificationExercisesActorReply from concurrencyVerification to DirectReplyCompletionSafe;
 }

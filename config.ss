@@ -10,7 +10,7 @@
   (.o
     execution:
     (.o
-      default-profile: 'exec.phase0-sim
+      default-profile: 'exec.baseline-sim
       tiering-profile: 'tiering.eta-predictive
       assurance-profile: 'assurance.contract-verified)
     formal:

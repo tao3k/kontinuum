@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-crucible-macros-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_crucible_macros_safety_spec.qnt",
+  "main": "kernel_tile_crucible_macros_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/macros.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effDup or effUnk) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "grammar-lut-and-slot-corner",
+      "predicate": "topSections == 6 and axesSubclauses == 7 and not(hasDuplicate) and not(hasUnknown) and macrosSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-or-bad-clause",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-or-bad-clause",
+      "traceFile": "dev/proofs/attacks/kernel-tile-crucible-macros-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

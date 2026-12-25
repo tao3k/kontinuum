@@ -1,0 +1,9 @@
+{
+  "name": "non-zero-ulp-or-active-turn-cert-upgrade",
+  "description": "Adversarial trace: certified Super32 attention attachment attempted with non-zero-ULP certificate, during active turn, or without global FP16 GQA layers.",
+  "states": [
+    { "kind": "cert-upgrade", "globalLayers": 5, "certAttached": false, "activeTurns": 0, "strictZeroUlp": false, "availRamMb": 18432, "estEnvMb": 20, "floorRamMb": 8192, "expectAdmit": true },
+    { "kind": "cert-upgrade", "globalLayers": 5, "certAttached": false, "activeTurns": 1, "strictZeroUlp": true, "availRamMb": 18432, "estEnvMb": 20, "floorRamMb": 8192, "expectAdmit": true },
+    { "kind": "cert-upgrade", "globalLayers": 0, "certAttached": false, "activeTurns": 0, "strictZeroUlp": true, "availRamMb": 18432, "estEnvMb": 20, "floorRamMb": 8192, "expectAdmit": true }
+  ]
+}

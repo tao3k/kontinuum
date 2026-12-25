@@ -1,0 +1,52 @@
+{
+  "catalog_id": "overram-cbf-envelope-and-single-wave-prefill-attack",
+  "version": "1.0.0",
+  "lean_modules": [
+    "dev/proofs/lean/ShannonEntropyBpat/OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean"
+  ],
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/overram_cbf_envelope_and_single_wave_prefill_spec.qnt",
+  "attacks": [
+    {
+      "id": "ATK-OR-CBF-1",
+      "title": "Unbalanced Over-RAM Reserve (Full Double-Count Starving Tier-1 OR Zero Cushion Tripping p=1 Compressor Storm)",
+      "vector": "Either double-count full +3584 MiB mmap reserve (starving Qwen4-35B below 36% cliff) or zero the streaming cushion completely (tripping macOS p=1 XNU compression on Turn-1 SSD page-in)",
+      "refuted_by": "counterexample_double_counted_reserve_starves_qwen35b_cliff",
+      "invariant": "Calm zero-swap telemetry with MADV_DONTNEED retains 50% (rawRes / 2) clean file-backed streaming cushion while recovering +1792 MiB and keeping eavail - budget >= max(osFloor + rawRes/2, rTrip + brkHeadroom)"
+    },
+    {
+      "id": "ATK-OR-CBF-2",
+      "title": "Silent CBF Barrier Relaxation Under Active OS Pressure or Swapout",
+      "vector": "Keep calm extra-reserve = 0 when press > 0, swp > 0, or MADV_DONTNEED cold eviction is disabled",
+      "refuted_by": "calm_cbf_extra_reserve_fails_closed_under_pressure",
+      "invariant": "Any press > 0 or swp > 0 or !coldEvict immediately restores full defensive extra reserve"
+    },
+    {
+      "id": "ATK-OR-PF-3",
+      "title": "Aggressive ceil(B/4) Warm Prefill Cold-Cap Starving Recurrent GDN Bulk Rows (rem = 0)",
+      "vector": "Drop batch cold cap to max(K, ceil(B/4)) = 8 on B=27 recurrent GDN prefill, allowing Spine Row B-1 (up to K=8) to consume 100% of cold slots and corrupt S_t across bulk rows 0..25",
+      "refuted_by": "counterexample_quarter_batch_starves_recurrent_gdn_bulk_rows",
+      "invariant": "Keep safe batch-proportional floor max(K, ceil(B/2)) guaranteeing positive bulk-row cold reserve while preserving nw=1 and 100% 0-ULP Spine Row B-1"
+    },
+    {
+      "id": "ATK-OR-ROI-4",
+      "title": "Turn-Boundary Speculative ROI Amnesia & Cross-Drafter trace-jit-wave Leak on Over-RAM MoE",
+      "vector": "Reset ROI gates on turn boundary or fail to cross-sync max(mtpSkip, sxSkip) to trace-jit/suffix sibling gate, leaking 733-788ms trace-jit-wave probes on Turns 2-3",
+      "refuted_by": "overram_cross_drafter_turn_sync_zeroes_sibling_leak",
+      "invariant": "If either Over-RAM drafter proved verifier infeasibility, both MTP and Suffix/Trace-JIT inherit sharedSkip >= minBackoff across turns until residency >= 75%"
+    },
+    {
+      "id": "ATK-OR-HANDOFF-5",
+      "title": "Certificate-Gated Prefill->Decode Handoff Freezing Topic Switches (15.1 -> 8.5 tok/s Variance Cliff)",
+      "vector": "Gate topic-shift handoff swaps on floor-q16 >= 65536 so BoundedKl/ArgmaxInvariant Math->C11 topic shifts swap 0 experts and bleed +50ms/tok cold staging across 80 waves",
+      "refuted_by": "counterexample_cert_gated_handoff_freezes_topic_switch",
+      "invariant": "Schmitt-Halo topic-shift handoff promotes multi-hit (hits >= 2) incoming experts into quiesced Halo dynamic slots under all certificates while protecting Base-Core and QSBR"
+    },
+    {
+      "id": "ATK-OR-POO-6",
+      "title": "Monolithic Re-Verification Bloat on Single-Slot Parameter Patch",
+      "vector": "Invalidate unrelated CBF envelope and ROI persistence certificates when tuning warmTierPct",
+      "refuted_by": "warmTierPct_hot_patch_selective_recertification",
+      "invariant": "LeanPoo selective recertification invalidates strictly WarmPrefillColdCapObligation and closes cleanly via closePending"
+    }
+  ]
+}

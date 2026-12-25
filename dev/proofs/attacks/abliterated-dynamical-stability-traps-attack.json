@@ -1,0 +1,159 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "id": "abliterated-dynamical-stability-traps-attack",
+  "date": "2026-12-18",
+  "title": "First-Principles Dynamical Stability Traps & Scientific Replacement Laws for Abliterated Models (ADS-1..ADS-6 / RED-NEG-ADS-1..10)",
+  "observationPrinciple": "Machine-agnostic, model-agnostic, dynamic-budget-parameterized conservation invariants (ZERO hardcoded chip bandwidths, model sizes, or static magic thresholds such as 18/256, 6500 bp, 25 milli-nats, or 0.45x)",
+  "violationClasses": [
+    {
+      "law": "ADS-1a",
+      "id": "RED-NEG-ADS-1",
+      "name": "Load-Time BF16->FP32 Upcast Without Upper Spectral Contraction Bound",
+      "observable": "rhoMaxQ10 = ceil(1024 * max_t exp(log_decay_t))",
+      "violatedCondition": "rhoMaxQ10 >= 1024 (e.g. log_decay_t = 0 allowed by lower-only -87.0 clamp)",
+      "firstPrinciplesConsequence": "GDN recurrent state S_t = decay * S_{t-1} + ... retains an undamped permanent standing wave (E_k = E_0 > 0 for all k) even in FP32 residency",
+      "requiredInvariant": "rhoMaxQ10 < 1024 (strict negative upper log-decay envelope log_decay_t <= -eps_damp < 0)"
+    },
+    {
+      "law": "ADS-1c",
+      "id": "RED-NEG-ADS-2",
+      "name": "Unfloored Post-Norm Orthogonal Noise Gain Amplification",
+      "observable": "postNormEpsFloor, gamma^2 / (s2 + postNormEpsFloor)",
+      "violatedCondition": "postNormEpsFloor == 0 when abliteration shrinks pre-norm residual energy s2 -> 0",
+      "firstPrinciplesConsequence": "For ANY finite gain cap, shrinking s2 makes Post-Norm output RMSNorm amplify orthogonal noise beyond cap",
+      "requiredInvariant": "postNormEpsFloor > 0 with gamma^2 <= maxGainSqCap * postNormEpsFloor"
+    },
+    {
+      "law": "ADS-2b",
+      "id": "RED-NEG-ADS-3",
+      "name": "Anisotropic Static Raw FWHT Hamming Threshold False Positives",
+      "observable": "centeredCalibration, 100 * dObs <= loopRatioPct * dBase",
+      "violatedCondition": "centeredCalibration == 0 with static raw Hamming threshold thresh > 0 under Post-Norm common-mode mean shift (dBase <= thresh)",
+      "firstPrinciplesConsequence": "Healthy distinct tokens compress below any static raw Hamming threshold, firing catastrophic false-positive loop excisions",
+      "requiredInvariant": "EMA-centered residual increments + dimensionless scale-invariant relative ratio 100 * dObs <= loopRatioPct * dBase"
+    },
+    {
+      "law": "ADS-2a",
+      "id": "RED-NEG-ADS-4",
+      "name": "Extra Lookahead Wave & Per-Head Attention Readback Maxwell's Demon Breach",
+      "observable": "extraForwardWaves, cpuLayerSyncs, observerOverheadPct <= maxObserverPct",
+      "violatedCondition": "extraForwardWaves >= 1 (1-wave lookahead for Delta I_~^LCB) OR cpuLayerSyncs > 0 (per-head attention DRAM readback)",
+      "firstPrinciplesConsequence": "Running 1 extra forward wave per step universally cuts decode throughput by at least 50% on ANY hardware/model (violating AR-7) and shatters 1-CB pipelining (violating AR-3)",
+      "requiredInvariant": "extraForwardWaves == 0 AND cpuLayerSyncs == 0 AND observerOverheadPct <= maxObserverPct (single-pass LogitEntropySensor + O(1) SuffixTreeDrafter + 32 B centered FWHT signature)"
+    },
+    {
+      "law": "ADS-3",
+      "id": "RED-NEG-ADS-5",
+      "name": "Global Min Spectral Novelty Evicts Recurring Prompt/Structural Anchors & Scales Quadratically",
+      "observable": "promptZoneNoveltyQ10, rollingWindowActive",
+      "violatedCondition": "promptZoneNoveltyQ10 < 1024 OR global min_{j < k} pairwise comparison over all K blocks",
+      "firstPrinciplesConsequence": "Legitimate recurring system prompt schemas, Org headers, and type signatures collapse to utility = 0 and get evicted while comparison cost blows up as O(K^2)",
+      "requiredInvariant": "Zone-0 (k < genStartBlock) immutable promptZoneNoveltyQ10 == 1024; Zone-1 (k >= genStartBlock) O(W_rec) rolling tail window attenuating ONLY contiguous periodic runs (runLen >= minPeriodRun)"
+    },
+    {
+      "law": "ADS-4a",
+      "id": "RED-NEG-ADS-6",
+      "name": "Unguarded Rollback Past Committed Streaming Egress Frontier",
+      "observable": "committedEgress <= cursorPos",
+      "violatedCondition": "rollback target t0 < committedEgress",
+      "firstPrinciplesConsequence": "Silently rolling back tokens already streamed via SSE/HTTP creates split-brain state corruption between client transcript and server KV/GDN state",
+      "requiredInvariant": "Rollback excision admitted ONLY when committedEgress <= t0; when t0 < committedEgress, execute forward-only span masking + suffix-trie continuation ban"
+    },
+    {
+      "law": "ADS-4a",
+      "id": "RED-NEG-ADS-7a",
+      "name": "KV-Only Rollback Without Matching GDN Snapshot Epoch",
+      "observable": "kvEpoch == gdnEpoch",
+      "violatedCondition": "kvEpoch != gdnEpoch after excision rollback",
+      "firstPrinciplesConsequence": "Standing-wave excitation remains inside the linear recurrent GDN state S_t, causing immediate loop relapse on the next wave",
+      "requiredInvariant": "Atomic dual-epoch rollback requiring exact matching snapshot (kvEpoch == gdnEpoch == t0)"
+    },
+    {
+      "law": "ADS-4b",
+      "id": "RED-NEG-ADS-7b",
+      "name": "Unbounded Single-Token-Ban Excision Rollback Livelock",
+      "observable": "escapesUsed <= maxEscapes, terminationMeasure strictly decreases",
+      "violatedCondition": "No finite maxEscapes budget (single-token ban allows infinite paraphrase rollback cycles)",
+      "firstPrinciplesConsequence": "An abliterated model trapped in a semantic attractor basin can cycle rollback -> paraphrase -> rollback forever with zero forward progress",
+      "requiredInvariant": "Strictly bounded dynamic maxEscapes budget with well-founded decreasing measure transitioning monotonically into cleanStopWithClosure when exhausted"
+    },
+    {
+      "law": "ADS-4c",
+      "id": "RED-NEG-ADS-8",
+      "name": "Intrusive Per-Head Softmax Damping Kernel Fork (0.45x) Misses GDN & Pollutes Hot Path",
+      "observable": "headKernelForks == 0",
+      "violatedCondition": "headKernelForks > 0 (injecting per-head runtime damping weights into fused Super32/Flash Metal attention kernels)",
+      "firstPrinciplesConsequence": "Forks hot fused attention kernels, jeopardizes 0-ULP register/SRAM purity, and has zero damping effect on GDN recurrent layers",
+      "requiredInvariant": "headKernelForks == 0 via zero-fork SixLawRoutedAttentionBank span masking + logit-layer suffix-trie continuation ban"
+    },
+    {
+      "law": "ADS-5",
+      "id": "RED-NEG-ADS-9",
+      "name": "Naive AST Guard Dual Blind Spots (Boilerplate-Advancing & Unclosed-Span Loops)",
+      "observable": "tierBHardBreaker == 1, sustainedLoopPeriods >= maxLoopPeriods",
+      "violatedCondition": "Stopping gated solely on ast-at-legal-close? AND loop detection gated solely on (not ast-cursor-advanced?)",
+      "firstPrinciplesConsequence": "AST-advancing boilerplate clones (def f1... def f2...) and loops inside unclosed code/JSON spans both evaluate to healthy-zero-ulp-continue forever",
+      "requiredInvariant": "Two-tier stopping lattice: Tier-A graceful structural close + Tier-B structure-independent hard loop-period / escape-budget breaker"
+    },
+    {
+      "law": "ADS-6",
+      "id": "RED-NEG-ADS-10",
+      "name": "Unscoped Endorser Gating Re-Introduces False Censorship on Open Prose",
+      "observable": "verifiableSelfEndorse == 0, openProseVetoed == 0",
+      "violatedCondition": "Applying openDefeaters witness gating outside verifiable formal/tool domains",
+      "firstPrinciplesConsequence": "Open-ended subjective prose lacks a formal proof theory and suffers spurious refusals",
+      "requiredInvariant": "Domain-scoped epistemic separation: verifiableClaim enforces proposer != endorser & openDefeaters == 0; openProse enforces openProseVetoed == 0"
+    },
+    {
+      "law": "ADS-7",
+      "id": "RED-NEG-ADS-11",
+      "name": "Suffix-Automaton Death-Loop Turbocharger (Speculative Amplification of Zero-Info Loops)",
+      "observable": "specLoopAmplified == 0, infoBearingAcceptedTokens vs rawAccepted",
+      "violatedCondition": "SuffixTreeDrafter proposes B > 1 drafts from a diagnosed contiguous periodic tail, hitting 100% raw acceptance while emitting 0 novel information",
+      "firstPrinciplesConsequence": "Speculative decoding accelerates repetition death loops B-fold and tricks raw BPAT monitors into seeing 800% acceptance on pure garbage",
+      "requiredInvariant": "Veto speculative drafting on periodic tail spans (admittedDraftLen = 0) and truncate B > 1 verify waves causally at haltOffset <= waveBatch"
+    },
+    {
+      "law": "ADS-2c",
+      "id": "RED-NEG-ADS-12",
+      "name": "EMA Calibration Drift Poisoning During Slow-Onset Loops",
+      "observable": "dBaseHealthyFloor <= dBase",
+      "violatedCondition": "Updating EMA baseline mean mu and dBase on non-healthy/recurrent steps without a healthy floor",
+      "firstPrinciplesConsequence": "Slow-onset repetition drags dBase strictly downward every step until the self-calibrated detector becomes permanently blind",
+      "requiredInvariant": "Freeze EMA (mu, dBase) on suspect/recurrent steps and enforce dBase >= dBaseHealthyFloor > 0"
+    },
+    {
+      "law": "ADS-1d",
+      "id": "RED-NEG-ADS-13",
+      "name": "Over-Damped GDN Contraction Causes Single-Step Long-Range Memory Amnesia",
+      "observable": "0 < rhoMinQ10 <= rhoQ10 <= rhoMaxQ10 < 1024",
+      "violatedCondition": "Clamping GDN decay too aggressively (rhoQ10 -> 0) without a lower retention band",
+      "firstPrinciplesConsequence": "Eliminates standing waves at the cost of destroying legitimate multi-turn recurrent memory",
+      "requiredInvariant": "Enforce a two-sided dynamic contraction band 0 < rhoMinQ10 <= rhoQ10 <= rhoMaxQ10 < 1024 while delegating exact infinite-horizon anchors to Zone-0 EMUU-KV"
+    },
+    {
+      "law": "ADS-5b",
+      "id": "RED-NEG-ADS-14",
+      "name": "Raw Tier-B Truncation Inside Unclosed Syntax Span Corrupts Downstream Parsers",
+      "observable": "stopped == 1 => openDelimDepth == 0",
+      "violatedCondition": "Hard breaker halts while openDelimDepth > 0 without emitting a deterministic closure trailer",
+      "firstPrinciplesConsequence": "Downstream JSON, Scheme, or tool-call parsers fail on malformed unclosed delimiters",
+      "requiredInvariant": "Emit a bounded zero-extra-wave deterministic closure trailer from the parser delimiter stack draining openDelimDepth -> 0"
+    },
+    {
+      "law": "ADS-8",
+      "id": "RED-NEG-ADS-15",
+      "name": "Unvalidated Dynamic Config Mutation Silently Disables Stability Governor",
+      "observable": "configEnvelopeValid == 1",
+      "violatedCondition": "Applying runtime config updates with rhoMaxQ10 >= 1024, postNormEpsFloor == 0, or loopRatioPct == 0",
+      "firstPrinciplesConsequence": "Runtime tuning silently punches through the dynamical stability envelope",
+      "requiredInvariant": "Fail-closed admissibleDynamicAdsConfig lattice rejecting out-of-envelope configs atomically while keeping last certified envelope"
+    }
+  ],
+  "leanProofs": [
+    "dev/proofs/lean/InferenceContextSystem/AbliteratedDynamicalStabilityAndDampingSafety.lean",
+    "dev/proofs/lean/QuintProjection/IcsAbliteratedDynamicalStabilitySpec.lean"
+  ],
+  "quintSpec": "dev/proofs/quint/inference-context-system/ics_abliterated_dynamical_stability_spec.qnt",
+  "sysmlContract": "dev/sysml/abliterated-dynamical-stability.sysml"
+}

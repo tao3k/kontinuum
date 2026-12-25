@@ -1,0 +1,37 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "gpuHrMassAdmit",
+      "floorQ16": 65536,
+      "resK": 7,
+      "actK": 8,
+      "kMin": 2,
+      "resWQ16": 62000,
+      "totWQ16": 65536
+    },
+    {
+      "action": "gpuHrMassAdmit",
+      "floorQ16": 52428,
+      "resK": 1,
+      "actK": 8,
+      "kMin": 2,
+      "resWQ16": 55000,
+      "totWQ16": 65536
+    },
+    {
+      "action": "gpuHrMassAdmit",
+      "floorQ16": 52428,
+      "resK": 4,
+      "actK": 8,
+      "kMin": 2,
+      "resWQ16": 40000,
+      "totWQ16": 65536
+    },
+    {
+      "action": "unbindOrderAdmit",
+      "addrZeroed": false,
+      "unbindCalled": true
+    }
+  ]
+}

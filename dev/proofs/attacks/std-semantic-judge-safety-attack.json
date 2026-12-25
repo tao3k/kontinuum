@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-semantic-judge-safety",
+  "description": "Adversarial trace attempting position-biased flip or unknown semantic assertion kind admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "protocolCount": 3,
+        "kindCount": 3,
+        "biasFlipOrBadKindAdmitted": false,
+        "judgeSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bias_flip_or_bad_kind",
+      "state": {
+        "protocolCount": 3,
+        "kindCount": 3,
+        "biasFlipOrBadKindAdmitted": true,
+        "judgeSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

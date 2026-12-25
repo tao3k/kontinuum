@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "persistent-megakernel-matcher",
+  "kind": "theoretical-bound",
+  "property": "naive-megakernel-matcher-dominates-guarded-liveness-and-alignment-bounds",
+  "witness": {
+    "hiddenUnaligned": 32,
+    "hiddenAligned": 64,
+    "ffnDim": 64,
+    "xIn": 1,
+    "xNorm": 2,
+    "hMid": 3,
+    "yDown": 4,
+    "liveConsumerOut": 5
+  },
+  "expected": "naive unguarded matcher collapses 4-op FFN4 despite live y_down consumer and collapses cat2/wide-qkv at H=32 to 1 dispatch",
+  "actual": "live pvm-match-ffn-at rejects live y_down and live pvm-match-cat2-at and pvm-match-wide-rmsnorm-qkv-at reject H=32 (not 64-aligned)"
+}

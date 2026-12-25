@@ -1,0 +1,35 @@
+{
+  "name": "epistemic-frame-scheduler",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "main": "epistemic_wave_governor_spec",
+  "sources": [
+    "runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/epistemic-frame-scheduler-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-frame-scheduler-wave-corner",
+      "predicate": "gov.wavesGoverned > 0 and gov.nonCanonicalEmitted == 0 and gov.breakEvenViolations == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-frame-scheduler-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-frame-scheduler-naive-overbudget-and-closed-admit"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "substrate-capability-contract-and-dispatch-safety",
+  "name": "forged-nonproc-slice-cross-slice-reg-or-neg-arg-bypass",
+  "depth": 2,
+  "initial": {
+    "activeSlices": 5,
+    "maxBlocks": 64,
+    "ringCapacity": 32,
+    "nHeads": 8,
+    "nKvHeads": 4,
+    "decodePos": 0,
+    "tokenId": 1,
+    "plasBudget": 16,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "dispatchSubstrateStep",
+      "state": {
+        "activeSlices": 5,
+        "maxBlocks": 256,
+        "ringCapacity": 128,
+        "nHeads": 16,
+        "nKvHeads": 4,
+        "decodePos": 64,
+        "tokenId": 1024,
+        "plasBudget": 64,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_forged_slice_or_neg_arg",
+      "state": {
+        "activeSlices": 5,
+        "maxBlocks": 0,
+        "ringCapacity": 0,
+        "nHeads": 8,
+        "nKvHeads": 3,
+        "decodePos": -1,
+        "tokenId": -5,
+        "plasBudget": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "coherent-serving-lease-governor",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "std_algorithms_governor_slab_pipeline_spec",
+  "sources": [
+    "std/algorithms/coherent-serving-lease-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/coherent-serving-lease-governor-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "coherent-lease-semantic-bump-and-bundle-corner",
+      "predicate": "policyEpoch >= 2 and bundleActivated and telemetryShortCircuits >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "coherent-lease-governor-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "coherent-lease-naive-unaligned-and-stale-commit-counterexample"
+    }
+  ]
+}

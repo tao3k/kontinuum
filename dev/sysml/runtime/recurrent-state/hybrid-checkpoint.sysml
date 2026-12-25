@@ -30,4 +30,12 @@ package HybridStateRecovery {
         attribute driverStart : Integer; attribute driverEnd : Integer;
         attribute operandsQualified : Boolean;
     }
+
+    calc def CanApplyBlockTransition {
+        doc /* Applies a transform to the current incoming state. The provider refines
+           the full live state and every requested observation under the selected arithmetic. */
+        in operandsEqual : Boolean; in freshInputAvailable : Boolean; in completeState : Boolean;
+        in observationsCovered : Boolean; in providerQualified : Boolean; return : Boolean;
+        operandsEqual and freshInputAvailable and completeState and observationsCovered and providerQualified
+    }
 }

@@ -1,0 +1,36 @@
+{
+  "name": "runtime-dynamic-config-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_dynamic_config_codec_safety_spec.qnt",
+  "main": "runtime_dynamic_config_codec_safety_spec",
+  "sources": [
+    "runtime/config/dynamic-config-codec.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "c4-precedence-alias-and-cold-firewall-corner",
+      "predicate": "composedLayers >= 3 and aliasRewrites >= 2 and not(coldMutated) and not(retiredTombstoneHit) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tombstone-or-cold-slot-mutation",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "retired-tombstone-or-cold-hot-swap-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-dynamic-config-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "tierCode": 1,
+        "softcapMilli": 0,
+        "narrowMilli": 880,
+        "zeroShiftMilli": 780,
+        "epilogueMilli": 1030,
+        "machineSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_factor_or_tier",
+      "state": {
+        "tierCode": 0,
+        "softcapMilli": -10,
+        "narrowMilli": 0,
+        "zeroShiftMilli": -5,
+        "epilogueMilli": 0,
+        "machineSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

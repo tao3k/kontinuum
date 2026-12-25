@@ -1,0 +1,36 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-4,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.03,
+  "peak-bandwidth-gb-s": 1200.0,
+  "peak-tflops": 320.0,
+  "baseline-config": {
+    "fusion-mode": "unfused",
+    "trans-mode": "vexp",
+    "double-buffer": 1
+  },
+  "factor-axes": [
+    {
+      "name": "fusion-mode",
+      "domain": ["unfused", "fused"],
+      "default": "unfused",
+      "kind": "fusion",
+      "description": "unfused=4 CCE launches / 851KB HBM; fused=2 CCE launches / 589KB HBM (eliminates intermediate UB->GM spill)"
+    },
+    {
+      "name": "trans-mode",
+      "domain": ["vexp", "exp2-poly"],
+      "default": "vexp",
+      "kind": "transcendental",
+      "description": "vexp=full SFU transcendental vs exp2-poly=S-Tile-Lang 2^k Horner polynomial + Newton-Raphson vrec"
+    },
+    {
+      "name": "double-buffer",
+      "domain": [1, 2],
+      "default": 1,
+      "kind": "pipeline-sync",
+      "description": "1=single-buffer serialized DMA; 2=ping-pong double-buffer SetFlag/WaitFlag overlap"
+    }
+  ]
+}

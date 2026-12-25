@@ -1,0 +1,24 @@
+{
+  "name": "universal-staging-ring-transport",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "std/contracts/blind-interconnect-port-capability.ss",
+    "kernel/ring-buffer/features/staging-arena/objects.ss",
+    "runtime/substrate-bridge/blind-interconnect-adapter.ss",
+    "server/epistemic-plane/features/bucket-zero-gossip/objects.ss",
+    "server/actor-protocol/features/staging-transport/objects.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-transport-and-bucket-zero-gossip-test.ss"
+  ],
+  "fault": {
+    "anchor": "crdtSlots' = (if (((riskMnats <= 105) and (msgEpoch >= revocationEpoch))) crdtSlots.union(Set(slotId)) else crdtSlots),",
+    "mutant": "crdtSlots' = crdtSlots.union(Set(slotId)),"
+  }
+}

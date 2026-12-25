@@ -1,0 +1,21 @@
+{
+  "suite": "context-kv-gql-no-rerank-safety",
+  "spec": "dev/proofs/quint/context_kv_gql_no_rerank_safety_spec.qnt",
+  "module": "context_kv_gql_no_rerank_safety_spec",
+  "checks": [
+    {
+      "name": "all-safety-invariants",
+      "kind": "invariant",
+      "expression": "allSafetyInvariants",
+      "maxSamples": 200,
+      "maxSteps": 100
+    },
+    {
+      "name": "all-adversarial-corners",
+      "kind": "reachability",
+      "expression": "allAdversarialCornersReached",
+      "maxSamples": 200,
+      "maxSteps": 100
+    }
+  ]
+}

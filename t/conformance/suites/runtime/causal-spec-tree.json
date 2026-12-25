@@ -1,0 +1,36 @@
+{
+  "name": "causal-spec-tree",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt",
+  "main": "cow_speculative_tree_verifier",
+  "sources": [
+    "runtime/wavefront/causal-spec.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/causal-spec-tree-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "causal-spec-tree-commit-corner",
+      "predicate": "treePhase == \"committed\" and committedOracleMatch and committedMaskSafe",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "causal-spec-tree-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "causal-spec-tree-naive-cycle-and-retract-leak"
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.04 Shannon Predictive Entropy, Graph-KV Retrieval & Regional Profile Placement
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.04 Shannon Predictive Entropy, Graph-KV Retrieval & Regional Profile Placement :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-04-shannon-entropy-graph-kv-retrieval-and-placement
+:CUSTOM_ID: jd-31-04
+:JD_AREA: 30-39
+:JD_ID: 31.04
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-adr-0081][53.01 EMMU PackStore & Residency Strata Decisions]]
+:SYSML_PACKAGE: KontinuumPostBandwidthComponents
+:IMPL_INTERFACE: profiles/platforms/types.ss::MachineProfileSpecContract
+:LEAN_PROOF: dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_AUTHORITY :: [[id:kont-adr-0081][53.01 EMMU PackStore & Residency Strata Decisions]]
+- PEER_SECTION :: [[file:../40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-10][41.01.10 EMMU Core Ontology]]
+- CODE_CONTRACT :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean][ClockTurnBudgetAndMaskNotification.lean]]
+:END:
+
+Consolidates 11 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
+
+** 31.04.10 Constitutional Invariants & Structural Boundaries
+:PROPERTIES:
+:CUSTOM_ID: jd-31-04-10
+:END:
+
+#+begin_invariant
+Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law]]), Law 7 (Continuous =InformationCertificate.= Lattice), and Law 8 (Context-Parameter Holographic Co-Routing), decode efficiency is governed strictly by Bytes-per-Accepted-Token (BPAT ~ H(P_target | K) + D_KL(P_target || Q_draft)), content-addressed PackStore deduplication, Certified Anchor-First Super32 attention, and unified Context-Parameter Holographic Co-Routing (=OrgContext / ISO GQL <-> EMUU-KV <-> Pure-Scheme LazyLoader Hot/Cold MoE <-> CertifiedSuper32= via =<= 128 B= FNV-64-sealed holograms) rather than brute-force DRAM paging or divorced context/parameter caches.
+#+end_invariant
+
+** 31.04.20 Subsystem Decomposition & Code Anchors
+:PROPERTIES:
+:CUSTOM_ID: jd-31-04-20
+:END:
+
+- Primary Implementation Contract: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][profiles/platforms/types.ss::MachineProfileSpecContract]]
+- Core First Law Decision: [[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT Decisions]], [[file:../../std/algorithms/entropy-tree-governor.ss][std/algorithms/entropy-tree-governor.ss]]
+- Whole-Architecture Holographic Co-Routing (Law 8): [[file:../../runtime/inference-context/features/org-gql-context/holographic-corouting.ss::HolographicCoRouting.][holographic-corouting.ss]], [[file:../../runtime/wavefront/holographic-router-tap.ss::HolographicRouterTap.][holographic-router-tap.ss]], [[file:../../runtime/emmu-kv/lazy-model-extents.ss::GgufExtentBacking.][lazy-model-extents.ss]], [[file:../../runtime/residency/holographic-corouting-bridge.ss::HolographicCoRoutingBridge.][holographic-corouting-bridge.ss]]
+- SysML v2 Structural Package: =KontinuumPostBandwidthComponents= (plus =KontinuumPostBandwidthComponents=)
+
+** 31.04.30 Mechanized Formal Evidence & Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-31-04-30
+:END:
+
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean][ClockTurnBudgetAndMaskNotification.lean]] & [[file:../../dev/proofs/lean/ActorServiceClock/CohortCoverageAndDeadlineSafety.lean][CohortCoverageAndDeadlineSafety.lean]]
+- [[file:../../dev/proofs/lean/ContinuationRegionDemand.lean][ContinuationRegionDemand.lean]]
+- [[file:../../dev/proofs/lean/GambitZeroFfiEmmuSlabSafety.lean][GambitZeroFfiEmmuSlabSafety.lean]]
+- [[file:../../dev/proofs/lean/GraphKvChoiceRelations.lean][GraphKvChoiceRelations.lean]]
+- [[file:../../dev/proofs/lean/GraphKvRegionReuse.lean][GraphKvRegionReuse.lean]]
+- [[file:../../dev/proofs/lean/JointToolEffectHandoffAndRewindSafety.lean][JointToolEffectHandoffAndRewindSafety.lean]]
+- [[file:../../dev/proofs/lean/MarlinRetrievalReuse.lean][MarlinRetrievalReuse.lean]]
+- [[file:../../dev/proofs/lean/OrgContextDemandBuffer.lean][OrgContextDemandBuffer.lean]]
+- [[file:../../dev/proofs/lean/OrgContextProfilePricing.lean][OrgContextProfilePricing.lean]]
+- [[file:../../dev/proofs/lean/OrgContextReadWindows.lean][OrgContextReadWindows.lean]]
+- [[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean][OrgContextRegionPlacement.lean]]
+- [[file:../../dev/proofs/lean/PostBandwidthAttentionAndDraftingSafety.lean][PostBandwidthAttentionAndDraftingSafety.lean]]
+- [[file:../../dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean][ShannonEntropyBpatRedBlueSafety.lean]]
+- [[file:../../dev/proofs/lean/ProfileDemandRepair.lean][ProfileDemandRepair.lean]]
+- [[file:../../dev/proofs/lean/ProfileEvidenceSearch.lean][ProfileEvidenceSearch.lean]]
+- [[file:../../dev/proofs/lean/ProfileRegionalCommit.lean][ProfileRegionalCommit.lean]]
+- [[file:../../dev/proofs/lean/ProfileServiceFeedback.lean][ProfileServiceFeedback.lean]]
+- [[file:../../dev/proofs/lean/ProfileWitnessMaintenance.lean][ProfileWitnessMaintenance.lean]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/cow_join_park.qnt][cow_join_park.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/cow_wake_help.qnt][cow_wake_help.qnt]]
+- [[file:../../dev/proofs/quint/check_shared_syntax_mutations.py][check_shared_syntax_mutations.py]]
+- [[file:../../dev/proofs/quint/joint_tool_effect_handoff_rewind_spec.qnt][joint_tool_effect_handoff_rewind_spec.qnt]]
+- [[file:../../dev/proofs/quint/post_bandwidth_attention_and_drafting_spec.qnt][post_bandwidth_attention_and_drafting_spec.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/marlin_retrieval_reuse.qnt][marlin_retrieval_reuse.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_demand_buffer.qnt][org_context_demand_buffer.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_profile_pricing.qnt][org_context_profile_pricing.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt][org_context_read_windows.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_region_placement.qnt][org_context_region_placement.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_demand_repair.qnt][profile_demand_repair.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_evidence_search.qnt][profile_evidence_search.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_regional_commit.qnt][profile_regional_commit.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_service_feedback.qnt][profile_service_feedback.qnt]]
+- [[file:../../dev/proofs/lean/InferenceContextSystem/CertifiedContinuumSuper32Safety.lean][CertifiedContinuumSuper32Safety.lean]]
+- [[file:../../dev/proofs/lean/InferenceContextSystem/HolographicContextParameterCoRoutingSafety.lean][HolographicContextParameterCoRoutingSafety.lean]]
+- [[file:../../dev/proofs/quint/inference-context-system/ics_certified_continuum_super32_spec.qnt][ics_certified_continuum_super32_spec.qnt]]
+- [[file:../../dev/proofs/quint/inference-context-system/ics_holographic_context_parameter_corouting_spec.qnt][ics_holographic_context_parameter_corouting_spec.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt][profile_witness_maintenance.qnt]]

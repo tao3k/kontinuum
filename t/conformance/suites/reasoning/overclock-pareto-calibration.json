@@ -1,0 +1,35 @@
+{
+  "name": "overclock-pareto-calibration",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-conv",
+    "witness-replay"
+  ],
+  "main": "online_pareto_kdt_calibration",
+  "spec": "dev/proofs/quint/online-pareto-kdt-calibration/online_pareto_kdt_calibration.qnt",
+  "sources": [
+    "reasoning/evolution/overclock-pareto.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/evolution/overclock-pareto-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "online-pareto-calibration-accept-reject-corner",
+      "predicate": "calibrations_accepted >= 1 and calibrations_rejected >= 1 and kdt_gen >= 2 and invAll",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "online-pareto-calibration-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "pareto-uncapped-sybil-and-non-ulp-custody-counterexample"
+    }
+  ]
+}

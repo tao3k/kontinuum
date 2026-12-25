@@ -1,0 +1,30 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "cross-turn-prefix-reload-policy",
+  "kind": "optimization-refinement",
+  "property": "naive-short-prefix-and-protected-evict-match-law-twenty-nine",
+  "witness": {
+    "tenant": "tenant-a",
+    "foreignTenant": "tenant-b",
+    "longBytes": 233845712,
+    "shortBytes": 116922856,
+    "parentBytes": 234,
+    "leafBytes": 234,
+    "admitBytes": 234,
+    "maxCap": 468
+  },
+  "expected": {
+    "selectedLen": 2,
+    "fgDiskBytes": 0,
+    "gpuReloadAllowed": false,
+    "evictedProbationary": 1,
+    "evictedProtected": 0
+  },
+  "actual": {
+    "selectedLen": 1,
+    "fgDiskBytes": 233845712,
+    "gpuReloadAllowed": true,
+    "evictedProbationary": 0,
+    "evictedProtected": 1
+  }
+}

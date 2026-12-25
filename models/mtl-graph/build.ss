@@ -1,0 +1,20 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Models.MtlGraph`.
+(import (only-in :clan/poo/object .def .o))
+
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("session-lineage"
+        "dsl-primitives"
+        "dsl"
+        "chat-templates"
+        "compiler-hc-mtp"
+        "compiler"
+        "registry"
+        "types"
+        "objects"
+        "interface")))

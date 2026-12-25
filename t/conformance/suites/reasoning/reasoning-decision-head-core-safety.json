@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-decision-head-core-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_decision_head_core_safety_spec.qnt",
+  "main": "reasoning_decision_head_core_safety_spec",
+  "sources": [
+    "reasoning/decision-head/decision-head-core.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (k < 2 or d < 1 or nh < 1 or d % nh != 0 or not(tOk) or not(gOk)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "unroll4-and-softmax-corner",
+      "predicate": "numOptions == 3 and setDim == 8 and numHeads == 2 and tempPositive and geomValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-temp-or-bad-geom",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-temp-or-bad-geom",
+      "traceFile": "dev/proofs/attacks/reasoning-decision-head-core-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

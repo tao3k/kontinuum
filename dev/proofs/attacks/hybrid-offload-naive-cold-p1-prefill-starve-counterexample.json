@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "hybrid-compute-offload-router",
+  "kind": "optimization-refinement",
+  "property": "naive-offload-router-upgrades-cold-p1-and-starves-prefill-on-cpu",
+  "leanTheorem": "HybridOffloadBitplaneSubbitSafety.hybrid_offload_naive_cold_plane_and_prefill_starve_refuted_constructively",
+  "witness": {
+    "p0Bytes": 1000,
+    "p1Bytes": 800,
+    "floorBudgetBytes": 2000,
+    "cpuLaneCap": 2,
+    "maxCpuBatch": 4,
+    "prefillTokens": 16,
+    "decodeTokens": 1
+  },
+  "expected": {
+    "coldPlane1Rejected": true,
+    "overBudgetPlane1Rejected": true,
+    "prefillRoutesGpu": true,
+    "cpuCapEnforced": true
+  },
+  "actual": {
+    "naiveColdPlane1Admitted": true,
+    "naivePrefillRoutedCpu": true,
+    "naiveCpuCapExceeded": true
+  }
+}

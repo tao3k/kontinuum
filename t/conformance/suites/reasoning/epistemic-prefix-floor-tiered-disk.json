@@ -1,0 +1,37 @@
+{
+  "name": "epistemic-prefix-floor-tiered-disk",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_prefix_floor_disk_tier_slab_spec.qnt",
+  "main": "ics_prefix_floor_disk_tier_slab_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-prefix-floor-tiered-disk-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-prefix-floor-tiered-disk-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "prefix-floor-and-three-tier-disk-corner",
+      "predicate": "bpatCompactZeroFullRebuilds >= 1 and diskSpillCount >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "prefix-floor-three-tier-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-prefix-floor-naive-ceil-and-corrupt-mount"
+    }
+  ]
+}

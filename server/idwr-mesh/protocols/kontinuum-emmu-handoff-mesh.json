@@ -1,0 +1,29 @@
+{
+  "protocol-id": "kontinuum-emmu-handoff-mesh-v1",
+  "extends": "kontinuum-emmu-silicon-control-v1",
+  "vendor": "kontinuum-emmu-silicon",
+  "base-path": "/v1/protocols/handoff",
+  "routes": [
+    "GET /v1/protocols/handoff/telemetry",
+    "POST /v1/protocols/handoff/export",
+    "POST /v1/protocols/handoff/accept",
+    "POST /v1/protocols/handoff/select-peer"
+  ],
+  "backpressure-status": 429,
+  "metrics-namespace": "kontinuum_emmu_handoff",
+  "prometheus-metrics": [
+    "kontinuum_emmu_handoff_exports_total",
+    "kontinuum_emmu_handoff_accepts_total",
+    "kontinuum_emmu_handoff_fenced_rejects_total",
+    "kontinuum_emmu_handoff_tamper_rejects_total",
+    "kontinuum_emmu_handoff_loop_rejects_total"
+  ],
+  "extension-capabilities": [
+    "anti-split-brain-epoch-fencing",
+    "fips-sha256-sealed-handoff-envelope",
+    "export-while-draining-anti-deadlock",
+    "bounded-hop-loop-508-prevention",
+    "deterministic-failover-peer-selection",
+    "dual-node-live-tcp-emmu-takeover"
+  ]
+}

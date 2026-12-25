@@ -1,0 +1,36 @@
+{
+  "name": "compiler-stratum-agent-shield-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_stratum_agent_shield_safety_spec.qnt",
+  "main": "compiler_stratum_agent_shield_safety_spec",
+  "sources": [
+    "compiler/stratum-graph-kv/agent-shield.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "strata-4-and-tags-corner",
+      "predicate": "volatileTagCount == 7 and not(oobOrNonMonoOffAdmitted) and agentShieldSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-or-nonmono-off",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-or-nonmono-off",
+      "traceFile": "dev/proofs/attacks/compiler-stratum-agent-shield-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

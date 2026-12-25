@@ -1,0 +1,30 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "serving-acceleration-convergence",
+  "name": "converged-serving-session",
+  "description": "Defensive replay: healthy serving session verifies valid Trace-JIT scope, strided weight prefetch bounds, and real TraceJitWaveBridge promotion + bounded proposal across turns.",
+  "steps": [
+    {
+      "op": "check-jit-scope",
+      "jitSlot": 1,
+      "activeSlot": 1,
+      "jitVocab": 262144,
+      "activeVocab": 262144,
+      "expectValid": true
+    },
+    {
+      "op": "check-prefetch-stride",
+      "fileMb": 15500,
+      "budgetMb": 4096,
+      "chunkMb": 4,
+      "expectNonEmpty": true,
+      "expectCoversTail": true
+    },
+    {
+      "op": "trace-jit-roundtrip",
+      "anchor": [101, 202, 303, 404, 505, 606],
+      "span": [701, 702, 703, 704, 705, 706, 707],
+      "expectPromotedHit": true
+    }
+  ]
+}

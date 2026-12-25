@@ -1,0 +1,12 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "emmu-streaming-fabric-codec",
+  "kind": "algebraic-law",
+  "property": "naive-fabric-capsule-accepts-cyclic-parents-and-tampered-mac",
+  "leanTheorem": "EmmuStreamingSiliconFabricSafety.fabric_codec_naive_cyclic_parent_and_tampered_mac_refuted",
+  "witness": {
+    "domainTag": 7,
+    "leaseEpoch": 3,
+    "tamperByteOffset": 255
+  }
+}

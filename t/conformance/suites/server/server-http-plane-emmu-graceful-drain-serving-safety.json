@@ -1,0 +1,36 @@
+{
+  "name": "server-http-plane-emmu-graceful-drain-serving-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_http_plane_emmu_graceful_drain_serving_safety_spec.qnt",
+  "main": "server_http_plane_emmu_graceful_drain_serving_safety_spec",
+  "sources": [
+    "server/http-plane/emmu-graceful-drain-serving.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-4-drain-admit-and-handoff-corner",
+      "predicate": "admittedRoutes == 4 and dispatchedCalls >= 2 and not(unadmittedRouteBypass) and not(badBodyBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unadmitted-drain-route-or-bad-body",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unadmitted-drain-route-or-bad-body",
+      "traceFile": "dev/proofs/attacks/server-http-plane-emmu-graceful-drain-serving-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

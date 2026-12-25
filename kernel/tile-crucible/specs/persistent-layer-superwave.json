@@ -1,0 +1,52 @@
+{
+  "backend": "multi-sku-npu-gpu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-tflops": 400.0,
+  "baseline-config": {
+    "layer-arch": "hybrid-gdn-moe",
+    "sku": "ascend-910c",
+    "quant-dtype": "fp16",
+    "execution-mode": "unfused-per-op",
+    "m-dim": 128
+  },
+  "factor-axes": [
+    {
+      "name": "layer-arch",
+      "domain": ["hybrid-gdn-moe", "deepseek-mla-moe", "dense-gqa-swiglu"],
+      "default": "hybrid-gdn-moe",
+      "kind": "fusion",
+      "description": "Decoder layer blueprint (Hybrid GDN+MoE, DeepSeek MLA+MoE, Dense GQA+SwiGLU)"
+    },
+    {
+      "name": "sku",
+      "domain": ["ascend-910b", "ascend-910c", "tpu-v5e", "xdna2"],
+      "default": "ascend-910c",
+      "kind": "pipeline-sync",
+      "description": "Target NPU SKU physics profile (910B, 910C, TPU v5e, XDNA2)"
+    },
+    {
+      "name": "quant-dtype",
+      "domain": ["fp16", "q4_0", "q2_lm64"],
+      "default": "fp16",
+      "kind": "memory-caching",
+      "description": "Weight quantization prologue (FP16 vs Q4_0 vs Q2_LM64)"
+    },
+    {
+      "name": "execution-mode",
+      "domain": ["unfused-per-op", "persistent-superwave"],
+      "default": "unfused-per-op",
+      "kind": "fusion",
+      "description": "unfused-per-op (3 launches + 4x inter-stage HBM flushes) vs persistent-superwave (1 launch + shared SRAM arena)"
+    },
+    {
+      "name": "m-dim",
+      "domain": [1, 37, 128, 1000],
+      "default": 128,
+      "kind": "tiling",
+      "description": "Batch/sequence length M (non-16 decode M=1, MoE bucket M=37, aligned 128, non-16 prefill S=1000)"
+    }
+  ]
+}

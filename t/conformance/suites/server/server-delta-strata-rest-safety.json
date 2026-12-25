@@ -1,0 +1,36 @@
+{
+  "name": "server-delta-strata-rest-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_delta_strata_rest_safety_spec.qnt",
+  "main": "server_delta_strata_rest_safety_spec",
+  "sources": [
+    "server/delta-strata/rest.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-8-and-lut-corner",
+      "predicate": "routeCount == 8 and not(oversizeOrBadJsonAdmitted) and restSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oversize-or-bad-json",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oversize-or-bad-json",
+      "traceFile": "dev/proofs/attacks/server-delta-strata-rest-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

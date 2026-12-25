@@ -1,0 +1,25 @@
+{
+  "name": "staging-nm-multicore-concurrency",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "kernel/ring-buffer/features/staging-arena/objects.ss",
+    "runtime/concurrency/features/oneshot-io-ticket/objects.ss",
+    "runtime/substrate-bridge/blind-interconnect-adapter.ss",
+    "server/actor-protocol/features/staging-transport/objects.ss",
+    "server/actor-protocol/features/staging-transport/ensemble-wire-adapter.ss",
+    "server/actor-protocol/features/staging-transport/pd-staging-handoff.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-nm-multicore-concurrency-test.ss"
+  ],
+  "fault": {
+    "anchor": "all { riskLcbMnats <= 105,",
+    "mutant": "all { riskLcbMnats <= 200,"
+  }
+}

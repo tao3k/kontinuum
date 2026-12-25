@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "grammar-catalog-config-domain-safety",
+  "name": "traversal-profile-id-or-unverified-r1-promotion-bypass",
+  "depth": 2,
+  "initial": {
+    "validatedCount": 1,
+    "rejectedCount": 0,
+    "maxLrStates": 4096,
+    "maxProductions": 1024,
+    "unsafeCatalog": false
+  },
+  "steps": [
+    {
+      "action": "applyValidCatalog",
+      "state": {
+        "validatedCount": 2,
+        "rejectedCount": 0,
+        "maxLrStates": 512,
+        "maxProductions": 256,
+        "unsafeCatalog": false
+      }
+    },
+    {
+      "action": "buggy_admit_traversal_profile_id_or_unverified_r1_firewall",
+      "state": {
+        "validatedCount": 3,
+        "rejectedCount": 0,
+        "maxLrStates": 8192,
+        "maxProductions": 4096,
+        "unsafeCatalog": true
+      }
+    }
+  ]
+}

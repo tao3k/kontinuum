@@ -1,0 +1,60 @@
+{
+  "name": "expert-slab-single-cb-and-cold-boot",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-bound",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "expert_slab_single_cb_and_cold_boot_spec",
+  "sources": [
+    "std/algorithms/expert-slab-single-cb-and-cold-boot-policy.ss"
+  ],
+  "fault": {
+    "anchor": "and cd <= 0\n      and cap * 100 >= nExp * MIN_CAP_PCT",
+    "mutant": "and cd <= 0\n      and cap >= 1"
+  },
+  "adversarialGoals": [
+    {
+      "name": "expert-slab-single-cb-and-cold-boot-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-mode-a-promotion-shallow-demotion-restore-and-kmsl-hit",
+      "predicate": "singleCbHits >= 2 and shallowDemotions >= 1 and restoreXCount >= 1 and kmslHits >= 1",
+      "mode": "reach",
+      "step": "stepSafe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "low-margin-swapout-storm"
+    },
+    {
+      "name": "pgps-and-sticky-swap-false-freeze"
+    },
+    {
+      "name": "low-cap-double-work-and-recurrent-speculation"
+    },
+    {
+      "name": "gpu-hr-mass-violation-and-stale-addr-unbind"
+    },
+    {
+      "name": "double-reaped-ticket-premature-eos"
+    },
+    {
+      "name": "cold-dlopen-prose-and-slab-pruner-amx-thrash"
+    },
+    {
+      "name": "batch-pruner-and-topm-bypass"
+    },
+    {
+      "name": "safe-expert-slab-single-cb-and-cold-boot",
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-expert-slab-single-cb-and-cold-boot.json",
+      "expectRejected": false
+    }
+  ]
+}

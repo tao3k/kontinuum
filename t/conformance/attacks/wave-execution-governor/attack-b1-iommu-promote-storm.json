@@ -1,0 +1,14 @@
+{
+  "name": "b1-iommu-promote-storm",
+  "expectRejected": true,
+  "steps": [
+    {
+      "op": "b1-promote-rate",
+      "isPf": false,
+      "batch": 1,
+      "wavePromotes": 1,
+      "dwaves": 5,
+      "claimedAdmit": true
+    }
+  ]
+}

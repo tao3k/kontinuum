@@ -1,0 +1,572 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Joint Atomic Session-Timeline Rewind & FNV-64 Policy-Seal Binding Engine
+;;; (`runtime/residency/features/policy-timeline/timeline.ss`).
+;;;
+;;; Pure runtime owner with zero `server/` imports and zero raw mutexes:
+;;;   - Parses `"base:a1+a2"` adapted model specs (`parse-adapted-model-spec`).
+;;;   - Binds recorded session turns to live tenant-scoped policy seals with
+;;;     fail-closed rewind (`409` on drift unless counterfactual branching is
+;;;     explicitly requested), non-destructive DAG fork, dual-parent diamond
+;;;     merge, sealed prune audit edges, and double-sealed atomic persistence.
+
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
+        :clan/poo/object
+        :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+
+(export parse-adapted-model-spec
+        PolicyBoundTimelineProto.
+        make-policy-bound-timeline
+        policy-timeline-tmp-cleanup-fault-count
+        reset-policy-timeline-tmp-cleanup-fault-count! policy-timeline-timeline-fault-count reset-policy-timeline-timeline-fault-count!)
+(def *policy-timeline-timeline-fault-count* (make-atomic-fxbox 0)) (def (policy-timeline-timeline-fault-count) => :fixnum (atomic-fxbox-ref *policy-timeline-timeline-fault-count* (memory-order acquire))) (def (reset-policy-timeline-timeline-fault-count!) => :void (atomic-fxbox-set! *policy-timeline-timeline-fault-count* 0 (memory-order release)) (void)) (def (%policy-timeline-timeline-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *policy-timeline-timeline-fault-count* 1 (memory-order relaxed)) #f)
+
+(def (%split-char (s : :string) (ch : :char)) => :list
+  (let ((n (string-length s)))
+    (let lp ((i 0) (start 0) (acc '()))
+      (cond
+       ((fx>= i n) (reverse (cons (substring s start n) acc)))
+       ((char=? (string-ref s i) ch)
+        (lp (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc)))
+       (else (lp (fx+ i 1) start acc))))))
+
+(def (%non-empty-token? (s : :string)) => :boolean
+  (and (> (string-length s) 0)
+       (let lp ((i 0) (n (string-length s)))
+         (cond ((fx>= i n) #t)
+               ((char-whitespace? (string-ref s i)) #f)
+               (else (lp (fx+ i 1) n))))))
+
+;; Parse OpenAI `model` field (`"base"`, `"base:a1"`, or `"base:a1+a2+..."`).
+;; Returns `(values #t base-string adapter-symbol-list)` or `(values #f 'invalid-model-spec '())`.
+(def (parse-adapted-model-spec (spec : :string))
+  (if (not (string? spec))
+    (values #f 'invalid-model-spec '())
+    (let ((colon-parts (%split-char spec #\:)))
+      (cond
+       ((= (length colon-parts) 1)
+        (let ((base (car colon-parts)))
+          (if (%non-empty-token? base)
+            (values #t base '())
+            (values #f 'invalid-model-spec '()))))
+       ((= (length colon-parts) 2)
+        (let* ((base (car colon-parts))
+               (rhs  (cadr colon-parts))
+               (toks (%split-char rhs #\+)))
+          (if (and (%non-empty-token? base)
+                   (pair? toks)
+                   (let lp ((xs toks))
+                     (or (null? xs) (and (%non-empty-token? (car xs)) (lp (cdr xs))))))
+            (values #t base (map string->symbol toks))
+            (values #f 'invalid-model-spec '()))))
+       (else
+        (values #f 'invalid-model-spec '()))))))
+
+(def %tl-atomic-seq (make-atomic-fxbox 0))
+(def %policy-timeline-tmp-cleanup-faults (make-atomic-fxbox 0))
+(def (policy-timeline-tmp-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %policy-timeline-tmp-cleanup-faults (memory-order acquire)))
+(def (reset-policy-timeline-tmp-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %policy-timeline-tmp-cleanup-faults 0 (memory-order release)) (void))
+
+(def (%tl-write-atomic-string! (out-path : :string) (payload : :string))
+  (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %tl-atomic-seq 1 (memory-order acquire-release))))
+         (tmp (string-append out-path ".tl." (number->string (host-process-current-pid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (display payload p)
+          (force-output p)))
+      (host-storage-rename-file tmp out-path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch
+            (lambda (_e)
+              (atomic-fxbox-fetch-add! %policy-timeline-tmp-cleanup-faults 1 (memory-order relaxed))
+              (void))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+
+(def (%copy-cut-hash e)
+  (let ((cp-h (make-hash-table)))
+    (for-each (lambda (k) (hash-put! cp-h k (hash-get e k))) (hash-keys e))
+    cp-h))
+
+(def PolicyBoundTimelineProto.
+  (.o (:: @ [])
+      schema: +policy-timeline-schema+))
+(force-object PolicyBoundTimelineProto.)
+
+;; Multi-session FNV-64 chain-sealed timeline bound to a live control plane.
+;; Histories are stored oldest-first inside `sessions-ht`.
+(def (make-policy-bound-timeline)
+  (let ((sessions-ht (make-hash-table))
+        (edges-b     (make-atomic-box '()))
+        (forks-b     (make-atomic-box '()))
+        (merges-b    (make-atomic-box '()))
+        (prunes-b    (make-atomic-box '()))
+        (gate        (make-completion-fifo-gate 'policy-bound-timeline)))
+    (def (with-gate thunk)
+      (with-completion-fifo-gate gate (thunk)))
+    (let ((o (.o (:: @ [PolicyBoundTimelineProto.])
+        schema: +policy-timeline-schema+
+        .record-turn!:
+          (lambda ((sid : :string) (cursor-tok : :integer)
+                   (model-spec : :string) (dtag : :integer) cp
+                   kv-tier: (kvt-in 'fp32)
+                   idwr-cut-seal: (iseal 0))
+            (if (or (= (string-length sid) 0) (<= dtag 0))
+              (values #f 400 'invalid-session-or-domain)
+              (let-values (((fok? fcode fp) (.call cp .policy-fingerprint model-spec dtag)))
+                (if (not fok?)
+                  (values #f fcode fp)
+                  (with-gate
+                    (lambda ()
+                      (let* ((hist   (or (hash-get sessions-ht sid) '()))
+                             (tidx   (+ (length hist) 1))
+                             (prev   (if (null? hist)
+                                       "genesis"
+                                       (hash-get (car (reverse hist)) "cut_fnv64_seal")))
+                             (kvt    (if (symbol? kvt-in) (symbol->string kvt-in) kvt-in))
+                             (pseal  (hash-get fp "policy_seal"))
+                             (cseal  (compute-timeline-cut-seal
+                                       sid tidx cursor-tok model-spec dtag kvt pseal iseal prev))
+                             (entry  (hash ("session_id"     sid)
+                                           ("turn_idx"       tidx)
+                                           ("cursor_tok"     cursor-tok)
+                                           ("model_spec"     model-spec)
+                                           ("domain_tag"     dtag)
+                                           ("kv_tier"        kvt)
+                                           ("policy_seal"    pseal)
+                                           ("bundle_seals"   (hash-get fp "bundle_seals"))
+                                           ("registry_epoch" (hash-get fp "epoch"))
+                                           ("active_bank"    (hash-get fp "active_bank"))
+                                           ("idwr_cut_seal"  iseal)
+                                           ("prev_cut_seal"  prev)
+                                           ("cut_fnv64_seal" cseal))))
+                        (hash-put! sessions-ht sid (append hist (list entry)))
+                        (values #t 200 entry))))))))
+        .rewind!:
+          (lambda ((sid : :string) (target-turn : :integer) (req-domain : :integer) cp
+                   target-model-spec: (branch-model #f)
+                   target-kv-tier: (branch-kvt #f)
+                   allow-cross-policy?: (allow-cross? #f))
+            (with-gate
+              (lambda ()
+                (let ((hist (hash-get sessions-ht sid)))
+                  (cond
+                   ((not (and hist (pair? hist)))
+                    (values #f 404 'session-not-found))
+                   ((or (< target-turn 1) (> target-turn (length hist)))
+                    (values #f 400 'invalid-target-turn))
+                   ((not (verify-chain-oldest-first hist))
+                    (values #f 422 'tampered-timeline-cut))
+                   (else
+                    (let* ((kept       (tl-take-first hist target-turn))
+                           (cut        (list-ref kept (- target-turn 1)))
+                           (cut-dtag   (hash-get cut "domain_tag"))
+                           (cut-model  (hash-get cut "model_spec"))
+                           (cut-kvt    (hash-get cut "kv_tier"))
+                           (cut-pseal  (hash-get cut "policy_seal"))
+                           (live-model (or branch-model cut-model))
+                           (live-kvt   (cond ((symbol? branch-kvt) (symbol->string branch-kvt))
+                                             ((string? branch-kvt) branch-kvt)
+                                             (else cut-kvt))))
+                      (if (not (= req-domain cut-dtag))
+                        (values #f 403 'cross-tenant-rewind-denied)
+                        (let-values (((fok? fcode fp) (.call cp .policy-fingerprint live-model req-domain)))
+                          (if (not fok?)
+                            (if (and (= fcode 404) (not allow-cross?))
+                              (values #f 409 (hash ("error" "policy-drift-rejected")
+                                                   ("reason" "bound-adapter-missing")
+                                                   ("expected_model" cut-model)
+                                                   ("expected_policy_seal" cut-pseal)))
+                              (values #f fcode fp))
+                            (let* ((live-pseal (hash-get fp "policy_seal"))
+                                   (policy-eq? (and (equal? live-model cut-model)
+                                                    (equal? live-pseal cut-pseal)
+                                                    (equal? live-kvt cut-kvt))))
+                              (cond
+                               (policy-eq?
+                                (hash-put! sessions-ht sid kept)
+                                (values #t 200
+                                        (hash ("admission"      "exact-policy-rewind")
+                                              ("session_id"     sid)
+                                              ("turns_before"   (length hist))
+                                              ("restored_turn"  target-turn)
+                                              ("cursor_tok"     (hash-get cut "cursor_tok"))
+                                              ("model_spec"     cut-model)
+                                              ("kv_tier"        cut-kvt)
+                                              ("policy_seal"    cut-pseal)
+                                              ("idwr_cut_seal"  (hash-get cut "idwr_cut_seal"))
+                                              ("cut_fnv64_seal" (hash-get cut "cut_fnv64_seal")))))
+                               ((not allow-cross?)
+                                (values #f 409
+                                        (hash ("error"                "policy-drift-rejected")
+                                              ("session_id"           sid)
+                                              ("target_turn"          target-turn)
+                                              ("expected_model"       cut-model)
+                                              ("live_model"           live-model)
+                                              ("expected_kv_tier"     cut-kvt)
+                                              ("live_kv_tier"         live-kvt)
+                                              ("expected_policy_seal" cut-pseal)
+                                              ("live_policy_seal"     live-pseal)
+                                              ("expected_bundles"     (hash-get cut "bundle_seals"))
+                                              ("live_bundles"         (hash-get fp "bundle_seals")))))
+                               (else
+                                (let* ((eseal (compute-edge-seal
+                                                sid target-turn cut-pseal live-pseal cut-model live-model))
+                                       (edge  (hash ("session_id"       sid)
+                                                    ("turn_idx"         target-turn)
+                                                    ("from_policy_seal" cut-pseal)
+                                                    ("to_policy_seal"   live-pseal)
+                                                    ("from_model"       cut-model)
+                                                    ("to_model"         live-model)
+                                                    ("from_kv_tier"     cut-kvt)
+                                                    ("to_kv_tier"       live-kvt)
+                                                    ("edge_fnv64_seal"  eseal))))
+                                  (hash-put! sessions-ht sid kept)
+                                  (atomic-box-update! edges-b (lambda (cur) (append cur (list edge))))
+                                  (values #t 200
+                                          (hash ("admission"        "counterfactual-policy-branch")
+                                                ("session_id"       sid)
+                                                ("turns_before"     (length hist))
+                                                ("restored_turn"    target-turn)
+                                                ("cursor_tok"       (hash-get cut "cursor_tok"))
+                                                ("model_spec"       live-model)
+                                                ("kv_tier"          live-kvt)
+                                                ("from_policy_seal" cut-pseal)
+                                                ("to_policy_seal"   live-pseal)
+                                                ("idwr_cut_seal"    (hash-get cut "idwr_cut_seal"))
+                                                ("branch_edge"      edge)))))))))))))))))
+        .fork-branch!:
+          (lambda ((src-sid : :string) (at-turn : :integer) (new-sid : :string) (req-domain : :integer))
+            (with-gate
+              (lambda ()
+                (let ((src-hist (hash-get sessions-ht src-sid)))
+                  (cond
+                   ((= (string-length new-sid) 0)
+                    (values #f 400 'invalid-branch-id))
+                   ((hash-key? sessions-ht new-sid)
+                    (values #f 409 'branch-already-exists))
+                   ((not (and src-hist (pair? src-hist)))
+                    (values #f 404 'session-not-found))
+                   ((or (< at-turn 1) (> at-turn (length src-hist)))
+                    (values #f 400 'invalid-target-turn))
+                   ((not (verify-chain-oldest-first src-hist))
+                    (values #f 422 'tampered-timeline-cut))
+                   (else
+                    (let* ((pref (map %copy-cut-hash (tl-take-first src-hist at-turn)))
+                           (tip  (list-ref pref (- at-turn 1)))
+                           (dtag (hash-get tip "domain_tag")))
+                      (if (not (= dtag req-domain))
+                        (values #f 403 'cross-tenant-fork-denied)
+                        (let* ((cseal (hash-get tip "cut_fnv64_seal"))
+                               (fseal (compute-fork-seal src-sid new-sid at-turn cseal dtag))
+                               (fedge (hash ("src_session"     src-sid)
+                                            ("dst_session"     new-sid)
+                                            ("at_turn"         at-turn)
+                                            ("domain_tag"      dtag)
+                                            ("cut_fnv64_seal"  cseal)
+                                            ("fork_fnv64_seal" fseal))))
+                          (hash-put! sessions-ht new-sid pref)
+                          (atomic-box-update! forks-b (lambda (cur) (append cur (list fedge))))
+                          (values #t 200 fedge))))))))))
+        .merge-branches!:
+          (lambda ((target-sid : :string) (left-sid : :string) (right-sid : :string)
+                   (req-domain : :integer) cp
+                   winner-cursor: (wcur #f)
+                   target-kv-tier: (tkvt #f)
+                   allow-cross-policy?: (allow-cross? #f)
+                   materialize?: (mat? #f))
+            (with-gate
+              (lambda ()
+                (let ((lh (hash-get sessions-ht left-sid))
+                      (rh (hash-get sessions-ht right-sid)))
+                  (cond
+                   ((= (string-length target-sid) 0)
+                    (values #f 400 'invalid-target-session))
+                   ((and mat? (hash-key? sessions-ht target-sid))
+                    (values #f 409 'target-session-already-exists))
+                   ((not (and lh (pair? lh) rh (pair? rh)))
+                    (values #f 404 'parent-session-not-found))
+                   ((or (not (verify-chain-oldest-first lh))
+                        (not (verify-chain-oldest-first rh)))
+                    (values #f 422 'tampered-timeline-cut))
+                   (else
+                    (let* ((ltip (car (reverse lh)))
+                           (rtip (car (reverse rh)))
+                           (ldt  (hash-get ltip "domain_tag"))
+                           (rdt  (hash-get rtip "domain_tag")))
+                      (if (not (and (= ldt req-domain) (= rdt req-domain)))
+                        (values #f 403 'cross-tenant-merge-denied)
+                        (let-values (((lok lbase _lbids) (parse-adapted-model-spec (hash-get ltip "model_spec")))
+                                     ((rok rbase _rbids) (parse-adapted-model-spec (hash-get rtip "model_spec"))))
+                          (if (not (and lok rok (or (equal? lbase rbase) allow-cross?)))
+                            (values #f 409 (hash ("error" "base-model-mismatch")
+                                                 ("left_base" lbase) ("right_base" rbase)))
+                            (let-values (((dok merged-or-bid dedups-or-ld tnorm-or-rd)
+                                          (dedupe-merge-bundle-seals
+                                            (or (hash-get ltip "bundle_seals") '())
+                                            (or (hash-get rtip "bundle_seals") '()))))
+                              (if (not dok)
+                                (values #f 409
+                                        (hash ("error"        "diamond-policy-conflict")
+                                              ("bundle_id"    merged-or-bid)
+                                              ("left_digest"  dedups-or-ld)
+                                              ("right_digest" tnorm-or-rd)))
+                                (let ((ncap (.call cp .norm-cap-bps)))
+                                  (if (> tnorm-or-rd ncap)
+                                    (values #f 409
+                                            (hash ("error"           "merged-norm-cap-exceeded")
+                                                  ("merged_norm_bps" tnorm-or-rd)
+                                                  ("norm_cap_bps"    ncap)))
+                                    (let* ((mspec   (format-adapted-spec lbase merged-or-bid))
+                                           (exp-ps  (expected-merged-policy-seal lbase req-domain merged-or-bid))
+                                           (lca     (compute-lca-turn lh rh))
+                                           (lseal   (hash-get ltip "cut_fnv64_seal"))
+                                           (rseal   (hash-get rtip "cut_fnv64_seal"))
+                                           (cur-use (if (integer? wcur) wcur (hash-get ltip "cursor_tok")))
+                                           (kvt-use (cond ((symbol? tkvt) (symbol->string tkvt))
+                                                          ((string? tkvt) tkvt)
+                                                          (else (hash-get ltip "kv_tier")))))
+                                      (let-values (((fok fcode fp) (.call cp .policy-fingerprint mspec req-domain)))
+                                        (let* ((live-ok? (and fok (equal? (hash-get fp "policy_seal") exp-ps)))
+                                               (adm (cond (live-ok? "exact-dag-merge")
+                                                          (allow-cross? "counterfactual-dag-merge")
+                                                          (else #f))))
+                                          (if (not adm)
+                                            (values #f 409
+                                                    (hash ("error"                "policy-drift-rejected")
+                                                          ("merged_model_spec"    mspec)
+                                                          ("expected_policy_seal" exp-ps)
+                                                          ("live_policy_seal"     (and fok (hash-get fp "policy_seal")))
+                                                          ("lookup_code"          fcode)))
+                                            (let* ((final-ps (if fok (hash-get fp "policy_seal") exp-ps))
+                                                   (mseal    (compute-merge-seal
+                                                               target-sid left-sid right-sid lseal rseal
+                                                               lca req-domain mspec final-ps adm cur-use))
+                                                   (mnode    (hash ("target_session"       target-sid)
+                                                                   ("left_session"         left-sid)
+                                                                   ("right_session"        right-sid)
+                                                                   ("left_parent_seal"     lseal)
+                                                                   ("right_parent_seal"    rseal)
+                                                                   ("lca_turn"             lca)
+                                                                   ("domain_tag"           req-domain)
+                                                                   ("merged_model_spec"    mspec)
+                                                                   ("merged_bundle_seals"  merged-or-bid)
+                                                                   ("dedup_count"          dedups-or-ld)
+                                                                   ("merged_norm_bps"      tnorm-or-rd)
+                                                                   ("expected_policy_seal" exp-ps)
+                                                                   ("merged_policy_seal"   final-ps)
+                                                                   ("kv_tier"              kvt-use)
+                                                                   ("winner_cursor"        cur-use)
+                                                                   ("admission"            adm)
+                                                                   ("materialized"         (and mat? #t))
+                                                                   ("merge_fnv64_seal"     mseal))))
+                                              (when mat?
+                                                (let* ((pref   (map %copy-cut-hash (tl-take-first lh lca)))
+                                                       (tidx   (+ lca 1))
+                                                       (prev   (if (> lca 0)
+                                                                 (hash-get (car (reverse pref)) "cut_fnv64_seal")
+                                                                 "genesis"))
+                                                       (miseal (fnv64-string mseal))
+                                                       (cseal  (compute-timeline-cut-seal
+                                                                 target-sid tidx cur-use mspec req-domain
+                                                                 kvt-use final-ps miseal prev))
+                                                       (mcut   (hash ("session_id"        target-sid)
+                                                                     ("turn_idx"          tidx)
+                                                                     ("cursor_tok"        cur-use)
+                                                                     ("model_spec"        mspec)
+                                                                     ("domain_tag"        req-domain)
+                                                                     ("kv_tier"           kvt-use)
+                                                                     ("policy_seal"       final-ps)
+                                                                     ("bundle_seals"      merged-or-bid)
+                                                                     ("registry_epoch"    (if fok (hash-get fp "epoch") (.call cp .current-epoch)))
+                                                                     ("active_bank"       (if fok (hash-get fp "active_bank") 0))
+                                                                     ("idwr_cut_seal"     miseal)
+                                                                     ("prev_cut_seal"     prev)
+                                                                     ("cut_fnv64_seal"    cseal)
+                                                                     ("merge_fnv64_seal"  mseal)
+                                                                     ("left_parent_seal"  lseal)
+                                                                     ("right_parent_seal" rseal))))
+                                                  (hash-put! sessions-ht target-sid (append pref (list mcut)))
+                                                  (hash-put! mnode "materialized_turn" tidx)
+                                                  (hash-put! mnode "materialized_cut_seal" cseal)))
+                                              (atomic-box-update! merges-b (lambda (cur) (append cur (list mnode))))
+                                              (values #t 200 mnode))))))))))))))))))))
+        .record-prune-edge!:
+          (lambda ((target-sid : :string) (winner-sid : :string) (pruned-sid : :string)
+                   (at-turn : :integer) (dtag : :integer)
+                   (kept-model : :string) (kept-pseal : :string)
+                   (pruned-model : :string) (pruned-pseal : :string)
+                   reason: (rsn "failed-branch-verification"))
+            (if (or (= (string-length target-sid) 0)
+                    (= (string-length winner-sid) 0)
+                    (= (string-length pruned-sid) 0)
+                    (< at-turn 1) (<= dtag 0)
+                    (not (string? rsn)) (= (string-length rsn) 0))
+              (values #f 400 'invalid-prune-edge-fields)
+              (with-gate
+                (lambda ()
+                  (let* ((pseal (compute-prune-seal
+                                  target-sid winner-sid pruned-sid at-turn dtag
+                                  kept-model kept-pseal pruned-model pruned-pseal rsn))
+                         (edge  (hash ("target_session"     target-sid)
+                                      ("winner_session"     winner-sid)
+                                      ("pruned_session"     pruned-sid)
+                                      ("at_turn"            at-turn)
+                                      ("domain_tag"         dtag)
+                                      ("kept_model_spec"    kept-model)
+                                      ("kept_policy_seal"   kept-pseal)
+                                      ("pruned_model_spec"  pruned-model)
+                                      ("pruned_policy_seal" pruned-pseal)
+                                      ("reason"             rsn)
+                                      ("prune_fnv64_seal"   pseal))))
+                    (atomic-box-update! prunes-b (lambda (cur) (append cur (list edge))))
+                    (values #t 200 edge))))))
+        .save-disk!:
+          (lambda ((out-path : :string))
+            (with-gate
+              (lambda ()
+                (let* ((edges  (atomic-box-ref edges-b))
+                       (forks  (atomic-box-ref forks-b))
+                       (merges (atomic-box-ref merges-b))
+                       (prunes (atomic-box-ref prunes-b))
+                       (outer  (tl-hex64 (fnv64-string
+                                         (canonical-snapshot-payload
+                                           sessions-ht edges forks merges prunes))))
+                       (smap   (let ((h (make-hash-table)))
+                                 (for-each (lambda (k) (hash-put! h k (hash-get sessions-ht k)))
+                                           (tl-sort-strings (hash-keys sessions-ht)))
+                                 h))
+                       (doc    (hash ("schema"           +policy-timeline-schema+)
+                                     ("sessions"         smap)
+                                     ("branch_edges"     edges)
+                                     ("fork_edges"       forks)
+                                     ("merge_nodes"      merges)
+                                     ("prune_edges"      prunes)
+                                     ("outer_fnv64_seal" outer)))
+                       (fseal  (compute-full-snapshot-seal doc)))
+                  (hash-put! doc "full_doc_fnv64_seal" fseal)
+                  (%tl-write-atomic-string! out-path (tl-canonical-json doc))
+                  (values #t 200
+                          (hash ("path"                out-path)
+                                ("session_count"       (hash-length sessions-ht))
+                                ("branch_edges"        (length edges))
+                                ("fork_edges"          (length forks))
+                                ("merge_nodes"         (length merges))
+                                ("prune_edges"         (length prunes))
+                                ("outer_fnv64_seal"    outer)
+                                ("full_doc_fnv64_seal" fseal)))))))
+        .load-disk!:
+          (lambda ((in-path : :string))
+            (if (not (host-storage-file-exists? in-path))
+              (values #f 404 'snapshot-not-found)
+              (let* ((raw (with-catch %policy-timeline-timeline-record-fault-false! (lambda () (host-storage-read-file-string in-path))))
+                     (doc (and (string? raw) (tl-parse-json raw))))
+                (if (not doc)
+                  (values #f 422 'corrupt-timeline-json)
+                  (if (not (verify-snapshot-top-keys doc))
+                    (values #f 422 'invalid-timeline-schema)
+                    (let ((sch    (hash-get doc "schema"))
+                          (smap   (hash-get doc "sessions"))
+                          (edges  (hash-get doc "branch_edges"))
+                          (forks  (hash-get doc "fork_edges"))
+                          (merges (hash-get doc "merge_nodes"))
+                          (prunes (hash-get doc "prune_edges"))
+                          (outer  (hash-get doc "outer_fnv64_seal"))
+                          (fseal  (hash-get doc "full_doc_fnv64_seal")))
+                      (if (not (and (equal? sch +policy-timeline-schema+)
+                                    (hash-table? smap)
+                                    (list? edges)
+                                    (list? forks)
+                                    (list? merges)
+                                    (list? prunes)
+                                    (string? outer)
+                                    (string? fseal)))
+                        (values #f 422 'invalid-timeline-schema)
+                        (let* ((chains-ok?
+                                 (let lp ((ks (hash-keys smap)))
+                                   (if (null? ks) #t
+                                     (let ((cs (hash-get smap (car ks))))
+                                       (and (list? cs)
+                                            (verify-chain-oldest-first cs)
+                                            (lp (cdr ks)))))))
+                               (edges-ok?
+                                 (let lp ((es edges))
+                                   (if (null? es) #t
+                                     (and (verify-edge (car es)) (lp (cdr es))))))
+                               (forks-ok?
+                                 (let lp ((fs forks))
+                                   (if (null? fs) #t
+                                     (and (verify-fork-edge (car fs)) (lp (cdr fs))))))
+                               (merges-ok?
+                                 (let lp ((ms merges))
+                                   (if (null? ms) #t
+                                     (and (verify-merge-node (car ms)) (lp (cdr ms))))))
+                               (prunes-ok?
+                                 (let lp ((ps prunes))
+                                   (if (null? ps) #t
+                                     (and (verify-prune-edge (car ps)) (lp (cdr ps))))))
+                               (calc  (tl-hex64 (fnv64-string
+                                                (canonical-snapshot-payload
+                                                  smap edges forks merges prunes))))
+                               (fcalc (compute-full-snapshot-seal doc))
+                               (raw-ok? (string=? raw (tl-canonical-json doc))))
+                          (if (not (and chains-ok? edges-ok? forks-ok? merges-ok? prunes-ok?
+                                        (equal? outer calc)
+                                        (equal? fseal fcalc)
+                                        raw-ok?))
+                            (values #f 422 'tampered-timeline-snapshot)
+                            (with-gate
+                              (lambda ()
+                                (set! sessions-ht (make-hash-table))
+                                (for-each (lambda (k) (hash-put! sessions-ht k (hash-get smap k)))
+                                          (hash-keys smap))
+                                (atomic-box-set! edges-b edges)
+                                (atomic-box-set! forks-b forks)
+                                (atomic-box-set! merges-b merges)
+                                (atomic-box-set! prunes-b prunes)
+                                (values #t 200
+                                        (hash ("path"                in-path)
+                                              ("session_count"       (hash-length sessions-ht))
+                                              ("branch_edges"        (length edges))
+                                              ("fork_edges"          (length forks))
+                                              ("merge_nodes"         (length merges))
+                                              ("prune_edges"         (length prunes))
+                                              ("outer_fnv64_seal"    outer)
+                                              ("full_doc_fnv64_seal" fseal))))))))))))))
+        .summary:
+          (lambda ()
+            (with-gate
+              (lambda ()
+                (let ((sids (tl-sort-strings (hash-keys sessions-ht))))
+                  (hash ("schema"        +policy-timeline-schema+)
+                        ("session_count" (length sids))
+                        ("sessions"      (map (lambda (sid)
+                                                (let ((cs (hash-get sessions-ht sid)))
+                                                  (hash ("session_id" sid)
+                                                        ("turn_count" (length cs))
+                                                        ("head_seal"  (if (pair? cs)
+                                                                        (hash-get (car (reverse cs)) "cut_fnv64_seal")
+                                                                        "genesis")))))
+                                              sids))
+                        ("branch_edges"  (atomic-box-ref edges-b))
+                        ("fork_edges"    (atomic-box-ref forks-b))
+                        ("merge_nodes"   (atomic-box-ref merges-b))
+                        ("prune_edges"   (atomic-box-ref prunes-b)))))))
+        .session-history:
+          (lambda ((sid : :string))
+            (with-gate (lambda () (or (hash-get sessions-ht sid) '())))))))
+      (force-object o) o)))

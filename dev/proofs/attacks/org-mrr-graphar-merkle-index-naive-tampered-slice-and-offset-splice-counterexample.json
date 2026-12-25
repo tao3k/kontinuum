@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "org-mrr-graphar-merkle-index",
+  "kind": "algebraic-law",
+  "property": "naive-unverified-slice-and-offset-splice-preserve-merkle-index-law",
+  "witness": {
+    "vertexCount": 3,
+    "tamperVid": 2,
+    "wrongRootHex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "expected": {
+    "tamperAdmitted": false,
+    "tamperReason": "merkle-proof-mismatch",
+    "wrongRootAdmitted": false,
+    "openHandlesAfter": 0,
+    "leafInternalDomainTagDistinct": true
+  },
+  "actual": {
+    "tamperAdmitted": true,
+    "tamperReason": "ok",
+    "wrongRootAdmitted": true,
+    "openHandlesAfter": 2,
+    "leafInternalDomainTagDistinct": false
+  }
+}

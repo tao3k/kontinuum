@@ -1,0 +1,36 @@
+{
+  "name": "kda-stability-and-replay-gate-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kda_stability_and_replay_gate_safety_spec.qnt",
+  "main": "kda_stability_and_replay_gate_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/kda-stability-and-replay-gate.ss"
+  ],
+  "fault": {
+    "anchor": "unsafePass' = if (cheatRejected < 0) true else unsafePass,",
+    "mutant": "unsafePass' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "extreme-1200bit-decay-and-cheat-rejection-corner",
+      "predicate": "decayBits == 1200 and safeNonFinite == 0 and replayPassed >= 1 and cheatRejected >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-frozen-tape-or-positive-logdiff-overflow",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "frozen-tape-or-positive-logdiff-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/kda-stability-and-replay-gate-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

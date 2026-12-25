@@ -1,0 +1,75 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "suite": "recursive-pyramidal-heterogeneous-context",
+  "lean_module": "Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus",
+  "quint_spec": "dev/proofs/quint/recursive_pyramidal_heterogeneous_context_spec.qnt",
+  "refutations": [
+    {
+      "id": "REF-94-TWO-LEVEL-UNTAGGED-8M-OVERFLOW",
+      "theorem": "refutation_94_two_level_overflows_untagged_8m_corpus",
+      "target_flaw": "Tag-dependent 2-level L0->L1 catalog overflows <640 BPE on untagged 8M-10M heterogeneous corpora",
+      "counterexample": {
+        "untagged_nodes": 4096,
+        "tokens_per_node": 2048,
+        "total_tokens": 8388608,
+        "max_members_per_cluster": 4,
+        "two_level_l0_bpe": 24640,
+        "zero_fold_limit_bpe": 640,
+        "forced_oopp_comp": 1
+      },
+      "certified_remedy": {
+        "architecture": "Recursive B-ary Pyramidal Org-Fold Tree (B=6, depth=5 for 8M-10M; B=8, depth=7 for 1000M)",
+        "max_internal_node_bpe": 496,
+        "oopp_comp": 0,
+        "theorems": [
+          "theorem_94a_recursive_pyramid_universal_zero_fold",
+          "theorem_94b_pyramid_capacity_unbounded_coverage",
+          "theorem_94c_lossless_folding_preserves_leaf_reachability"
+        ]
+      }
+    },
+    {
+      "id": "REF-95-FLAT-LINEAR-INTERLEAVED-KV-EVICTION",
+      "theorem": "refutation_95_flat_linear_interleaving_evicts_turn1",
+      "target_flaw": "Mid-conversation interleaving of 8M codebase/docs/JSON tokens evicts Turn 1 in flat linear KV windows",
+      "counterexample": {
+        "turn1_tokens": 2048,
+        "interleaved_code_tokens": 4000000,
+        "interleaved_doc_json_tokens": 4000000,
+        "linear_window_cap": 131072,
+        "turn1_retained": false
+      },
+      "certified_remedy": {
+        "architecture": "Modality-Stratified Subtree Isolation + Content-Addressed emkv2-slab Continuity",
+        "episodic_evictions": 0,
+        "cross_modality_bleed": 0,
+        "theorems": [
+          "theorem_95a_zero_eviction_under_interleaved_modality_insertion",
+          "theorem_95b_zero_cross_modality_and_tenant_bleed",
+          "theorem_95c_cross_modality_causal_join_preservation"
+        ]
+      }
+    },
+    {
+      "id": "REF-96-UNGUARDED-RETRACTED-TOMBSTONE-COLLISION",
+      "theorem": "refutation_96_unguarded_retracted_collides_with_tombstoned",
+      "target_flaw": "Unguarded retracted_atom rule emits tombstoned entities into retracted_atom simultaneously with tombstoned",
+      "counterexample": {
+        "entity": "pl_001_after_Del_4",
+        "hasBase": true,
+        "affected": false,
+        "tombstoned": true,
+        "buggy_retracted_atom": true,
+        "cert_tombstoned_deleted": true
+      },
+      "certified_remedy": {
+        "architecture": "Stratified (not (tombstoned ?e)) guard on retracted_atom",
+        "cert_retracted_stale": false,
+        "theorems": [
+          "theorem_96a_tombstone_strictly_disjoint_from_all_other_strata",
+          "theorem_96b_base_fact_exact_three_way_partition"
+        ]
+      }
+    }
+  ]
+}

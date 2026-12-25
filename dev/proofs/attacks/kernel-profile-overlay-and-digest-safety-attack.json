@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-profile-overlay-and-digest-safety",
+  "name": "bad-backend-state-kind-out-of-range-or-0ulp-downgrade-bypass",
+  "depth": 2,
+  "initial": {
+    "backendCode": 3,
+    "stateKind": -1,
+    "maxSramBytes": 32768,
+    "bmWidth": 8,
+    "requireAudit0Ulp": false,
+    "specAudit0Ulp": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "overlayKernelProfileStep",
+      "state": {
+        "backendCode": 1,
+        "stateKind": 2,
+        "maxSramBytes": 32768,
+        "bmWidth": 64,
+        "requireAudit0Ulp": true,
+        "specAudit0Ulp": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_bad_backend_or_0ulp_downgrade",
+      "state": {
+        "backendCode": 9,
+        "stateKind": 9,
+        "maxSramBytes": -1,
+        "bmWidth": 0,
+        "requireAudit0Ulp": true,
+        "specAudit0Ulp": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "arch": "qwen3",
+  "metadata-prefix": "qwen3",
+  "residual-mode": "standard",
+  "attention-mode": "gqa",
+  "ffn-mode": "dense-swiglu",
+  "chat-template": "chatml",
+  "eos-ids": [151645, 151643]
+}

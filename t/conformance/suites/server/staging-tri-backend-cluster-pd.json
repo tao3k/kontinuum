@@ -1,0 +1,21 @@
+{
+  "name": "staging-tri-backend-cluster-pd",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/tri-backend-controller.ss",
+    "server/actor-protocol/pd-handoff.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-tri-backend-cluster-pd-test.ss"
+  ],
+  "fault": {
+    "anchor": "roceWrsPosted' = (roceWrsPosted + batchN),",
+    "mutant": "roceWrsPosted' = roceWrsPosted,"
+  }
+}

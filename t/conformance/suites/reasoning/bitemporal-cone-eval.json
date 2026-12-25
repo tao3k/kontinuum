@@ -1,0 +1,35 @@
+{
+  "name": "bitemporal-cone-eval",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "causal_ir_think_mcone_proof_serving_span_spec",
+  "spec": "dev/proofs/quint/causal_ir_think_mcone_proof_serving_span_spec.qnt",
+  "sources": [
+    "reasoning/temporal-causality/bitemporal-cone-eval.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/bitemporal-cone-eval-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bitemporal-mcone-rewind-and-frontier-corner",
+      "predicate": "tsRewindsUsed >= 1 and tsFrontierClosed and invAll",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "bitemporal-mcone-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bitemporal-cone-single-axis-and-unobserved-bypass-counterexample"
+    }
+  ]
+}

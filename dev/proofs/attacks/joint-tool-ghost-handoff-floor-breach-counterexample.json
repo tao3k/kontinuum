@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "joint-tool-effect-handoff-rewind",
+  "kind": "algebraic-law",
+  "property": "naive-handoff-and-rewind-skip-compensation-and-irreversible-floor",
+  "leanTheorem": "Kontinuum.JointToolEffectHandoffAndRewindSafety.joint_naive_ghost_handoff_and_floor_breach_refuted_constructively",
+  "witness": {
+    "compensableBit": 1,
+    "irreversibleBit": 2,
+    "irreversibleFloorPos": 24,
+    "belowFloorPos": 12,
+    "safeRewindPos": 32
+  },
+  "expected": {
+    "belowFloorRewindAdmitted": false,
+    "ghostCompensatedHandoffAdmitted": false,
+    "unclosedThinkHandoffAdmitted": false,
+    "liveCommittedHandoffAdmitted": true
+  },
+  "actual": {
+    "naiveBelowFloorRewindAdmitted": true,
+    "naiveGhostCompensatedHandoffAdmitted": true
+  }
+}

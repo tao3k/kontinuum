@@ -1,0 +1,28 @@
+{
+  "name": "state-handoff-sync-and-seal",
+  "extends": "quint-itf-gxi",
+  "main": "state_handoff_sync_seal_spec",
+  "sources": [
+    "server/idwr-mesh/state-handoff-state.ss",
+    "server/idwr-mesh/state-handoff-routes.ss",
+    "server/idwr-mesh/state-handoff-codec.ss"
+  ],
+  "implArgs": [
+    "t/conformance/state-handoff-sync-seal-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "tenantConflictRejects' = tenantConflictRejects + 1,",
+    "mutant": "tenantConflictRejects' = tenantConflictRejects + 2,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "tamper-or-tenant-conflict-corner",
+      "predicate": "tamperRejects >= 1 or tenantConflictRejects >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "zero-cross-tenant-or-unsafe-accept",
+      "predicate": "invAll"
+    }
+  ]
+}

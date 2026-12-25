@@ -1,0 +1,33 @@
+{
+  "name": "byte-dfa-bpe-jump-refinement",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "witness-replay"
+  ],
+  "spec": "dev/proofs/quint/transactional-plan-rollback/continuation_bytedfa_cow_repair.qnt",
+  "main": "continuation_bytedfa_cow_repair",
+  "sources": [
+    "std/algorithms/byte-dfa.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/byte-dfa-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "byte-dfa-continuation-repair-and-release-corner",
+      "predicate": "repairsUsed >= 1 and phase == \"done\" and ckptSlabs == 0 and branchSlabs == 0",
+      "mode": "reach"
+    },
+    {
+      "name": "byte-dfa-continuation-repair-master-safety",
+      "predicate": "repairSafetyInv"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "byte-dfa-naive-out-degree-one-bpe-split-counterexample"
+    }
+  ]
+}

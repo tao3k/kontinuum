@@ -1,0 +1,36 @@
+{
+  "name": "control-ops-prompt-and-barrier-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/control_ops_prompt_and_barrier_safety_spec.qnt",
+  "main": "control_ops_prompt_and_barrier_safety_spec",
+  "sources": [
+    "std/ops/control-ops.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeEscape' = if (blockedShifts < 0) true else unsafeEscape,",
+    "mutant": "unsafeEscape' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "nested-barrier-inner-prompt-and-cleanup-corner",
+      "predicate": "blockedShifts >= 1 and completedPrompts >= 2 and cleanupRuns >= 2 and cleanupRuns == cleanupExpected",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-cross-barrier-escape-or-double-cleanup",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-barrier-shift-escape-or-double-cleanup",
+      "traceFile": "dev/proofs/attacks/control-ops-prompt-and-barrier-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

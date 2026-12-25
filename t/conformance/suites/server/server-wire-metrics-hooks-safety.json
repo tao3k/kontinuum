@@ -1,0 +1,36 @@
+{
+  "name": "server-wire-metrics-hooks-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_wire_metrics_hooks_safety_spec.qnt",
+  "main": "server_wire_metrics_hooks_safety_spec",
+  "sources": [
+    "server/wire/metrics-hooks.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sc < 0 or sc > 2 or rd < 0 or ud < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slot-lut-and-provider-corner",
+      "predicate": "slotCode == 2 and passesDelta == 1 and reordersDelta == 5 and urgentDelta == 3 and hooksSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-stat-or-bad-slot",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "neg-stat-or-bad-slot",
+      "traceFile": "dev/proofs/attacks/server-wire-metrics-hooks-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

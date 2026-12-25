@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-think-trap-governor-safety",
+  "description": "Adversarial trace attempting out-of-range telemetry slot write, negative convergence counter, or forged/stale fact receipt admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "slotCount": 9,
+        "budgetFloor": 32,
+        "stableKFloor": 3,
+        "badInputAdmitted": false,
+        "governorSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_neg_slot_or_bad_receipt",
+      "state": {
+        "slotCount": 9,
+        "budgetFloor": 32,
+        "stableKFloor": 3,
+        "badInputAdmitted": true,
+        "governorSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "catalog_id": "SMH2-OVERRAM-RESIDENCY-WAKE-AND-RECURRENT-OPEN-SPAN-ATTACKS",
+  "version": "1.0",
+  "proof_lean": "dev/proofs/lean/ShannonEntropyBpat/OverramResidencyWakeAndRecurrentOpenSpanLaw.lean",
+  "proof_quint": "dev/proofs/quint/shannon-entropy-bpat/overram_residency_wake_and_recurrent_open_span_spec.qnt",
+  "attacks": [
+    {
+      "id": "SMH2-ATK-1",
+      "name": "Assumed-Half-Cap Premount Underfill Starves Turn 1",
+      "description": "Subtracting assumed cap/2 (75) instead of live hot0 (22) clamps premount to 28 slots, leaving hot0=50 < 30%*256=77 and keeping Split-Ind Mode-B locked out during Turn 1.",
+      "expected_invariant": "ect-moe-premount-deficit-slots uses live hot0 and lifts hot0 to min(cap - reserve, ceil(E * tgt / 100)) while preserving >= 16 dynamic slots."
+    },
+    {
+      "id": "SMH2-ATK-2",
+      "name": "Repeated Mid-Turn Canary Wake Thrashing",
+      "description": "Re-arming MTP canary on every B=1 wave after hot0 crosses 30% causes infinite probe oscillation if target acceptance is genuinely low.",
+      "expected_invariant": "overram-midturn-residency-canary-wake? enforces wake-used? = #f (strictly <= 1 wake per turn)."
+    },
+    {
+      "id": "SMH2-ATK-3",
+      "name": "Naive KV-Only Rewind Corrupts Recurrent GDN State",
+      "description": "Executing Stage-C open-span speculative rewind via gpu-prog-set-pos! alone on a GDN recurrent model leaves overshoot tokens baked into live recurrent state matrices.",
+      "expected_invariant": "recurrent-open-span-rewind-action forbids 'kv-only when has-rec? = #t and mandates 'recur-restore-zero or 'recur-restore-replay."
+    },
+    {
+      "id": "SMH2-ATK-4",
+      "name": "Replay Rewind Without Saved Recurrent Inputs",
+      "description": "Requesting keep > 0 recurrent replay after a B=1 wave or uncaptured inputs corrupts recurrent buffers.",
+      "expected_invariant": "recurrent-open-span-rewind-action returns 'fail-closed whenever keep > 0 and (not inputs-saved? or keep >= wave-B)."
+    },
+    {
+      "id": "SMH2-ATK-5",
+      "name": "Over-RAM Structural Decode Argmax Lockout & Speculative Floor 9x Cold-Copy Cliff",
+      "description": "Enforcing prewired-decode-min-cert-rank=1 (ArgmaxInvariant, 80% floor) on Over-RAM structured decode or raising fl-spec to 49152 (75%) on tight cap=84 triggers a 9x cold-copy cliff and 1.45s/hop shortlist stalls.",
+      "expected_invariant": "ecc-structural-decode-cert-rank returns BoundedKl (0) on Over-RAM when caller-floor-rank=0, and split-ind-row-floor-q16 bounds speculative rows to <= 39322 while preserving Row 0 at fl-eff."
+    },
+    {
+      "id": "SMH2-ATK-6",
+      "name": "Syntactic Roofline Uniform-Byte Fallacy on Structured JSON",
+      "description": "Syntactic Roofline asserts every structured JSON token must move fixed model bytes; Shannon LALR(1) zero-entropy forced spans move 0 bytes and open spans amortize via adaptive MTP.",
+      "expected_invariant": "ecc-structural-decode-cert-rank unlocks BoundedKl Split-Ind Stage-C on Over-RAM recurrent models while Stage A runs in 0 GPU waves."
+    }
+  ]
+}

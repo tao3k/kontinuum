@@ -1,0 +1,7 @@
+{
+  "name": "invalid-json-proto-bounds",
+  "description": "RED-NEG-WEG-6: Invalid JSON-Prototype spec overrides prewired batch cap to 512 and max tau to 4000.",
+  "steps": [
+    {"op": "spec-bounds", "pwCap": 512, "mnCap": 512, "minTc": 256, "perL": 64, "probeM": 96, "corMax": 16, "minDl": 4, "maxTau": 4000}
+  ]
+}

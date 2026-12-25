@@ -1,0 +1,36 @@
+{
+  "name": "runtime-concurrency-topic-directory-objects-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_concurrency_topic_directory_objects_safety_spec.qnt",
+  "main": "runtime_concurrency_topic_directory_objects_safety_spec",
+  "sources": [
+    "runtime/concurrency/features/topic-directory/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cow-alist-cas-and-feature-contract-corner",
+      "predicate": "keyCount >= 2 and casCommits >= 2 and not(nonPositiveDeltaAdmitted) and not(mutexUsed) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nonpos-delta-or-mutex",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nonpositive-delta-or-mutex-use",
+      "traceFile": "dev/proofs/attacks/runtime-concurrency-topic-directory-objects-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

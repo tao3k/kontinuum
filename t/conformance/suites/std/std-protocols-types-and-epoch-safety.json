@@ -1,0 +1,36 @@
+{
+  "name": "std-protocols-types-and-epoch-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_protocols_types_and_epoch_safety_spec.qnt",
+  "main": "std_protocols_types_and_epoch_safety_spec",
+  "sources": [
+    "std/protocols/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (not(registered) and registrySize != 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "zero-alloc-epoch-stage-corner",
+      "predicate": "epoch == 3 and registered and registrySize == 1 and stageHandleValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-struct-bypass-or-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "struct-bypass-or-leak",
+      "traceFile": "dev/proofs/attacks/std-protocols-types-and-epoch-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

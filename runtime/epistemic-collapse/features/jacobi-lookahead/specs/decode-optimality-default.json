@@ -1,0 +1,20 @@
+{
+  "policy-id": "shannon-bpat-decode-optimality-default",
+  "max-observer-cost-ratio-bps": 900,
+  "max-stability-observer-pct": 2,
+  "min-bpat-gain-bps": 10300,
+  "inram-compute-max-ram-pct": 72,
+  "cold-lookup-max-bpt-bps-of-active": 1,
+  "mcone-min-cones": 4,
+  "mcone-max-cones": 16,
+  "mcone-require-zero-prompt-rewrite": true,
+  "mcone-require-live-root-reuse": true,
+  "coalesced-moe-min-batch": 2,
+  "coalesced-moe-max-batch": 16,
+  "require-pruner-bpat-roi": true,
+  "pruner-min-speedup-bps": 10200,
+  "certified-sparse-min-margin-milli": 2600,
+  "certified-sparse-pert-coeff-milli": 300,
+  "distinguish-pathological-entropy": true,
+  "require-zero-silent-fallback": true
+}

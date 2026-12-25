@@ -1,0 +1,43 @@
+{
+  "catalog_id": "in-place-plan-miss-resume-attack",
+  "scope": "runtime/wavefront/expert-slab-split-ind.ss + pre-wired-expert-slab-driver.ss + pre-wired-split-moe-ops.ss",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/InPlacePlanMissResumeLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/in_place_plan_miss_resume_spec.qnt",
+  "attacks": [
+    {
+      "id": "IPMR-ATK-1",
+      "name": "Same-layer infinite retry loop on Plan(m) re-miss",
+      "mechanism": "CPU stages experts for layer m, resumes at Plan(m), and Plan(m) misses a second time due to floor mismatch or unpinned ring slot.",
+      "defense": "Single-shot per-layer guard (m != lastResumedLayer) forces immediate fail-closed fallback to exact recovery on any repeat miss at layer m.",
+      "theorem": "plan_resume_single_shot_forbids_repeat"
+    },
+    {
+      "id": "IPMR-ATK-2",
+      "name": "GDN/PLE recurrent double-update on layer-start resumption",
+      "mechanism": "Resuming a missed superblock at layerStart(m) instead of planRec(m) re-executes recurrent GDN/PLE state updates.",
+      "defense": "Resume strictly at planRec(m) = flv[m - s] >> 8; every pre-plan op < planRec(m) is skipped so recurrent updates equal 1.",
+      "theorem": "plan_resume_zero_recurrent_double_update"
+    },
+    {
+      "id": "IPMR-ATK-3",
+      "name": "Dead suffix layers from omitted args_init after miss tail-zeroing",
+      "mechanism": "Plan(m) zeroes args_live[start_u32 .. end_u32) on miss; resuming uA[planRec(m) .. nA) without prepending mg_split_ind_args_init executes 0 threadgroups for CompactGU(m) and all suffix layers.",
+      "defense": "Every resumed CB unconditionally prepends USE_WEIGHTS + mg_split_ind_args_init before uA[planRec(m) .. nA).",
+      "theorem": "plan_resume_args_init_necessary_and_sufficient"
+    },
+    {
+      "id": "IPMR-ATK-4",
+      "name": "Tier-2 ring overflow or self-eviction clobbering layer m's own experts",
+      "mechanism": "Layer m needs more non-Tier-1 experts than stageCap, or staging a second cold expert overwrites an already-resident Tier-2 slot needed by layer m or a later layer without unbinding e2addr.",
+      "defense": "Decline in-place resume when needNonT1 > stageCap; pass all non-Tier-1 experts of layer m into stage-chunk so Pass 1 pins ring hits and Pass 2 calls S4 unbind-before-overwrite before writing evicted slots; re-bind ring hits into e2addr.",
+      "theorem": "ring_unbind_before_overwrite_clears_previous_owner"
+    },
+    {
+      "id": "IPMR-ATK-5",
+      "name": "CPU/GPU Plan(m) admission divergence on speculative rows or root floor",
+      "mechanism": "CPU stages only B=1 root experts while B>1 speculative row has res_k == 0, causing Plan(m) to miss again on resume.",
+      "defense": "Bit-exact planRowAdmitted parity across both root_b and spec rows using identical (eff-fl-root, fl-spec, kmin-r) parameters.",
+      "theorem": "plan_row_admitted_after_staging"
+    }
+  ]
+}

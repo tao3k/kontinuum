@@ -1,0 +1,53 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "wavefront-grouped-gemm-and-ple-fpv-safety",
+  "json_proto_spec": "runtime/wavefront/features/elastic-wavefront-moe/specs/grouped-gemm-prefill-default.json",
+  "lean_proof": "dev/proofs/lean/Wavefront/GroupedGemmPrefillSafety.lean",
+  "quint_spec": "dev/proofs/quint/wavefront_grouped_gemm_and_ple_fpv_safety_spec.qnt",
+  "description": "Backward-search adversarial attack traces refuting: (1) dropped GPU bucket-scatter pairs or OOB >16384 pairs, (2) SRAM bloat >16 KiB / ABI >12 buffers, (3) recurrent batched Mode-A double-update, (4) branching PLE tree Cold-FPV N-gram corruption, and (5) missing Metal 3 USE_WEIGHTS residency commit before 64-bit e2addr indirect dispatch.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "gemmWavesAdmitted": 0,
+        "scatteredPairs": 0,
+        "totalPairs": 0,
+        "tileSramBytes": 6912,
+        "abiBuffers": 6,
+        "useWeightsPrecedesIndir": true,
+        "modeABatch": 1,
+        "modeAHasRecurrent": false,
+        "pleColdFpvIsTree": false,
+        "pleColdFpvHasPle": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_dropped_scatter_or_missing_use_weights_or_branching_ple_tree",
+      "refuted_by": [
+        "RED-NEG-GG-1",
+        "RED-NEG-GG-2",
+        "RED-NEG-GG-3",
+        "RED-NEG-GG-4",
+        "RED-NEG-GG-5"
+      ],
+      "state": {
+        "gemmWavesAdmitted": 1,
+        "scatteredPairs": 4095,
+        "totalPairs": 4096,
+        "tileSramBytes": 24576,
+        "abiBuffers": 13,
+        "useWeightsPrecedesIndir": false,
+        "modeABatch": 4,
+        "modeAHasRecurrent": true,
+        "pleColdFpvIsTree": true,
+        "pleColdFpvHasPle": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

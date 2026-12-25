@@ -5,12 +5,15 @@
 ;;; Clean object-layer facade for `Runtime.continuation`:
 ;;; Multi-prompt delimited continuation control objects, algebraic inference
 ;;; effects, and composable inference runners delegating low-level SRFI-226/230
-;;; mechanics to `Runtime.smp-primitives` and pure brackets to `funcs.ss`.
+;;; mechanics to `Runtime.fanout-primitives` and pure brackets to `funcs.ss`.
 
-(import "./types.ss"
+(import :std/sync/atomic
+        :tao3k/kontinuum/std/lease/emmu-slab-arena "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 make-compiler-continuation-capability
+                 register-compiler-continuation-capability!)
         "./funcs.ss"
-        "../concurrency/objects.ss"
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/runtime/concurrency/objects)
 (export continuation-backend-symbol
         reset reset-thunk
         shift shift-proc
@@ -43,7 +46,14 @@
         run-effect-loop
         run-mcts-cow-search
         run-semantic-rollback-verification
-        run-nested-prompt-composition)
+        run-nested-prompt-composition
+        continuation-objects-fault-count
+        reset-continuation-objects-fault-count!)
+
+(def *continuation-objects-fault-count* (make-atomic-fxbox 0))
+(def (continuation-objects-fault-count) => :fixnum (atomic-fxbox-ref *continuation-objects-fault-count* (memory-order acquire)))
+(def (reset-continuation-objects-fault-count!) (atomic-fxbox-set! *continuation-objects-fault-count* 0 (memory-order release)) (void))
+(def (%continuation-objects-record-fault! _e) (atomic-fxbox-fetch-add! *continuation-objects-fault-count* 1 (memory-order relaxed)) (void))
 
 ;;; -------------------------------------------------------------------------
 ;;; 1. Multi-Prompt Delimited Continuations, Marks & Effect Barriers
@@ -140,7 +150,7 @@
                                                      (with-cow-fork seq 1
                                                        (lambda (child)
                                                          (set! expanded (+ expanded 1))
-                                                         (set! peak-phys (max peak-phys (c-kont-arena-live-blocks arena)))
+                                                         (set! peak-phys (max peak-phys (emmu-arena-live-blocks arena)))
                                                          (k child)))))
                                                  branches))))
                                   (+ d 1)))
@@ -198,7 +208,7 @@
     (let ((guard (make-linear-oneshot (lambda (x) (+ x 1)))))
       (invoke-linear-oneshot! guard 41)
       (with-catch
-        (lambda (_e) (set! linear-blocked? (linear-oneshot-consumed? guard)))
+        (lambda (_e) (%continuation-objects-record-fault! _e) (set! linear-blocked? (linear-oneshot-consumed? guard)))
         (lambda () (invoke-linear-oneshot! guard 42))))
     (let-values (((_ zero-leak?)
                   (with-cow-arena (+ (* episodes 6) 32) 256 1
@@ -236,3 +246,11 @@
                                  reason))))))))))
       (make-nested-control-report episodes completed aborts tool-suspends
                                   marks-ok? linear-blocked? zero-leak?))))
+
+;; Register compiler continuation slice into Tier-1 registry (Theorem 63).
+(register-compiler-continuation-capability!
+  (make-compiler-continuation-capability
+    'runtime-continuation-objects
+    reset-thunk
+    backtrack!
+    backtrack-effect?))

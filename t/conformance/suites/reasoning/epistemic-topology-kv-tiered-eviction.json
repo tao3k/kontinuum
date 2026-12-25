@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-topology-kv-tiered-eviction",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "ics_topology_certified_kv_and_tiered_host_eviction_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-topology-kv-tiered-eviction-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-topology-kv-tiered-eviction-corner",
+      "predicate": "diskCommittedA >= 1 and coldReloadHits >= 1 and topoMismatchErr == 0 and uncommittedDropErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-topology-kv-tiered-eviction-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-topology-kv-tiered-eviction-naive-dense-collapse-and-uncommitted-evict"
+    }
+  ]
+}

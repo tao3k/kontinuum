@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-delc-right-affine-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_delc_right_affine_safety_spec.qnt",
+  "main": "runtime_emmu_kv_delc_right_affine_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/delc-right-affine-algebra.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (am <= 0 or am > 1000 or bn < 0 or bn > 2000 or bps < 0 or bps >= 800 or okFs < ps) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "semigroup-bridge-and-rope-corner",
+      "predicate": "alphaMilli == 500 and betaNormSqMilli == 1800 and bridgeBps == 750 and frontierStart >= parStart and engineSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unstable-or-over-budget",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unstable-or-over-budget",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-delc-right-affine-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

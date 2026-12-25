@@ -1,0 +1,33 @@
+{
+  "name": "think-risk-conformal-semiring",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "spec": "dev/proofs/quint/epistemic-mvcc-three-axioms/epistemic_mvcc_three_axioms.qnt",
+  "main": "epistemic_mvcc_three_axioms",
+  "sources": [
+    "reasoning/temporal-causality/think-risk-semiring.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/think-risk-semiring-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "conformal-semiring-cegar-and-epoch-corner",
+      "predicate": "cegarBacktrackCount >= 1 and lineageEpoch >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "conformal-semiring-three-axioms-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "conformal-semiring-naive-max-risk-dogmatic-halt-counterexample"
+    }
+  ]
+}

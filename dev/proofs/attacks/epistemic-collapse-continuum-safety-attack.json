@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "epistemic-collapse-continuum-safety",
+  "name": "zero-gain-slot-stuffing-fano-truncation-or-logz-drift-bypass",
+  "depth": 2,
+  "initial": {
+    "riskLcbMnats": 0,
+    "logZDriftMnats": 0,
+    "netDensity": 200,
+    "activeSlots": 1,
+    "dpiCollapsed": true,
+    "waterfillAdmitted": false,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "stageHighRiskWaterfill",
+      "state": {
+        "riskLcbMnats": 240,
+        "logZDriftMnats": 12,
+        "netDensity": 400,
+        "activeSlots": 4,
+        "dpiCollapsed": false,
+        "waterfillAdmitted": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_zero_gain_slot_stuffing_fano_truncation_or_logz_drift",
+      "state": {
+        "riskLcbMnats": 280,
+        "logZDriftMnats": 45,
+        "netDensity": 40,
+        "activeSlots": 9,
+        "dpiCollapsed": true,
+        "waterfillAdmitted": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

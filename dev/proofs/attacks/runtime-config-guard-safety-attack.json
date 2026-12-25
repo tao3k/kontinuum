@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-config-guard-safety",
+  "description": "Adversarial attack claiming a parent-traversal path escape or cold-novelty cold-slot unlock bypassed config-guard confinement.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "confinedChecks": 0,
+        "trialJitterPct": 5,
+        "maxJitterPct": 10,
+        "coldNoveltyLocked": true,
+        "traversalEscapeObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_traversal_escape_or_cold_unlock",
+      "state": {
+        "confinedChecks": 1,
+        "trialJitterPct": 120,
+        "maxJitterPct": 10,
+        "coldNoveltyLocked": false,
+        "traversalEscapeObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "plan-validator-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/plan_validator_contract_safety_spec.qnt",
+  "main": "plan_validator_contract_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/plan-validator.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeAdmit' = if (rejectedCount < 0) true else unsafeAdmit,",
+    "mutant": "unsafeAdmit' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "strict-jsonl-budget-and-contextual-rule-corner",
+      "predicate": "strictJsonLines and maxBudget > 0 and acceptedCount >= 1 and rejectedCount >= 2 and faultCount >= 1 and contextualRules >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-nonfinite-or-multiline-json-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nonfinite-budget-or-multiline-json-bypass",
+      "traceFile": "dev/proofs/attacks/plan-validator-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

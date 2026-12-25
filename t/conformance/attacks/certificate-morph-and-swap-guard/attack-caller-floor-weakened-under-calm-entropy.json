@@ -1,0 +1,23 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "morphRejectFloorWeakening",
+      "curRank": 2,
+      "floorRank": 2,
+      "calmDwell": 4,
+      "fresh": true,
+      "hMbits": 100,
+      "marginMilli": 2500
+    },
+    {
+      "action": "morphRejectFloorWeakening",
+      "curRank": 1,
+      "floorRank": 1,
+      "calmDwell": 4,
+      "fresh": true,
+      "hMbits": 50,
+      "marginMilli": 3000
+    }
+  ]
+}

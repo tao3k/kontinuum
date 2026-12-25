@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-scale-free-closure",
+  "kind": "theoretical-bound",
+  "property": "naive-scale-free-policy-relaxes-few-global-layer-floor-and-reads-full-manifest",
+  "leanTheorem": "Kontinuum.InferenceContextSystem.ScaleFreeAutonomousClosureSafety.scale_free_naive_calm_floor_and_full_manifest_refuted",
+  "witness": {
+    "numGlobalLayers": 5,
+    "callerFloorRank": 0,
+    "hEffBits": 0.5,
+    "hLoBits": 1.5,
+    "hHiBits": 3.5,
+    "hystBits": 0.25,
+    "calmDwell": 8,
+    "minDwell": 4,
+    "curGovRank": 1,
+    "totalVertices": 2000,
+    "totalColdBytes": 2000000,
+    "cutVertices": 8,
+    "cutColdBytes": 8000,
+    "fullManifestReads": 1,
+    "zombiesInCut": 1
+  },
+  "expected": "effective-floor-rank >= 1 on L_global <= 5 and full-manifest/zombie/cyclic-dag fail-closed",
+  "actual": "naive policy relaxes to rank 0 and admits full-manifest deserialization and defeated-zombie cuts"
+}

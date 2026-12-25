@@ -1,0 +1,23 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "batchPrunerTopmAdmit",
+      "batch": 17,
+      "capPerLayer": 96,
+      "nExperts": 128,
+      "floorQ16": 65536,
+      "keptK": 7,
+      "resK": 8,
+      "actK": 8,
+      "kMin": 3,
+      "keptWQ16": 60000,
+      "totWQ16": 65536,
+      "prnBatch": 1,
+      "exactOnly": true,
+      "stoch": false,
+      "marginSynced": false,
+      "availMb": 14800
+    }
+  ]
+}

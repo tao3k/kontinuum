@@ -1,0 +1,14 @@
+{
+  "policy-id": "wavefront-residency-stratum",
+  "require-residency-contract": true,
+  "require-kmsl-manifest-closure": true,
+  "require-kmsl-symbol-seal": true,
+  "over-ram-trigger-pct": 95,
+  "over-ram-prefill-warm-cold-cap": 32,
+  "over-ram-prefill-cold-boot-cap": 48,
+  "over-ram-prefill-cold-boot-live-pct": 25,
+  "over-ram-prefill-min-mass-floor-q16": 39322,
+  "over-ram-require-cold-madvise-dontneed": true,
+  "over-ram-ssd-bw-mib-s": 0,
+  "over-ram-ram-bw-mib-s": 0
+}

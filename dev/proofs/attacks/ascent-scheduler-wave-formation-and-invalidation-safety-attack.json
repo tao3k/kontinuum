@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "ascent-scheduler-wave-formation-and-invalidation-safety",
+  "name": "invalid-tx-or-blocked-wave-bypass",
+  "depth": 2,
+  "initial": {
+    "readyCount": 1,
+    "blockedCount": 0,
+    "invalidatedCount": 0,
+    "urgentCount": 0,
+    "rejectedTxCount": 0,
+    "unsafeAdmission": false
+  },
+  "steps": [
+    {
+      "action": "admitValidWave",
+      "state": {
+        "readyCount": 2,
+        "blockedCount": 0,
+        "invalidatedCount": 0,
+        "urgentCount": 0,
+        "rejectedTxCount": 0,
+        "unsafeAdmission": false
+      }
+    },
+    {
+      "action": "buggy_admit_corrupted_status_zero_cap_or_invalidated_branch",
+      "state": {
+        "readyCount": 2,
+        "blockedCount": 1,
+        "invalidatedCount": 1,
+        "urgentCount": 3,
+        "rejectedTxCount": 0,
+        "unsafeAdmission": true
+      }
+    }
+  ]
+}

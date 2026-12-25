@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.02 Constitutional Four Laws, Fractal Tile-IR & WaveScheduleSolver Architecture
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.02 Constitutional Four Laws, Fractal Tile-IR & WaveScheduleSolver Architecture :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-02-constitutional-four-laws-and-fractal-tile-solver
+:CUSTOM_ID: jd-31-02
+:JD_AREA: 30-39
+:JD_ID: 31.02
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-rfc-0002][RFC-0002 Unified Tile-IR & Multi-Target Lowering]]
+:SYSML_PACKAGE: FusedTileOpAbstraction
+:IMPL_INTERFACE: kernel/tile-crucible/interface.ss::TileCrucible
+:LEAN_PROOF: dev/proofs/lean/ActiveWeightProbe.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_AUTHORITY :: [[id:kont-rfc-0002][RFC-0002 Unified Tile-IR & Multi-Target Lowering]]
+- PEER_SECTION :: [[file:../20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org::#jd-23-01-10][23.01.10 Tile-IR Primitives]]
+- CODE_CONTRACT :: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActiveWeightProbe.lean][ActiveWeightProbe.lean]]
+:END:
+
+Consolidates 5 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
+
+** 31.02.10 Constitutional Invariants & Structural Boundaries
+:PROPERTIES:
+:CUSTOM_ID: jd-31-02-10
+:END:
+
+#+begin_invariant
+Every decode path, lowered kernel, and host/ABI micro-primitive MUST obey the **Core First Law (Shannon Predictive Entropy Law, 54.02)** plus the Constitutional Four Laws, Two-Plane C-AST Lowering Closure, and Silicon-Hardened Crucible Gates:
+0. **Core First Law — Shannon Predictive Entropy Law (`54.02`)**: Memory traffic and compute MUST pay exclusively for irreducible predictive information gain (`BPAT = (Bytes_wave + Bytes_observer) / E[L_acc]` scaling with `H(P_target | K) + D_KL(P_target || Q_draft)`), enforcing strict `0-ULP` Target Distribution Sanctity and the Maxwell's Demon Observer Cost Guard (`C_obs / C_full << dE[L]/E[L]`).
+1. Linear Destination-Passing Style (0 hidden allocations) and symmetric open-recursive Prologue/Epilogue port bijection (`ClosedSetShortlistEpilogue.` column contraction, `BlockGatherAddressingPrologue.` outer sparse/varlen gather, and `PeerDirectStoreEpilogue.` tile-level NVLink/RDMA direct store + atomic completion signal).
+2. True 5/5 Multi-Backend Unified `c-node` CST Lowering (`tile-kernel-ast->c-tree` -> `c-tree-validate!` + `c-tree-static-sram-bytes` across Metal, CUDA, ROCm, AscendC, and Vulkan) under closed-alphabet `additionalProperties: false` synthesis gates and `< 1 ms` CAKE Pre-Compile Static Hardware Compliance (`analyze-tile-op-resources`: RAW/loop-WAR/pointer-alias barrier dominance, single-lane 32-bit GPR occupancy-cliff pressure, `18B`/`144B` unaligned unpack ALU-to-DRAM ratio, and KDA Two-Stage core contiguity).
+3. Bare-Metal Host/ABI Macro-Expansion-Time `c-ast` / `c-abi` -> `c-declare` + `##c-code` Flattening (`define-gvm-c-ast-primitives`), reading `___ARG1..N` and writing `___RESULT` directly inside GVM `___H_...` basic blocks in the same `.c` unit (`0` `___CFUN_...` wrapper frames, `0` raw C shim strings, `0` `.c` files in `csrc/`).
+4. Pareto `Q4_0_GPU` + CAKE-Scored `solve-cake-verified-tile-plan` (`1,152 B` pre-swizzled `Q4_0_GPU` 4-op magic-bias unpack, `<= 32 KiB` SRAM, `<= 64` GPR cliff pricing, KDA P99 `600-bit` `-415.89 nats` causal log-difference `exp(max(G_j - G_i, -87.0f))` zero-NaN guard, and 256B blind-tape in-place fresh-input replay anti-cheat gate `verify-tape-replay-fresh-input!`).
+#+end_invariant
+
+** 31.02.20 Subsystem Decomposition & Code Anchors
+:PROPERTIES:
+:CUSTOM_ID: jd-31-02-20
+:END:
+
+The Kernel tile plane is strictly layered as a 4-tier acyclic DAG:
+`kernel/s-tile-lang` -> `kernel/tile-pipeline` -> `kernel/tile-schedule` -> `kernel/tile-crucible` (with `dev/check-actuator-boundary.ss` enforcing the minimal pure-Scheme ↔ C/FFI actuator boundary).
+
+- Core First Law Decision & Governor (`54.02` Shannon Predictive Entropy Law): [[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT Decisions]], [[file:../../std/algorithms/entropy-tree-governor.ss][std/algorithms/entropy-tree-governor.ss]] (`EntropyTreeGovernor.`, `BPAT`, Maxwell's Demon guard)
+
+- Single-Entry Portable Tile Language (`:tao3k/kontinuum/kernel/s-tile-lang/objects`): [[file:../../kernel/s-tile-lang/objects.ss][kernel/s-tile-lang/objects.ss]] (registered as `(s-tile-lang)` in `init.ss`; Yuanxu declaration [[file:../../kernel/s-tile-lang/interface.ss::STileLang][kernel/s-tile-lang/interface.ss::STileLang]], sealed scope contract [[file:../../kernel/s-tile-lang/types.ss][kernel/s-tile-lang/types.ss]]; zero parent forwarding shim). Depends solely on `:clan/poo/object` and `std/contracts` (`0` kernel/runtime/server/FFI imports). Private implementation layers (never imported directly outside `kernel/s-tile-lang/`):
+  - [[file:../../kernel/s-tile-lang/lowering.ss][kernel/s-tile-lang/lowering.ss]]: 5-backend POO lowering (`MetalTileLowering.`, `CudaTileLowering.`, `RocmTileLowering.`, `AscendTileLowering.`, `VulkanTileLowering.`).
+  - [[file:../../kernel/s-tile-lang/syntax.ss][kernel/s-tile-lang/syntax.ss]]: table-driven `defrules` portable tile-IR macros (`tile-kernel-*`, `tile-ir-stmts`, `tile-args`) with macro-time vendor-token rejection.
+  - [[file:../../kernel/s-tile-lang/geometry.ss][kernel/s-tile-lang/geometry.ss]]: Lean-4-verified tile geometry algebra (`tile-layout`, `coop-copy-plan`, `mma-warp-grid`, `register-stream-plan`, `online-attention-plan`, `chunk-recurrent-plan`).
+  - [[file:../../kernel/s-tile-lang/contract.ss][kernel/s-tile-lang/contract.ss]]: symbolic dtype/operator/family vocabulary, SRAM & live-MMA physics, `tile-kernel-descriptor`, and `tile-dispatch-plan`.
+- Primary Crucible Implementation Contract: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][kernel/tile-crucible/interface.ss::TileCrucible]] (single entry [[file:../../kernel/tile-crucible.ss][kernel/tile-crucible.ss]])
+- Wave-Level 2-Resource Micro-Quantum Schedule Solver & `R2-2`/`R2-5` Gates: [[file:../../kernel/tile-crucible/wave-schedule-solver.ss][kernel/tile-crucible/wave-schedule-solver.ss]]
+- KDA 600-bit Log-Decay FP32 Stability & 256B Blind-Tape Fresh-Input Replay Gate: [[file:../../kernel/tile-crucible/kda-stability-and-replay-gate.ss][kernel/tile-crucible/kda-stability-and-replay-gate.ss]]
+- CAKE-Scored Dispatch Solver & `1,152 B` `Q4_0_GPU` 4-Op Unpack Catalog: [[file:../../kernel/tile-schedule/tile-dispatch-solver.ss][kernel/tile-schedule/tile-dispatch-solver.ss]], [[file:../../kernel/tile-pipeline/graph-ast/gpu-quant-tiles.ss][kernel/tile-pipeline/graph-ast/gpu-quant-tiles.ss]]
+- Two-Stage `AddressingTraitBase.` / `BlockGatherAddressingPrologue.` & Tile-Level `PeerDirectStoreEpilogue.`: [[file:../../kernel/tile-pipeline/tile-op-ports-and-prologue.ss][kernel/tile-pipeline/tile-op-ports-and-prologue.ss]], [[file:../../kernel/tile-pipeline/tile-op-mixins.ss][kernel/tile-pipeline/tile-op-mixins.ss]], [[file:../../kernel/tile-pipeline/tile-op-prototypes.ss][kernel/tile-pipeline/tile-op-prototypes.ss]]
+- Unified 5/5 Backend `c-node` CST Lowering & `< 1 ms` CAKE Resource Verifier: [[file:../../compiler/abi/c-ast.ss][compiler/abi/c-ast.ss]], [[file:../../compiler/abi/c/tree.ss][compiler/abi/c/tree.ss]], [[file:../../compiler/abi/c/audit.ss][compiler/abi/c/audit.ss]]
+- Bare-Metal Macro-Time `c-ast`/`c-abi` -> `c-declare` + `##c-code` Inliner & CST FFI Shims: [[file:../../compiler/abi/gvm-c-inline.ss][compiler/abi/gvm-c-inline.ss]], [[file:../../csrc/ffi-syntax.ss][csrc/ffi-syntax.ss]], [[file:../../csrc/ffi-gpu-device.ss][csrc/ffi-gpu-device.ss]]
+- Closed-Alphabet 4-Gate Synthesis Frontend & CST-First Shader Auditor: [[file:../../kernel/tile-pipeline/tile-op-spec-frontend.ss][kernel/tile-pipeline/tile-op-spec-frontend.ss]], [[file:../../kernel/tile-pipeline/gpu-ast-parser.ss][kernel/tile-pipeline/gpu-ast-parser.ss]]
+- Executable Verification Suites: [[file:../../t/yanxu/Kernel/tile-pipeline/cake-kda-muse-four-weapons-test.ss][cake-kda-muse-four-weapons-test.ss]], [[file:../../t/yanxu/Kernel/tile-pipeline/gvm-c-ast-inline-and-cst-convergence-test.ss][gvm-c-ast-inline-and-cst-convergence-test.ss]], [[file:../../t/yanxu/Kernel/tile-pipeline/fused-tile-op-blueprint-linear-dps-pbt-test.ss][fused-tile-op-blueprint-linear-dps-pbt-test.ss]]
+- SysML v2 Structural Package: =FusedTileOpAbstraction= (plus =FusedTileOpAbstraction=, =KontinuumShannonEntropyBpatRedBlue=)
+
+** 31.02.30 Mechanized Formal Evidence & Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-31-02-30
+:END:
+
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActiveWeightProbe.lean][ActiveWeightProbe.lean]]
+- [[file:../../dev/proofs/lean/EpistemicMvccThreeAxiomsRedBlueSafety.lean][EpistemicMvccThreeAxiomsRedBlueSafety.lean]]
+- [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]]
+- [[file:../../dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean][ShannonBoundaryCapacityAndAntiHackingSafety.lean]]
+- [[file:../../dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean][ShannonEntropyBpatRedBlueSafety.lean]]
+- [[file:../../dev/proofs/lean/StrictGateUpFusion.lean][StrictGateUpFusion.lean]]
+- [[file:../../dev/proofs/lean/TileGeometryAlgebraSafety.lean][TileGeometryAlgebraSafety.lean]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/weight_window_decisions.qnt][weight_window_decisions.qnt]]
+- [[file:../../dev/proofs/quint/fused_tile_op_blueprint_linear_dps_spec.qnt][fused_tile_op_blueprint_linear_dps_spec.qnt]]
+- [[file:../../dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning.qnt][shannon_boundary_open_tuning.qnt]]
+- [[file:../../dev/proofs/quint/tile_geometry_algebra_spec.qnt][tile_geometry_algebra_spec.qnt]]

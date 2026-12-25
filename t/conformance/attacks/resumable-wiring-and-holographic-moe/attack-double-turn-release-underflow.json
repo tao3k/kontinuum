@@ -1,0 +1,7 @@
+{
+  "expectRejected": true,
+  "states": [
+    { "action": "turnReleaseOnce", "alreadyReleased": true, "activeTurns": 0, "forbidTurnsLt": 0 },
+    { "action": "turnReleaseOnce", "alreadyReleased": true, "activeTurns": 1, "expectTurns": 1 }
+  ]
+}

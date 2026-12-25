@@ -1,0 +1,36 @@
+{
+  "name": "compiler-exec-capability-contract-and-dispatch-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_exec_capability_contract_and_dispatch_safety_spec.qnt",
+  "main": "compiler_exec_capability_contract_and_dispatch_safety_spec",
+  "sources": [
+    "std/contracts/compiler-exec-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextSlices < 0 or nextSlices > 5 or nextScope < 0 or nextOps < dispatchedOps or nextRej < rejectedForgeries) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "compiler-exec-5slice-scope-and-dispatch-corner",
+      "predicate": "registeredSlices >= 5 and scopedDepth >= 1 and dispatchedOps >= 2 and rejectedForgeries >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-forged-slice-or-neg-arg-dispatch-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "forged-nonproc-slice-cross-slice-reg-or-neg-arg-bypass",
+      "traceFile": "dev/proofs/attacks/compiler-exec-capability-contract-and-dispatch-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

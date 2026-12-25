@@ -1,0 +1,36 @@
+{
+  "name": "profiles-platforms-universal-machine-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_platforms_universal_machine_safety_spec.qnt",
+  "main": "profiles_platforms_universal_machine_safety_spec",
+  "sources": [
+    "profiles/platforms/universal.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ac < 5 or oc < 1 or sram <= 0 or not(fr)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "five-arch-index-and-sram-corner",
+      "predicate": "archCount == 5 and opCount == 8 and coreSramBytes == 32768 and forcedReady and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-missing-arch-or-unforced",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "missing-arch-or-unforced",
+      "traceFile": "dev/proofs/attacks/profiles-platforms-universal-machine-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

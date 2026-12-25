@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "default_backend": "cpu",
+  "backends": [
+    {
+      "id": 0,
+      "name": "cpu",
+      "aliases": ["cpu", "amx", "accelerate"],
+      "vendor": "Portable",
+      "runtime_api": "C11/SIMD/POSIX",
+      "device_class": 0,
+      "os_mask": 3,
+      "supports_vmm": false,
+      "supports_0ulp": true
+    },
+    {
+      "id": 1,
+      "name": "metal",
+      "aliases": ["metal", "mps"],
+      "vendor": "Apple",
+      "runtime_api": "Metal/MSL",
+      "device_class": 2,
+      "os_mask": 2,
+      "supports_vmm": false,
+      "supports_0ulp": true
+    },
+    {
+      "id": 2,
+      "name": "cuda",
+      "aliases": ["cuda", "gpu"],
+      "vendor": "NVIDIA",
+      "runtime_api": "CUDA/cuBLAS/VMM",
+      "device_class": 1,
+      "os_mask": 1,
+      "supports_vmm": true,
+      "supports_0ulp": true
+    },
+    {
+      "id": 3,
+      "name": "rocm",
+      "aliases": ["rocm", "hip"],
+      "vendor": "AMD",
+      "runtime_api": "ROCm/HIP/rocBLAS",
+      "device_class": 1,
+      "os_mask": 1,
+      "supports_vmm": true,
+      "supports_0ulp": true
+    },
+    {
+      "id": 4,
+      "name": "vulkan",
+      "aliases": ["vulkan"],
+      "vendor": "Khronos",
+      "runtime_api": "Vulkan Compute",
+      "device_class": 2,
+      "os_mask": 1,
+      "supports_vmm": false,
+      "supports_0ulp": true
+    },
+    {
+      "id": 5,
+      "name": "ascend",
+      "aliases": ["ascend", "cann", "npu", "huawei"],
+      "vendor": "Huawei",
+      "runtime_api": "CANN/AscendCL",
+      "device_class": 3,
+      "os_mask": 1,
+      "supports_vmm": true,
+      "supports_0ulp": true
+    }
+  ]
+}

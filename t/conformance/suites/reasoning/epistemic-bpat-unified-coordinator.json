@@ -1,0 +1,34 @@
+{
+  "name": "epistemic-bpat-unified-coordinator",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "ics_unified_beyond_bandwidth_closure_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-bpat-unified-coordinator.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-bpat-unified-coordinator-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "unified-beyond-bandwidth-fanout-hydration-and-wave-corner",
+      "predicate": "fanoutsCompleted >= 1 and coldHydrationsSeeded >= 1 and beyondBandwidthWaves >= 1 and coldFloorB1Waves >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "unified-beyond-bandwidth-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unified-bpat-unconfined-moe-and-crossmodel-counterexample"
+    }
+  ]
+}

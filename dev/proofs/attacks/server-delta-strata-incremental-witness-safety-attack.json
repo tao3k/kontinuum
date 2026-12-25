@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "refKind": 1,
+        "bodyBytes": 64,
+        "domainTag": 1,
+        "httpCode": 200,
+        "routeSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_dotdot_or_oversize",
+      "state": {
+        "refKind": 0,
+        "bodyBytes": 70000,
+        "domainTag": 0,
+        "httpCode": 413,
+        "routeSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

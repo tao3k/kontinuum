@@ -1,0 +1,36 @@
+{
+  "name": "program-ir-budget-rollback-and-verifier-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/program_ir_budget_rollback_and_verifier_safety_spec.qnt",
+  "main": "program_ir_budget_rollback_and_verifier_safety_spec",
+  "sources": [
+    "compiler/program-ir/core.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextToks < 0 or nextToks > maxTokens or nextRewinds < 0 or nextRewinds > maxRewinds or nextSaved < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "program-ir-budget-cow-and-rollback-corner",
+      "predicate": "usedTokens >= 32 and maxBranches >= 4 and savedPrefixBlocks >= 6 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-eval-injection-neg-budget-or-inf-margin-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "rlvr-eval-injection-neg-budget-or-inf-margin-bypass",
+      "traceFile": "dev/proofs/attacks/program-ir-budget-rollback-and-verifier-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

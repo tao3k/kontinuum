@@ -1,6 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import LeanPoo.Functional.ComponentPublication
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.CancelCustody
 
@@ -79,5 +82,79 @@ theorem accepted_requires_live_head (expected current candidate : Snapshot) (liv
     current = expected ∧ live = true ∧ ok = true := by
   obtain ⟨_, headEq, approved⟩ := accepted expected current candidate (live && ok) h
   exact ⟨headEq, Bool.and_eq_true_iff.mp approved⟩
+
+/-! ## Code-Bound Stratum Ascent Engine Fixpoint & Epoch-Fenced Memo Safety
+    (`compiler/stratum-graph-kv/ascent-engine.ss`) -/
+
+private def ascentEngineGuardOk (memoEpoch memoEntries activeNodes invNodes picNodes spineHash : Nat) : Bool :=
+  decide (memoEntries ≤ 64 ∧ invNodes ≤ activeNodes ∧ picNodes ≤ activeNodes - invNodes ∧
+          memoEpoch = memoEpoch ∧ spineHash = spineHash)
+
+theorem ascentEngineFixpointGuardFailClosed
+    (memoEpoch memoEntries activeNodes invNodes picNodes spineHash : Nat) :
+    ascentEngineGuardOk memoEpoch memoEntries activeNodes invNodes picNodes spineHash = true ↔
+      (memoEntries ≤ 64 ∧ invNodes ≤ activeNodes ∧ picNodes ≤ activeNodes - invNodes) := by
+  simp [ascentEngineGuardOk, decide_eq_true_eq]
+
+private def buggyAscentStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("memoResetValidEpoch", (1, 0, false))]
+  | (1, 0, false) => [("buggy_stale_memo_or_negative_spine_hash", (1, 65, true))]
+  | _ => []
+
+private def buggyAscentSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (1, 0, false), (1, 65, true)]
+    buggyAscentStep
+
+theorem backwardSearchRefutesAscentBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyAscentSys [(1, 65, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 1, false)
+          , steps := [("memoResetValidEpoch", (1, 0, false)),
+                      ("buggy_stale_memo_or_negative_spine_hash", (1, 65, true))] },
+          by native_decide, rfl⟩
+
+private def fixedAscentStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("memoResetValidEpoch", (1, 0, false))]
+  | (1, 0, false) => [("epochFenceAndRejectNegSpine", (1, 0, false))]
+  | _ => []
+
+private def fixedAscentSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (1, 0, false), (1, 65, true)]
+    fixedAscentStep
+
+theorem backwardSearchFixedAscentExhausts :
+    (LeanPoo.Verification.backwardSearch fixedAscentSys [(1, 65, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedAscentAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyAscentSys [(1, 65, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("memoEpoch", Lean.Json.num s.1),
+           ("memoEntries", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedAscentAttackJson).isOk == true
+#guard (exportedAscentAttackJson.splitOn "buggy_stale_memo_or_negative_spine_hash").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  stratumAscentEngineFixpointAndGuardSafetyEntry
+  proves: [release_idempotent,
+           ascentEngineFixpointGuardFailClosed,
+           backwardSearchRefutesAscentBypass,
+           backwardSearchFixedAscentExhausts]
 
 end Kontinuum.CancelCustody

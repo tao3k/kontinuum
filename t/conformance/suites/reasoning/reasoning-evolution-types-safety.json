@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_types_safety_spec.qnt",
+  "main": "reasoning_evolution_types_safety_spec",
+  "sources": [
+    "reasoning/evolution/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slots-6-and-sealed-corner",
+      "predicate": "requiredSlotCount == 5 and totalSlotCount == 6 and not(missingOrExtraSlotAdmitted) and typesSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-missing-or-extra-slot",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "missing-or-extra-slot",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

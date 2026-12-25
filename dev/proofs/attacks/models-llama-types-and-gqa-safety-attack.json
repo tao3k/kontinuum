@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "modelIdx": 2,
+        "nLayers": 32,
+        "hiddenDim": 4096,
+        "nHeads": 32,
+        "nKvHeads": 8,
+        "elemBytes": 2,
+        "kvBytesPerTok": 131072,
+        "hasQkvBias": false,
+        "hasQkNorm": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_indivisible_gqa_and_illegal_qkv_bias",
+      "state": {
+        "modelIdx": 2,
+        "nLayers": 32,
+        "hiddenDim": 4096,
+        "nHeads": 32,
+        "nKvHeads": 5,
+        "elemBytes": 3,
+        "kvBytesPerTok": 0,
+        "hasQkvBias": true,
+        "hasQkNorm": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

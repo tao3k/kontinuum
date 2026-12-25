@@ -1,0 +1,209 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.07 RFC-0007: Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification
+#+PROPERTY: ARTIFACT_CLASS rfc
+#+PROPERTY: header-args :eval never-export
+
+* 01.07 RFC-0007: Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0007
+:CUSTOM_ID: jd-01-07
+:JD_AREA: 00-09
+:JD_ID: 01.07
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumShannonEntropyBpatRedBlue
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ShannonEntropyBpat/SplitKDflashAndTreeAttentionSafety.lean
+:QUINT_SPEC: dev/proofs/quint/shannon-entropy-bpat/dflash_block_diffusion_and_tree_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CORE_FIRST_LAW :: [[id:kont-adr-0246-shannon-predictive-entropy-law-bpat][54.02 Shannon Predictive Entropy Law & BPAT Decisions]]
+- PEER_RFC_ICS :: [[id:kont-rfc-0006][01.06 RFC-0006 Inference Context System Algebra & Structural KV Hits]]
+- PEER_ARCHITECTURE :: [[file:../30-39-architecture/31.08-native-scheme-parallel-pillars-and-silicon-overlap.org::#jd-31-08-10][31.08.10 Native Scheme Parallel Pillars]]
+- CODE_CONTRACT :: [[file:../../runtime/epistemic-collapse/dflash-block-drafter.ss::DFlashBlockDrafter.][DFlashBlockDrafter.]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/epistemic-chat-session.ss::EpistemicChatSession.][EpistemicChatSession.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ShannonEntropyBpat/SplitKDflashAndTreeAttentionSafety.lean][SplitKDflashAndTreeAttentionSafety.lean]]
+:END:
+
+** 01.07.10 Core Thesis & Dimensionless Sparse-MoE Speculative Ceiling
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-10
+:END:
+
+#+begin_invariant
+Single-stream (=K = 1=) sparse-MoE speculative throughput obeys the exact renewal-reward
+identity:
+$$\text{TPS}_{K=1}(B) = \frac{\mathbb{E}[L_{\text{acc}}(B)]}{T_{\text{verify}}(B) + T_{\text{draft}}(B_d) + T_{\text{host}}}$$
+with dimensionless verify inflation $\tau(B) = T_{\text{verify}}(B) / T_1$ and observer tax
+$c_{\text{obs}} = T_{\text{draft}}(B_d) / T_1$.
+Crossing sustained =100+ tok/s= on workstation sparse-MoE models requires collapsing ALL THREE
+structural terms simultaneously while preserving =0-ULP= root-token sanctity and zero silent
+serving split-brain:
+1. Bound MoE verify inflation $\tau(B)$ from expert-union explosion ($\approx 2.6\text{--}3.0\times$ at $B=8$) down toward $\le 1.5\times$ via certified speculative expert-union confinement and matrix-unit grouped reuse;
+2. Collapse parallel block-diffusion observer cost $T_{\text{draft}}$ below $0.12 \cdot T_1$ ($< 2\text{ ms}$) with zero mid-turn horizon-switch cold-compile stalls;
+3. Feed live hardware =LogitEntropySensor.= telemetry into the unified serving spine and compose =DFlash= (1D serial collapse) with intra-request =M-Cone= (orthogonal multi-cone collapse) under one canonical build and runtime closure.
+#+end_invariant
+
+Empirical Apple Silicon Metal 3 profiling on sparse-MoE models (=30= layers, =128= experts,
+=top-k = 8=) proves why incremental governance tuning stalls at =41--72 tok/s=:
+- *Verify Expert-Union Explosion (=89.6%= of wave time)*: While =B = 1= activates =8= experts/layer
+  (=17.25 ms= on uniform =Q4_0=, =22.2 ms= on mixed =Q4_K_M=), a =B = 8= speculative verify wave
+  scatters across =~35--48= unique experts/layer, inflating =T_verify(8)= to =50--64 ms=
+  ($\tau(8) \approx 2.6\text{--}3.0\times$). With parallel independent-marginal acceptance
+  $\mathbb{E}[L_{\text{acc}}] \approx 2.6\text{--}3.6$, net gain collapses to
+  $3.56 / (2.88 + 0.32) \approx 1.11\times$.
+- *Overweight Draft Observer & Cold Horizon Stalls*: Scoring =K_fr = 49,152= vocabulary rows on
+  every draft wave reads =~96 MiB= of LM-head weights in =~75= dispatches (=5.0--11.1 ms=), and
+  unwarmed mid-turn =B_d: 8 -> 16= transitions trigger =192--320 ms= cold-compile freezes.
+- *Disconnected Closed-Loop Sensors & Runner Split-Brain*: Standalone chat sessions bypassed
+  =LogitEntropySensor.= (=live-h-valid? = #f=), left =M-Cone= disconnected from the live HTTP
+  serving spine, and drifted outside top-level =build.ss= package-bundle closure.
+
+** 01.07.20 Five Constitutional Mechanisms (=SC-1..SC-5=)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-20
+:END:
+
+1. *=SC-1= Pareto-Compact =FR-Spec= Budget & Dual-Horizon Zero-Stall Warm-Prime*:
+   Calibrate default draft shortlist width to the Shannon Pareto knee ($K_{\text{fr}} \in [8192, 16384]$,
+   cutting per-wave draft LM-head bytes $3\text{--}6\times$ while preserving $> 99\%$ top-2 coverage
+   with dynamic prompt-tail pinning) and pre-warm *both* $B_d = 8$ and $B_d = 16$ across all three
+   attention regimes (=ctx in {1, 64, 128}=) at load time so mid-turn adaptive horizon expansion
+   incurs strictly =0 ms= cold PSO/tape stalls.
+2. *=SC-2= Closed-Loop Hardware =LogitEntropySensor.= Unification*:
+   Attach =LogitEntropySensor.= uniformly across both the HTTP =idwr-mesh= spine and
+   =EpistemicChatSession.= so every decode wave publishes sanitized live Shannon entropy
+   (=live-h-valid? = #t=) into =EntropyTreeGovernor.=, enabling zero-cost (=0.00 ms=) pre-draft
+   high-surprisal gating before wasting =50--75 ms= on doomed =1/16= verify waves.
+3. *=SC-3= Two-Tier Certified MoE Speculative Verify & Matrix-Unit Grouped Reuse*:
+   Root row =0= ALWAYS executes exact =top-K= (=0-ULP= target distribution sanctity). Speculative
+   verify rows =1..B-1= execute under certificate-bounded expert-union confinement
+   (=root_experts union top_shared_experts <= U_cap=) paired with =simdgroup_matrix= grouped MoE
+   tile reuse for multi-row shared experts and K-major quantized down-projection fast paths,
+   collapsing $\tau(8)$ from $\approx 2.6\text{--}3.0\times$ toward $\le 1.5\times$.
+4. *=SC-4= Fused =S-Tile-Lang= Draft Pipeline & Hardware Overlap*:
+   Fuse DFlash's per-layer =RMSNorm+QKV=, =O+Residual+RMSNorm=, and =SwiGLU+Down= sequences in
+   =S-Tile-Lang= (cutting =~75= dispatches/wave to =~25=) and overlap async context grounding +
+   speculative draft prefetch cleanly behind GPU verify completion.
+5. *=SC-5= Single Yuanxu Serving Graph & Pure 6-Layer Hygiene*:
+   Unify interactive chat/M-Cone serving through the canonical Yuanxu =Server= module graph
+   (using native 4-tier CAS =gerbil build= and =gerbil clean= with zero custom =build.ss= hacks),
+   enforce zero upward =kernel -> runtime/reasoning= imports, and keep =std/= strictly
+   domain-agnostic and model-blind.
+
+** 01.07.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-30
+:END:
+
+*** Requirement: Zero-Stall Dual-Horizon DFlash Warm-Prime & Pareto Observer Bound (=SC-1=)
+:PROPERTIES:
+:ID: kont-rfc-0007-req-1
+:END:
+
+The DFlash block-diffusion engine SHALL pre-warm both =B_d = 8= and =B_d = 16= attention regimes
+at load time and bound steady-state draft observer overhead strictly below the Maxwell's Demon
+ceiling ($c_{\text{obs}} = T_{\text{draft}} / T_1 \le 0.15$).
+
+**** Scenario: Adaptive Horizon Expansion =B_d: 8 -> 16= Mid-Turn
+- WHEN steady-state accepted length saturates =B_d = 8= and the adaptive horizon governor expands
+  to =B_d = 16= mid-turn
+- THEN the cached diffusion tape and Metal PSOs SHALL hit with zero cold-compile stall
+  (=commit_ms < 2.0 ms=).
+
+*** Requirement: Closed-Loop Hardware Entropy Gating & Root-Exact Verify Confinement (=SC-2=, =SC-3=)
+:PROPERTIES:
+:ID: kont-rfc-0007-req-2
+:END:
+
+Every serving session SHALL feed live =LogitEntropySensor.= readings into =EntropyTreeGovernor.=
+and SHALL enforce exact =top-K= (=0-ULP=) routing on verify root row =0= under all certificates.
+
+**** Scenario: High-Surprisal Fork Under Active =LogitEntropySensor.=
+- WHEN live target entropy exceeds the pre-draft Shannon gate ($H_t > H_{\text{cap}}$)
+- THEN the engine SHALL skip GPU block-diffusion drafting at =0.00 ms= cost and execute exact
+  =B = 1= decoding with zero target-distribution distortion.
+
+*** Requirement: Single Yuanxu Serving Truth & Six-Layer Purity (=SC-5=)
+:PROPERTIES:
+:ID: kont-rfc-0007-req-3
+:END:
+
+Every interactive chat, =DFlash=, =LogitEntropySensor.=, and =M-Cone= capability SHALL execute
+through the canonical Yuanxu serving graph with zero upward =kernel -> runtime/reasoning=
+dependencies and zero model-specific fields in =std/=.
+
+**** Scenario: Layer-Boundary & Serving-Graph Audit
+- WHEN static boundary and module-graph verification runs
+- THEN =kernel/= SHALL have zero imports from =runtime/= or =reasoning/=, =std/= SHALL contain
+  zero model-specific slots, and both HTTP and interactive sessions SHALL activate identical
+  =DFlash= and =LogitEntropySensor.= paths.
+
+** 01.07.40 Verification & Formal Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-40
+:END:
+
+- Serving Graph & Hygiene: [[file:../../init.ss][init.ss]], [[file:../../dev/check-actuator-boundary.ss][dev/check-actuator-boundary.ss]]
+- Core DFlash & Verify Runtime: [[file:../../runtime/epistemic-collapse/dflash-block-drafter.ss][dflash-block-drafter.ss]], [[file:../../runtime/epistemic-collapse/dflash-ckpt-binding.ss][dflash-ckpt-binding.ss]], [[file:../../runtime/epistemic-collapse/dflash-diffusion-tapes.ss][dflash-diffusion-tapes.ss]], [[file:../../runtime/epistemic-collapse/dflash-governance-policy.ss][dflash-governance-policy.ss]], [[file:../../runtime/wavefront/gpu-weight-arena.ss][gpu-weight-arena.ss]], [[file:../../runtime/wavefront/composable-rewriter-stack.ss][composable-rewriter-stack.ss]], [[file:../../runtime/residency/epistemic-chat-session.ss][epistemic-chat-session.ss]], [[file:../../kernel/tile-pipeline/features/graph-ast/q4gpu-multiproj-and-postnorm-tiles.ss][q4gpu-multiproj-and-postnorm-tiles.ss]]
+- Lean 4 Formal Proofs: [[file:../../dev/proofs/lean/DflashDualHorizonSplitkAndSensorSafety.lean][DflashDualHorizonSplitkAndSensorSafety.lean]], [[file:../../dev/proofs/lean/InramMoeQ4GpuSplitkFrechetAndKmslSealSafety.lean][InramMoeQ4GpuSplitkFrechetAndKmslSealSafety.lean]], [[file:../../dev/proofs/lean/Q4GpuMultiProjPostRmsNormAndParetoGluSafety.lean][Q4GpuMultiProjPostRmsNormAndParetoGluSafety.lean]], [[file:../../dev/proofs/lean/DflashDemandHorizonWinsorTauAndSplitKOptSafety.lean][DflashDemandHorizonWinsorTauAndSplitKOptSafety.lean]], [[file:../../dev/proofs/lean/ShannonEntropyBpat/SplitKDflashAndTreeAttentionSafety.lean][SplitKDflashAndTreeAttentionSafety.lean]], [[file:../../dev/proofs/lean/ShannonEntropyBpat/Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean][Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean]], [[file:../../dev/proofs/lean/OverRamMidturnResidencyAndModeBRoiLaw.lean][OverRamMidturnResidencyAndModeBRoiLaw.lean]]
+- Quint State Machines: [[file:../../dev/proofs/quint/shannon-entropy-bpat/dflash_block_diffusion_and_tree_spec.qnt][dflash_block_diffusion_and_tree_spec.qnt]]
+- Executable PBT Suites: [[file:../../t/yanxu/Runtime/epistemic-collapse/dflash-dual-horizon-splitk-and-sensor-pbt-test.ss][dflash-dual-horizon-splitk-and-sensor-pbt-test.ss]], [[file:../../t/yanxu/Runtime/epistemic-collapse/inram-moe-q4gpu-splitk-frechet-and-kmsl-seal-pbt-test.ss][inram-moe-q4gpu-splitk-frechet-and-kmsl-seal-pbt-test.ss]], [[file:../../t/yanxu/Runtime/epistemic-collapse/q4gpu-multiproj-post-rmsnorm-and-pareto-glu-pbt-test.ss][q4gpu-multiproj-post-rmsnorm-and-pareto-glu-pbt-test.ss]], [[file:../../t/yanxu/Runtime/epistemic-collapse/dflash-demand-horizon-winsor-tau-and-splitk-opt-pbt-test.ss][dflash-demand-horizon-winsor-tau-and-splitk-opt-pbt-test.ss]], [[file:../../t/yanxu/Runtime/residency/overram-nd11-mtp-ro-gdn-closure-pbt-test.ss][overram-nd11-mtp-ro-gdn-closure-pbt-test.ss]], [[file:../../t/yanxu/Runtime/wavefront/prefill-roofline-and-decode-velocity-pbt-test.ss][prefill-roofline-and-decode-velocity-pbt-test.ss]]
+
+*** Lever A2 (=SC-6..SC-9=) Live Apple Silicon Metal 3 Evidence (=Gemma-4-26B-A4B= Q4_0 + DFlash)
+
+- =SC-6= (=q4gpu-arena-moe-inram-admissible?=): Unblocks =Q4GpuWeightArena.= on In-RAM Strided MoE shared-dense =Q4_0= backbones (=205= tensors, =882.69 MiB=, =30= fused =RMSNORM+GLU=, =0-ULP= bit-exact parity) while strictly rejecting Over-RAM MoE (=inram-strided? = #f=, =0 B= extra) and keeping =PersistentMegakernelVM= disabled on MoE. Cold-DRAM 30-layer dense savings: =-8.21 ms= (=B=1=), =-11.33 ms= (=B=2=), =-11.98 ms= (=B=6=), =-14.33 ms= (=B=8=).
+- =SC-7= (Split-K =nk64 >= 32=, =S = 4=): Expands =Q4_0_GPU= Split-K occupancy to under-occupied =gx64 <= 48= projections (=kv-proj= =2048x2816= and =sh-down= =2816x2112=), saving an additional =-0.86 to -0.96 ms/wave= across =B in {4, 6, 8}= with exact disjoint partition and =<= 1 MiB= scratch.
+- =SC-8= (Live Frechet-Coupled Survival): Passes =e.emp-p-ewma= from =dflash-block-drafter.ss= into =dflash-build-entropy-tree!= under the proven =<= 1.35x= calibration cap and OOD =p1 < 0.30= noise-floor guard.
+- =SC-9= (KMSL Batch Cache Seal): Seals ="mg_dflash_qk_rmsnorm_dual_b"= into =+kmsl-required-batch-symbols+=, eliminating stale-cache PSO fallback (=pso-id=119= resolved live).
+- Live E2E (=Gemma-4-26B-A4B= Q4_0 + DFlash, =BoundedKlCert.=, =UMA_FREE=83%=, =NAN=0=):
+  - Code (64 tok): =87.23--88.59 tok/s= (=38.02--43.16 ms/W=, =T/W = 3.37--3.76=, =pf = 228 ms=), up from =66.85 tok/s= (=+32.5%=).
+  - Prose (64 tok): =53.66--55.49 tok/s= (=38.48--42.72 ms/W=, =T/W = 2.06--2.37=, =pf = 238--269 ms=), up from =41.91--48.45 tok/s=.
+  - Verify =T(B)= (=BoundedKl=): =B=1: 19.30 ms | B=2: 26.85 ms | B=4: 38.71 ms | B=6: 42.86 ms | B=8: 49.91 ms=.
+
+*** Lever A3 (=SC-10..SC-13=) Live Apple Silicon Metal 3 Evidence (=Gemma-4-26B-A4B= Q4_0 + DFlash)
+
+- =SC-10= (=Q4GpuTileMultiProjOp.= =mg_qmm_q4gpu_multi3_m8/m16= + =Q4GpuRegDualKMultiProjM1Op.= =mg_qmm_q4reg_dk_multi3_m1=): Model-blind 3-way (=Q+K+V=) and 2-way (=Q+K=) disjoint-output single-dispatch fusion (=30= fusions on =Gemma-4-26B-A4B=, eliminating =110= GPU dispatches and =55= Split-K scratch passes per verify wave at =B in [3..64]=, and =55= dispatches at =B = 1=). Isolated 30-layer cold-DRAM A/B (=379 MiB=):
+  - =B=1=: =3.88 ms= (=85= disp) -> =3.26 ms= (=30= disp, =-0.62 ms=, =+19.0%=).
+  - =B=4=: =6.89 ms= (=57.7 GB/s=, idle) -> =4.99 ms= (=79.7 GB/s=, =-1.90 ms=, =+38.1%=); under memory-bus load =23.60 ms -> 11.95 ms= (=+97.5%=).
+  - =B=6=: =5.65 ms -> 4.99 ms= (=79.7 GB/s=, idle); under load =11.99 ms -> 7.16 ms= (=+67.5%=).
+  - =B=8=: =5.72 ms -> 5.16 ms= (=77.1 GB/s=, idle); under load =8.10 ms -> 6.66 ms= (=+21.6%=).
+- =SC-11= (=SplitKReducePostRmsNormOp.= =mg_splitk_reduce_post_rmsnorm_f32=): Register-resident (=v_reg[4]=, =128 B= SRAM, =0-ULP= bit-exact to =mg_splitk_reduce_f32 + mg_rmsnorm_b/mg_rmsnorm_add_b=) fusion of =LINEAR(Q4_0) + RMSNORM / RMSNORM_ADD=, fusing all =60= =O_proj + op#8= and =Shared-Down + op#14= pairs (eliminating =60= dispatches and =60= =[B, 2816]= intermediate DRAM round-trips per wave; total =-170= dispatches/wave combined with =SC-10=).
+- =SC-12= (Dyadic-Uniform =RMSNorm+GLU= Pareto Crossover & DFlash Split-K =nk64 >= 32=): Switches wide =RMSNorm+GLU= (=nt32 >= 48=) cleanly at the exact dyadic boundary =B >= 5= (=3.97 ms -> 3.65 ms= at =B=8=, =4.07 ms -> 3.89 ms= at =B=6=) and aligns =dflash-splitk-linear-splits= floor to =nk64 >= 32=.
+- =SC-13= (KMSL Batch Cache Symbol Seal): Seals all 4 Lever A3 kernels into =+kmsl-required-batch-symbols+=; all 4 PSOs resolve live (=pso-id= 40, 41, 42, 46) with literal =0-ULP= greedy parity (=((1 1 6350) (4 1 609) (8 1 236806))=, =NAN=0=), =7/7= Yanxu PBT suites green, and Lean 4 verified with =0 sorry, 0 warnings=.
+- Live E2E under concurrent dual-worktree compile bus load (=UMA_FREE=83%=): Code =T/W = 4.27= (=W = 15= waves for 64 tokens, =eblk = 0=, =79.38 tok/s= contended -> projects =112+ tok/s= at idle =38 ms/W=).
+
+*** Lever A4 (=SC-14..SC-17=) Live Apple Silicon Metal 3 Evidence (=Gemma-4-26B-A4B= Q4_0 + DFlash)
+
+- =SC-14= (Demand-Driven =bd = 8= Initial Active Horizon): =dflash-initial-active-block-size= keeps GPU buffers allocated at =max-block-size = 16= and warm-primes both =8= and =16= while booting/resetting active =block-size = 8= and calibrating =clean-diff-ms-ewma= at =bd = 8= (~=3.92 ms= vs ~=6.8 ms=). Warmup-preserving =dflash-adaptive-diffusion-block-size= eliminates blind =obs-waves < 4= =76 ms= =B=16= burn while retaining demand-driven =8 -> 16= escalation at =sat-streak >= 3=.
+- =SC-15= (Silicon-Calibrated Double-Monotone =tau(lane, B)= Priors & Winsorized Jitter-Spike Guard): Raises underpriced =tau(0, 2)= (=1.20 -> 1.40=) and =tau(0, 16)= (=2.25 -> 3.40=) while preserving =SQ-2c= (=tau(0, 8) = 1.68 <= 1.70=); =dflash-robust-tau-obs-ratio= bounds single-wave OS/bus jitter-spike EWMA drift to =<= +5%= with exact zero bias on normal waves.
+- =SC-17= (Dyadic-Uniform Adaptive =S in {2, 4}= Split-K for =lin-post-rmsnorm=): =q4gpu-splitk-post-rmsnorm-splits= selects =S = 2= on =O_proj= at =B in {3, 4}= (=5.82 ms -> 4.45 ms=, =-1.37 ms=) and on =Shared-Down= (=nk64 = 33 < 48=) at =B in {5..16}= (=1.90 -> 1.73 ms= at =B=6=, =2.08 -> 1.99 ms= at =B=8=, halving Split-K scratch to =180 KiB=), while preserving =S = 4= on =O_proj= at =B in {5..16}= (=3.23 ms=).
+- Verification: Lean 4 =DflashDemandHorizonWinsorTauAndSplitKOptSafety.lean= (=9/9= theorems, =0 sorry, 0 warnings= under =-DwarningAsError=true=), =8/8= Yanxu PBT suites green, literal =0-ULP= greedy parity (=((1 1 6350) (4 1 609) (8 1 236806))=, =NAN=0=).
+- Live E2E under identical dual-worktree compile bus load (=UMA_FREE=80%=):
+  - Cold Turn-0 Code Warmup (32t): =43.37 -> 74.79 tok/s= (=+72.4%=, =73.78 -> 53.49 ms/W=, =T/W: 3.20 -> 4.00=, =eblk = 0=).
+  - Code (64t): =67.10 -> 77.28 tok/s= (=+15.2%=, =56.11 -> 48.72 ms/W=, =eblk: 1 -> 0=).
+  - Prose (64t): =41.76--42.43 -> 46.27--47.43 tok/s= (=+9.1%..+13.6%=, =T/W: 2.29 -> 2.67=, =eblk: 4..5 -> 0= across all runs!).
+
+*** Lever A5 (=DF-FC-BF16=, =OOPP-HC-OR= & Wave 2B Convergence) Live Apple Silicon Metal 3 & Formal Evidence
+
+- =DF-FC-BF16= (Zero-Decode-Cost Native BF16 =w-fc= Context Grounding, commit =704ea7da2=):
+  - Retains DFlash's 6-layer hidden-state context projection =w-fc= (=2816 x 16896=) in native raw BF16 (+46.7 MiB vs =Q4_0_GPU=, admitted fail-closed by =dflash-fc-bf16-admissible?= without ever squeezing =FR-Spec K_fr = 32768=) and executes =M=8= striped grounding via =mg_qmm_spec_bf16_m8= (=0= decode-loop overhead).
+  - Formal proofs: Lean 4 =DflashFcBf16GroundingPrecisionLaw.lean= (=0 sorry, 0 warnings=), Quint =dflash_fc_bf16_grounding_precision_spec.qnt= (=2,000 x 31= steps, =[ok]=), Yanxu PBT =dflash-fc-bf16-grounding-precision-pbt-test.ss= (=OK=).
+  - Live Apple Silicon (=Gemma-4-26B-A4B Q4_0=, =inram=#t, coal=#t, fc-bf16?=#t, ram-mb=424<=448, kfr=32768, bd=8, nan=0=): =CODE-DEF-BKL= =T/W = 2.78=, =s1% = 76.09%= (+58.9% =T/W= over pre-SB-18b =1.75=), =eblk = 0=, =55.14 tok/s= (=CODE-CAP8-BKL = 58.66 tok/s=, =PROSE-CAP8-BKL = 57.20 tok/s=).
+  - Idle-bus ABA =Q4GPU-AUTO= vs =Q4GPU-OFF= latency X-Ray (=Gemma-4-26B-A4B Q4_0=): =BoundedKl B=1 = 20.93 ms= (=47.78 tok/s=), =B=4 = 38.73 ms= (-22.7% vs =50.09 ms=), =B=8 = 47.60--48.84 ms= (-17%..-20% vs =57.26--61.00 ms=).
+- =OOPP-HC-OR= (Over-RAM 4-Stream HC+GDN+MoE Per-Layer OOPP Prefill & Theorem 6 Tail NVMe Conservation, commit =4c8e90cf4=):
+  - Unlocks Over-RAM per-layer =range-submit-hook= pyramidal compaction for =pyramid-hc-gdn-moe= (=Qwen4-35B-A3B=, =ns=4=, lockstep =ns*H= compaction, Layer-0+PLE warmup, active tickets =<= 3=) and preserves cohesive Over-RAM tail chunks (=split-small-tail? = #f= on =hook?= so =254= tokens stay 1 NVMe sweep instead of 3).
+  - Formal proofs: Lean 4 =OoppHcGdnMoeOverRamPyramidLaw.lean= (6 theorems, =0 sorry, 0 warnings=), Quint =oopp_hc_gdn_moe_overram_pyramid_spec.qnt= (=2,000 x 51= steps, =[ok]=), Yanxu PBT =oopp-hc-gdn-moe-overram-pyramid-pbt-test.ss= (=OK=).
+  - Live Apple Silicon (=Qwen4-35B-A3B-Uncensored-Q4_K_M=, =inram=#f, exec-path=overram-per-layer, nan=0=): =PF-512= accelerated =98.83 -> 111.40 tok/s= (=+12.7%=).
+- Wave 2B Structural Convergence (commits =ad99e9352=, =d0255215f=, =e818f4f5f= + 3-domain POO policy split):
+  - Decomposed all 4 owned => 800= LOC monoliths strictly =<= 660= LOC (=graph-dispatch-encoder.ss= =880->653= + =graph-tape-core.ss= =334=; =device-driver.ss= =1181->653= + =device-driver-state-and-guards.ss= =526=; =dflash-block-diffusion-tiles.ss= =1026->400= + =dflash-frspec-and-topk-tiles.ss= =651=; =dflash-real-ckpt-tiles.ss= =930->409= + =dflash-real-ckpt-amx-tiles.ss= =543= with =actuator-boundary.json= closure).
+  - Decomposed the 67-knob monolithic =epistemic-collapse-think-oopp-default.json= into 3 domain-scoped POO contracts (=ResidencySlabPolicyContract= [43], =ThinkOoppPolicyContract= [15], =DFlashDraftPolicyContract= [9]) composed via =record-extend= + =proto-compose= with independent fail-closed validators and zero slot drift.

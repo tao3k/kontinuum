@@ -1,0 +1,50 @@
+{
+  "name": "weight-wiring-and-attention-cert",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "weight_wiring_and_attention_cert_spec",
+  "sources": [
+    "std/algorithms/weight-wiring-and-attention-cert-policy.ss"
+  ],
+  "fault": {
+    "anchor": "(pActive == 0) and ((sGen == 0) or (cGen > sGen))",
+    "mutant": "(pActive >= 0) and ((sGen == 0) or (cGen > sGen))"
+  },
+  "adversarialGoals": [
+    {
+      "name": "weight-wiring-and-cert-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-shared-wiring-and-zero-ulp-cert-convergence",
+      "predicate": "mappedShared and certAttached and certZeroUlp and sensorAttached and advisedMb > 0",
+      "mode": "reach",
+      "step": "stepSafe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "uaf-close-during-active-prefetch"
+    },
+    {
+      "name": "prefetch-during-active-turn-or-low-ram"
+    },
+    {
+      "name": "non-zero-ulp-or-active-turn-cert-upgrade"
+    },
+    {
+      "name": "oversized-entropy-sensor-or-invalid-map"
+    },
+    {
+      "name": "safe-shared-wiring-and-cert-convergence",
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-shared-wiring-and-cert-convergence.json",
+      "expectRejected": false
+    }
+  ]
+}

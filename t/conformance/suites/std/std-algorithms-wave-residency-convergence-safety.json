@@ -1,0 +1,36 @@
+{
+  "name": "std-algorithms-wave-residency-convergence-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_algorithms_wave_residency_convergence_safety_spec.qnt",
+  "main": "std_algorithms_wave_residency_convergence_safety_spec",
+  "sources": [
+    "std/algorithms/wave-residency-convergence.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bkl-single-cb-compact-and-envelope-corner",
+      "predicate": "bklFloorQ16 == 39322 and configGen >= 2 and compactedRows >= 2 and not(zeroUlpMutationObserved) and not(swapBudgetBreachObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-ulp-mutation-or-swap-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-ulp-mutation-or-swap-budget-breach",
+      "traceFile": "dev/proofs/attacks/std-algorithms-wave-residency-convergence-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

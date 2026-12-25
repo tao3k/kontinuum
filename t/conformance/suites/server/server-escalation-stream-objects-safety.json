@@ -1,0 +1,36 @@
+{
+  "name": "server-escalation-stream-objects-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_escalation_stream_objects_safety_spec.qnt",
+  "main": "server_escalation_stream_objects_safety_spec",
+  "sources": [
+    "server/http-plane/features/escalation-stream/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slice-4-and-drain-corner",
+      "predicate": "maxSliceTokens == 4 and not(lockIoOrSliceBreachObserved) and escalationStreamSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-lock-io-or-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "lock-io-or-breach",
+      "traceFile": "dev/proofs/attacks/server-escalation-stream-objects-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

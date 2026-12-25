@@ -1,0 +1,44 @@
+{
+  "schema": "kontinuum-attack-catalog/v1",
+  "suite": "lexicographic-lcb-expert-tiering",
+  "lean_module": "dev/proofs/lean/ShannonEntropyBpat/LexicographicLcbExpertTieringLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/lexicographic_lcb_expert_tiering_spec.qnt",
+  "attacks": [
+    {
+      "id": "MULTI-ENGINE-ATTACK-01",
+      "category": "single-tau-boundary-ping-pong",
+      "theorem": "schmitt_hysteresis_refutes_single_tau_ping_pong",
+      "description": "Single-threshold tau Core/Halo splitting creates a step discontinuity causing wave-to-wave S2<->S3 teleportation at tau +/- epsilon; Schmitt-trigger double threshold (tauExit < tauEnter) creates a formal deadband eliminating boundary ping-pong."
+    },
+    {
+      "id": "MULTI-ENGINE-ATTACK-02",
+      "category": "cold-start-starvation-and-large-n-freeze",
+      "theorem": "empirical_bayes_refutes_cold_start_and_large_n_freeze",
+      "description": "Pure-online Beta posterior collapses to 0 on Turn 0 cold-start (exiling critical distant Lineage ancestors to Halo) and freezes as N -> infinity; Empirical-Bayes BoundedKl weak prior + 7/8 discounted forgetting refutes both failure modes."
+    },
+    {
+      "id": "MULTI-ENGINE-ATTACK-03",
+      "category": "homogeneous-bytes-churn-and-consensus-erasure",
+      "theorem": "consensus_invariance_and_kl_risk_cold_hysteresis_refutation",
+      "description": "Dividing LCB by static Bytes(e) cancels out within homogeneous MoE layers and allows marginally higher-LCB cold experts to churn resident slots; intra-stratum KL-risk per marginal cold transfer cost + S2a multi-engine consensus invariance strictly refutes both."
+    },
+    {
+      "id": "MULTI-ENGINE-ATTACK-04",
+      "category": "wave-lease-cbf-inversion-dred-qsbr-and-dusa-invasion",
+      "theorem": "stratum_a_cbf_dred_qsbr_and_dusa_isolation",
+      "description": "Enforces Stratum-A hard ordinal dominance: CBF h(x_t)<0 strictly preempts Wave-Lease, DRed zeroes score and requires 3-domain QSBR before reuse, and Dusa lifted-multi-world scouts never enter Tier-1."
+    },
+    {
+      "id": "MULTI-ENGINE-ATTACK-05",
+      "category": "hardcoded-absolute-capacity-and-s1-overflow",
+      "theorem": "dimensionless_tier_caps_exact_conservation",
+      "description": "Hardcoded machine constants (< 8 GiB, C_env = 29, 48 slots) fail on tight adaptive hosts and break |S0 union S1| <= C_env; dimensionless Q16 ratio partitioning guarantees f + s1 + s2 + s3 = capPerLayer and f + s1 <= capPerLayer for all Nat."
+    },
+    {
+      "id": "MULTI-ENGINE-ATTACK-06",
+      "category": "selective-leanpoo-recertification-framing",
+      "theorem": "tauEnterHotPatch_selective_recertification",
+      "description": "Hot-patching Schmitt tauEnterBp selectively invalidates only oblSchmittHysteresisDeadband via LeanPoo.Proof.closePending while preserving Conservation, CBF, 3-domain QSBR, and Maxwell Observer certificates framed."
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "dialectIdx": 0,
+        "kwCount": 71,
+        "ruleCount": 51,
+        "caseSensitive": true,
+        "selectiveGlr": true,
+        "recoveryTagValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_forged_schema_or_recovery_tag_drift",
+      "state": {
+        "dialectIdx": 99,
+        "kwCount": 0,
+        "ruleCount": 0,
+        "caseSensitive": false,
+        "selectiveGlr": false,
+        "recoveryTagValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

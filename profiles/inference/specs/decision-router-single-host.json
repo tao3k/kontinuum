@@ -1,0 +1,17 @@
+{
+  "mode": "single-host-unified",
+  "openjev-quant": "mxfp4",
+  "shared-tokenizer?": true,
+  "extra-encoder-stacks": 0,
+  "tau-escape-milli": 550,
+  "tau-up-milli": 750,
+  "tau-down-milli": 550,
+  "max-brier-delta-milli": 15,
+  "early-exit-layer": 20,
+  "early-exit-tau-milli": 880,
+  "early-exit-margin-milli": 250,
+  "prefetch-risk-tau-milli": 600,
+  "max-prefetch-mb": 512,
+  "lambda-fault": 1.0,
+  "lambda-burn": 0.25
+}

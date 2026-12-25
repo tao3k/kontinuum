@@ -1,0 +1,45 @@
+{
+  "name": "efficiency-ceiling-halting-safety",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-conv"
+  ],
+  "spec": "dev/proofs/quint/efficiency_ceiling_halting_and_circuit_breaker_safety_spec.qnt",
+  "main": "efficiency_ceiling_halting_and_circuit_breaker_safety_spec",
+  "sources": [
+    "std/contracts/roofline.ss",
+    "reasoning/evolution/features/optimizer/pareto-frontier.ss",
+    "reasoning/evolution/features/optimizer/causal-context.ss",
+    "reasoning/evolution/features/optimizer/provenance-chain.ss",
+    "reasoning/evolution/features/optimizer/causal-frontier.ss",
+    "reasoning/evolution/features/optimizer/constraint-revision.ss",
+    "reasoning/evolution/features/optimizer/silicon-law-transfer.ss",
+    "reasoning/evolution/features/optimizer/transcript-folding.ss",
+    "reasoning/evolution/features/optimizer/halt-target-envelope.ss",
+    "reasoning/evolution/features/optimizer/graph-loop-confirmation.ss",
+    "reasoning/evolution/features/optimizer/graph-loop-projection.ss",
+    "kernel/tile-crucible/s-tile-lang-champion-hotbind.ss",
+    "runtime/residency/features/idwr-span-stream/org-layer-slab-actuator.ss",
+    "runtime/residency/features/idwr-context-folding/ics-kv-memory-policy.ss",
+    "runtime/inference-context/features/structural-context-feed/context-feed.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/evolution/epistemic-graph-loop-matrix-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "live-s1-s27-adversarial-corners",
+      "predicate": "allCornersReached",
+      "mode": "reach",
+      "maxSamples": 4000,
+      "maxSteps": 700
+    },
+    {
+      "name": "efficiency-ceiling-halting-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

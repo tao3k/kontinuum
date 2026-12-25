@@ -1,0 +1,36 @@
+{
+  "name": "models-qwen-types-and-gqa-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_qwen_types_and_gqa_safety_spec.qnt",
+  "main": "models_qwen_types_and_gqa_safety_spec",
+  "sources": [
+    "models/qwen/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (hdim % nh != 0 or nh % nk != 0 or hd <= 0 or eb <= 0 or kvb <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "qwen3-variant-kv-corner",
+      "predicate": "familyGen == 3 and hiddenDim == 4096 and nHeads == 32 and nKvHeads == 8 and headDim == 128 and gqaGroup == 4 and kvElemBytes == 1 and kvBytesPerTok == 73728 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-norm-or-gqa-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "norm-or-gqa-drift",
+      "traceFile": "dev/proofs/attacks/models-qwen-types-and-gqa-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

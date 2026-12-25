@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "streamId": 0,
+        "blockIdx": 0,
+        "spanOff": 0,
+        "spanLen": 16,
+        "bufLen": 64,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_negative_stream_and_span_oob",
+      "state": {
+        "streamId": -1,
+        "blockIdx": -2,
+        "spanOff": 48,
+        "spanLen": 32,
+        "bufLen": 64,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

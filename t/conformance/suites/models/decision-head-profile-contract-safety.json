@@ -1,0 +1,36 @@
+{
+  "name": "decision-head-profile-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/decision_head_profile_contract_safety_spec.qnt",
+  "main": "decision_head_profile_contract_safety_spec",
+  "sources": [
+    "models/profile/decision-head-profile.ss"
+  ],
+  "fault": {
+    "anchor": "contractViolations' = if (dim % heads != 0) contractViolations + 1 else contractViolations,",
+    "mutant": "contractViolations' = contractViolations + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "derived-override-and-fault-accounting-corner",
+      "predicate": "explicitOverride and setDim == 256 and setHeads == 8 and faultCount >= 1 and contractViolations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-invalid-geometry-or-nonfinite-calibration",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "indivisible-heads-or-infinite-temperature-admit",
+      "traceFile": "dev/proofs/attacks/decision-head-profile-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

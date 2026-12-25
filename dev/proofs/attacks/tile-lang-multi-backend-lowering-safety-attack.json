@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-lang-multi-backend-lowering-safety",
+  "name": "negative-slot-zero-local-array-or-nonstring-backend-bypass",
+  "depth": 2,
+  "initial": {
+    "loweredCount": 1,
+    "rejectedCount": 0,
+    "lastWarpSize": 32,
+    "lastSlot": 0,
+    "unsafeLowering": false
+  },
+  "steps": [
+    {
+      "action": "lowerValidOp",
+      "state": {
+        "loweredCount": 2,
+        "rejectedCount": 0,
+        "lastWarpSize": 64,
+        "lastSlot": 4,
+        "unsafeLowering": false
+      }
+    },
+    {
+      "action": "buggy_admit_negative_slot_zero_local_array_or_bad_stride",
+      "state": {
+        "loweredCount": 3,
+        "rejectedCount": 0,
+        "lastWarpSize": 16,
+        "lastSlot": -1,
+        "unsafeLowering": true
+      }
+    }
+  ]
+}

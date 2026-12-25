@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "depth": 3,
+  "init": {
+    "pressureLvl": 0,
+    "leaseMs": 500
+  },
+  "steps": [
+    {
+      "action": "pressure-warn",
+      "state": {
+        "pressureLvl": 1,
+        "leaseMs": 250
+      }
+    },
+    {
+      "action": "pressure-high",
+      "state": {
+        "pressureLvl": 2,
+        "leaseMs": 125
+      }
+    },
+    {
+      "action": "breaker-open-unclamped-inversion",
+      "state": {
+        "pressureLvl": 3,
+        "leaseMs": 250
+      }
+    }
+  ]
+}

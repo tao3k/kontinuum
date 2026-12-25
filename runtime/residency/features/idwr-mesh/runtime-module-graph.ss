@@ -1,0 +1,930 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
+;;;
+;;; NixOS-Style Declarative Feature Module Composition for Live IDWR Serving.
+;;;
+;;; Unifies cross-module coupling across:
+;;;   - `inram-strided`        (Full-residency zero-copy 1-CB MoE)
+;;;   - `oopp-prefill`         (Pyramidal compaction + 2048 super-wave prefill)
+;;;   - `idwr-tape-prewarm`    (B=320 OOPP warm-prime + comp?=#t tape closure)
+;;;   - `idwr-context-folding` (ICS Org-GQL folding + bounded archive grounding)
+;;;   - `jacobi-lookahead`     (Unified multi-branch speculative wave driver)
+;;;   - `native-blk40-mtp`     (Zero-duplicate-weight shared-mmap GGUF MTP)
+;;;   - `dflash-speculation`   (Block-diffusion drafter, mutually exclusive with MTP)
+;;;   - `wave-cert-governor`   (BoundedKl calm prose + 0-wave ZeroUlp span guard)
+;;;   - `dynamical-stability`  (Abliterated phase-space & CJK recurrence guard)
+;;;
+;;; Bound to Shannon Information Theory formal laws:
+;;;   `dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean`
+;;;   (refuting Syntactic Roofline as a formal counterexample and proving universal
+;;;    adaptive host-budget scale invariance & sufficient-statistic folding).
+;;;
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO model-name hardcodes.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in "../bpat-wave-solver/solver.ss"
+                 create-bpat-wave-solver
+                 bpat-wave-record-telemetry!
+                 bpat-wave-solver-stats)
+        (only-in "../silence-warm/lifecycle.ss"
+                 +silence-warm-phase-idle+
+                 +silence-warm-phase-core+
+                 +silence-warm-phase-aux+
+                 +silence-warm-phase-yielded+
+                 +silence-warm-phase-ready+
+                 silence-warm-phase-should-yield?
+                 silence-warm-request-action
+                 silence-warm-perceived-wait-ms
+                 silence-warm-post-turn-resume-admissible?
+                 silence-warm-phase2-order-ttft-safe?)
+        "./thermodynamic-residency-policy.ss"
+        :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
+        (only-in :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
+                 TemporalScopeChoiceEngine.
+                 ascent-classify-lexicographic-phase-order)
+        :tao3k/kontinuum/std/protocols/syntax)
+
+(export
+  +idwr-os-floor-bps+
+  +idwr-emuu-cap-bps+
+  +idwr-emuu-max-bps+
+  +idwr-warm-headroom-bps+
+  +idwr-mtp-shared-headroom-bps+
+  +idwr-default-staging-slots+
+  +idwr-decoupled-mtp-kv-floor-mib+
+  +idwr-oopp-tail-len+
+  +idwr-cold-topology-options+
+  +silence-warm-phase-idle+
+  +silence-warm-phase-core+
+  +silence-warm-phase-aux+
+  +silence-warm-phase-yielded+
+  +silence-warm-phase-ready+
+  silence-warm-phase-should-yield?
+  silence-warm-request-action
+  silence-warm-perceived-wait-ms
+  silence-warm-post-turn-resume-admissible?
+  silence-warm-phase2-order-ttft-safe?
+  silence-warm-lossless-prime-batch
+  idwr-plan-silence-warm-enabled?
+  idwr-plan-silence-boot-autowarm?
+  idwr-plan-silence-yield-on-live-turn?
+  idwr-plan-silence-resume-after-turn?
+  idwr-plan-lexicographic-lcb-tiering?
+  idwr-plan-tiering-policy
+  idwr-plan-classify-reasoning-phase
+  idwr-plan-partition-reasoning-experts
+  adaptive-ratio-mib
+  adaptive-os-floor-mib
+  adaptive-emuu-cap-mib
+  adaptive-emuu-max-mib
+  adaptive-stage-mib
+  adaptive-warm-headroom-mib
+  thermodynamic-stratum-ledger-feasible?
+  thermodynamic-stratum-avail-for-s2-mib
+  thermodynamic-stratum-use-inram?
+  thermodynamic-stratum-stage-mib
+  thermodynamic-stratum-hot-core-mib
+  thermodynamic-stratum-cbf-margin-mib
+  idwr-expert-tile-density-min-gg-batch
+  thermodynamic-stratum-fisher-boundary-cap
+  thermodynamic-stratum-fisher-middle-cap
+  thermodynamic-stratum-fisher-layer-caps
+  thermodynamic-stratum-warm-prime-batch
+  oopp-compile-only-prewarm-required?
+  adaptive-arena-floor-mib
+  routed-full-mib-from-file-and-dense
+  quiescent-cold-stream-dflash-attach-admissible?
+  emuu-kv-lend-mib
+  elastic-pool-concurrency-cap
+  elastic-vmm-auto-admissible?
+  elastic-vmm-expected-cold-misses
+  elastic-vmm-optimal-concurrency
+  idwr-runtime-graph-hot-reload-decision
+  build-idwr-runtime-module-specs
+  resolve-idwr-runtime-module-plan
+  publish-active-idwr-runtime-module-plan!
+  active-idwr-runtime-module-plan
+  active-idwr-runtime-module-plan-gen
+  active-idwr-runtime-module-plan-history-depth
+  idwr-runtime-graph-hot-reload-check
+  idwr-runtime-graph-apply!
+  idwr-runtime-graph-rollback!
+  idwr-plan-warm-prime-batch
+  idwr-plan-effective-warm-prime-batch
+  idwr-plan-oopp-compile-only-prewarm?
+  idwr-plan-min-verify-gg-batch
+  idwr-plan-fisher-boundary-cap
+  idwr-plan-fisher-middle-cap
+  idwr-plan-prewarm-oopp-compacted?
+  idwr-plan-prefill-chunk-cap
+  idwr-plan-prewarm-moe-tmp-batch
+  idwr-plan-prewarm-token-batch-cap
+  idwr-plan-mtp-min-avail-mib
+  idwr-plan-aux-drafter-kind
+  idwr-plan-decode-cert-floor-rank
+  idwr-plan-warm-full-splitk?
+  idwr-plan-decouple-slab-cert-bridge?
+  idwr-plan-stratum2-regime
+  idwr-plan-overram-quiescent-residency?
+  idwr-plan-elastic-vmm-pool?
+  idwr-plan-vmm-lend-free-kv?
+  idwr-plan-bpat-cold-miss-prune?
+  idwr-plan-cold-tail-simd-max-load
+  idwr-plan-online-gamma-fit?
+  idwr-plan-cbf-min-os-headroom-mib
+  idwr-plan-hot-core-mib
+  idwr-plan-staging-mib
+  idwr-plan-cbf-margin-mib
+  idwr-plan-bpat-wave-solver?
+  idwr-plan-bpat-max-observer-bps
+  active-idwr-bpat-wave-solver
+  idwr-bpat-wave-solver-observe-wave!
+  idwr-bpat-wave-solver-stats
+  idwr-plan-hot-reload-safe?
+  idwr-plan->summary-alist
+  IdwrRuntimeModuleGraph.)
+
+;; Pure mathematical thermodynamic residency / Fisher-CBF / Elastic-VMM laws live in
+;; `./thermodynamic-residency-policy.ss` and are re-exported above to keep this declarative
+;; feature module graph concise (< 900 lines).
+
+;; Lock-free generational live publication cell + bounded rollback ring (`<= 16` plans).
+(def +idwr-plan-history-max+ 16)
+(def *active-idwr-runtime-plan-box* (make-atomic-box #f))
+(def *active-idwr-runtime-plan-gen* (make-atomic-fxbox 0))
+(def *active-idwr-runtime-plan-hist-box* (make-atomic-box '()))
+(def *active-idwr-runtime-plan-gate* (make-completion-fifo-gate 'idwr-runtime-plan-gate))
+
+(def (%take-at-most (xs : :list) (n : :fixnum)) => :list
+  (if (or (null? xs) (fx<= n 0))
+    '()
+    (cons (car xs) (%take-at-most (cdr xs) (fx- n 1)))))
+
+(def (publish-active-idwr-runtime-module-plan! (plan : feature-module-plan)) => :fixnum
+  (with-completion-fifo-gate *active-idwr-runtime-plan-gate*
+    (let ((prev (atomic-box-ref *active-idwr-runtime-plan-box*)))
+      (when (feature-module-plan? prev)
+        (let ((hist (atomic-box-ref *active-idwr-runtime-plan-hist-box*)))
+          (atomic-box-set! *active-idwr-runtime-plan-hist-box*
+                           (%take-at-most (cons prev hist) +idwr-plan-history-max+))))
+      (atomic-box-set! *active-idwr-runtime-plan-box* plan)
+      (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1))))
+
+(def (active-idwr-runtime-module-plan)
+  (atomic-box-ref *active-idwr-runtime-plan-box*))
+
+(def (active-idwr-runtime-module-plan-gen) => :fixnum
+  (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire)))
+
+(def (active-idwr-runtime-module-plan-history-depth) => :fixnum
+  (length (atomic-box-ref *active-idwr-runtime-plan-hist-box*)))
+
+;; Pure transport-agnostic hot-reload evaluator:
+;; returns `(values verdict active-gen plan-or-reason tainted-keys)` with ZERO HTTP status codes
+;; or wire-format JSON dicts inside `runtime/`.
+(def (idwr-runtime-graph-hot-reload-check (candidate-specs : :list))
+  (let ((cur (active-idwr-runtime-module-plan))
+        (gen (active-idwr-runtime-module-plan-gen)))
+    (if (not (feature-module-plan? cur))
+      (values 'no-active-plan gen #f '())
+      (let-values (((ok? cand) (eval-feature-module-graph candidate-specs)))
+        (if (not ok?)
+          (values 'candidate-rejected gen (feature-module-plan-error-reason cand) '())
+          (let* ((tainted (feature-module-plan-cold-tainted-keys +idwr-cold-topology-options+ cur cand))
+                 (dec     (idwr-runtime-graph-hot-reload-decision #t #t (length tainted))))
+            (values dec gen cand tainted)))))))
+
+;; Pure transport-agnostic optimistic-CAS atomic `apply!` (`elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound`):
+;; serializes shadow eval + `expected-gen` check + cold-option firewall + atomic publication + history push.
+;; Returns `(values verdict gen-after plan-or-reason tainted-keys)` — NEVER mutates active gen on failure!
+(def (idwr-runtime-graph-apply! (candidate-specs : :list)
+                                (expected-gen : :fixnum := 0)
+                                (allow-cold-switch? : :boolean := #f))
+  (with-completion-fifo-gate *active-idwr-runtime-plan-gate*
+    (let ((cur (atomic-box-ref *active-idwr-runtime-plan-box*))
+          (gen (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire))))
+      (if (not (feature-module-plan? cur))
+        (values 'no-active-plan gen #f '())
+        (let-values (((ok? cand) (eval-feature-module-graph candidate-specs)))
+          (cond
+            ((not ok?)
+             (values 'candidate-rejected gen (feature-module-plan-error-reason cand) '()))
+            ((and (fx> expected-gen 0) (not (fx= expected-gen gen)))
+             (values 'gen-conflict gen cur '()))
+            (else
+             (let ((tainted (if allow-cold-switch?
+                              '()
+                              (feature-module-plan-cold-tainted-keys +idwr-cold-topology-options+ cur cand))))
+               (if (pair? tainted)
+                 (values 'cold-option-tainted gen cand tainted)
+                 (let ((hist (atomic-box-ref *active-idwr-runtime-plan-hist-box*)))
+                   (atomic-box-set! *active-idwr-runtime-plan-hist-box*
+                                    (%take-at-most (cons cur hist) +idwr-plan-history-max+))
+                   (atomic-box-set! *active-idwr-runtime-plan-box* cand)
+                   (let ((ng (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1)))
+                     (values 'applied ng cand '()))))))))))))
+
+;; Pure transport-agnostic O(1) atomic `rollback!` (`nixos-rebuild --rollback` semantics):
+;; restores previous verified plan from bounded history ring with monotonic generation bump.
+(def (idwr-runtime-graph-rollback!)
+  (with-completion-fifo-gate *active-idwr-runtime-plan-gate*
+    (let ((hist (atomic-box-ref *active-idwr-runtime-plan-hist-box*))
+          (gen  (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire))))
+      (if (or (null? hist) (not (feature-module-plan? (car hist))))
+        (values 'no-history gen #f)
+        (let ((prev (car hist)))
+          (atomic-box-set! *active-idwr-runtime-plan-hist-box* (cdr hist))
+          (atomic-box-set! *active-idwr-runtime-plan-box* prev)
+          (let ((ng (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1)))
+            (values 'rolled-back ng prev)))))))
+
+;; Build the canonical NixOS-style list of `feature-module-spec` declarations for
+;; ANY host & model: every omitted hardware budget (`#f`) is probed live from the OS
+;; and derived via dimensionless ratios (`constant_hardcode_always_refuted`).
+(def (build-idwr-runtime-module-specs
+       inram-strided?:    (inram? : :boolean := #f)
+       elastic-vmm-pool?: (elastic-pool? #f)
+       oopp-enabled?:     (oopp? : :boolean := #t)
+       prewarm-enabled?:  (prewarm? : :boolean := #t)
+       ics-enabled?:      (ics? : :boolean := #t)
+       jacobi-enabled?:   (jacobi? : :boolean := #t)
+       has-nextn-mtp?:    (has-mtp? : :boolean := #f)
+       has-dflash-ckpt?:  (has-df? : :boolean := #f)
+       mtp-slice-mmap?:   (mtp-slice? : :boolean := #t)
+       avail-ram-mib:     (avail-opt #f)
+       swap-used-mib:     (swap-mib : :fixnum := 0)
+       delta-swapouts:    (delta-swaps : :fixnum := 0)
+       pressure-level:    (prs : :fixnum := 0)
+       abliterated?:      (ablit? : :boolean := #f)
+       mtp-min-avail-mib: (mtp-min : :fixnum := +idwr-decoupled-mtp-kv-floor-mib+)
+       default-pf-cap:    (def-pf-cap : :fixnum := 512)
+       min-gg-batch:      (min-gg : :fixnum := 8)
+       uma-ceiling-mib:   (uma-opt #f)
+       gpu-cap-mib:       (gcap-opt #f)
+       os-floor-mib:      (os-floor-opt #f)
+       cbf-min-os-headroom-mib: (cbf-os-opt #f)
+       cold-tail-host-simd-max-load: (cold-tail-max : :fixnum := 0)
+       spine-mib:         (spine-opt #f)
+       emuu-cap-mib:      (emuu-opt #f)
+       routed-full-mib:   (routed-opt #f)
+       engram-disk-mib:   (engram-m : :fixnum := 0)
+       n-layers:          (n-lays : :fixnum := 40)
+       n-experts:         (n-exps : :fixnum := 128)
+       top-k:             (tk : :fixnum := 8)
+       boundary-layers:   (b-lays : :fixnum := 4)
+       staging-slots:     (stg-slots : :fixnum := +idwr-default-staging-slots+)
+       slice-bytes:       (sbytes : :integer := 2097152)) => :list
+  (let-values (((live-tram live-avail live-gcap)
+                (if (and (fixnum? uma-opt) (fixnum? avail-opt) (fixnum? os-floor-opt))
+                  (values (:- uma-opt :fixnum) (:- avail-opt :fixnum) (if (fixnum? gcap-opt) (:- gcap-opt :fixnum) 0))
+                  (probe-live-host-uma))))
+    (let* ((uma-mib     (if (and (fixnum? uma-opt) (fx> (:- uma-opt :fixnum) 0))
+                          (:- uma-opt :fixnum) live-tram))
+           (gcap-mib    (if (and (fixnum? gcap-opt) (fx> (:- gcap-opt :fixnum) 0))
+                          (:- gcap-opt :fixnum) live-gcap))
+           (avail-mib   (if (fixnum? avail-opt) (:- avail-opt :fixnum) live-avail))
+           (os-floor    (if (and (fixnum? os-floor-opt) (fx>= (:- os-floor-opt :fixnum) 0))
+                          (:- os-floor-opt :fixnum)
+                          (adaptive-os-floor-mib uma-mib gcap-mib +idwr-os-floor-bps+)))
+           (emuu-max    (adaptive-emuu-max-mib uma-mib))
+           (emuu-m      (if (and (fixnum? emuu-opt) (fx>= (:- emuu-opt :fixnum) 0))
+                          (fxmin emuu-max (:- emuu-opt :fixnum))
+                          (adaptive-emuu-cap-mib uma-mib +idwr-emuu-cap-bps+)))
+           (spine-m     (if (and (fixnum? spine-opt) (fx>= (:- spine-opt :fixnum) 0))
+                          (:- spine-opt :fixnum)
+                          (adaptive-ratio-mib uma-mib 800)))
+           (routed-m    (if (and (fixnum? routed-opt) (fx>= (:- routed-opt :fixnum) 0))
+                          (:- routed-opt :fixnum)
+                          (fxmax 1 (:- (quotient (+ (* n-lays n-exps (max 1 sbytes)) 1048575) 1048576) :fixnum))))
+           (shared-mtp-min (adaptive-ratio-mib uma-mib +idwr-mtp-shared-headroom-bps+))
+           (eff-mtp-min (if mtp-slice?
+                          (fxmax +idwr-decoupled-mtp-kv-floor-mib+ mtp-min)
+                          shared-mtp-min))
+           (mtp-on?     (and jacobi? has-mtp? mtp-slice?
+                             (fx< prs 2)
+                             (fx>= avail-mib eff-mtp-min)))
+           (dflash-on?  (and jacobi? has-df? (not mtp-on?)))
+           ;; Adaptive CBF OS floor & cold-tail SIMD max-load (ZERO hardcoded 4096 or 1!):
+           ;; explicit caller overrides take explicit priority over adaptive derived defaults.
+           (eff-cbf-os  (if (and (fixnum? cbf-os-opt) (fx> (:- cbf-os-opt :fixnum) 0))
+                          (:- cbf-os-opt :fixnum)
+                          os-floor))
+           (elastic-on? (cond
+                          ((eq? elastic-pool? 'auto)
+                           (elastic-vmm-auto-admissible? inram? ics? delta-swaps avail-mib eff-cbf-os))
+                          (else (and (not inram?) (and elastic-pool? #t)))))
+           (capsule-on? (and (not inram?) (not elastic-on?)))
+           (eff-ct-load (if (fx> cold-tail-max 0)
+                          cold-tail-max
+                          (fxmax 1 (fxmin 8 (fxquotient (fxmax 1 (:- (quotient (+ sbytes 524287) 524288) :fixnum)) 1)))))
+           (warm-pb     (cond
+                          ((and inram? oopp?) (fxmax 320 min-gg))
+                          (inram?             (fxmax 64 min-gg))
+                          (else               4)))
+           (pf-cap      (cond
+                          (inram?
+                           (if (fx<= prs 1)
+                             (if oopp? 2048 1024)
+                             64))
+                          (else
+                           (if (fx= prs 0) def-pf-cap 64))))
+           (moe-tmp-b   (if inram? (fxmin 1024 (fxmax 64 pf-cap)) 64)))
+      (list
+      ;; 1. Core In-RAM Zero-Copy Contiguous Strided 1-CB MoE
+      (make-feature-module-spec
+        'inram-strided inram? '() '(elastic-overram-vmm-pool overram-capsule-ring)
+        `((decode-cert-floor-rank ,+feature-opt-prio-derived+ 0)
+          (prefill-chunk-cap      ,+feature-opt-prio-default+ 1024)
+          (prewarm-moe-tmp-batch  ,+feature-opt-prio-derived+ ,moe-tmp-b)
+          (prewarm-token-cap      ,+feature-opt-prio-default+ 1024)
+          (warm-prime-batch       ,+feature-opt-prio-default+ ,(fxmax 64 min-gg))
+          (warm-full-splitk       ,+feature-opt-prio-derived+ #t)
+          (decouple-slab-cert-bridge ,+feature-opt-prio-derived+ #t))
+        '())
+
+      ;; 1b. Elastic Over-RAM VMM Expert Pool (Four-Stratum continuum, EMUU-KV lending +
+      ;;     0-ULP cold-byte BPAT tree pruning + adaptive cold-tail Host SIMD split;
+      ;;     strictly adaptive OS headroom & `delta-swapouts == 0`, ZERO hardcoded 4096!).
+      (make-feature-module-spec
+        'elastic-overram-vmm-pool elastic-on? '(idwr-context-folding) '(inram-strided overram-capsule-ring)
+        `((vmm-lend-free-kv-to-experts  ,+feature-opt-prio-derived+ #t)
+          (expert-capsule-coalesce-kb   ,+feature-opt-prio-default+ 16)
+          (bpat-cold-miss-prune-tree    ,+feature-opt-prio-derived+ #t)
+          (cold-tail-host-simd-max-load ,(if (fx> cold-tail-max 0) +feature-opt-prio-explicit+ +feature-opt-prio-derived+)
+                                        ,eff-ct-load)
+          (online-gamma-concurrency-fit ,+feature-opt-prio-default+ #t)
+          (cbf-min-os-headroom-mib      ,(if (and (fixnum? cbf-os-opt) (fx> (:- cbf-os-opt :fixnum) 0))
+                                           +feature-opt-prio-explicit+ +feature-opt-prio-derived+)
+                                        ,eff-cbf-os)
+          (decode-cert-floor-rank       ,+feature-opt-prio-default+ 0)
+          (prefill-chunk-cap            ,+feature-opt-prio-default+ ,pf-cap)
+          (prewarm-moe-tmp-batch        ,+feature-opt-prio-default+ 64)
+          (prewarm-token-cap            ,+feature-opt-prio-default+ 64)
+          (warm-prime-batch             ,+feature-opt-prio-default+ 4))
+        `((cbf-zero-delta-swap-guard
+            ,(lambda (p)
+               (and (fx= delta-swaps 0)
+                    (fx>= avail-mib
+                          (:- (feature-module-plan-option p 'cbf-min-os-headroom-mib os-floor) :fixnum))))
+            "elastic-overram-vmm-pool requires delta_swapouts == 0 and live avail >= adaptive CBF OS headroom")
+          (bpat-tree-requires-context-folding
+            ,(lambda (p) (feature-module-plan-enabled? p 'idwr-context-folding))
+            "elastic-overram-vmm-pool requires idwr-context-folding to bound per-request state")))
+
+      ;; 2. Bounded Over-RAM Capsule Ring (CBF-degraded fallback when host swap/folding disallows elastic pool)
+      (make-feature-module-spec
+        'overram-capsule-ring capsule-on? '() '(inram-strided elastic-overram-vmm-pool)
+        `((decode-cert-floor-rank ,+feature-opt-prio-default+ 1)
+          (prefill-chunk-cap      ,+feature-opt-prio-default+ ,pf-cap)
+          (prewarm-moe-tmp-batch  ,+feature-opt-prio-default+ 64)
+          (prewarm-token-cap      ,+feature-opt-prio-default+ 64)
+          (warm-prime-batch       ,+feature-opt-prio-default+ 4))
+        '())
+
+      ;; 3. OOPP Pyramidal Prefill Compaction & 2048 Super-Wave Coupling
+      (make-feature-module-spec
+        'oopp-prefill oopp? '() '()
+        (if inram?
+          `((prefill-chunk-cap      ,+feature-opt-prio-derived+ ,pf-cap)
+            (prewarm-token-cap      ,+feature-opt-prio-derived+ 2048)
+            (prewarm-oopp-compacted ,+feature-opt-prio-derived+ #t)
+            (warm-prime-batch       ,+feature-opt-prio-derived+ ,warm-pb))
+          `((prewarm-oopp-compacted ,+feature-opt-prio-default+ #f)))
+        `((oopp-inram-superwave-cap
+            ,(lambda (p)
+               (let ((cap (:- (feature-module-plan-option p 'prefill-chunk-cap 64) :fixnum))
+                     (mt  (:- (feature-module-plan-option p 'prewarm-moe-tmp-batch 64) :fixnum)))
+                 (and (fx<= cap 2048) (fx<= mt 1024))))
+            "prefill-chunk-cap <= 2048 and moe-tmp-batch <= 1024")))
+
+      ;; 4. Compile-Only Zero-Recompile Tape Prewarm (coupled to In-RAM + OOPP!)
+      (make-feature-module-spec
+        'idwr-tape-prewarm prewarm? '() '()
+        `((prewarm-oopp-compacted ,+feature-opt-prio-default+ #f))
+        `((prewarm-oopp-4k-closure
+            ,(lambda (p)
+               (or (not (and (feature-module-plan-enabled? p 'inram-strided)
+                             (feature-module-plan-enabled? p 'oopp-prefill)))
+                   (and (fx> (:- (feature-module-plan-option p 'warm-prime-batch 4) :fixnum) +idwr-oopp-tail-len+)
+                        (and (feature-module-plan-option p 'prewarm-oopp-compacted #f) #t))))
+            "inram-strided + oopp-prefill requires warm-prime-batch > 256 and comp?=#t tape prewarm")))
+
+      ;; 5. ICS Org-GQL Context Folding & Bounded Salient Archive Grounding
+      (make-feature-module-spec
+        'idwr-context-folding ics? '() '()
+        `((ics-archive-max-snippets ,+feature-opt-prio-default+ 3)
+          (ics-archive-max-chars    ,+feature-opt-prio-default+ 2048))
+        `((ics-ring-floor
+            ,(lambda (p) (fx>= (:- (feature-module-plan-option p 'prefill-chunk-cap 64) :fixnum) 64))
+            "ICS context folding requires prefill-chunk-cap >= 64")))
+
+      ;; 6. Unified Jacobi / Tree-Grammar Speculative Wave Session
+      (make-feature-module-spec
+        'jacobi-lookahead jacobi? '() '()
+        `((aux-drafter-kind  ,+feature-opt-prio-default+ none)
+          (mtp-min-avail-mib ,+feature-opt-prio-default+ ,shared-mtp-min))
+        '())
+
+      ;; 7. Decoupled `bit-62` Per-Tensor Zero-Copy MMap Native `blk.40` MTP (`RED-NEG-PRDV-35A`):
+      ;;    maps strictly MTP's ~22 active tensors (0 whole-file ResidencySet wiring, ~49 MiB KV+scratch!).
+      (make-feature-module-spec
+        'native-blk40-mtp mtp-on? '(jacobi-lookahead) '(dflash-speculation)
+        `((aux-drafter-kind  ,+feature-opt-prio-derived+ native-blk40-mtp)
+          (mtp-min-avail-mib ,+feature-opt-prio-derived+ ,eff-mtp-min)
+          (mtp-slice-mmap    ,+feature-opt-prio-force+   #t)
+          (mtp-rollout-cap   ,+feature-opt-prio-derived+ 3))
+        `((mtp-slice-isolated-mmap
+            ,(lambda (p)
+               (let ((mm (:- (feature-module-plan-option p 'mtp-min-avail-mib shared-mtp-min) :fixnum)))
+                 (and (feature-module-plan-option p 'mtp-slice-mmap #f)
+                      (fx< prs 2)
+                      (fx>= mm +idwr-decoupled-mtp-kv-floor-mib+)
+                      (fx>= avail-mib mm))))
+            "native-blk40-mtp requires bit-62 slice-isolated MMap, non-critical pressure, and >= 256 MiB KV scratch")))
+
+      ;; 8. Block-Diffusion DFlash Drafter (mutually exclusive with native MTP)
+      (make-feature-module-spec
+        'dflash-speculation dflash-on? '(jacobi-lookahead) '(native-blk40-mtp)
+        `((aux-drafter-kind ,+feature-opt-prio-derived+ dflash-speculation))
+        '())
+
+      ;; 9. Closed-Loop Entropy Certificate Governor (protected spans always ZeroUlpExact = 2)
+      (make-feature-module-spec
+        'wave-cert-governor #t '() '()
+        `((protected-span-cert-rank ,+feature-opt-prio-force+ 2))
+        `((protected-span-zero-ulp
+            ,(lambda (p) (fx= (:- (feature-module-plan-option p 'protected-span-cert-rank 0) :fixnum) 2))
+            "protected spans must strictly enforce ZeroUlpExact (rank 2)")))
+
+      ;; 10. Profile-Driven Dynamical Stability (auto-enabled for abliterated/uncensored models)
+      (make-feature-module-spec
+        'dynamical-stability ablit? '() '()
+        `((abliterated-loop-guard ,+feature-opt-prio-derived+ #t))
+        '())
+
+      ;; 11. Thermodynamic-Stratum Residency & Discrete CBF (`h(x_t) >= 0`) Open-Recursion Module
+      (make-feature-module-spec
+        'thermodynamic-stratum-ledger #t '() '()
+        `((uma-ceiling-mib        ,+feature-opt-prio-default+ ,uma-mib)
+          (os-floor-mib           ,+feature-opt-prio-default+ ,os-floor)
+          (spine-mib              ,+feature-opt-prio-default+ ,spine-m)
+          (emuu-cap-mib           ,+feature-opt-prio-default+ ,emuu-m)
+          (routed-full-mib        ,+feature-opt-prio-default+ ,routed-m)
+          (engram-disk-mib        ,+feature-opt-prio-default+ ,engram-m)
+          (engram-resident-mib    ,+feature-opt-prio-force+   0)
+          (capsule-coalesce-kb    ,+feature-opt-prio-default+ 16)
+          (stratum2-regime        ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (cond
+                  ((thermodynamic-stratum-use-inram?
+                     (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
+                     (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
+                     (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
+                     (:- (feature-module-plan-option p 'emuu-cap-mib emuu-m) :fixnum)
+                     (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum))
+                   'inram-strided)
+                  ((feature-module-plan-enabled? p 'elastic-overram-vmm-pool)
+                   'elastic-overram-vmm-pool)
+                  (else
+                   'overram-capsule-ring)))))
+          (stratum2-staging-mib   ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (thermodynamic-stratum-stage-mib
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
+                  (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
+                  (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
+                  (:- (feature-module-plan-option p 'emuu-cap-mib emuu-m) :fixnum)
+                  (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum)
+                  stg-slots sbytes))))
+          (stratum2-hot-core-mib  ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (thermodynamic-stratum-hot-core-mib
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
+                  (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
+                  (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
+                  (:- (feature-module-plan-option p 'emuu-cap-mib emuu-m) :fixnum)
+                  (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum)
+                  stg-slots sbytes))))
+          (cbf-margin-mib         ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (thermodynamic-stratum-cbf-margin-mib
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
+                  (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
+                  (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
+                  (:- (feature-module-plan-option p 'emuu-cap-mib emuu-m) :fixnum)
+                  (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum)
+                  stg-slots sbytes))))
+          (min-verify-gg-batch    ,+feature-opt-prio-derived+
+           ,(idwr-expert-tile-density-min-gg-batch n-exps tk min-gg))
+          (effective-warm-prime-batch ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (thermodynamic-stratum-warm-prime-batch
+                  inram? oopp?
+                  (:- (feature-module-plan-option p 'min-verify-gg-batch min-gg) :fixnum)
+                  (:- (feature-module-plan-option p 'cbf-margin-mib 0) :fixnum)
+                  avail-mib
+                  (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum)
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)))))
+          (oopp-compile-only-prewarm ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (oopp-compile-only-prewarm-required?
+                  inram? oopp?
+                  (:- (feature-module-plan-option p 'effective-warm-prime-batch 4) :fixnum)
+                  +idwr-oopp-tail-len+))))
+          (fisher-boundary-cap    ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (let* ((hm    (:- (feature-module-plan-option p 'stratum2-hot-core-mib 0) :fixnum))
+                       (sb    (max 1 sbytes))
+                       (slots (:- (quotient (* hm 1048576) sb) :fixnum)))
+                  (thermodynamic-stratum-fisher-boundary-cap n-lays n-exps tk slots b-lays)))))
+          (fisher-middle-cap      ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (let* ((hm    (:- (feature-module-plan-option p 'stratum2-hot-core-mib 0) :fixnum))
+                       (sb    (max 1 sbytes))
+                       (slots (:- (quotient (* hm 1048576) sb) :fixnum)))
+                  (thermodynamic-stratum-fisher-middle-cap n-lays n-exps tk slots b-lays))))))
+        `((thermodynamic-stratum-cbf-no-swap
+            ,(lambda (p)
+               (let ((u (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)))
+                 (and (fx= (:- (feature-module-plan-option p 'engram-resident-mib 1) :fixnum) 0)
+                      (fx<= (:- (feature-module-plan-option p 'emuu-cap-mib (fx+ emuu-max 1)) :fixnum)
+                            (adaptive-emuu-max-mib u))
+                      (fx>= (:- (feature-module-plan-option p 'cbf-margin-mib -1) :fixnum) 0))))
+            "Thermodynamic-stratum ledger must satisfy engram-resident=0, emuu<=adaptive-emuu-max, and discrete CBF h(x_t)>=0")
+          (oopp-turn0-prewarm-closure
+            ,(lambda (p)
+               (or (not (and (feature-module-plan-enabled? p 'inram-strided)
+                             (feature-module-plan-enabled? p 'oopp-prefill)))
+                   (fx> (:- (feature-module-plan-option p 'effective-warm-prime-batch 4) :fixnum) +idwr-oopp-tail-len+)
+                   (and (feature-module-plan-option p 'oopp-compile-only-prewarm #f) #t)))
+            "inram-strided + oopp-prefill must either live-prime > 256 or run compile-only OOPP PSO prewarm")))
+
+      ;; 12. SRFI-230 + SRFI-226 Joint Concurrency-Peak & Minimax Cold-Tail BPAT Wave Solver
+      (make-feature-module-spec
+        'bpat-wave-solver #t '(thermodynamic-stratum-ledger) '()
+        `((bpat-solver-plan-word-bits   ,+feature-opt-prio-force+   60)
+          (bpat-solver-max-observer-bps ,+feature-opt-prio-derived+ 900)
+          (bpat-solver-qsbr-tri-domain  ,+feature-opt-prio-force+   #t))
+        `((bpat-solver-atomic-and-observer-law
+            ,(lambda (p)
+               (and (fx= (:- (feature-module-plan-option p 'bpat-solver-plan-word-bits 0) :fixnum) 60)
+                    (fx<= (:- (feature-module-plan-option p 'bpat-solver-max-observer-bps 10000) :fixnum) 900)
+                    (and (feature-module-plan-option p 'bpat-solver-qsbr-tri-domain #f) #t)))
+            "bpat-wave-solver requires 60-bit tear-free atomic plan word, <= 900 bps observer budget, and tri-domain QSBR")))
+
+      ;; 13. Silence Preemptible Background Warm-Up & Single-Flight Boot Coalescing
+      (make-feature-module-spec
+        'silence-background-warm #t '(thermodynamic-stratum-ledger) '()
+        `((silence-boot-autowarm        ,+feature-opt-prio-default+ #t)
+          (silence-yield-on-live-turn   ,+feature-opt-prio-force+   #t)
+          (silence-resume-after-turn    ,+feature-opt-prio-default+ #t))
+        `((silence-yield-safety
+            ,(lambda (p)
+               (and (feature-module-plan-option p 'silence-yield-on-live-turn #f) #t))
+            "silence-background-warm must yield Phase-2 optional warm whenever a live user turn arrives")))
+
+      ;; 14. Zero-Cross-Weight Lexicographic POO × Schmitt Hysteresis × Empirical-Bayes Beta-KL Tiering
+      (make-feature-module-spec
+        'lexicographic-lcb-tiering #t '(thermodynamic-stratum-ledger bpat-wave-solver) '()
+        `((lex-lcb-cbf-preempts-lease         ,+feature-opt-prio-force+   #t)
+          (lex-lcb-dusa-tier2-isolated        ,+feature-opt-prio-force+   #t)
+          (lex-lcb-dred-tri-domain-qsbr       ,+feature-opt-prio-force+   #t)
+          (lex-lcb-schmitt-hysteresis         ,+feature-opt-prio-force+   #t)
+          (lex-lcb-max-observer-bps           ,+feature-opt-prio-derived+ 900)
+          (lexicographic-lcb-tiering-policy   ,+feature-opt-prio-default+ ,LexicographicLcbTieringPolicy.))
+        `((lexicographic-lcb-safety-law
+            ,(lambda (p)
+               (let ((pol (feature-module-plan-option p 'lexicographic-lcb-tiering-policy LexicographicLcbTieringPolicy.)))
+                 (and (and (feature-module-plan-option p 'lex-lcb-cbf-preempts-lease #f) #t)
+                      (and (feature-module-plan-option p 'lex-lcb-dusa-tier2-isolated #f) #t)
+                      (and (feature-module-plan-option p 'lex-lcb-dred-tri-domain-qsbr #f) #t)
+                      (and (feature-module-plan-option p 'lex-lcb-schmitt-hysteresis #f) #t)
+                      (fx< (:- (.@ pol schmitt-tau-exit-bp) :fixnum)
+                           (:- (.@ pol schmitt-tau-enter-bp) :fixnum))
+                      (fx<= (:- (feature-module-plan-option p 'lex-lcb-max-observer-bps 10000) :fixnum) 900))))
+            "lexicographic-lcb-tiering requires CBF > Wave-Lease, Dusa Tier-2 isolation, 3-domain QSBR, strict Schmitt deadband, and <= 900 bps observer budget")))))))
+
+(def (resolve-idwr-runtime-module-plan
+       inram-strided?:    (inram? : :boolean := #f)
+       elastic-vmm-pool?: (elastic-pool? #f)
+       oopp-enabled?:     (oopp? : :boolean := #t)
+       prewarm-enabled?:  (prewarm? : :boolean := #t)
+       ics-enabled?:      (ics? : :boolean := #t)
+       jacobi-enabled?:   (jacobi? : :boolean := #t)
+       has-nextn-mtp?:    (has-mtp? : :boolean := #f)
+       has-dflash-ckpt?:  (has-df? : :boolean := #f)
+       mtp-slice-mmap?:   (mtp-slice? : :boolean := #t)
+       avail-ram-mib:     (avail-opt #f)
+       swap-used-mib:     (swap-mib : :fixnum := 0)
+       delta-swapouts:    (delta-swaps : :fixnum := 0)
+       pressure-level:    (prs : :fixnum := 0)
+       abliterated?:      (ablit? : :boolean := #f)
+       mtp-min-avail-mib: (mtp-min : :fixnum := +idwr-decoupled-mtp-kv-floor-mib+)
+       default-pf-cap:    (def-pf-cap : :fixnum := 512)
+       min-gg-batch:      (min-gg : :fixnum := 8)
+       uma-ceiling-mib:   (uma-opt #f)
+       gpu-cap-mib:       (gcap-opt #f)
+       os-floor-mib:      (os-floor-opt #f)
+       cbf-min-os-headroom-mib: (cbf-os-opt #f)
+       cold-tail-host-simd-max-load: (cold-tail-max : :fixnum := 0)
+       spine-mib:         (spine-opt #f)
+       emuu-cap-mib:      (emuu-opt #f)
+       routed-full-mib:   (routed-opt #f)
+       engram-disk-mib:   (engram-m : :fixnum := 0)
+       n-layers:          (n-lays : :fixnum := 40)
+       n-experts:         (n-exps : :fixnum := 128)
+       top-k:             (tk : :fixnum := 8)
+       boundary-layers:   (b-lays : :fixnum := 4)
+       staging-slots:     (stg-slots : :fixnum := +idwr-default-staging-slots+)
+       slice-bytes:       (sbytes : :integer := 2097152)) => feature-module-plan
+  (eval-feature-module-graph!
+    (build-idwr-runtime-module-specs
+      inram-strided?: inram?
+      elastic-vmm-pool?: elastic-pool?
+      oopp-enabled?: oopp?
+      prewarm-enabled?: prewarm?
+      ics-enabled?: ics?
+      jacobi-enabled?: jacobi?
+      has-nextn-mtp?: has-mtp?
+      has-dflash-ckpt?: has-df?
+      mtp-slice-mmap?: mtp-slice?
+      avail-ram-mib: avail-opt
+      swap-used-mib: swap-mib
+      delta-swapouts: delta-swaps
+      pressure-level: prs
+      abliterated?: ablit?
+      mtp-min-avail-mib: mtp-min
+      default-pf-cap: def-pf-cap
+      min-gg-batch: min-gg
+      uma-ceiling-mib: uma-opt
+      gpu-cap-mib: gcap-opt
+      os-floor-mib: os-floor-opt
+      cbf-min-os-headroom-mib: cbf-os-opt
+      cold-tail-host-simd-max-load: cold-tail-max
+      spine-mib: spine-opt
+      emuu-cap-mib: emuu-opt
+      routed-full-mib: routed-opt
+      engram-disk-mib: engram-m
+      n-layers: n-lays
+      n-experts: n-exps
+      top-k: tk
+      boundary-layers: b-lays
+      staging-slots: stg-slots
+      slice-bytes: sbytes)))
+
+(def (idwr-plan-warm-prime-batch (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'warm-prime-batch 4) :fixnum))
+
+(def (idwr-plan-effective-warm-prime-batch (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'effective-warm-prime-batch
+        (idwr-plan-warm-prime-batch plan)) :fixnum))
+
+(def (idwr-plan-oopp-compile-only-prewarm? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'oopp-compile-only-prewarm #f) #t))
+
+(def (idwr-plan-min-verify-gg-batch (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'min-verify-gg-batch 8) :fixnum))
+
+(def (idwr-plan-fisher-boundary-cap (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'fisher-boundary-cap 0) :fixnum))
+
+(def (idwr-plan-fisher-middle-cap (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'fisher-middle-cap 0) :fixnum))
+
+(def (idwr-plan-prewarm-oopp-compacted? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'prewarm-oopp-compacted #f) #t))
+
+(def (idwr-plan-prefill-chunk-cap (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'prefill-chunk-cap 512) :fixnum))
+
+(def (idwr-plan-prewarm-moe-tmp-batch (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'prewarm-moe-tmp-batch 64) :fixnum))
+
+(def (idwr-plan-prewarm-token-batch-cap (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'prewarm-token-cap 64) :fixnum))
+
+(def (idwr-plan-mtp-min-avail-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'mtp-min-avail-mib +idwr-decoupled-mtp-kv-floor-mib+) :fixnum))
+
+(def (idwr-plan-aux-drafter-kind (plan : feature-module-plan)) => :symbol
+  (:- (feature-module-plan-option plan 'aux-drafter-kind 'none) :symbol))
+
+(def (idwr-plan-decode-cert-floor-rank (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'decode-cert-floor-rank 1) :fixnum))
+
+;; Pure Lean-bound In-RAM Split-K prewarm decoupling (`inram_warm_full_splitk_and_hook_order_closure_sound`):
+;; returns `#t` whenever `inram-strided` is enabled OR `allow-sync-pack?` is `#t`.
+(def (idwr-plan-warm-full-splitk? (plan : feature-module-plan) (allow-sync-pack? : :boolean := #f)) => :boolean
+  (or allow-sync-pack?
+      (and (feature-module-plan-option plan 'warm-full-splitk #f) #t)))
+
+;; Pure Lean-bound In-RAM slab cert-bridge decoupling (`inram_decoupled_slab_bridge_and_dflash_tau_priors_sound`):
+;; In-RAM Strided models hold 100% of experts resident in UMA (0 Tier-2 staging copies);
+;; decoupling `slab-drv-opt` in non-thinking `BoundedKl` mode avoids 20-30x benign prose morphs,
+;; `+35` `ind-cache` misses, and `DFlash` canary starvation while keeping thinking/ZeroUlp coupled.
+(def (idwr-plan-decouple-slab-cert-bridge?
+       (plan : feature-module-plan)
+       (thinking? : :boolean := #f)
+       (caller-floor-rank : :fixnum := 0)) => :boolean
+  (and (feature-module-plan-option plan 'decouple-slab-cert-bridge #f)
+       (not thinking?)
+       (fx= caller-floor-rank 0)))
+
+(def (idwr-plan-stratum2-regime (plan : feature-module-plan)) => :symbol
+  (:- (feature-module-plan-option plan 'stratum2-regime 'overram-capsule-ring) :symbol))
+
+;; Unified Over-RAM quiescent residency regime (`SMH-2d`,
+;; `OverramResidencyWakeAndRecurrentOpenSpanLaw.lean`):
+;; admits BOTH healthy `'elastic-overram-vmm-pool` and degraded `'overram-capsule-ring`
+;; for WARM hydrated premount and post-turn quiescent promotion (skipping strictly `'inram-strided`).
+(def (idwr-plan-overram-quiescent-residency? plan) => :boolean
+  (and (feature-module-plan? plan)
+       (let ((reg (idwr-plan-stratum2-regime (:- plan feature-module-plan))))
+         (or (eq? reg 'elastic-overram-vmm-pool)
+             (eq? reg 'overram-capsule-ring)))))
+
+(def (idwr-plan-elastic-vmm-pool? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'elastic-overram-vmm-pool))
+
+(def (idwr-plan-vmm-lend-free-kv? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'vmm-lend-free-kv-to-experts #f) #t))
+
+(def (idwr-plan-bpat-cold-miss-prune? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'bpat-cold-miss-prune-tree #f) #t))
+
+(def (idwr-plan-cold-tail-simd-max-load (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'cold-tail-host-simd-max-load 0) :fixnum))
+
+(def (idwr-plan-online-gamma-fit? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'online-gamma-concurrency-fit #f) #t))
+
+(def (idwr-plan-cbf-min-os-headroom-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'cbf-min-os-headroom-mib
+        (feature-module-plan-option plan 'os-floor-mib 0)) :fixnum))
+
+(def (idwr-plan-hot-core-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'stratum2-hot-core-mib 0) :fixnum))
+
+(def (idwr-plan-staging-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'stratum2-staging-mib 0) :fixnum))
+
+(def (idwr-plan-cbf-margin-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'cbf-margin-mib 0) :fixnum))
+
+(def (idwr-plan-bpat-wave-solver? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'bpat-wave-solver))
+
+(def (idwr-plan-bpat-max-observer-bps (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'bpat-solver-max-observer-bps 900) :fixnum))
+
+(def (idwr-plan-silence-warm-enabled? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'silence-background-warm))
+
+(def (idwr-plan-silence-boot-autowarm? (plan : feature-module-plan)) => :boolean
+  (and (idwr-plan-silence-warm-enabled? plan)
+       (and (feature-module-plan-option plan 'silence-boot-autowarm #t) #t)))
+
+(def (idwr-plan-silence-yield-on-live-turn? (plan : feature-module-plan)) => :boolean
+  (and (idwr-plan-silence-warm-enabled? plan)
+       (and (feature-module-plan-option plan 'silence-yield-on-live-turn #t) #t)))
+
+(def (idwr-plan-silence-resume-after-turn? (plan : feature-module-plan)) => :boolean
+  (and (idwr-plan-silence-warm-enabled? plan)
+       (and (feature-module-plan-option plan 'silence-resume-after-turn #t) #t)))
+
+(def (idwr-plan-lexicographic-lcb-tiering? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'lexicographic-lcb-tiering))
+
+(def (idwr-plan-tiering-policy (plan : feature-module-plan))
+  (feature-module-plan-option plan 'lexicographic-lcb-tiering-policy LexicographicLcbTieringPolicy.))
+
+(def (idwr-plan-classify-reasoning-phase
+       (has-ascent-alert? : :boolean)
+       (has-lineage-cut? : :boolean)
+       (has-temporal-chain? : :boolean)
+       (has-multi-world? : :boolean)) => :symbol
+  (ascent-classify-lexicographic-phase-order
+    has-ascent-alert? has-lineage-cut? has-temporal-chain? has-multi-world?
+    engine: TemporalScopeChoiceEngine.))
+
+(def (idwr-plan-partition-reasoning-experts
+       (plan : feature-module-plan)
+       (candidates : :list)
+       (cap-per-layer : :fixnum)
+       (floor-req : :fixnum)
+       (phase-sym : :symbol)
+       (cbf-deficit-mib : :fixnum := 0))
+  (tiering-policy-partition-candidates
+    (idwr-plan-tiering-policy plan)
+    candidates cap-per-layer floor-req phase-sym cbf-deficit-mib))
+
+;; Process-scoped SRFI-230 BpatWaveSolver telemetry hub (zero-lock relaxed wave counters).
+(def *active-idwr-bpat-wave-solver* (create-bpat-wave-solver))
+
+(def (active-idwr-bpat-wave-solver)
+  *active-idwr-bpat-wave-solver*)
+
+(def (idwr-bpat-wave-solver-observe-wave!
+       (cold-misses : :fixnum) (dma-experts : :fixnum)
+       (simd-experts : :fixnum) (simd-toks : :fixnum)
+       (simd-us : :fixnum) (dma-us : :fixnum)
+       (acc-mtok : :fixnum) (obs-bytes : :fixnum := 64)) => :void
+  (bpat-wave-record-telemetry!
+    *active-idwr-bpat-wave-solver*
+    cold-misses dma-experts simd-experts simd-toks simd-us dma-us acc-mtok obs-bytes))
+
+(def (idwr-bpat-wave-solver-stats) => :list
+  (bpat-wave-solver-stats *active-idwr-bpat-wave-solver*))
+
+(def (idwr-plan-hot-reload-safe?
+       (old-plan : feature-module-plan)
+       (new-plan : feature-module-plan)) => :boolean
+  (null? (feature-module-plan-cold-tainted-keys +idwr-cold-topology-options+ old-plan new-plan)))
+
+(def (idwr-plan->summary-alist (plan : feature-module-plan)) => :list
+  `((enabled-modules . ,(feature-module-plan-enabled-ids plan))
+    (aux-drafter-kind . ,(idwr-plan-aux-drafter-kind plan))
+    (prefill-chunk-cap . ,(idwr-plan-prefill-chunk-cap plan))
+    (warm-prime-batch . ,(idwr-plan-warm-prime-batch plan))
+    (effective-warm-prime-batch . ,(idwr-plan-effective-warm-prime-batch plan))
+    (oopp-compile-only-prewarm? . ,(idwr-plan-oopp-compile-only-prewarm? plan))
+    (min-verify-gg-batch . ,(idwr-plan-min-verify-gg-batch plan))
+    (fisher-boundary-cap . ,(idwr-plan-fisher-boundary-cap plan))
+    (fisher-middle-cap . ,(idwr-plan-fisher-middle-cap plan))
+    (warm-full-splitk? . ,(idwr-plan-warm-full-splitk? plan #f))
+    (decouple-slab-cert-bridge? . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
+    (prewarm-oopp-compacted? . ,(idwr-plan-prewarm-oopp-compacted? plan))
+    (stratum2-regime . ,(idwr-plan-stratum2-regime plan))
+    (elastic-vmm-pool? . ,(idwr-plan-elastic-vmm-pool? plan))
+    (vmm-lend-free-kv? . ,(idwr-plan-vmm-lend-free-kv? plan))
+    (bpat-cold-miss-prune? . ,(idwr-plan-bpat-cold-miss-prune? plan))
+    (cold-tail-host-simd-max-load . ,(idwr-plan-cold-tail-simd-max-load plan))
+    (online-gamma-concurrency-fit? . ,(idwr-plan-online-gamma-fit? plan))
+    (cbf-min-os-headroom-mib . ,(idwr-plan-cbf-min-os-headroom-mib plan))
+    (stratum2-hot-core-mib . ,(idwr-plan-hot-core-mib plan))
+    (stratum2-staging-mib . ,(idwr-plan-staging-mib plan))
+    (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))
+    (bpat-wave-solver? . ,(idwr-plan-bpat-wave-solver? plan))
+    (bpat-max-observer-bps . ,(idwr-plan-bpat-max-observer-bps plan))
+    (silence-background-warm? . ,(idwr-plan-silence-warm-enabled? plan))
+    (silence-boot-autowarm? . ,(idwr-plan-silence-boot-autowarm? plan))
+    (silence-yield-on-live-turn? . ,(idwr-plan-silence-yield-on-live-turn? plan))
+    (silence-resume-after-turn? . ,(idwr-plan-silence-resume-after-turn? plan))
+    (lexicographic-lcb-tiering? . ,(idwr-plan-lexicographic-lcb-tiering? plan))))
+
+(.def (IdwrRuntimeModuleGraph. self [])
+  role:                   'nixos-declarative-idwr-module-graph
+  build-specs:            build-idwr-runtime-module-specs
+  resolve-plan:           resolve-idwr-runtime-module-plan
+  publish-active-plan!:   publish-active-idwr-runtime-module-plan!
+  active-plan:            active-idwr-runtime-module-plan
+  active-plan-gen:        active-idwr-runtime-module-plan-gen
+  hot-reload-check:       idwr-runtime-graph-hot-reload-check
+  warm-prime-batch:       idwr-plan-warm-prime-batch
+  effective-warm-prime-batch: idwr-plan-effective-warm-prime-batch
+  oopp-compile-only-prewarm?: idwr-plan-oopp-compile-only-prewarm?
+  min-verify-gg-batch:    idwr-plan-min-verify-gg-batch
+  fisher-boundary-cap:    idwr-plan-fisher-boundary-cap
+  fisher-middle-cap:      idwr-plan-fisher-middle-cap
+  fisher-layer-caps:      thermodynamic-stratum-fisher-layer-caps
+  prewarm-oopp-compacted?: idwr-plan-prewarm-oopp-compacted?
+  prefill-chunk-cap:      idwr-plan-prefill-chunk-cap
+  prewarm-moe-tmp-batch:  idwr-plan-prewarm-moe-tmp-batch
+  prewarm-token-batch-cap: idwr-plan-prewarm-token-batch-cap
+  mtp-min-avail-mib:      idwr-plan-mtp-min-avail-mib
+  aux-drafter-kind:       idwr-plan-aux-drafter-kind
+  decode-cert-floor-rank: idwr-plan-decode-cert-floor-rank
+  warm-full-splitk?:      idwr-plan-warm-full-splitk?
+  decouple-slab-cert-bridge?: idwr-plan-decouple-slab-cert-bridge?
+  stratum2-regime:        idwr-plan-stratum2-regime
+  hot-core-mib:           idwr-plan-hot-core-mib
+  staging-mib:            idwr-plan-staging-mib
+  cbf-margin-mib:         idwr-plan-cbf-margin-mib
+  bpat-wave-solver?:      idwr-plan-bpat-wave-solver?
+  bpat-max-observer-bps:  idwr-plan-bpat-max-observer-bps
+  silence-warm-enabled?:  idwr-plan-silence-warm-enabled?
+  silence-boot-autowarm?: idwr-plan-silence-boot-autowarm?
+  silence-yield-on-live-turn?: idwr-plan-silence-yield-on-live-turn?
+  silence-resume-after-turn?:  idwr-plan-silence-resume-after-turn?
+  lexicographic-lcb-tiering?:  idwr-plan-lexicographic-lcb-tiering?
+  tiering-policy:         idwr-plan-tiering-policy
+  classify-reasoning-phase:    idwr-plan-classify-reasoning-phase
+  partition-reasoning-experts: idwr-plan-partition-reasoning-experts
+  hot-reload-safe?:            idwr-plan-hot-reload-safe?
+  plan->summary-alist:    idwr-plan->summary-alist)

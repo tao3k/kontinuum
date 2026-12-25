@@ -1,0 +1,10 @@
+{
+  "platform-id": "universal",
+  "adaptation-tier": "universal-fallback",
+  "models-ext-id": "universal-models",
+  "ops-ext-id": "universal-ops",
+  "gemma-default-softcap": 0.0,
+  "coalesced-narrow-factor": 1.0,
+  "zero-shift-factor": 0.78,
+  "fp32-epilogue-factor": 1.03
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "familyCode": 1,
+        "chunkSeq": 0,
+        "maxBuffered": 4096,
+        "batchSize": 4,
+        "allowLockHeldIo": false,
+        "typesSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_lock_io_or_bad_chunk",
+      "state": {
+        "familyCode": 9,
+        "chunkSeq": -1,
+        "maxBuffered": 4,
+        "batchSize": 8,
+        "allowLockHeldIo": true,
+        "typesSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

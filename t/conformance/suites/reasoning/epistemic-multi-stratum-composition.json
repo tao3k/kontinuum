@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-multi-stratum-composition",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "ics_multi_stratum_virtual_emmu_kv_composition_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-multi-stratum-composition-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-multi-stratum-composition-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "multi-stratum-virtual-emmu-kv-composition-corner",
+      "predicate": "exactComposedHits >= 1 and sharedPrefixStitches >= 1 and speculativeGpuUnits == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "multi-stratum-virtual-emmu-kv-composition-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-multi-stratum-naive-raw-concat-and-stale-cone"
+    }
+  ]
+}

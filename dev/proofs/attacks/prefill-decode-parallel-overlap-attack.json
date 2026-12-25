@@ -1,0 +1,44 @@
+{
+  "schema": "kontinuum.adversarial.attack-catalog.v1",
+  "law": "PrefillDecodeParallelOverlapLaw",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/PrefillDecodeParallelOverlapLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/prefill_decode_parallel_overlap_spec.qnt",
+  "attacks": [
+    {
+      "id": "PO-1-duplicate-epistemic-seed-and-roofline-stall",
+      "category": "syntactic-roofline-serialization-and-duplicate-seeding",
+      "description": "Calling epistemic-context-bridge-seed-prompt! twice (once in %seed-context-bridge-turn! and again in pb-session-seed-tokens!) or serializing all 4 O(N) CPU corpus indexers after GPU prefill adds 356-697ms onto 4K/8K TTFT.",
+      "expected_defense": "Deduplicate epistemic-context seeding to 1 call and dispatch all 4 strictly disjoint CPU indexers across Chase-Lev WSDeque Actors overlapped with GPU prefill, awaiting strictly before Wave 1 or corpus mutation."
+    },
+    {
+      "id": "PO-1-commit-barrier-async-escape",
+      "category": "concurrency-isolation-breach",
+      "description": "Dispatching async WSDeque corpus seeding while current-commit-barrier-depth > 0 risks out-of-order visibility across transactional commit boundaries.",
+      "expected_defense": "selectCorpusSeedMode fails closed to synchronous seeding whenever commitBarrierDepth > 0."
+    },
+    {
+      "id": "PO-2-ics-fast-path-wasted-prompt-scan",
+      "category": "redundant-cpu-work-on-ttft",
+      "description": "Running %extract-query-focus, ics-extract-query-terms, and episodic-pair recording on single-turn prompts that already fit inside budget (totEst <= budget && not bigDoc) burns O(L) CPU time without influencing the returned prompt.",
+      "expected_defense": "Defer query focus/term extraction to the folding branch and guard episodic-pair recording on nt > 1 while preserving bitwise-identical return tuple and state."
+    },
+    {
+      "id": "PO-3-commit-before-roi-or-host-write-race",
+      "category": "causal-ordering-and-fifo-hazard",
+      "description": "Submitting dflash-engine-commit-wave! before ROI observation launches orphaned prefetch CBs on cooldown entry; writing frspec-ids-bid while an async FIFO repack is in-flight corrupts GPU gather indices.",
+      "expected_defense": "Enforce strict roi-observe < dflash-commit < host-record-emitted ordering and drain pending-ground-tk before any host overwrite of frspec-ids-bid."
+    },
+    {
+      "id": "PO-4-interior-anchor-miss-and-stale-cache-read",
+      "category": "frontier-prefetch-coverage-and-staleness",
+      "description": "Prefetching already-verified interior tokens v_toks[1..4] misses Wave W+1 bonus anchors; reading a frontier cache entry whose revision differs from corpus-root injects stale drafts.",
+      "expected_defense": "Extract F_next(V) = {top1(eff_vc)} U {top2(1..3)} from immutable DFlash host-toks during GPU verify, probe collapse-frontier-try-ref first on Wave W+1, and reject any stale revision."
+    },
+    {
+      "id": "PO-5-proof-object-frame-violation",
+      "category": "modular-verification-regression",
+      "description": "Patching a decode frontier slot must not silently invalidate or corrupt unrelated prefill/ICS/commit LeanPoo proof obligations.",
+      "expected_defense": "Native LeanPoo C3.linearize + Proof.closePending proves selective recertification frames unrelated slots untouched."
+    }
+  ]
+}

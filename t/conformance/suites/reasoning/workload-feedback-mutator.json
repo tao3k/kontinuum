@@ -1,0 +1,35 @@
+{
+  "name": "workload-feedback-mutator",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "federated_evolution_capacity_champion_wire_gossip_spec",
+  "sources": [
+    "reasoning/evolution/workload-feedback-mutator.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/workload-feedback-mutator-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "workload-feedback-capacity-champion-corner",
+      "predicate": "nowGen >= 1 and badWireAdmitted == false and nonUlp0Published == false and actorAlive == true",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "workload-feedback-capacity-champion-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "workload-feedback-mutator-naive-commutative-shift-and-floor-breach"
+    }
+  ]
+}

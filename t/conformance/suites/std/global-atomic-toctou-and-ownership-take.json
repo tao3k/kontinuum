@@ -1,0 +1,37 @@
+{
+  "name": "global-atomic-toctou-and-ownership-take",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_atomic_toctou_and_ownership_take_safety_spec.qnt",
+  "main": "global_atomic_toctou_and_ownership_take_safety_spec",
+  "sources": [
+    "std/ops/atomic-cell-ops.ss",
+    "std/protocols/objects.ss"
+  ],
+  "fault": {
+    "anchor": "closeCount'        = closeCount + 1,",
+    "mutant": "closeCount'        = closeCount,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "take-latch-watermark-flag-and-snap-corner",
+      "predicate": "closeCount == 1 and takeNoops >= 1 and latchWinners == 1 and highWater >= 6 and lowWater <= 85 and flagConsumes >= 1 and fsmCommits >= 2 and snapInvalidations >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-double-free-or-watermark-regression",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unlocked-toctou-double-free-race",
+      "traceFile": "dev/proofs/attacks/global-atomic-toctou-and-ownership-take-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

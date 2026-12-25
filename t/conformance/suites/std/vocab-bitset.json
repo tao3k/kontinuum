@@ -1,0 +1,37 @@
+{
+  "name": "vocab-bitset",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/dfa_lockfree_cas_lineage_mla_and_format_bounds.qnt",
+  "main": "dfa_lockfree_cas_lineage_mla_and_format_bounds",
+  "sources": [
+    "std/algorithms/vocab-bitset.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/vocab-bitset-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "dfa-vocab-fanout-corner",
+      "predicate": "fanoutEpoch >= 1 and dfaVocabMatchSafe",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "dfa-vocab-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "vocab-bitset-naive-unmasked-tail-and-nan-argmax"
+    }
+  ]
+}

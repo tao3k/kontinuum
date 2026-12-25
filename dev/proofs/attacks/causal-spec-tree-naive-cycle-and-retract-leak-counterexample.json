@@ -1,0 +1,13 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "causal-spec-tree",
+  "kind": "optimization-refinement",
+  "property": "naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert",
+  "witness": {
+    "retractSeed": 1,
+    "highExpert": 65,
+    "maxExpert": 511
+  },
+  "expected": "cycleRejectedTransitiveRetractClosedAndTheoremSixteenDisjoint",
+  "actual": "naiveSingleHopRetractLeaksDescendantAndCorruptsExpertMask"
+}

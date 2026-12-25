@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-protocols-syntax-safety",
+  "description": "Adversarial attack claiming an invalid JSON key or a fail-closed pipeline reject result was bypassed.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "macroForms": 3,
+        "pipelineSteps": 0,
+        "invalidJkeyObserved": false,
+        "rejectBypassObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_invalid_jkey_or_reject_bypass",
+      "state": {
+        "macroForms": 3,
+        "pipelineSteps": 1,
+        "invalidJkeyObserved": true,
+        "rejectBypassObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

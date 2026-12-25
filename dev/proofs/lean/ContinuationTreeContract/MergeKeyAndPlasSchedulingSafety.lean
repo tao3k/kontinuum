@@ -1,0 +1,594 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+--
+-- Unbounded Lean 4 Formal Specification & Proofs for the Continuation Execution
+-- Tree Optimization Contract (RFC 0002 Section 7):
+--   1. 6-Axis `ContinuationMergeKey` soundness (`merge_key_soundness`):
+--      identical (model/quant, prefix tokens, pure effect class, fact epoch,
+--      sampling/guard policy, 0-ULP numerical policy) => identical pure result.
+--   2. Non-interference guard (`effect_or_fact_mismatch_blocks_merge`):
+--      stateful/external effects or any axis mismatch strictly forbids merging.
+--   3. Consumer-tracked single-flight abort safety (`consumer_tracked_abort_safety`):
+--      a coalesced physical GPU task may abort iff `liveConsumers = 0`, and
+--      teardown reclaims all slabs (`liveSlabs = 0`).
+--   4. Copy-on-Write branch isolation (`cow_write_isolation_safety`):
+--      a mutating branch forks an independent private slab while preserving
+--      immutable ancestor slabs for all remaining readers.
+--   5. Task-equivalent work conservation (`task_equivalent_work_conservation`):
+--      exact accounting separating COW prefix reuse, single-flight coalescing,
+--      unique physical GPU tokens, and policy-level subtree pruning.
+--   6. Single-arm reporting consistency (`single_arm_metric_consistency`):
+--      prevents cherry-picking best metrics from different experiment arms.
+--
+-- Mirrors:
+--   - server/http-gateway/scheduler-loop.ss (`find-cross-tenant-session`,
+--     `in-flight-pin-leader?`, `find-coalesce-leader`, `sweep-req-consumers!`)
+--   - server/http-gateway/serve-types.ss (`pinned-session`, `gen-req`)
+
+import LeanPoo.Proof.Patch
+import LeanPoo.Proof.Batch
+
+namespace Kontinuum.ContinuationTreeContract
+
+open LeanPoo.Proof in
+inductive ContTreeFrameSlot where
+  | immutableAncestorSlab
+  | mutableForkSlab
+  deriving DecidableEq
+
+def ContTreeFrameSlotTy : ContTreeFrameSlot → Type
+  | .immutableAncestorSlab => Nat
+  | .mutableForkSlab => Nat
+
+open LeanPoo.Proof in
+def ContTreeFrameSlotPatch (v : Nat) : Patch ContTreeFrameSlot ContTreeFrameSlotTy :=
+  Patch.setMany [⟨ContTreeFrameSlot.mutableForkSlab, v⟩]
+
+open LeanPoo.Proof in
+theorem cont_tree_leanpoo_frame_and_batch
+    (st : State ContTreeFrameSlot ContTreeFrameSlotTy) (v : Nat)
+    (obj : ProofObject ContTreeFrameSlot ContTreeFrameSlotTy)
+    (ps : List (Patch ContTreeFrameSlot ContTreeFrameSlotTy)) :
+    (ContTreeFrameSlotPatch v).apply st .immutableAncestorSlab = st .immutableAncestorSlab ∧
+    append obj (Patch.composeAll ps) = ps.foldl append obj := by
+  have ht := Patch.setMany_touched
+    (updates := ([⟨ContTreeFrameSlot.mutableForkSlab, v⟩] : List (Sigma ContTreeFrameSlotTy)))
+  refine ⟨?_, append_composeAll obj ps⟩
+  apply (ContTreeFrameSlotPatch v).frame
+  unfold ContTreeFrameSlotPatch; rw [ht]; simp
+
+
+inductive EffectClass where
+  | pureReadOnly
+  | statefulRepair
+  | externalWrite
+  deriving DecidableEq, Repr
+
+inductive NumericalPolicy where
+  | batchInvariant0ULP
+  | nonDeterministic
+  deriving DecidableEq, Repr
+
+/-- 6-Axis Continuation Execution Tree Merge Key.
+    Code identity alone is never sufficient to merge two continuations. -/
+structure ContinuationMergeKey where
+  modelQuantId    : Nat
+  prefixTokens    : List Nat
+  effectClass     : EffectClass
+  factEpoch       : Nat
+  samplingPolicy  : Nat
+  numericalPolicy : NumericalPolicy
+  deriving DecidableEq, Repr
+
+/-- Exact runtime admission predicate for single-flight / cross-tenant merging. -/
+def canMerge (k1 k2 : ContinuationMergeKey) : Bool :=
+  decide (k1.effectClass = EffectClass.pureReadOnly) &&
+  decide (k2.effectClass = EffectClass.pureReadOnly) &&
+  decide (k1.numericalPolicy = NumericalPolicy.batchInvariant0ULP) &&
+  decide (k2.numericalPolicy = NumericalPolicy.batchInvariant0ULP) &&
+  decide (k1.modelQuantId = k2.modelQuantId) &&
+  decide (k1.prefixTokens = k2.prefixTokens) &&
+  decide (k1.factEpoch = k2.factEpoch) &&
+  decide (k1.samplingPolicy = k2.samplingPolicy)
+
+/-- Theorem 1: If `canMerge k1 k2 = true`, then `k1 = k2` across all 6 axes,
+    so any deterministic pure evaluator produces bit-exact identical outputs. -/
+theorem merge_key_soundness
+    {α : Type}
+    (evalPure : ContinuationMergeKey → α)
+    (k1 k2 : ContinuationMergeKey)
+    (hMerge : canMerge k1 k2 = true) :
+    k1 = k2 ∧ evalPure k1 = evalPure k2 := by
+  unfold canMerge at hMerge
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hMerge
+  rcases hMerge with ⟨⟨⟨⟨⟨⟨⟨he1, he2⟩, hn1⟩, hn2⟩, hm⟩, hp⟩, hf⟩, hs⟩
+  have heq : k1 = k2 := by
+    cases k1; cases k2
+    simp only at he1 he2 hn1 hn2 hm hp hf hs
+    subst hm hp hf hs
+    rw [he1, ← he2, hn1, ← hn2]
+  exact ⟨heq, congrArg evalPure heq⟩
+
+/-- Theorem 2: Non-interference guard — stateful/external effects, non-0-ULP
+    numerical policy, or any fact-epoch/prefix/model/sampling mismatch strictly
+    blocks merging (`canMerge k1 k2 = false`). -/
+theorem effect_or_fact_mismatch_blocks_merge
+    (k1 k2 : ContinuationMergeKey)
+    (hBlock :
+      k1.effectClass ≠ EffectClass.pureReadOnly ∨
+      k2.effectClass ≠ EffectClass.pureReadOnly ∨
+      k1.factEpoch ≠ k2.factEpoch ∨
+      k1.prefixTokens ≠ k2.prefixTokens ∨
+      k1.modelQuantId ≠ k2.modelQuantId ∨
+      k1.samplingPolicy ≠ k2.samplingPolicy ∨
+      k1.numericalPolicy ≠ NumericalPolicy.batchInvariant0ULP ∨
+      k2.numericalPolicy ≠ NumericalPolicy.batchInvariant0ULP) :
+    canMerge k1 k2 = false := by
+  cases h : canMerge k1 k2 with
+  | false => rfl
+  | true =>
+    unfold canMerge at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases h with ⟨⟨⟨⟨⟨⟨⟨he1, he2⟩, hn1⟩, hn2⟩, hm⟩, hp⟩, hf⟩, hs⟩
+    rcases hBlock with h1 | h2 | h3 | h4 | h5 | h6 | h7 | h8
+    · exact absurd he1 h1
+    · exact absurd he2 h2
+    · exact absurd hf h3
+    · exact absurd hp h4
+    · exact absurd hm h5
+    · exact absurd hs h6
+    · exact absurd hn1 h7
+    · exact absurd hn2 h8
+
+/-- Single-flight physical task with one leader and `liveFollowers` coalesced
+    consumers sharing one physical KV sequence (`liveSlabs`). -/
+structure SingleFlightTask where
+  leaderLive    : Bool
+  liveFollowers : Nat
+  liveSlabs     : Nat
+  deriving DecidableEq, Repr
+
+def liveConsumers (t : SingleFlightTask) : Nat :=
+  (if t.leaderLive then 1 else 0) + t.liveFollowers
+
+def canPhysicalAbort (t : SingleFlightTask) : Bool :=
+  decide (liveConsumers t = 0)
+
+def cancelLeader (t : SingleFlightTask) : SingleFlightTask :=
+  { t with leaderLive := false }
+
+def cancelOneFollower (t : SingleFlightTask) : SingleFlightTask :=
+  { t with liveFollowers := t.liveFollowers - 1 }
+
+def abortAndReclaim (t : SingleFlightTask) : SingleFlightTask :=
+  if canPhysicalAbort t then { t with liveSlabs := 0 } else t
+
+/-- Theorem 3: Consumer-tracked abort safety:
+    (a) Cancelling the leader while >= 1 follower remains live NEVER permits
+        physical abort.
+    (b) Cancelling a follower while the leader remains live NEVER permits
+        physical abort.
+    (c) Once leader and all followers cancel (`liveConsumers = 0`), physical
+        abort is enabled and reclaims all KV slabs (`liveSlabs = 0`). -/
+theorem consumer_tracked_abort_safety (t : SingleFlightTask) :
+    (t.liveFollowers > 0 → canPhysicalAbort (cancelLeader t) = false) ∧
+    (t.leaderLive = true → canPhysicalAbort (cancelOneFollower t) = false) ∧
+    (t.leaderLive = false → t.liveFollowers = 0 →
+      canPhysicalAbort t = true ∧ (abortAndReclaim t).liveSlabs = 0) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hf
+    unfold canPhysicalAbort liveConsumers cancelLeader
+    simp only [Bool.false_eq_true, ↓reduceIte, Nat.zero_add, decide_eq_false_iff_not]
+    omega
+  · intro hl
+    unfold canPhysicalAbort liveConsumers cancelOneFollower
+    simp only [hl, ↓reduceIte, decide_eq_false_iff_not]
+    omega
+  · intro hl hf
+    have hAbort : canPhysicalAbort t = true := by
+      unfold canPhysicalAbort liveConsumers
+      simp [hl, hf]
+    refine ⟨hAbort, ?_⟩
+    unfold abortAndReclaim
+    simp [hAbort]
+
+/-- Copy-on-Write slab state for an ancestor slab shared by `sharedReaders`
+    branches when one diverging branch writes a mutated tail. -/
+structure CowBranchState where
+  ancestorRefCount : Nat
+  ancestorVersion  : Nat
+  privateSlabs     : Nat
+  deriving DecidableEq, Repr
+
+def cowForkOnWrite (st : CowBranchState) : CowBranchState :=
+  { ancestorRefCount := st.ancestorRefCount - 1
+    ancestorVersion  := st.ancestorVersion
+    privateSlabs     := st.privateSlabs + 1 }
+
+/-- Theorem 4: When a diverging branch writes while `ancestorRefCount >= 2`,
+    COW isolation creates an independent private slab while preserving the
+    ancestor version and keeping `ancestorRefCount >= 1` for remaining readers. -/
+theorem cow_write_isolation_safety
+    (st : CowBranchState)
+    (hShared : st.ancestorRefCount ≥ 2) :
+    (cowForkOnWrite st).ancestorVersion = st.ancestorVersion ∧
+    (cowForkOnWrite st).ancestorRefCount ≥ 1 ∧
+    (cowForkOnWrite st).privateSlabs = st.privateSlabs + 1 := by
+  unfold cowForkOnWrite
+  dsimp only
+  refine ⟨rfl, ?_, rfl⟩
+  omega
+
+/-- Exact work-accounting ledger separating systems reuse/coalescing from
+    policy-level search-space pruning. -/
+structure WorkLedger where
+  reusedCowPrefixToks   : Nat
+  uniquePhysicalPrefill : Nat
+  uniquePhysicalDecode  : Nat
+  coalescedFollowerToks : Nat
+  prunedSubtreeToks     : Nat
+  deriving DecidableEq, Repr
+
+def actualComputedTokens (w : WorkLedger) : Nat :=
+  w.uniquePhysicalPrefill + w.uniquePhysicalDecode
+
+def logicalEquivalentTokens (w : WorkLedger) : Nat :=
+  w.reusedCowPrefixToks + actualComputedTokens w + w.coalescedFollowerToks
+
+def exhaustiveUnprunedTokens (w : WorkLedger) : Nat :=
+  logicalEquivalentTokens w + w.prunedSubtreeToks
+
+/-- Theorem 5: Task-equivalent work conservation:
+    (a) Actual physical GPU tokens never exceed logical task-equivalent tokens.
+    (b) Every token saved within a task-equivalent comparison is strictly
+        accounted for by `reusedCowPrefixToks + coalescedFollowerToks`.
+    (c) Policy-level pruning (`prunedSubtreeToks`) is strictly isolated from
+        task-equivalent logical work. -/
+theorem task_equivalent_work_conservation (w : WorkLedger) :
+    actualComputedTokens w ≤ logicalEquivalentTokens w ∧
+    logicalEquivalentTokens w - actualComputedTokens w =
+      w.reusedCowPrefixToks + w.coalescedFollowerToks ∧
+    exhaustiveUnprunedTokens w - logicalEquivalentTokens w = w.prunedSubtreeToks := by
+  simp only [actualComputedTokens, logicalEquivalentTokens, exhaustiveUnprunedTokens]
+  omega
+
+/-- Single-arm reporting discipline: metrics reported as one configuration must
+    originate from one arm identifier, never cherry-picked across arms. -/
+structure ArmMetrics where
+  armId     : Nat
+  wallMs    : Nat
+  peakSlabs : Nat
+  prefillMs : Nat
+  deriving DecidableEq, Repr
+
+structure ReportedSummary where
+  speedupArmId : Nat
+  slabArmId    : Nat
+  prefillArmId : Nat
+  deriving DecidableEq, Repr
+
+def singleArmConsistent (r : ReportedSummary) : Prop :=
+  r.speedupArmId = r.slabArmId ∧ r.slabArmId = r.prefillArmId
+
+def summarizeSingleArm (a : ArmMetrics) : ReportedSummary :=
+  { speedupArmId := a.armId
+    slabArmId    := a.armId
+    prefillArmId := a.armId }
+
+/-- Theorem 6: Reporting from one arm always satisfies `singleArmConsistent`,
+    whereas mixing distinct arms (e.g. A2 speedup with A3 slabs) violates it. -/
+theorem single_arm_metric_consistency
+    (a1 a2 : ArmMetrics)
+    (hDiff : a1.armId ≠ a2.armId) :
+    singleArmConsistent (summarizeSingleArm a1) ∧
+    ¬ singleArmConsistent
+        { speedupArmId := a1.armId
+          slabArmId    := a2.armId
+          prefillArmId := a2.armId } := by
+  constructor
+  · exact ⟨rfl, rfl⟩
+  · intro hBad
+    exact hDiff hBad.1
+
+/-- Bounded TTL immutable result-cache lookup predicate guarded by 6-axis
+    `ContinuationMergeKey`, live TTL (`now < expireMs`), and current `factEpoch`. -/
+structure MemoCacheEntry where
+  key      : ContinuationMergeKey
+  expireMs : Nat
+  deriving DecidableEq, Repr
+
+def canServeMemo (entry : MemoCacheEntry) (reqKey : ContinuationMergeKey)
+    (now curFactEpoch : Nat) : Bool :=
+  canMerge entry.key reqKey &&
+  decide (now < entry.expireMs) &&
+  decide (entry.key.factEpoch = curFactEpoch) &&
+  decide (reqKey.factEpoch = curFactEpoch)
+
+/-- Theorem 7: Epoch-guarded bounded result-cache soundness & negative-control
+    rejection:
+    (a) If `canServeMemo` returns `true`, then `entry.key = reqKey` and any
+        deterministic pure evaluator produces bit-exact identical output.
+    (b) After any resident fact-store mutation advancing `curFactEpoch > entry.key.factEpoch`
+        or after TTL expiration (`now >= entry.expireMs`), `canServeMemo` strictly
+        returns `false` (zero stale cross-epoch hits). -/
+theorem epoch_guarded_result_cache_soundness
+    {α : Type}
+    (evalPure : ContinuationMergeKey → α)
+    (entry : MemoCacheEntry)
+    (reqKey : ContinuationMergeKey)
+    (now curFactEpoch : Nat) :
+    (canServeMemo entry reqKey now curFactEpoch = true →
+      entry.key = reqKey ∧ evalPure entry.key = evalPure reqKey) ∧
+    (curFactEpoch ≠ entry.key.factEpoch ∨ now ≥ entry.expireMs →
+      canServeMemo entry reqKey now curFactEpoch = false) := by
+  constructor
+  · intro hHit
+    unfold canServeMemo at hHit
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hHit
+    exact merge_key_soundness evalPure entry.key reqKey hHit.1.1.1
+  · intro hStale
+    cases h : canServeMemo entry reqKey now curFactEpoch with
+    | false => rfl
+    | true =>
+      unfold canServeMemo at h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with ⟨⟨⟨_, hTtl⟩, hEpoch⟩, _⟩
+      rcases hStale with hMut | hExp
+      · exact absurd hEpoch.symm hMut
+      · omega
+
+/-- Append-only idempotent external-write ledger (`fact-store-commit-write!`). -/
+def commitWriteIdempotent (ledger : List Nat) (wid : Nat) : List Nat :=
+  if ledger.contains wid then ledger else wid :: ledger
+
+/-- Theorem 8: Linear external-write isolation & rollback monotonicity:
+    (a) Any continuation with `EffectClass.externalWrite` is strictly excluded
+        from merging/coalescing with any other continuation (`canMerge = false`).
+    (b) Committing a write into the ledger is strictly monotonic in length
+        (`ledger.length <= (commitWriteIdempotent ledger wid).length`), and
+        re-committing an already-committed `wid` is strictly idempotent
+        (`commitWriteIdempotent (commitWriteIdempotent ledger wid) wid =
+          commitWriteIdempotent ledger wid`), so plan rollbacks never lose or
+        duplicate committed external effects. -/
+theorem linear_external_write_isolation
+    (k1 k2 : ContinuationMergeKey)
+    (hExt : k1.effectClass = EffectClass.externalWrite ∨
+            k2.effectClass = EffectClass.externalWrite)
+    (ledger : List Nat) (wid : Nat) :
+    canMerge k1 k2 = false ∧
+    ledger.length ≤ (commitWriteIdempotent ledger wid).length ∧
+    commitWriteIdempotent (commitWriteIdempotent ledger wid) wid =
+      commitWriteIdempotent ledger wid := by
+  refine ⟨?_, ?_, ?_⟩
+  · apply effect_or_fact_mismatch_blocks_merge
+    rcases hExt with h1 | h2
+    · left; rw [h1]; decide
+    · right; left; rw [h2]; decide
+  · unfold commitWriteIdempotent
+    split
+    · exact Nat.le_refl _
+    · exact Nat.le_succ _
+  · unfold commitWriteIdempotent
+    cases h : ledger.contains wid with
+    | true => simp at h; simp [h]
+    | false => simp
+
+/-- Linearizable queue + tree-reservation admission state (`serve-types.ss`). -/
+structure AdmissionState where
+  queued   : Nat
+  reserved : Nat
+  maxQueue : Nat
+  deriving DecidableEq, Repr
+
+def admissionWithinBudget (st : AdmissionState) : Prop :=
+  st.queued + st.reserved ≤ st.maxQueue
+
+def tryAdmitSingle (st : AdmissionState) : AdmissionState × Bool :=
+  if st.queued + st.reserved < st.maxQueue then
+    ({ st with queued := st.queued + 1 }, true)
+  else
+    (st, false)
+
+def completeSingle (st : AdmissionState) : AdmissionState :=
+  { st with queued := st.queued - 1 }
+
+def tryReserveTree (st : AdmissionState) (requested : Nat) : AdmissionState × Nat :=
+  let cost := min (max 1 requested) st.maxQueue
+  if st.queued + st.reserved + cost ≤ st.maxQueue then
+    ({ st with reserved := st.reserved + cost }, cost)
+  else
+    (st, 0)
+
+def releaseTree (st : AdmissionState) (cost : Nat) : AdmissionState :=
+  { st with reserved := st.reserved - cost }
+
+/-- Theorem 9: Linearizable tree-level admission budget conservation:
+    (a) Single admission, single completion, tree reservation, and tree release
+        each preserve `queued + reserved <= maxQueue`.
+    (b) Tree reservation is strictly all-or-nothing: either full `cost` is
+        reserved (`reserved' = reserved + cost`) or the state is unchanged
+        (`reserved' = reserved`, HTTP 503 — zero half-admitted trees).
+    (c) Releasing a reserved tree restores the exact prior `reserved` count
+        (`releaseTree (tryReserveTree st req).1 cost).reserved = st.reserved`. -/
+theorem tree_admission_budget_conservation
+    (st : AdmissionState)
+    (hInv : admissionWithinBudget st)
+    (requested : Nat) :
+    admissionWithinBudget (tryAdmitSingle st).1 ∧
+    admissionWithinBudget (completeSingle st) ∧
+    admissionWithinBudget (tryReserveTree st requested).1 ∧
+    (let res := tryReserveTree st requested
+     (res.2 = 0 → res.1 = st) ∧
+     (res.2 > 0 → res.1.reserved = st.reserved + res.2) ∧
+     (releaseTree res.1 res.2).reserved = st.reserved) := by
+  unfold admissionWithinBudget at *
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold tryAdmitSingle
+    split <;> dsimp <;> omega
+  · unfold completeSingle
+    dsimp
+    omega
+  · unfold tryReserveTree
+    dsimp
+    split <;> dsimp <;> omega
+  · dsimp
+    unfold tryReserveTree releaseTree
+    dsimp
+    split
+    · refine ⟨?_, ?_, ?_⟩
+      · intro h0
+        dsimp at h0
+        cases st
+        dsimp at h0 ⊢
+        rw [h0]
+        simp
+      · intro _
+        rfl
+      · dsimp
+        omega
+    · refine ⟨?_, ?_, ?_⟩
+      · intro _
+        rfl
+      · intro hPos
+        dsimp at hPos
+        omega
+      · dsimp
+
+/-- Atomic 1-for-1 conversion of a reserved tree slot into a queued branch slot
+    (`enqueue-reserved-request!` in `serve-types.ss`), eliminating transient
+    double-counting between `reserved` and `queued`. -/
+def convertReservedToQueued (st : AdmissionState) : AdmissionState :=
+  if st.reserved > 0 then
+    { st with queued := st.queued + 1, reserved := st.reserved - 1 }
+  else
+    st
+
+/-- Theorem 10: Exact reservation-to-queue conversion conservation:
+    (a) Converting a reserved slot to a queued slot preserves the exact total
+        load (`st'.queued + st'.reserved = st.queued + st.reserved`) — strictly
+        zero double-counting!
+    (b) Consequently, `admissionWithinBudget` (`queued + reserved <= maxQueue`)
+        is unconditionally preserved across arbitrary sequences of `k` branch
+        conversions followed by releasing the remaining `cost - k` unused slots. -/
+theorem reservation_conversion_exact_conservation
+    (st : AdmissionState)
+    (hInv : admissionWithinBudget st) :
+    (convertReservedToQueued st).queued + (convertReservedToQueued st).reserved =
+      st.queued + st.reserved ∧
+    admissionWithinBudget (convertReservedToQueued st) := by
+  unfold convertReservedToQueued admissionWithinBudget at *
+  split
+  · constructor <;> dsimp <;> omega
+  · exact ⟨rfl, hInv⟩
+
+/-- Starvation-free PLAS (Program-Level Attained Service / SRPT-Aging) priority
+    score matching `plas-priority-score` in `scheduler-loop.ss`. -/
+def plasScore (estWork ageSteps : Nat) : Nat :=
+  estWork - ageSteps
+
+/-- Theorem 11: PLAS SRPT short-agent preference & unconditional starvation-freedom:
+    (a) At equal arrival (`ageSteps = 0`), a strictly shorter interactive agent
+        (`shortWork < longWork`) strictly outranks a long monolith
+        (`plasScore shortWork 0 < plasScore longWork 0`).
+    (b) Aging is monotonically non-increasing (`age1 <= age2 -> plasScore w age2 <= plasScore w age1`).
+    (c) For any finite monolith `longWork`, once `ageSteps >= longWork`, its score
+        reaches `0` and is guaranteed `<= plasScore freshWork 0` for EVERY new
+        arrival (strict bounded-wait starvation-freedom). -/
+theorem plas_aging_starvation_freedom_and_srpt
+    (shortWork longWork freshWork age1 age2 ageBound : Nat)
+    (hShort : shortWork < longWork)
+    (hAge : age1 ≤ age2)
+    (hBound : longWork ≤ ageBound) :
+    plasScore shortWork 0 < plasScore longWork 0 ∧
+    plasScore longWork age2 ≤ plasScore longWork age1 ∧
+    plasScore longWork ageBound = 0 ∧
+    plasScore longWork ageBound ≤ plasScore freshWork 0 := by
+  unfold plasScore
+  omega
+
+/-- Fast-lane headroom admission predicate (`KONTINUUM_SHORT_RESERVE_SLOTS` in
+    `scheduler-loop.ss`): un-aged monoliths (`estWork > shortThresh ∧ score > 0`)
+    are capped at `maxBatch - reserveSlots`, while short requests and fully-aged
+    monoliths (`score = 0`) may claim up to `maxBatch`. -/
+def canAdmitFastLane (curActive maxBatch reserveSlots estWork ageSteps shortThresh : Nat) : Bool :=
+  let score := plasScore estWork ageSteps
+  let fastEligible := decide (estWork ≤ shortThresh) || decide (score = 0)
+  decide (curActive < maxBatch) &&
+  (decide (reserveSlots = 0) || fastEligible || decide (curActive < maxBatch - reserveSlots))
+
+/-- Theorem 12: PLAS fast-lane bounded admission, immediate short headroom,
+    and unconditional monolith liveness:
+    (a) Whenever `canAdmitFastLane` returns `true`, `curActive + 1 <= maxBatch`.
+    (b) When un-aged monoliths saturate the long cap (`curActive = maxBatch - reserveSlots`)
+        with `0 < reserveSlots < maxBatch`, another un-aged monolith is blocked
+        (`false`) while any arriving short request (`shortWork <= shortThresh`) is
+        immediately admitted (`true`) into the open fast lane.
+    (c) Once any blocked monolith ages to `ageSteps >= longWork`, its score hits `0`
+        and `canAdmitFastLane` flips to `true` (zero starvation). -/
+theorem plas_fastlane_bounded_admission_and_liveness
+    (curActive maxBatch reserveSlots shortWork longWork ageSteps shortThresh : Nat)
+    (hResPos : 0 < reserveSlots)
+    (hResLt : reserveSlots < maxBatch)
+    (hShort : shortWork ≤ shortThresh)
+    (hLong : shortThresh < longWork) :
+    (canAdmitFastLane curActive maxBatch reserveSlots longWork ageSteps shortThresh = true →
+      curActive + 1 ≤ maxBatch) ∧
+    canAdmitFastLane (maxBatch - reserveSlots) maxBatch reserveSlots longWork 0 shortThresh = false ∧
+    canAdmitFastLane (maxBatch - reserveSlots) maxBatch reserveSlots shortWork 0 shortThresh = true ∧
+    canAdmitFastLane (maxBatch - reserveSlots) maxBatch reserveSlots longWork longWork shortThresh = true := by
+  unfold canAdmitFastLane plasScore
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hAdmit
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+    omega
+  · simp only [Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    right
+    refine ⟨⟨?_, ?_⟩, ?_⟩
+    · omega
+    · refine ⟨?_, ?_⟩ <;> omega
+    · omega
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+    constructor
+    · omega
+    · left; right; left; omega
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+    constructor
+    · omega
+    · left; right; right; omega
+
+/-- Two-request chunked-prefill wave packer (`scheduler-loop.ss` + `order-prefillers-srpf`):
+    packs the first candidate up to `chunkBudget`, then packs the second candidate
+    with the remaining budget `chunkBudget - c1`. -/
+def packPrefillTwo (firstRem secondRem chunkBudget : Nat) : Nat × Nat :=
+  let c1 := min firstRem chunkBudget
+  let c2 := min secondRem (chunkBudget - c1)
+  (c1, c2)
+
+/-- Theorem 13: Shortest-Remaining-Prefill-First (SRPF) 1-wave short TTFT &
+    work conservation (`order-prefillers-srpf` in `plas-scheduler.ss`):
+    When a short/COW-hit request fits in the chunk (`shortRem <= chunkBudget`)
+    and competes with a long monolith (`chunkBudget < longRem`):
+    (a) Under SRPF (`packPrefillTwo shortRem longRem chunkBudget`), the short
+        request completes 100% of its prefill in Wave 0 (`res.1 = shortRem`).
+    (b) SRPF remains 100% work-conserving: the remainder of `chunkBudget` still
+        advances the monolith so total packed rows equal `chunkBudget`
+        (`res.1 + res.2 = chunkBudget`, and `res.2 = chunkBudget - shortRem`).
+    (c) Under monolith-first packing (`packPrefillTwo longRem shortRem chunkBudget`),
+        the monolith saturates the entire chunk and the short request receives `0`
+        tokens in Wave 0 (`res.2 = 0`), forcing at least an extra wave of TTFT stall. -/
+theorem srpf_chunk_budget_minimizes_short_ttft
+    (shortRem longRem chunkBudget : Nat)
+    (hShortFits : shortRem ≤ chunkBudget)
+    (hLongExceeds : chunkBudget < longRem) :
+    let srpf := packPrefillTwo shortRem longRem chunkBudget
+    let longFirst := packPrefillTwo longRem shortRem chunkBudget
+    srpf.1 = shortRem ∧
+    srpf.2 = chunkBudget - shortRem ∧
+    srpf.1 + srpf.2 = chunkBudget ∧
+    longFirst.1 = chunkBudget ∧
+    longFirst.2 = 0 := by
+  dsimp only [packPrefillTwo]
+  omega
+
+
+end Kontinuum.ContinuationTreeContract

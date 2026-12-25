@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "moe-spine-shaper",
+  "kind": "optimization-refinement",
+  "property": "naive-wide-fork-moe-drafter-beats-b1-and-respects-union-cap",
+  "leanTheorem": "Kontinuum.Challenge.C1MoeSpecWindow.moe_spine_naive_wide_fork_union_blowup_refuted",
+  "witness": {
+    "tDraft": 2,
+    "tDense": 10,
+    "cExp": 4,
+    "topK": 4,
+    "unionCap": 8,
+    "naiveWideUnion": 12,
+    "kAcc": 2
+  }
+}

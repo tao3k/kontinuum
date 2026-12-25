@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "event-latch-and-dispatch",
+  "kind": "algebraic-law",
+  "property": "naive-event-latch-loses-signal-or-blocks-after-close",
+  "leanTheorem": "Kontinuum.EventLatchAndDispatch.event_latch_naive_static_tile_and_post_close_refuted",
+  "witness": {
+    "batchRows": 130,
+    "tileWidth": 64,
+    "signalCount": 2,
+    "timeoutSec": 0.02
+  },
+  "expected": {
+    "waitSinceSignaled": "signaled",
+    "waitSinceTimeout": "timeout",
+    "firstCloseTrue": true,
+    "secondCloseFalse": false,
+    "waitAfterClose": "closed"
+  },
+  "actual": {
+    "naiveLostWakeupOrTruncatedTile": true
+  },
+  "provenance": "LeanPoo.Verification.AlgorithmicRefutation::event_latch_naive_static_tile_and_post_close_refuted"
+}

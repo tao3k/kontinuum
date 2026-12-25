@@ -1,0 +1,89 @@
+{
+  "schema": "kontinuum.attack-catalog.v1",
+  "feature": "WaveLayerResidencyPipeline",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/WaveLayerResidencyPipelineLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/wave_layer_residency_pipeline_spec.qnt",
+  "core_architecture": "Pure Gerbil Scheme (No Python; blind GPU-C hardware boundary only): POO Lazy Hash-Memoized Prototypes x N:M Green-Thread Layer-Pipelined Actor x Delimited Continuation Overlap",
+  "attacks": [
+    {
+      "id": "ATK-PL-1",
+      "name": "eager-per-wave-recomputation-waste",
+      "category": "poo-lazy-memoization",
+      "lean_theorem": "counterexample_eager_recompute_wastes_untouched_layers",
+      "scenario": "Parametric for any reads >= 2 in an unchanged residency epoch: eager imperative recomputation executes `reads` evaluations vs `1` lazy hash-memoized POO evaluation.",
+      "expected_verdict": "REFUTED: pooLazySlotEvals(reads) = 1 < reads."
+    },
+    {
+      "id": "ATK-PL-2",
+      "name": "global-cache-flush-destroys-untouched-layers",
+      "category": "poo-selective-invalidation",
+      "lean_theorem": "counterexample_global_cache_flush_destroys_untouched_layer_memos",
+      "scenario": "Parametric for any nLayers >= 2: mutating 1 layer's residency and flushing all layers destroys nLayers - 1 valid POO memoized prototypes.",
+      "expected_verdict": "REFUTED: selective per-layer epoch invalidation preserves nLayers - 1 > 0."
+    },
+    {
+      "id": "ATK-PL-3",
+      "name": "synchronous-preadvise-serializes-with-gpu-layer",
+      "category": "green-thread-layer-pipeline",
+      "lean_theorem": "counterexample_sync_advise_serializes_with_gpu_layer",
+      "scenario": "Parametric for any tGpu > 0, tAdvise > 0: calling MADV_WILLNEED synchronously on the main thread adds +tAdvise to every layer instead of overlapping on a green-thread Actor.",
+      "expected_verdict": "REFUTED: max(tGpu, tAdvise) < tGpu + tAdvise."
+    },
+    {
+      "id": "ATK-PL-4",
+      "name": "unbounded-fifo-prefetch-queue-stale-syscalls",
+      "category": "latest-wins-atomic-mailbox",
+      "lean_theorem": "counterexample_unbounded_prefetch_queue_accumulates_stale_syscalls",
+      "scenario": "Parametric for any advSteps >= 1: FIFO queue executes stale layer syscalls after main thread moved ahead; latest-wins atomic mailbox skips every superseded epoch.",
+      "expected_verdict": "BLOCKED: latestWinsShouldExecute(msgEpoch, msgEpoch + advSteps) = false."
+    },
+    {
+      "id": "ATK-PL-5",
+      "name": "multi-actor-vm-map-advise-lock-contention",
+      "category": "xnu-vm-map-single-writer",
+      "lean_theorem": "counterexample_multi_actor_vm_map_advise_triggers_lock_cliff",
+      "scenario": "Parametric for any wActors >= 2: multiple concurrent pre-advisor Actors risk XNU vm_map_lock contention (CE-8); strictly 1 persistent green-thread Actor satisfies vmMapSingleWriterSafe.",
+      "expected_verdict": "BLOCKED: vmMapSingleWriterSafe(wActors) = false for wActors >= 2."
+    },
+    {
+      "id": "ATK-PL-6",
+      "name": "background-actor-device-rwlock-across-madvise-deadlock",
+      "category": "silicon-sample-actuator-rwlock-isolation",
+      "lean_theorem": "counterexample_actor_holding_device_rwlock_across_madvise_stalls_gpu_wait",
+      "scenario": "Caught live via macOS sample (873/873 frames in _pthread_rwlock_lock_wait): calling madvise while holding d->lock stalls kont_gpu_dev_wait_ticket (wrlock).",
+      "expected_verdict": "FIXED AT HARDWARE BOUNDARY: metal_device_actuator.m unlocks d->lock before madvise (`actorDeviceLockDisjointSafe false true = true`)."
+    },
+    {
+      "id": "ATK-PL-7",
+      "name": "coupled-copy-and-madvise-destroys-parallel-read-bandwidth",
+      "category": "two-phase-decoupled-actor-staging",
+      "lean_theorem": "counterexample_coupled_copy_madvise_blocks_parallel_read_bandwidth",
+      "scenario": "Coupling MADV_DONTNEED inside parallel copy workers forces W=1 (3.296 ms) to avoid CE-8 vm_map lock cliff; decoupling read-only parallel Actor copy (evict=#f, W=2..4 -> 1.067 ms, 3.1x faster!) + single-writer background MADV_DONTNEED Actor achieves zero lock contention and zero swapouts.",
+      "expected_verdict": "REFUTED: decoupledTwoPhaseCritWall < coupledStagingCritWall with vmMapSingleWriterSafe 1 = true and actorDeviceLockDisjointSafe false true = true."
+    },
+    {
+      "id": "ATK-PL-8",
+      "name": "nonpreemptive-silence-warm-blocks-live-turn",
+      "category": "silence-warm-layer-boundary-preemption",
+      "lean_theorem": "counterexample_nonpreemptive_silence_warm_blocks_live_turn",
+      "scenario": "Parametric for any nLayers >= 2, tLayer > 0: running Phase-2b background hydration or PSO prewarm while holding worker-ctx-mu without checking shouldYield between layers stalls an arriving live Turn 1 for nLayers * tLayer.",
+      "expected_verdict": "REFUTED: checking shouldYield before oopp-prewarm-psos! and at every layer boundary bounds preemption wait to <= tLayer while preserving a clean transactional prefix."
+    },
+    {
+      "id": "ATK-PL-9",
+      "name": "hot-path-rwlock-on-buffer-copy-serializes-actors",
+      "category": "waitfree-c11-buffer-snapshot",
+      "lean_theorem": "counterexample_rwlock_on_hot_buffer_copy_serializes_actors",
+      "scenario": "Parametric for any nActors >= 2, tLockPingPong > 0: taking pthread_rwlock_rdlock on copy_buf/write_buf/read_buf causes atomic reader-counter cacheline ping-pong across parallel Scheme N:M Actors.",
+      "expected_verdict": "FIXED AT HARDWARE BOUNDARY: C11 _Atomic buf_snap + mmap_snap make copy_buf, write_buf, read_buf, and madvise 100% wait-free (0 pthread_rwlock acquisitions)."
+    },
+    {
+      "id": "ATK-PL-10",
+      "name": "sync-binary-archive-flush-stalls-warm-and-ttft",
+      "category": "silicon-sample-binary-archive-stall",
+      "lean_theorem": "counterexample_sync_binary_archive_flush_stalls_warm_and_ttft",
+      "scenario": "Caught live via macOS sample (870/870 frames in airntSerializeToURL -> MTLCompiler generateMachOWithID, 18s per flush, 91.5s total load stall): calling dev_flush_binary_archive_locked synchronously inside resolve_pso and wait_ticket under wrlock stalls model warm-up and Turn-1 prefill.",
+      "expected_verdict": "FIXED AT HARDWARE BOUNDARY: zero synchronous binary-archive serialization on resolve_pso and wait_ticket; bounded archive size prevents unbounded append bloat."
+    }
+  ]
+}

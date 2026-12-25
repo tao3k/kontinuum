@@ -1,0 +1,586 @@
+{
+  "schema": "kontinuum-attack-catalog/v1",
+  "suite": "shannon-syntactic-roofline-refutation",
+  "lean_module": "dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean",
+  "lean_modules": [
+    "dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/ElasticResidencyAndBpatSolverLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/DflashObserverAndSpeculativeGovernanceLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/PrefillSafetyAndPostHookClosureLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/CoalescedMoeAndHoistedSuperblockKernelLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/RecurrentOverRamAndIndCacheClosureLaw.lean"
+  ],
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_syntactic_roofline_refutation_spec.qnt",
+  "attacks": [
+    {
+      "id": "SHANNON-REFUTE-ROOFLINE-01",
+      "category": "syntactic-roofline-counterexample",
+      "theorem": "syntactic_roofline_refuted_by_zero_entropy_span",
+      "description": "Syntactic Roofline assumes every token requires unconditional transfer of activeWeightBytes > 0; Shannon Information Theory proves zero-entropy grammar/deterministic spans require 0 weight bytes, strictly refuting Syntactic Roofline as a lower bound."
+    },
+    {
+      "id": "SHANNON-REFUTE-ROOFLINE-02",
+      "category": "syntactic-roofline-counterexample",
+      "theorem": "syntactic_roofline_refuted_by_sufficient_statistic_folding",
+      "description": "Syntactic Roofline assumes linear KV state growth ctxLen * kvBytesPerToken, which collapses concurrency to 0 on any finite host memory pool; Shannon sufficient-statistic EMUU-KV folding clamps per-request state to emuuCapBytes, sustaining concurrency >= 1 across unbounded context lengths."
+    },
+    {
+      "id": "SHANNON-REFUTE-ROOFLINE-03",
+      "category": "syntactic-roofline-counterexample",
+      "theorem": "syntactic_roofline_refuted_by_shannon_cold_byte_pruning",
+      "description": "Blind syntactic speculative width expansion ignores marginal cold-expert DMA bytes and collapses throughput (sglang#50336); residency-aware Shannon BPAT marginal cold-byte pruning rejects negative-ROI cold forks pre-verify while unconditionally preserving depth-0 0-ULP anchors."
+    },
+    {
+      "id": "SHANNON-REFUTE-HARDCODE-04",
+      "category": "adaptive-scale-invariance",
+      "theorem": "hardcoded_constant_budget_always_refuted",
+      "description": "Any hardcoded host memory constant (e.g. 8192 MiB arena floor) is refuted by an explicit host RAM tier counterexample; proportional adaptive scaling (adaptive-arena-floor-mib) preserves scale-invariance across all host memory tiers."
+    },
+    {
+      "id": "SHANNON-LAYER-PURITY-05",
+      "category": "universal-layer-law",
+      "theorem": "universal_layer_purity_law",
+      "description": "Any serverHttpCore module importing runtimeDomain directly, or runtimeDomain importing server*, or stdCore importing non-std layers violates the universal architectural DAG; thin runtime adapters belong strictly inside server/*/features/*/adapter.ss."
+    },
+    {
+      "id": "SHANNON-QUIESCENT-AUX-06",
+      "category": "quiescent-parity-and-prewarm",
+      "theorem": "shannon_quiescent_aux_parity_and_prewarm_closure_sound",
+      "description": "Cold /v1/chat/completions traffic without prior /v1/models/warm never published IdwrRuntimeModuleGraph or attached DFlash post-turn; quiescent post-turn DFlash attach preserves zero live-turn TTFT penalty while restoring full Turn-1+ speculative parity, and compile-only OOPP prewarm closes Turn-0 PSO stalls when tight UMA clamps warm-prime-batch."
+    },
+    {
+      "id": "SHANNON-ELASTIC-35B-07",
+      "category": "elastic-overram-cbf",
+      "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
+      "description": "Defaulting elastic-vmm-pool to #f left 35B Over-RAM trapped in static overram-capsule-ring thrashing; auto-admitting elastic-overram-vmm-pool under delta_swapouts == 0 and adaptive CBF OS floor suppresses startup stutters while failing closed on any active swapout burst."
+    },
+    {
+      "id": "SHANNON-ELASTIC-35B-08",
+      "category": "optimistic-cas-control-plane",
+      "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
+      "description": "Applying unverified or stale-generation runtime-module-graph overrides over HTTP risks cold-topology tearing; optimistic expected_gen CAS apply and ring-buffer rollback reject conflicts/cold-taints without mutating active generation."
+    },
+    {
+      "id": "SHANNON-ELASTIC-35B-09",
+      "category": "emuu-gamma-miss-law",
+      "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
+      "description": "Lending EMUU-KV constant-state reclaimed pages to the Pre-Wired Expert Pool monotonically reduces expected cold misses under the two-parameter Gamma miss-law and sustains positive concurrency k* >= 1."
+    },
+    {
+      "id": "SHANNON-DFLASH-WARM-10",
+      "category": "dual-regime-warm-prime-closure",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Priming only Split-K DFlash attention during load leaves short-context Turn-0 non-Split-K attention uncompiled, causing a 101 ms cold draft spike that poisons c_obs and trips eblk=1; dual-regime warm-prime (short-ctx + Split-K) with clean telemetry reset eliminates Turn-0 cold draft spikes."
+    },
+    {
+      "id": "SHANNON-DFLASH-LIVENESS-11",
+      "category": "adaptive-pre-draft-canary-liveness",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Hardcoding a 1850 mbits pre-draft entropy gate without canary escape permanently starves DFlash (blk=1 across 160 tokens) on large-vocab softcapped In-RAM models whose nb-block-max proxy reads ~3.54 bits; adaptive residency gating + guaranteed periodic canary probes eliminate permanent starvation while preserving Over-RAM cold-DMA safety."
+    },
+    {
+      "id": "SHANNON-ELASTIC-WARM-12",
+      "category": "elastic-overram-warm-suppression",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Unconditionally running quiescent-promote during Over-RAM /warm violates elastic-overram-vmm-pool policy and triggers 35B startup memory stuttering; gating warm promote strictly on overram-capsule-ring regime suppresses thrashing cleanly."
+    },
+    {
+      "id": "SHANNON-ADAPTIVE-SUPERWAVE-13",
+      "category": "adaptive-gg-scratch-cap",
+      "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
+      "description": "Hardcoding a 64 MiB Grouped-GEMM scratch ceiling fragments H=2816 top-8 In-RAM 2048-token OOPP super-waves into 512-token chunks (4x fragmentation, 777 tok/s); scale-invariant adaptive RAM fraction (ram/128 in [64, 256] MiB for In-RAM, <= 64 MiB for Over-RAM) unlocks full 2048 super-waves while guarding Over-RAM swap."
+    },
+    {
+      "id": "SHANNON-ASYNC-PREFILL-WINDOW-14",
+      "category": "async-prefill-window-isolation",
+      "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
+      "description": "Draining the N=2 async prefill ticket ring before every chunk whenever an auxiliary post-chunk hook is installed serializes early bulk chunks that lie strictly outside the auxiliary context tail window; isolating synchronous drain strictly to overlapping trailing chunks preserves full GPU/CPU overlap."
+    },
+    {
+      "id": "SHANNON-DFLASH-FIFO-PIPELINE-15",
+      "category": "fifo-stash-flush-pipelining",
+      "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
+      "description": "Synchronously waiting on a stash-flush GPU command buffer immediately before submitting block-diffusion or context-grounding on the exact same serial FIFO GPU command queue inserts an unnecessary host-GPU sync bubble; pipelining stash-flush asynchronously cuts host sync waits from 2 to 1 while preserving strict FIFO causal ordering."
+    },
+    {
+      "id": "SHANNON-BPAT-SOLVER-TEARFREE-16",
+      "category": "srfi230-atomic-plan-word",
+      "theorem": "bpat_wave_solver_srfi230_srfi226_sound",
+      "description": "Updating kStar, coldCutoff, lentSlots, observerStatus, and epoch as five separate mutations on a shared slab allows concurrent wave fibers to observe torn cross-epoch pairs; packing all five fields into a single 60-bit unboxed Gambit fixnum published via SRFI-230 release/acquire guarantees tear-free atomic visibility."
+    },
+    {
+      "id": "SHANNON-BPAT-SOLVER-MINIMAX-17",
+      "category": "scale-invariant-minimax-cutoff",
+      "theorem": "bpat_wave_solver_srfi230_srfi226_sound",
+      "description": "Hardcoding cold-tail SIMD cutoffs (1/2/4) or omitting speculative commit E[L_acc(k)] from the concurrency peak breaks hardware scale invariance and misprices BPAT; closed-form minimax cutoff t_dma/t_simd_per_tok and exact cross-multiplied Shannon BPAT search over k preserve hardware invariance and strictly lower cold DMA bytes."
+    },
+    {
+      "id": "SHANNON-BPAT-SOLVER-LIVELOCK-QSBR-18",
+      "category": "srfi226-cas-livelock-and-tri-domain-qsbr",
+      "theorem": "bpat_wave_solver_srfi230_srfi226_sound",
+      "description": "Unsynchronized activeK > kStar checks allow thundering-herd over-parking to zero active fibers, and lending hibernated KV pages before CPU, GPU ticket, and min-parked-fiber epochs all advance causes live GPU KV corruption; CAS admission (activeK' >= 1), commit-barrier checks, and tri-domain QSBR prevent livelock, duplicate SSE emission, and premature page reuse."
+    },
+    {
+      "id": "SHANNON-OOPP-SWA-HORIZON-19",
+      "category": "oopp-swa-rope-horizon-reset",
+      "theorem": "oopp_swa_rope_horizon_reset_and_dyadic_tail_sound",
+      "description": "Under 4K/8K OOPP pyramidal compaction, SWA layers with compacted lkv[l] < swaWin compute q_swa_lo = max(0, lkv[l] - swaWin) = 0 in physical-slot space, leaking stale Chunk-0 tokens at Δpos = 5368 >> 1024 (5.2x out-of-distribution SWA RoPE phase collapse and subword gibberish); resetting lkv[l] := 0 strictly on SWA layers (swaWin > 0) after bulk chunks with c0 + cb + swaWin <= totalPf while preserving Global layers restores 100% clean output with full N=2 async overlap."
+    },
+    {
+      "id": "SHANNON-OOPP-DYADIC-INTERIOR-20",
+      "category": "oopp-dyadic-interior-tail-split",
+      "theorem": "oopp_swa_rope_horizon_reset_and_dyadic_tail_sound",
+      "description": "Splitting an oversized final chunk lastC > 1280 into (lastC - 1024, 1024) places a non-power-of-two remainder in the interior bulk position, triggering 40+ cold Metal tape compilations; emitting dyadic interior-first (1024, lastC - 1024) keeps all interior chunks power-of-two while bounding the trailing wave in [257, 1024]."
+    },
+    {
+      "id": "SHANNON-Q40-COALESCED-IND-21",
+      "category": "q40-cross-token-coalesced-indirect",
+      "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
+      "description": "Omitting Q4_0 from cross-token expert-coalesced indirect B=2..16 MoE kernels forces every token-slot pair to re-read shared Q4_0 expert weights independently over DRAM (2.45x..3.24x verify tau); register-lean half4 Q4_0 coalesced indirect loads each shared expert once for up to 4 tokens and strictly reduces BPAT DRAM bytes."
+    },
+    {
+      "id": "SHANNON-COAL-TILE-DENSITY-CLIFF-22",
+      "category": "coalesced-aware-tile-density-boundary",
+      "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
+      "description": "Switching sparse B=8, K=8, E=128 verify waves (mean load 0.50 experts) onto padded BM=8 Grouped-GEMM MMA when cross-token coalesced indirect is active causes a 4.20x latency cliff (83.3 ms vs 19.8 ms B=1); coalesced-aware density raises minVerifyGgBatch to [16, 32] so B=2..15 verify waves stay on zero-padding coalesced indirect."
+    },
+    {
+      "id": "SHANNON-DFLASH-ASYNC-GROUND-FIFO-23",
+      "category": "dflash-async-ground-fifo-hazard-guard",
+      "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
+      "description": "Synchronously waiting on DFlash context grounding in dflash-engine-commit-wave! adds a redundant 3rd GPU wait bubble (+2.0 ms/wave) on Metal's serial FIFO queue, while blindly making it async without draining pendingGroundTk before subsequent acc_idx host writes causes a host-write/GPU-read race; tracking pendingGroundTk with drain-before-acc-idx-write eliminates both the sync bubble and the race."
+    },
+    {
+      "id": "SHANNON-DFLASH-TRUNCATION-MLE-24",
+      "category": "dflash-right-censored-geometric-mle",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Scoring truncated speculative waves with uncensored (n_acc - 1) / n_acc penalizes 100%-accepted B=2 waves as 0.50 and B=4 waves as 0.75, driving emp_p_ewma down to 0.46 and cal_scale to 0.55 so even p0[1]=0.9994 waves are entropy-blocked into 8..16 wave sleep; exact right-censored geometric MLE (n_acc - 1) / min(prop_w - 1, n_acc) eliminates truncation bias."
+    },
+    {
+      "id": "SHANNON-DFLASH-MARGINAL-OBS-25",
+      "category": "dflash-async-ground-marginal-obs-isolation",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Timing a serial-FIFO waited diffusion pass after an async commit-wave ground includes sunk ground(W-1) latency (+1.5..2.5 ms), inflating c_obs by +50% right after multi-token hits; bounding marginal observer cost by min(waited_ms, clean_diff_ms_ewma) isolates wave W's true Maxwell's Demon observer cost."
+    },
+    {
+      "id": "SHANNON-DFLASH-COLD-REBASE-WARM-26",
+      "category": "dflash-post-warm-pso-and-contiguous-initial-chunk",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Skipping warm diffusion PSO priming causes a 99.95 ms cold spike on Turn-1 Wave-1, and requiring ctx_len > 0 in dflash-chunk-ground-plan forces a spurious rebase (reb=1) on every cold Turn-1 initial chunk (bp=0, cl=0, c0=0); priming diffusion during warm, fully resetting DFlash post-warm, and treating bp+cl=c0 as contiguous eliminate both."
+    },
+    {
+      "id": "SHANNON-INRAM-DFLASH-ZERO-ULP-TAP-27",
+      "category": "inram-dflash-zero-ulp-tap-integrity-and-lossless-coalesced-ind",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Running BoundedKl expert pruning on 100% In-RAM Strided models with an active DFlash drafter perturbs target residual taps and halves DFlash acceptance (57 -> 29 tokens) while risking code syntax drift; preserving ZeroUlpExact target taps paired with lossless B>=6 Q4_0 zero-shift coalesced indirect eliminates the 93 ms B=8 Grouped-GEMM cliff at 0-ULP exactness."
+    },
+    {
+      "id": "SHANNON-SYNTAX-SAFE-EARLY-SADDLE-28",
+      "category": "syntax-safe-early-saddle-period-thresholds",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Treating 3 repeats of any period 1..2 token as a periodic loop triggers false loop vetoes (lv=3) on clean Python docstrings (\"\"\"), Markdown code fences (```), horizontal rules (---), and 12-space indentation; CJK-aware period-1/2 thresholds (CJK 4/3, ASCII 6/4) eliminate syntax false positives while catching degenerate stuttering loops."
+    },
+    {
+      "id": "SHANNON-DFLASH-VETO-DEADLOCK-AND-ENTROPY-WAKEUP-29",
+      "category": "dflash-veto-calibration-deadlock-and-entropy-wakeup",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Clamping emp_p_ewma to 0.50 (< 0.65 calScale threshold) on periodic-loop vetoes and even B=1 non-speculative waves induces a permanent calibration deadlock (cal=0.769 -> entropy-blocked -> commit-wave never updates emp_p -> 32-wave canary sleep across 209/233 waves); deadlock-free veto calibration (preserve on drop=0, cap at 0.65 on drop>0), In-RAM canary cap 8, and Shannon low-entropy (H <= 0.65 bits) phase-transition wakeup restore full DFlash liveness on prose-to-code transitions."
+    },
+    {
+      "id": "SHANNON-MIMO-L2-NO-SPLIT-AND-PREWARM-CLOSURE-30",
+      "category": "mimo-flash-l2-short-ctx-floor-and-final-prefill-prewarm",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Switching MIMO Flash-Decoding Split-K from P=1 to P=2 at seq_len=257 (well inside Apple Silicon L2 cache) invalidates all 31 per-layer tape segments mid-turn and adds redundant mimo_reduce dispatches, while omitting (32 #f #t)/(64 #f #t) from tape prewarm triggers 32 misses on Turn-1 final-chunk prefill; raising the L2 single-partition floor to 512 and prewarming final prefill chunks eliminate mid-turn tape thrashing."
+    },
+    {
+      "id": "SHANNON-STRATA-CLEAN-UMA-AVAIL-AND-SERVER-PURITY-31",
+      "category": "clean-file-cache-uma-budget-and-server-core-purity",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Counting inactive anonymous pages of peer processes in macOS UMA availability causes expert arenas to overshoot into compressor/swap cliffs, and keeping direct runtime/config imports inside cluster-health-rebalance/cluster-membership-drain violates HTTP server core purity; clean-file-cache-only UMA accounting (free + purgeable + min(inactive + speculative, file_backed)) and IdwrMeshGatewayFeatures routing enforce both invariants."
+    },
+    {
+      "id": "SHANNON-DUAL-BUCKET-COAL-ZERO-SPILL-32",
+      "category": "dual-bucket-cold-hot-moe-coalescing-and-zero-duplicate-reads",
+      "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
+      "description": "Cramming cnt==1 singletons and cnt=2..4 multi-token groups into a single scalar coalesced kernel triggers static Apple GPU register-pressure collapse (76.95 ms MoE at B=8 vs 8.29 ms at B=1, 23 GB/s!), splits cnt=5..8 hot experts into 2 DRAM reads, and runs a 1-thread O((BK)^2) serial coalescer (5.44 ms); parallel 128-thread dual-bucket coalescing splits cnt==1 into zero-spill B=1-grade float32 GEMV and cnt=2..16 into single-pass BM=8/16 AMX MMA inside the existing 8192B coal_meta buffer (<= 1568 words)."
+    },
+    {
+      "id": "SHANNON-ZERO-ULP-B2-16-COAL-AND-GQA-VGRP-OCCUPANCY-33",
+      "category": "universal-zero-ulp-coal-admission-and-gqa-vgrp-occupancy-floor",
+      "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
+      "description": "Blocking coalesced indirect for B=2..5 under ZeroUlpExact caused B=4 to spike to 75 ms (tau=2.48x), and forcing mg_gqa_vgrp_d256_b on low-GQA (gsize=2) models launched only 16 TGs (< 19 GPU cores) adding 8.4 ms at B=8; admitting dual-bucket coalescing for all B=2..16 under ZeroUlpExact and gating vgrp on gsize >= 4 eliminates both cliffs and collapses tau(8) from 4.0x into the Maxwell's Demon speculative unlock zone."
+    },
+    {
+      "id": "SHANNON-DISTRIBUTED-CACHE-AFFINITY-CONFIG-PURITY-34",
+      "category": "server-core-config-decoupling",
+      "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
+      "description": "Direct runtime/config/cli-bridge import inside server/idwr-mesh/distributed-cache-affinity.ss, cluster-rollout-orchestrator.ss, and plas-serving-router.ss leaks runtime CLI configuration internals into mesh server cores; routing default model resolution through IdwrMeshGatewayFeatures restores zero cli-bridge imports across server core modules."
+    },
+    {
+      "id": "SHANNON-DFLASH-DYADIC-TAP-SCATTER-OFFSET-35",
+      "category": "dflash-dyadic-tape-patch-immediate-offset-safety",
+      "theorem": "shannon_dflash_dyadic_tap_patch_and_q50_warp_bijection_sound",
+      "description": "Passing byte offset 176 (immediate slot 0 = H) instead of 180 (immediate slot 1 = B) to emit-tg! in dflash-engine-install-tap-hook! caused dyadic tape reuse across different batch sizes (e.g. B=6 reusing B=8, or Turn-2 prefill reusing Turn-1) to permanently overwrite H=2816 with B2 inside mg_dflash_tap_scatter_f16, silently zeroing 99.8% of target hidden taps and collapsing DFlash acceptance to 1.2 tok/w; fixing the offset to 180 and clearing tap-rows-min/max per wave in pre-submit-hook restores 100% lossless multi-turn DFlash hidden taps."
+    },
+    {
+      "id": "SHANNON-Q50-FOUR-LANE-WARP-BIJECTION-36",
+      "category": "q50-four-lane-per-block-warp-occupancy",
+      "theorem": "shannon_dflash_dyadic_tap_patch_and_q50_warp_bijection_sound",
+      "description": "Legacy 2-lane-per-block (stride=16) mg_dot4_q5_0 leaves 62.5% of warp lanes idle on Gemma-4 K=704 (nb=22 blocks, 687 permille utilization) with 4 float4 register pressure per lane, making 16 Q5_0 layers +0.44 ms/layer slower than larger Q8_0 layers at B=1; 4-lane-per-block (stride=8) mg_q5_0_blk4 halves register pressure and raises warp utilization to 916 permille with exact 32-weight bijection across dense GEMV, B=1 MoE down, and B=2..16 cold coalesced MoE down."
+    },
+    {
+      "id": "SHANNON-F16-MAGIC-BIAS-ZERO-CONVERT-DEQUANT-37",
+      "category": "paired-k-f16-magic-bias-zero-convert-and-uint4-header",
+      "theorem": "shannon_f16_magic_bias_zero_convert_q50_w4_and_sram_x_reuse_sound",
+      "description": "Scalar int->float->half conversions inside paired-k-dequant-helpers.ss throttle PairedKVerifyMatrixOp and PairedKMegaMatrixOp on Q4_K (33.6 GB/s), Q5_0 (21.8 GB/s), Q6_K (32.0 GB/s), and Q8_0 (57.5 GB/s) across B=2..8 decode verify, B=16/32 verify, and 4K/8K prefill; IEEE-754 binary16 0x64006400 magic-bias half2 unpack (1024.0h/1040.0h/1056.0h/1152.0h) plus single uint4 128-bit Q4_K header load eliminates all scalar integer-to-float/half casts with 0-ULP bit-exactness across all 5 GPU backends."
+    },
+    {
+      "id": "SHANNON-Q50-NARROW-W4-OCCUPANCY-AND-SCALAR-L1D-SPILL-38",
+      "category": "q50-narrow-w4-occupancy-and-sram-x-reuse-dominance",
+      "theorem": "shannon_f16_magic_bias_zero_convert_q50_w4_and_sram_x_reuse_sound",
+      "description": "Omitting QuantQ5_0 from NarrowVerify8W4Schedule forced Gemma-4-26B's 16 Q5_0 ffn_down layers onto BN=64 8-warp 9,792 B SRAM tiles (44 TGs, 0.187 ms vs 0.110 ms for larger Q8_0 w4), while naive scalar NR=1 hoisted GEMV at B=8 spills X=90 KB out of 32 KB L1D causing 3-5x slowdown vs SRAM-shared AMX; adding Q5_0 NarrowVerify8W4 (BN=32, 4 warps, 5,440 B SRAM, 88 TGs) preserves 32x SRAM operand-A reuse and doubles Q5_0 grid parallelism."
+    },
+    {
+      "id": "SHANNON-PREFILL-DEADLINE-FAIL-CLOSED-39",
+      "category": "prefill-wall-clock-deadline-and-atomic-rollback",
+      "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
+      "description": "Having zero server-side chunk deadline in oopp-run-prefill-chunks-async! and a 300s/180s client socket timeout allowed abnormal prefill stalls (33.6s..99.0s) to hang indefinitely; enforcing a strict 5.0s default deadline on both server (+oopp-prefill-rc-timeout+ = -104, ecod = 5, atomic model-session-reset! + CB-ATOM-2 rollback) and client (--ttft-timeout 5.0 + explicit warm-done wait) guarantees bounded fail-fast abort with zero leaked GPU tickets or KV/DFlash drift."
+    },
+    {
+      "id": "SHANNON-LOSSLESS-INRAM-WARM-PRIME-CLOSURE-40",
+      "category": "lossless-inram-warm-prime-mmap-pso-closure",
+      "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
+      "description": "Skipping the forward warm-prime pass inside /v1/models/warm when oopp-prefill-enabled? = false deferred 16 GB macOS mmap page faults and 64 Metal JIT PSO compilations straight into Turn-1 TTFT (2.5s..4.7s cold vs 0.28s warm); executing a single bounded 64-token lossless warm-prime + 1 decode step + DFlash warm-prime with dynamic-wind reset closes Turn-1 cold stalls completely."
+    },
+    {
+      "id": "SHANNON-DFLASH-SINGLE-CALIBRATION-NON-COMPOUNDING-41",
+      "category": "dflash-single-calibration-non-compounding",
+      "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
+      "description": "Multiplying el-raw by both cal-scale (emp-p-ewma / 0.65) and live diff-cal-q16 (already calibrated directly against observed n-acc / el-raw) double-discounted expected accepted length by 15% on server turns (6 false entropy-blocked waves and 17 canary sleep waves); returning 1.0 from dflash-effective-cal-scale once total-blocks >= 4 eliminates double-calibration while keeping cold bootstrap guarded."
+    },
+    {
+      "id": "SHANNON-DFLASH-WARM-TAPE-CHUNK-GROUND-42",
+      "category": "dflash-warm-tape-chunk-ground-closure",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Resetting tap-rows-min/max to (0, 0) in pre-submit-hook before every chunk caused warm ind-cache tape hits (where the compile-time post-tap hook does not re-execute) to pass (0, 0) to dflash-chunk-ground-plan, silently dropping Chunk 1 (pos 0..31) of every warm server prompt (df-base=32, df-ctx=14) and collapsing DFlash acceptance from 5.25 tok/w down to 1.875 tok/w with 85% block rejections; resolving (0, 0) to (last-tap-rows, last-tap-rows) via dflash-effective-chunk-tap-bounds while keeping misaligned tap-min != tap-max fail-closed restores full-prompt DFlash grounding across every warm turn."
+    },
+    {
+      "id": "SHANNON-DIRECT-B1-PRUNER-ROI-GATE-43",
+      "category": "direct-b1-pruner-roi-gate-unification",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Passing jacobi-device-driver-pruner-opt directly into gpu-prog-run-step! on the direct-b1 fast path bypassed jacobi-device-driver's 4-state warm-probe ROI latch, paying +2.3..3.4 ms negative ROI on every Q6_K B=1 decode step (31.33 ms vs 27.92 ms) and poisoning t1_ewma; routing direct-b1 through the unified 4-state ROI gate permanently latches negative-ROI pruners OFF after a single warm probe."
+    },
+    {
+      "id": "SHANNON-COLD-WARM-BRANCH-REGISTER-SPILL-REFUTATION-44",
+      "category": "static-register-allocation-refutation-and-magic-bias-hot-amx",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Empirically refuted on Apple M2 Pro Metal 3.1 silicon: merging a high-register cnt=2..4 multi-token branch (~75 FP32 regs) into the cnt=1 zero-spill indirect kernel caused static GPU register allocation to price the entire kernel at max(coldRegs, warmRegs), slashing cnt=1 occupancy and regressing B=8 by +18.5 ms (67.7 -> 86.2 ms); keeping cnt=1 in its dedicated zero-spill kernel while upgrading Q4_K, Q5_0, Q8_0, and Q4_0 Hot-AMX and B=1/Cold GEMV helpers to 0-ULP IEEE-754 0x64006400 magic-bias half2 unpack eliminates scalar int->half/float casts without inflating register pressure."
+    },
+    {
+      "id": "SHANNON-NONMONOTONIC-TAU-STARVATION-LOCKOUT-45",
+      "category": "monotone-batch-verify-tau-projection-and-verify-warm-prime",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: updating tau-b2, tau-b4, and tau-b8 independently allowed a single transient B=4 contention/JIT spike to poison tau-b4 = 2.810 > tau-b8 = 2.176, permanently locking B=4 out of Maxwell's Demon admission (entropy-blocked 13 -> 20, waves 98 -> 134, decode collapsing to 31.6 tok/s) because rejected B=4 waves can never re-observe their true steady-state latency; projecting (tau-b2, tau-b4, tau-b8) via dflash-monotone-tau-triple (1.0 <= e2 <= e4 <= e8) and adding one B=8 verify pre-warm pass inside /v1/models/warm eliminates both cold verify JIT spikes and non-monotonic starvation lockouts."
+    },
+    {
+      "id": "SHANNON-NARROW-BATCH-SRAM-BARRIER-COLLAPSE-46",
+      "category": "multibatch-zshift-hoisted-superblock-gemv",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "Observed on live Gemma-4-26B silicon: limiting Q4_K linear/GLU and Q6_K linear zero-shift hoisted GEMV catalogs to bm=1 forced B=2..4 verify waves onto scalar spec_q4_k_m2 and BK=64 SRAM-staged AMX tiles (88..128 barriers/op, 4x redundant superblock header loads), while scalar spec_q6_k_m2 LM-Head ran at 8.37 ms; extending zero-barrier nr=1, warps=4 hoisted superblock GEMV with 0x64006400 magic-bias unpack to Q4_K M=1..4 & Q6_K linear M=1..2 and routing B=2..8 LM-Head to BN=64 mg_lmhead_pk_v8_f16_q6_k (4.89 ms) cuts B=1 to 22.8 ms (LM 3.00 ms = 202 GB/s), B=2 dense by -16.8%, and B=4 30L by -5.3%."
+    },
+    {
+      "id": "SHANNON-LMHEAD-NARROW-BN-BARRIER-BLOAT-47",
+      "category": "hoisted-lmhead-narrow-bn-and-nr2-register-cliff-refutation",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "Empirically refuted on live Apple M2 Pro silicon (V=262144): instantiating bn=4 mg_lmhead_zshift_q6_k_m4 emitted 65,536 TGs (16x more mg_argmax_reduce_b blocks than BN=64 mg_lmhead_pk_v8_f16_q6_k's 4,096 TGs) with 2*M epilogue barriers per TG, regressing B=4 LM-Head from 7.09 ms to 20.03 ms; confining bn=4 Q6_K zshift LM-Head strictly to B=1 (3.00 ms, 202 GB/s) and keeping nr=1, warps=4 on M=2..4 hoisted Q4_K/Q6_K linear/GLU (<= 36 GPRs vs nr=2 M=8 76 GPRs > 64 cliff) avoids both epilogue-barrier saturation and register-file spill."
+    },
+    {
+      "id": "SHANNON-ROUTER-TRINORM-ALIASED-DST-48",
+      "category": "router-trinorm-superstage-anti-aliasing",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "Fusing ROUTER_TOPK + pre_ffw_norm_2 + ffn_norm into mg_router_tri_norm_b without checking dst1 != dst2 and disjointness from (src, ids, tw) would overwrite MoE and dense pre-norm outputs into the same scratch buffer; enforcing strict anti-aliasing and shared (src, H, eps) in superstage-fusion-bank-discover! safely collapses 3 ops into 1 norm + proj + sel, saving 2 GPU dispatches and 4 barriers per parallel-MoE layer."
+    },
+    {
+      "id": "SHANNON-ROI-CANARY-STASH-AND-WAKEUP-49",
+      "category": "dflash-roi-entropy-drop-wakeup-and-warm-clean-ewma",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Observed directly on live Gemma-4-26B HTTP SSE chat_bench: (1) cold shader compiles inside load-safetensors! poisoned clean-diff-ms-ewma so post-sleep canary probes flushing 16..64 stashed tokens reported ms=12.44..31.09 instead of ~5.2 ms, causing a self-fulfilling canary failure spiral (roi-skip-rem -> 64); (2) dflash-engine-roi-admit? lacked dflash-entropy-drop-wakeup?, sleeping through entire low-entropy code blocks (H=0.19b, decode capped at 33.5 tok/s). Restricting clean-diff-ms-ewma updates strictly to warm tape hits (hit && !had-pend?), seeding clean-diff-ms-ewma via one warm prime pass, and wiring dflash-entropy-drop-wakeup? into dflash-engine-roi-admit? preserves zero-regret backoff on sustained high-entropy prose while instantly re-engaging DFlash on prose-to-code phase transitions."
+    },
+    {
+      "id": "SHANNON-JENSEN-RATIO-BIAS-ROI-LOCKOUT-50",
+      "category": "renewal-reward-unbiased-speculative-roi-gate",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "By Jensen's Inequality (E[T/N] > E[T]/E[N] for any positive random N with Var(N) > 0), averaging per-wave ratios T_i / N_i overestimated speculative ms/tok by +50..70% (e.g. P(N=1)=1/4, P(N=5)=3/4, T=64ms yields true Renewal-Reward 16.0 ms/tok < 24.72 ms/tok threshold, but Jensen-biased E[T/N] = 25.6 ms/tok > 24.72 ms/tok!), causing dflash-engine-roi-observe! to lock out a +40% faster DFlash engine on live chat_bench (blk=22/227 waves, decode collapsed to 29.7 tok/s); replacing EWMA(T/N) with unbiased Renewal-Reward E[T]/E[N] (paired roi-time-ewma / roi-toks-ewma) plus a 2-wave canary eliminates false lockouts while strictly preserving zero-regret backoff on truly negative-ROI regimes."
+    },
+    {
+      "id": "SHANNON-BLOCKING-BOOT-WARM-SILENCE-VIOLATION-51",
+      "category": "silence-boot-and-think-time-overlap",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Blocking interactive You> prompt rendering until coordinator boot (2.7..9.6s) and monolithic /v1/models/warm (14..37s) finished forced users to stare at 18..40s of dead startup time instead of overlapping server boot + Silence async warm with natural human prompt think-time (5..20s), where Silence overlap collapses user-perceived wait to max(0, boot + warm - think) = 0 ms."
+    },
+    {
+      "id": "SHANNON-DUPLICATE-CONCURRENT-WARM-UMA-RACE-52",
+      "category": "silence-single-flight-warm-coalescing",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Launching server boot auto-warm alongside client POST /v1/models/warm without single-flight coalescing risks duplicate GPU model opens or redundant warm-primes on the same slot; runtime/residency/features/silence-warm enforces silence-warm-request-action so in-flight Phase 1/2 requests coalesce (coalesce-async or coalesce-wait) with zero duplicate GPU work."
+    },
+    {
+      "id": "SHANNON-MONOLITHIC-WARM-LIVE-TURN-STARVATION-53",
+      "category": "silence-phase2-preemption-liveness",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Wrapping monolithic /v1/models/warm inside gateway %with-serialized-big-admission! starved incoming Turn-1 /v1/chat/completions behind 15..37s of optional DFlash load and pb=64 prime (triggering 5.0s TTFT timeouts); isolating Silence Warm into its own Yuanxu Feature without holding gateway big-admission lets live turns increment live-waiters and preempt Phase-2 optional warm immediately while keeping Phase-1 core open atomic."
+    },
+    {
+      "id": "SHANNON-PREMATURE-POST-TURN-RESUME-CORRUPTION-54",
+      "category": "silence-post-turn-quiescent-resume-safety",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Resuming yielded Phase-2 warm while activeTurns > 0 or liveWaiters > 0 would race with active KV/GDN state on GPU; silence-warm-post-turn-resume-admissible? strictly requires phase == yielded (3), activeTurns == 0, and liveWaiters == 0."
+    },
+    {
+      "id": "SHANNON-HARDCODED-PB64-LOSSLESS-WARM-FAULT-STORM-55",
+      "category": "adaptive-lossless-warm-prime-batch-refutation",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Observed directly on live Apple M2 Pro silicon: hardcoding pb = 64 in full-rt-rpc.ss warm-prime-inram-lossless bypassed four-stratum-warm-prime-batch and triggered an 18.98-second cold SSD mmap page-fault storm on 34 GB Qwen4-35B-A3B (256 experts x 40 layers) plus 2.3..6.3s on Gemma-4-26B; binding lossless warm-prime strictly to adaptive idwr-plan-effective-warm-prime-batch (<= 16, 4..8 under tight UMA) cuts cold page-faults >= 4x while still compiling all Metal prefill pipelines."
+    },
+    {
+      "id": "SHANNON-OMITTED-OVERLAY-KV-INRAM-MISCLASSIFICATION-56",
+      "category": "four-stratum-working-set-cbf-admission",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Observed directly on live Apple M2 Pro 32 GiB silicon: checking only compute_bytes (20,912 MiB) <= hw_ceil (21,600 MiB) omitted the 1,229 MiB companion MTP overlay and ~514 MiB KV/staging overhead, misclassifying 35.6 GiB Qwen4-35B-A3B as inram-strided by just 252 MiB and wiring 23.2 GiB into MTLResidencySet (> 21,845 MiB GPU working set cap), triggering 12.7 GiB macOS swap thrash and 15.8s warm-prime. Accounting full working set ws = max(compute, routed + spine) + overlay + kv_stage routes Qwen4-35B cleanly into Four-Stratum Elastic Over-RAM while keeping Gemma-4-26B (16,531 MiB <= 21,600 MiB) in zero-copy inram-strided."
+    },
+    {
+      "id": "SHANNON-LIVE-PRESSURE-INRAM-SWAP-SPIRAL-57",
+      "category": "four-stratum-live-pressure-cbf-guard",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "When a host is already under active kernel memory pressure (pressure_level >= 1 or swapout_pps > 0) and working_set > avail_ram + already_wired, blindly admitting full-file inram-strided forces macOS VM to compress and swap desktop applications. wavefront-four-stratum-over-ram-regime? fails closed into Elastic Over-RAM whenever active pressure exceeds live headroom."
+    },
+    {
+      "id": "SHANNON-FISHER-PER-LAYER-CAP-SLOT-OVERFLOW-58",
+      "category": "fisher-waterfill-pool-conservation-and-floor-safety",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Applying 5:4 Lagrangian Fisher cross-layer hot-core waterfilling (boundary=119, middle=97 on 40L/256E) without conserving sum(cap_l) <= n_layers * eff_cap or exposing min_l(cap_l) as the uniform cap-per-layer floor would either exceed the UM2A wired CBF budget or index past middle-layer slot vectors; create-pre-wired-pool-state strictly bounds sum(cap_l) <= n_layers * eff_cap (4056 <= 4080) and sets cap-per-layer = min_l(cap_l) while pre-wired-pool-layer-cap serves exact Fisher caps."
+    },
+    {
+      "id": "SHANNON-SILENCE-PHASE2-DFLASH-BEFORE-PRIME-TTFT-CLIFF-59",
+      "category": "silence-phase2-ordering-ttft-safety",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Observed on live Gemma-4-26B Silence testing: ordering Phase 2 as tapes -> dflash -> prime allowed a fast user turn arriving during DFlash safetensors load to preempt BEFORE minimal GPU prime ran, leaving Turn 1 with cold Metal pipelines and a 9s TTFT stall. Reordering Phase 2 to tapes -> minimal prime -> dflash (silence-warm-phase2-order-ttft-safe?) guarantees hot Turn-1 pipelines even when DFlash is preempted and deferred to post-turn quiescent attach."
+    },
+    {
+      "id": "SHANNON-OVERRAM-WARM-UNYIELDABLE-AND-SPLIT-BRAIN-60",
+      "category": "overram-cooperative-yield-and-single-source-of-truth",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Running Over-RAM sediment hydration and quiescent-promote without checking silence-warm should-yield-now? between stages or duplicating separate inram admission formulas in pre-wired-inram-strided.ss vs pre-wired-overram-and-fastpath.ss created split-brain regime drift and live-turn blocking; unifying both on wavefront-four-stratum-over-ram-regime? and gating Over-RAM warm phases with silence-warm cooperative yields eliminates both hazards."
+    },
+    {
+      "id": "SHANNON-HARDCODED-BPAT-SOLVER-16GIB-CONSTANTS-61",
+      "category": "scale-invariant-bpat-live-inputs",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Hardcoding 16 GiB wired UMA budget, 128 MiB spine, 64 MiB per-wave KV, 6 MiB expert slice, and min(128, k*8) cold misses in wave-session-runner.ss %full-rt-refresh-bpat-plan! violated machine/model scale invariance across 16/32/64 GiB hosts and 128E vs 256E MoE models; deriving all inputs via bpat-wave-derive-live-inputs and bpat-wave-expected-cold-demand eliminates every machine hardcode."
+    },
+    {
+      "id": "SHANNON-OVERRAM-CHECKPOINTED-MODEB-LOCKOUT-62",
+      "category": "checkpointed-recurrent-mode-b-admission",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Applying the un-checkpointed 75% Mode-A residency gate to checkpointed recurrent Split-MoE Mode-B superblocks permanently locked warmed Over-RAM Qwen4-35B (cap=97/256=37.9%, Fisher 119/97) onto 40 per-layer CPU-GPU sync round-trips per token despite exact post-A_m save-res[m] in-place recovery; live-recurrent-split-checkpointed-mode-b-admissible? unlocks 0-ULP checkpointed Mode-B once cap>=35% and live-hot>=50% cap while rejecting cold empty pools, ungated recurrent paths, and un-checkpointed tables."
+    },
+    {
+      "id": "SHANNON-OVERRAM-COLD-DOUBLE-PREFILL-STALL-63",
+      "category": "bounded-overram-cold-calibration",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Running up to 28 calibration tokens on an empty Over-RAM pool followed by an unconditional 4-token fallback prefill+step whenever nd11-base-core-sediment.sexp was absent caused severe multi-wave cold SSD page-fault stalls during boot warm; silence-warm-overram-calib-tokens caps cold calibration at <= 8 tokens (0 on sediment hit) and silence-warm-overram-fallback-prime-needed? forbids redundant double-prefill."
+    },
+    {
+      "id": "SHANNON-RPC-MONOLITH-SILENCE-SEQUENCER-COUPLING-64",
+      "category": "transport-agnostic-feature-decoupling",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Embedding 210 lines of 2-phase Silence Warm orchestration and 430 lines of turn/slot residency governance directly inside binary TCP frame handler full-rt-rpc.ss conflated transport wire framing with runtime lifecycle; moving phase sequencing to Yuanxu feature silence-warm (silence-warm-execute-phases!) and slot/turn orchestration to transport-agnostic full-rt-slot-orchestrator.ss keeps full-rt-rpc.ss a pure thin RPC wire shell."
+    },
+    {
+      "id": "SHANNON-COLD-POOL-SPECULATIVE-SUPERBLOCK-THRASH-65",
+      "category": "checkpointed-mode-b-warm-floor-guard",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Entering checkpointed Mode-B superblocks on an empty Over-RAM pool (live-hot = 0) would trigger guaranteed cold misses on every superblock and thrash before hot-core hydration; requiring live-hot * 100 >= cap * 50 strictly defers Mode-B superblocks until the Fisher hot-core is populated."
+    },
+    {
+      "id": "SHANNON-POST-HOOK-TAPE-INVALIDATION-REGRESSION-66",
+      "category": "silence-warm-post-hook-tape-reclosure",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: Phase-2a prewarmed Metal tapes with ph = #f, then Phase-2c loaded DFlash and called graph-tape-invalidate-tapes! after attaching dflash-mtap, wiping 100% of Phase-2a prewarmed tapes and causing 164 cold decode tape misses (47.8% hit rate) and 62.5 ms/wave speculative regression. Enforcing silence-warm-post-hook-reclosure-needed? inside silence-warm-execute-phases! automatically re-closes tapes whenever any Phase-2c hook bumps tape-rev."
+    },
+    {
+      "id": "SHANNON-DECODE-LOOP-OS-TELEMETRY-FORK-TAX-67",
+      "category": "decode-hot-path-zero-subprocess-fork",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: invoking host-os-detailed-memory-telemetry inside %full-rt-refresh-bpat-plan! every 16 decode waves exceeded its 200 ms TTL and spawned blocking macOS vm_stat/sysctl/memory_pressure subprocesses (~64 ms each x 3 = 193 ms, 1422 bps > 900 bps Maxwell's Demon budget) solely to read static boot-time total-ram-mib and gpu-working-set-cap-mib. Pre-capturing static UMA geometry once at turn entry eliminates 100% of decode-loop OS forks."
+    },
+    {
+      "id": "SHANNON-HARDCODED-35PCT-MODEB-LOCKOUT-68",
+      "category": "policy-bound-checkpointed-mode-b-admission",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Observed directly on live 32 GiB Apple M2 Pro Qwen4-35B silicon: hardcoding checkpointed-min-pct = 35 in live-recurrent-split-checkpointed-mode-b-admissible? rejected the live Fisher 5:4 min-cap (75/256 = 29.3%), stranding Qwen4-35B at sb = 0/0 and 5.81 tok/s on 40 per-layer CPU-GPU syncs despite dynamic headroom-overclock-moe.json certifying bkl-single-cb-min-cap-pct = 28%. Binding checkpointed Mode-B strictly to dynamic bkl-p unlocks 75/256 while rejecting starved (<28%) and empty pools."
+    },
+    {
+      "id": "SHANNON-SPLIT-IND-ASYMMETRIC-IQ4XS-DOWN-GAP-69",
+      "category": "split-ind-quant-pair-symmetry",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Registering mg_moe_gu_split_ind_iq4xs (type 23) without emitting or dispatching mg_moe_down_ind_iq4xs (type 23) caused expert-slab-split-ind-create! to return #f on IQ4_XS MoE layers, silently collapsing both 1-CB Mode-B and MTP B=2..8 onto 40-sync slow fallback. Emitting mg_moe_down_ind_iq4xs in per-expert-sliced-moe-split-grouped-tiles.ss, sealing it with mg_moe_down_ind_q6_k into +kmsl-required-batch-symbols+, and mapping dt = 23 restores full quant symmetry."
+    },
+    {
+      "id": "SHANNON-LAZY-POO-COORDINATOR-SLOT-RACE-70",
+      "category": "concurrent-poo-slot-materialization",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Returning unforced POO instances from make-remote-moe-worker-client allowed concurrent coordinator threads to race on lazy slot initialization ('object changed during slot computation'); eagerly materializing via (force-object ...) matches make-full-rt-direct-host and prevents concurrent slot races."
+    },
+    {
+      "id": "SHANNON-OVERRAM-MTP-CATASTROPHIC-LOSS-DRAIN-71",
+      "category": "catastrophic-speculative-roi-fast-exit",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live Apple M2 Pro Qwen4-35B silicon: Over-RAM MTP spec waves ran at 417.4 ms/wave (1.50 tok/wave = 278 ms/tok = 2.68x slower than b1 = 104 ms/tok), burning 3,339 ms (27.5% of total decode time) because OverramMtpSpeculativeRoiPolicy forced min-obs = 4 full waves before entering a 16-wave cooldown. Adding catastrophic-loss fast-exit (> 1.75x break-even at obs >= 2 -> 2x backoff) halts catastrophic drains immediately while preserving full min-obs smoothing for mild losses (<= 1.75x)."
+    },
+    {
+      "id": "SHANNON-HEALTHY-WAVE-SYNC-TAP-READBACK-STALL-72",
+      "category": "strided-healthy-wave-tap-observer",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: calling dflash-engine-sample-tap-hamming-dist! -> gpu-prog-read-f32! on every healthy wave (per? = #f, ema-init? = #t) forced synchronous Metal D2H readbacks (44-51 ms/turn) even though stability-loop-evidence-sound? unconditionally returns #f when per? = #f. Striding healthy-wave EMA refreshes by 8 while remaining 100% zero-delay whenever per? = #t or ema-init? = #f cuts healthy D2H readbacks by 87.5%."
+    },
+    {
+      "id": "SHANNON-INRAM-320TOK-COLD-SSD-PRIME-BURST-73",
+      "category": "compile-only-oopp-warm-prime-cap",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: running a 320-token live warm-prime solely to warm OOPP PSOs faulted all 128/128 routed experts (14.4 GB) off cold SSD during Phase-2b (prime = 7,354 ms, 49% of total warm time) and pushed macOS into p=1 memory pressure before Turn 1. Running compile-only oopp-prewarm-psos! (< 10 ms) and capping live prime to <= 16 tokens eliminates the 7.35s cold-SSD burst while preserving full OOPP PSO closure."
+    },
+    {
+      "id": "SHANNON-NONE-STREAM-TIMEOUT-TYPEERROR-74",
+      "category": "zero-wall-clock-stream-timeout-safety",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live chat_bench.py --preset gemma4-26b: comparing (time.perf_counter() - t0) > stream_timeout without guarding stream_timeout is not None raised TypeError on the first SSE chunk whenever default zero-wall-clock-abort returned stream_timeout = None. Guarding stream_timeout is not None restores clean streaming under default zero-abort policy."
+    },
+    {
+      "id": "SHANNON-PHASE2A-LIVE-GPU-INDCACHE-FAULT-LEAK-75",
+      "category": "cpu-only-inram-ind-cache-closure",
+      "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: executing a live gpu-prog-run-step! inside Phase-2a (tapes) after DFlash attached post-op-hook paged in cold mmap weights under swap pressure (tapes = 9,058 ms) while only closing B=1 and leaving speculative B in {2,4,8} cold (12 Turn-1 misses). Extracting pure CPU-only %compile-or-lookup-indirect-1cb! and invoking pre-wired-expert-slab-driver-prewarm-inram-ind-cache! inside idwr-tape-prewarm closes all decode/verify widths with 0 GPU submits, 0 KV mutations, and 0 Turn-1 misses."
+    },
+    {
+      "id": "SHANNON-OVERRAM-BATCH-BLIND-PREFILL-COLD-FLOOD-76",
+      "category": "batch-proportional-overram-prefill-cold-cap",
+      "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
+      "description": "Observed directly on live Apple M2 Pro Qwen4-35B silicon: applying a batch-blind Over-RAM cold-boot cap of 48 experts/layer to a short 36-token prompt (B=32 chunk + B=4 uncompacted tail) triggered 48 x 40 = 1,920 cold SSD staging copies (~2.88 GiB -> 6,731 ms lcp_prefill). Scaling the cold-expert budget proportionally via wavefront-over-ram-prefill-batch-cold-cap (min(baseCap, max(topK, ceil(batch/2)))) and compacting tails down to B >= 4 cuts short-prompt SSD reads by 3x (16 vs 48) while keeping the spine row 100% exact and nw = 1."
+    },
+    {
+      "id": "SHANNON-PER-WAVE-POO-LOOKUP-AND-DOUBLE-UTF8-DECODE-77",
+      "category": "hoisted-turn-stability-and-single-pass-egress",
+      "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: executing 27 dynamic POO (.@ ...) lookups + logit-entropy-sensor-stats alist allocation per decode wave (stab = 48 ms) plus decoding every emitted token twice via both tok-piece-fn and model-session-decode-token->utf8! with a 64B header u8vector allocation per frame (emit = 124 ms) taxed the host decode loop. Hoisting all POO methods once per turn into turn-stability-dispatch, reading sensor margin directly, reusing the piece returned by emit-token!, and writing 64B frame headers in-place into wave-buf eliminates all per-wave lookup and per-token duplicate decode overhead."
+    },
+    {
+      "id": "SHANNON-HOT-MOE-LOW-MULTIPLICITY-AMX-PADDING-78",
+      "category": "zero-barrier-low-multiplicity-hot-moe-reg-fastpath",
+      "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B speculative verification waves (B=2..4): routing shared Q4_0 experts with multiplicity cnt in [2..4] through BM=8 simdgroup_matrix AMX MMA in mg_moe_{gu,down}_ind_hot_amx_q4_0 wasted 50%..75% of MMA rows and paid 176 GU + 44 Down threadgroup SRAM barriers per expert. Adding a warp-uniform cnt <= 4 zero-barrier register-hoisted 0-ULP FP32 zero-shift fast-path inside both hot kernels eliminates all SRAM barriers and padding waste while preserving BM=8/16 AMX for cnt >= 5."
+    },
+    {
+      "id": "SHANNON-ZERO-ULP-IND-GU-OK2-PROLOGUE-WASTE-79",
+      "category": "zero-ulp-indirect-moe-fast-prologue",
+      "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
+      "description": "Under ZeroUlpExact (fl >= 65536), mg_moe_gu_ind_q4_0 and mg_moe_gu_split_ind_* executed the full O(K) all-expert residency scan (24 global loads) and compiled the O(K^2) greedy mass sort inside every threadgroup (~90K threads/layer x 30 layers = 2.7M threads/token on Gemma-4-26B and split-ind Qwen4-35B). Adding the O(1) per-bk fl >= 65536 fast-path (matching mg_moe_gu_ind_q4_k) cuts prologue global loads by 24x while preserving 100% fail-closed miss_flag semantics."
+    },
+    {
+      "id": "SHANNON-ZSHIFT-CATALOG-AST-PARITY-DRIFT-80",
+      "category": "zshift-catalog-ast-kmsl-parity",
+      "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
+      "description": "Zero-shift hoisted Q4_0 GLU M=4 (mg_glu_zshift_q4_0_m4, warps=4, bn=4) was emitted in zero-shift-hoisted-tiles.ss but omitted from +zshift-hoisted-op-catalog+ (silently falling back to slower shifted 4-lane mg_glu_spec_q4_0_m4 on B=3..4 spec waves), while Q6_K LM-Head B=2..8 must remain on Paired-K AMX mg_lmhead_pk_v8_f16_q6_k (bn=64) to avoid bn=4 epilogue barrier bloat across V=262144. Registering mg_glu_zshift_q4_0_m4 with exact warps=4 in tile-op-prototypes.ss and +kmsl-required-batch-symbols+ closes Q4_0 GLU catalog-AST-KMSL parity while preserving Q6_K Paired-K LM-Head optimality."
+    },
+    {
+      "id": "SHANNON-STALE-CERT-PRUNER-PROBE-POISONING-81",
+      "category": "stale-cert-pruner-probe-isolation",
+      "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
+      "description": "jacobi-device-pruner-for-b1 admitted ExactBitplaneLmHeadPruner during ZeroUlpExact and ArgmaxInvariant waves even though gpu-prog-run-step! skips non-BoundedKl pruner execution, causing jacobi-device-observe-b1-pruner-us! to measure native-vs-native latency, double-read indir-buf outcomes, and permanently latch pruner-roi-ok? = #f before the pruner ever ran. Gating pruner admission via jacobi-device-b1-pruner-cert-admissible? strictly on BoundedKl and eliminating the duplicate outcome readback restores clean BoundedKl pruner probing."
+    },
+    {
+      "id": "SHANNON-DFLASH-ACTIVE-B1-PREFETCH-STASH-STALL-82",
+      "category": "active-regime-dflash-b1-prefetch-continuity",
+      "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
+      "description": "On live Gemma-4-26B silicon, two dual failure modes were empirically exposed: (a) unconditionally stashing n_acc = 1 taps stalled active post-eblk waves on synchronous flush + diffusion (55 ms/wave); (b) prefetching on Wave 0 before clean-diff-ms-ewma was calibrated starved clean-diff-ms-ewma at 0.0, doubling reported observer cost (3.22 -> 6.49 ms) and tripping ROI cooldown (40.37 -> 31.84 tok/s). Gating lazy B=1 stashing via dflash-commit-should-stash-b1? on (not clean-obs-calibrated?) OR cooldown/veto/missing-anchor calibrates clean-diff-ms-ewma cleanly on Wave 1 and pipelines async prefetch across all subsequent active n_acc = 1 waves."
+    },
+    {
+      "id": "SHANNON-OVERRAM-ORACLE-IMPOSSIBILITY-MULTI-WAVE-BLEED-83",
+      "category": "shannon-oracle-impossibility-fast-exit",
+      "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
+      "description": "On live Over-RAM Qwen4-35B silicon, MTP and Suffix ROI gates independently waited for obs-cnt >= 2 while the 3.0x outlier clamp hid 4.85x catastrophic waves (459 ms vs 92.7 ms B=1), wasting 4 waves (1,836 ms = 17.8% of total decode time) where even a 100%-acceptance B=4 zero-entropy oracle cannot break even. Checking speculative-roi-oracle-impossible-fast-exit? on unclamped raw-t (> 4.0x break-even) at obs-cnt = 1 and synchronizing sibling Over-RAM drafter cooldown via speculative-roi-gate-sync-overram-infeasible! eliminates 75% of catastrophic Over-RAM probe waves while preserving 2-wave smoothing for <= 4.0x and staying silent on In-RAM 1.5x..2.5x bimodal misses."
+    },
+    {
+      "id": "SHANNON-SILENCE-WARM-OOPP-PREWARM-PARITY-DRIFT-84",
+      "category": "silence-warm-oopp-prewarm-parity",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: full-rt-slot-orchestrator called oopp-prewarm-psos! whenever (oopp-on? || compile-only-prewarm?) was true, but passed only oopp-on? (#f by default) to silence-warm-effective-inram-prime-batch, leaking pb=320 cold SSD tokens (prime=15,278ms -> warm=47,455ms > 45s timeout -> yielded=1 -> dflash=0ms starved). Unifying both sites via silence-warm-oopp-psos-prewarmed? bounds pb <= 16 and eliminates the 15s warm timeout and DFlash starvation."
+    },
+    {
+      "id": "SHANNON-B1-PRUNER-SINGLE-SENSOR-BLINDNESS-85",
+      "category": "dual-sensor-silicon-entropy-closure",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: wave-session-runner polled only LogitEntropySensor, which is skipped whenever ExactBitplaneLmHeadPruner fuses B=1 without op 20, causing 157/160 (98.1%) waves to report fresh=#f, locking EntropyCertificateBridge in ZeroUlpExact and freezing gov ewma at 0.45b. Routing through jacobi-dual-sensor-poll-outcome and pb-poll-pruner-margin! (monotonic pruner wave nonce + 4B exact margin -> conservative Shannon entropy bound) achieves 100% silicon entropy coverage while keeping wave-session-runner decoupled from exact-lmhead-pruner."
+    },
+    {
+      "id": "SHANNON-ORACLE-IMPOSSIBLE-CANARY-BLEED-86",
+      "category": "oracle-impossible-backoff-escalation",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "On live Over-RAM Qwen4-35B silicon, using 2x min-backoff (32 waves) after a wave violated the Shannon B=4 zero-entropy oracle-impossibility bound (4.85x / 538 ms) woke a redundant mid-turn canary on wave 34 that burned another 538 ms (10% of decode time). Escalating oracle-impossible fast-exit via speculative-roi-fast-exit-backoff to min(max-backoff, max(min-backoff, 8 * min-backoff)) (128 waves) eliminates the redundant Over-RAM canary while preserving 2x backoff for mild 2-wave losses."
+    },
+    {
+      "id": "SHANNON-NON-DYADIC-FLAT-TAIL-MISS-CLIFF-87",
+      "category": "dyadic-flat-tail-decomposition",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "Observed directly on live Gemma-4-26B 4K prefill (4324 = 2048 + 2048 + 228): oopp-split-tail-chunks left flat tails in (64, 256) \\ {128} intact, missing all prewarmed power-of-two and <=64 dyadic batch templates and incurring 34 cold tape misses per turn. Decomposing (64, 256) \\ {128} greedily into {128, 64, <=64} (e.g. 228 -> (128 64 36)) strictly conserves total tokens and eliminates all 34 cold flat-tail misses."
+    },
+    {
+      "id": "SHANNON-HARDCODED-WIDTH4-ORACLE-COUNTEREXAMPLE-88",
+      "category": "dynamic-width-shannon-oracle-impossibility",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Hardcoding width 4.0 in speculative-roi-oracle-impossible-fast-exit? violates adaptive zero-hardcode principles and fails on both sides: (a) on Over-RAM B=2 MTP waves (Qwen4-35B: 509ms at w_toks=2 or 360ms at w_toks=1 vs thr=123.1ms), even a 100%-accurate zero-entropy B=2 oracle cannot break even, yet 4.0 * thr * w_toks missed it; (b) on wide B=8..16 DFlash trees, 4.5x latency is profitable at B=8 (4.5/8 = 0.56x) yet hardcoded 4.0 false-fired. Parameterizing strictly by live proposed-width B (raw_t > max(max(2, B), w_toks) * thr) and gating on admitted?=#t makes the bound exact across all drafters."
+    },
+    {
+      "id": "SHANNON-INRAM-DFLASH-SINGLE-WAVE-CANARY-KILL-89",
+      "category": "bimodal-multiwave-renewal-reward-probe",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: InramDflashSpeculativeRoiPolicy. set probe-waves=2, routing into the single-wave canary kill-switch where one bimodal eblk or n_acc=1 wave doubled backoff to 8 waves and locked out a 38-40 tok/s DFlash drafter for 13-32 pure B=1 waves. Upgrading InramDflashSpeculativeRoiPolicy. probe-waves to 4 evaluates the unbiased Renewal-Reward aggregate sum(T)/sum(N) <= thr across 4 waves, surviving transient bimodal misses while still rejecting genuinely negative regimes."
+    },
+    {
+      "id": "SHANNON-UNOBSERVED-ZERO-ULP-LANE2-STARVATION-90",
+      "category": "online-inram-zero-ulp-tau-coupling",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon (cert morphs=21, r=12/t=9): brief 1-wave ZeroUlpExact safety snaps on narrow logit margins hit unobserved lane-2 priors (1.45/1.95/2.55/3.20), triggering eblk so lane 2 was never observed and stayed permanently starved. Coupling unobserved (lane2-obs == 0) In-RAM coalesced lane 2 to live tau0 (exact on B<=2, <= 1.12 * tau0 on B>2) via dflash-effective-inram-zero-ulp-tau breaks cold-start starvation while restoring 100% isolated live tau2 once lane2-obs >= 1."
+    },
+    {
+      "id": "SHANNON-POST-WAVE-ROI-AFTER-COMMIT-ORPHAN-PREFETCH-91",
+      "category": "causal-roi-before-commit-ordering",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon (df_pf=41/9, 9 discarded prefetches): tree-grammar-driver called dflash-engine-commit-wave! BEFORE dflash-engine-roi-observe!, so whenever a wave tripped SpeculativeRoiGate into cooldown, commit-wave! read the stale pre-wave cooldown flag and launched an orphaned 1-CB fused diffusion prefetch that stalled Wave W+1's B=1 on Metal's FIFO queue and was immediately discarded. Observing tau(B) and SpeculativeRoiGate strictly BEFORE dflash-engine-commit-wave! guarantees zero cooldown-induced orphaned prefetches."
+    },
+    {
+      "id": "SHANNON-SINGLE-SHOT-COLD-WARM-PRIME-LOCKIN-92",
+      "category": "robust-warm-observer-calibration",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon (ms=7.09 -> 5.63, df_roi_skip=24 -> 16, spec=37.5 -> 39.1 tok/s): single-shot warm calibration right after cold Metal PSO compilation captured a 7.09ms cold-clock/paging transient and permanently froze clean-diff-ms-ewma across fused-prefetch waves. Discarding pass 1 and taking min(pass2, pass3) via dflash-warm-calibration-clean-ms makes observer calibration strictly immune to single-shot cold transients."
+    },
+    {
+      "id": "SHANNON-REUSE-OVERLAP-CLEAN-OBS-CORRUPTION-93",
+      "category": "asymmetric-clean-observer-ewma-isolation",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "Updating clean-diff-ms-ewma from fused-prefetch hits (reuse?=#t) is a subtle observer-cheating trap because host CPU work overlaps GPU diffusion and can depress waited-ms to 0.01ms, under-reporting true Maxwell's Demon observer latency. dflash-clean-obs-next-ewma strictly refuses updates on reuse?=#t, cold tape misses, pipelined grounding, or >2.5x jitter, while converging 2x faster downward (0.50/0.50 vs 0.75/0.25) whenever clean unpipelined GPU hits run faster than a stale estimate."
+    },
+    {
+      "id": "SHANNON-FRSPEC-SHORTLIST-REGIME-UNPRIME-94",
+      "category": "tri-regime-shortlist-reprime-closure",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "dflash-engine-set-frspec-shortlist! cleared diff-tape-cache and re-ran only ctx=0 (reg=0), leaving reg=1 (ctx>=64) and reg=2 (ctx>=128) unprimed and clean-diff-ms-ewma stale. Routing both load-safetensors! and set-frspec-shortlist! through shared %dflash-warm-prime-all-regimes! restores full tri-regime warm closure and 3-pass steady-state calibration."
+    },
+    {
+      "id": "SHANNON-SPLIT-IND-UNBOUNDED-LOW-RES-THRASH-COUNTEREXAMPLE-95",
+      "category": "bounded-recurrent-split-ind-recovery-refutation",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "Empirically discovered and refuted on live Qwen4-35B Over-RAM silicon (hot=3040/73 = 29.7%): raising split-ind recovery from bounded 4 to m/3=13 and disabling bailout cooldown drove 622 superblock misses vs 231 hits (73% miss rate), regressing b1 from 102.7 to 125.0 ms/tok, tape misses 395 -> 565, staging copies 811 -> 1855, and inducing bounded-kl k_admit=1 recurrent GDN drift. Preserving slab-split-ind-max-misses <= 6 (default 4) + bailout cooldown prevents low-residency recurrent thrashing."
+    }
+  ]
+}

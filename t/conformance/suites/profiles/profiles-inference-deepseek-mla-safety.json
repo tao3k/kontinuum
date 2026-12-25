@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-deepseek-mla-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_deepseek_mla_safety_spec.qnt",
+  "main": "profiles_inference_deepseek_mla_safety_spec",
+  "sources": [
+    "profiles/inference/deepseek-mla.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (vi < 0 or vi > 2 or nl < 1 or nl > 61 or gen < 1 or not(ok)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "mla-moe-and-plan-lut-corner",
+      "predicate": "variantIdx == 2 and nLayers == 61 and generation == 4 and mlaCoherent and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-backend-or-gen",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-backend-or-gen",
+      "traceFile": "dev/proofs/attacks/profiles-inference-deepseek-mla-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

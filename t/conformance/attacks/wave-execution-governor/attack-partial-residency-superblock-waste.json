@@ -1,0 +1,7 @@
+{
+  "name": "partial-residency-superblock-waste",
+  "description": "RED-NEG-WEG-15: Partial residency (cap=64/128 = 50% < 55%) claiming 10-layer superblocks must be rejected (must select 3L).",
+  "steps": [
+    { "op": "superblock-span", "nLayers": 30, "cap": 64, "nExp": 128, "claimedSb": 10, "claimedMaxMisses": 6 }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "server-delta-strata-incremental-witness-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_delta_strata_incremental_witness_safety_spec.qnt",
+  "main": "server_delta_strata_incremental_witness_safety_spec",
+  "sources": [
+    "server/delta-strata/incremental-witness.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (rk < 1 or rk > 3 or bb <= 0 or bb > 65536 or dt < 1) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "diff-route-and-ref-corner",
+      "predicate": "refKind == 3 and bodyBytes == 4096 and domainTag == 101 and httpCode == 200 and routeSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dotdot-or-oversize",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dotdot-or-oversize",
+      "traceFile": "dev/proofs/attacks/server-delta-strata-incremental-witness-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

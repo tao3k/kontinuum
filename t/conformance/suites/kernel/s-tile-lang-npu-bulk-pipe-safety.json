@@ -1,0 +1,39 @@
+{
+  "name": "s-tile-lang-npu-bulk-pipe-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt",
+  "main": "s_tile_lang_npu_bulk_pipe_safety_spec",
+  "sources": [
+    "kernel/s-tile-lang/features/ascend/memory.ss",
+    "kernel/s-tile-lang/pipe-loop.ss",
+    "kernel/s-tile-lang/pipe-gantt.ss",
+    "compiler/abi/c/npu-audit.ss"
+  ],
+  "fault": {
+    "anchor": "slot0Pending' = true,",
+    "mutant": "slot0Pending' = true, illegalDmaAdmitted' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "npu-bulk-pipe-cross-core-and-kloop-corner",
+      "predicate": "aicCrossSent >= 2 and aivCrossWaited >= 2 and kAccumCount >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-illegal-dma-reentry-sram-overflow-or-korder-fault",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "illegal-dma-reentry-sram-overflow-and-cross-core-deadlock",
+      "traceFile": "dev/proofs/attacks/s-tile-lang-npu-bulk-pipe-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

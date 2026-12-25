@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-http-plane-emmu-oqd-serving-safety",
+  "description": "Adversarial attack claiming a zero tenant_domain or unknown quota action fell through and was admitted by the OQD HTTP adapter.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "routeCount": 5,
+        "actionCount": 3,
+        "admittedCalls": 0,
+        "rejectedCalls": 0,
+        "zeroTenantOrBadActionAdmitted": false,
+        "routerSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_zero_tenant_or_unknown_action_admit",
+      "state": {
+        "routeCount": 5,
+        "actionCount": 3,
+        "admittedCalls": 1,
+        "rejectedCalls": 0,
+        "zeroTenantOrBadActionAdmitted": true,
+        "routerSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

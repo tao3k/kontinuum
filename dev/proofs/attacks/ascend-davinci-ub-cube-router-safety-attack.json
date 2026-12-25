@@ -1,0 +1,53 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "ascend-davinci-ub-cube-router-safety",
+  "name": "indivisible-gqa-or-ub-tdp-overflow-dispatch",
+  "depth": 3,
+  "initial": {
+    "stageIdx": 0,
+    "cubeBank": 0,
+    "vectorBank": 1,
+    "ubUsedKib": 152,
+    "activePowerMw": 9500,
+    "islandCode": 1,
+    "unsafeDispatch": false
+  },
+  "steps": [
+    {
+      "action": "dispatchCubeWave",
+      "state": {
+        "stageIdx": 1,
+        "cubeBank": 1,
+        "vectorBank": 0,
+        "ubUsedKib": 152,
+        "activePowerMw": 31000,
+        "islandCode": 2,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "rejectUbOrThermalOverflow",
+      "state": {
+        "stageIdx": 2,
+        "cubeBank": 0,
+        "vectorBank": 1,
+        "ubUsedKib": 304,
+        "activePowerMw": 0,
+        "islandCode": 0,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "buggy_dispatch_over_ub_and_indivisible_gqa",
+      "state": {
+        "stageIdx": 3,
+        "cubeBank": 1,
+        "vectorBank": 1,
+        "ubUsedKib": 416,
+        "activePowerMw": 42000,
+        "islandCode": 2,
+        "unsafeDispatch": true
+      }
+    }
+  ]
+}

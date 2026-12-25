@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "gpu-dsl-hygienic-lowering-and-arity-safety",
+  "name": "bad-unit-kind-extra-barrier-arg-or-zero-dim-bypass",
+  "depth": 2,
+  "initial": {
+    "unitKindCode": 0,
+    "barrierArgs": 0,
+    "binaryArity": 2,
+    "dimVal": 16,
+    "hdrNonEmpty": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "validateGpuDslStep",
+      "state": {
+        "unitKindCode": 2,
+        "barrierArgs": 0,
+        "binaryArity": 3,
+        "dimVal": 64,
+        "hdrNonEmpty": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_bad_unit_kind_or_extra_barrier_arg",
+      "state": {
+        "unitKindCode": 9,
+        "barrierArgs": 1,
+        "binaryArity": 1,
+        "dimVal": 0,
+        "hdrNonEmpty": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

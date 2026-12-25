@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-causal-world-bridge",
+  "kind": "optimization-refinement",
+  "property": "naive-low-authority-override-and-whatif-retract-match-causal-bridge",
+  "witness": {
+    "existingAuthorityRank": 3,
+    "incomingAuthorityRank": 0,
+    "validStart": 0,
+    "validEnd": 100
+  },
+  "expected": "naive rank-0 hypothesis overwrite of rank-3 telemetry fact and ephemeral what-if retraction match Theorem LM-4 causal world bridge",
+  "actual": "epistemic-project-bridge-into-causal-world! rejects rank-0 override (facts-rejected-authority=1) and preserves committed rank-3 value while refusing to retract ephemeral what-if nodes"
+}

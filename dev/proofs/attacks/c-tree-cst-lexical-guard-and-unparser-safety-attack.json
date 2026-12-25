@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "identValid": true,
+        "commentClosed": true,
+        "dim0": 4,
+        "dim1": 2,
+        "attrArg": 0,
+        "declCount": 1,
+        "parenWrapped": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_unclosed_comment_zero_dim_or_neg_attr_bypass",
+      "state": {
+        "identValid": false,
+        "commentClosed": false,
+        "dim0": 0,
+        "dim1": -1,
+        "attrArg": -2,
+        "declCount": 0,
+        "parenWrapped": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

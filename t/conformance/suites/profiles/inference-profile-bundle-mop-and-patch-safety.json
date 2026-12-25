@@ -1,0 +1,36 @@
+{
+  "name": "inference-profile-bundle-mop-and-patch-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/inference_profile_bundle_mop_and_patch_safety_spec.qnt",
+  "main": "inference_profile_bundle_mop_and_patch_safety_spec",
+  "sources": [
+    "profiles/inference/configs.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (not(requirePooContract) or nextWindow < 1) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "profile-bundle-compose-lower-and-hotswap-corner",
+      "predicate": "generation >= 3 and specWindow >= 4 and requirePooContract and requireAudit0Ulp and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-spoofed-floor-dup-patch-or-unknown-state-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "spoofed-floor-bool-dup-patch-or-unknown-state-kind-bypass",
+      "traceFile": "dev/proofs/attacks/inference-profile-bundle-mop-and-patch-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

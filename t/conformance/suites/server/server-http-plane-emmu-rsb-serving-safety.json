@@ -1,0 +1,36 @@
+{
+  "name": "server-http-plane-emmu-rsb-serving-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_http_plane_emmu_rsb_serving_safety_spec.qnt",
+  "main": "server_http_plane_emmu_rsb_serving_safety_spec",
+  "sources": [
+    "server/http-plane/emmu-resumable-silicon-serving.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-4-park-resume-and-reap-corner",
+      "predicate": "routeCount == 4 and resumedTotal >= 1 and parkedActive == 0 and not(tenantBypassObserved) and not(unadmittedRouteObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tenant-or-unadmitted-route-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-tenant-or-unadmitted-route-bypass",
+      "traceFile": "dev/proofs/attacks/server-http-plane-emmu-rsb-serving-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

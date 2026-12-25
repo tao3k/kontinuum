@@ -1,0 +1,19 @@
+{
+  "island-id": "distributed-protocol-bridge-quorum",
+  "extends": "distributed-protocol-bridge",
+  "description": "ADR-0143 cluster quorum lease arbitration, per-node circuit breaker & idempotent 2PC handoff child POO delta overlay extending distributed-protocol-bridge without mutating the 10-entry parent manifest (ADR-0146)",
+  "extra-order-constraints": [
+    { "before": "/v1/protocols/quorum/telemetry",            "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/quorum/lease",                "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/quorum/circuit/step",         "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/quorum/tx/step",              "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/quorum/failover-orchestrate", "after": "/v1/protocols/" }
+  ],
+  "extra-routes": [
+    { "path": "/v1/protocols/quorum/telemetry",            "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-primary-quorum-get",  "adr": "ADR-0143" },
+    { "path": "/v1/protocols/quorum/lease",                "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-quorum-post", "adr": "ADR-0143" },
+    { "path": "/v1/protocols/quorum/circuit/step",         "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-quorum-post", "adr": "ADR-0143" },
+    { "path": "/v1/protocols/quorum/tx/step",              "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-quorum-post", "adr": "ADR-0143" },
+    { "path": "/v1/protocols/quorum/failover-orchestrate", "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-quorum-post", "adr": "ADR-0143" }
+  ]
+}

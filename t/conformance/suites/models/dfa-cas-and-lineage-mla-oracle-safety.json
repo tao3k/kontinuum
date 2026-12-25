@@ -1,0 +1,36 @@
+{
+  "name": "dfa-cas-and-lineage-mla-oracle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/dfa_cas_and_lineage_mla_oracle_safety_spec.qnt",
+  "main": "dfa_cas_and_lineage_mla_oracle_safety_spec",
+  "sources": [
+    "models/oracles/dfa-and-lineage-mla-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeOracle' = if (rejectedCount < 0) true else unsafeOracle,",
+    "mutant": "unsafeOracle' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cas-zero-leak-and-lineage-mla-smem-corner",
+      "predicate": "checkedCount >= 2 and rejectedCount >= 2 and lastSmemBytes >= 3136 and lastSmemBytes <= 49152",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-negative-flag-or-cas-leak-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-flag-negative-pinned-vocab-or-oob-byte-bypass",
+      "traceFile": "dev/proofs/attacks/dfa-cas-and-lineage-mla-oracle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,228 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Executable ITF Conformance, Attack Replay, Boundary & 8-Thread Concurrency
+;;; Oracle for `models/looped-depth/oracles.ss`
+;;; (Target: `looped-depth-ptq1-fwht-and-rope-oracle-safety`).
+
+(import :std/sync/threads
+        :std/misc/ports
+        (only-in :std/encoding/json/util read-json json->alist)
+        :tao3k/kontinuum/models/looped-depth/oracles)
+
+(include "itf-harness.ss")
+
+(def (itf-not-unsafe v msg) (when (eq? v #t) (error msg)))
+(def (itf-assert-eq a b msg) (unless (equal? a b) (error msg a b)))
+(def (itf-assert-true v msg) (unless v (error msg v)))
+(def (itf-assert-false v msg) (when v (error msg v)))
+(def (itf-rejects-error? thunk) (with-catch (lambda (_e) #t) (lambda () (thunk) #f)))
+(def (jstr obj key) (let ((v (jref obj key))) (if (string? v) v "")))
+
+(def (verify-trace! path)
+  (let ((doc (call-with-input-string (read-file-string path) read-json)))
+    (if (equal? (jstr doc "schema") "leanpoo.attack-trace.v1")
+      (verify-attack-doc! doc)
+      (let ((states (jlist (jref doc "states"))))
+        (itf-assert-true (pair? states) "trace must have at least one state")
+        (for-each
+          (lambda (st)
+            (let ((ec (jint (jref st "evalCount")))
+                  (rj (jint (jref st "rejectedCount")))
+                  (lp (jint (jref st "lastPasses")))
+                  (rd (jint (jref st "lastRopeDim")))
+                  (un (jref st "unsafeOracle")))
+              (itf-not-unsafe un "unsafeOracle must remain false")
+              (itf-assert-true (>= ec 1) "evalCount >= 1")
+              (itf-assert-true (>= rj 0) "rejectedCount >= 0")
+              (itf-assert-true (>= lp 1) "lastPasses >= 1")
+              (itf-assert-true (and (>= rd 0) (= (modulo rd 2) 0)) "lastRopeDim even >= 0")))
+          states)))))
+
+(def (run-boundary-tests!)
+  ;; 1. Memory budget solvers across all dtypes & fail-closed negative/zero guards
+  (let ((b1 (looped-27b-memory-budget-mb 'ptq1_0 1 64))
+        (b3 (looped-27b-memory-budget-mb 'ptq1_0 3 64))
+        (bm (looped-27b-memory-budget-mb 'mxfp4 2 32))
+        (bq4 (looped-27b-memory-budget-mb 'q4_0 1 0))
+        (bq8 (looped-27b-memory-budget-mb 'q8_0 1 0))
+        (bfp (looped-27b-memory-budget-mb 'fp16 1 0)))
+    (itf-assert-true (> b3 b1) "3-pass budget > 1-pass budget")
+    (itf-assert-true (< b1 bm) "ptq1_0 < mxfp4")
+    (itf-assert-true (< bq4 bq8) "q4_0 < q8_0")
+    (itf-assert-true (< bq8 bfp) "q8_0 < fp16")
+    (itf-assert-true (itf-rejects-error? (lambda () (looped-27b-memory-budget-mb 'ptq1_0 0 64))) "passes=0 rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (looped-27b-memory-budget-mb 'ptq1_0 2 -1))) "neg kv-blocks rejected"))
+
+  (let ((c1 (qwen35-hybrid-cow-budget-mb 'ptq1_0 1 4 64))
+        (c3 (qwen35-hybrid-cow-budget-mb 'ptq1_0 3 4 64))
+        (cm (qwen35-hybrid-cow-budget-mb 'mxfp4 1 2 64))
+        (cq4 (qwen35-hybrid-cow-budget-mb 'q4_0 1 0 64))
+        (cq8 (qwen35-hybrid-cow-budget-mb 'q8_0 1 0 64))
+        (cfp (qwen35-hybrid-cow-budget-mb 'fp16 1 0 64)))
+    (itf-assert-true (> c3 c1) "3-pass cow budget > 1-pass")
+    (itf-assert-true (< c1 cm) "cow ptq1_0 < mxfp4")
+    (itf-assert-true (< cq4 cq8) "cow q4_0 < q8_0")
+    (itf-assert-true (< cq8 cfp) "cow q8_0 < fp16")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-hybrid-cow-budget-mb 'ptq1_0 0 4 64))) "cow passes=0 rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-hybrid-cow-budget-mb 'ptq1_0 1 -1 64))) "cow neg blocks rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-hybrid-cow-budget-mb 'ptq1_0 1 4 0))) "cow tpb=0 rejected"))
+
+  ;; 2. Exhaustive 256-entry PTQ1_0 LUT bijection + 128-elem block quant/dequant + FP16 clamp
+  (itf-assert-true (ptq1-lut-equivalence-oracle) "256-entry PTQ1_0 LUT bijection holds")
+  (let* ((x128 (make-vector 128 0.0)))
+    (let lp ((i 0))
+      (when (< i 128)
+        (vector-set! x128 i (cond ((= (modulo i 3) 0) 2.0) ((= (modulo i 3) 1) -2.0) (else 0.0)))
+        (lp (+ i 1))))
+    (let* ((b28 (ptq1-quantize-block-oracle x128))
+           (y128 (ptq1-dequant-block-oracle b28)))
+      (itf-assert-eq (vector-length b28) 28 "ptq1 28 bytes")
+      (itf-assert-eq (vector-length y128) 128 "ptq1 128 elems")
+      (let lp ((i 0))
+        (when (< i 128)
+          (itf-assert-true (< (abs (- (vector-ref y128 i) (vector-ref x128 i))) 1e-4) "ptq1 exact trit roundtrip")
+          (lp (+ i 1)))))
+    ;; Overflow boundary near FP16 max (65520.0 must clamp to #x7bff, NOT #x7c00 +inf!)
+    (let* ((xh (make-vector 128 0.0)))
+      (vector-set! xh 0 65520.0)
+      (let* ((bh (ptq1-quantize-block-oracle xh))
+             (d-bits (bitwise-ior (vector-ref bh 26) (arithmetic-shift (vector-ref bh 27) 8))))
+        (itf-assert-eq d-bits #x7bff "FP16 scale clamps at #x7bff finite max")))
+    ;; Fail-closed NaN / wrong-length / OOB byte
+    (let ((xnan (make-vector 128 1.0))
+          (badb (make-vector 28 0)))
+      (vector-set! xnan 7 +nan.0)
+      (vector-set! badb 5 256)
+      (itf-assert-true (itf-rejects-error? (lambda () (ptq1-quantize-block-oracle xnan))) "NaN element rejected")
+      (itf-assert-true (itf-rejects-error? (lambda () (ptq1-quantize-block-oracle (make-vector 64 0.0)))) "len!=128 rejected")
+      (itf-assert-true (itf-rejects-error? (lambda () (ptq1-dequant-block-oracle badb))) "byte=256 rejected")
+      (itf-assert-true (itf-rejects-error? (lambda () (ptq1-dequant-block-oracle (make-vector 27 0)))) "len!=28 rejected")))
+
+  ;; 3. FWHT involution & geometry/sign guards
+  (let* ((x '#(1.5 -2.0 0.5 3.0 -1.0 2.5 0.0 -0.5))
+         (s '#(1.0 -1.0 1.0 1.0 -1.0 -1.0 1.0 -1.0))
+         (fwd (fwht-block-oracle x s 4 #f))
+         (inv (fwht-block-oracle fwd s 4 #t)))
+    (let lp ((i 0))
+      (when (< i 8)
+        (itf-assert-true (< (abs (- (vector-ref inv i) (vector-ref x i))) 1e-6) "FWHT involution exact")
+        (lp (+ i 1))))
+    (itf-assert-true (itf-rejects-error? (lambda () (fwht-block-oracle '#() '#() 4 #f))) "empty fwht rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (fwht-block-oracle x s 3 #f))) "non-pow2 block rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (fwht-block-oracle x '#(1 2 1 1 1 1 1 1) 4 #f))) "sign=2 rejected"))
+
+  ;; 4. WorkspaceEntry, CrossPassMixer, LoopCD-Hidden + mismatch guards
+  (let* ((v4 '#(1.0 2.0 3.0 4.0))
+         (o4 '#(1.0 1.0 1.0 1.0))
+         (ea (make-vector 16 0.25))  ;; R=2, 2H=8
+         (eb (make-vector 8 0.5))    ;; H=4, R=2
+         (ma (make-vector 8 0.25))   ;; R=2, H=4
+         (we (workspace-entry-oracle v4 o4 o4 o4 ea eb o4 o4))
+         (cm (cross-pass-mixer-oracle v4 o4 o4 ma eb o4 o4))
+         (cd0 (loop-cd-hidden-oracle v4 o4 0.5 #f))
+         (cd1 (loop-cd-hidden-oracle v4 o4 0.5 #t)))
+    (itf-assert-eq (vector-length we) 4 "workspace-entry len=4")
+    (itf-assert-eq (vector-length cm) 4 "cross-pass-mixer len=4")
+    (itf-assert-eq (vector-length cd0) 4 "loop-cd raw len=4")
+    (itf-assert-eq (vector-length cd1) 4 "loop-cd rms-matched len=4")
+    (itf-assert-true (finite? (vector-ref we 0)) "workspace-entry finite")
+    (itf-assert-true (finite? (vector-ref cm 0)) "cross-pass-mixer finite")
+    (itf-assert-true (itf-rejects-error? (lambda () (workspace-entry-oracle '#() '#() '#() '#() ea eb '#() '#()))) "H=0 workspace rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (workspace-entry-oracle v4 o4 o4 o4 ea (make-vector 7 0.0) o4 o4))) "bad entry-b len rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (cross-pass-mixer-oracle v4 '#(1.0) o4 ma eb o4 o4))) "bad m-prev len rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (loop-cd-hidden-oracle v4 o4 +nan.0 #t))) "NaN omega rejected"))
+
+  ;; 5. Qwen3.5 GDN V-perm, QG split-gate, Partial RoPE, and kernel descriptors
+  (let* ((v (vector 1 2 3 4 5 6 7 8))  ;; n-k=2, n-v=4, d-v=2
+         (grp (qwen35-gdn-v-perm-oracle v 2 4 2 #t))
+         (back (qwen35-gdn-v-perm-oracle grp 2 4 2 #f)))
+    (let lp ((i 0))
+      (when (< i 8)
+        (itf-assert-true (< (abs (- (vector-ref back i) (exact->inexact (vector-ref v i)))) 1e-6) "gdn-v-perm involution")
+        (lp (+ i 1))))
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-gdn-v-perm-oracle v 3 4 2 #t))) "indivisible n-v/n-k rejected"))
+
+  (let* ((qg (vector 9 9 0.0 0.0 9 9 0.0 0.0)) ;; 2 heads x dim 2, Gate=0 => sigmoid=0.5
+         (ao (vector 2.0 4.0 6.0 8.0))
+         (res (qwen35-attn-qg-split-gate-oracle qg ao 2 2)))
+    (itf-assert-true (< (abs (- (vector-ref res 0) 1.0)) 1e-6) "sigmoid(0)*2=1.0")
+    (itf-assert-true (< (abs (- (vector-ref res 3) 4.0)) 1e-6) "sigmoid(0)*8=4.0")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-attn-qg-split-gate-oracle qg '#(1.0) 2 2))) "bad attn-out len rejected"))
+
+  (let* ((rv (vector 1.0 0.0 0.0 1.0 7.5 -3.25)) ;; head-dim=6, rope-dim=4
+         (rot (qwen35-partial-rope-oracle rv 6 4 5 10000.0)))
+    (itf-assert-eq (vector-ref rot 4) 7.5 "partial-rope preserves tail[4]")
+    (itf-assert-eq (vector-ref rot 5) -3.25 "partial-rope preserves tail[5]")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-partial-rope-oracle rv 6 4 -1 10000.0))) "neg pos rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-partial-rope-oracle rv 6 4 5 0.0))) "zero theta rejected")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-partial-rope-oracle rv 6 3 5 10000.0))) "odd rope-dim rejected"))
+
+  (for-each
+    (lambda (bk)
+      (let ((d (emit-ptq1-kernel-descriptor bk)))
+        (itf-assert-eq (cdr (assq 'block-elems d)) 128 "desc block-elems=128")
+        (itf-assert-eq (cdr (assq 'block-bytes d)) 28 "desc block-bytes=28")
+        (itf-assert-eq (cdr (assq 'backend d)) bk "desc backend matches")))
+    '(cpu metal cuda scalar))
+
+  (emit-refute-probe! "boundary" "looped-depth-ptq1-fwht-and-rope-oracle-safety:budgets-ptq1-lut-fwht-mixers-and-partial-rope"))
+
+(def (run-concurrency-tests!)
+  (let* ((n-threads 8)
+         (threads
+          (let lp ((tid 0) (acc '()))
+            (if (fx>= tid n-threads)
+              (reverse acc)
+              (let ((th (spawn
+                          (lambda ()
+                            (let ((x128 (make-vector 128 1.0))
+                                  (x4   '#(1.0 -1.0 0.5 2.0))
+                                  (s4   '#(1.0 -1.0 -1.0 1.0))
+                                  (rv   '#(1.0 0.0 0.0 1.0 9.0 -4.0)))
+                              (let ilp ((k 0))
+                                (when (fx< k 10)
+                                  (let* ((b28 (ptq1-quantize-block-oracle x128))
+                                         (y128 (ptq1-dequant-block-oracle b28))
+                                         (inv (fwht-block-oracle (fwht-block-oracle x4 s4 4 #f) s4 4 #t))
+                                         (rot (qwen35-partial-rope-oracle rv 6 4 (fx+ tid k) 10000.0)))
+                                    (unless (and (= (vector-length y128) 128)
+                                                 (< (abs (- (vector-ref inv 0) 1.0)) 1e-6)
+                                                 (= (vector-ref rot 4) 9.0))
+                                      (error "concurrent looped-depth oracle mismatch" tid k)))
+                                  (ilp (fx+ k 1)))))
+                            #t))))
+                (lp (fx+ tid 1) (cons th acc)))))))
+    (for-each (lambda (th) (itf-assert-true (thread-join! th) "worker succeeded")) threads))
+  (emit-refute-probe! "concurrency" "looped-depth-ptq1-fwht-and-rope-oracle-safety:concurrent-8thread-ptq1-fwht-and-rope-storm"))
+
+(def (verify-attack-doc! doc)
+  (let* ((steps (jlist (jref doc "steps")))
+         (final-st (jref (car (reverse steps)) "state"))
+         (un (jref final-st "unsafeOracle")))
+    (itf-assert-true (eq? un #t) "attack trace final state must mark unsafeOracle=true")
+    (itf-assert-true (itf-rejects-error? (lambda () (looped-27b-memory-budget-mb 'ptq1_0 0 4))) "attack passes=0 blocked")
+    (itf-assert-true (itf-rejects-error? (lambda () (qwen35-partial-rope-oracle '#(1 0 0 1) 4 4 1 -10.0))) "attack neg theta blocked")
+    (emit-refute-probe! "backward-refute" "looped-depth-ptq1-fwht-and-rope-oracle-safety:attack:negative-budget-nan-ptq1-or-invalid-rope-bypass")
+    (displayln "[ATTACK-REJECTED] looped-depth-ptq1-fwht-and-rope-oracle-safety")
+    (exit 1)))
+
+(def (main . args)
+  (cond
+   ((and (pair? args) (equal? (car args) "--attack-trace") (pair? (cdr args)))
+    (verify-attack-doc! (call-with-input-string (read-file-string (cadr args)) read-json)))
+   ((and (pair? args) (equal? (car args) "--batch-traces") (pair? (cdr args)))
+    (for-each verify-trace! (cdr args))
+    (run-boundary-tests!)
+    (run-concurrency-tests!)
+    (displayln "CONFORMANCE-OK looped-depth-ptq1-fwht-and-rope-oracle-safety"))
+   ((pair? args)
+    (verify-trace! (car args))
+    (run-boundary-tests!)
+    (run-concurrency-tests!)
+    (displayln "CONFORMANCE-OK looped-depth-ptq1-fwht-and-rope-oracle-safety"))
+   (else
+    (run-boundary-tests!)
+    (run-concurrency-tests!)
+    (displayln "CONFORMANCE-OK looped-depth-ptq1-fwht-and-rope-oracle-safety"))))

@@ -1,0 +1,46 @@
+/-
+  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+  Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
+  Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
+  Modularized into nineteen cohesive submodules (< 800 LOC each):
+    - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
+    - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
+    - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
+    - `Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone`       (Theorems 29-36)
+    - `Reasoning.EfficiencyCeilingHalting.FrontierAndConfirmation`     (Theorems 37-43)
+    - `Reasoning.EfficiencyCeilingHalting.MultiEpochAndQuarantineSafety` (Theorems 44-53)
+    - `Reasoning.EfficiencyCeilingHalting.TransferAndEnvelopeSafety`   (Theorems 54-59)
+    - `Reasoning.EfficiencyCeilingHalting.CausalLineageAndFactorCalculus` (Theorems 60-62)
+    - `Reasoning.EfficiencyCeilingHalting.ContextKvGqlNoRerankCalculus`   (Theorems 63-69)
+    - `Reasoning.EfficiencyCeilingHalting.BeyondTransformerReflectionCalculus` (Theorems 70-75)
+    - `Reasoning.EfficiencyCeilingHalting.GqlAstRepairAndMemoryBenchCalculus` (Theorems 76-78)
+    - `Reasoning.EfficiencyCeilingHalting.CatalogGuidedGqlMemoryBenchCalculus` (Theorems 79-81)
+    - `Reasoning.EfficiencyCeilingHalting.OrgElementsFactorEnrichmentCalculus` (Theorems 82-84)
+    - `Reasoning.EfficiencyCeilingHalting.MultiWindowTenantMemoryBenchmarkCalculus` (Theorems 85-87)
+    - `Reasoning.EfficiencyCeilingHalting.StratifiedAscentFactDredAndStratumFoldCalculus` (Theorems 88-90)
+    - `Reasoning.EfficiencyCeilingHalting.BitemporalAscentVersionLatticeAndIncrementalDredCalculus` (Theorems 91-93)
+    - `Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus` (Theorems 94-96)
+    - `Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus` (Theorems 97-99)
+    - `Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDredMaintenanceCalculus` (Theorems 100-102)
+-/
+import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
+import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
+import Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus
+import Reasoning.EfficiencyCeilingHalting.BaselineAndFactorCone
+import Reasoning.EfficiencyCeilingHalting.FrontierAndConfirmation
+import Reasoning.EfficiencyCeilingHalting.MultiEpochAndQuarantineSafety
+import Reasoning.EfficiencyCeilingHalting.TransferAndEnvelopeSafety
+import Reasoning.EfficiencyCeilingHalting.CausalLineageAndFactorCalculus
+import Reasoning.EfficiencyCeilingHalting.ContextKvGqlNoRerankCalculus
+import Reasoning.EfficiencyCeilingHalting.BeyondTransformerReflectionCalculus
+import Reasoning.EfficiencyCeilingHalting.GqlAstRepairAndMemoryBenchCalculus
+import Reasoning.EfficiencyCeilingHalting.CatalogGuidedGqlMemoryBenchCalculus
+import Reasoning.EfficiencyCeilingHalting.OrgElementsFactorEnrichmentCalculus
+import Reasoning.EfficiencyCeilingHalting.MultiWindowTenantMemoryBenchmarkCalculus
+import Reasoning.EfficiencyCeilingHalting.StratifiedAscentFactDredAndStratumFoldCalculus
+import Reasoning.EfficiencyCeilingHalting.BitemporalAscentVersionLatticeAndIncrementalDredCalculus
+import Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus
+import Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus
+import Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDredMaintenanceCalculus

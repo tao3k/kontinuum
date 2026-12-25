@@ -1,0 +1,32 @@
+{
+  "name": "residency-borrow-headroom",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "residency_borrow_headroom_and_epoch_lease_spec",
+  "sources": [
+    "std/lease/residency-headroom.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/residency-headroom-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "residency-borrow-hibernate-and-burn-corner",
+      "predicate": "aux_hibernated and burn_spent >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "residency-borrow-headroom-master-safety",
+      "predicate": "inv_all_residency_epoch_safe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "residency-headroom-naive-warn-aux-counterexample"
+    }
+  ]
+}

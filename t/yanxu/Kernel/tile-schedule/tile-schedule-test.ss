@@ -5,7 +5,10 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/kernel/tile-schedule/objects)
+        :tao3k/kontinuum/profiles/platforms/platform-profile
+        :tao3k/kontinuum/kernel/tile-schedule/objects
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        "../../../../kernel/tile-schedule/ascend-davinci-ub-cube-router.ss")
 (export tile-schedule-test)
 
 (def tile-schedule-test
@@ -14,7 +17,7 @@
       (let* ((mod (.get Kernel tile-schedule))
              (tasks (list RMSNormTile. QKVProjectionTile. TreeAttentionTile. SSMStepTile.))
              (plan ((.get mod synthesize-megakernel-schedule) tasks)))
-        (check (.@ plan backend-tier) => 'tier2-persistent-megakernel)
+        (check (.@ plan backend-tier) => 'persistent-megakernel)
         (check (.@ plan deterministic-reduction?) => #t)
         (check (.@ plan acyclic?) => #t)
         (check (.@ plan task-count) => 4)
@@ -129,4 +132,76 @@
         (check (metal-exec-plan-cut-policy mplan) => 'keep)
         (check (metal-exec-plan-dispatch-width mplan) => 'paired)
         (check (metal-exec-plan-static-eliminated-ops mplan) => 1)
-        (check (metal-exec-plan-runtime-cut-count mplan) => 1)))))
+        (check (metal-exec-plan-runtime-cut-count mplan) => 1)))
+
+    (test-case "RFC-0004 Ascend DaVinci GQA-folded M_eff >= 16 Vector/UB vs 2-Bank Ping-Pong UB-Cube J/VCA router"
+      ;; 1. GQA head-folding (`32Q / 4KV -> G = 8`): B_Q=2 parallel holes saturate a full 16-row Cube fractal tile
+      (check (ascend-gqa-effective-query-rows 1 32 4 #t) => 8)
+      (check (ascend-gqa-effective-query-rows 2 32 4 #t) => 16)
+      ;; 2. Narrow decode (`B_Q = 1`, `M_eff = 8 < 16`) stays on `asymmetric-vector-ub` (`341.9 uJ < 1252 uJ`)
+      (let ((p1 (solve-ascend-davinci-attn-island 1 32 4 32 128 stage-idx: 3)))
+        (check (ascend-ub-cube-dispatch-plan-island p1) => 'asymmetric-vector-ub)
+        (check (ascend-ub-cube-dispatch-plan-cube-read-bank p1) => 1)
+        (check (ascend-ub-cube-dispatch-plan-vector-write-bank p1) => 0)
+        (check (<= (ascend-ub-cube-dispatch-plan-ub-used-kib p1) +ascend-ub-max-kib+) => #t))
+      ;; 3. Above HBM J/VCA knee (`B_Q = 16`) OR L1-spine `M-Cone` (`B_Q = 5`, `M_eff = 40 >= 16`) wakes Ping-Pong UB-Cube
+      (let ((p16-hbm (solve-ascend-davinci-attn-island 16 32 4 32 128 stage-idx: 4 kv-residency: 'hbm))
+            (p5-l1   (solve-ascend-davinci-attn-island 5  32 4 32 128 stage-idx: 5 kv-residency: 'l1-spine)))
+        (check (ascend-ub-cube-dispatch-plan-island p16-hbm) => 'ping-pong-ub-packed-cube)
+        (check (< (ascend-ub-cube-dispatch-plan-cube-uj p16-hbm) (ascend-ub-cube-dispatch-plan-vector-uj p16-hbm)) => #t)
+        (check (ascend-ub-cube-dispatch-plan-island p5-l1) => 'ping-pong-ub-packed-cube)
+        (check (not (= (ascend-ub-cube-dispatch-plan-cube-read-bank p5-l1)
+                       (ascend-ub-cube-dispatch-plan-vector-write-bank p5-l1))) => #t))
+      ;; 4. Thermal cap below 31,000 mW (`20,000 mW`) auto-demotes fail-safe to `asymmetric-vector-ub`
+      (let ((p-therm (solve-ascend-davinci-attn-island 32 32 4 32 128 thermal-cap-mw: 20000)))
+        (check (ascend-ub-cube-dispatch-plan-island p-therm) => 'asymmetric-vector-ub)))
+
+    (test-case "Profile-driven Phase-Split MIMO 8x8 Dark-Slot & CPS Megakernel Wave Solvers"
+      (let* ((prof (active-accelerator-profile))
+             ;; Dense phase: 8/8 rows (2 primary + 3 Tree-WY + 1 dirty scrub + 2 alien) -> 100% util, 0 extra DRAM
+             (m-dense (solve-mimo-dark-slot-wave-plan
+                        prof 'linear 'q4_0 4096 2560
+                        'dense-projection 2 3 1 2 0 #b0011 #b0111))
+             ;; Attention phase: alien dense rows MUST be masked out fail-closed
+             (m-attn-bad (solve-mimo-dark-slot-wave-plan
+                           prof 'linear 'q4_0 4096 2560
+                           'attention-or-gdn 2 3 1 2 0 #b0011 #b0111))
+             ;; Routed MoE phase: off-spine expert bit MUST be rejected fail-closed
+             (m-moe-bad (solve-mimo-dark-slot-wave-plan
+                          prof 'linear 'q4_0 4096 2560
+                          'routed-moe 2 3 1 0 0 #b1001 #b0111))
+             ;; Profile-driven Ordered-Spine 0-ULP E-Graph -> CPS Persistent Megakernel lowering
+             (ast '(moe-routed-ffn
+                     spine-moe-k
+                     (gqa-super-attn
+                       spine-attn-seq
+                       (gdn-wy-recurrence
+                         spine-gdn-wy
+                         (tile-mma-ordered
+                           spine-qkv-k
+                           row-major
+                           (prologue-rmsnorm (tile-load x-act row-major 24 4096) 22 4096)
+                           (tile-load w-qkv row-major 24 8192)
+                           44
+                           12288)
+                         48
+                         16384)
+                       52
+                       24576)
+                     54
+                     24576))
+             (cps-res (solve-cps-megakernel-wave-plan prof ast 2 #f #t 3 64 1280))
+             (cps-mk  (cdr (assq 'megakernel cps-res))))
+        (check (.@ m-dense admitted?) => #t)
+        (check (.@ m-dense effective-batch) => 8)
+        (check (= (.@ m-dense matrix-utilization-pct) 100.0) => #t)
+        (check (.@ m-dense extra-weight-dram-bytes) => 0)
+        (check (tile-dispatch-plan? (.@ m-dense dispatch-plan)) => #t)
+        (check (.@ m-attn-bad admitted?) => #f)
+        (check (.@ m-attn-bad reason) => 'mimo-attention-phase-masks-alien-rows)
+        (check (.@ m-moe-bad admitted?) => #f)
+        (check (.@ m-moe-bad reason) => 'mimo-off-spine-moe-expert-rejected)
+        (check (>= (cdr (assq 'egraph-merges cps-res)) 3) => #t)
+        (check (.@ cps-mk admitted?) => #t)
+        (check (.@ cps-mk fence-protocol) => 'msl-coherent-device-release-acquire)
+        (check (>= (.@ cps-mk super-stage-count) 3) => #t)))))

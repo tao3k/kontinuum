@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-contracts-hermetic-world-cap-safety",
+  "description": "Adversarial trace attempting invalid hermetic world constructor params (cpus=0, availMb>totalMb) and non-world thunk binding",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "physSlices": 17,
+        "totalSlices": 27,
+        "cpus": 8,
+        "availMb": 16384,
+        "totalMb": 32768,
+        "allHermetic": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_param_or_leak",
+      "state": {
+        "physSlices": 17,
+        "totalSlices": 27,
+        "cpus": 0,
+        "availMb": 65536,
+        "totalMb": 32768,
+        "allHermetic": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

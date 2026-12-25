@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "interval-pruner",
+  "kind": "optimization-refinement",
+  "property": "naive-inward-fp16-rounding-and-1x-margin-gate-preserve-zero-ulp-attention",
+  "leanTheorem": "Kontinuum.CoalAmxCegarServingSafety.interval_pruner_naive_inward_rounding_and_margin_collapse_refuted",
+  "witness": {
+    "subUlpKeyValMilli": 10005,
+    "thresholdMilli": 8000,
+    "logitTopMilli": 5000,
+    "logitSecondMilli": 3500,
+    "maxPerturbMilli": 1000,
+    "weaverDomain": 9
+  }
+}

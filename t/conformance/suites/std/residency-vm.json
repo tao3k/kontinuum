@@ -1,0 +1,37 @@
+{
+  "name": "residency-vm",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/vm_residency_governor_spec.qnt",
+  "main": "vm_residency_zero_legacy_spec",
+  "sources": [
+    "std/algorithms/residency-vm.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/residency-vm-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "vm-residency-pressure-and-ckpt-corner",
+      "predicate": "pressureLvl >= 1 or ckptReleasedFlag == 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "vm-residency-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "residency-vm-naive-outward-evict-and-pinned-qsbr-breach"
+    }
+  ]
+}

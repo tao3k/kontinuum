@@ -1,0 +1,36 @@
+{
+  "name": "cross-turn-prefix-reload-policy",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "ics_cross_turn_prefix_async_reload_tiering_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-cross-turn-prefix-reload-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/cross-turn-prefix-reload-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "cross-turn-prefix-reload-policy-tier-corner",
+      "predicate": "crossTurnHitsA > 0 and reloadGpuHandles == 0 and protectedThrashErr == 0 and uncommittedDropErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "cross-turn-prefix-reload-policy-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-turn-prefix-reload-policy-naive-short-prefix-and-protected-evict"
+    }
+  ]
+}

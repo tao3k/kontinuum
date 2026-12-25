@@ -494,4 +494,427 @@ package RegionAdmission {
           retiredBy >= peer.slotFree+peer.actorLag+pack+device and retiredBy >= peer.wake+peer.actorLag+pack+device and
           mergeAndPublish >= 0 and mergeService and retiredBy+mergeAndPublish <= ownerDue
     }
+
+    item def PublicationStamp {
+        attribute revision : Integer; attribute descriptor : Integer;
+    }
+    calc def SameStamp {
+        in item a : PublicationStamp; in item b : PublicationStamp; return : Boolean;
+        a.revision == b.revision and a.descriptor == b.descriptor
+    }
+    calc def CanInstallChild {
+        doc /* The immutable child holds the chosen queue, budget, page leases
+           and ticket journal. The SRFI-230 pair CAS compares its pinned parent
+           with the actual root. Only the winning child becomes visible. */
+        in ownerTurn : Boolean; in item owner : ThreadActorWake::PoolIssuer;
+        in item candidateOwner : ThreadActorWake::PoolIssuer; in item parent : PublicationStamp;
+        in item current : PublicationStamp; in item child : PublicationStamp; return : Boolean;
+        ownerTurn and ThreadActorWake::SamePoolIssuer(owner,candidateOwner) and SameStamp(parent,current)
+            and child.revision == parent.revision + 1 and child.descriptor != current.descriptor
+    }
+    item def PackedOrderCut {
+        doc /* One packing owner publishes immutable children. Order generation advances on any
+           membership, order, or incarnation replacement, including returning to an earlier order.
+           Build the checked incarnation-to-ordinal index while packing. The revision advances on
+           each accepted COW or loss of summary custody. A delayed actor notice only requests a read. */
+        attribute issuerEpoch : Integer; attribute orderGeneration : Integer;
+        item head : PublicationStamp;
+        attribute firstOrdinal : Integer; attribute secondOrdinal : Integer;
+        attribute firstRowHandle : Integer; attribute secondRowHandle : Integer;
+    }
+    calc def PackedEditCount {
+        doc /* -1 is an empty ordinal. -2 in the first position requests a full rebuild. */
+        in leftOrdinal : Integer; in rightOrdinal : Integer; return : Integer;
+        if leftOrdinal == -1 and rightOrdinal == -1 ? 0
+        else if leftOrdinal >= 0 and rightOrdinal == -1 ? 1
+        else if leftOrdinal >= 0 and rightOrdinal >= 0 and leftOrdinal != rightOrdinal ? 2 else -1
+    }
+    calc def NextPackedEditCount {
+        doc /* Commit under CanInstallChild with the live inverse index. Repeated edits to one
+           ordinal replace its immutable row handle. A third distinct ordinal latches rebuild. */
+        in leftOrdinal : Integer; in rightOrdinal : Integer; in changed : Integer; return : Integer;
+        attribute n : Integer = PackedEditCount(leftOrdinal,rightOrdinal);
+        if n < 0 or changed < 0 ? -1 else if changed == leftOrdinal or changed == rightOrdinal ? n
+        else if n < 2 ? n+1 else -1
+    }
+    calc def InstallsPackedCow {
+        doc /* Validate the bounded delta in the same child as the updated live map. The
+           recurrent-state owner supplies the qualified successor after its copy is visible.
+           The only allowed writer is the packing owner with the actual observed parent. */
+        in item parent : PackedOrderCut; in item actual : PackedOrderCut; in item child : PackedOrderCut;
+        in ownerTurn : Boolean; in indexedOrdinal : Integer; in expectedHandle : Integer;
+        in currentHandle : Integer; in successorHandle : Integer; in newLiveHandle : Integer;
+        return : Boolean;
+        attribute n : Integer = NextPackedEditCount(parent.firstOrdinal,parent.secondOrdinal,indexedOrdinal);
+        attribute leftNext : Integer = if n < 0 ? -2 else if parent.firstOrdinal == -1 ? indexedOrdinal else parent.firstOrdinal;
+        attribute rightNext : Integer = if n < 2 ? -1 else
+            if parent.secondOrdinal == -1 ? indexedOrdinal else parent.secondOrdinal;
+        ownerTurn and parent.issuerEpoch == actual.issuerEpoch and parent.orderGeneration == actual.orderGeneration and
+          SameStamp(parent.head,actual.head) and child.issuerEpoch == actual.issuerEpoch and
+          child.orderGeneration == actual.orderGeneration and child.head.revision == actual.head.revision+1 and
+          child.head.descriptor != actual.head.descriptor and indexedOrdinal >= 0 and expectedHandle == currentHandle and
+          newLiveHandle == successorHandle and child.firstOrdinal == leftNext and child.secondOrdinal == rightNext and
+          (leftNext < 0 or child.firstRowHandle == (if indexedOrdinal == leftNext ? successorHandle else parent.firstRowHandle)) and
+          (rightNext < 0 or child.secondRowHandle == (if indexedOrdinal == rightNext ? successorHandle else parent.secondRowHandle))
+    }
+    calc def PackedBindingMode {
+        doc /* -1 retries the head read, 0 materializes this captured root, 1 borrows the
+           template and its frozen replacements. The edit positions are inside the published cut.
+           Exact backing includes directory, scope and residency. */
+        in item sampled : PackedOrderCut; in item current : PackedOrderCut;
+        in templateIssuer : Integer; in templateGeneration : Integer; in sameBacking : Boolean; in slots : Integer;
+        return : Integer;
+        attribute n : Integer = PackedEditCount(current.firstOrdinal,current.secondOrdinal);
+        if sampled.issuerEpoch != current.issuerEpoch or sampled.orderGeneration != current.orderGeneration or
+           not SameStamp(sampled.head,current.head) ? -1
+        else if templateIssuer != current.issuerEpoch or templateGeneration != current.orderGeneration or
+             not sameBacking or n < 0 or n > slots ? 0 else 1
+    }
+    item def CowGrant {
+        doc /* Reserved before native submission. Attempt is the nonreused ID of the continuation
+           wait in this issuer namespace. Directory denotes its qualified immutable device key. */
+        attribute issuerEpoch : Integer; attribute packing : Integer; attribute directory : Integer;
+        attribute attempt : Integer; attribute serial : Integer;
+        attribute branch : Integer; attribute incarnation : Integer;
+        attribute expectedRow : Integer; attribute targetRow : Integer;
+    }
+    calc def SameCowGrant {
+        in item a : CowGrant; in item b : CowGrant; return : Boolean;
+        a.issuerEpoch == b.issuerEpoch and a.packing == b.packing and a.directory == b.directory and
+        a.attempt == b.attempt and a.serial == b.serial and a.branch == b.branch and
+        a.incarnation == b.incarnation and a.expectedRow == b.expectedRow and a.targetRow == b.targetRow
+    }
+    item def CowEdgeAtCut {
+        item issued : CowGrant; item receipt : CowGrant;
+        attribute hasReceipt : Boolean; attribute liveRow : Integer;
+    }
+    item def CowAttemptCut {
+        doc /* Protected snapshot owned by the interpreter of this continuation attempt. The
+           selected PC and its enrollment ledger are installed together before a grant escapes. */
+        attribute issuerEpoch : Integer; attribute attempt : Integer;
+        attribute instruction : ExecutionLineage::CowInstruction; item ledger : CowEdgeAtCut[0..*] ordered;
+    }
+    calc def MayDispatchCow {
+        in item prior : CowAttemptCut; in item child : CowAttemptCut; in item outgoing : CowGrant;
+        return : Boolean;
+        attribute n : Integer = prior.ledger->SequenceFunctions::size();
+        if prior.instruction != ExecutionLineage::CowInstruction::forkCopy or child.attempt != prior.attempt or
+          child.issuerEpoch != prior.issuerEpoch or outgoing.issuerEpoch != child.issuerEpoch or
+          outgoing.attempt != child.attempt or outgoing.serial != n or child.ledger->SequenceFunctions::size() != n+1 ? false
+        else SameCowGrant(child.ledger#(n+1).issued,outgoing) and not child.ledger#(n+1).hasReceipt and
+          (if n == 0 ? true else (1..n)->ControlFunctions::forAll { in i : Integer;
+              SameCowGrant(prior.ledger#(i).issued,child.ledger#(i).issued) and
+              prior.ledger#(i).hasReceipt == child.ledger#(i).hasReceipt })
+    }
+    calc def MayReserveCowJoin {
+        doc /* Read this attempt from the owner at the captured head. hasReceipt is set only by
+           the child that installed the row. Read liveRow via its index at reservation. */
+        in item ownerCut : CowAttemptCut; return : Boolean;
+        ownerCut.instruction == ExecutionLineage::CowInstruction::joinSubmit and
+          ownerCut.ledger->ControlFunctions::forAll { in e : CowEdgeAtCut; e.hasReceipt and
+              e.issued.issuerEpoch == ownerCut.issuerEpoch and e.issued.attempt == ownerCut.attempt and
+              SameCowGrant(e.issued,e.receipt) and e.liveRow == e.issued.targetRow }
+    }
+    item def CowProducerRecord {
+        doc /* Immutable producer identity is the scoped parent path plus its local birth serial.
+           Path IDs intern those tuples without reuse. The root starts registered with an open
+           spawning right. finalCount = -1 means its authenticated end has not arrived. */
+        attribute pathId : Integer; attribute parentId : Integer; attribute birthSerial : Integer;
+        attribute receivedCount : Integer; attribute finalCount : Integer;
+    }
+    item def CowEndMessage {
+        doc /* Minted only at the irreversible local stop, after every fork from this producer
+           has entered its outbox. Retries use this same scoped message and final serial count. */
+        attribute issuerEpoch : Integer; attribute attempt : Integer;
+        attribute pathId : Integer; attribute totalIssued : Integer;
+    }
+    calc def MayRecordCowEnd {
+        in item prior : CowProducerRecord; in item reported : CowEndMessage;
+        in issuer : Integer; in waitId : Integer; return : Boolean;
+        reported.issuerEpoch == issuer and reported.attempt == waitId and reported.pathId == prior.pathId and
+          prior.finalCount == -1 and prior.receivedCount <= reported.totalIssued and reported.totalIssued >= 0
+    }
+    calc def CowProducerReleased {
+        in item record : CowProducerRecord; return : Boolean;
+        record.receivedCount >= 0 and record.finalCount == record.receivedCount
+    }
+    calc def TransfersCowSpawnRight {
+        doc /* One owner publication accepts exactly the next parent-local serial, appends the child's
+           row grant and installs an open child record. Preserve other records and the parent's END.
+           A duplicate cannot consume this serial twice. The child may already be computing. */
+        in item prior : CowProducerRecord; in item updated : CowProducerRecord;
+        in item enrolled : CowProducerRecord; in receivedSerial : Integer; in childPathFresh : Boolean;
+        in originalScopedGrantAppended : Boolean; return : Boolean;
+        prior.pathId == updated.pathId and prior.parentId == updated.parentId and prior.birthSerial == updated.birthSerial and
+          receivedSerial >= 0 and prior.receivedCount == receivedSerial and
+          (prior.finalCount == -1 or receivedSerial < prior.finalCount) and
+          updated.receivedCount == receivedSerial + 1 and updated.finalCount == prior.finalCount and
+          childPathFresh and originalScopedGrantAppended and enrolled.pathId != updated.pathId and
+          enrolled.parentId == updated.pathId and enrolled.birthSerial == receivedSerial and
+          enrolled.receivedCount == 0 and enrolled.finalCount == -1
+    }
+    item def NestedCowCut {
+        item commandAttempt : CowAttemptCut;
+        item producers : CowProducerRecord[1..*] ordered;
+    }
+    calc def MayCloseNestedCow {
+        doc /* The nonempty owner roster starts at the root and grows only through fork transfer.
+           Row receipts and final sequence messages have independent lifetimes. */
+        in item cut : NestedCowCut; in packingOwnerTurn : Boolean; in issuer : Integer; in waitId : Integer;
+        return : Boolean;
+        packingOwnerTurn and cut.commandAttempt.issuerEpoch == issuer and cut.commandAttempt.attempt == waitId and
+          cut.commandAttempt.instruction == ExecutionLineage::CowInstruction::joinSubmit and
+          cut.producers->ControlFunctions::forAll { in p : CowProducerRecord; CowProducerReleased(p) }
+    }
+    calc def MaySubmitNestedCow {
+        in item cut : NestedCowCut; in packingOwnerTurn : Boolean; in issuer : Integer; in waitId : Integer;
+        return : Boolean;
+        MayCloseNestedCow(cut,packingOwnerTurn,issuer,waitId) and MayReserveCowJoin(cut.commandAttempt)
+    }
+    item def CowOutboxKey {
+        doc /* scopeId interns the full issuer, directory, packing generation and submit attempt.
+           The attempt custodian retains the immutable indexed image for this producer incarnation. */
+        attribute scopeId : Integer; attribute pathId : Integer; attribute generation : Integer;
+    }
+    calc def SameCowOutbox {
+        in item a : CowOutboxKey; in item b : CowOutboxKey; return : Boolean;
+        a.scopeId == b.scopeId and a.pathId == b.pathId and a.generation == b.generation
+    }
+    calc def MayPullCowSlot {
+        doc /* The authenticated END binds retainedImage and extent prior the sender leaves.
+           Each owner repair for a pending parent samples one cursor and holds one read lease. */
+        in item parent : CowProducerRecord; in item bound : CowOutboxKey; in item retainedImage : CowOutboxKey;
+        in currentScope : Integer; in extent : Integer; in sampled : Integer; return : Boolean;
+        SameCowOutbox(bound,retainedImage) and bound.scopeId == currentScope and bound.pathId == parent.pathId and
+          parent.finalCount == extent and sampled == parent.receivedCount and sampled >= 0 and sampled < extent
+    }
+    calc def MayApplyCowPull {
+        in item prior : CowProducerRecord; in item updated : CowProducerRecord; in item child : CowProducerRecord;
+        in item bound : CowOutboxKey; in item reply : CowOutboxKey; in currentScope : Integer;
+        in extent : Integer; in sampled : Integer; in sameHeldRead : Boolean;
+        in freshChild : Boolean; in matchingGrant : Boolean; return : Boolean;
+        sameHeldRead and MayPullCowSlot(prior,bound,reply,currentScope,extent,sampled) and
+          TransfersCowSpawnRight(prior,updated,child,sampled,freshChild,matchingGrant)
+    }
+    calc def MayRetainCowTail {
+        doc /* Keep one authenticated terminal fork in the owner's gap entry while an
+           earlier serial is missing. Recheck its serial before ordinary child enrollment. */
+        in item parent : CowProducerRecord; in item bound : CowOutboxKey; in item reported : CowOutboxKey;
+        in currentScope : Integer; in extent : Integer; in serial : Integer; in authenticLastFork : Boolean;
+        return : Boolean;
+        authenticLastFork and serial + 1 == extent and parent.receivedCount < serial and
+          MayPullCowSlot(parent,bound,reported,currentScope,extent,parent.receivedCount)
+    }
+    calc def MayInlineCowTail {
+        doc /* An original END can carry its own last fork. A matching cursor and the
+           producer-authenticated payload allow direct import in the END turn. */
+        in item prior : CowProducerRecord; in item updated : CowProducerRecord; in item child : CowProducerRecord;
+        in item bound : CowOutboxKey; in item reported : CowOutboxKey; in currentScope : Integer;
+        in extent : Integer; in serial : Integer; in authenticLastFork : Boolean;
+        in freshChild : Boolean; in matchingGrant : Boolean; return : Boolean;
+        authenticLastFork and serial + 1 == extent and MayPullCowSlot(prior,bound,reported,currentScope,extent,serial) and
+          TransfersCowSpawnRight(prior,updated,child,serial,freshChild,matchingGrant)
+    }
+    calc def CowOpenAfter {
+        doc /* Evaluate once in the granting owner's serialized publication.
+           Count one child only on first acceptance of its next consecutive serial. */
+        in total : Integer; in item prior : CowProducerRecord; in item updated : CowProducerRecord;
+        in enrolledChild : Boolean; return : Integer;
+        total - (if CowProducerReleased(prior) ? 0 else 1) +
+          (if CowProducerReleased(updated) ? 0 else 1) + (if enrolledChild ? 1 else 0)
+    }
+    calc def MayCloseCountedCow {
+        in item attemptCut : CowAttemptCut; in ownerTurn : Boolean; in issuer : Integer; in waitId : Integer;
+        in openProducers : Integer; return : Boolean;
+        ownerTurn and attemptCut.issuerEpoch == issuer and attemptCut.attempt == waitId and
+          attemptCut.instruction == ExecutionLineage::CowInstruction::joinSubmit and openProducers == 0
+    }
+    calc def MayCollectCowOutbox {
+        in item parent : CowProducerRecord; in readHeld : Boolean; return : Boolean;
+        CowProducerReleased(parent) and not readHeld
+    }
+    item def CowSealSlot {
+        doc /* One committed ordinal contains a strong reference to an immutable image.
+           imageId names the exact sealed contents, qualified by key and generation.
+           The directory contains one ordinal per producer path within this attempt. */
+        item key : CowOutboxKey; attribute ordinal : Integer;
+        attribute imageId : Integer; attribute extent : Integer;
+    }
+    calc def MayPublishCowSeal {
+        doc /* The attempt custodian publishes the pinned slot, the path-to-ordinal entry
+           and tail + 1 under one new root. Assign the ordinal at successful publication. */
+        in item candidate : CowSealSlot; in currentScope : Integer; in sampledTail : Integer;
+        in currentTail : Integer; in previousPathOrdinal : Integer; in frozen : Boolean;
+        return : Boolean;
+        frozen and previousPathOrdinal == -1 and candidate.key.scopeId == currentScope and
+          candidate.extent >= 0 and candidate.imageId >= 0 and sampledTail == currentTail and
+          candidate.ordinal == currentTail and currentTail >= 0
+    }
+    calc def CowExitHasCustody {
+        doc /* Producer reads the indexed immutable root directly. Absence of a reply
+           requires another readback. The end notification has no ownership role. */
+        in item original : CowSealSlot; in item retained : CowSealSlot; in currentScope : Integer;
+        in indexedOrdinal : Integer; in committedTail : Integer; return : Boolean;
+        SameCowOutbox(original.key,retained.key) and retained.key.scopeId == currentScope and
+          original.ordinal == indexedOrdinal and retained.ordinal == indexedOrdinal and indexedOrdinal >= 0 and indexedOrdinal < committedTail and
+          original.imageId == retained.imageId and original.extent == retained.extent
+    }
+    calc def MayExitAfterCowParkProbe {
+        doc /* After publication the custodian must inspect the registered waiter. If it observes
+           an outstanding wait, normal exit requires scheduler acceptance for that exact ticket,
+           including completion of the worker-parker handoff. An ACK survives dequeue. */
+        in item original : CowSealSlot; in item retained : CowSealSlot; in currentScope : Integer;
+        in indexedOrdinal : Integer; in committedTail : Integer; in published : Integer;
+        in probeRevision : Integer; in sampledPhase : ThreadActorWake::CowWaitPhase; in consumed : Integer;
+        in item sampled : ThreadActorWake::CowJoinWaitKey; in item ack : ThreadActorWake::CowJoinWaitKey;
+        in homeAccepted : Boolean; return : Boolean;
+        CowExitHasCustody(original,retained,currentScope,indexedOrdinal,committedTail) and
+          published >= 0 and probeRevision >= published and sampled.scopeId == currentScope and
+          (not ThreadActorWake::CowPublicationFindsWait(sampledPhase,consumed,published) or
+            (ThreadActorWake::SameCowJoinWait(sampled,ack) and homeAccepted))
+    }
+    calc def MayExitAfterHelpedCowWake {
+        doc /* 17 can compare its original observation with the retained historical home receipt.
+           The current occupant of a recycled physical cell plays no role in proving normal exit. */
+        in item seal : CowSealSlot; in item retained : CowSealSlot; in currentScope : Integer;
+        in indexedOrdinal : Integer; in committedTail : Integer; in published : Integer; in probeRevision : Integer;
+        in consumed : Integer; in item sampled : ThreadActorWake::CowHomeSlot;
+        in item acknowledged : ThreadActorWake::CowHomeSlot;
+        in receiptPhase : ThreadActorWake::CowHomeSlotPhase; in parkerCompleted : Boolean; return : Boolean;
+        consumed < published and MayExitAfterCowParkProbe(seal,retained,currentScope,indexedOrdinal,committedTail,
+          published,probeRevision,ThreadActorWake::CowWaitPhase::claimed,consumed,
+          sampled.offer.waitKey,acknowledged.offer.waitKey,
+          ThreadActorWake::MayAcceptCowHomeSlot(sampled,acknowledged,receiptPhase,parkerCompleted))
+    }
+    calc def MayVisitCowSeal {
+        in item atCursor : CowSealSlot; in currentScope : Integer; in nextOrdinal : Integer;
+        in committedTail : Integer; return : Boolean;
+        atCursor.key.scopeId == currentScope and atCursor.ordinal == nextOrdinal and
+          nextOrdinal >= 0 and nextOrdinal < committedTail
+    }
+    calc def MayAdoptIndexedCowSeal {
+        doc /* Called on a cursor visit and again at child enrollment. Unknown producers keep
+           their permanent path index. The owner only advances a matching producer's END. */
+        in item slot : CowSealSlot; in currentScope : Integer; in enrolledPath : Integer;
+        in indexedOrdinal : Integer; in committedTail : Integer; return : Boolean;
+        slot.key.pathId == enrolledPath and slot.key.scopeId == currentScope and
+          slot.ordinal == indexedOrdinal and indexedOrdinal >= 0 and indexedOrdinal < committedTail
+    }
+    enum def PoolWriteChoice { enum waitForProbe; enum requested; enum retireOriginal; }
+    calc def OtherReceiptLane {
+        doc /* One bounded nonblocking probe per turn. Rotate even on an empty sample. */
+        in currentLane : Integer; return : Integer; if currentLane == 0 ? 1 else 0
+    }
+    calc def TwoLaneFreshVisitBound {
+        doc /* Count visits sampled after a safe native drain. Each pair
+           includes one visit to the watched lane, even under hot arrivals. */
+        in unreadPredecessors : Integer; return : Integer;
+        2 * (unreadPredecessors + 1)
+    }
+    calc def FitsRetirementPrefix {
+        doc /* Pin the data parent, service both sources by the existing rotation
+           and freeze a complete eligible prefix. Charge fixed cost including
+           bounded probes, then nonnegative cumulative work for its originals.
+           Publish a useful partial batch without waiting for more receipts. */
+        in prefixRows : Integer; in prefixCost : Integer; in fixedCost : Integer;
+        in slice : Integer; in allChecked : Boolean; in currentParent : Boolean; return : Boolean;
+        prefixRows > 0 and prefixCost >= 0 and fixedCost >= 0 and fixedCost + prefixCost <= slice and
+            allChecked and currentParent
+    }
+    calc def CanCommitMergeVisit {
+        doc /* One merge descriptor per pool holds both read cursors, the next lane
+           and the ordered original-key index. An empty sample rotates without advancing a cursor. */
+        in activeOwner : Boolean; in version : Integer; in sampledVersion : Integer;
+        in dueLane : Integer; in sampledLane : Integer; in sampledCursor : Integer;
+        in currentCursor : Integer; in emptySample : Boolean; in exactDrainedHead : Boolean; return : Boolean;
+        activeOwner and version == sampledVersion and (dueLane == 0 or dueLane == 1) and
+            dueLane == sampledLane and sampledCursor == currentCursor and (emptySample or exactDrainedHead)
+    }
+    calc def CanSponsorPoolDraft {
+        doc /* The active actor pins the data parent before its visit and probes
+           the pool order afterward. Loss of that parent requires a fresh visit. */
+        in currentOwner : Boolean; in completedVisit : Boolean; in item pinned : PublicationStamp;
+        in item parent : PublicationStamp; return : Boolean;
+        currentOwner and completedVisit and SameStamp(pinned,parent)
+    }
+    calc def OldestReadyOriginal {
+        doc /* eligible contains the pool enrolment ordinals of exact live originals
+           on the pinned parent. Skip settled rows whose native cells await collection. */
+        in complete : Boolean; in candidate : Integer; in eligible : Integer[0..*];
+        return : Boolean;
+        complete and candidate > 0 and SequenceFunctions::includes(eligible,candidate) and
+            eligible->ControlFunctions::forAll { in other : Integer; candidate <= other }
+    }
+    calc def RetirementPublicationBound {
+        in earlierLive : Integer; in oldEmptyProbeCanWin : Boolean; return : Integer;
+        earlierLive + 1 + (if oldEmptyProbeCanWin ? 1 else 0)
+    }
+    calc def RetirementRankFits {
+        in earlierLive : Integer; in occupiedCells : Integer; in capacityAtCut : Integer;
+        return : Boolean;
+        earlierLive >= 0 and earlierLive+1 <= occupiedCells and occupiedCells <= capacityAtCut
+    }
+    calc def SelectPoolWrite {
+        doc /* Acquire the candidate parent first, then probe the queue-owned receipt for the
+           live head on that parent. An incomplete probe defers this write. A hot message
+           selecting retirement keeps its hot request pending for a fresh turn. */
+        in probeComplete : Boolean; in originalDecision : Integer; return : PoolWriteChoice;
+        if not probeComplete ? PoolWriteChoice::waitForProbe else
+            if originalDecision == 1 ? PoolWriteChoice::retireOriginal else PoolWriteChoice::requested
+    }
+    calc def CanPublishPoolChoice {
+        doc /* The choice and payload are sealed to the acquired parent at preparation.
+           A failed publication discards them and starts a new read and probe. */
+        in selected : PoolWriteChoice; in payload : PoolWriteChoice;
+        in item sampledParent : PublicationStamp; in item childParent : PublicationStamp;
+        in authorizedParentCas : Boolean; return : Boolean;
+        selected != PoolWriteChoice::waitForProbe and selected == payload and
+            SameStamp(sampledParent,childParent) and authorizedParentCas
+    }
+    calc def CanInstallReplacement {
+        doc /* The survivor root resolves both activation and inventory. A restart
+           child carries the identical queue, live tickets, tombstones and page ledger. */
+        in qualifiedSupervisor : Boolean; in item parent : PublicationStamp;
+        in item current : PublicationStamp; in item child : PublicationStamp;
+        in priorInventory : Integer; in carriedInventory : Integer; return : Boolean;
+        qualifiedSupervisor and SameStamp(parent,current) and child.revision == parent.revision+1
+            and child.descriptor != current.descriptor and priorInventory == carriedInventory
+    }
+    item def ShardResources {
+        doc /* Free CPU ticks from one committed carrier slice, device time
+           slack after decode reservations, unoccupied slots and unbooked KV
+           slabs in the compatible pool. A quote uses the same four units. */
+        attribute host : Integer; attribute device : Integer;
+        attribute slots : Integer; attribute pages : Integer;
+    }
+    calc def ShardHeadFits {
+        in item slack : ShardResources; in item need : ShardResources;
+        in reachable : Boolean; in oldest : Boolean; in oldestPages : Integer;
+        return : Boolean;
+        reachable and need.host > 0 and need.device >= 0 and need.slots >= 0 and need.pages >= 0 and
+            need.host <= slack.host and need.device <= slack.device and need.slots <= slack.slots and
+            need.pages <= slack.pages and oldestPages >= 0 and
+            (oldest or need.pages == 0 or need.pages + oldestPages <= slack.pages)
+    }
+    calc def NewProducerIssuesFit {
+        doc /* All counts denote producers with distinct qualified keys.
+           Slots and KV grants are current pre-reservations for these commands.
+           The branch owner can drain an already retired result independently. */
+        in item w : ThreadActorWake::OwnerServiceWindow; in readyColdKeys : Integer;
+        in deviceSlots : Integer; in stateGrants : Integer; in issues : Integer; return : Boolean;
+        ThreadActorWake::OwnerVisitsFit(w,issues) and issues <= readyColdKeys and
+            issues <= deviceSlots and issues <= stateGrants
+    }
+    calc def DrawSpillCells {
+        doc /* Per active row with a pinned authentic preview. The private spill can outlive this device slot. A negative cost declines the offer. Empty previews use a private draw job. */
+        in wordRange : Integer; in minimum : Integer; in count : Integer; in ownedPreview : Boolean;
+        return : Integer;
+        if not ownedPreview or wordRange <= 0 or count < 0 or
+            (count > 0 and (minimum < 0 or minimum >= wordRange)) ? -1 else
+        if ProgramBranchOwner::PreviewCoversSupportedTotals(wordRange,minimum,count) ? 0 else 1
+    }
+    calc def FitsPairOfDraws {
+        in a : Integer; in b : Integer; in freePrivateCells : Integer; return : Boolean;
+        a >= 0 and b >= 0 and a+b <= freePrivateCells
+    }
 }

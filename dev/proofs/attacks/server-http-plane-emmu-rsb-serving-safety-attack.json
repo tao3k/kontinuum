@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-http-plane-emmu-rsb-serving-safety",
+  "description": "Adversarial attack claiming tenant 0 or an unadmitted HTTP route/method bypassed the resumable silicon serving gate.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "routeCount": 4,
+        "parkedActive": 0,
+        "resumedTotal": 0,
+        "tenantBypassObserved": false,
+        "unadmittedRouteObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_tenant_or_unadmitted_route_bypass",
+      "state": {
+        "routeCount": 4,
+        "parkedActive": 1,
+        "resumedTotal": 1,
+        "tenantBypassObserved": true,
+        "unadmittedRouteObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

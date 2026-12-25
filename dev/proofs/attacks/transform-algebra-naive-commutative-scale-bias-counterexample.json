@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "transform-algebra",
+  "kind": "algebraic-law",
+  "property": "naive-commutative-transform-chain-and-inverted-clamp-match-algebra",
+  "witness": {
+    "x": 1,
+    "scaleFactor": 2,
+    "biasOffset": 5,
+    "clampLo": 5,
+    "clampHi": 2
+  },
+  "expected": "naive commutative scale/bias transform chain and inverted clamp bounds match transform-algebra oracle",
+  "actual": "eval-algebraic-transform-chain-f64 produces 7.0 vs 12.0 across swapped order and parse-algebraic-transform rejects inverted clamp bounds"
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "hybrid-ssm-config-and-slab-safety",
+  "name": "unknown-dtype-or-negative-conv-underalloc",
+  "depth": 3,
+  "initial": {
+    "ssmLayers": 3,
+    "gqaLayers": 1,
+    "convKernel": 4,
+    "snapshotBytes": 68608,
+    "slabBytes": 209920,
+    "unsafeAlloc": false
+  },
+  "steps": [
+    {
+      "action": "buildValidHybridSlab",
+      "state": {
+        "ssmLayers": 3,
+        "gqaLayers": 1,
+        "convKernel": 4,
+        "snapshotBytes": 68608,
+        "slabBytes": 209920,
+        "unsafeAlloc": false
+      }
+    },
+    {
+      "action": "rejectUnknownDtypeOrBadKv",
+      "state": {
+        "ssmLayers": 3,
+        "gqaLayers": 1,
+        "convKernel": 4,
+        "snapshotBytes": 68608,
+        "slabBytes": 0,
+        "unsafeAlloc": false
+      }
+    },
+    {
+      "action": "buggy_admit_unknown_dtype_and_conv_zero_underalloc",
+      "state": {
+        "ssmLayers": 3,
+        "gqaLayers": 0,
+        "convKernel": 0,
+        "snapshotBytes": 12,
+        "slabBytes": 36,
+        "unsafeAlloc": true
+      }
+    }
+  ]
+}

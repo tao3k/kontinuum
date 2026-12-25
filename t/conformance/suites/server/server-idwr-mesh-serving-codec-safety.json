@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-mesh-serving-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_mesh_serving_codec_safety_spec.qnt",
+  "main": "server_idwr_mesh_serving_codec_safety_spec",
+  "sources": [
+    "server/idwr-mesh/standard-serving-codec.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effDotDot or toks < 1 or toks > 32768 or pbytes > 262144) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "alias-lut-and-depr-corner",
+      "predicate": "maxOutTokens >= 1 and maxOutTokens <= 32768 and deprRoutes == 7 and not(hasDotDot) and codecSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dotdot-or-bad-tok",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dotdot-or-bad-tok",
+      "traceFile": "dev/proofs/attacks/server-idwr-mesh-serving-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

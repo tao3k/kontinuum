@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-dispatch-solver-admissibility-and-pareto-safety",
+  "name": "nonpos-dim-nan-calibration-or-sram-overflow-bypass",
+  "depth": 2,
+  "initial": {
+    "batchB": 1,
+    "dimN": 256,
+    "dimK": 256,
+    "coreSramBytes": 32768,
+    "tileSramBytes": 8192,
+    "sliceUs": 1200,
+    "require0UlpBody": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "solveTileDispatchStep",
+      "state": {
+        "batchB": 16,
+        "dimN": 512,
+        "dimK": 512,
+        "coreSramBytes": 32768,
+        "tileSramBytes": 12288,
+        "sliceUs": 1200,
+        "require0UlpBody": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_nonpos_dim_or_sram_overflow",
+      "state": {
+        "batchB": 0,
+        "dimN": -1,
+        "dimK": 0,
+        "coreSramBytes": 32768,
+        "tileSramBytes": 65536,
+        "sliceUs": 0,
+        "require0UlpBody": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

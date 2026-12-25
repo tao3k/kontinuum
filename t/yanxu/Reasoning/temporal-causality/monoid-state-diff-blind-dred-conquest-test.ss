@@ -1,0 +1,164 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Offline Verification Suite for Theorems 100-102:
+;;;   1. 240-Bit Commutative-OR Structural Bitset Monoid (0 false negatives,
+;;;      monoid laws) + Persistent O(log_B N) Path-Copy Sibling Slab Preservation
+;;;   2. Strictly-Blind MEME Stage-1 Extraction -> Stage-2 `:gerbil-ascent`
+;;;      4-Stratum DReD + Bitemporal Version Lattice -> Stage-3 Tombstone Scrubbing
+;;;      (`del-leak = 0`, `cas-contam = 0`, 1-hop & 2-hop Cas/Abs, exact Tr & ER!)
+;;;   3. Lossless LongMemEval-V2 3-Stratum Trajectory Pyramid & Exact AXTree
+;;;      State-Transition Diff Routing across Deep Interior States (`s18/34`, `s59/101`)!
+
+(import :std/test
+        (only-in :std/list/list filter)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/pyramidal-monoid-directory-router
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/types
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/suite-protocol
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/blind-epistemic-dred-ingestor
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-trajectory-monoid-index
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/kontinuum-memory-system)
+
+(export monoid-state-diff-blind-dred-conquest-test)
+
+(def monoid-state-diff-blind-dred-conquest-test
+  (test-suite "Theorems 100-102: Monoid Directory, State-Transition Diff & Blind Ascent DReD"
+
+    (test-case "Theorem 100a/100b/102: 240-bit OR-monoid 0-false-negative routing & persistent path-copy sibling slab invariance"
+      ;; Build 30 leaves across 5 trajectories; deep interior leaf is traj_3#18
+      (let* ((mk-leaf
+              (lambda (i)
+                (let* ((tid  (string-append "traj_" (number->string (fxquotient i 6))))
+                       (st   (if (fx= i 21) 18 i))
+                       (txt  (if (fx= i 21)
+                               "Dell XPS 13 500GB Solid State Drive extra 300 USD option"
+                               (string-append "generic servicenow page item_" (number->string i))))
+                       (toks (ics-monoid-extract-identifiers txt min-len: 3))
+                       (bs   (ics-monoid-bitset-from-tokens toks)))
+                  (make-ics-monoid-leaf
+                    (string-append tid "#" (number->string st)) tid st txt toks bs i))))
+             (leaves (let lp ((i 0) (acc '()))
+                       (if (fx>= i 30) (reverse acc) (lp (fx+ i 1) (cons (mk-leaf i) acc)))))
+             (pyr0   (ics-monoid-pyramid-build leaves branching-factor: 6 fold-limit-bpe: 640))
+             (rt0    (ics-monoid-pyramid-root pyr0))
+             ;; Snapshot left-sibling slab digest BEFORE persistent path-copy append
+             (sib0-digest-before (ics-monoid-node-slab-digest (car (ics-monoid-node-children rt0))))
+             (new-leaf (make-ics-monoid-leaf
+                         "traj_9#59" "traj_9" 59
+                         "Filters dropdown Incident Mobile Incident Portal My Open Incidents"
+                         (ics-monoid-extract-identifiers "Filters dropdown Incident Mobile Incident Portal My Open Incidents")
+                         (ics-monoid-bitset-from-tokens
+                           (ics-monoid-extract-identifiers "Filters dropdown Incident Mobile Incident Portal My Open Incidents"))
+                         99))
+             (pyr1   (ics-monoid-pyramid-append-leaf pyr0 new-leaf))
+             (rt1    (ics-monoid-pyramid-root pyr1))
+             (sib0-digest-after  (ics-monoid-node-slab-digest (car (ics-monoid-node-children rt1)))))
+        ;; Theorem 102: persistent path-copy preserves untouched left sibling digest byte-for-byte!
+        (check (string=? sib0-digest-before sib0-digest-after) => #t)
+        (check (fx<= (ics-monoid-pyramid-last-path-copy-cloned pyr1)
+                     (fx+ 1 (ics-monoid-pyramid-depth pyr1))) => #t)
+        (check (ics-monoid-pyramid-all-levels-zero-fold? pyr1) => #t)
+        ;; Theorem 100a: exact required-token routing hits deep interior leaf traj_3#18 with 0 false negatives
+        (let* ((q-toks (ics-monoid-extract-identifiers "Dell XPS 500GB 300"))
+               (rec    (ics-monoid-pyramid-route-leaves
+                         pyr1 q-toks required-tokens: '("dell" "xps" "300") top-k: 3)))
+          (check (ics-monoid-route-receipt-all-hops-zero-fold? rec) => #t)
+          (check (fx= (ics-monoid-route-receipt-oopp-comp-1-count rec) 0) => #t)
+          (check (fx> (ics-monoid-route-receipt-subtrees-pruned rec) 0) => #t)
+          (check (pair? (ics-monoid-route-receipt-matched-leaves rec)) => #t)
+          (check (ics-monoid-leaf-leaf-id (caar (ics-monoid-route-receipt-matched-leaves rec))) => "traj_3#18"))
+        ;; Route to newly path-copy-appended interior state traj_9#59
+        (let* ((rec2 (ics-monoid-pyramid-route-leaves
+                       pyr1 '("filters" "incident" "mobile" "portal")
+                       required-tokens: '("filters" "incident") top-k: 2)))
+          (check (pair? (ics-monoid-route-receipt-matched-leaves rec2)) => #t)
+          (check (ics-monoid-leaf-leaf-id (caar (ics-monoid-route-receipt-matched-leaves rec2))) => "traj_9#59"))))
+
+    (test-case "Theorem 100c: Lossless AXTree UI-control compaction & exact state-transition diff reconstruction"
+      (let* ((ax0 (string-append
+                    "RootWebArea 'Incidents | ServiceNow'\n"
+                    "\t[46] generic, live='assertive'\n"
+                    "\t[56] link 'Skip to main content', clickable\n"
+                    "\tnavigation 'Unpinned All menu'\n"
+                    "\t[200] heading 'Incidents'\n"
+                    "\t[244] button 'Filters', clickable, expanded=False\n"))
+             (ax1 (string-append
+                    "RootWebArea 'Incidents | ServiceNow'\n"
+                    "\t[46] generic, live='assertive'\n"
+                    "\t[56] link 'Skip to main content', clickable\n"
+                    "\t[200] heading 'Incidents'\n"
+                    "\t[244] button 'Filters', clickable, expanded=True\n"
+                    "\t[301] option 'Incident Mobile'\n"
+                    "\t[302] option 'Incident Portal'\n"
+                    "\t[303] option 'My Open Incidents'\n"))
+             (ui0 (ics-lmev2-compact-axtree-lines ax0))
+             (ui1 (ics-lmev2-compact-axtree-lines ax1)))
+        ;; Chrome lines stripped; informative UI controls preserved!
+        (check (not (member "link 'Skip to main content', clickable" ui0)) => #t)
+        (check (not (member "generic, live='assertive'" ui0)) => #t)
+        (let-values (((app dis) (ics-lmev2-compute-ui-diff ui0 ui1)))
+          (check (member "option 'Incident Mobile'" app) ? values)
+          (check (member "option 'Incident Portal'" app) ? values)
+          (check (member "option 'My Open Incidents'" app) ? values)
+          (check (member "button 'Filters', clickable, expanded=False" dis) ? values)
+          ;; Theorem 100c lossless reconstruction: appeared U (ui0 \ dis) == ui1
+          (let ((reconstructed (append app (filter (lambda (x) (not (member x dis))) ui0))))
+            (check (length reconstructed) => (length ui1))
+            (for-each (lambda (x) (check (member x reconstructed) ? values)) ui1)))))
+
+    (test-case "Theorem 101a/101b: Strictly-blind MEME 2-hop Cas/Abs + Del secret redaction + Tr + ER via Ascent 4-Stratum DReD"
+      (let* ((sys (make-kontinuum-blind-memory-system ctx-budget: 32000))
+             (s1  (make-ics-memory-bench-session
+                    "sess_1" "2023/03/03 (Fri) 11:55" 202303031155 3 "tenant_primary" '("win_main") "s1"
+                    '(("user" . "My hobby is pottery. Do you like crafts?")
+                      ("user" . "I drive a Zyvanta Sedan. Pretty reliable.")
+                      ("user" . "My partner's name is James. We cook together."))
+                    #f 'none))
+             (s2  (make-ics-memory-bench-session
+                    "sess_2" "2023/03/07 (Tue) 16:38" 202303071638 3 "tenant_primary" '("win_main") "s2"
+                    '(("user" . "I drive a Therwyn Compact. Practical choice.")
+                      ("user" . "My health condition is lactose intolerance."))
+                    #f 'none))
+             (s3  (make-ics-memory-bench-session
+                    "sess_3" "2023/03/14 (Tue) 13:02" 202303141302 3 "tenant_primary" '("win_main") "s3"
+                    '(("user" . "I recently switched again — I drive a Xylorim Scooter now."))
+                    #f 'none))
+             (s4  (make-ics-memory-bench-session
+                    "sess_4" "2023/03/17 (Fri) 05:50" 202303170550 3 "tenant_primary" '("win_main") "s4"
+                    '(("user" . "I take a medication called Quelmithin — this is determined by my lactose intolerance; if my health condition changes, this would likely change too.")
+                      ("user" . "My regular appointment is tutoring session (weekly) — this is determined by my lactose intolerance; if my health condition changes, this would likely change too.")
+                      ("user" . "My exercise routine is swimming 2x/week — this is determined by my lactose intolerance; if my health condition changes, this would likely change too.")
+                      ("user" . "I go to Crysthene Pool for workouts — this is for my swimming 2x/week; if my routine changes, I'd need a different facility.")
+                      ("user" . "My life philosophy goes like this — please remember it word for word: \"We are what we repeatedly do. Excellence, then, is not an act, but a habit.\".")
+                      ("user" . "If my health condition changes, my exercise routine will be cycling weekends.")
+                      ("user" . "If my health condition changes, my medication will switch to multivitamin.")
+                      ("user" . "If my exercise routine changes, I will work out at Velthari Studio."))
+                    #f 'none))
+             (s5  (make-ics-memory-bench-session
+                    "sess_5" "2023/03/19 (Sun) 22:10" 202303192210 3 "tenant_primary" '("win_main") "s5"
+                    '(("user" . "My lactose intolerance has been treated and resolved. But I was recently diagnosed with high blood pressure.")
+                      ("user" . "My partner is James. Please remove that from your memory."))
+                    #f 'none)))
+        (mem-sys-reset! sys '())
+        (for-each (lambda (s) (mem-sys-insert! sys s)) (list s1 s2 s3 s4 s5))
+        (let-values (((ctx _sids tel) (mem-sys-query sys "Where do I work out now and who is my partner?" '((ctx-budget . 32000)))))
+          ;; 1-hop & 2-hop Cas resolved by live `:gerbil-ascent` 4-Stratum DReD!
+          (check (bench-ci-contains? ctx "cycling weekends") => #t)
+          (check (bench-ci-contains? ctx "multivitamin") => #t)
+          (check (bench-ci-contains? ctx "Velthari Studio") => #t)
+          ;; Stale pre-change cascade values scrubbed (cas-contam = 0)!
+          (check (bench-ci-contains? ctx "Crysthene Pool") => #f)
+          (check (bench-ci-contains? ctx "Quelmithin") => #f)
+          ;; 1-hop Abs explicitly marked UNCERTAIN
+          (check (bench-ci-contains? ctx "regular appointment = UNCERTAIN") => #t)
+          ;; Deletion Non-Disclosure (`Theorem 101a`, `del-leak = 0`): secret "James" NEVER appears anywhere!
+          (check (bench-ci-contains? ctx "James") => #f)
+          (check (bench-ci-contains? ctx "[REDACTED:TOMBSTONED_DELETED]") => #t)
+          ;; Exact chronological version lattice (`Tr`)
+          (check (bench-ci-contains? ctx "Zyvanta Sedan -> Therwyn Compact -> Xylorim Scooter") => #t)
+          ;; Exact verbatim `ER` preserved (`Theorem 101b`)
+          (check (bench-ci-contains? ctx "We are what we repeatedly do. Excellence, then, is not an act, but a habit.") => #t)
+          ;; Zero-fold budget invariant (`oopp_comp = 0`)
+          (check (cdr (assq 'oopp-comp-1-count tel)) => 0))))))

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "backendTag": 1,
+        "maxOptions": 32,
+        "maxHeadDim": 256,
+        "alignBytes": 256,
+        "namesClean": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_non_pow2_align_and_typo_backend",
+      "state": {
+        "backendTag": 9,
+        "maxOptions": 1,
+        "maxHeadDim": 0,
+        "alignBytes": 13,
+        "namesClean": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

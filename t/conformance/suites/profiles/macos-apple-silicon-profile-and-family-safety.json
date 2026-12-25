@@ -1,0 +1,36 @@
+{
+  "name": "macos-apple-silicon-profile-and-family-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/macos_apple_silicon_profile_and_family_safety_spec.qnt",
+  "main": "macos_apple_silicon_profile_and_family_safety_spec",
+  "sources": [
+    "profiles/platforms/macos-apple-silicon.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tm <= 0 or tn <= 0 or tk <= 0 or mb < tm or sb < 0 or sc <= 0 or sb > sc or sc > 32768 or qt < 1 or qt > 3) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "apple-silicon-sram-tile-and-qos-family-corner",
+      "predicate": "tileM == 64 and sramBytes == 32768 and sramCapBytes == 32768 and qosTierCode == 3 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-sram-ceiling-or-bad-qos-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "neg-sram-32k-ceiling-breach-or-bad-qos-tier-bypass",
+      "traceFile": "dev/proofs/attacks/macos-apple-silicon-profile-and-family-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

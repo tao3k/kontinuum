@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "backendIdx": 1,
+        "rows": 8,
+        "cols": 64,
+        "pad": 8,
+        "stride": 72,
+        "warps": 8,
+        "oAccRegs": 16,
+        "staticSram": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_stride_drift_and_register_spill",
+      "state": {
+        "backendIdx": 9,
+        "rows": 8,
+        "cols": 64,
+        "pad": 8,
+        "stride": 64,
+        "warps": 64,
+        "oAccRegs": 48,
+        "staticSram": 256,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

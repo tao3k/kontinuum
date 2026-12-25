@@ -1,0 +1,36 @@
+{
+  "name": "workload-presets-poo-inheritance-and-envelope-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/workload_presets_poo_inheritance_and_envelope_safety_spec.qnt",
+  "main": "workload_presets_poo_inheritance_and_envelope_safety_spec",
+  "sources": [
+    "profiles/config/presets.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sl <= 0 or tw <= 0 or hs < 1 or hs > 100 or at <= 0 or (not(te) and tt != 0)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "workload-presets-epistemic-annihilation-and-envelope-corner",
+      "predicate": "presetIdx == 4 and sliceUs == 1000 and treeWidth == 8 and hostSharePct == 80 and thinkingEnabled and thinkingMaxTokens == 512 and answerMaxTokens == 256 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-share-pct-zero-slice-or-disabled-thinking-budget-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-share-pct-zero-slice-or-disabled-thinking-budget-bypass",
+      "traceFile": "dev/proofs/attacks/workload-presets-poo-inheritance-and-envelope-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

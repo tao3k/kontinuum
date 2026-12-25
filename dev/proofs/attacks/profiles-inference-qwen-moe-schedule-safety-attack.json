@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "nLayers": 40,
+        "qsaEvery": 4,
+        "qsaCount": 10,
+        "pleLayerId": 1,
+        "regimeIdx": 2,
+        "generation": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_zero_layers_zero_qsa_stride_or_zero_generation",
+      "state": {
+        "nLayers": 0,
+        "qsaEvery": 0,
+        "qsaCount": 0,
+        "pleLayerId": 99,
+        "regimeIdx": 99,
+        "generation": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

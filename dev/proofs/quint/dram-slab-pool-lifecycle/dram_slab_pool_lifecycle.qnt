@@ -16,7 +16,7 @@ module dram_slab_pool_lifecycle {
   var sessTier: int -> str         // "none" | "hbm" | "dram_pool" | "dram_unpooled"
   var sessVersion: int -> int      // Monotone payload version per session
   var sessDramSlots: int -> Set[int] // Owned pooled DRAM slot IDs (empty if unpooled/none/hbm)
-  var sessCopying: int -> bool     // Background SMP copy worker currently reading DRAM slots
+  var sessCopying: int -> bool     // Background fan-out copy worker currently reading DRAM slots
   var slotPayloadVer: int -> int   // Last written payload version inside each pooled DRAM slot
 
   var allocatedSlots: Set[int]     // Subset of SLOTS currently allocated in warm DRAM chunks
@@ -150,7 +150,7 @@ module dram_slab_pool_lifecycle {
     poolMisses' = poolMisses,
   }
 
-  // Begin concurrent Stage-2 SMP background copy from DRAM into reserved HBM slabs.
+  // Begin concurrent Stage-2 fan-out background copy from DRAM into reserved HBM slabs.
   action startAsyncCopyFromDram(s: int): bool = all {
     s.in(SESS),
     sessTier.get(s) == "dram_pool" or sessTier.get(s) == "dram_unpooled",

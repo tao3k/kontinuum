@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-law",
+  "property": "worklist-dred-cyclic-zombie",
+  "module": "Kontinuum.InferenceContextSystem.PhysicalGraphArWorklistDred",
+  "theorem": "worklist_dred_naive_cycle_refuted_constructively",
+  "witness": {
+    "cycleNodes": ["zombie-a", "zombie-b"]
+  },
+  "expected": {
+    "groundedCount": 0
+  },
+  "actual": {
+    "groundedCount": 2
+  }
+}

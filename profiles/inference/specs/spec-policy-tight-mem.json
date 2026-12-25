@@ -1,0 +1,7 @@
+{
+  "id": "spec-tight-4gb",
+  "max-w": 15,
+  "ssm-ring-max-mib": 256,
+  "w-candidates": [2, 4, 6, 10, 15],
+  "max-verify-rows": 64
+}

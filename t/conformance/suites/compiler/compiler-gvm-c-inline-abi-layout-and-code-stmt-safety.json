@@ -1,0 +1,36 @@
+{
+  "name": "compiler-gvm-c-inline-abi-layout-and-code-stmt-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_gvm_c_inline_abi_layout_and_code_stmt_safety_spec.qnt",
+  "main": "compiler_gvm_c_inline_abi_layout_and_code_stmt_safety_spec",
+  "sources": [
+    "compiler/abi/gvm-c-inline.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ma <= 0 or al <= 0 or sz <= 0 or (sz % al != 0) or tp < 0 or tp >= al or fc <= 0 or ac < 0 or ac > 64) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "padded-struct-corner",
+      "predicate": "layoutIdx == 2 and minAlign == 16 and structAlign == 16 and structSize == 32 and tailPad == 7 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-align-or-dup",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-align-or-dup",
+      "traceFile": "dev/proofs/attacks/compiler-gvm-c-inline-abi-layout-and-code-stmt-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

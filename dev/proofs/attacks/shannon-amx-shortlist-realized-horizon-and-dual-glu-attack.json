@@ -1,0 +1,50 @@
+{
+  "catalog_id": "shannon-amx-shortlist-realized-horizon-and-dual-glu-attack",
+  "laws": ["SL-1", "SL-2", "SL-3"],
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ShannonAmxShortlistRealizedHorizonAndDualGluLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_amx_shortlist_realized_horizon_and_dual_glu_spec.qnt",
+  "attacks": [
+    {
+      "id": "SL-ATK-1",
+      "law": "SL-1",
+      "name": "tiny-r1-closed-set-shortlist-must-not-use-amx",
+      "description": "Closed-set R1 shortlists (sl_len in 2..64 < 256) must stay on lightweight scalar mg_lmhead_shortlist instead of BN=64 AMX.",
+      "expected": "rejected"
+    },
+    {
+      "id": "SL-ATK-2",
+      "law": "SL-1",
+      "name": "unaligned-hidden-dim-must-fail-closed",
+      "description": "Hidden dim H not divisible by 64 (e.g. H=2800) must fail closed from Paired-K AMX shortlist to prevent silent K-tail truncation.",
+      "expected": "rejected"
+    },
+    {
+      "id": "SL-ATK-3",
+      "law": "SL-1",
+      "name": "large-frspec-q6k-b8-shortlist-admits-amx",
+      "description": "Large FR-Spec Q6_K/Q4_0 shortlist (sl_len=32768, H=2816, B=8) admits Paired-K AMX (2.25x-2.49x speedup, exact argmax).",
+      "expected": "admitted"
+    },
+    {
+      "id": "SL-ATK-4",
+      "law": "SL-2",
+      "name": "sq4-dark-slot-padding-must-not-block-horizon-shrink",
+      "description": "Quantum-filled propN=8 with realized nAcc=4 at obsWaves=4 must compute realized demand 4<=6 and shrink bd 16->8 (refuting max(nAcc, propN-1)=7 stall).",
+      "expected": "shrink_to_8"
+    },
+    {
+      "id": "SL-ATK-5",
+      "law": "SL-2",
+      "name": "realized-saturation-streak-recovers-horizon-16",
+      "description": "Sustained realized acceptance nAcc>=7 for satStreak>=3 at curBlk=8 must re-expand bd 8->16 for high-predictability bursts.",
+      "expected": "expand_to_16"
+    },
+    {
+      "id": "SL-ATK-6",
+      "law": "SL-3",
+      "name": "dual-weight-superblock-glu-b4-forfeits-single-weight-bonus",
+      "description": "Dual-weight (stagedW=2) superblock-staged (bk=256) zero-shift GLU at B=4 must forfeit the 0.78 single-weight bonus so Paired-K AMX wins on Q4_K ShFFN_GU.",
+      "expected": "amx_preferred"
+    }
+  ]
+}

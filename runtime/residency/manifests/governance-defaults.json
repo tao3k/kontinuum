@@ -1,0 +1,13 @@
+{
+  "schema-id": "kontinuum-serving-governance-defaults",
+  "server-max-module-loc": 800,
+  "head-bank-core-loc-ceiling": 600,
+  "async-wave-core-loc-ceiling": 600,
+  "sole-exe-slot-count": 1,
+  "min-subpackage-count": 11,
+  "tenant-domain-min": 1,
+  "tenant-domain-max": 4294967295,
+  "http-max-request-target-len": 2048,
+  "default-spawn-overhead-us": 25,
+  "ctx-max-span-tokens": 262144
+}

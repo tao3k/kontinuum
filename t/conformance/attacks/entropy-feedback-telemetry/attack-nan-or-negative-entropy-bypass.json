@@ -1,0 +1,24 @@
+{
+  "name": "nan-or-negative-entropy-bypass",
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "sanitizeEntropy",
+      "finite": false,
+      "rawMbits": 200,
+      "expectSanitized": 16000
+    },
+    {
+      "action": "sanitizeEntropy",
+      "finite": true,
+      "rawMbits": -50,
+      "expectSanitized": 16000
+    },
+    {
+      "action": "sanitizeEntropy",
+      "finite": true,
+      "rawMbits": 25000,
+      "expectSanitized": 16000
+    }
+  ]
+}

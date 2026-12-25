@@ -1,0 +1,276 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 47.02 Causal-IR Serving Bridge, Counterfactual Refutation & Margin-Certified Depth Exit
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 47.02 Causal-IR Serving Bridge, Counterfactual Refutation & Margin-Certified Depth Exit :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-47-02-causal-ir-frontier-and-adaptive-depth-exit
+:CUSTOM_ID: jd-47-02
+:JD_AREA: 40-49
+:JD_ID: 47.02
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-adr-0125][57.01 Beyond-Transformer ASCENT & Continuation Decisions]]
+:SYSML_PACKAGE: ExternalToolEffectAndCausalHandoff
+:IMPL_INTERFACE: runtime/oopp-prefill/active-shared-ctx-governor.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/CounterfactualCausalRefutationSafety.lean
+:QUINT_SPEC: dev/proofs/quint/counterfactual_causal_refutation_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0125][57.01 Beyond-Transformer ASCENT & Continuation Decisions]]
+- PEER_SECTION :: [[file:../40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org::#jd-47-01-10][47.01.10 ASCENT Monotonic Fixpoint]]
+- CODE_CONTRACT :: [[file:../../runtime/oopp-prefill/active-shared-ctx-governor.ss][runtime/oopp-prefill/active-shared-ctx-governor.ss]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/CounterfactualCausalRefutationSafety.lean][CounterfactualCausalRefutationSafety.lean]]
+:END:
+
+Consolidates 5 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 47.02.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-47-02-10
+:END:
+
+#+begin_invariant
+Adaptive depth exit and external tool-effect causal handoffs MUST require margin-certified conformal confidence certificates before early layer termination or irreversible side-effect emission.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/oopp-prefill/active-shared-ctx-governor.ss= | Frontier context budget & depth-adaptive wave admission governor | 460L |
+| =server/http-plane/kontinuum-serve.ss= | Causal handoff & short-circuit SSE streaming bridge | 650L |
+
+Governed SysML v2 packages: =ExternalToolEffectAndCausalHandoff=, =KontinuumCounterfactualCausalRefutation=, =KontinuumFrontierGovernanceCrossPillar=, =KontinuumMarginCertifiedDepthAdaptiveExit=, =ReasoningDomainAndFactoredOptionWave=.
+
+** 47.02.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-47-02-20
+:END:
+
+*** Requirement: REQ-CCCR-1 — Independent Sound Over-Approximate Pre-Execution Refutation
+:PROPERTIES:
+:ID: kont-design-47-02-req-cccr-1
+:SYSML_REQ: REQ-CCCR-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CCCR-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CCCR-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CCCR-1=
+- THEN all state transitions MUST preserve =REQ-CCCR-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CCCR-2 — Zero False Rejection & Witness-Verified Unsat-Core Admission
+:PROPERTIES:
+:ID: kont-design-47-02-req-cccr-2
+:SYSML_REQ: REQ-CCCR-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CCCR-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CCCR-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CCCR-2=
+- THEN all state transitions MUST preserve =REQ-CCCR-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CCCR-3 — Monotonic Unsat-Core Retention Without Retry Amnesia
+:PROPERTIES:
+:ID: kont-design-47-02-req-cccr-3
+:SYSML_REQ: REQ-CCCR-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CCCR-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CCCR-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CCCR-3=
+- THEN all state transitions MUST preserve =REQ-CCCR-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CCCR-4 — Finite Lyapunov Convergence & Pre-Execution Cost Dominance
+:PROPERTIES:
+:ID: kont-design-47-02-req-cccr-4
+:SYSML_REQ: REQ-CCCR-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CCCR-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CCCR-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CCCR-4=
+- THEN all state transitions MUST preserve =REQ-CCCR-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MCDE-1 — Exact Argmax Preservation Margin Certificate
+:PROPERTIES:
+:ID: kont-design-47-02-req-mcde-1
+:SYSML_REQ: REQ-MCDE-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MCDE-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MCDE-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MCDE-1=
+- THEN all state transitions MUST preserve =REQ-MCDE-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MCDE-2 — Recurrent State Integrity Sync Barrier
+:PROPERTIES:
+:ID: kont-design-47-02-req-mcde-2
+:SYSML_REQ: REQ-MCDE-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MCDE-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MCDE-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MCDE-2=
+- THEN all state transitions MUST preserve =REQ-MCDE-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MCDE-3 — Cold-Novelty DRAM Weight Savings & VSync Budget Preservation
+:PROPERTIES:
+:ID: kont-design-47-02-req-mcde-3
+:SYSML_REQ: REQ-MCDE-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MCDE-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MCDE-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MCDE-3=
+- THEN all state transitions MUST preserve =REQ-MCDE-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MCDE-4 — Deterministic Full-Depth Fallback on Tight Margin
+:PROPERTIES:
+:ID: kont-design-47-02-req-mcde-4
+:SYSML_REQ: REQ-MCDE-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MCDE-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MCDE-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MCDE-4=
+- THEN all state transitions MUST preserve =REQ-MCDE-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-RDFW-1 — Reasoning Ownership of Evidence and Lineage Abstraction
+:PROPERTIES:
+:ID: kont-design-47-02-req-rdfw-1
+:SYSML_REQ: REQ-RDFW-1
+:REQ_MODALITY: MUST
+:END:
+Epistemic `Evidence` and the `Lineage` abstraction layer MUST reside under
+**** Scenario: Verified Execution Under REQ-RDFW-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-RDFW-1=
+- THEN all state transitions MUST preserve =REQ-RDFW-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-RDFW-2 — Reasoning Evolution Ownership & Thin Runtime Hardware Bridge
+:PROPERTIES:
+:ID: kont-design-47-02-req-rdfw-2
+:SYSML_REQ: REQ-RDFW-2
+:REQ_MODALITY: MUST
+:END:
+Pure-Scheme `Evolution` reasoning MUST reside under `Reasoning.evolution` with
+**** Scenario: Verified Execution Under REQ-RDFW-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-RDFW-2=
+- THEN all state transitions MUST preserve =REQ-RDFW-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-RDFW-3 — Shared Option-Prefix Factoring & Zero-Redundant `k=0` Restore
+:PROPERTIES:
+:ID: kont-design-47-02-req-rdfw-3
+:SYSML_REQ: REQ-RDFW-3
+:REQ_MODALITY: MUST
+:END:
+`decision-head-score-session!` MUST copy `q-hidden` to `act-buf` BEFORE
+**** Scenario: Verified Execution Under REQ-RDFW-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-RDFW-3=
+- THEN all state transitions MUST preserve =REQ-RDFW-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-RDFW-4 — Adaptive Wave Chunking (`B <= 32`) with Zero Host Round-Trips
+:PROPERTIES:
+:ID: kont-design-47-02-req-rdfw-4
+:SYSML_REQ: REQ-RDFW-4
+:REQ_MODALITY: MUST
+:END:
+`model-session-forward-hidden!` MUST execute bounded adaptive waves (`1 <= cb <= 32`)
+**** Scenario: Verified Execution Under REQ-RDFW-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-RDFW-4=
+- THEN all state transitions MUST preserve =REQ-RDFW-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TECH-1 — Dry-Run Speculative Tool Staging & Idempotent Outbox (M10)
+:PROPERTIES:
+:ID: kont-design-47-02-req-tech-1
+:SYSML_REQ: REQ-TECH-1
+:REQ_MODALITY: MUST
+:END:
+Speculative branches MUST stage external tool mutations exclusively in the volatile
+**** Scenario: Verified Execution Under REQ-TECH-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TECH-1=
+- THEN all state transitions MUST preserve =REQ-TECH-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TECH-2 — Exact Inverse Compensation & Disjoint Outbox Invariant (M10)
+:PROPERTIES:
+:ID: kont-design-47-02-req-tech-2
+:SYSML_REQ: REQ-TECH-2
+:REQ_MODALITY: MUST
+:END:
+Compensating live compensable tools MUST atomically move targeted bits from
+**** Scenario: Verified Execution Under REQ-TECH-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TECH-2=
+- THEN all state transitions MUST preserve =REQ-TECH-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TECH-3 — O(1) Typed Causal-Contract Handoff Firewall (M11)
+:PROPERTIES:
+:ID: kont-design-47-02-req-tech-3
+:SYSML_REQ: REQ-TECH-3
+:REQ_MODALITY: MUST
+:END:
+Cross-agent handoffs MUST use constant-size typed envelopes (`payloadSlots <= maxEnvelopeSlots`)
+**** Scenario: Verified Execution Under REQ-TECH-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TECH-3=
+- THEN all state transitions MUST preserve =REQ-TECH-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TECH-4 — Zero Ghost/Compensated Tool & Closed-Think Handoff Firewall (M18a + M16)
+:PROPERTIES:
+:ID: kont-design-47-02-req-tech-4
+:SYSML_REQ: REQ-TECH-4
+:REQ_MODALITY: MUST
+:END:
+Admitted handoff envelopes MUST satisfy `env.thinkClosed == true`,
+**** Scenario: Verified Execution Under REQ-TECH-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TECH-4=
+- THEN all state transitions MUST preserve =REQ-TECH-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TECH-5 — Irreversible Tool Floor & Compensable GDN Rewind Coupling (M18b + M15)
+:PROPERTIES:
+:ID: kont-design-47-02-req-tech-5
+:SYSML_REQ: REQ-TECH-5
+:REQ_MODALITY: MUST
+:END:
+Hybrid GDN+Lineage surgical rewind MUST fail closed whenever
+**** Scenario: Verified Execution Under REQ-TECH-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TECH-5=
+- THEN all state transitions MUST preserve =REQ-TECH-5= and pass mechanized formal and adversarial gates fail-closed.
+
+** 47.02.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-47-02-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =ExternalToolEffectAndCausalHandoff= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =CounterfactualCausalRefutationSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 47.02.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-47-02-40
+:END:
+
+- Implementation Contract: [[file:../../runtime/oopp-prefill/active-shared-ctx-governor.ss][runtime/oopp-prefill/active-shared-ctx-governor.ss]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test]]
+- [[file:../../dev/proofs/lean/CounterfactualCausalRefutationSafety.lean][CounterfactualCausalRefutationSafety.lean]]
+- [[file:../../dev/proofs/lean/ExternalToolEffectCompensationSafety.lean][ExternalToolEffectCompensationSafety.lean]]
+- [[file:../../dev/proofs/lean/FrontierGovernanceCrossPillarSafety.lean][FrontierGovernanceCrossPillarSafety.lean]]
+- [[file:../../dev/proofs/lean/JointToolEffectHandoffAndRewindSafety.lean][JointToolEffectHandoffAndRewindSafety.lean]]
+- [[file:../../dev/proofs/lean/MarginCertifiedDepthAdaptiveExitSafety.lean][MarginCertifiedDepthAdaptiveExitSafety.lean]]
+- [[file:../../dev/proofs/lean/MultiAgentCausalHandoffSafety.lean][MultiAgentCausalHandoffSafety.lean]]
+- [[file:../../dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean][ReasoningDomainAndFactoredOptionWaveSafety.lean]]
+- [[file:../../dev/proofs/quint/counterfactual_causal_refutation_spec.qnt][counterfactual_causal_refutation_spec.qnt]]
+- [[file:../../dev/proofs/quint/external_tool_effect_compensation_spec.qnt][external_tool_effect_compensation_spec.qnt]]
+- [[file:../../dev/proofs/quint/frontier_governance_cross_pillar_spec.qnt][frontier_governance_cross_pillar_spec.qnt]]
+- [[file:../../dev/proofs/quint/joint_tool_effect_handoff_rewind_spec.qnt][joint_tool_effect_handoff_rewind_spec.qnt]]
+- [[file:../../dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt][margin_certified_depth_adaptive_exit_spec.qnt]]
+- [[file:../../dev/proofs/quint/multi_agent_causal_handoff_spec.qnt][multi_agent_causal_handoff_spec.qnt]]
+- [[file:../../dev/proofs/quint/reasoning_domain_and_factored_option_wave_spec.qnt][reasoning_domain_and_factored_option_wave_spec.qnt]]

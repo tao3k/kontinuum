@@ -1,0 +1,11 @@
+{
+  "attackName": "prebirth-burn-false-trip",
+  "description": "Cold Gemma-4 open-model-session allocates ~1.3 GiB KV/scratch in ~1s (avail=11257 MiB >= r-trip=3046, swap=0, pageout=0, kcrit=0, burn=1400 MiB/s); brand-new host-probed circuit breaker MUST boot 'closed, NOT falsely trip 'open.",
+  "mode": "live-breaker-birth-burn",
+  "totalRamMib": 32768,
+  "availMib": 11257,
+  "swapoutRate": 0,
+  "pageoutRate": 0,
+  "burnRate": 1400,
+  "kernelPressureLevel": 0
+}

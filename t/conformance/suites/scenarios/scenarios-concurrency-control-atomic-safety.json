@@ -1,0 +1,36 @@
+{
+  "name": "scenarios-concurrency-control-atomic-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/scenarios_concurrency_control_atomic_safety_spec.qnt",
+  "main": "scenarios_concurrency_control_atomic_safety_spec",
+  "sources": [
+    "scenarios/concurrency-verification/control-atomic.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "verdicts-3-and-cas-corner",
+      "predicate": "barrierVerdictCount == 3 and not(badBoundOrLeakAdmitted) and controlAtomicSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-bound-or-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-bound-or-leak",
+      "traceFile": "dev/proofs/attacks/scenarios-concurrency-control-atomic-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

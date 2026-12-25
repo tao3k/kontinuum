@@ -1,0 +1,20 @@
+{
+  "profile-id": "epistemic-annihilation-default",
+  "super32-enabled": false,
+  "super32-base-cutoff-milli": 18020,
+  "super32-envelope-capacity-blocks": 512,
+  "cps-ffn-enabled": false,
+  "cps-sram-budget-bytes": 24576,
+  "mimo-enabled": false,
+  "mimo-max-coalesced-streams": 8,
+  "mimo-freeze-eos-slots": true,
+  "quotient-policy": "off",
+  "quotient-kl-limit-milli": 50,
+  "trace-jit-enabled": false,
+  "trace-jit-anchor-window": 6,
+  "trace-jit-min-distinct-sessions": 2,
+  "trace-jit-max-entries": 512,
+  "trace-jit-max-candidates": 1024,
+  "require-zero-ulp-annihilation": true,
+  "require-idempotent-quotient": true
+}

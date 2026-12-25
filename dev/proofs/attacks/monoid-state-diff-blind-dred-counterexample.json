@@ -1,0 +1,52 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "id": "monoid-state-diff-blind-dred-100-102",
+  "title": "Refutations 100-102: Trajectory Truncation Blindness, Raw-Transcript Deferral Leaks, and Full-Tree Slab Churn",
+  "lean_module": "Kontinuum.Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDred",
+  "lean_file": "dev/proofs/lean/Reasoning/EfficiencyCeilingHalting/MonoidStateDiffAndBlindDredMaintenanceCalculus.lean",
+  "quint_spec": "dev/proofs/quint/monoid_state_diff_blind_dred_spec.qnt",
+  "refutations": [
+    {
+      "id": "refutation_100_truncation_and_boundary_blindness",
+      "claim_refuted": "Capping trajectories at 12 states / 420 AXTree chars or summarizing only boundary states suffices for LongMemEval-V2 interior UI queries.",
+      "witness": {
+        "max_states_cap": 12,
+        "dell_xps_state": 18,
+        "dell_xps_total_states": 34,
+        "incident_filter_state": 59,
+        "incident_filter_total_states": 101
+      },
+      "remediation_theorems": [
+        "theorem_100a_monoid_zero_false_negatives",
+        "theorem_100b_monoid_algebraic_laws",
+        "theorem_100c_state_transition_diff_lossless"
+      ]
+    },
+    {
+      "id": "refutation_101_raw_transcript_deferral_leaks",
+      "claim_refuted": "Passing raw retrieved multi-turn transcripts directly to the answering LLM without ingest-time 4-Stratum DReD maintenance and tombstone scrubbing prevents MEME Del leaks and Cas contamination.",
+      "witness": {
+        "stale_cascade_atom": { "entity_id": 1, "val_id": 10, "is_stale": true },
+        "cascaded_atom": { "entity_id": 1, "val_id": 11, "is_stale": false },
+        "deleted_secret_atom": { "entity_id": 2, "val_id": 20, "is_deleted": true }
+      },
+      "remediation_theorems": [
+        "theorem_101a_blind_dred_zero_contam_zero_del_leak",
+        "theorem_101b_verbatim_er_preserved_intact"
+      ]
+    },
+    {
+      "id": "refutation_102_full_rebuild_churns_slabs",
+      "claim_refuted": "Rebuilding the entire pyramidal Org-Fold directory on every leaf append preserves sibling emkv2-slab KV cache reuse.",
+      "witness": {
+        "total_nodes": 500,
+        "depth": 4,
+        "full_rebuild_cloned": 500,
+        "path_copy_cloned": 5
+      },
+      "remediation_theorems": [
+        "theorem_102_path_copy_preserves_siblings_and_zero_fold"
+      ]
+    }
+  ]
+}

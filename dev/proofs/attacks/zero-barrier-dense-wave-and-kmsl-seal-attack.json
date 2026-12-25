@@ -1,0 +1,50 @@
+{
+  "suite": "ZeroBarrierDenseWaveAndKmslSealLaw",
+  "version": "1.0",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ZeroBarrierDenseWaveAndKmslSealLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/zero_barrier_dense_wave_and_kmsl_seal_spec.qnt",
+  "attacks": [
+    {
+      "id": "ATK-ZB-1-UNDER-OCCUPANCY-ROOFLINE",
+      "law": "ZB-1",
+      "description": "Bandwidth-only Syntactic Roofline picks BN=64 AMX (88 barriers, 16-32 TGs) on N=1024..2048 leaving 20 GPU cores under-occupied while BN=4 zero-barrier sb2 saturates 256-512 TGs",
+      "inputs": { "N": 1024, "bn_amx": 64, "bn_sb2": 4, "cus": 20, "min_tgs": 2 },
+      "expected": { "amx_penalty_pct": 250, "sb2_penalty_pct": 100 }
+    },
+    {
+      "id": "ATK-ZB-2-SB2-REGISTER-SPILL-BOUND",
+      "law": "ZB-2",
+      "description": "Zero-barrier sb2 M=4/8 Linear (nr=1) and GLU (nr=1) must never exceed 36 live FP32 registers and must use 0 SRAM bytes and 0 barriers",
+      "inputs": { "M": 8, "staged_weights": 2 },
+      "expected": { "live_fp32_regs": 36, "sram_bytes": 0, "barriers": 0 }
+    },
+    {
+      "id": "ATK-ZB-3-KMSL-LEGACY-UNSEALED-HEADER",
+      "law": "ZB-3",
+      "description": "Legacy .kmsl cache with header[28]=0 must fail closed and run single-pass O(N) symbol verification rather than blindly trusting stale symbols",
+      "inputs": { "stored_ck": 1001, "computed_ck": 1001, "stored_sym_dig": 0, "active_sym_dig": 5005 },
+      "expected": { "seal_admissible": false }
+    },
+    {
+      "id": "ATK-ZB-3-KMSL-DRIFTED-REQUIRED-SYMBOLS",
+      "law": "ZB-3",
+      "description": "Adding a new kernel to +kmsl-required-batch-symbols+ changes active_sym_dig and must invalidate the O(1) fast seal bypass",
+      "inputs": { "stored_ck": 1001, "computed_ck": 1001, "stored_sym_dig": 5005, "active_sym_dig": 5006 },
+      "expected": { "seal_admissible": false }
+    },
+    {
+      "id": "ATK-ZB-3-KMSL-PAYLOAD-TAMPER",
+      "law": "ZB-3",
+      "description": "Single-byte corruption in .kmsl payload changes computed_ck and rejects fast seal even if header[28] matches",
+      "inputs": { "stored_ck": 1001, "computed_ck": 1002, "stored_sym_dig": 5005, "active_sym_dig": 5005 },
+      "expected": { "seal_admissible": false }
+    },
+    {
+      "id": "ATK-ZB-4-ZERO-ULP-IMMUNE-TO-LOW-ENTROPY",
+      "law": "ZB-4",
+      "description": "ZeroUlpExact certificate (rank=2) must always return 0 (unbounded) regardless of low live entropy (e.g. 500 mbits)",
+      "inputs": { "cert_rank": 2, "live_h_valid": true, "live_h_mbits": 500, "base_pct": 150 },
+      "expected": { "adaptive_cap_pct": 0 }
+    }
+  ]
+}

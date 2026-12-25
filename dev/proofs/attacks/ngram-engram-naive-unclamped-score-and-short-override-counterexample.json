@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "ngram-engram",
+  "kind": "optimization-refinement",
+  "property": "naive-short-order-and-unclamped-score-match-longest-order-engram-prior",
+  "witness": {
+    "seqA": [10, 20, 30, 101],
+    "seqB": [99, 20, 30, 202],
+    "queryCtx": [10, 20, 30],
+    "overScore": 1500
+  },
+  "expected": {
+    "topToken": 101,
+    "clampedMaxScore": 1000
+  },
+  "actual": {
+    "naiveShortToken": 202,
+    "naiveRawScore": 1500
+  },
+  "provenance": {
+    "leanModule": "SingleHostSpecCascadeNeonNgramAndStopTailSafety",
+    "leanTheorem": "ngram_engram_naive_unclamped_score_and_short_override_refuted"
+  }
+}

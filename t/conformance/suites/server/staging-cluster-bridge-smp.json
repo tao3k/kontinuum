@@ -1,0 +1,23 @@
+{
+  "name": "staging-cluster-bridge-smp",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 20,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/pd-tree-race.ss",
+    "server/actor-protocol/features/staging-transport/federation-session.ss",
+    "server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss",
+    "server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-cluster-bridge-smp-test.ss"
+  ],
+  "fault": {
+    "anchor": "(treeraceRevokedWinnerFaults == 0)",
+    "mutant": "(treeraceRevokedWinnerFaults >= 0)"
+  }
+}

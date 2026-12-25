@@ -1,39 +1,29 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-set shell := ["bash", "-euo", "pipefail", "-c"]
+# Thin command facade over native Gerbil v0.19 Actor-Fanout tooling (`gerbil deps`,
+# `gerbil build`, `gerbil test`, `gerbil clean`, `gerbil env`), where CAS,
+# parallel compilation, workspace daemon attach, incremental test caching,
+# copy-on-write zygote workers, and DRR host scheduling are all ON by default.
 
-# Auto-detect optimal build parallelism for the host (P-cores on Apple Silicon, nproc on Linux).
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set dotenv-load
+
+export GERBIL_PATH := env_var_or_default("GERBIL_PATH", justfile_directory() + "/.gerbil")
 export GERBIL_BUILD_CORES := env_var_or_default("GERBIL_BUILD_CORES", `sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4`)
 gerbil_max_heap := env_var_or_default("KONTINUUM_MAX_HEAP", "2G")
-gerbil_runtime_opts := "-:max-heap=" + gerbil_max_heap + ",debug=q"
 export GAMBOPT := env_var_or_default("GAMBOPT", "max-heap=" + gerbil_max_heap + ",debug=q")
 
-gerbil_path := env_var_or_default("GERBIL_PATH", justfile_directory() + "/.gerbil")
-
-# Treat upstream tao3k/agentic-ai-lab (PR #34) as a live library on loadpath when built,
-# falling back to the pre-built deterministic-engineering-qnt cohort or local .gerbil.
-upstream_lab_root := env_var_or_default("AGENTIC_AI_LAB_UPSTREAM_ROOT", "/Users/guangtao/ghq/github.com/tao3k/agentic-ai-lab/.gerbil")
-default_lab_root := if path_exists("/Users/guangtao/ghq/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil/pkg/github.com/tao3k/agentic-ai-lab.tag") == "true" { "/Users/guangtao/ghq/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil" } else { gerbil_path }
-lab_cohort_root := env_var_or_default("AGENTIC_AI_LAB_GERBIL_PATH", default_lab_root)
-upstream_lab_lib := if path_exists(upstream_lab_root + "/lib/tao3k/agentic-ai-lab") == "true" { upstream_lab_root + "/lib:" } else { "" }
-kontinuum_loadpath := gerbil_path + "/lib:" + upstream_lab_lib + lab_cohort_root + "/lib:" + justfile_directory()
-
-# Optional true-SMP Gerbil toolchain (:std/sync/nursery, :std/sync/channel, :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic).
-default_smp_bin := if path_exists("/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin/gxc") == "true" { "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin" } else { "" }
-smp_gerbil_bin := env_var_or_default("KONTINUUM_SMP_GERBIL_BIN", default_smp_bin)
-smp_gerbil_home := if smp_gerbil_bin != "" { parent_directory(smp_gerbil_bin) } else { "" }
-smp_gsc_bin := if smp_gerbil_bin != "" { smp_gerbil_bin + "/gsc" } else { "" }
-smp_rpath := if smp_gerbil_home != "" { " -Wl,-rpath," + smp_gerbil_home + "/lib" } else { "" }
-smp_gerbil_path := gerbil_path + "/smp-home"
-smp_lib_dir := gerbil_path + "/smp-lib"
-
-homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
-darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
-
-native_runtime_dir := gerbil_path + "/runtime"
+native_runtime_dir := GERBIL_PATH + "/runtime"
 native_lib_ext := if os() == "macos" { "dylib" } else { "so" }
 native_lib_path := native_runtime_dir + "/libkontinuum_substrate." + native_lib_ext
+
+homebrew_openssl := if os() == "macos" { `command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 2>/dev/null || true` } else { "" }
+darwin_host_macos := if os() == "macos" { `sw_vers -productVersion 2>/dev/null | awk -F. '{print $1".0"}'` } else { "" }
+darwin_cc_extra := if os() == "macos" { " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization" } else { "" }
+darwin_ld_extra := if os() == "macos" { " -Wl,-no_compact_unwind" } else { "" }
+darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH MACOSX_DEPLOYMENT_TARGET='" + darwin_host_macos + "' MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin='" + darwin_host_macos + "' COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
+run_env := if os() == "macos" { darwin_env + " DYLD_FALLBACK_LIBRARY_PATH=\"" + native_runtime_dir + ":${DYLD_FALLBACK_LIBRARY_PATH:-}\"" } else { "env LD_LIBRARY_PATH=\"" + native_runtime_dir + ":${LD_LIBRARY_PATH:-}\"" }
 
 [group('discovery')]
 default:

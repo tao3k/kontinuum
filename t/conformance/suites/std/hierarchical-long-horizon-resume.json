@@ -1,0 +1,29 @@
+{
+  "name": "hierarchical-long-horizon-resume",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-opt",
+    "dom-bound",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "main": "hierarchical_long_horizon_resume_spec",
+  "sources": [
+    "std/algorithms/long-horizon-resumable-branch-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-long-horizon-resumable-branch-governor-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "hierarchical-resume-master-invariants",
+      "predicate": "safetyInv"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "hierarchical-ring-flat-memory-domination"
+    }
+  ]
+}

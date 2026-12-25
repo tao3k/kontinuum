@@ -1,0 +1,17 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+(import :clan/poo/object)
+(export MixedPrecisionFrontierSafetensorsDescriptor)
+
+(.def MixedPrecisionFrontierSafetensorsDescriptor
+  model-id: 'mixed-precision-frontier-safetensors
+  spec-file: "dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors.qnt"
+  adversarial-file: "dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors_adversarial.qnt"
+  invariants: '(invZeroInflationStrict
+                invFp8ScaleFailClosed
+                invMxfp4PairFailClosed
+                invNoCrossExpertScaleAliasing
+                invBackendDtypeDispatchSound
+                invZeroLeakOnUnload))

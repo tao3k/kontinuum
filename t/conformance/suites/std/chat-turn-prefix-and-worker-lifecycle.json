@@ -1,0 +1,31 @@
+{
+  "name": "chat-turn-prefix-and-worker-lifecycle",
+  "extends": [
+    "quint-itf-conformance",
+    "goals-300-30"
+  ],
+  "main": "chat_turn_prefix_and_worker_lifecycle_spec",
+  "sources": [
+    "runtime/emmu-kv/features/prompt-prefix-cache/prefix-lifecycle.ss"
+  ],
+  "fault": {
+    "anchor": "if (liveBest > 0 and liveBest >= mtBest)",
+    "mutant": "if (liveBest > 0 and mtBest == 0)"
+  },
+  "adversarialGoals": [
+    {
+      "name": "reach-long-turn-live-hit",
+      "predicate": "longTurnLiveHits >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "reach-zero-orphan-and-help",
+      "predicate": "cleanEofStops >= 1 and helpExitCount >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "refute-lifecycle-invariants",
+      "predicate": "wastedRecompute == 0 and helpHangs == 0 and orphanLeaks == 0 and prefetchFloorViolations == 0"
+    }
+  ]
+}

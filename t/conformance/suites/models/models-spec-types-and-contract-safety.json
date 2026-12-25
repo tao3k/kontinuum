@@ -1,0 +1,36 @@
+{
+  "name": "models-spec-types-and-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_spec_types_and_contract_safety_spec.qnt",
+  "main": "models_spec_types_and_contract_safety_spec",
+  "sources": [
+    "models/spec/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nl <= 0 or nh <= 0 or nk <= 0 or hd <= 0 or (nh % nk != 0) or (hd % 2 != 0) or hdim != nh * hd or vs <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "models-spec-gqa-geometry-and-contract-corner",
+      "predicate": "nLayers >= 16 and nHeads >= 16 and nKvHeads >= 2 and hiddenDim == nHeads * headDim and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nonpos-dim-or-nan-eps-contract-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-dim-empty-name-or-nan-rope-theta-contract-bypass",
+      "traceFile": "dev/proofs/attacks/models-spec-types-and-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "cfgIdx": 0,
+        "coreStart": 8,
+        "coreEnd": 24,
+        "maxPasses": 4,
+        "activePasses": 2,
+        "hadamardBlock": 128,
+        "loraRank": 16,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_inverted_core_span_pass_overflow_or_bad_fwht",
+      "state": {
+        "cfgIdx": 99,
+        "coreStart": 24,
+        "coreEnd": 16,
+        "maxPasses": 3,
+        "activePasses": 5,
+        "hadamardBlock": 96,
+        "loraRank": 16,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

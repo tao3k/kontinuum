@@ -1,0 +1,10 @@
+{
+  "platform-id": "ascend-discrete-cube",
+  "adaptation-tier": "profile-verified",
+  "models-ext-id": "ascend-discrete-cube-models",
+  "ops-ext-id": "ascend-discrete-cube-ops",
+  "gemma-default-softcap": 0.0,
+  "coalesced-narrow-factor": 0.90,
+  "zero-shift-factor": 0.76,
+  "fp32-epilogue-factor": 1.02
+}

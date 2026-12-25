@@ -1,0 +1,36 @@
+{
+  "name": "std-ops-noncrypto-hash-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_ops_noncrypto_hash_safety_spec.qnt",
+  "main": "std_ops_noncrypto_hash_safety_spec",
+  "sources": [
+    "std/ops/noncrypto-hash-ops.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (len < 0 or st < 0 or st > en or en > len or nb < 0 or nb > 8 or not(par)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "split-limb-and-crc32c-corner",
+      "predicate": "bufLen == 32 and sliceStart == 4 and sliceEnd == 24 and leBytes == 8 and parityOk and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-inverted-slice-or-nbytes",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "inverted-slice-or-nbytes",
+      "traceFile": "dev/proofs/attacks/std-ops-noncrypto-hash-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

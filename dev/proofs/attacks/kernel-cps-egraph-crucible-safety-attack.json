@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "hiddenDim": 256,
+        "ffnDim": 512,
+        "chunkF": 512,
+        "nWarps": 8,
+        "sramBytes": 4128,
+        "sramBudget": 32768,
+        "admittedRules": 2,
+        "rejectedRules": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_misaligned_q4_or_sram_overflow",
+      "state": {
+        "hiddenDim": 250,
+        "ffnDim": 8192,
+        "chunkF": 8192,
+        "nWarps": 12,
+        "sramBytes": 34800,
+        "sramBudget": 32768,
+        "admittedRules": 4,
+        "rejectedRules": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
