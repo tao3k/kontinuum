@@ -31,6 +31,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q4k-tiles
                  +kmajor-prefetch-q4k-op-catalog+)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q6k-linear-tiles
+                 +kmajor-prefetch-q6k-dense-op-catalog+)
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "./types.ss"
         "./funcs.ss")
@@ -72,6 +74,7 @@
   zero-ulp-exact?:         #t
   extension-id:            (.@ UniversalMachineSpec ops-ext-id)
   ops:                     (append +kmajor-prefetch-q4k-op-catalog+
+                                   +kmajor-prefetch-q6k-dense-op-catalog+
                                    +paired-k-verify-op-catalog+
                                    +paired-k-shortlist-op-catalog+
                                    +paired-k-mega-op-catalog+

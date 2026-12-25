@@ -48,6 +48,7 @@
                  host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-swap-used-mib
                  host-memory-telemetry-kernel-pressure-level)
@@ -411,7 +412,8 @@
                          (<= est-kb +q4gpu-auto-max-dense-bytes+)
                          (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-kmb floor-ram-mb)
                          (if has-moe?
-                           (and (fx>= avail-ram-mb (fx+ est-kmb 16384))
+                           (and (fx>= (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry)) 49152)
+                                (fx>= avail-ram-mb (fx+ est-kmb 16384))
                                 (q4gpu-arena-moe-inram-headroom-admissible?
                                   #t inram? #f allow-pack? 0 avail-ram-mb est-kmb
                                   (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
@@ -544,7 +546,8 @@
            (admit-q4k (and (fx> est-kmb 0)
                            (<= est-kb +q4gpu-auto-max-dense-bytes+)
                            (if has-moe?
-                             (and (fx>= avail-ram-mb (fx+ est-kmb 16384))
+                             (and (fx>= (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry)) 49152)
+                                  (fx>= avail-ram-mb (fx+ est-kmb 16384))
                                   (q4gpu-arena-moe-inram-headroom-admissible?
                                     #t inram? has-q4k? allow-pack? active-turns avail-ram-mb est-kmb
                                     (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp

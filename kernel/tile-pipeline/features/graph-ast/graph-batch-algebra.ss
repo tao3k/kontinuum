@@ -22,6 +22,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q4k-gpu-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q4k-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q6k-linear-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q4gpu-multiproj-and-postnorm-tiles
@@ -73,6 +74,7 @@
           (emit-gpu-quant-tiles-ast)
           (emit-q4k-gpu-tiles-ast)
           (emit-kmajor-prefetch-q4k-tiles-ast)
+          (emit-kmajor-prefetch-q6k-linear-tiles-ast)
           (emit-kmajor-prefetch-moe-tiles-ast)
           (emit-split-k-quant-tiles-ast)
           (emit-q4gpu-multiproj-postnorm-tiles-ast)

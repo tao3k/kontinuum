@@ -243,8 +243,11 @@
                                            (tile-solver-paired-k-divisible?
                                              (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma)
                                              K (tile-kernel-descriptor-tile-k c))
-                                           (or (not (eq? (tile-kernel-descriptor-feature-name c) 'kmajor-prefetch-q4k-mma))
+                                           (or (not (memq (tile-kernel-descriptor-feature-name c)
+                                                          '(kmajor-prefetch-q4k-mma kmajor-prefetch-q6k-mma)))
                                                (fx= (bitwise-and K 255) 0))
+                                           (or (not (eq? (tile-kernel-descriptor-feature-name c) 'kmajor-prefetch-dense-mma))
+                                               (fx= (bitwise-and K 63) 0))
                                            (tile-descriptor-predict-us c snap b-cls N K))))))
                       (if (not best)
                         'none
@@ -330,8 +333,11 @@
                                           (tile-solver-paired-k-divisible?
                                             (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma)
                                             K (tile-kernel-descriptor-tile-k c))
-                                          (or (not (eq? (tile-kernel-descriptor-feature-name c) 'kmajor-prefetch-q4k-mma))
+                                          (or (not (memq (tile-kernel-descriptor-feature-name c)
+                                                         '(kmajor-prefetch-q4k-mma kmajor-prefetch-q6k-mma)))
                                               (fx= (bitwise-and K 255) 0))
+                                          (or (not (eq? (tile-kernel-descriptor-feature-name c) 'kmajor-prefetch-dense-mma))
+                                              (fx= (bitwise-and K 63) 0))
                                           (tile-descriptor-predict-us c snap b-cls N K cal))))))
                      (if (not best)
                        'none

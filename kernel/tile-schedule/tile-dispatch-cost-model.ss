@@ -324,7 +324,8 @@
                          1.0)
                         ((eq? fam 'zero-shift-hoisted-gemv)
                          (tile-solver-zshift-coal-factor #t d.staged-weights bm bk c.zero-shift-factor))
-                        ((eq? fam 'coalesced-narrow-mma)    c.coalesced-narrow-factor)
+                        ((eq? fam 'coalesced-narrow-mma)         c.coalesced-narrow-factor)
+                        ((eq? fam 'coalesced-ktrans-notrans-mma) 0.72)
                         (else 1.0)))
            (rpw       (fxmax 1 (fxquotient bn (max 1 (tile-kernel-descriptor-warps-per-tg desc)))))
            (spill-pen (cond
@@ -344,7 +345,7 @@
                               (fx>= (fx* bm rpw) 16))
                          1.65)
                         (else 1.0)))
-           (hoisted-q4k? (eq? d.feature-name 'kmajor-prefetch-q4k-mma))
+           (hoisted-q4k? (and (memq d.feature-name '(kmajor-prefetch-q4k-mma kmajor-prefetch-q6k-mma)) #t))
            (sb-reread (tile-solver-q4k-superblock-reread-factor
                         mma? dt d.staged-weights bk K bn N cus hoisted-q4k?))
            (bn16-pen  (tile-solver-narrow-bn16-tg-penalty

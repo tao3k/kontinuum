@@ -486,12 +486,17 @@
                 (sl-buf (graph-tape-encoder-shortlist-buf-id enc)) (sl-len (graph-tape-encoder-shortlist-len enc))
                 (sl-amx-ok? (lmhead-shortlist-amx-admissible?
                               (dispatch-policy-snapshot-enable-shortlist? ps) sl-buf sl-len V tt H lmB))
-                (sl-amx-v16 (and sl-amx-ok? (fx>= lmB 9)
+                (sl-km-ok?  (and sl-amx-ok? (fx= tt 14) (fx= (fxand H 255) 0)))
+                (sl-km-v16  (and sl-km-ok? (fx>= lmB 9) (%pso enc 1 "mg_lmhead_shortlist_kmajor_pf_f32_q6_k_m16")))
+                (sl-km-pid  (or sl-km-v16 (and sl-km-ok? (%pso enc 1 "mg_lmhead_shortlist_kmajor_pf_f32_q6_k_m8"))))
+                (sl-amx-v16 (and (not sl-km-pid) sl-amx-ok? (fx>= lmB 9)
                                  (%pso enc 1 (if (fx= tt 14)
                                                "mg_lmhead_shortlist_r1_pk_v16_f16_q6_k"
                                                "mg_lmhead_shortlist_r1_pk_v16_f16_q4_0"))))
-                (sl-amx-tm  (lmhead-shortlist-tile-m lmB (and sl-amx-v16 #t)))
-                (sl-amx-pid (or sl-amx-v16
+                (sl-amx-tm  (lmhead-shortlist-tile-m lmB (and (or sl-km-v16 sl-amx-v16) #t)))
+                (sl-amx-bn  (if sl-km-pid 32 64))
+                (sl-amx-pid (or sl-km-pid
+                                sl-amx-v16
                                 (and sl-amx-ok?
                                      (%pso enc 1 (if (fx= tt 14)
                                                    "mg_lmhead_shortlist_r1_pk_v8_f16_q6_k"
@@ -509,7 +514,7 @@
                                 (and p (not (and (= tt 2) (>= lmB 3) (string-prefix? "mg_lmhead_spec_" (plan-name p)))) p))))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
-             (sl-amx-pid (let ((nb (%ceil-div sl-len 64)))
+             (sl-amx-pid (let ((nb (%ceil-div sl-len sl-amx-bn)))
                            (%emit-btg! enc col sl-amx-pid nb (%ceil-div lmB sl-amx-tm) 256
                                        `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
                                        `((5 ,sl-len) (6 ,H) (7 ,lmB) (8 ,f0) (9 ,nb)) 184 sl-amx-tm) (emit-red! nb #f)))

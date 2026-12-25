@@ -30,7 +30,7 @@
             (masts (emit-kmajor-prefetch-moe-tiles-ast MetalTileLowering.))
             (syms (kmsl-required-batch-symbols)))
         (check (length asts) => 3)
-        (check (length masts) => 3)
+        (check (length masts) => 5)
         (for-each
           (lambda (nm)
             (check (and (member nm syms) #t) => #t))

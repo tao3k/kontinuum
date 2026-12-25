@@ -17,6 +17,8 @@
                  +q4-gpu-op-catalog+)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q4k-tiles
                  +kmajor-prefetch-q4k-op-catalog+)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q6k-linear-tiles
+                 +kmajor-prefetch-q6k-dense-op-catalog+)
         :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
@@ -267,6 +269,7 @@
   (append
     ;; Single-Source-of-Truth POO Operator Prototype Catalogs (Paired-K Verify, Coalesced-Narrow, Mega-Wave, Zero-Shift)
     (tile-op-catalog-descriptors +kmajor-prefetch-q4k-op-catalog+)
+    (tile-op-catalog-descriptors +kmajor-prefetch-q6k-dense-op-catalog+)
     (tile-op-catalog-descriptors +paired-k-verify-op-catalog+)
     (tile-op-catalog-descriptors +cbn-verify-op-catalog+)
     (tile-op-catalog-descriptors +paired-k-mega-op-catalog+)

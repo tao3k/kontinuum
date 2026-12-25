@@ -53,6 +53,7 @@
    (bk-valid-buf : :fixnum)
    (pso-coal : :fixnum)
    (pso-gu-v : :s32vector)
+   (pso-gu-16l-v : :s32vector)
    (pso-dn-v : :s32vector)
    (pso-hot-gu-v : :s32vector)
    (pso-hot-dn-v : :s32vector)
@@ -89,6 +90,7 @@
          (p-redh (gpu-prog-resolve-pso! prog 1 "mg_moe_down_reduce_h" -1 0 0 0 0))
          (ym-nb  (* 128 H 4))
          (gv     (make-s32vector nl -1))
+         (gv16   (make-s32vector nl -1))
          (dv     (make-s32vector nl -1))
          (hgv    (make-s32vector nl -1))
          (hdv    (make-s32vector nl -1))
@@ -123,6 +125,7 @@
                (gt (if (procedure? gu-type-fn) (:- (gu-type-fn ly) :fixnum) -1))
                (dt (if (procedure? dn-type-fn) (:- (dn-type-fn ly) :fixnum) -1))
                (gn (case gt ((2) "mg_moe_gu_ind_coal_q4_0") ((12) "mg_moe_gu_ind_coal_q4_k") (else #f)))
+               (gn16 (if (and (fx= gt 12) (fx= (fxand H 255) 0)) "mg_moe_gu_ind_coal_16l_q4_k" #f))
                (dn (case dt ((2) "mg_moe_down_ind_coal_q4_0") ((6) "mg_moe_down_ind_coal_q5_0") ((8) "mg_moe_down_ind_coal_q8_0")
                             ((12) "mg_moe_down_ind_coal_q4_k") ((14) "mg_moe_down_ind_coal_q6_k") (else #f)))
                (hgn (if (eq? hmode 'sx)
@@ -152,6 +155,7 @@
                (reggn (if (fx= gt 12) "mg_moe_gu_ind_hot_reg_q4_k" #f))
                (regdn (if (fx= dt 8)  "mg_moe_down_ind_hot_reg_q8_0" #f))
                (pg (if (and ok? gn) (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
+               (pg16 (if (and ok? gn16) (gpu-prog-resolve-pso! prog 1 gn16 -1 0 0 0 0) -1))
                (pd (if (and ok? dn) (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1))
                (hpg (if (and ok? hgn) (gpu-prog-resolve-pso! prog 1 hgn -1 0 0 0 0) -1))
                (hpd (if (and ok? hdn) (gpu-prog-resolve-pso! prog 1 hdn -1 0 0 0 0) -1))
@@ -179,7 +183,7 @@
                 (and (fx>= hpg 0) (fx>= hpd 0))
                 (and (fx>= pkpg 0) (fx>= pkpd 0))
                 (and (fx>= w4pg 0) (fx>= w4pd 0)))
-            (begin (s32vector-set! gv l pg) (s32vector-set! dv l pd)
+            (begin (s32vector-set! gv l pg) (s32vector-set! gv16 l pg16) (s32vector-set! dv l pd)
                    (s32vector-set! hgv l (if (fx>= hpg 0) hpg pkpg))
                    (s32vector-set! hdv l (if (fx>= hpd 0) hpd pkpd)))
             (set! ok? #f))
@@ -207,7 +211,7 @@
             (ym (gpu-prog-alloc-raw-buf! prog ym-nb 0)))
         (if (and (fx>= cm 0) (fx>= bv 0) (fx>= ym 0))
           (make-expert-slab-coal-ind-state
-            nl cm bv p-coal gv dv hgv hdv hpkgv hpkdv hw4gv hw4b128gv hw8b128gv hw4dv hw4v16gv hw4b128v16gv hw4v16dv hreggv hregdv
+            nl cm bv p-coal gv gv16 dv hgv hdv hpkgv hpkdv hw4gv hw4b128gv hw8b128gv hw4dv hw4v16gv hw4b128v16gv hw4v16dv hreggv hregdv
             (cond ((eq? hmode 'reg) 'reg)
                   ((and (eq? hmode 'w4) w4-ok?) 'w4)
                   ((and (or (eq? hmode 'pk) (eq? hmode 'w4)) pk-ok?) 'pk)
@@ -307,12 +311,18 @@
             (list 3 (%h-dev wbuf)) (list 4 h-bv) (list 5 h-cm) (list 6 h-mf))
       (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 bkp)
             (list 11 fl-root-q16) (list 12 fl-spec-q16) (list 13 mpk)))
-    ;; 2. Hardware Indirect COLD (`cnt == 1`) Zero-Spill Float32 Gate+Up (`coal_meta + 16`, 4 warps = 128t, 1 row/warp = 4 rows/TG)
-    (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+
-      (s32vector-ref (expert-slab-coal-ind-state-pso-gu-v s) li) 0 0 0 128 1 1
-      (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
-      (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
-      h-cm 16)
+    ;; 2. Hardware Indirect COLD (`cnt == 1`) Zero-Spill Float32 Gate+Up (`coal_meta + 16`, 4 rows/TG):
+    ;;    prefers 16-lane 2-row 64t `mg_moe_gu_ind_coal_16l_q4_k` when `H % 256 == 0`, fallback 128t legacy.
+    (let* ((pg16 (and (fx= (fxand H 255) 0)
+                      (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-gu-16l-v s) li)))
+                        (and (fx>= p 0) p))))
+           (c-pso (or pg16 (s32vector-ref (expert-slab-coal-ind-state-pso-gu-v s) li)))
+           (c-tg  (if pg16 64 128)))
+      (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+
+        c-pso 0 0 0 c-tg 1 1
+        (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
+        (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
+        h-cm 16))
     (let* ((w8-b128-p (and (not reg-gu-p) w4?
                            (wavefront-coal-hot-pk-w8-bk128-bn32-admissible? B H ff-e)
                            (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w8-bk128-bn32-gu-v s) li)))
