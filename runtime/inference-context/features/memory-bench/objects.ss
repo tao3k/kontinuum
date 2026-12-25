@@ -10,20 +10,26 @@
 
 (import (only-in :clan/poo/object .def .o .mix)
         "../org-gql-context/zero-fold-hierarchical-gql-planner.ss"
+        "../org-gql-context/pyramidal-monoid-directory-router.ss"
         "./types.ss"
         "./suite-protocol.ss"
+        "./lmev2-trajectory-monoid-index.ss"
         "./longmemeval-v2-suite.ss"
         "./meme-suite.ss"
+        "./blind-epistemic-dred-ingestor.ss"
         "./difficulty-escalators.ss"
         "./kontinuum-memory-system.ss"
         "./benchmark-runner.ss")
 
 (export
   (import: "../org-gql-context/zero-fold-hierarchical-gql-planner.ss")
+  (import: "../org-gql-context/pyramidal-monoid-directory-router.ss")
   (import: "./types.ss")
   (import: "./suite-protocol.ss")
+  (import: "./lmev2-trajectory-monoid-index.ss")
   (import: "./longmemeval-v2-suite.ss")
   (import: "./meme-suite.ss")
+  (import: "./blind-epistemic-dred-ingestor.ss")
   (import: "./difficulty-escalators.ss")
   (import: "./kontinuum-memory-system.ss")
   (import: "./benchmark-runner.ss")

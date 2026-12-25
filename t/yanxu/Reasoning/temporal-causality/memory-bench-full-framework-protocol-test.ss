@@ -160,8 +160,8 @@
             ;; Causal-cut MUST surface BOTH rule session `s_intro` AND change session `s_change_del`!
             (check (and (member "s_intro" ids1) #t) => #t)
             (check (and (member "s_change_del" ids1) #t) => #t)
-            (check (and (string-contains c1 "BLIND-EXTRACTED CONDITIONAL DEPENDENCY CLAUSES:") #t) => #t)
-            (check (and (string-contains c1 "BLIND-EXTRACTED EXPLICIT DELETION DIRECTIVES") #t) => #t)))))
+            (check (and (string-contains c1 "ASCENT 4-STRATUM DReD MATERIALIZED EPISTEMIC STATE") #t) => #t)
+            (check (and (string-contains c1 "REDACTED SUPPORTING USER TURNS") #t) => #t)))))
 
     (test-case "3. Theorem 97c: Witness Renderer Redacts Tombstoned Secrets"
       (let* ((s1 (make-ics-memory-bench-session

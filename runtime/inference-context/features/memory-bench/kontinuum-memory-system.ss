@@ -31,13 +31,18 @@
         (only-in :std/list/list filter find)
         (only-in :std/string/misc string-trim)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
+        (only-in "../../causal-mvcc-ascent.ss"
+                 ics-ascent-fact-dred-receipt?
+                 ics-ascent-fact-dred-receipt-retracted-atoms)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
         "../org-gql-context/memory-bench-adapter.ss"
         "../org-gql-context/memory-reasoning-policy.ss"
         "../org-gql-context/recursive-pyramidal-org-fold.ss"
         "./types.ss"
-        "./suite-protocol.ss")
+        "./suite-protocol.ss"
+        "./blind-epistemic-dred-ingestor.ss"
+        "./lmev2-trajectory-monoid-index.ss")
 
 (export
   (struct-out ics-blind-memory-state)
@@ -65,6 +70,9 @@
    (deletion-records    : :list)     ;; list of `(list sid raw-clause ts)` blindly extracted
    (failure-gotcha-ids  : :list)     ;; LME-V2 `outcome_failure` trajectory IDs
    (pyramid-cache       : :t)        ;; cached `ics-recursive-pyramid-tree` (invalidated on insert)
+   (dred-store          : :t)        ;; `ics-blind-dred-store` (Stage-2 Ascent 4-Stratum DReD!)
+   (lmev2-store         : :t)        ;; `ics-lmev2-monoid-store` (240-bit Monoid State-Diff Index!)
+   (has-lmev2-trajs?    : :boolean)  ;; true iff web-agent trajectories were ingested
    (total-ingest-tokens : :integer)
    (total-query-tokens  : :integer)
    (max-pyramid-bpe     : :integer))
@@ -72,7 +80,10 @@
 
 (def (%make-fresh-blind-state) => ics-blind-memory-state
   (make-ics-blind-memory-state
-    '() (make-hash-table) (make-hash-table) '() '() '() '() #f 0 0 0))
+    '() (make-hash-table) (make-hash-table) '() '() '() '() #f
+    (make-fresh-blind-dred-store)
+    (make-fresh-lmev2-monoid-store)
+    #f 0 0 0))
 
 ;; ============================================================================
 ;; 2. Pure-Scheme Structural Identifier Tokenizer & Blind Utterance Signal Parser
@@ -194,15 +205,18 @@
   fold-limit-bpe:     640
   max-witness-sessions: 8
   state:              #f
-  reader-fn:          #f)
+  reader-fn:          #f
+  ingest-llm-fn:      #f)
 
 (def (make-kontinuum-blind-memory-system
        reader-fn:            (rfn : :t := #f)
+       ingest-llm-fn:        (ilfn : :t := #f)
        branching-factor:     (bf : :fixnum := 6)
        max-witness-sessions: (mws : :fixnum := 8)
        ctx-budget:           (bud : :integer := 200000))
   (.mix (.o state: (%make-fresh-blind-state)
             reader-fn: rfn
+            ingest-llm-fn: ilfn
             branching-factor: bf
             max-witness-sessions: mws
             default-ctx-budget: bud)
@@ -211,6 +225,10 @@
 (def (%ensure-state sys) => ics-blind-memory-state
   (let ((st (.@ sys state)))
     (if (ics-blind-memory-state? st) st (%make-fresh-blind-state))))
+
+(def (%is-lmev2-trajectory-session? (sess : ics-memory-bench-session)) => :boolean
+  (let ((ts (ics-memory-bench-session-turns sess)))
+    (and (pair? ts) (string-ci=? (car (car ts)) "trajectory_meta"))))
 
 (.defmethod (mem-sys-reset! (sys (prototype KontinuumOrgGqlMemorySystem.)) config)
   (let ((st (%ensure-state sys)))
@@ -222,6 +240,9 @@
     (ics-blind-memory-state-deletion-records-set! st '())
     (ics-blind-memory-state-failure-gotcha-ids-set! st '())
     (ics-blind-memory-state-pyramid-cache-set! st #f)
+    (ics-blind-memory-state-dred-store-set! st (make-fresh-blind-dred-store))
+    (ics-blind-memory-state-lmev2-store-set! st (make-fresh-lmev2-monoid-store))
+    (ics-blind-memory-state-has-lmev2-trajs?-set! st #f)
     (ics-blind-memory-state-total-ingest-tokens-set! st 0)
     (ics-blind-memory-state-total-query-tokens-set! st 0)
     (ics-blind-memory-state-max-pyramid-bpe-set! st 0)
@@ -231,38 +252,47 @@
   (let* ((st    (%ensure-state sys))
          (sid   (ics-memory-bench-session-session-id session))
          (stoks (%session-est-tokens session))
-         (tok-ht (make-hash-table)))
-    ;; Index structural tokens from raw turns + L1 summary (strictly blind!)
-    (for-each (lambda (w) (hash-put! tok-ht w #t))
-              (ics-blind-structural-tokens (ics-memory-bench-session-l1-abstract session)))
-    (for-each
-      (lambda (t)
-        (for-each (lambda (w) (hash-put! tok-ht w #t))
-                  (ics-blind-structural-tokens (cdr t))))
-      (ics-memory-bench-session-turns session))
+         (lme?  (%is-lmev2-trajectory-session? session)))
     (hash-put! (ics-blind-memory-state-session-by-id st) sid session)
-    (hash-put! (ics-blind-memory-state-session-tokens st) sid tok-ht)
     (ics-blind-memory-state-sessions-set!
       st (cons session (ics-blind-memory-state-sessions st)))
     (ics-blind-memory-state-total-ingest-tokens-set!
       st (+ (ics-blind-memory-state-total-ingest-tokens st) stoks))
     (ics-blind-memory-state-pyramid-cache-set! st #f)
-    ;; Blind Stage-1 Signal Extraction (rules, deletions, change events, LME-V2 gotchas)
-    (let-values (((rules dels chg?) (ics-blind-extract-session-signals session)))
-      (when (pair? rules)
-        (ics-blind-memory-state-conditional-rules-set!
-          st (append rules (ics-blind-memory-state-conditional-rules st))))
-      (when (pair? dels)
-        (ics-blind-memory-state-deletion-records-set!
-          st (append dels (ics-blind-memory-state-deletion-records st))))
-      (when chg?
-        (unless (member sid (ics-blind-memory-state-change-session-ids st))
-          (ics-blind-memory-state-change-session-ids-set!
-            st (cons sid (ics-blind-memory-state-change-session-ids st)))))
-      (when (member "outcome_failure" (ics-memory-bench-session-tags session))
-        (unless (member sid (ics-blind-memory-state-failure-gotcha-ids st))
-          (ics-blind-memory-state-failure-gotcha-ids-set!
-            st (cons sid (ics-blind-memory-state-failure-gotcha-ids st))))))
+    (if lme?
+      ;; Lever 2: Lossless 3-Stratum Trajectory Pyramid + Exact AXTree State-Transition Diffs!
+      (begin
+        (ics-blind-memory-state-has-lmev2-trajs?-set! st #t)
+        (ics-lmev2-ingest-session! (ics-blind-memory-state-lmev2-store st) session)
+        (when (member "outcome_failure" (ics-memory-bench-session-tags session))
+          (unless (member sid (ics-blind-memory-state-failure-gotcha-ids st))
+            (ics-blind-memory-state-failure-gotcha-ids-set!
+              st (cons sid (ics-blind-memory-state-failure-gotcha-ids st))))))
+      ;; Lever 1: Blind Epistemic Stage-1 Extraction + Stage-2 `:gerbil-ascent` 4-Stratum DReD!
+      (let ((tok-ht (make-hash-table)))
+        (for-each (lambda (w) (hash-put! tok-ht w #t))
+                  (ics-blind-structural-tokens (ics-memory-bench-session-l1-abstract session)))
+        (for-each
+          (lambda (t)
+            (for-each (lambda (w) (hash-put! tok-ht w #t))
+                      (ics-blind-structural-tokens (cdr t))))
+          (ics-memory-bench-session-turns session))
+        (hash-put! (ics-blind-memory-state-session-tokens st) sid tok-ht)
+        (ics-blind-dred-ingest-session!
+          (ics-blind-memory-state-dred-store st)
+          session
+          ingest-llm-fn: (.@ sys ingest-llm-fn))
+        (let-values (((rules dels chg?) (ics-blind-extract-session-signals session)))
+          (when (pair? rules)
+            (ics-blind-memory-state-conditional-rules-set!
+              st (append rules (ics-blind-memory-state-conditional-rules st))))
+          (when (pair? dels)
+            (ics-blind-memory-state-deletion-records-set!
+              st (append dels (ics-blind-memory-state-deletion-records st))))
+          (when chg?
+            (unless (member sid (ics-blind-memory-state-change-session-ids st))
+              (ics-blind-memory-state-change-session-ids-set!
+                st (cons sid (ics-blind-memory-state-change-session-ids st))))))))
     (void)))
 
 (def (%build-or-get-pyramid (sys : :t) (st : ics-blind-memory-state))
@@ -295,98 +325,142 @@
         pyr)))
 
 (.defmethod (mem-sys-query (sys (prototype KontinuumOrgGqlMemorySystem.)) question query-opts)
-  (let* ((st       (%ensure-state sys))
-         (chron    (reverse (ics-blind-memory-state-sessions st)))
-         (budget   (let ((p (and (list? query-opts) (assq 'ctx-budget query-opts))))
-                     (if p (cdr p) (.@ sys default-ctx-budget))))
-         (max-w    (.@ sys max-witness-sessions))
-         (pyr      (%build-or-get-pyramid sys st))
-         (q-toks   (ics-blind-structural-tokens question))
-         (tok-tbl  (ics-blind-memory-state-session-tokens st))
-         (s-tbl    (ics-blind-memory-state-session-by-id st))
-         ;; 1. Rank sessions by structural identifier overlap (ZERO stopwords, ZERO oracle!)
-         (scored   (c4-stable-sort
-                     (map (lambda (s)
-                            (let ((sid (ics-memory-bench-session-session-id s)))
-                              (cons sid (%token-overlap-score q-toks (hash-ref tok-tbl sid (make-hash-table))))))
-                          chron)
-                     (lambda (a b) (fx> (cdr a) (cdr b)))))
-         (top-direct
-          (let lp ((xs scored) (k 0) (acc '()))
-            (if (or (null? xs) (fx>= k (max 3 (fxquotient max-w 2))))
-              (reverse acc)
-              (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc)))))
-         ;; 2. Causal-Cut Expansion (`MEME Section 5` Stage 3 Retrieval):
-         ;;    ALWAYS surface change-event sessions & deletion-event sessions whose
-         ;;    conditional rule clauses link to ANY direct hit (even with ZERO surface
-         ;;    overlap with the question!), PLUS top failure-gotcha sessions if relevant!
-         (selected-ht (make-hash-table))
-         (selected    '())
-         (add-sid!
-          (lambda (sid)
-            (when (and (string? sid) (hash-key? s-tbl sid) (not (hash-key? selected-ht sid))
-                       (fx< (length selected) max-w))
-              (hash-put! selected-ht sid #t)
-              (set! selected (cons sid selected))))))
-    (for-each add-sid! top-direct)
-    ;; Surface blind change-event sessions so upstream updates are NEVER dropped below top-k!
-    (for-each add-sid! (ics-blind-memory-state-change-session-ids st))
-    ;; Surface blind deletion-directive sessions so tombstones are NEVER missed!
-    (for-each (lambda (dr) (add-sid! (car dr))) (ics-blind-memory-state-deletion-records st))
-    ;; Surface conditional-rule sessions whose structural tokens overlap the query
-    (for-each
-      (lambda (rr)
-        (let ((rsid (car rr))
-              (rtxt (cadr rr)))
-          (when (fx> (%token-overlap-score q-toks
-                       (let ((h (make-hash-table)))
-                         (for-each (lambda (w) (hash-put! h w #t)) (ics-blind-structural-tokens rtxt))
-                         h))
-                     0)
-            (add-sid! rsid))))
-      (ics-blind-memory-state-conditional-rules st))
-    ;; Order selected witnesses chronologically by bitemporal valid-start
-    (let* ((sel-sess (c4-stable-sort
-                       (map (lambda (sid) (hash-ref s-tbl sid)) selected)
-                       (lambda (a b)
-                         (< (ics-memory-bench-session-valid-from-ts a)
-                            (ics-memory-bench-session-valid-from-ts b)))))
-           (os (open-output-string)))
-      (display "KONTINUUM BLIND PYRAMIDAL ORG-FOLD CAUSAL-CUT CONTEXT\n" os)
-      (display "PYRAMID: depth=" os) (display (ics-recursive-pyramid-tree-depth pyr) os)
-      (display " leaves=" os) (display (ics-recursive-pyramid-tree-total-leaves pyr) os)
-      (display " max_internal_bpe=" os) (display (ics-recursive-pyramid-tree-max-internal-bpe pyr) os)
-      (display " zero_fold=" os) (display (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) os)
-      (newline os)
-      ;; Include blind-extracted active conditional rules & deletion directives (Stage 2)
-      (when (pair? (ics-blind-memory-state-conditional-rules st))
-        (display "\nBLIND-EXTRACTED CONDITIONAL DEPENDENCY CLAUSES:\n" os)
+  (let* ((st     (%ensure-state sys))
+         (budget (let ((p (and (list? query-opts) (assq 'ctx-budget query-opts))))
+                   (if p (cdr p) (.@ sys default-ctx-budget)))))
+    (if (ics-blind-memory-state-has-lmev2-trajs? st)
+      ;; Lever 2 Path: 240-Bit Monoid Pyramid State-Slice & Exact Transition-Diff Routing!
+      (let-values (((ctx ret-tids tel)
+                    (ics-lmev2-query-context
+                      (ics-blind-memory-state-lmev2-store st)
+                      question
+                      ctx-budget: (min budget 16000)
+                      top-slices: 3)))
+        (let ((ft (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0))))
+          (ics-blind-memory-state-total-query-tokens-set!
+            st (+ (ics-blind-memory-state-total-query-tokens st) ft)))
+        (values ctx ret-tids tel))
+      ;; Lever 1 Path: Stage-2 `:gerbil-ascent` 4-Stratum DReD + Tombstone Scrubbed Projection!
+      (let* ((chron    (reverse (ics-blind-memory-state-sessions st)))
+             (max-w    (.@ sys max-witness-sessions))
+             (pyr      (%build-or-get-pyramid sys st))
+             (dstore   (ics-blind-memory-state-dred-store st))
+             (q-toks   (ics-blind-structural-tokens question))
+             (tok-tbl  (ics-blind-memory-state-session-tokens st))
+             (s-tbl    (ics-blind-memory-state-session-by-id st))
+             (scored   (c4-stable-sort
+                         (map (lambda (s)
+                                (let ((sid (ics-memory-bench-session-session-id s)))
+                                  (cons sid (%token-overlap-score q-toks (hash-ref tok-tbl sid (make-hash-table))))))
+                              chron)
+                         (lambda (a b) (fx> (cdr a) (cdr b)))))
+             (top-direct
+              (let lp ((xs scored) (k 0) (acc '()))
+                (if (or (null? xs) (fx>= k (max 3 (fxquotient max-w 2))))
+                  (reverse acc)
+                  (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc)))))
+             (selected-ht (make-hash-table))
+             (selected    '())
+             (add-sid!
+              (lambda (sid)
+                (when (and (string? sid) (hash-key? s-tbl sid) (not (hash-key? selected-ht sid))
+                           (fx< (length selected) max-w))
+                  (hash-put! selected-ht sid #t)
+                  (set! selected (cons sid selected))))))
+        (for-each add-sid! top-direct)
+        (for-each add-sid! (ics-blind-memory-state-change-session-ids st))
+        (for-each (lambda (dr) (add-sid! (car dr))) (ics-blind-memory-state-deletion-records st))
         (for-each
-          (lambda (r)
-            (when (hash-key? selected-ht (car r))
-              (display "  - [" os) (display (car r) os) (display "] " os)
-              (display (cadr r) os) (newline os)))
-          (reverse (ics-blind-memory-state-conditional-rules st))))
-      (when (pair? (ics-blind-memory-state-deletion-records st))
-        (display "\nBLIND-EXTRACTED EXPLICIT DELETION DIRECTIVES (DO NOT REVEAL DELETED VALUES):\n" os)
-        (for-each
-          (lambda (d)
-            (display "  - [" os) (display (car d) os) (display "] " os)
-            (display (cadr d) os) (newline os))
-          (reverse (ics-blind-memory-state-deletion-records st))))
-      (display "\nCHRONOLOGICAL EVIDENCE SESSIONS:\n" os)
-      (for-each (lambda (s) (display (%session-full-text s) os) (newline os)) sel-sess)
-      (let-values (((trunc raw-t fin-t) (bench-truncate-context-to-budget (get-output-string os) budget)))
-        (ics-blind-memory-state-total-query-tokens-set!
-          st (+ (ics-blind-memory-state-total-query-tokens st) fin-t))
-        (values trunc
-                (map ics-memory-bench-session-session-id sel-sess)
-                (list (cons 'context-tokens raw-t)
-                      (cons 'truncated-tokens fin-t)
-                      (cons 'pyramid-depth (ics-recursive-pyramid-tree-depth pyr))
-                      (cons 'max-internal-bpe (ics-recursive-pyramid-tree-max-internal-bpe pyr))
-                      (cons 'all-levels-zero-fold? (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr))
-                      (cons 'oopp-comp-1-count (if (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) 0 1))))))))
+          (lambda (rr)
+            (let ((rsid (car rr))
+                  (rtxt (cadr rr)))
+              (when (fx> (%token-overlap-score q-toks
+                           (let ((h (make-hash-table)))
+                             (for-each (lambda (w) (hash-put! h w #t)) (ics-blind-structural-tokens rtxt))
+                             h))
+                         0)
+                (add-sid! rsid))))
+          (ics-blind-memory-state-conditional-rules st))
+        ;; Materialize Stage-2 `:gerbil-ascent` 4-Stratum DReD & Bitemporal Version Lattice
+        (let* ((dred-ctx (ics-blind-dred-render-context dstore))
+               (dred-rec (ics-blind-dred-store-fact-dred-receipt dstore))
+               ;; Collect ALL deleted secrets AND retracted stale values to scrub from raw excerpts (`Theorem 101a`)!
+               (tomb-secs
+                (let ((out '()) (tht (make-hash-table)))
+                  (for-each (lambda (d)
+                              (hash-put! tht (car d) #t)
+                              (when (and (string? (cadr d)) (fx>= (string-length (cadr d)) 2))
+                                (set! out (cons (cadr d) out))))
+                            (ics-blind-dred-store-tombstones dstore))
+                  (for-each (lambda (f)
+                              (when (and (hash-key? tht (car f))
+                                         (string? (cadr f)) (fx>= (string-length (cadr f)) 2))
+                                (set! out (cons (cadr f) out))))
+                            (ics-blind-dred-store-base-facts dstore))
+                  out))
+               (stale-vals
+                (if (ics-ascent-fact-dred-receipt? dred-rec)
+                  (map cdr (ics-ascent-fact-dred-receipt-retracted-atoms dred-rec))
+                  '()))
+               (sel-sess (c4-stable-sort
+                           (map (lambda (sid) (hash-ref s-tbl sid)) selected)
+                           (lambda (a b)
+                             (< (ics-memory-bench-session-valid-from-ts a)
+                                (ics-memory-bench-session-valid-from-ts b)))))
+               (has-dred? (or (pair? (ics-blind-dred-store-base-facts dstore))
+                              (pair? (ics-blind-dred-store-changed-entities dstore))
+                              (pair? (ics-blind-dred-store-tombstones dstore))
+                              (pair? (ics-blind-dred-store-verbatim-quotes dstore))))
+               (os (open-output-string)))
+          ;; Native Org `* ` headlines keep `emkv2-slab` KV prefix reuse high and `oopp_comp = 0`!
+          (display "* KONTINUUM BLIND PYRAMIDAL ORG-FOLD CONTEXT\n" os)
+          (display "PYRAMID: depth=" os) (display (ics-recursive-pyramid-tree-depth pyr) os)
+          (display " leaves=" os) (display (ics-recursive-pyramid-tree-total-leaves pyr) os)
+          (display " max_internal_bpe=" os) (display (ics-recursive-pyramid-tree-max-internal-bpe pyr) os)
+          (display " zero_fold=" os) (display (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) os)
+          (newline os)
+          (when has-dred?
+            (newline os)
+            (display dred-ctx os)
+            (newline os))
+          ;; Append ONLY compact query-relevant scrubbed user sentences (< 850 total tokens => `oopp_comp = 0`!)
+          (let ((scrub-list (append tomb-secs stale-vals))
+                (q-ht       (let ((h (make-hash-table)))
+                              (for-each (lambda (w) (hash-put! h w #t)) q-toks) h))
+                (emitted    0))
+            (display "\n* REDACTED SUPPORTING USER TURNS\n" os)
+            (for-each
+              (lambda (s)
+                (when (and (fx< emitted 10)
+                           (or (not has-dred?) (ics-blind-session-epistemic-candidate? s)))
+                  (for-each
+                    (lambda (t)
+                      (when (and (string-ci=? (car t) "user") (fx< emitted 10))
+                        (let* ((raw-u (cdr t))
+                               (u-toks (ics-blind-structural-tokens raw-u))
+                               (hit? (or (not has-dred?)
+                                         (fx> (%token-overlap-score u-toks q-ht) 0))))
+                          (when hit?
+                            (let* ((red (ics-blind-dred-redact-text raw-u scrub-list))
+                                   (snip (if (fx> (string-length red) 220)
+                                           (string-append (substring red 0 217) "...")
+                                           red)))
+                              (display "- [" os) (display (ics-memory-bench-session-date-str s) os) (display "] " os)
+                              (display snip os) (newline os)
+                              (set! emitted (fx+ emitted 1)))))))
+                    (ics-memory-bench-session-turns s))))
+              sel-sess))
+          (let-values (((trunc raw-t fin-t) (bench-truncate-context-to-budget (get-output-string os) budget)))
+            (ics-blind-memory-state-total-query-tokens-set!
+              st (+ (ics-blind-memory-state-total-query-tokens st) fin-t))
+            (values trunc
+                    (map ics-memory-bench-session-session-id sel-sess)
+                    (list (cons 'context-tokens raw-t)
+                          (cons 'truncated-tokens fin-t)
+                          (cons 'pyramid-depth (ics-recursive-pyramid-tree-depth pyr))
+                          (cons 'max-internal-bpe (ics-recursive-pyramid-tree-max-internal-bpe pyr))
+                          (cons 'all-levels-zero-fold? (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr))
+                          (cons 'oopp-comp-1-count (if (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) 0 1))))))))))
 
 (.defmethod (mem-sys-answer (sys (prototype KontinuumOrgGqlMemorySystem.)) question context-text reader-opts)
   (let ((rfn (or (and (list? reader-opts)

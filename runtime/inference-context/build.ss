@@ -55,6 +55,7 @@
         "features/org-gql-context/memory-reasoning-policy"
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
         "features/org-gql-context/recursive-pyramidal-org-fold"
+        "features/org-gql-context/pyramidal-monoid-directory-router"
         "features/org-gql-context/uncompressed-kv-precision-search"
         "features/org-gql-context/org-symbiotic-enrich-persistence"
         "features/org-gql-context/org-homoiconic-dsl-ssot"
@@ -96,8 +97,10 @@
         ;; Feature 9: Extensible POO/MOP Memory Benchmark Framework (LME-V2 + MEME + Blind Runner + Difficulty Escalators)
         "features/memory-bench/types"
         "features/memory-bench/suite-protocol"
+        "features/memory-bench/lmev2-trajectory-monoid-index"
         "features/memory-bench/longmemeval-v2-suite"
         "features/memory-bench/meme-suite"
+        "features/memory-bench/blind-epistemic-dred-ingestor"
         "features/memory-bench/difficulty-escalators"
         "features/memory-bench/kontinuum-memory-system"
         "features/memory-bench/benchmark-runner"

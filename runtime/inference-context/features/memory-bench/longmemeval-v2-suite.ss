@@ -35,7 +35,8 @@
                  iso-gql-edge-ast->insert-source)
         "../org-gql-context/memory-bench-adapter.ss"
         "./types.ss"
-        "./suite-protocol.ss")
+        "./suite-protocol.ss"
+        "./lmev2-trajectory-monoid-index.ss")
 
 (export
   LongMemEvalV2Suite.
@@ -194,7 +195,7 @@
        ordinal:   (ord : :fixnum := 0)
        tenant:    (tenant : :string := "tenant_primary")
        window-id: (win-id : :string := "win_main")
-       max-states: (max-st : :fixnum := 40)) => ics-memory-bench-session
+       max-states: (max-st : :fixnum := 120)) => ics-memory-bench-session
   (let* ((tid     (%str-or-empty (hash-ref traj-ht "id" "traj_unknown")))
          (dom     (%str-or-empty (hash-ref traj-ht "domain" "enterprise")))
          (env     (%str-or-empty (hash-ref traj-ht "environment" "workarena")))
@@ -235,9 +236,12 @@
                      (cons (string-append "step_" (number->string (if (fixnum? idx) idx 0)))
                            (string-append
                              (if (fx> (string-length url) 0) (string-append "URL=" url " | ") "")
-                             (if (fx> (string-length act) 0) (string-append "ACTION=" (%truncate-clean act 240) " | ") "")
-                             (if (fx> (string-length th) 0)  (string-append "THOUGHT=" (%truncate-clean th 240) " | ") "")
-                             (if (fx> (string-length ax) 0)  (string-append "AXTREE=" (%truncate-clean ax 420)) "")))))
+                             (if (fx> (string-length act) 0) (string-append "ACTION=" (%truncate-clean act 280) " | ") "")
+                             (if (fx> (string-length th) 0)  (string-append "THOUGHT=" (%truncate-clean th 360) " | ") "")
+                             (if (fx> (string-length ax) 0)
+                               (let ((ui-lines (ics-lmev2-compact-axtree-lines ax max-lines: 180)))
+                                 (string-append "AXTREE=" (string-join ui-lines "\n")))
+                               "")))))
                  states))))
     (make-ics-memory-bench-session
       tid date-s ts 3 tenant tags l1-abs turns #f 'none)))
