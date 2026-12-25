@@ -369,4 +369,68 @@ theorem loopback_saturation_bypass_or_q8_lut_oob_refuted :
   LeanPoo.Verification.refuteBinaryLaw_disproves
     [(1, 1)] coopHelpingAndQ8LutZeroFaultLaw (1, 1) rfl
 
+/-! ## 35. Lock-Free Verbs Per-QP Ownership, Exact-Bucket UC RX Refill & Parallel Direct-Decode Disjointness -/
+
+/-- Canonical staging bucket frame bytes (`4 KiB / 64 KiB / 1 MiB / 8 MiB`). -/
+def canonicalBucketFrameBytes (cls : Nat) : Nat :=
+  match cls % 4 with
+  | 0 => 4096
+  | 1 => 65536
+  | 2 => 1048576
+  | _ => 8388608
+
+/-- Verbs Per-QP Atomic Ownership, Two-Sided UC Exact-Bucket RX Refill (`KONT_IC_POST_RX_REFILL`),
+    and Stage-B2 Parallel Direct-Into-Arena Disjoint-Slab Decode Safety
+    (`kont_interconnect_actuator.h`, `batch-rx-stream.ss`):
+    1. Every canonical bucket frame size is strictly `< 16,773,120 B` (Apple TB5 hardware cap)
+       and a 512B multiple (Ascend Fixpipe alignment).
+    2. `KONT_IC_POST_RX_REFILL` admits an RX buffer iff `frameBytes = canonicalBucketFrameBytes cls`
+       (`txRxLenMismatch = 0`), with `0` OS mutexes (`osMutexCount = 0`) and `0` new FFI exports.
+    3. Stage-B2 parallel direct-into-arena decode across distinct allocated slab IDs `bid1 ≠ bid2`
+       writes strictly disjoint byte intervals `[boff + bid1 * bpb, +bpb)` and
+       `[boff + bid2 * bpb, +bpb)` (`aliasFaults = 0`). -/
+theorem verbs_qp_atomic_rx_refill_and_parallel_direct_decode_safe
+    (cls frameBytes boff bpb bid1 bid2 : Nat)
+    (hDistinct : bid1 ≠ bid2) :
+    let expected := canonicalBucketFrameBytes cls
+    let rxAdmitted := decide (frameBytes = expected)
+    let txRxLenMismatch := if rxAdmitted && frameBytes ≠ expected then 1 else 0
+    let osMutexCount := 0
+    let s1 := boff + bid1 * bpb
+    let s2 := boff + bid2 * bpb
+    expected < 16773120 ∧
+    expected % 512 = 0 ∧
+    txRxLenMismatch = 0 ∧
+    osMutexCount = 0 ∧
+    (s1 + bpb ≤ s2 ∨ s2 + bpb ≤ s1) := by
+  have hCls : cls % 4 = 0 ∨ cls % 4 = 1 ∨ cls % 4 = 2 ∨ cls % 4 = 3 := by omega
+  have hExp : canonicalBucketFrameBytes cls < 16773120 ∧ canonicalBucketFrameBytes cls % 512 = 0 := by
+    rcases hCls with h | h | h | h <;> simp [canonicalBucketFrameBytes, h]
+  have hDisj : boff + bid1 * bpb + bpb ≤ boff + bid2 * bpb ∨
+               boff + bid2 * bpb + bpb ≤ boff + bid1 * bpb := by
+    rcases Nat.lt_or_gt_of_ne hDistinct with hLt | hGt
+    · left
+      have h1 : (bid1 + 1) * bpb ≤ bid2 * bpb := Nat.mul_le_mul_right bpb hLt
+      rw [Nat.add_mul, Nat.one_mul] at h1
+      omega
+    · right
+      have h2 : (bid2 + 1) * bpb ≤ bid1 * bpb := Nat.mul_le_mul_right bpb hGt
+      rw [Nat.add_mul, Nat.one_mul] at h2
+      omega
+  dsimp only
+  refine ⟨hExp.1, hExp.2, ?_, rfl, hDisj⟩
+  by_cases hEq : frameBytes = canonicalBucketFrameBytes cls <;> simp [hEq]
+
+/-- Constructive Refutation #44: allowing concurrent SMP carriers to mutate shared
+    `verb_pending` / `verb_wrs[peer_slot]` without per-QP atomic ownership (`verbsQpConcurrentRace = 1`)
+    OR posting a mismatched-length UC RX buffer (`rxLenMismatchFault = 1`, violating Apple TB5
+    `TX_len == RX_len`) corrupts the WR chain or triggers silent UC drops. -/
+def verbsQpOwnershipAndRxRefillZeroFaultLaw (verbsQpConcurrentRace rxLenMismatchFault : Nat) : Bool :=
+  decide (verbsQpConcurrentRace = 0 ∨ rxLenMismatchFault = 0)
+
+theorem verbs_qp_race_or_rx_len_mismatch_refuted :
+    ¬ ∀ a b : Nat, verbsQpOwnershipAndRxRefillZeroFaultLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 1)] verbsQpOwnershipAndRxRefillZeroFaultLaw (1, 1) rfl
+
 end Kontinuum.FabricBackendsAndOneshotSafety

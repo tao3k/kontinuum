@@ -58,6 +58,7 @@ extern "C" {
 #define KONT_IC_MAX_WR_BATCH         32u
 #define KONT_IC_POST_DEFER_DOORBELL  (1u << 8)             /* stage WR in chained batch */
 #define KONT_IC_POST_QP_CONNECT      (1u << 9)             /* drive QP mailbox INIT->RTR->RTS */
+#define KONT_IC_POST_RX_REFILL       (1u << 10)            /* two-sided UC exact-bucket RX refill */
 #define KONT_IC_RING_TELEM_OFF       384u                  /* offset of mmio_doorbells */
 #define KONT_IC_QP_MBOX_OFF          8192u                 /* offset of Verbs QP control mailbox */
 #define KONT_IC_QP_MBOX_MAGIC        0x4B51504Du           /* 'KQPM' */
@@ -105,6 +106,7 @@ typedef struct {
     _Alignas(128) _Atomic uint64_t mmio_doorbells;    /* offset 384 */
     _Atomic uint64_t               wrs_posted;        /* offset 392 */
     _Atomic uint64_t               coalesced_flushes; /* offset 400 */
+    _Atomic uint64_t               rx_wrs_posted;     /* offset 408 */
     _Alignas(128) _Atomic uint64_t sq_seqs[KONT_IC_RING_SLOTS];
     _Alignas(128) kont_ic_desc_t   sq_ring[KONT_IC_RING_SLOTS];
 } kont_ic_ring_t;
@@ -116,6 +118,8 @@ _Static_assert(offsetof(kont_ic_ring_t, wrs_posted) == KONT_IC_RING_TELEM_OFF + 
                "wrs_posted pinned at offset 392");
 _Static_assert(offsetof(kont_ic_ring_t, coalesced_flushes) == KONT_IC_RING_TELEM_OFF + 16u,
                "coalesced_flushes pinned at offset 400");
+_Static_assert(offsetof(kont_ic_ring_t, rx_wrs_posted) == KONT_IC_RING_TELEM_OFF + 24u,
+               "rx_wrs_posted pinned at offset 408");
 _Static_assert(sizeof(kont_ic_ring_t) <= KONT_IC_QP_MBOX_OFF,
                "ring header fits strictly before QP control mailbox at offset 8192");
 
@@ -158,6 +162,11 @@ _Static_assert(offsetof(kont_ic_qp_mailbox_t, peer_cmds) == 160u, "peer_cmds pin
 _Static_assert(KONT_IC_QP_MBOX_OFF + sizeof(kont_ic_qp_mailbox_t) <= KONT_IC_CTRL_BYTES,
                "QP mailbox fits inside 1 MiB control partition");
 
+/* 128B cache-line-isolated lock-free per-QP C11 atomic guard (0 OS mutexes). */
+typedef struct {
+    _Alignas(128) _Atomic uint32_t busy;
+} kont_ic_qp_guard_t;
+
 /* Per-process opaque endpoint handle pointing into the 32 MiB mmap arena. */
 typedef struct kont_ic_handle {
     uint32_t        provider_kind;
@@ -176,12 +185,30 @@ typedef struct kont_ic_handle {
     struct ibv_sge      verb_sges[KONT_IC_MAX_UC_QPS][KONT_IC_MAX_WR_BATCH];
     struct ibv_send_wr  verb_wrs[KONT_IC_MAX_UC_QPS][KONT_IC_MAX_WR_BATCH];
     uint32_t            verb_pending[KONT_IC_MAX_UC_QPS];
+    kont_ic_qp_guard_t  verb_tx_guards[KONT_IC_MAX_UC_QPS];
+    kont_ic_qp_guard_t  verb_rx_guards[KONT_IC_MAX_UC_QPS];
 #endif
 } kont_ic_handle_t;
+
+static inline uint32_t kont_ic_bucket_frame_bytes(uint32_t cls) {
+    static const uint32_t k_sizes[4] = { 4096u, 65536u, 1048576u, 8388608u };
+    return k_sizes[cls & 3u];
+}
 
 static inline int kont_ic_slice_valid(uint32_t off, uint32_t nbytes, uint32_t total) {
     return (off <= total) && (nbytes <= (total - off));
 }
+
+#if defined(KONTINUUM_HAVE_VERBS)
+static inline void kont_ic_qp_claim(kont_ic_qp_guard_t *g) {
+    while (atomic_exchange_explicit(&g->busy, 1u, memory_order_acquire) != 0u) {
+        /* wait for sibling SMP carrier posting on identical QP */
+    }
+}
+static inline void kont_ic_qp_release(kont_ic_qp_guard_t *g) {
+    atomic_store_explicit(&g->busy, 0u, memory_order_release);
+}
+#endif
 
 static inline void kont_ic_ring_init_once(kont_ic_ring_t *r) {
     uint32_t expected = 0u;
@@ -193,6 +220,7 @@ static inline void kont_ic_ring_init_once(kont_ic_ring_t *r) {
         atomic_store_explicit(&r->mmio_doorbells, 0u, memory_order_relaxed);
         atomic_store_explicit(&r->wrs_posted, 0u, memory_order_relaxed);
         atomic_store_explicit(&r->coalesced_flushes, 0u, memory_order_relaxed);
+        atomic_store_explicit(&r->rx_wrs_posted, 0u, memory_order_relaxed);
         for (uint32_t i = 0u; i < KONT_IC_RING_SLOTS; ++i) {
             atomic_store_explicit(&r->sq_seqs[i], (uint64_t)i, memory_order_relaxed);
         }
@@ -408,7 +436,7 @@ static inline int32_t kont_ic_apply_qp_cmd(kont_ic_handle_t *h, uint32_t peer_sl
     return KONT_IC_OK;
 }
 
-/* 3. Blind lock-free doorbell post (10-QP, 512B Ascend, bounds, QP connect, & 1..32 chained-WR). */
+/* 3. Blind lock-free doorbell post (10-QP, 512B Ascend, bounds, QP connect, RX refill, & 1..32 chained-WR). */
 static inline int32_t kont_ic_post_tx(
     kont_ic_handle_t *h, uint32_t bucket_cls, uint32_t peer_slot,
     uint32_t off, uint32_t frame_bytes, uint32_t ticket)
@@ -417,6 +445,37 @@ static inline int32_t kont_ic_post_tx(
     if (h == NULL || h->ring == NULL) return KONT_IC_ERR_INTEGRITY;
     if ((bucket_cls & KONT_IC_POST_QP_CONNECT) != 0u) {
         return kont_ic_apply_qp_cmd(h, peer_slot);
+    }
+    if ((bucket_cls & KONT_IC_POST_RX_REFILL) != 0u) {
+        if (peer_slot >= h->qp_limit || peer_slot >= KONT_IC_MAX_UC_QPS) {
+            return KONT_IC_ERR_QP_CAP_EVICT;
+        }
+        if (frame_bytes != kont_ic_bucket_frame_bytes(bucket_cls & 3u) ||
+            off < KONT_IC_CTRL_BYTES || (off & 63u) != 0u ||
+            !kont_ic_slice_valid(off, frame_bytes, h->arena_bytes)) {
+            return KONT_IC_ERR_INTEGRITY;
+        }
+#if defined(KONTINUUM_HAVE_VERBS)
+        if (h->provider_kind == (uint32_t)KONT_IC_PROV_IBVERBS_UC &&
+            h->staging_mr != NULL && h->uc_qps[peer_slot] != NULL) {
+            struct ibv_sge rsge;
+            rsge.addr   = (uintptr_t)(h->base_ptr + off);
+            rsge.length = frame_bytes;
+            rsge.lkey   = h->staging_mr->lkey;
+            struct ibv_recv_wr rwr;
+            memset(&rwr, 0, sizeof(rwr));
+            rwr.wr_id   = (uint64_t)ticket;
+            rwr.sg_list = &rsge;
+            rwr.num_sge = 1;
+            struct ibv_recv_wr *bad_rwr = NULL;
+            kont_ic_qp_claim(&h->verb_rx_guards[peer_slot]);
+            int rc = ibv_post_recv(h->uc_qps[peer_slot], &rwr, &bad_rwr);
+            kont_ic_qp_release(&h->verb_rx_guards[peer_slot]);
+            if (rc != 0) return KONT_IC_ERR_RING_FULL;
+        }
+#endif
+        atomic_fetch_add_explicit(&h->ring->rx_wrs_posted, 1u, memory_order_relaxed);
+        return KONT_IC_OK;
     }
     if (peer_slot >= h->qp_limit && h->provider_kind != (uint32_t)KONT_IC_PROV_IP_ESCAPE) {
         return KONT_IC_ERR_QP_CAP_EVICT;
@@ -432,6 +491,7 @@ static inline int32_t kont_ic_post_tx(
 #if defined(KONTINUUM_HAVE_VERBS)
     if (h->provider_kind == (uint32_t)KONT_IC_PROV_IBVERBS_UC &&
         h->staging_mr != NULL && peer_slot < KONT_IC_MAX_UC_QPS && h->uc_qps[peer_slot] != NULL) {
+        kont_ic_qp_claim(&h->verb_tx_guards[peer_slot]);
         uint32_t idx = h->verb_pending[peer_slot];
         if (idx >= KONT_IC_MAX_WR_BATCH) idx = 0u;
         struct ibv_sge *sge = &h->verb_sges[peer_slot][idx];
@@ -450,12 +510,14 @@ static inline int32_t kont_ic_post_tx(
         uint32_t count = idx + 1u;
         if (defer && count < KONT_IC_MAX_WR_BATCH) {
             h->verb_pending[peer_slot] = count;
+            kont_ic_qp_release(&h->verb_tx_guards[peer_slot]);
             atomic_fetch_add_explicit(&r->wrs_posted, 1u, memory_order_relaxed);
             return KONT_IC_OK;
         }
         h->verb_pending[peer_slot] = 0u;
         struct ibv_send_wr *bad_wr = NULL;
         int rc = ibv_post_send(h->uc_qps[peer_slot], &h->verb_wrs[peer_slot][0], &bad_wr);
+        kont_ic_qp_release(&h->verb_tx_guards[peer_slot]);
         if (rc != 0) return KONT_IC_ERR_UC_DROPPED;
         atomic_fetch_add_explicit(&r->wrs_posted, 1u, memory_order_relaxed);
         atomic_fetch_add_explicit(&r->mmio_doorbells, 1u, memory_order_relaxed);

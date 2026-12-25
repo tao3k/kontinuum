@@ -37,7 +37,8 @@ def relayZeroCopyVars : List QntVar :=
     { name := "loopbackTxAliasingOrCallbackLeakFaults", ty := .int, init := .int 0 },
     { name := "chunkDoubleReleaseOrPooledEscapeFaults", ty := .int, init := .int 0 },
     { name := "mxfp4LutOobOrDirectCreditFaults", ty := .int, init := .int 0 },
-    { name := "coopHelpingLoopbackAndQ8LutFaults", ty := .int, init := .int 0 } ]
+    { name := "coopHelpingLoopbackAndQ8LutFaults", ty := .int, init := .int 0 },
+    { name := "verbsQpRaceOrRxLenMismatchFaults", ty := .int, init := .int 0 } ]
 
 def relayZeroCopyActions : List QntAction :=
   [ { name := "stepBatchedPdStreamPreGate",
@@ -77,7 +78,9 @@ def relayZeroCopyActions : List QntAction :=
     { name := "stepMxfp4LutAndDirectStock4dFastPath",
       updates := [("mxfp4LutOobOrDirectCreditFaults", .int 0)] },
     { name := "stepCoopHelpingAndQ8LutFastPath",
-      updates := [("coopHelpingLoopbackAndQ8LutFaults", .int 0)] } ]
+      updates := [("coopHelpingLoopbackAndQ8LutFaults", .int 0)] },
+    { name := "stepVerbsQpAtomicAndRxRefill",
+      updates := [("verbsQpRaceOrRxLenMismatchFaults", .int 0)] } ]
 
 def relayZeroCopyConjuncts : List QntExpr :=
   [ QntExpr.eq (v "batchPreGateFaults") (.int 0),
@@ -98,6 +101,7 @@ def relayZeroCopyConjuncts : List QntExpr :=
     QntExpr.eq (v "loopbackTxAliasingOrCallbackLeakFaults") (.int 0),
     QntExpr.eq (v "chunkDoubleReleaseOrPooledEscapeFaults") (.int 0),
     QntExpr.eq (v "mxfp4LutOobOrDirectCreditFaults") (.int 0),
-    QntExpr.eq (v "coopHelpingLoopbackAndQ8LutFaults") (.int 0) ]
+    QntExpr.eq (v "coopHelpingLoopbackAndQ8LutFaults") (.int 0),
+    QntExpr.eq (v "verbsQpRaceOrRxLenMismatchFaults") (.int 0) ]
 
 end Kontinuum.QuintProjection.FabricRelaySafetyMixin

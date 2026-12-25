@@ -24,6 +24,8 @@ _Static_assert(sizeof(kont_gpu_dispatch_t) == 256u, "256B blind GPU dispatch tap
 _Static_assert(sizeof(kont_ic_desc_t) == 16u, "16B blind interconnect descriptor");
 _Static_assert(offsetof(kont_ic_ring_t, mmio_doorbells) == KONT_IC_RING_TELEM_OFF,
                "mmio_doorbells pinned at offset 384");
+_Static_assert(offsetof(kont_ic_ring_t, rx_wrs_posted) == KONT_IC_RING_TELEM_OFF + 24u,
+               "rx_wrs_posted pinned at offset 408");
 _Static_assert(sizeof(kont_ic_qp_cmd_t) == 64u &&
                    offsetof(kont_ic_qp_mailbox_t, peer_cmds) == 160u,
                "QP mailbox layout");
@@ -57,6 +59,18 @@ int main(void) {
            KONT_IC_ERR_QP_CAP_EVICT);
     assert(kont_ic_post_tx(h, 0u, 0u, KONT_IC_ARENA_TOTAL_BYTES, 4096u, 100u) ==
            KONT_IC_ERR_INTEGRITY);
+    /* Verify two-sided UC exact-bucket RX refill (`TX_len == RX_len`, 0 new FFI exports). */
+    assert(kont_ic_post_tx(h, KONT_IC_POST_RX_REFILL | 0u, 0u, 0x180000u, 4096u, 1u) == KONT_IC_OK);
+    assert(kont_ic_post_tx(h, KONT_IC_POST_RX_REFILL | 1u, 0u, 0x600000u, 65536u, 2u) == KONT_IC_OK);
+    assert(kont_ic_post_tx(h, KONT_IC_POST_RX_REFILL | 2u, 0u, 0xD00000u, 1048576u, 3u) == KONT_IC_OK);
+    assert(kont_ic_post_tx(h, KONT_IC_POST_RX_REFILL | 3u, 0u, 0x1800000u, 8388608u, 4u) == KONT_IC_OK);
+    assert(atomic_load(&h->ring->rx_wrs_posted) == 4u);
+    /* Mismatched RX frame length (4095 != 4096) & >=10 QP overflow must fail closed. */
+    assert(kont_ic_post_tx(h, KONT_IC_POST_RX_REFILL | 0u, 0u, 0x180000u, 4095u, 5u) ==
+           KONT_IC_ERR_INTEGRITY);
+    assert(kont_ic_post_tx(h, KONT_IC_POST_RX_REFILL | 0u, KONT_IC_MAX_UC_QPS, 0x180000u, 4096u, 6u) ==
+           KONT_IC_ERR_QP_CAP_EVICT);
+    assert(atomic_load(&h->ring->rx_wrs_posted) == 4u);
 
     kont_ic_qp_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));

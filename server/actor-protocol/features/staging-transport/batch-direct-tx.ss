@@ -52,9 +52,9 @@
 
 (def +staging-batch-max-wrs+ 32)
 (def +batch-coop-max-yields+ 65536)
-;; Geometry-derived native -O2 SMP fan-out floors (avoid 3-thread spawn overhead on small <=32 KiB bursts).
+;; Geometry-derived native -O2 SMP fan-out floors (1 Bucket-1 frame = 64 KiB, 0 nested spawns under N:M load).
 (def +batch-smp-quant-min-bytes+ (staging-bucket-frame-bytes 1))
-(def +batch-smp-min-bytes+       (fx* 2 (staging-bucket-frame-bytes 1)))
+(def +batch-smp-min-bytes+       (staging-bucket-frame-bytes 1))
 (def +batch-workbook-pool-cap+ (%batch-pow2-cap (fx* 2 (##current-vm-processor-count)) 8 128))
 (def +batch-workbook-pool-mask+ (fx- +batch-workbook-pool-cap+ 1))
 

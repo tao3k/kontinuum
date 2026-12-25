@@ -34,7 +34,7 @@
   ;; Status & Provider Kind Constants (aligned with 48.02 / 48.05 / 48.06 / 48.07)
   +interconnect-arena-total-bytes+ +interconnect-max-uc-qps+ +interconnect-max-harvest-budget+
   +interconnect-max-wr-batch+ +interconnect-post-defer-doorbell+ +interconnect-post-qp-connect+
-  +interconnect-ring-telem-offset+ +interconnect-qp-mbox-offset+
+  +interconnect-post-rx-refill+ +interconnect-ring-telem-offset+ +interconnect-qp-mbox-offset+
   +interconnect-qp-state-reset+ +interconnect-qp-state-init+ +interconnect-qp-state-rtr+
   +interconnect-qp-state-rts+ +interconnect-qp-cmd-magic+
   +interconnect-prov-still-loopback+ +interconnect-prov-file-shm+ +interconnect-prov-ibverbs-uc+
@@ -64,7 +64,8 @@
   interconnect-open-endpoint! interconnect-close-endpoint! interconnect-post-doorbell!
   interconnect-harvest-completions! interconnect-write-arena-slice! interconnect-read-arena-slice!
   interconnect-ep-post-doorbell! interconnect-ep-harvest! interconnect-ep-write-slice!
-  interconnect-ep-read-slice! interconnect-ep-read-doorbell-stats interconnect-ep-read-qp-state
+  interconnect-ep-read-slice! interconnect-ep-read-doorbell-stats interconnect-ep-read-rx-refills
+  interconnect-ep-post-rx-refill! interconnect-ep-read-qp-state
   interconnect-ep-program-qp-transition! interconnect-ep-bringup-uc-qp! interconnect-ep-close!
   register-interconnect-native-probe! interconnect-probe-native-caps)
 
@@ -74,6 +75,7 @@
 (def +interconnect-max-wr-batch+              32) ; 1..32 chained-WR doorbell cap
 (def +interconnect-post-defer-doorbell+      256) ; bit-8 chained-WR defer flag
 (def +interconnect-post-qp-connect+          512) ; bit-9 Verbs QP mailbox doorbell
+(def +interconnect-post-rx-refill+          1024) ; bit-10 two-sided UC exact-bucket RX refill
 (def +interconnect-ring-telem-offset+        384) ; `kont_ic_ring_t.mmio_doorbells`
 (def +interconnect-qp-mbox-offset+          8192) ; `kont_ic_qp_mailbox_t` offset
 (def +interconnect-qp-state-reset+             0)
@@ -410,17 +412,21 @@
 (def (interconnect-ep-read-doorbell-stats (ep : blind-interconnect-endpoint))
   (let ((buf (make-u8vector 24 0)))
     (if (fx= (interconnect-ep-read-slice! ep +interconnect-ring-telem-offset+ buf 0 24) 0)
-      (values (%u8-le-u64 buf 0) (%u8-le-u64 buf 8) (%u8-le-u64 buf 16))
-      (values 0 0 0))))
+      (values (%u8-le-u64 buf 0) (%u8-le-u64 buf 8) (%u8-le-u64 buf 16)) (values 0 0 0))))
+
+;; Zero-new-FFI exact-bucket two-sided UC RX refill (`KONT_IC_POST_RX_REFILL`) & telemetry read.
+(def (interconnect-ep-post-rx-refill! (ep : blind-interconnect-endpoint) (bucket-cls : :fixnum)
+       (peer-slot : :fixnum) (rx-off : :fixnum) (frame-bytes : :fixnum) (ticket : :fixnum := 0)) => :fixnum
+  (interconnect-ep-post-doorbell! ep (fxior +interconnect-post-rx-refill+ (fxand bucket-cls 3)) peer-slot rx-off frame-bytes ticket))
+(def (interconnect-ep-read-rx-refills (ep : blind-interconnect-endpoint)) => :integer
+  (let ((buf (make-u8vector 8 0)))
+    (if (fx= (interconnect-ep-read-slice! ep (fx+ +interconnect-ring-telem-offset+ 24) buf 0 8) 0) (%u8-le-u64 buf 0) 0)))
 
 ;; Zero-new-FFI read of Verbs UC QP state (`0=RESET, 1=INIT, 2=RTR, 3=RTS, 4=ERR`).
 (def (interconnect-ep-read-qp-state (ep : blind-interconnect-endpoint) (peer-slot : :fixnum)) => :fixnum
-  (if (or (fx< peer-slot 0) (fx>= peer-slot +interconnect-max-uc-qps+))
-    -1
+  (if (or (fx< peer-slot 0) (fx>= peer-slot +interconnect-max-uc-qps+)) -1
     (let ((buf (make-u8vector 4 0)))
-      (if (fx= (interconnect-ep-read-slice! ep (fx+ +interconnect-qp-mbox-offset+ 112 (fx* peer-slot 4)) buf 0 4) 0)
-        (%u8-ref-u32-le buf 0)
-        -1))))
+      (if (fx= (interconnect-ep-read-slice! ep (fx+ +interconnect-qp-mbox-offset+ 112 (fx* peer-slot 4)) buf 0 4) 0) (%u8-ref-u32-le buf 0) -1))))
 
 ;; Zero-new-FFI single-step Verbs QP mailbox transition (`write-slice!` + `KONT_IC_POST_QP_CONNECT`).
 (def (interconnect-ep-program-qp-transition!
