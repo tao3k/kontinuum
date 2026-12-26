@@ -23,10 +23,13 @@
       exports:
       (export-impl-slots impl.
         bt-think-fold-admissible?
+        bt-boundary-safe-think-fold-admissible?
         bt-lemma-capsule-bytes-bounded?
         bt-depth-exit-admissible?
         bt-mcde-moe-admissible?
         create-beyond-transformer-session
+        beyond-transformer-observe-piece!
+        beyond-transformer-session-boundary-safe?
         beyond-transformer-observe-wave!
         beyond-transformer-certify-depth-exit!
         beyond-transformer-evaluate-mcde-moe!

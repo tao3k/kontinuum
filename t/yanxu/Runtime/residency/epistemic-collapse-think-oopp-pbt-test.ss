@@ -22,6 +22,7 @@
                  expert-slab-b1-safe-floor-q16)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
         :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/controller
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
         :tao3k/kontinuum/runtime/residency/epistemic-hierarchical-kv-folder
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
@@ -420,4 +421,19 @@
       (check-exception
         (validate-residency-slab-policy-spec!
           (proto-compose (.o split-ind-max-layer-misses: 99) ResidencySlabPolicySpec.))
-        true))))
+        true))
+
+    (test-case "Think-OOPP live stream guard blocks soft-budget force-close inside open code fence"
+      (let* ((probe-fn (lambda (th?) (if th? '(1 2 3) '(1 2 3 99))))
+             (dec-fn   (lambda (ts) (if (and (pair? ts) (= (car ts) 99)) "</think>" "x")))
+             (g        (ect-stream-create-guard #f #t 1 probe-fn dec-fn max-think-budget-opt: #f)))
+        ;; Advance to soft-budget=512 inside an open code fence (` ```python\n `).
+        (ect-stream-observe-token! g 10 "``")
+        (ect-stream-observe-token! g 11 "`python\n")
+        (do ((i 0 (+ i 1))) ((>= i 512))
+          (ect-stream-observe-token! g 12 "def inc(self):\n"))
+        ;; Newlines inside an open code fence must NOT trigger soft-budget force-close.
+        (check (ect-stream-force-close-ready? g) => #f)
+        ;; Closing the fence and ending the clause unlocks clean force-close.
+        (ect-stream-observe-token! g 13 "```\n")
+        (check (ect-stream-force-close-ready? g) => #t)))))

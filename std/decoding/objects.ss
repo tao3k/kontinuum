@@ -22,6 +22,8 @@
   resolve-tau-observation-cert-rank
   dyadic-floor-pow2
   dyadic-prefill-decompose
+  dyadic-causal-prefill-decompose
+  prefill-effective-anchor-pos
   inram-prefill-splitk-prewarm-positions
   dflash-kv-mib
   dflash-effective-max-ctx

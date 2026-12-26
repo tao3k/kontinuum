@@ -271,10 +271,10 @@
        (width-bucket : :fixnum)) => :fixnum
   (if shortlist-active?
     (cond
-      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1280) ((fx= lane 1) 1320) (else 1400)))
-      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1800) ((fx= lane 1) 1850) (else 2050)))
-      ((fx<= width-bucket 8)  (cond ((fx= lane 0) 2050) ((fx= lane 1) 2150) (else 2650)))
-      (else                   (cond ((fx= lane 0) 3150) ((fx= lane 1) 3250) (else 3700))))
+      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1290) ((fx= lane 1) 1330) (else 1400)))
+      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1840) ((fx= lane 1) 1880) (else 2050)))
+      ((fx<= width-bucket 8)  (cond ((fx= lane 0) 2000) ((fx= lane 1) 2080) (else 2380)))
+      (else                   (cond ((fx= lane 0) 3000) ((fx= lane 1) 3140) (else 3600))))
     (cond
       ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1220) ((fx= lane 1) 1260) (else 1320)))
       ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1550) ((fx= lane 1) 1650) (else 1800)))

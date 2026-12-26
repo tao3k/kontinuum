@@ -206,13 +206,13 @@ def legacyInramCoalInitTauMilli (shortlistActive : Bool) (lane widthBucket : Nat
 def inramCoalInitTauMilli (shortlistActive : Bool) (lane widthBucket : Nat) : Nat :=
   if shortlistActive then
     if widthBucket ≤ 2 then
-      if lane = 0 then 1280 else if lane = 1 then 1320 else 1400
+      if lane = 0 then 1290 else if lane = 1 then 1330 else 1400
     else if widthBucket ≤ 4 then
-      if lane = 0 then 1800 else if lane = 1 then 1850 else 2050
+      if lane = 0 then 1840 else if lane = 1 then 1880 else 2050
     else if widthBucket ≤ 8 then
-      if lane = 0 then 2050 else if lane = 1 then 2150 else 2650
+      if lane = 0 then 2000 else if lane = 1 then 2080 else 2380
     else
-      if lane = 0 then 3150 else if lane = 1 then 3250 else 3700
+      if lane = 0 then 3000 else if lane = 1 then 3140 else 3600
   else
     if widthBucket ≤ 2 then
       if lane = 0 then 1220 else if lane = 1 then 1260 else 1320

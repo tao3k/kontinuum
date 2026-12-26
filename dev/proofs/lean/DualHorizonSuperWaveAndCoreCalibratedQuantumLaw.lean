@@ -13,12 +13,13 @@ namespace DualHorizonSuperWaveAndCoreCalibratedQuantumLaw
 
 /-- Pure Tier-1 hardware-quantum fill rule for flat M=8 tile regimes:
     expands a core admitted width `coreN in [3, 7]` up to `min(added, 8)`
-    iff `tau8 <= tauCore * 106 / 100` (within 6% of the core wave latency). -/
+    iff `tau8 <= tauCore * 112 / 100` (within 12% of the core wave latency,
+    matching post-AMX-GQA `B=4 -> B=8` silicon ratios while rejecting steep cliffs). -/
 def coreCalibratedM8FillWidth
     (coreN added tauCoreMilli tau8Milli : Nat) : Nat :=
   let lim := min added 8
   if coreN >= 3 && coreN < lim && tauCoreMilli > 0 &&
-     tau8Milli * 100 <= tauCoreMilli * 106 then
+     tau8Milli * 100 <= tauCoreMilli * 112 then
     lim
   else
     min coreN added
@@ -57,13 +58,21 @@ theorem core_m8_fill_admits_flat_quantum
     (hGe3 : coreN >= 3)
     (hLt : coreN < min added 8)
     (hPos : tauCore > 0)
-    (hFlat : tau8 * 100 <= tauCore * 106) :
+    (hFlat : tau8 * 100 <= tauCore * 112) :
     coreCalibratedM8FillWidth coreN added tauCore tau8 = min added 8 := by
   unfold coreCalibratedM8FillWidth
   have hCond : (coreN >= 3 && coreN < min added 8 && tauCore > 0 &&
-                tau8 * 100 <= tauCore * 106) = true := by
+                tau8 * 100 <= tauCore * 112) = true := by
     simp [hGe3, hLt, hPos, hFlat]
   simp [hCond]
+
+theorem core_m8_fill_rejects_steep_cliff
+    (coreN added tauCore tau8 : Nat)
+    (hSteep : tau8 * 100 > tauCore * 112) :
+    coreCalibratedM8FillWidth coreN added tauCore tau8 = min coreN added := by
+  unfold coreCalibratedM8FillWidth
+  have hNotFlat : ¬ (tau8 * 100 <= tauCore * 112) := by omega
+  simp [hNotFlat]
 
 theorem core_obs_count_bounded_by_core_spine
     (nAcc coreSpineW : Nat) :
@@ -79,10 +88,12 @@ def deadTokenHorizonCap (cfgBlk maxVerifyCap : Nat) : Nat :=
   else if raw >= 8 then 8
   else 4
 
-/-- Predictive single-saturation super-wave block size transition:
-    escalates `8 -> 16` immediately on `satStreak >= 1` when `top >= 16` and
-    `obsWaves >= 2`, and demotes `16 -> 8` immediately on the first wave with
-    `needK <= 6` (zero multi-wave overshoot tax). -/
+/-- Sustained-saturation super-wave block size transition:
+    escalates `8 -> 16` only on sustained saturation (`satStreak >= 3`, i.e., 24
+    consecutive exact draft tokens) when `top >= 16` and `obsWaves >= 2`,
+    preventing single-wave fluke escalations that inflate both diffusion and
+    verify latency, and demotes `16 -> 8` immediately on the first wave whose
+    realized demand fits inside `B=8` (`needK <= 8`). -/
 def superWaveBlockSize
     (cfgBlk curBlk needK obsWaves satStreak maxVerifyCap : Nat) : Nat :=
   let top := deadTokenHorizonCap cfgBlk maxVerifyCap
@@ -90,8 +101,8 @@ def superWaveBlockSize
   if top <= 8 then top
   else if obsWaves < 2 then cur
   else if cur <= 8 then
-    if satStreak >= 1 then 16 else 8
-  else if needK <= 6 then 8
+    if satStreak >= 3 then 16 else 8
+  else if needK <= 8 then 8
   else 16
 
 /-- Super-wave verify cap: unlocks full `min(rawCap, 16)` whenever active
@@ -130,31 +141,53 @@ theorem super_wave_block_size_bounded_by_horizon
     · simp only [hObs, ↓reduceIte]
       by_cases hCur : min 16 (if curBlk >= 16 then 16 else if curBlk >= 8 then 8 else 4) <= 8
       · simp only [hCur, ↓reduceIte]
-        by_cases hSat : satStreak >= 1 <;> simp [hSat]
+        by_cases hSat : satStreak >= 3 <;> simp [hSat]
       · simp only [hCur, ↓reduceIte]
-        by_cases hLow : needK <= 6 <;> simp [hLow]
+        by_cases hLow : needK <= 8 <;> simp [hLow]
   · dsimp only; rw [h8]; simp
   · dsimp only; rw [h4]; simp
 
-theorem super_wave_escalates_on_single_saturation
+theorem super_wave_rejects_transient_saturation
     (cfgBlk needK obsWaves satStreak maxVerifyCap : Nat)
     (hTop : deadTokenHorizonCap cfgBlk maxVerifyCap = 16)
     (hObs : obsWaves >= 2)
-    (hSat : satStreak >= 1) :
+    (hShort : satStreak < 3) :
+    superWaveBlockSize cfgBlk 8 needK obsWaves satStreak maxVerifyCap = 8 := by
+  unfold superWaveBlockSize
+  have hNotLt : ¬ (obsWaves < 2) := Nat.not_lt.mpr hObs
+  have hNotSat : ¬ (satStreak >= 3) := by omega
+  simp [hTop, hNotLt, hNotSat]
+
+theorem super_wave_escalates_on_sustained_saturation
+    (cfgBlk needK obsWaves satStreak maxVerifyCap : Nat)
+    (hTop : deadTokenHorizonCap cfgBlk maxVerifyCap = 16)
+    (hObs : obsWaves >= 2)
+    (hSat : satStreak >= 3) :
     superWaveBlockSize cfgBlk 8 needK obsWaves satStreak maxVerifyCap = 16 := by
   unfold superWaveBlockSize
   have hNotLt : ¬ (obsWaves < 2) := Nat.not_lt.mpr hObs
   simp [hTop, hNotLt, hSat]
 
-theorem super_wave_instant_demotion_on_low_yield
+theorem super_wave_instant_demotion_on_b8_demand
     (cfgBlk needK obsWaves satStreak maxVerifyCap : Nat)
     (hTop : deadTokenHorizonCap cfgBlk maxVerifyCap = 16)
     (hObs : obsWaves >= 2)
-    (hLow : needK <= 6) :
+    (hLow : needK <= 8) :
     superWaveBlockSize cfgBlk 16 needK obsWaves satStreak maxVerifyCap = 8 := by
   unfold superWaveBlockSize
   have hNotLt : ¬ (obsWaves < 2) := Nat.not_lt.mpr hObs
   simp [hTop, hNotLt, hLow]
+
+theorem super_wave_sustains_above_b8_demand
+    (cfgBlk needK obsWaves satStreak maxVerifyCap : Nat)
+    (hTop : deadTokenHorizonCap cfgBlk maxVerifyCap = 16)
+    (hObs : obsWaves >= 2)
+    (hHigh : needK >= 9) :
+    superWaveBlockSize cfgBlk 16 needK obsWaves satStreak maxVerifyCap = 16 := by
+  unfold superWaveBlockSize
+  have hNotLt : ¬ (obsWaves < 2) := Nat.not_lt.mpr hObs
+  have hNotLow : ¬ (needK <= 8) := by omega
+  simp [hTop, hNotLt, hNotLow]
 
 theorem super_wave_verify_cap_unlocks_b16
     (activeBlk rawCap tileCliffCap : Nat)

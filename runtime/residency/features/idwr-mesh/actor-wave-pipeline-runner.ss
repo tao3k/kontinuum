@@ -97,6 +97,7 @@
                  logit-entropy-sensor-last-wave-min-margin)
         (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
                  create-beyond-transformer-session
+                 beyond-transformer-observe-piece!
                  beyond-transformer-session-exit-think!
                  beyond-transformer-session-stats)
         (only-in "./worker-acceleration-telemetry.ss"
@@ -352,15 +353,16 @@
                  (when (pair? eff-pc)
                    (pb-set-pc! e.ws eff-pc))))))))
 
-      ;; Drain Stage 3 -> Stage 2 decoded UTF-8 pieces strictly on Stage 2 (sole owner of `cgov`,
-      ;; zero duplicate BPE decoding, zero per-token `with-catch` allocation!).
-      (def (drain-piece-obs!)
-        (when (and e.cgov e.cac-obs-piece!)
-          (let lp ()
-            (let ((pc (spsc-ring-try-pop! piece-obs-ring)))
-              (when pc
-                (e.cac-obs-piece! e.cgov pc)
-                (lp))))))
+      ;; Drain Stage 3 -> Stage 2 decoded UTF-8 pieces strictly on Stage 2 (sole owner of `cgov`
+      ;; and `bt-sess`, zero duplicate BPE decoding, zero per-token `with-catch` allocation!).
+      (def (drain-piece-obs! bt-sess)
+        (let lp ()
+          (let ((pc (spsc-ring-try-pop! piece-obs-ring)))
+            (when pc
+              (beyond-transformer-observe-piece! bt-sess pc)
+              (when (and e.cgov e.cac-obs-piece!)
+                (e.cac-obs-piece! e.cgov pc))
+              (lp)))))
 
       ;; Stage 2 Actor: Stability, CjkLoopObserver, ReasoningCausalAntiCollapse, & BeyondTransformer.
       (def (run-stage2!)
@@ -396,7 +398,7 @@
                                  (smm   (wave-stage-packet-sil-min-margin pkt))
                                  (kvp   (wave-stage-packet-cur-kv-pos pkt))
                                  (hrec? (wave-stage-packet-has-recurrent? pkt)))
-                            (drain-piece-obs!)
+                            (drain-piece-obs! bt-sess)
                             (when pex?
                               (beyond-transformer-session-exit-think! bt-sess)
                               (when (and e.cobs e.stab-disp)
@@ -509,8 +511,7 @@
                                 (atomic-fxbox-fetch-add! actual-em-box 1 (memory-order release))
                                 (when (fx> (string-length pc) 0)
                                   (spsc-ring-try-push! ast-obs-ring (cons tk pc))
-                                  (when e.cgov
-                                    (spsc-ring-try-push! piece-obs-ring pc)))
+                                  (spsc-ring-try-push! piece-obs-ring pc))
                                 (when (and (not nxt-t) (fx> (string-length pc) 0))
                                   (let ((ac (unbox e.ans-chars-box)))
                                     (when (fx< ac 4096)

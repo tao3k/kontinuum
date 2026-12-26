@@ -80,6 +80,21 @@
              #t)
             (else #f)))))))
 
+;; Streaming code-fence parity updater (` ``` ` across split token pieces):
+;; returns `(values next-in-fence? next-backtick-run)`.
+(def (%piece-update-code-fence (s : :string) (in-fence? : :boolean) (bt-run : :fixnum))
+  (let ((n (string-length s)))
+    (let lp ((i 0 :- :fixnum) (bt bt-run :- :fixnum) (f? in-fence?))
+      (if (fx>= i n)
+        (values f? bt)
+        (let ((c (string-ref s i)))
+          (if (char=? c #\`)
+            (let ((nb (fx+ bt 1)))
+              (if (fx>= nb 3)
+                (lp (fx+ i 1) 0 (not f?))
+                (lp (fx+ i 1) nb f?)))
+            (lp (fx+ i 1) 0 f?)))))))
+
 ;; Model-blind extraction of opening think tag from the trailing suffix of `th-ids`
 ;; (handles both prefix-identical templates like Qwen and system-flagged templates like Gemma-4).
 (def (%extract-open-think-tok (th-ids : :list) (_nt-ids : :list) decode-fn) => :fixnum
@@ -191,7 +206,9 @@
    (trim-post-nl?     : :boolean)
    (last-tok          : :fixnum)
    (rev-recent        : :list)
-   (trap-session      : :t))
+   (trap-session      : :t)
+   (in-code-fence?    : :boolean)
+   (backtick-run      : :fixnum))
   transparent: #t
   final: #t)
 
@@ -221,7 +238,7 @@
                      (make-certified-shortcircuit-think-policy (fxmax 32 mflr) (fxmax 3 mk)))))
         (make-ect-live-stream-guard
           prog think-enabled? abkl? caller-rank caller-rank
-          otok ctoks cndl mflr sbud hbud 0 p-open? (not think-enabled?) #f #f -1 '() tsess)))))
+          otok ctoks cndl mflr sbud hbud 0 p-open? (not think-enabled?) #f #f -1 '() tsess #f 0)))))
 
 ;; Apply initial phase-stratified certificate to `PreWiredExpertSlabDriver.`.
 (def (ect-stream-prepare-phase-cert! (g : ect-live-stream-guard)) => :fixnum
@@ -284,23 +301,30 @@
            (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))
            #t)
           (else
-           (let* ((at-bnd? (or (fx= (string-length piece) 0) (%piece-ends-clause? piece)))
-                  (tdec    (and s.trap-session
-                                (think-trap-session-record-step!
-                                  s.trap-session
-                                  (if (or low-entropy? (and (fx> s.soft-think-budget 0) (fx>= nt s.soft-think-budget)))
-                                    'converged #f))))
-                  (conv?   (and tdec (think-convergence-decision-force-close-think? tdec)))
-                  (hard?   (and (fx> s.max-think-budget 0) (fx>= nt s.max-think-budget)))
-                  (soft?   (and at-bnd?
-                                (fx>= nt s.min-think-floor)
-                                (or conv? (and (fx> s.soft-think-budget 0) (fx>= nt s.soft-think-budget))))))
-             (when (and (pair? s.close-toks) (or hard? soft?))
-               (when s.trap-session
-                 (think-trap-session-record-shortcircuit!
-                   s.trap-session (if hard? 'hard-budget 'clause-converged) nt 0))
-               (set! s.force-close-req? #t))
-             #f)))))))
+           (let-values (((nf? nbt)
+                         (if (fx> (string-length piece) 0)
+                           (%piece-update-code-fence piece s.in-code-fence? s.backtick-run)
+                           (values s.in-code-fence? s.backtick-run))))
+             (set! s.in-code-fence? nf?)
+             (set! s.backtick-run nbt)
+             (let* ((at-bnd? (and (not nf?)
+                                  (or (fx= (string-length piece) 0) (%piece-ends-clause? piece))))
+                    (tdec    (and s.trap-session
+                                  (think-trap-session-record-step!
+                                    s.trap-session
+                                    (if (or low-entropy? (and (fx> s.soft-think-budget 0) (fx>= nt s.soft-think-budget)))
+                                      'converged #f))))
+                    (conv?   (and tdec (think-convergence-decision-force-close-think? tdec)))
+                    (hard?   (and (fx> s.max-think-budget 0) (fx>= nt s.max-think-budget)))
+                    (soft?   (and at-bnd?
+                                  (fx>= nt s.min-think-floor)
+                                  (or conv? (and (fx> s.soft-think-budget 0) (fx>= nt s.soft-think-budget))))))
+               (when (and (pair? s.close-toks) (or hard? soft?))
+                 (when s.trap-session
+                   (think-trap-session-record-shortcircuit!
+                     s.trap-session (if hard? 'hard-budget 'clause-converged) nt 0))
+                 (set! s.force-close-req? #t))
+               #f))))))))
 
 ;; `SB-56c/e` Token-ID Reasoning Phase Classifier (adapted from vLLM `Qwen4Parser`/`Gemma4Parser`
 ;; + `Ascent` `M19` `ascent-think-post-close-echo-token?`, `0`-char HTTP buffer delay!).

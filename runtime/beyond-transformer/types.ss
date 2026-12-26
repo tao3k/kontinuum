@@ -15,11 +15,13 @@
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, ZERO `Any`.
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool List)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool List String)
         (only-in :clan/poo/number Integer))
 
 (export
   +bt-max-lemma-capsule-bytes+
+  +bt-hard-budget-grace+
+  +bt-spin-boundary-grace+
   (struct-out beyond-transformer-policy)
   (struct-out beyond-transformer-lemma-capsule)
   (struct-out beyond-transformer-session)
@@ -33,6 +35,8 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +bt-max-lemma-capsule-bytes+ 2048)
+(def +bt-hard-budget-grace+       128)
+(def +bt-spin-boundary-grace+     2)
 
 (defstruct beyond-transformer-policy
   ((mode                   : :symbol)   ;; 'exact-lossless | 'certified-fold
@@ -60,21 +64,25 @@
   id: tao3k/kontinuum/runtime/beyond-transformer#lemma-capsule)
 
 (defstruct beyond-transformer-session
-  ((policy             : beyond-transformer-policy)
-   (json-constrained?  : :boolean)
-   (in-think?          : :boolean)
-   (think-tokens       : :fixnum)
-   (waves-evaluated    : :fixnum)
-   (consec-calm-waves  : :fixnum)
-   (consec-spin-waves  : :fixnum)
-   (last-entropy-mbits : :fixnum)
-   (last-margin-milli  : :fixnum)
-   (last-risk-milli    : :fixnum)
-   (folded-closed?     : :boolean)
-   (last-fold-cut-pos  : :fixnum)
-   (think-tokens-saved : :fixnum)
-   (depth-exits-cert   : :fixnum)
-   (lemma-capsules     : :list))
+  ((policy               : beyond-transformer-policy)
+   (json-constrained?    : :boolean)
+   (in-think?            : :boolean)
+   (think-tokens         : :fixnum)
+   (waves-evaluated      : :fixnum)
+   (consec-calm-waves    : :fixnum)
+   (consec-spin-waves    : :fixnum)
+   (last-entropy-mbits   : :fixnum)
+   (last-margin-milli    : :fixnum)
+   (last-risk-milli      : :fixnum)
+   (folded-closed?       : :boolean)
+   (last-fold-cut-pos    : :fixnum)
+   (think-tokens-saved   : :fixnum)
+   (depth-exits-cert     : :fixnum)
+   (lemma-capsules       : :list)
+   (pieces-observed      : :fixnum)
+   (in-code-fence?       : :boolean)
+   (backtick-run         : :fixnum)
+   (at-clause-boundary?  : :boolean))
   transparent: #t
   final: #t
   id: tao3k/kontinuum/runtime/beyond-transformer#session)
@@ -111,6 +119,15 @@
                                 Integer Integer Integer
                                 Integer Integer Integer Integer]
                        outputs: [Bool])]
+               bt-boundary-safe-think-fold-admissible?:
+                 [(.cc Function.
+                       inputs: [Bool Bool Bool Bool Bool
+                                Bool Bool
+                                Integer Integer Integer
+                                Integer Integer
+                                Integer Integer Integer
+                                Integer Integer Integer Integer]
+                       outputs: [Bool])]
                bt-lemma-capsule-bytes-bounded?:
                  [(.cc Function. inputs: [Integer] outputs: [Bool])]
                bt-depth-exit-admissible?:
@@ -119,6 +136,14 @@
                  [(.cc Function. inputs: [Bool Bool Bool Integer Integer] outputs: [Bool])]
                create-beyond-transformer-session:
                  [(.cc Function. inputs: [] optional: [Bool Bool] outputs: [BeyondTransformerSessionType])]
+               beyond-transformer-observe-piece!:
+                 [(.cc Function.
+                       inputs: [BeyondTransformerSessionType String]
+                       outputs: [Bool])]
+               beyond-transformer-session-boundary-safe?:
+                 [(.cc Function.
+                       inputs: [BeyondTransformerSessionType]
+                       outputs: [Bool])]
                beyond-transformer-observe-wave!:
                  [(.cc Function.
                        inputs: [BeyondTransformerSessionType Integer Bool Bool Bool

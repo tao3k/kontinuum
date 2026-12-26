@@ -16,6 +16,8 @@
                  mimo-flash-effective-subtag-for-batch
                  causal-padded-prefill-width
                  dflash-causal-padded-tap-rows
+                 dyadic-causal-prefill-decompose
+                 prefill-effective-anchor-pos
                  inram-ind-cache-prefill-width?
                  inram-ind-cache-stage-slot-clone-key-admissible?
                  pipeline-overshoot-rollback-pos))
@@ -77,7 +79,10 @@
         '(1 2 4 8 16)))
 
     (test-case "causal-padded single-wave prefill exactness, recurrent safety, and wide closure"
-      ;; Non-recurrent In-RAM small deltas pad cleanly into prewarmed dyadic widths
+      ;; Non-recurrent In-RAM deltas pad cleanly into silicon-Pareto prewarmed widths
+      (check (causal-padded-prefill-width #f #t 3) => 4)
+      (check (inram-ind-cache-prefill-width? #t 4) => #t)
+      (check (dflash-causal-padded-tap-rows 3 4) => 3)
       (for-each
         (lambda (n)
           (let ((w (causal-padded-prefill-width #f #t n)))
@@ -92,17 +97,46 @@
             (check (inram-ind-cache-prefill-width? #t w) => #t)
             (check (dflash-causal-padded-tap-rows n w) => n)))
         '(9 10 11 12 13 14 15))
-      ;; Exact dyadic widths & recurrent models never pad
+      (for-each
+        (lambda (n)
+          (let ((w (causal-padded-prefill-width #f #t n)))
+            (check w => 32)
+            (check (inram-ind-cache-prefill-width? #t w) => #t)
+            (check (dflash-causal-padded-tap-rows n w) => n)))
+        '(25 26 27 28 29 30 31))
+      ;; Exact dyadic widths, 17..24 (where 16 + padded(1..8) beats B=32), & recurrent models never pad
       (for-each
         (lambda (n)
           (check (causal-padded-prefill-width #f #t n) => n)
           (check (causal-padded-prefill-width #t #t n) => n)
           (check (causal-padded-prefill-width #f #f n) => n))
-        '(1 2 3 4 8 16 32 64))
+        '(1 2 4 8 16 17 20 22 24 32 64))
       (for-each
         (lambda (n)
           (check (causal-padded-prefill-width #t #t n) => n))
-        '(5 6 7 9 10 14 15))
+        '(3 5 6 7 9 10 14 15 25 27 31))
+      ;; Silicon-Pareto dyadic-causal prefill decomposition & non-recurrent anchor coalescing
+      (check (prefill-effective-anchor-pos #f 27 24) => 27)
+      (check (prefill-effective-anchor-pos #t 27 24) => 24)
+      (check (prefill-effective-anchor-pos #t 27 99) => 27)
+      (check (dyadic-causal-prefill-decompose #f #t 27 512) => '(27))
+      (check (dyadic-causal-prefill-decompose #f #t 22 512) => '(16 6))
+      (check (dyadic-causal-prefill-decompose #f #t 24 512) => '(16 8))
+      (check (dyadic-causal-prefill-decompose #f #t 14 512) => '(14))
+      (check (dyadic-causal-prefill-decompose #f #t 3  512) => '(3))
+      (check (dyadic-causal-prefill-decompose #f #t 35 512) => '(32 3))
+      (check (dyadic-causal-prefill-decompose #f #t 207 512) => '(128 64 15))
+      (check (dyadic-causal-prefill-decompose #t #t 27 512) => '(16 8 2 1))
+      (do ((n 1 (+ n 1))) ((> n 64))
+        (let ((cs (dyadic-causal-prefill-decompose #f #t n 512)))
+          (check (apply + cs) => n)
+          (when (<= n 31)
+            (check (<= (length cs) 2) => #t))
+          (for-each
+            (lambda (c)
+              (let ((w (causal-padded-prefill-width #f #t c)))
+                (check (inram-ind-cache-prefill-width? #t w) => #t)))
+            cs)))
       ;; Wide prefill closure covers 32 and 64 + bijective stage-slot clone
       (check (inram-ind-cache-prefill-width? #t 32) => #t)
       (check (inram-ind-cache-prefill-width? #t 64) => #t)

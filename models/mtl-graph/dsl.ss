@@ -41,6 +41,7 @@
         (only-in :tao3k/kontinuum/std/decoding/objects
                  dyadic-small-delta-prefill-chunks
                  dyadic-prefill-decompose
+                 dyadic-causal-prefill-decompose
                  causal-padded-prefill-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
@@ -369,9 +370,8 @@
                                            (pre-wired-expert-slab-driver-inram-strided? pdrv-b)
                                            #t))
                              (hrec-b  (and (gpu-prog-has-recurrent? g) #t))
-                             (chunks  (if (and (not mtp-pf) inram-b (fx>= chunk-sz 16)
-                                               (fx> (causal-padded-prefill-width hrec-b inram-b n-pf) n-pf))
-                                        (list n-pf)
+                             (chunks  (if (and (not mtp-pf) inram-b (fx>= chunk-sz 16))
+                                        (dyadic-causal-prefill-decompose hrec-b inram-b n-pf chunk-sz)
                                         (plan-optimal-prefill-chunks n-pf chunk-sz))))
                         (if (not mtp-pf)
                           (oopp-run-prefill-chunks-async! g tenc s32 0 chunks n-pf piece-fn)
@@ -565,11 +565,8 @@
                              (pre-wired-expert-slab-driver-inram-strided? pdrv)))
              (hrec?     (and (gpu-prog-has-recurrent? g) #t))
              (chunks    (cond
-                          ((and inram? (fx>= chunk-sz 16)
-                                (fx> (causal-padded-prefill-width hrec? #t n) n))
-                           (list n))
                           ((and inram? (fx>= chunk-sz 16))
-                           (dyadic-prefill-decompose #t n chunk-sz))
+                           (dyadic-causal-prefill-decompose hrec? #t n chunk-sz))
                           (else
                            (plan-optimal-prefill-chunks n chunk-sz))))
              (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))

@@ -37,6 +37,7 @@
         (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
                  beyond-transformer-observe-wave!
                  beyond-transformer-evaluate-mcde-moe!
+                 beyond-transformer-session-boundary-safe?
                  beyond-transformer-session-stats)
         "worker-acceleration-telemetry.ss")
 
@@ -241,7 +242,8 @@
            (bt-verd  (and (beyond-transformer-session? bt-sess-opt)
                           (beyond-transformer-observe-wave!
                             bt-sess-opt n-acc in-think? (fx>= close-think-tok 0)
-                            bt-spin? bt-h-mb bt-m-mi c-risk-m cur-kv)))
+                            bt-spin? bt-h-mb bt-m-mi c-risk-m cur-kv
+                            info-exhausted?: exh?)))
            (bt-fold? (and bt-verd (beyond-transformer-verdict-should-close? bt-verd)))
            (bt-mcde? (and (beyond-transformer-session? bt-sess-opt)
                           (beyond-transformer-evaluate-mcde-moe! bt-sess-opt bt-h-mb bt-m-mi)))
@@ -296,8 +298,12 @@
                (ban-l    (%filter-non-eos-bans c-sub b2 eos-ids close-think-tok))
                (eff-ttl  (if (pair? c-sub) (d.cac-subspace-ttl) 1))
                (eff-d    (if (fl> c-delta 0.0) c-delta 14.0))
+               (bt-bnd-ok? (or (not (beyond-transformer-session? bt-sess-opt))
+                               (beyond-transformer-session-boundary-safe? bt-sess-opt)))
+               (c-close-ok? (or (and bt-bnd-ok? (or c-close? (fx>= c-stalls 3)))
+                                (fx>= c-stalls 5)))
                (ftok     (if (and in-think?
-                                  (or bt-fold? c-close? (fx>= c-stalls 3))
+                                  (or bt-fold? c-close-ok?)
                                   (fx>= close-think-tok 0)
                                   (not (memv close-think-tok ban-l)))
                            close-think-tok

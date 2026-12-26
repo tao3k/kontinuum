@@ -215,13 +215,18 @@ def inramIndCachePrefillWidth (inramStrided : Bool) (w : Nat) : Bool :=
   inramStrided && (w == 1 || w == 2 || w == 4 || w == 8 || w == 16 || w == 32 || w == 64)
 
 /-- Non-recurrent causal-padded single-wave prefill width for small deltas:
+      * `n = 3        -> 4`
       * `5 <= n <= 7  -> 8`
       * `9 <= n <= 15 -> 16`
-    Strictly identity (`n`) for recurrent models, non-In-RAM, or exact dyadic widths. -/
+      * `25 <= n <= 31 -> 32`
+    Strictly identity (`n`) for recurrent models, non-In-RAM, `17..24` (where
+    `16 + padded(1..8)` beats `B=32` on silicon), or exact dyadic widths. -/
 def causalPaddedPrefillWidth (hasRecurrent inramStrided : Bool) (n : Nat) : Nat :=
   if hasRecurrent || !inramStrided then n
+  else if n == 3 then 4
   else if 5 <= n && n <= 7 then 8
   else if 9 <= n && n <= 15 then 16
+  else if 25 <= n && n <= 31 then 32
   else n
 
 /-- Exact real tap rows grounded into the neural drafter after a causal-padded wave:
@@ -230,25 +235,47 @@ def dflashCausalPaddedTapRows (realN paddedWidth : Nat) : Nat :=
   if realN <= paddedWidth then realN else paddedWidth
 
 /-- Theorem 3.3 (Causal-Padded Single-Wave Prefill Exactness & Closure):
-    For every non-recurrent In-RAM small delta `n in [5, 7] ∪ [9, 15]`:
-      1. `n <= paddedWidth` and `paddedWidth <= 16`,
+    For every non-recurrent In-RAM padded delta `n in {3} ∪ [5, 7] ∪ [9, 15] ∪ [25, 31]`:
+      1. `n <= paddedWidth`,
       2. `paddedWidth` is in the prewarmed `inramIndCachePrefillWidth` closure,
       3. `dflashCausalPaddedTapRows n paddedWidth = n` (zero dummy-row contamination). -/
 theorem causal_padded_prefill_closed_and_exact
-    (n : Nat) (hrange : (5 <= n ∧ n <= 7) ∨ (9 <= n ∧ n <= 15)) :
+    (n : Nat) (hrange : n = 3 ∨ (5 <= n ∧ n <= 7) ∨ (9 <= n ∧ n <= 15) ∨ (25 <= n ∧ n <= 31)) :
     let w := causalPaddedPrefillWidth false true n
     n <= w ∧
     inramIndCachePrefillWidth true w = true ∧
     dflashCausalPaddedTapRows n w = n := by
-  rcases hrange with ⟨h1, h2⟩ | ⟨h1, h2⟩
-  · have hcond : (5 <= n && n <= 7) = true := by simp [h1, h2]
-    simp [causalPaddedPrefillWidth, hcond, inramIndCachePrefillWidth, dflashCausalPaddedTapRows]
+  rcases hrange with rfl | ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · decide
+  · have hne3 : (n == 3) = false := by
+      cases n with
+      | zero => omega
+      | succ k =>
+        have : k + 1 ≠ 3 := by omega
+        exact beq_false_of_ne this
+    have hcond : (5 <= n && n <= 7) = true := by simp [h1, h2]
+    simp [causalPaddedPrefillWidth, hne3, hcond, inramIndCachePrefillWidth, dflashCausalPaddedTapRows]
     omega
-  · have hnot1 : (5 <= n && n <= 7) = false := by
+  · have hne3 : (n == 3) = false := by
+      have : n ≠ 3 := by omega
+      exact beq_false_of_ne this
+    have hnot1 : (5 <= n && n <= 7) = false := by
       have : ¬ (n <= 7) := by omega
       simp [this]
     have hcond2 : (9 <= n && n <= 15) = true := by simp [h1, h2]
-    simp [causalPaddedPrefillWidth, hnot1, hcond2, inramIndCachePrefillWidth, dflashCausalPaddedTapRows]
+    simp [causalPaddedPrefillWidth, hne3, hnot1, hcond2, inramIndCachePrefillWidth, dflashCausalPaddedTapRows]
+    omega
+  · have hne3 : (n == 3) = false := by
+      have : n ≠ 3 := by omega
+      exact beq_false_of_ne this
+    have hnot1 : (5 <= n && n <= 7) = false := by
+      have : ¬ (n <= 7) := by omega
+      simp [this]
+    have hnot2 : (9 <= n && n <= 15) = false := by
+      have : ¬ (n <= 15) := by omega
+      simp [this]
+    have hcond3 : (25 <= n && n <= 31) = true := by simp [h1, h2]
+    simp [causalPaddedPrefillWidth, hne3, hnot1, hnot2, hcond3, inramIndCachePrefillWidth, dflashCausalPaddedTapRows]
     omega
 
 /-- Theorem 3.4 (Recurrent Model Zero-Padding Safety):
@@ -265,5 +292,91 @@ theorem wide_prefill_closure_covers_32_and_64 :
     inramIndCachePrefillWidth true 32 = true ∧
     inramIndCachePrefillWidth true 64 = true := by
   simp [inramIndCachePrefillWidth]
+
+/-! ## Section 4: Non-Recurrent Single-Pass Anchor Coalescing & Optimal Delta Decomposition -/
+
+/-- Pure effective prefill anchor position:
+    - For recurrent models (`hasRecurrent = true`), preserves `min(tot, reqAnc)` so
+      stateful pre-think anchor snapshots execute at the exact boundary.
+    - For non-recurrent models (`hasRecurrent = false`), coalesces to `tot` so the
+      ephemeral tail never splits a small delta prefill into two separate GPU passes. -/
+def prefillEffectiveAnchorPos (hasRecurrent : Bool) (tot reqAnc : Nat) : Nat :=
+  if hasRecurrent then
+    if reqAnc <= tot then reqAnc else tot
+  else
+    tot
+
+theorem prefill_effective_anchor_coalesces_non_recurrent
+    (tot reqAnc : Nat) :
+    prefillEffectiveAnchorPos false tot reqAnc = tot := by
+  rfl
+
+theorem prefill_effective_anchor_preserves_recurrent_bounded
+    (tot reqAnc : Nat) :
+    prefillEffectiveAnchorPos true tot reqAnc <= tot := by
+  simp only [prefillEffectiveAnchorPos, ite_true]
+  split <;> omega
+
+/-- Floor power of two clamped to `[1, 2048]`. -/
+def floorPow2 (x : Nat) : Nat :=
+  if x >= 2048 then 2048
+  else if x >= 1024 then 1024
+  else if x >= 512 then 512
+  else if x >= 256 then 256
+  else if x >= 128 then 128
+  else if x >= 64 then 64
+  else if x >= 32 then 32
+  else if x >= 16 then 16
+  else if x >= 8 then 8
+  else if x >= 4 then 4
+  else if x >= 2 then 2
+  else 1
+
+/-- Single step of silicon-Pareto causal-padded dyadic decomposition:
+    picks the exact chunk width `c <= rem` whose padded width fits `effCap`. -/
+def nextCausalDyadicChunk (hasRecurrent inram : Bool) (rem effCap : Nat) : Nat :=
+  let pad := causalPaddedPrefillWidth hasRecurrent inram rem
+  if !hasRecurrent && inram && pad > rem && pad <= effCap then
+    rem
+  else
+    floorPow2 (if rem <= effCap then rem else effCap)
+
+/-- Fuel-bounded recursive decomposition (`fuel = rem` guarantees termination). -/
+def dyadicCausalPrefillDecomposeAux (hasRecurrent inram : Bool) (effCap : Nat) : Nat → Nat → List Nat
+  | 0, _ => []
+  | _, 0 => []
+  | fuel + 1, rem =>
+    let c := nextCausalDyadicChunk hasRecurrent inram rem effCap
+    if c == 0 || c > rem then [rem]
+    else c :: dyadicCausalPrefillDecomposeAux hasRecurrent inram effCap fuel (rem - c)
+
+def dyadicCausalPrefillDecompose (hasRecurrent inram : Bool) (n cap : Nat) : List Nat :=
+  if n == 0 then []
+  else if !inram then [n]
+  else
+    let effCap := floorPow2 (if cap == 0 then 1 else if cap > 2048 then 2048 else cap)
+    dyadicCausalPrefillDecomposeAux hasRecurrent inram effCap n n
+
+/-- Concrete operational witnesses for Turn 1..4 deltas (`27, 22, 24, 14`),
+    quiescent excisions (`35, 207`), small tail (`3`), and recurrent invariance. -/
+theorem ce_delta_prefill_coalesce_witnesses :
+    dyadicCausalPrefillDecompose false true 27 512 = [27] ∧
+    dyadicCausalPrefillDecompose false true 22 512 = [16, 6] ∧
+    dyadicCausalPrefillDecompose false true 24 512 = [16, 8] ∧
+    dyadicCausalPrefillDecompose false true 14 512 = [14] ∧
+    dyadicCausalPrefillDecompose false true 3  512 = [3] ∧
+    dyadicCausalPrefillDecompose false true 35 512 = [32, 3] ∧
+    dyadicCausalPrefillDecompose false true 207 512 = [128, 64, 15] ∧
+    dyadicCausalPrefillDecompose true  true 27 512 = [16, 8, 2, 1] ∧
+    (dyadicCausalPrefillDecompose false true 27 512).length = 1 ∧
+    (dyadicCausalPrefillDecompose false true 22 512).length = 2 ∧
+    (dyadicCausalPrefillDecompose false true 207 512).length = 3 ∧
+    (dyadicCausalPrefillDecompose false true 207 512).sum = 207 := by
+  decide
+
+#print axioms causal_padded_prefill_closed_and_exact
+#print axioms prefill_effective_anchor_coalesces_non_recurrent
+#print axioms prefill_effective_anchor_preserves_recurrent_bounded
+#print axioms ce_delta_prefill_coalesce_witnesses
 
 end NeuralDrafterDominanceForceCloseParityAndPrefillClosure

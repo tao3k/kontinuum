@@ -56,13 +56,51 @@
         (let ((v3 (beyond-transformer-observe-wave! s1 16 #t #t #t 200 3000 10 112)))
           (check (beyond-transformer-verdict-should-close? v3) => #f)))
       (let* ((s2 (create-beyond-transformer-session #t #f)))
-        (check (beyond-transformer-verdict-should-close? (beyond-transformer-observe-wave! s2 16 #t #t #f 500 2200 30 100)) => #f)
-        (check (beyond-transformer-verdict-should-close? (beyond-transformer-observe-wave! s2 16 #t #t #f 500 2200 30 116)) => #f)
-        (check (beyond-transformer-verdict-should-close? (beyond-transformer-observe-wave! s2 16 #t #t #f 500 2200 30 132)) => #f)
-        (check (beyond-transformer-verdict-should-close? (beyond-transformer-observe-wave! s2 16 #t #t #f 500 2200 150 148)) => #f)
-        (let ((vc (beyond-transformer-observe-wave! s2 16 #t #t #f 500 2200 40 164)))
+        ;; Healthy confident reasoning (`info-exhausted? = #f`) does not fold at 68..160 tokens.
+        (check (beyond-transformer-verdict-should-close?
+                 (beyond-transformer-observe-wave! s2 80 #t #t #f 200 4000 0 100
+                                                   boundary-safe?: #t info-exhausted?: #f)) => #f)
+        (check (beyond-transformer-verdict-should-close?
+                 (beyond-transformer-observe-wave! s2 80 #t #t #f 200 4000 0 180
+                                                   boundary-safe?: #t info-exhausted?: #f)) => #f)
+        ;; Conformal convergence requires mature horizon (>= 256), info-exhausted?, >= 6 calm waves, and low risk.
+        (check (beyond-transformer-verdict-should-close?
+                 (beyond-transformer-observe-wave! s2 32 #t #t #f 40 2200 30 212
+                                                   boundary-safe?: #t info-exhausted?: #t)) => #f)
+        (check (beyond-transformer-verdict-should-close?
+                 (beyond-transformer-observe-wave! s2 32 #t #t #f 40 2200 30 244
+                                                   boundary-safe?: #t info-exhausted?: #t)) => #f)
+        (check (beyond-transformer-verdict-should-close?
+                 (beyond-transformer-observe-wave! s2 32 #t #t #f 40 2200 150 276
+                                                   boundary-safe?: #t info-exhausted?: #t)) => #f)
+        (let ((vc (beyond-transformer-observe-wave! s2 32 #t #t #f 40 2200 40 308
+                                                    boundary-safe?: #t info-exhausted?: #t)))
           (check (beyond-transformer-verdict-should-close? vc) => #t)
           (check (beyond-transformer-verdict-reason vc) => 'conformal-converged))))
+
+    (test-case "BT-6: Code-fence parity, mid-statement protection, and soft/hard budget separation"
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #t #f 68  48 512 0 3 8 200 900 4000 1500 0 100) => #f)
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #t #f 160 48 512 0 3 8 200 900 4000 1500 0 100) => #f)
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #f #t 512 48 512 0 3 8 40  900 4000 1500 0 100) => #f)
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #t #f 512 48 512 0 3 0 1800 900 500 1500 0 100) => #t)
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #f #f 640 48 512 0 3 0 1800 900 500 1500 0 100) => #t)
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #f #f 64  48 512 3 3 0 1800 900 500 1500 0 100) => #f)
+      (check (bt-boundary-safe-think-fold-admissible? #f #f #t #t #f #f #f 64  48 512 5 3 0 1800 900 500 1500 0 100) => #t)
+      (let ((s3 (create-beyond-transformer-session #t #f)))
+        ;; Split backticks opening a code fence block soft budget even on newline inside the fence.
+        (check (beyond-transformer-observe-piece! s3 "``") => #f)
+        (check (beyond-transformer-observe-piece! s3 "`python\ndef inc(self):\n") => #f)
+        (check (beyond-transformer-session-boundary-safe? s3) => #f)
+        (check (beyond-transformer-verdict-should-close?
+                 (beyond-transformer-observe-wave! s3 512 #t #t #f 40 4000 0 512
+                                                   info-exhausted?: #t)) => #f)
+        ;; Closing the fence and terminating the clause unlocks clean budget fold.
+        (check (beyond-transformer-observe-piece! s3 "```\n") => #t)
+        (check (beyond-transformer-session-boundary-safe? s3) => #t)
+        (let ((vb (beyond-transformer-observe-wave! s3 4 #t #t #f 40 4000 0 516
+                                                    info-exhausted?: #f)))
+          (check (beyond-transformer-verdict-should-close? vb) => #t)
+          (check (beyond-transformer-verdict-reason vb) => 'budget-bound))))
 
     (test-case "BT-4: Margin-Certified Depth Exit (REQ-MCDE-1..4) & Interface Dispatch"
       (reset-beyond-transformer-metrics!)

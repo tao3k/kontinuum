@@ -32,6 +32,8 @@
   resolve-tau-observation-cert-rank
   dyadic-floor-pow2
   dyadic-prefill-decompose
+  dyadic-causal-prefill-decompose
+  prefill-effective-anchor-pos
   inram-prefill-splitk-prewarm-positions
   dflash-kv-mib
   dflash-effective-max-ctx
@@ -475,18 +477,48 @@
     (fxmax 1 want-p)))
 
 ;; Pure Lean-bound non-recurrent causal-padded single-wave prefill width & exact tap rows
-;; (`NeuralDrafterDominanceForceCloseParityAndPrefillClosureLaw.lean` Section 3):
-;; maps non-recurrent In-RAM small deltas `5..7 -> 8` and `9..15 -> 16` (0-ULP causal exact),
-;; strictly preserving identity for recurrent models and grounding only the `real-n` rows.
+;; (`NeuralDrafterDominanceForceCloseParityAndPrefillClosureLaw.lean` Sections 3-4):
+;; maps non-recurrent In-RAM deltas `3 -> 4`, `5..7 -> 8`, `9..15 -> 16`, and `25..31 -> 32`
+;; (0-ULP causal exact, silicon-Pareto vs dyadic split), strictly preserving identity for
+;; recurrent models, `17..24` (`16 + padded(1..8)` beats `B=32`), and exact dyadic widths.
 (def (causal-padded-prefill-width
        (has-recurrent? : :boolean)
        (inram-strided? : :boolean)
        (n              : :fixnum)) => :fixnum
   (cond
     ((or has-recurrent? (not inram-strided?)) n)
+    ((fx= n 3) 4)
     ((and (fx>= n 5) (fx<= n 7)) 8)
     ((and (fx>= n 9) (fx<= n 15)) 16)
+    ((and (fx>= n 25) (fx<= n 31)) 32)
     (else n)))
+
+(def (prefill-effective-anchor-pos
+       (has-recurrent? : :boolean)
+       (tot            : :fixnum)
+       (req-anc        : :fixnum)) => :fixnum
+  (if has-recurrent?
+    (fxmax 0 (fxmin tot req-anc))
+    (fxmax 0 tot)))
+
+(def (dyadic-causal-prefill-decompose
+       (has-recurrent? : :boolean)
+       (inram?         : :boolean)
+       (n              : :fixnum)
+       (cap            : :fixnum)) => :list
+  (cond
+    ((fx<= n 0) '())
+    ((not inram?) (list n))
+    (else
+     (let ((eff-cap (dyadic-floor-pow2 (fxmax 1 (fxmin cap 2048)))))
+       (let lp ((rem n) (acc '()))
+         (if (fx<= rem 0)
+           (reverse acc)
+           (let* ((pad (causal-padded-prefill-width has-recurrent? inram? rem))
+                  (c   (if (and (fx> pad rem) (fx<= pad eff-cap))
+                         rem
+                         (dyadic-floor-pow2 (fxmin rem eff-cap)))))
+             (lp (fx- rem c) (cons c acc)))))))))
 
 (def (dflash-causal-padded-tap-rows
        (real-n       : :fixnum)
@@ -656,7 +688,7 @@
 ;; Pure Lean-bound Core-Calibrated M=8 Hardware-Quantum Dark-Slot Fill
 ;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 1):
 ;; expands an admitted core width `core-n in [3, 7]` up to `min(added, 8)`
-;; strictly when `tau8 <= tau-core * 106 / 100` (flat M=8 hardware tile quantum).
+;; strictly when `tau8 <= tau-core * 112 / 100` (flat M=8 hardware tile quantum).
 (def (core-calibrated-m8-fill-width
        (core-n         : :fixnum)
        (added          : :fixnum)
@@ -666,7 +698,7 @@
     (if (and (fx>= core-n 3)
              (fx< core-n lim)
              (fx> tau-core-milli 0)
-             (<= (* tau8-milli 100) (* tau-core-milli 106)))
+             (<= (* tau8-milli 100) (* tau-core-milli 112)))
       lim
       (fxmin core-n added))))
 

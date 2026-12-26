@@ -192,6 +192,165 @@ theorem ce_bt5_mcde_moe_witnesses_and_refutations :
 #print axioms bt5_mcde_moe_preserves_recurrent_state_and_top1_anchor
 #print axioms ce_bt5_mcde_moe_witnesses_and_refutations
 
+-- ============================================================================
+-- Section 3 (`BT-6`): Boundary-Safe, Code-Fence-Safe & Innovation-Exhausted
+-- `<think>` Fold Safety
+-- ============================================================================
+
+/-- Hard budget grace window above `maxThinkBudget` when no clause boundary appears. -/
+def btHardBudgetGrace : Nat := 128
+
+/-- Emergency spin-loop override margin above `spinStallThreshold` when spinning
+    relentlessly without emitting a clause boundary. -/
+def btSpinBoundaryGrace : Nat := 2
+
+/-- Boundary-safe and innovation-exhausted `<think>` fold admission predicate
+    (`bt-boundary-safe-think-fold-admissible?`).
+    Separates:
+      1. Spin-loop halting (prefers `boundarySafe`, emergency override at `+2` waves),
+      2. Soft/hard budget ceilings (waits for `boundarySafe` at `maxThinkBudget`,
+         bounded hard backstop at `maxThinkBudget + 128`),
+      3. Conformal convergence (strictly requires `boundarySafe`, `infoExhausted`,
+         mature horizon `>= max(minThinkTokens, maxThinkBudget / 2)`, and `>= 6`
+         consecutive calm waves so healthy confident reasoning is never chopped). -/
+def btBoundarySafeThinkFoldAdmissible
+    (exactLossless jsonConstrained inThink hasCloseTok alreadyFolded : Bool)
+    (boundarySafe infoExhausted : Bool)
+    (thinkTokens minThinkTokens maxThinkBudget : Nat)
+    (consecSpinWaves spinStallThreshold : Nat)
+    (consecCalmWaves liveEntropyMbits calmEntropyMbits : Nat)
+    (liveMarginMilli minMarginMilli riskMilli tauCertMilli : Nat) : Bool :=
+  if exactLossless || jsonConstrained || !inThink || !hasCloseTok || alreadyFolded then
+    false
+  else if thinkTokens < minThinkTokens then
+    false
+  else
+    let spinSoft := boundarySafe && decide (consecSpinWaves >= spinStallThreshold)
+    let spinHard := decide (consecSpinWaves >= spinStallThreshold + btSpinBoundaryGrace)
+    let budgetSoft :=
+      boundarySafe &&
+      decide (maxThinkBudget >= minThinkTokens && thinkTokens >= maxThinkBudget)
+    let budgetHard :=
+      decide (maxThinkBudget >= minThinkTokens &&
+              thinkTokens >= maxThinkBudget + btHardBudgetGrace)
+    let minConverge := max minThinkTokens (maxThinkBudget / 2)
+    let conformalOk :=
+      boundarySafe && infoExhausted &&
+      decide (thinkTokens >= minConverge) &&
+      decide (consecCalmWaves >= 6) &&
+      decide (liveEntropyMbits <= calmEntropyMbits) &&
+      decide (liveMarginMilli >= minMarginMilli) &&
+      decide (riskMilli <= tauCertMilli)
+    spinSoft || spinHard || budgetSoft || budgetHard || conformalOk
+
+/-- `BT-6a`: Fail-closed preservation of exact-lossless, JSON-constrained,
+    non-think, missing-delimiter, and already-folded turns. -/
+theorem bt6_fail_closed_preserves_lossless_and_json
+    (exactLossless jsonConstrained inThink hasCloseTok alreadyFolded : Bool)
+    (boundarySafe infoExhausted : Bool)
+    (thinkTokens minThinkTokens maxThinkBudget
+     consecSpinWaves spinStallThreshold
+     consecCalmWaves liveEntropyMbits calmEntropyMbits
+     liveMarginMilli minMarginMilli riskMilli tauCertMilli : Nat)
+    (hBlock : exactLossless = true ∨ jsonConstrained = true ∨
+              inThink = false ∨ hasCloseTok = false ∨ alreadyFolded = true) :
+    btBoundarySafeThinkFoldAdmissible
+      exactLossless jsonConstrained inThink hasCloseTok alreadyFolded
+      boundarySafe infoExhausted
+      thinkTokens minThinkTokens maxThinkBudget
+      consecSpinWaves spinStallThreshold
+      consecCalmWaves liveEntropyMbits calmEntropyMbits
+      liveMarginMilli minMarginMilli riskMilli tauCertMilli = false := by
+  unfold btBoundarySafeThinkFoldAdmissible
+  rcases hBlock with h1 | h2 | h3 | h4 | h5
+  · simp [h1]
+  · simp [h2]
+  · simp [h3]
+  · simp [h4]
+  · simp [h5]
+
+/-- `BT-6b`: Mid-statement or open-code-fence (`boundarySafe = false`) NEVER folds
+    on conformal convergence, soft budget, or initial spin below emergency grace. -/
+theorem bt6_never_folds_mid_statement_without_emergency_overflow
+    (exactLossless jsonConstrained inThink hasCloseTok alreadyFolded : Bool)
+    (infoExhausted : Bool)
+    (thinkTokens minThinkTokens maxThinkBudget
+     consecSpinWaves spinStallThreshold
+     consecCalmWaves liveEntropyMbits calmEntropyMbits
+     liveMarginMilli minMarginMilli riskMilli tauCertMilli : Nat)
+    (hNoSpinHard : consecSpinWaves < spinStallThreshold + btSpinBoundaryGrace)
+    (hNoBudgetHard : thinkTokens < maxThinkBudget + btHardBudgetGrace) :
+    btBoundarySafeThinkFoldAdmissible
+      exactLossless jsonConstrained inThink hasCloseTok alreadyFolded
+      false infoExhausted
+      thinkTokens minThinkTokens maxThinkBudget
+      consecSpinWaves spinStallThreshold
+      consecCalmWaves liveEntropyMbits calmEntropyMbits
+      liveMarginMilli minMarginMilli riskMilli tauCertMilli = false := by
+  unfold btBoundarySafeThinkFoldAdmissible
+  split
+  · rfl
+  · split
+    · rfl
+    · have h1 : ¬ (consecSpinWaves ≥ spinStallThreshold + btSpinBoundaryGrace) := by omega
+      have h2 : ¬ (thinkTokens ≥ maxThinkBudget + btHardBudgetGrace) := by omega
+      simp [h1, h2]
+
+/-- `BT-6c`: Healthy active reasoning (`infoExhausted = false`, not spinning, below budget)
+    is NEVER prematurely folded even when entropy is low and margin is high. -/
+theorem bt6_healthy_confident_reasoning_never_folds_prematurely
+    (exactLossless jsonConstrained inThink hasCloseTok alreadyFolded : Bool)
+    (boundarySafe : Bool)
+    (thinkTokens minThinkTokens maxThinkBudget
+     consecSpinWaves spinStallThreshold
+     consecCalmWaves liveEntropyMbits calmEntropyMbits
+     liveMarginMilli minMarginMilli riskMilli tauCertMilli : Nat)
+    (hNoSpin : consecSpinWaves < spinStallThreshold)
+    (hBelowBudget : thinkTokens < maxThinkBudget) :
+    btBoundarySafeThinkFoldAdmissible
+      exactLossless jsonConstrained inThink hasCloseTok alreadyFolded
+      boundarySafe false
+      thinkTokens minThinkTokens maxThinkBudget
+      consecSpinWaves spinStallThreshold
+      consecCalmWaves liveEntropyMbits calmEntropyMbits
+      liveMarginMilli minMarginMilli riskMilli tauCertMilli = false := by
+  unfold btBoundarySafeThinkFoldAdmissible btSpinBoundaryGrace btHardBudgetGrace
+  split
+  · rfl
+  · split
+    · rfl
+    · have h1 : ¬ (consecSpinWaves ≥ spinStallThreshold) := by omega
+      have h2 : ¬ (consecSpinWaves ≥ spinStallThreshold + 2) := by omega
+      have h3 : ¬ (thinkTokens ≥ maxThinkBudget) := by omega
+      have h4 : ¬ (thinkTokens ≥ maxThinkBudget + 128) := by omega
+      simp [h1, h2, h3, h4]
+
+/-- Concrete witnesses & refutations for `BT-6`. -/
+theorem ce_bt6_boundary_safe_witnesses_and_refutations :
+    -- Healthy confident code reasoning at 68 or 160 tokens (`infoExhausted=false`) NEVER folds
+    btBoundarySafeThinkFoldAdmissible false false true true false true false 68  48 512 0 3 8 200 900 4000 1500 0 100 = false ∧
+    btBoundarySafeThinkFoldAdmissible false false true true false true false 160 48 512 0 3 8 200 900 4000 1500 0 100 = false ∧
+    -- Open code fence / mid-statement (`boundarySafe=false`) blocks soft budget at 512 and conformal at 300
+    btBoundarySafeThinkFoldAdmissible false false true true false false true 512 48 512 0 3 8 40  900 4000 1500 0 100 = false ∧
+    btBoundarySafeThinkFoldAdmissible false false true true false false true 300 48 512 0 3 8 40  900 4000 1500 0 100 = false ∧
+    -- Clean boundary + infoExhausted + mature horizon (>= 256) + >= 6 calm waves folds cleanly
+    btBoundarySafeThinkFoldAdmissible false false true true false true  true 260 48 512 0 3 6 40  900 4000 1500 20 100 = true ∧
+    -- Below mature horizon (120 < 256) does not trigger conformal fold even if infoExhausted
+    btBoundarySafeThinkFoldAdmissible false false true true false true  true 120 48 512 0 3 6 40  900 4000 1500 20 100 = false ∧
+    -- Clean boundary at 512 folds on soft budget; hard backstop at 640 terminates even without boundary
+    btBoundarySafeThinkFoldAdmissible false false true true false true  false 512 48 512 0 3 0 1800 900 500 1500 0 100 = true ∧
+    btBoundarySafeThinkFoldAdmissible false false true true false false false 640 48 512 0 3 0 1800 900 500 1500 0 100 = true ∧
+    -- Spin-loop folds at boundary at threshold=3, waits if mid-statement at 3, overrides at 5
+    btBoundarySafeThinkFoldAdmissible false false true true false true  false 64  48 512 3 3 0 1800 900 500 1500 0 100 = true ∧
+    btBoundarySafeThinkFoldAdmissible false false true true false false false 64  48 512 3 3 0 1800 900 500 1500 0 100 = false ∧
+    btBoundarySafeThinkFoldAdmissible false false true true false false false 64  48 512 5 3 0 1800 900 500 1500 0 100 = true := by
+  decide
+
+#print axioms bt6_fail_closed_preserves_lossless_and_json
+#print axioms bt6_never_folds_mid_statement_without_emergency_overflow
+#print axioms bt6_healthy_confident_reasoning_never_folds_prematurely
+#print axioms ce_bt6_boundary_safe_witnesses_and_refutations
+
 #eval IO.println "=== LEANPOO_BEYOND_TRANSFORMER_RUNTIME_GREEN ==="
 
 end Kontinuum.ShannonEntropyBpat.BeyondTransformerRuntimeComponentLaw

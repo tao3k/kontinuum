@@ -19,12 +19,15 @@
   (test-suite "Dual-Horizon Super-Wave and Core-Calibrated Quantum Laws"
 
     (test-case "Section 1: core-calibrated M=8 fill expands flat quantum and preserves bounds"
-      ;; Flat M=8 quantum (tau4=2008 == tau8=2008) fills core-n in [3..7] -> min(added, 8)
+      ;; Flat M=8 quantum (<= 112% ratio) fills core-n in [3..7] -> min(added, 8)
       (check (dec.core-calibrated-m8-fill-width 4 8 2008 2008) => 8)
       (check (dec.core-calibrated-m8-fill-width 3 8 2008 2120) => 8)
+      (check (dec.core-calibrated-m8-fill-width 4 8 1840 2000) => 8)
+      (check (dec.core-calibrated-m8-fill-width 4 8 1880 2080) => 8)
       (check (dec.core-calibrated-m8-fill-width 5 7 2008 2008) => 7)
-      ;; Non-flat (> 6% latency rise) or core-n < 3 does not expand
-      (check (dec.core-calibrated-m8-fill-width 4 8 2000 2200) => 4)
+      ;; Non-flat (> 12% latency rise, e.g. full-vocab lane 2) or core-n < 3 does not expand
+      (check (dec.core-calibrated-m8-fill-width 4 8 2000 2260) => 4)
+      (check (dec.core-calibrated-m8-fill-width 4 8 2050 2380) => 4)
       (check (dec.core-calibrated-m8-fill-width 2 8 1320 1320) => 2)
       ;; Never crosses M=8 cliff when added > 8
       (check (dec.core-calibrated-m8-fill-width 6 16 2008 2008) => 8)
@@ -53,14 +56,18 @@
           (check (<= (dft.tree-scratch-last-core-n sc) vn) => #t)
           (check (>= (dft.tree-scratch-last-core-n sc) 3) => #t))))
 
-    (test-case "Section 2: single-saturation B=16 escalation, instant demotion, and verify-cap unlock"
-      ;; Escalates on sat-streak >= 1 once obs-waves >= 2 and top == 16
-      (check (dfg.super-wave-block-size 16 8 8 2 1 16) => 16)
+    (test-case "Section 2: sustained-saturation B=16 escalation, B=8 demotion, and verify-cap unlock"
+      ;; Rejects transient saturation (sat-streak < 3)
+      (check (dfg.super-wave-block-size 16 8 8 4 1 16) => 8)
+      (check (dfg.super-wave-block-size 16 8 8 4 2 16) => 8)
+      ;; Escalates on sustained sat-streak >= 3 once obs-waves >= 2 and top == 16
+      (check (dfg.super-wave-block-size 16 8 8 3 3 16) => 16)
       ;; Respects warmup obs-waves < 2
-      (check (dfg.super-wave-block-size 16 8 8 1 1 16) => 8)
-      ;; Instant fail-closed demotion on first low-yield B=16 wave (need-k <= 6)
+      (check (dfg.super-wave-block-size 16 8 8 1 3 16) => 8)
+      ;; Instant fail-closed demotion on first wave whose realized demand fits B=8 (need-k <= 8)
       (check (dfg.super-wave-block-size 16 16 6 5 0 16) => 8)
-      ;; Sustains B=16 when realized demand exceeds 6
+      (check (dfg.super-wave-block-size 16 16 8 5 0 16) => 8)
+      ;; Sustains B=16 when realized demand exceeds B=8 (need-k >= 9)
       (check (dfg.super-wave-block-size 16 16 9 5 0 16) => 16)
       ;; Respects dead-token-horizon-cap when max-verify-cap == 8
       (check (dfg.super-wave-block-size 16 8 8 5 3 8) => 8)

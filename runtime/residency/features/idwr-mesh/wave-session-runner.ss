@@ -91,6 +91,7 @@
                  exec-residency-current-decode-wave-admit?)
         (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
                  create-beyond-transformer-session
+                 beyond-transformer-observe-piece!
                  beyond-transformer-session-exit-think!
                  beyond-transformer-session-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
@@ -531,6 +532,7 @@
                                                   (tok-piece-fn (tok-piece-fn tk))
                                                   (else ""))))
                                 (when (fx> (string-length pc) 0)
+                                  (beyond-transformer-observe-piece! bt-sess pc)
                                   (ast-obs! ast-d tk pc))
                                 (when (and (not in-think?) (fx> (string-length pc) 0))
                                   (let ((ac (unbox ans-chars-box)))

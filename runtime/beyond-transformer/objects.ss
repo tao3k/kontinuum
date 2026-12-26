@@ -33,8 +33,9 @@
   BeyondTransformerComponentIface-certify-depth-exit!
   BeyondTransformerComponentIface-metrics
 
-  ;; Pure Lean-bound laws (`BT-1..BT-5`)
+  ;; Pure Lean-bound laws (`BT-1..BT-6`)
   bt-think-fold-admissible?
+  bt-boundary-safe-think-fold-admissible?
   bt-lemma-capsule-bytes-bounded?
   bt-depth-exit-admissible?
   bt-mcde-moe-admissible?
@@ -43,6 +44,8 @@
   default-beyond-transformer-policy
   create-beyond-transformer-policy
   create-beyond-transformer-session
+  beyond-transformer-observe-piece!
+  beyond-transformer-session-boundary-safe?
   beyond-transformer-session-exit-think!
 
   ;; Core wave evaluation & depth-exit certification
@@ -118,6 +121,48 @@
           (fx<= risk-milli tau-cert-milli))
      #t)
     (else #f)))
+
+;; Boundary-safe, code-fence-safe, and innovation-exhausted `<think>` fold
+;; admission law (`BeyondTransformerRuntimeComponentLaw.lean`, `BT-6`).
+(def (bt-boundary-safe-think-fold-admissible?
+       (exact-lossless? : :boolean)
+       (json-constrained? : :boolean)
+       (in-think? : :boolean)
+       (has-close-tok? : :boolean)
+       (already-folded? : :boolean)
+       (boundary-safe? : :boolean)
+       (info-exhausted? : :boolean)
+       (think-tokens : :fixnum)
+       (min-think-tokens : :fixnum)
+       (max-think-budget : :fixnum)
+       (consec-spin-waves : :fixnum)
+       (spin-stall-threshold : :fixnum)
+       (consec-calm-waves : :fixnum)
+       (live-entropy-mbits : :fixnum)
+       (calm-entropy-mbits : :fixnum)
+       (live-margin-milli : :fixnum)
+       (min-margin-milli : :fixnum)
+       (risk-milli : :fixnum)
+       (tau-cert-milli : :fixnum)) => :boolean
+  (cond
+    ((or exact-lossless? json-constrained? (not in-think?) (not has-close-tok?) already-folded?) #f)
+    ((fx< think-tokens min-think-tokens) #f)
+    (else
+     (let* ((spin-soft?   (and boundary-safe? (fx>= consec-spin-waves spin-stall-threshold)))
+            (spin-hard?   (fx>= consec-spin-waves (fx+ spin-stall-threshold +bt-spin-boundary-grace+)))
+            (budget-ok?   (fx>= max-think-budget min-think-tokens))
+            (budget-soft? (and boundary-safe? budget-ok? (fx>= think-tokens max-think-budget)))
+            (budget-hard? (and budget-ok? (fx>= think-tokens (fx+ max-think-budget +bt-hard-budget-grace+))))
+            (min-conv     (fxmax min-think-tokens (fxquotient max-think-budget 2)))
+            (conf-ok?     (and boundary-safe?
+                               info-exhausted?
+                               (fx>= think-tokens min-conv)
+                               (fx>= consec-calm-waves 6)
+                               (fx>= live-entropy-mbits 0)
+                               (fx<= live-entropy-mbits calm-entropy-mbits)
+                               (fx>= live-margin-milli min-margin-milli)
+                               (fx<= risk-milli tau-cert-milli))))
+       (or spin-soft? spin-hard? budget-soft? budget-hard? conf-ok?)))))
 
 (def (bt-lemma-capsule-bytes-bounded? (capsule-bytes : :fixnum)) => :boolean
   (and (fx>= capsule-bytes 0) (fx<= capsule-bytes +bt-max-lemma-capsule-bytes+)))
@@ -215,7 +260,7 @@
 (def (create-beyond-transformer-policy
        mode:                 (mode : :symbol := 'certified-fold)
        min-think-tokens:     (min-think-tokens : :fixnum := 48)
-       max-think-budget:     (max-think-budget : :fixnum := 160)
+       max-think-budget:     (max-think-budget : :fixnum := 512)
        spin-stall-threshold: (spin-stall-threshold : :fixnum := 3)
        calm-entropy-mbits:   (calm-entropy-mbits : :fixnum := 900)
        min-margin-milli:     (min-margin-milli : :fixnum := 1500)
@@ -241,13 +286,57 @@
        policy: (policy : beyond-transformer-policy := default-beyond-transformer-policy))
   => beyond-transformer-session
   (make-beyond-transformer-session
-    policy json-constrained? in-think? 0 0 0 0 -1 -1 0 #f -1 0 0 '()))
+    policy json-constrained? in-think? 0 0 0 0 -1 -1 0 #f -1 0 0 '() 0 #f 0 #f))
+
+;; Zero-allocation streaming syntactic tracker for code-fence parity (` ``` `)
+;; and trailing clause/line boundaries so forced `<think>` closure never cuts
+;; mid-statement or inside an open fenced code block.
+(def (%bt-char-clause-terminator? (c : :char)) => :boolean
+  (or (char=? c #\newline)
+      (char=? c #\.) (char=? c #\;) (char=? c #\!) (char=? c #\?)
+      (char=? c #\u3002) (char=? c #\uFF01) (char=? c #\uFF1F) (char=? c #\uFF1B)))
+
+(def (beyond-transformer-observe-piece! (sess : beyond-transformer-session) piece) => :boolean
+  (using (s sess :- beyond-transformer-session)
+    (when (and (string? piece) (fx> (string-length (:- piece :string)) 0))
+      (let* ((str (:- piece :string))
+             (n   (string-length str)))
+        (set! s.pieces-observed (fx+ s.pieces-observed 1))
+        (let lp ((i 0 :- :fixnum)
+                 (bt s.backtick-run :- :fixnum)
+                 (fence? s.in-code-fence?)
+                 (bnd? s.at-clause-boundary?))
+          (if (fx>= i n)
+            (begin
+              (set! s.backtick-run bt)
+              (set! s.in-code-fence? fence?)
+              (set! s.at-clause-boundary? bnd?))
+            (let ((c (string-ref str i)))
+              (cond
+                ((char=? c #\`)
+                 (let ((nb (fx+ bt 1)))
+                   (if (fx>= nb 3)
+                     (lp (fx+ i 1) 0 (not fence?) #f)
+                     (lp (fx+ i 1) nb fence? #f))))
+                ((or (char=? c #\space) (char=? c #\tab) (char=? c #\return))
+                 (lp (fx+ i 1) 0 fence? bnd?))
+                ((%bt-char-clause-terminator? c)
+                 (lp (fx+ i 1) 0 fence? #t))
+                (else
+                 (lp (fx+ i 1) 0 fence? #f))))))))
+    (and (not s.in-code-fence?) s.at-clause-boundary?)))
+
+(def (beyond-transformer-session-boundary-safe? (sess : beyond-transformer-session)) => :boolean
+  (using (s sess :- beyond-transformer-session)
+    (and (not s.in-code-fence?) s.at-clause-boundary?)))
 
 (def (beyond-transformer-session-exit-think! (sess : beyond-transformer-session)) => :void
   (using (s sess :- beyond-transformer-session)
     (set! s.in-think? #f)
     (set! s.consec-calm-waves 0)
-    (set! s.consec-spin-waves 0))
+    (set! s.consec-spin-waves 0)
+    (set! s.in-code-fence? #f)
+    (set! s.backtick-run 0))
   (void))
 
 (def (%bt-capsule-digest (cut-pos : :fixnum) (raw-toks : :fixnum) (risk-m : :fixnum)) => :integer
@@ -269,7 +358,9 @@
        (live-entropy-mbits : :fixnum)
        (live-margin-milli : :fixnum)
        (risk-milli : :fixnum)
-       (cur-kv-pos : :fixnum))
+       (cur-kv-pos : :fixnum)
+       boundary-safe?:  (boundary-safe-opt 'auto)
+       info-exhausted?: (info-exhausted? : :boolean := #f))
   => beyond-transformer-verdict
   (using (s sess :- beyond-transformer-session)
     (using (p s.policy :- beyond-transformer-policy)
@@ -280,7 +371,11 @@
       (set! s.last-margin-milli live-margin-milli)
       (set! s.last-risk-milli risk-milli)
       (let* ((ex-loss? (eq? p.mode 'exact-lossless))
-             (jc-blk?  (and p.json-strict-bypass? s.json-constrained?)))
+             (jc-blk?  (and p.json-strict-bypass? s.json-constrained?))
+             (b-safe?  (cond
+                         ((boolean? boundary-safe-opt) boundary-safe-opt)
+                         ((fx> s.pieces-observed 0) (and (not s.in-code-fence?) s.at-clause-boundary?))
+                         (else #t))))
         (cond
           ((or ex-loss? jc-blk?)
            (%bt-tel-add! 8 1)
@@ -300,17 +395,23 @@
              (set! s.think-tokens new-t)
              (set! s.consec-spin-waves n-sp)
              (set! s.consec-calm-waves n-cm)
-             (if (bt-think-fold-admissible?
+             (if (bt-boundary-safe-think-fold-admissible?
                    ex-loss? jc-blk? in-think? has-close-tok? s.folded-closed?
+                   b-safe? info-exhausted?
                    new-t p.min-think-tokens p.max-think-budget
                    n-sp p.spin-stall-threshold
                    n-cm live-entropy-mbits p.calm-entropy-mbits
                    live-margin-milli p.min-margin-milli
                    risk-milli p.tau-cert-milli)
                (let* ((rsn   (cond
-                               ((fx>= n-sp p.spin-stall-threshold) 'spin-loop)
-                               ((fx>= new-t p.max-think-budget)    'budget-bound)
-                               (else                               'conformal-converged)))
+                               ((or (and b-safe? (fx>= n-sp p.spin-stall-threshold))
+                                    (fx>= n-sp (fx+ p.spin-stall-threshold +bt-spin-boundary-grace+)))
+                                'spin-loop)
+                               ((or (and b-safe? (fx>= new-t p.max-think-budget))
+                                    (fx>= new-t (fx+ p.max-think-budget +bt-hard-budget-grace+)))
+                                'budget-bound)
+                               (else
+                                'conformal-converged)))
                       (cbytes 128)
                       (dig    (%bt-capsule-digest cur-kv-pos new-t risk-milli))
                       (cap    (make-beyond-transformer-lemma-capsule

@@ -449,10 +449,11 @@
       ((fx<= max-need-k 6) 8)
       (else 16))))
 
-;; Predictive single-saturation B=16 super-wave block-size transition
+;; Sustained-saturation B=16 super-wave block-size transition
 ;; (`DualHorizonSuperWaveAndCoreCalibratedQuantumLaw.lean` Section 2):
-;; escalates `8 -> 16` immediately on `sat-streak >= 1` once `obs-waves >= 2`,
-;; and demotes `16 -> 8` immediately on the first wave with `max-need-k <= 6`.
+;; escalates `8 -> 16` only on sustained saturation (`sat-streak >= 3`, 24 consecutive
+;; exact tokens) once `obs-waves >= 2`, and demotes `16 -> 8` immediately on the first
+;; wave whose realized demand fits within `B=8` (`max-need-k <= 8`).
 (def (super-wave-block-size
        (cfg-blk : :fixnum)
        (cur-blk : :fixnum)
@@ -465,8 +466,8 @@
     (cond
       ((fx<= top 8) top)
       ((fx< obs-waves 2) cur)
-      ((fx<= cur 8) (if (fx>= sat-streak 1) 16 8))
-      ((fx<= max-need-k 6) 8)
+      ((fx<= cur 8) (if (fx>= sat-streak 3) 16 8))
+      ((fx<= max-need-k 8) 8)
       (else 16))))
 
 (def (lmhead-shortlist-cert-admissible?
