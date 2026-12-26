@@ -20,6 +20,7 @@
 :SDD_STATUS: review
 :SDD_VIEWPOINT: memory
 :SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
 :FORMAL_SCOPE: hybrid-disjoint
 :LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean
 :QUINT_SPEC: dev/proofs/quint/beyond_transformer_edvm_spec.qnt

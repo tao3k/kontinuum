@@ -44,7 +44,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 
 | JD Area | Directory / Plane | S-Expression Contract & Schema | Settled Assets |
 |---------+-------------------+--------------------------------+----------------|
-| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 10 capability RFCs (=01.01..01.10=), 10 contracts, 5 templates |
+| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 12 capability RFCs (=01.01..01.12=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 9 consolidated architectural views (=31.01..31.09=) |
@@ -98,6 +98,8 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
   - [[file:00-09-rfcs/01.08-quaternary-state-semigroup-and-acid-test-time-plasticity.org][01.08 RFC-0008: Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
   - [[file:00-09-rfcs/01.09-three-dimensional-adaptive-spacetime-and-thermodynamic-tiers.org][01.09 RFC-0009: Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
   - [[file:00-09-rfcs/01.10-cross-architecture-epistemic-federation-and-self-evolving-silicon.org][01.10 RFC-0010: Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon]]
+  - [[file:00-09-rfcs/01.11-spectral-page-fault-attention-and-two-sided-bellman-control.org][01.11 RFC-0011: Multi-Scale Spectral Page-Fault Attention & Two-Sided Bellman Spacetime Control]]
+  - [[file:00-09-rfcs/01.12-cross-silicon-dimensionless-roofline-and-byzantine-mechanism-design.org][01.12 RFC-0012: Cross-Silicon Dimensionless Roofline Algebra & Tie-Safe Byzantine Mechanism Design]]
 
 ** 00.00.50 Settled Subsystem Specifications Plane (40-49)
 :PROPERTIES:

@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.11 RFC-0011: Multi-Scale Spectral Page-Fault Attention & Two-Sided Bellman Spacetime Control
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.11 RFC-0011: Multi-Scale Spectral Page-Fault Attention & Two-Sided Bellman Spacetime Control :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0011
+:CUSTOM_ID: jd-01-11
+:JD_AREA: 00-09
+:JD_ID: 01.11
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_PLASTICITY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
+- PEER_SPACETIME_RFC :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_DFLASH_RFC :: [[id:kont-rfc-0007][01.07 RFC-0007 Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_APF_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean::spectral_gramian_certificate_zero_fault_sound][spectral_gramian_certificate_zero_fault_sound]]
+- LEAN_BELLMAN_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl.lean::bellman_latent_primed_dflash_expands_horizon_and_throughput][bellman_latent_primed_dflash_expands_horizon_and_throughput]]
+:END:
+
+Advances the highest-ROI deep-dive frontiers (Priorities 1 and 2) of Kontinuum's Beyond-Transformer *Epistemic Dynamical Virtual Machine (EDVM)*: demoting mandatory per-layer Transformer Attention into a rare, certificate-triggered *Epistemic Page-Fault Handler* over multi-scale spectral SRAM state, and unifying sub-depth MoE early compaction ($L_{\text{eff}} < L$), super-depth `gdnRoMode = 1` continuous latent priming ($L_{\text{eff}} > L$), and `DFlash` block diffusion under an exact division-free Bellman optimal stopping law.
+
+** 01.11.10 Core Thesis: Demoting Attention to an MMU Page-Fault Exception and Unifying Two-Sided Depth Dynamics
+:PROPERTIES:
+:CUSTOM_ID: jd-01-11-10
+:END:
+
+#+begin_invariant
+Associative memory retrieval MUST execute in $O(1)$ multi-scale spectral SRAM whenever the Cauchy-Schwarz Gramian residual certificate satisfies $e_{\text{gram}}(q) \cdot V_{\max} \le \delta_{\text{tol}}$, and MUST page in bounded selective =Super32= blocks ($\le K_{\text{cap}} \ll N/32$) on epistemic page fault; inhomogeneous hybrid depth scaling MUST preserve upper recurrent =GDN/Conv1D= spine lockstep across both sub-depth MoE exit ($L_{\text{eff}} < L$) and =gdnRoMode = 1= super-depth latent priming ($L_{\text{eff}} > L$), halting latent steps at the exact Bellman knee while keeping =RiskMilliNats= and =EntropyMilliBits= dimensionally distinct.
+#+end_invariant
+
+Even modern hybrid `GDN + Attention` backbones still run mandatory full/SWA Attention scans on every wave because rank-1 linear SSMs lack self-awareness of subspace key collisions, while standard `LayerSkip / CALM` early-exit schemes corrupt recurrent Markov state on hybrid models. Formal falsification uncovers four concrete failure modes closed by RFC-0011:
+
+1. *Silent Rank-Saturation Corruption (=APF-F1a=)*: Pure-SSM / rank-1 Delta-Rule readouts without a Gramian interference certificate silently return polluted value superpositions once historical key collisions exceed $\delta_{\text{tol}}$.
+2. *Unbounded Full-Scan Page-Fault Thrashing (=APF-F1b=)*: Triggering a full $O(N)$ linear KV scan on spectral residual overflow adds certificate overhead onto `100%` linear KV DRAM traffic under adversarial collision bursts.
+3. *Upper-Recurrent Spine Desynchronization on Early Exit (=BEL-F2a=)*: Skipping upper layers wholesale during early exit ($L_{\text{eff}} < L$) freezes upper `GDN / Short-Conv1D` recurrent coordinates at $t$ while lower layers and RoPE advance to $t + 1$.
+4. *Post-Knee Latent Over-Looping & `mnats`/`mbits` Unit Conflation (=BEL-F2b=)*: Continuing on-chip latent priming once marginal `DFlash` horizon gain saturates regresses amortized cost per accepted token, while untyped integer thresholds risk conflating conformal risk (`milli-nats`) with predictive Shannon entropy (`milli-bits`).
+
+** 01.11.20 Gramian-Certified `Attention-as-Page-Fault` & Division-Free Bellman Spacetime Control
+:PROPERTIES:
+:CUSTOM_ID: jd-01-11-20
+:END:
+
+*** 2.1 Priority 1: Multi-Scale Spectral State + Gramian Certificate & Sub-Linear =Super32= Page Faults
+
+1. *Gramian Interference Certificate (`APF-1`)*: Maintaining an $O(1)$ key-query Gramian residual sketch $e_{\text{gram}}(q)$ alongside multi-scale HiPPO-WY orthogonal SRAM banks bounds subspace crosstalk by $|\epsilon_{\text{interf}}(q)| \le e_{\text{gram}}(q) \cdot V_{\max}$. Whenever $e_{\text{gram}}(q) \cdot V_{\max} \le \delta_{\text{tol}}$, the SRAM spectral readout commits with **0 DRAM page faults**; otherwise an epistemic page fault resolves exact recall via `S3 EMUU-KV / ICS Micro-GraphAR` (`0` silent recall failures, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean::spectral_gramian_certificate_zero_fault_sound][spectral_gramian_certificate_zero_fault_sound]], refuting uncertified pure-SSM lookup in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean::uncertified_pure_ssm_silent_rank_overflow_refuted][uncertified_pure_ssm_silent_rank_overflow_refuted]]).
+2. *Parametric Sub-Linear Page-Fault DRAM Dominance (`APF-2`)*: Across $W > 0$ waves with $F \le W$ selective `Super32` page faults ($B_{\text{fault}} = K_{\text{cap}} \cdot 32 \cdot B_{\text{kv}}$), whenever $C_{\text{cert}} + B_{\text{fault}} < N \cdot B_{\text{kv}}$, total DRAM bytes $W C_{\text{cert}} + F B_{\text{fault}} < W N B_{\text{kv}}$ strictly dominate mandatory Attention with a savings gap that grows linearly as context expands $N_1 < N_2$ ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean::bounded_page_fault_dram_strictly_dominates_mandatory_attention][bounded_page_fault_dram_strictly_dominates_mandatory_attention]], refuting full-scan $O(N)$ fault fallback in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean::unbounded_full_scan_page_fault_thrashing_refuted][unbounded_full_scan_page_fault_thrashing_refuted]]).
+
+*** 2.2 Priority 2: Typed Dimensional Safety, Two-Sided Spine Conservation & Bellman Latent-Primed =DFlash=
+
+1. *Dimensional Type Discipline (`BEL-0`)*: Wraps conformal risk in `RiskMilliNats` and predictive entropy in `EntropyMilliBits` with outward-rounded monotone conversion (`entropyMilliBitsToUpperMilliNats`), preventing cross-layer unit conflation.
+2. *Two-Sided Spine-Preserving Causal Conservation (`BEL-1`)*: On early MoE exit at `exitLayer < totalLayers`, skipping heavy `Routed-MoE` FFN DRAM reads (`saving (totalLayers - exitLayer) * moeLayerBytes`) while running lightweight SRAM-resident upper `GDN/Conv1D` recurrent updates composes seamlessly with `gdnRoMode = 1` super-depth latent loops to keep `lowerRecurrentSteps = upperRecurrentSteps = kvPos = ropePos = t + 1` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl.lean::two_sided_adaptive_depth_preserves_causal_coordinates][two_sided_adaptive_depth_preserves_causal_coordinates]], refuting naive `LayerSkip` in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl.lean::naive_early_exit_skipping_recurrent_spine_refuted][naive_early_exit_skipping_recurrent_spine_refuted]]).
+3. *Exact Division-Free Bellman Stopping Criterion (`BEL-2`)*: Priming `DFlash` block diffusion with an extra on-chip latent step of SRAM cost $c_{\text{step}}$ strictly lowers amortized wave cost per accepted token if and only if:
+   $$c_{\text{step}} \cdot L_{\text{cur}} < \Delta L \cdot (C_{\text{verify}} + C_{\text{lat}})$$
+   Proved in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl.lean::bellman_latent_primed_dflash_expands_horizon_and_throughput][bellman_latent_primed_dflash_expands_horizon_and_throughput]] and proved tight via no-go refutation [[file:../../dev/proofs/lean/BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl.lean::over_looping_past_bellman_knee_regresses_cost_per_token_refuted][over_looping_past_bellman_knee_regresses_cost_per_token_refuted]].
+
+** 01.11.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-11-30
+:END:
+
+*** Requirement: Gramian-Certified Spectral Fast Path and Bounded Selective Super32 Page-Fault Handling
+:PROPERTIES:
+:ID: kont-rfc-0011-req-1
+:END:
+
+The memory runtime SHALL serve associative queries from $O(1)$ multi-scale spectral SRAM whenever `gramResidualEnergy * vMaxBound <= deltaTol` and otherwise resolve exact recall via bounded `Super32` selective page-in (`<= faultBlocksCap`) without full-context $O(N)$ scans.
+
+**** Scenario: Exact Needle Recall Under Subspace Collision Without Full-Context KV Scan
+- WHEN historical subspace interference produces `gramResidualEnergy * vMaxBound = 90 > deltaTol = 10` across a long-context session
+- THEN the engine SHALL raise an epistemic page fault, fetch only the `<= faultBlocksCap` interval-matched `Super32` slabs, and return exact recall within `deltaTol` at strictly lower DRAM traffic than mandatory Attention.
+
+*** Requirement: Two-Sided Spine-Preserving Adaptive Depth and Bellman Latent-Primed DFlash Stopping
+:PROPERTIES:
+:ID: kont-rfc-0011-req-2
+:END:
+
+Adaptive depth execution SHALL keep `RiskMilliNats` distinct from `EntropyMilliBits`, execute upper recurrent `GDN/Conv1D` spine transitions during sub-depth MoE exit, and halt pre-`DFlash` on-chip latent priming immediately when `sramStepCost * currentAccepted >= marginalTokenGain * (verifyWaveCost + currentLatentCost)`.
+
+**** Scenario: Early MoE Compaction Followed by Bellman-Bounded Latent Priming
+- WHEN turn step $t$ exits MoE FFN weights at layer `24 / 40` and step $t+1$ runs on-chip latent priming until marginal `DFlash` horizon gain drops to `0`
+- THEN `lowerRecurrentSteps == upperRecurrentSteps == kvPos == ropePos` SHALL hold identically across both steps and latent priming SHALL halt at the Bellman knee with zero post-knee cost regression.
+
+** 01.11.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-11-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-7`, `REQ-EDVM-8`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/AttentionAsPageFaultAndSpectralState.lean][AttentionAsPageFaultAndSpectralState.lean]], [[file:../../dev/proofs/lean/BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl.lean][TwoSidedDepthAndBellmanLatentControl.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `APF-1..2`, `BEL-0..2`, and kernel-checked `AlgorithmicRefutation` disproofs `APF-F1a`, `APF-F1b`, `BEL-F2a`, `BEL-F2b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerDeepDiveSpec.lean][BeyondTransformerDeepDiveSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt][beyond_transformer_deep_dive_spec.qnt]]): verifies `invSpectralPageFault` and `invTwoSidedBellmanControl`, killing `neg_pure_ssm_silent_rank_overflow`, `neg_unbounded_full_scan_fault_thrash`, and `neg_layerskip_freezes_upper_recurrent_spine`.
