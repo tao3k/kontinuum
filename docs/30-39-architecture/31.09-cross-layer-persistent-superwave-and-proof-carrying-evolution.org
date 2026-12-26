@@ -60,6 +60,10 @@ single-kernel GPU/NPU stacks (=Triton=, =Python TileLang=, =CUTLASS=, =vLLM=,
 :CUSTOM_ID: jd-31-09-10
 :END:
 
+#+begin_invariant
+Cross-layer Persistent Super-Wave compilation MUST fuse multi-stage decoder layers over one interval-colored multi-pool SRAM arena with zero inter-stage HBM flushes, zero higher-layer imports in =kernel/=, and monotone proof-carrying evolution in =reasoning/evolution/=.
+#+end_invariant
+
 To uphold =RFC-0007 SC-5= 6-layer purity (=KERNEL_IMPORTS_HIGHER = 0=), each
 concern resides in exactly one architectural layer:
 

@@ -47,6 +47,10 @@ and compound each layer—informed by empirical Ascend 910C hardware science fro
 :CUSTOM_ID: jd-31-07-10
 :END:
 
+#+begin_invariant
+Ascend DaVinci lowering MUST explicitly co-schedule decoupled =1 AIC : 2 AIV= spatial pipelines, 5-tier scratchpads (=GM -> L1 -> L0A/L0B -> L0C -> UB=), and balanced =SetFlag=/=WaitFlag= synchronization inside verified =S-Tile-Lang= contracts rather than opaque SIMT operator-by-operator kernel launches.
+#+end_invariant
+
 On NVIDIA GPUs, hardware warp schedulers hide latency dynamically, shared memory
 is unified, CUDA/CUTLASS/FlashAttention are mature, and =vLLM= / =SGLang= can
 achieve strong utilization by orchestrating pre-built C++/CUDA kernels from a

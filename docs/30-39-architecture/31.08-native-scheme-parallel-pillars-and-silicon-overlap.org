@@ -16,7 +16,7 @@
 :CONTRACT_REF: kontinuum.arch-spec.v1
 :SDD_KIND: view
 :SDD_STATUS: accepted
-:SDD_VIEWPOINT: concurrency
+:SDD_VIEWPOINT: runtime
 :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
 :IMPL_INTERFACE: std/cache/lazy-dep-graph.ss::LazyDepGraphBase.
 :LEAN_PROOF: dev/proofs/lean/SchemeParallelPillarsSafety.lean
@@ -46,6 +46,10 @@ execution and MoE expert residency.
 :PROPERTIES:
 :CUSTOM_ID: jd-31-08-10
 :END:
+
+#+begin_invariant
+POO lazy dependency caching (=Std.Cache=), N:M Chase-Lev Actor device pipelining (=Runtime.Concurrency=), and one-shot =SRFI-226= delimited wave multiplexing MUST preserve strict single-layer ownership with zero coarse global locks and zero duplicate thread pools.
+#+end_invariant
 
 Every parallel-computing responsibility belongs to exactly one architectural plane:
 

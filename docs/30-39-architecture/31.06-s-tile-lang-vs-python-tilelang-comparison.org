@@ -43,6 +43,10 @@ repository architecture for contributing shared operators and algorithms.
 :CUSTOM_ID: jd-31-06-10
 :END:
 
+#+begin_invariant
+Every =S-Tile-Lang= operator specification MUST construct homoiconic Scheme S-expression tile IR validated fail-closed against hardware DMA, fractal alignment, and =SetFlag=/=WaitFlag= balance invariants prior to C/device emission, maintaining zero Python/TVM runtime dependencies.
+#+end_invariant
+
 Python TileLang chose Python strictly for *PyTorch ecosystem ergonomics*: ML
 researchers already write training loops in Python, so wrapping a C++ compiler
 (TVM Relax/TIR) behind =@tilelang.jit= and =@T.prim_func= lowers adoption
