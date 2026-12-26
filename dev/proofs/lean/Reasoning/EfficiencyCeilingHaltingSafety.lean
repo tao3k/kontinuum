@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into nineteen cohesive submodules (< 800 LOC each):
+  Modularized into twenty cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -24,6 +24,7 @@
     - `Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus` (Theorems 94-96)
     - `Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus` (Theorems 97-99)
     - `Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDredMaintenanceCalculus` (Theorems 100-102)
+    - `Reasoning.EfficiencyCeilingHalting.DomControlInventoryAndBlindClauseSoundness` (Theorems 103-105)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -44,3 +45,4 @@ import Reasoning.EfficiencyCeilingHalting.BitemporalAscentVersionLatticeAndIncre
 import Reasoning.EfficiencyCeilingHalting.RecursivePyramidalHeterogeneousContextCalculus
 import Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus
 import Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDredMaintenanceCalculus
+import Reasoning.EfficiencyCeilingHalting.DomControlInventoryAndBlindClauseSoundness

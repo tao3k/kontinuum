@@ -18,6 +18,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/types
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/suite-protocol
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/blind-epistemic-dred-ingestor
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-dom-control-extractor
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-trajectory-monoid-index
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/kontinuum-memory-system)
 
@@ -161,4 +162,63 @@
           ;; Exact verbatim `ER` preserved (`Theorem 101b`)
           (check (bench-ci-contains? ctx "We are what we repeatedly do. Excellence, then, is not an act, but a habit.") => #t)
           ;; Zero-fold budget invariant (`oopp_comp = 0`)
-          (check (cdr (assq 'oopp-comp-1-count tel)) => 0))))))
+          (check (cdr (assq 'oopp-comp-1-count tel)) => 0))))
+
+    (test-case "Theorem 104: Blind SW Agg completeness, filler rejection, and Org-framed ingest prompt cap"
+      (let* ((st (make-fresh-blind-dred-store))
+             (s-agg1 (make-ics-memory-bench-session
+                       "sw_s1" "2023/03/01 (Wed) 10:00" 202303011000 3 "tenant_primary" '("win_main") "s1"
+                       '(("user" . "The team meeting is every Monday at 11am. How do you prepare?")) #f 'none))
+             (s-agg2 (make-ics-memory-bench-session
+                       "sw_s2" "2023/03/02 (Thu) 10:00" 202303021000 3 "tenant_primary" '("win_main") "s2"
+                       '(("user" . "Our team's channel is #aurora-dev. Any bots you suggest?")) #f 'none))
+             (s-agg3 (make-ics-memory-bench-session
+                       "sw_s3" "2023/03/03 (Fri) 10:00" 202303031000 3 "tenant_primary" '("win_main") "s3"
+                       '(("user" . "The team's standup format is async written updates in Slack.")) #f 'none))
+             (big-filler (make-ics-memory-bench-session
+                           "filler_huge" "2023/03/04 (Sat) 10:00" 202303041000 3 "tenant_primary" '("win_main") "f1"
+                           (list (cons "user" (string-append "I have a 1500 character Python essay here: "
+                                                             (make-string 1400 #\x))))
+                           #f 'none)))
+        (check (ics-blind-session-epistemic-candidate? s-agg1) => #t)
+        (check (ics-blind-session-epistemic-candidate? big-filler) => #f)
+        (for-each (lambda (s) (ics-blind-dred-ingest-session! st s)) (list s-agg1 s-agg2 s-agg3 big-filler))
+        (let ((ctx (ics-blind-dred-render-context st))
+              (ipr (ics-blind-dred-build-ingest-prompt st big-filler)))
+          (check (bench-ci-contains? ctx "every Monday at 11am") => #t)
+          (check (bench-ci-contains? ctx "#aurora-dev") => #t)
+          (check (bench-ci-contains? ctx "async written updates in Slack") => #t)
+          ;; Theorem 104: Ingest prompt MUST carry native Org `* ` framing & bounded length (< 1600 chars)
+          (check (bench-ci-contains? ipr "* BLIND EPISTEMIC DELTA EXTRACTION") => #t)
+          (check (fx< (string-length ipr) 1600) => #t))))
+
+    (test-case "Theorems 103 & 105: Zero-truncation DOM control groups, closed-world inventory, dual-view split & gotcha boost"
+      (let* ((ax-chrome (string-append
+                          "[295] button 'Add Dashboards to favorites', clickable, visible\n"
+                          "[305] button 'Edit Module Service Catalog', clickable, visible\n"
+                          "[740] button 'Back', clickable, visible\n"
+                          "StaticText 'Back'\n"
+                          "[741] button 'Login as Customer', clickable, visible\n"
+                          "StaticText 'Login as Customer'\n"
+                          "[743] button 'Delete Customer', clickable, visible\n"
+                          "[a806] menuitem 'Closed', visible\n"
+                          "[a807] menuitem 'Incident Mobile', visible\n"
+                          "[a808] menuitem 'Incident Portal', visible\n"
+                          "[a809] menuitem 'My Open Incidents', visible\n"))
+             (ui (ics-lmev2-compact-axtree-lines ax-chrome max-lines: 1200))
+             (inv (ics-lmev2-extract-observed-inventory ui '(toolbar-button dropdown-option)))
+             (inv-txt (ics-lmev2-render-observed-inventory inv))
+             (comp (ics-lmev2-split-comparative-query
+                     "Create Change Request vs Incident. What is the additional button at the top right?")))
+        ;; Chrome navigation boilerplate & duplicate StaticText stripped cleanly
+        (check (let lp ((xs ui)) (if (null? xs) #f (or (bench-ci-contains? (car xs) "to favorites") (lp (cdr xs))))) => #f)
+        (check (let lp ((xs ui)) (if (null? xs) #f (or (bench-ci-contains? (car xs) "Edit Module") (lp (cdr xs))))) => #f)
+        ;; Theorem 103: Ordered toolbar & complete dropdown options preserved verbatim in DOM order
+        (check (bench-ci-contains? inv-txt "Back | Login as Customer | Delete Customer") => #t)
+        (check (bench-ci-contains? inv-txt "Incident Mobile | Incident Portal | My Open Incidents") => #t)
+        ;; Theorem 105b: Comparative query cleanly splits BOTH form anchor lists
+        (check (pair? comp) => #t)
+        (check (member "change" (car comp)) ? values)
+        (check (member "incident" (cdr comp)) ? values)
+        ;; Theorem 93: Gotcha query detection
+        (check (ics-lmev2-detect-gotcha-query? "Is searching for author:{author_name} a good approach?") => #t)))))

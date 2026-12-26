@@ -97,9 +97,11 @@
         ;; Feature 9: Extensible POO/MOP Memory Benchmark Framework (LME-V2 + MEME + Blind Runner + Difficulty Escalators)
         "features/memory-bench/types"
         "features/memory-bench/suite-protocol"
+        "features/memory-bench/lmev2-dom-control-extractor"
         "features/memory-bench/lmev2-trajectory-monoid-index"
         "features/memory-bench/longmemeval-v2-suite"
         "features/memory-bench/meme-suite"
+        "features/memory-bench/blind-epistemic-clause-parser"
         "features/memory-bench/blind-epistemic-dred-ingestor"
         "features/memory-bench/difficulty-escalators"
         "features/memory-bench/kontinuum-memory-system"

@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "id": "dom-control-inventory-blind-clause-103-105",
+  "title": "Refutations 103-105: Mid-Group DOM Clipping, Flat Non-Org Ingest Compression with Partial Agg Recall, and Open-World UI Hallucination",
+  "lean_module": "Kontinuum.Reasoning.EfficiencyCeilingHalting.DomControlInventoryAndBlindClause",
+  "lean_file": "dev/proofs/lean/Reasoning/EfficiencyCeilingHalting/DomControlInventoryAndBlindClauseSoundness.lean",
+  "quint_spec": "dev/proofs/quint/dom_control_inventory_spec.qnt",
+  "refutations": [
+    {
+      "id": "refutation_103_mid_group_clip_witness",
+      "claim_refuted": "Capping per-state AXTree snippets to a fixed 22-line local window preserves ordered toolbar neighbors and complete dropdown option lists.",
+      "witness": {
+        "group_size": 28,
+        "window_cap": 22,
+        "anchor_idx": 20,
+        "neighbor_idx": 23
+      },
+      "remediation_theorems": [
+        "theorem_103a_ordered_control_group_preservation",
+        "theorem_103b_neighbor_between_exact_recovery"
+      ]
+    },
+    {
+      "id": "refutation_104_flat_ingest_partial_agg",
+      "claim_refuted": "Allowing flat non-Org fallback ingest prompts and narrow local declarative templates prevents oopp_comp=1 and achieves 100% Agg recall under filler32k/filler128k.",
+      "witness": {
+        "flat_prompt_tokens": 1723,
+        "oopp_threshold": 1280,
+        "total_active_entities": 3,
+        "parsed_active_entities": 2
+      },
+      "remediation_theorems": [
+        "theorem_104_blind_agg_completeness_and_zero_oopp_comp"
+      ]
+    },
+    {
+      "id": "refutation_105_open_world_hallucination",
+      "claim_refuted": "An LLM reader without an explicit closed-world observed UI inventory reliably abstains on false-premise UI controls.",
+      "witness": {
+        "observed_controls": [101, 102, 103, 104],
+        "queried_control": 999
+      },
+      "remediation_theorems": [
+        "theorem_105a_closed_world_inventory_abstention_sound",
+        "theorem_105b_comparative_dual_view_empty_iff_subset"
+      ]
+    }
+  ]
+}

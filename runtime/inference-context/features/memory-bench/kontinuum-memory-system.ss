@@ -334,8 +334,8 @@
                     (ics-lmev2-query-context
                       (ics-blind-memory-state-lmev2-store st)
                       question
-                      ctx-budget: (min budget 16000)
-                      top-slices: 3)))
+                      ctx-budget: (min budget 2600)
+                      top-slices: 4)))
         (let ((ft (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0))))
           (ics-blind-memory-state-total-query-tokens-set!
             st (+ (ics-blind-memory-state-total-query-tokens st) ft)))

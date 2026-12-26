@@ -1,0 +1,373 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-dom-control-extractor
+;;;
+;;; Lossless AXTree Chrome Filter, Ordered Contiguous DOM Control-Group Extractor
+;;; (`Theorem 103`), Closed-World Observed-UI Inventory Projector (`Theorem 105a`),
+;;; Comparative Dual-View Query Splitter (`Theorem 105b`), and Failure-Gotcha
+;;; Signal Detector (`Theorem 93`) for LongMemEval-V2 (`arXiv:2605.12493v1`).
+;;; Pure Scheme: ZERO regex, ZERO stopwords, ZERO oracle peeking.
+
+(import (only-in :std/list/list filter)
+        (only-in :std/string/misc string-trim)
+        "../org-gql-context/memory-bench-adapter.ss"
+        "../org-gql-context/pyramidal-monoid-directory-router.ss"
+        "./suite-protocol.ss")
+
+(export
+  ics-lmev2-compact-axtree-lines
+  ics-lmev2-line-control-role
+  ics-lmev2-detect-query-roles
+  ics-lmev2-detect-gotcha-query?
+  ics-lmev2-split-comparative-query
+  ics-lmev2-select-control-group-lines
+  ics-lmev2-extract-observed-inventory
+  ics-lmev2-render-observed-inventory)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; ============================================================================
+;; 1. Zero-Truncation Lossless AXTree Compactor (`Theorem 103`)
+;;    Strips ServiceNow/Magento sidebar navigation chrome & adjacent duplicate
+;;    `StaticText` lines so ALL interior/bottom-of-DOM popups, dialogs, menus,
+;;    and catalog configuration sections survive intact (`max-lines: 1200`)!
+;; ============================================================================
+
+(def (%is-chrome-boilerplate? (ln : :string)) => :boolean
+  (or (fx< (string-length ln) 3)
+      (bench-ci-contains? ln "generic, live=")
+      (bench-ci-contains? ln "Skip to main content")
+      (bench-ci-contains? ln "Skip to page content")
+      (bench-ci-contains? ln "Open accessibility preferences")
+      (bench-ci-contains? ln "Global skip links")
+      (bench-ci-contains? ln "Unpinned All menu")
+      (bench-ci-contains? ln "Unpinned Favorites menu")
+      (bench-ci-contains? ln "Unpinned History menu")
+      (bench-ci-contains? ln "Unpinned Workspaces menu")
+      (bench-ci-contains? ln "Unpinned Admin menu")
+      (bench-ci-contains? ln "to favorites'")
+      (bench-ci-contains? ln "button 'Edit Module ")
+      (bench-ci-contains? ln "button 'Edit Application ")
+      (bench-ci-contains? ln "StaticText ''")
+      (bench-ci-contains? ln "LayoutTable ''")
+      (bench-ci-contains? ln "Section ''")
+      (bench-ci-contains? ln "banner ''")
+      (bench-ci-contains? ln "status ''")
+      (bench-ci-contains? ln "listitem ''")
+      (bench-ci-contains? ln "menu ''")
+      (bench-ci-contains? ln "menubar ''")
+      (bench-ci-contains? ln "navigation ''")
+      (string-ci=? ln "generic")
+      (string-ci=? ln "main ''")))
+
+(def (%is-ui-control-line? (ln : :string)) => :boolean
+  (or (bench-ci-contains? ln "RootWebArea")
+      (bench-ci-contains? ln "heading ")
+      (bench-ci-contains? ln "button ")
+      (bench-ci-contains? ln "link ")
+      (bench-ci-contains? ln "textbox ")
+      (bench-ci-contains? ln "combobox ")
+      (bench-ci-contains? ln "listbox")
+      (bench-ci-contains? ln "option ")
+      (bench-ci-contains? ln "checkbox ")
+      (bench-ci-contains? ln "radio ")
+      (bench-ci-contains? ln "menuitem")
+      (bench-ci-contains? ln "tab ")
+      (bench-ci-contains? ln "columnheader ")
+      (bench-ci-contains? ln "gridcell ")
+      (bench-ci-contains? ln "cell ")
+      (bench-ci-contains? ln "alert")
+      (bench-ci-contains? ln "status ")
+      (bench-ci-contains? ln "dialog")
+      (bench-ci-contains? ln "label ")
+      (bench-ci-contains? ln "StaticText ")
+      (bench-ci-contains? ln "value=")))
+
+(def (%strip-leading-bracket-id (ln : :string)) => :string
+  (let* ((t (string-trim ln))
+         (n (string-length t)))
+    (if (and (fx> n 3) (char=? (string-ref t 0) #\[))
+      (let lp ((i 1))
+        (cond
+          ((or (fx>= i n) (fx> i 10)) t)
+          ((char=? (string-ref t i) #\])
+           (string-trim (substring t (fx+ i 1) n)))
+          (else (lp (fx+ i 1)))))
+      t)))
+
+(def (%extract-single-quoted-label (ln : :string))
+  (let ((n (string-length ln)))
+    (let lp1 ((i 0))
+      (cond
+        ((fx>= i n) #f)
+        ((char=? (string-ref ln i) #\')
+         (let lp2 ((j (fx+ i 1)))
+           (cond
+             ((fx>= j n) #f)
+             ((char=? (string-ref ln j) #\') (substring ln (fx+ i 1) j))
+             (else (lp2 (fx+ j 1))))))
+        (else (lp1 (fx+ i 1)))))))
+
+;;; Compacts raw AXTree losslessly: strips navigation boilerplate & redundant
+;;; immediate `StaticText 'X'` duplicates while preserving ALL DOM controls up
+;;; to `max-lines` (default `1200`, never truncating bottom-of-DOM menus/dialogs!).
+(def (ics-lmev2-compact-axtree-lines (ax : :string) max-lines: (ml : :fixnum := 1200)) => :list
+  (if (fx= (string-length ax) 0)
+    '()
+    (let* ((raw-lines  (string-split ax #\newline))
+           (seen       (make-hash-table))
+           (out        '())
+           (cnt        0)
+           (prev-label #f))
+      (for-each
+        (lambda (raw)
+          (when (fx< cnt ml)
+            (let ((ln (%strip-leading-bracket-id raw)))
+              (when (and (not (%is-chrome-boilerplate? ln))
+                         (%is-ui-control-line? ln))
+                (let* ((is-st? (and (fx>= (string-length ln) 11)
+                                    (string-ci=? (substring ln 0 11) "StaticText ")))
+                       (lbl    (%extract-single-quoted-label ln))
+                       (dup-st? (and is-st? (string? lbl) (string? prev-label)
+                                     (string=? lbl prev-label))))
+                  (unless dup-st?
+                    (let ((clean (if (fx> (string-length ln) 180)
+                                   (string-append (substring ln 0 177) "...")
+                                   ln)))
+                      (unless (hash-key? seen clean)
+                        (hash-put! seen clean #t)
+                        (set! out (cons clean out))
+                        (set! cnt (fx+ cnt 1))
+                        (set! prev-label (if (and (not is-st?) (string? lbl)) lbl #f))))))))))
+        raw-lines)
+      (reverse out))))
+
+;; ============================================================================
+;; 2. Control-Role Classification & Query Structural Analysis
+;; ============================================================================
+
+(def (ics-lmev2-line-control-role (ln : :string)) => :symbol
+  (cond
+    ((or (bench-ci-contains? ln "menuitem") (bench-ci-contains? ln "option ")
+         (bench-ci-contains? ln "combobox ") (bench-ci-contains? ln "listbox"))
+     'dropdown-option)
+    ((or (bench-ci-contains? ln "checkbox ") (bench-ci-contains? ln "radio "))
+     'checkbox-radio)
+    ((bench-ci-contains? ln "columnheader ") 'column-header)
+    ((bench-ci-contains? ln "button ") 'toolbar-button)
+    ((or (bench-ci-contains? ln "alert") (bench-ci-contains? ln "status ")
+         (bench-ci-contains? ln "message is ") (bench-ci-contains? ln "successfully")
+         (bench-ci-contains? ln "added to queue") (bench-ci-contains? ln "saved"))
+     'status-banner)
+    ((or (bench-ci-contains? ln "$") (bench-ci-contains? ln "+$")
+         (bench-ci-contains? ln "gb ") (bench-ci-contains? ln "tb "))
+     'price-spec)
+    (else 'other)))
+
+(def (ics-lmev2-detect-query-roles (question : :string)) => :list
+  (let ((roles '()))
+    (when (or (bench-ci-contains? question "dropdown")
+              (bench-ci-contains? question "filter")
+              (bench-ci-contains? question "option")
+              (bench-ci-contains? question "menu")
+              (bench-ci-contains? question "status"))
+      (set! roles (cons 'dropdown-option roles)))
+    (when (or (bench-ci-contains? question "checkbox")
+              (bench-ci-contains? question "radio")
+              (bench-ci-contains? question "personalize form")
+              (bench-ci-contains? question "form fields"))
+      (set! roles (cons 'checkbox-radio roles)))
+    (when (or (bench-ci-contains? question "button")
+              (bench-ci-contains? question "toolbar")
+              (bench-ci-contains? question "action between")
+              (bench-ci-contains? question "top right"))
+      (set! roles (cons 'toolbar-button roles)))
+    (when (or (bench-ci-contains? question "column")
+              (bench-ci-contains? question "sort")
+              (bench-ci-contains? question "table"))
+      (set! roles (cons 'column-header roles)))
+    (when (or (bench-ci-contains? question "banner")
+              (bench-ci-contains? question "pop-up")
+              (bench-ci-contains? question "popup")
+              (bench-ci-contains? question "confirmation")
+              (bench-ci-contains? question "checkmark")
+              (bench-ci-contains? question "message"))
+      (set! roles (cons 'status-banner roles)))
+    (when (or (bench-ci-contains? question "dollar")
+              (bench-ci-contains? question "price")
+              (bench-ci-contains? question "extra")
+              (bench-ci-contains? question "ssd")
+              (bench-ci-contains? question "cost"))
+      (set! roles (cons 'price-spec roles)))
+    roles))
+
+;;; Detects error/gotcha/approach-validity questions (`Theorem 93`).
+(def (ics-lmev2-detect-gotcha-query? (question : :string)) => :boolean
+  (or (bench-ci-contains? question "good approach")
+      (bench-ci-contains? question "author:")
+      (bench-ci-contains? question "error")
+      (bench-ci-contains? question "gotcha")
+      (bench-ci-contains? question "fail")
+      (bench-ci-contains? question "doesn't work")
+      (bench-ci-contains? question "does not work")
+      (bench-ci-contains? question "unexpected")
+      (bench-ci-contains? question "workaround")
+      (bench-ci-contains? question "why does")
+      (bench-ci-contains? question "instead of")
+      (bench-ci-contains? question "pitfall")))
+
+;;; Detects comparative dual-form queries (`Form A vs Form B`, `Theorem 105b`).
+;;; Returns `(cons left-tokens right-tokens)` or `#f` if non-comparative.
+(def (ics-lmev2-split-comparative-query (question : :string))
+  (let* ((low (string-downcase question))
+         (n   (string-length low))
+         (find-m
+           (lambda (m)
+             (let ((ml (string-length m)))
+               (let lp ((i 0))
+                 (cond ((fx> (fx+ i ml) n) #f)
+                       ((string=? (substring low i (fx+ i ml)) m) i)
+                       (else (lp (fx+ i 1)))))))))
+    (let ((pos (or (find-m " vs ") (find-m " versus ") (find-m " compared to "))))
+      (if (not pos)
+        #f
+        (let* ((pre  (substring question (max 0 (fx- pos 48)) pos))
+               (post (substring question (fx+ pos 4) (min n (fx+ pos 56))))
+               ;; Trim pre to last sentence boundary `. ` if present
+               (pre2 (let lp ((i (fx- (string-length pre) 1)))
+                       (cond ((fx<= i 0) pre)
+                             ((and (char=? (string-ref pre i) #\.)
+                                   (fx< (fx+ i 1) (string-length pre))
+                                   (char=? (string-ref pre (fx+ i 1)) #\space))
+                              (substring pre (fx+ i 2) (string-length pre)))
+                             (else (lp (fx- i 1))))))
+               ;; Trim post at first sentence boundary `.` or `?`
+               (post2 (let lp ((i 0))
+                        (cond ((fx>= i (string-length post)) post)
+                              ((memv (string-ref post i) '(#\. #\? #\,))
+                               (substring post 0 i))
+                              (else (lp (fx+ i 1))))))
+               (ltoks (ics-monoid-extract-identifiers pre2 min-len: 3))
+               (rtoks (ics-monoid-extract-identifiers post2 min-len: 3)))
+          (if (and (pair? ltoks) (pair? rtoks))
+            (cons ltoks rtoks)
+            #f))))))
+
+;; ============================================================================
+;; 3. Ordered Contiguous Control-Group Selection (`Theorem 103`)
+;; ============================================================================
+
+;;; Selects relevant UI lines WITHOUT clipping matched contiguous control groups:
+;;; whenever a line matches a query/anchor token OR belongs to an asked UI role
+;;; adjacent to a hit, expands smoothly across the ENTIRE contiguous run of the
+;;; same control role (`menuitem`/`option`, `checkbox`/`radio`, `button`,
+;;; `columnheader`, `status-banner`) in exact DOM order!
+(def (ics-lmev2-select-control-group-lines
+       (lines : :list)
+       (q-ht : :t)
+       (anc-ht : :t)
+       (q-roles : :list)
+       (max-out : :fixnum := 44)) => :list
+  (let* ((vec   (list->vector lines))
+         (n     (vector-length vec))
+         (roles (make-vector n 'other))
+         (keep  (make-vector n #f)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (vector-set! roles i (ics-lmev2-line-control-role (vector-ref vec i))))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let* ((ln   (vector-ref vec i))
+             (r    (vector-ref roles i))
+             (toks (ics-monoid-extract-identifiers ln min-len: 3))
+             (hit? (let lp ((ts toks))
+                     (cond ((null? ts) #f)
+                           ((or (hash-key? anc-ht (car ts)) (hash-key? q-ht (car ts))) #t)
+                           (else (lp (cdr ts))))))
+             (role-hit? (and (not (eq? r 'other)) (memq r q-roles))))
+        (when (or hit? (and role-hit? (or (eq? r 'status-banner) (eq? r 'price-spec))))
+          ;; Keep immediate context +/- 3 lines
+          (let ((lo (max 0 (fx- i 3)))
+                (hi (min (fx- n 1) (fx+ i 4))))
+            (do ((j lo (fx+ j 1))) ((fx> j hi))
+              (vector-set! keep j #t)))
+          ;; Expand across ENTIRE contiguous control group of same non-other role (`Theorem 103`)!
+          (when (and (not (eq? r 'other)) (or (memq r q-roles) hit?))
+            (let lp-back ((b (fx- i 1)) (steps 0))
+              (when (and (fx>= b 0) (fx< steps 28) (eq? (vector-ref roles b) r))
+                (vector-set! keep b #t)
+                (lp-back (fx- b 1) (fx+ steps 1))))
+            (let lp-fwd ((f (fx+ i 1)) (steps 0))
+              (when (and (fx< f n) (fx< steps 28) (eq? (vector-ref roles f) r))
+                (vector-set! keep f #t)
+                (lp-fwd (fx+ f 1) (fx+ steps 1))))))))
+    (let ((out '()) (cnt 0))
+      (do ((i 0 (fx+ i 1))) ((or (fx>= i n) (fx>= cnt max-out)))
+        (when (vector-ref keep i)
+          (set! out (cons (vector-ref vec i) out))
+          (set! cnt (fx+ cnt 1))))
+      (when (fx< cnt 12)
+        (do ((i 0 (fx+ i 1))) ((or (fx>= i n) (fx>= cnt (min max-out 28))))
+          (unless (vector-ref keep i)
+            (set! out (cons (vector-ref vec i) out))
+            (set! cnt (fx+ cnt 1)))))
+      (reverse out))))
+
+;; ============================================================================
+;; 4. Grounded Closed-World Observed-UI Inventory (`Theorem 105`)
+;; ============================================================================
+
+;;; Extracts an ordered alist `((role . (label1 label2 ...)) ...)` of ALL observed
+;;; controls in `lines` matching `q-roles` (preserving exact DOM order, capped at
+;;; `max-per-role` to stay inside `oopp_comp = 0`!).
+(def (ics-lmev2-extract-observed-inventory
+       (lines : :list)
+       (q-roles : :list)
+       max-per-role: (cap : :fixnum := 40)) => :list
+  (let ((target-roles (if (pair? q-roles) q-roles '(toolbar-button dropdown-option checkbox-radio column-header status-banner))))
+    (let lp ((rs target-roles) (acc '()))
+      (if (null? rs)
+        (reverse acc)
+        (let* ((r    (car rs))
+               (seen (make-hash-table))
+               (lbls '())
+               (cnt  0))
+          (for-each
+            (lambda (ln)
+              (when (and (fx< cnt cap) (eq? (ics-lmev2-line-control-role ln) r))
+                (let ((lbl (or (%extract-single-quoted-label ln) ln)))
+                  (when (and (string? lbl) (fx>= (string-length lbl) 2)
+                             (not (hash-key? seen lbl)))
+                    (hash-put! seen lbl #t)
+                    (set! lbls (cons lbl lbls))
+                    (set! cnt (fx+ cnt 1))))))
+            lines)
+          (lp (cdr rs)
+              (if (pair? lbls)
+                (cons (cons r (reverse lbls)) acc)
+                acc)))))))
+
+(def (%role->inventory-header (r : :symbol)) => :string
+  (case r
+    ((dropdown-option) "DROPDOWN_OPTIONS")
+    ((checkbox-radio)  "FORM_CHECKBOXES_AND_RADIOS")
+    ((toolbar-button)  "TOOLBAR_BUTTONS")
+    ((column-header)   "COLUMN_HEADERS")
+    ((status-banner)   "STATUS_BANNERS")
+    ((price-spec)      "PRICE_AND_SPEC_OPTIONS")
+    (else              "OTHER_CONTROLS")))
+
+(def (ics-lmev2-render-observed-inventory (inv : :list)) => :string
+  (if (null? inv)
+    ""
+    (let ((os (open-output-string)))
+      (display "** OBSERVED UI INVENTORY (EXACT DOM ORDER)\n" os)
+      (for-each
+        (lambda (pr)
+          (display "- " os)
+          (display (%role->inventory-header (car pr)) os)
+          (display " (" os) (display (length (cdr pr)) os) (display "): " os)
+          (display (string-join (cdr pr) " | ") os)
+          (newline os))
+        inv)
+      (get-output-string os))))

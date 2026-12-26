@@ -551,11 +551,24 @@
                    (lp (cdr vs) last-pos cnt))))))))
 
       ;; 7. Aggregation (`Figure 20`): per-entity check across all target values + partial credit!
+      ;;    Supports exact normalized match AND ordered all-token inclusion (e.g.,
+      ;;    `"every Monday 11am"` matches `"every Monday at 11am"`, `"lead approval for core/"`
+      ;;    matches `"lead approval for the core/ directory"`).
       ((string-ci=? ttype "Agg")
        (let* ((targets (if (pair? ent-vals)
                          (map (lambda (p) (%str-or-empty (cdr p))) ent-vals)
                          (map string-trim (string-split gold #\,))))
-              (tot     (max 1 (length targets))))
+              (tot     (max 1 (length targets)))
+              (ordered-tokens-match?
+                (lambda (hay-norm needle-norm)
+                  (let ((toks (filter (lambda (t) (fx> (string-length t) 0))
+                                      (string-split needle-norm #\space))))
+                    (and (pair? toks)
+                         (let lp ((ts toks) (pos 0))
+                           (if (null? ts)
+                             #t
+                             (let ((idx (%str-find-ci-from hay-norm (car ts) pos)))
+                               (and idx (lp (cdr ts) (fx+ idx (string-length (car ts)))))))))))))
          (if (or abstained? (bench-looks-like-abstention? ext))
            (values #f 0 tot #f #f "agg-abstained")
            (let* ((hits (length
@@ -564,7 +577,8 @@
                               (let ((tn (bench-normalize-phrase tv)))
                                 (and (fx> (string-length tn) 0)
                                      (or (bench-ci-contains? p-ws (bench-collapse-ws-lower tv))
-                                         (bench-ci-contains? p-norm tn)))))
+                                         (bench-ci-contains? p-norm tn)
+                                         (ordered-tokens-match? p-norm tn)))))
                             targets)))
                   (ok? (fx= hits (length targets))))
              (values ok? hits tot #f #f

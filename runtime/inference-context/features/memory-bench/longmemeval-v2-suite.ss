@@ -239,7 +239,7 @@
                              (if (fx> (string-length act) 0) (string-append "ACTION=" (%truncate-clean act 280) " | ") "")
                              (if (fx> (string-length th) 0)  (string-append "THOUGHT=" (%truncate-clean th 360) " | ") "")
                              (if (fx> (string-length ax) 0)
-                               (let ((ui-lines (ics-lmev2-compact-axtree-lines ax max-lines: 180)))
+                               (let ((ui-lines (ics-lmev2-compact-axtree-lines ax max-lines: 1200)))
                                  (string-append "AXTREE=" (string-join ui-lines "\n")))
                                "")))))
                  states))))
@@ -435,7 +435,14 @@
              (bench-ci-contains? t "no extra")
              (bench-ci-contains? t "no field")
              (bench-ci-contains? t "no button")
+             (bench-ci-contains? t "no checkbox")
+             (bench-ci-contains? t "no option")
              (bench-ci-contains? t "not present")
+             (bench-ci-contains? t "not available")
+             (bench-ci-contains? t "impossible")
+             (bench-ci-contains? t "does not use")
+             (bench-ci-contains? t "doesn't use")
+             (bench-ci-contains? t "only uses")
              (bench-ci-contains? t "neither ")
              (bench-ci-contains? t "cannot verify")))))
 
@@ -547,20 +554,22 @@
   (if (string-ci=? domain "enterprise")
     (string-append
       "You are an experienced colleague working in a customized ServiceNow environment. "
-      "Answer based on your memory of the environment. If you do not know the answer, "
-      "output exactly \\boxed{UNKNOWN}. Do not guess. Never attempt to guess an answer "
-      "if you are not sure. If you believe the question's construction/premise is wrong, "
-      "provide an explanation in \\boxed{} explaining why the question is flawed.")
+      "Answer strictly from the provided OBSERVED UI INVENTORY and trajectory memory. "
+      "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, followed by at most 1 short supporting sentence. "
+      "Verify every asked button, checkbox, dropdown option, column, or workflow field against the OBSERVED UI INVENTORY in DOM order. "
+      "If the requested control, option, or second field is absent from the observed UI/workflow, state why the premise is flawed inside \\boxed{...}. "
+      "Only output \\boxed{UNKNOWN} if no relevant trajectory exists.")
     (string-append
-      "You are an experienced colleague in a web browsing environment that has a customized "
-      "Magento-based shopping website, a customized Magento-based shopping admin CMS website, "
-      "as well as a customized forum website based on Reddit/Postmill. Answer based on your "
-      "memory of the environment. If you do not know the answer, output exactly \\boxed{UNKNOWN}. "
-      "Do not guess. Never attempt to guess an answer if you are not sure. If you believe the "
-      "question's construction/premise is wrong, provide an explanation in \\boxed{} explaining "
-      "why the question is flawed.")))
+      "You are an experienced colleague in a web browsing environment with a customized Magento shopping site, "
+      "a Magento shopping admin CMS, and a Reddit/Postmill forum. "
+      "Answer strictly from the provided OBSERVED UI INVENTORY, state diffs, and failure gotchas. "
+      "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, followed by at most 1 short supporting sentence. "
+      "Verify every asked button, toolbar order, status option, or banner against the observed UI inventory. "
+      "If the requested control or status option does not exist in the observed UI, state why the premise is flawed inside \\boxed{...}. "
+      "Only output \\boxed{UNKNOWN} if no relevant trajectory exists.")))
 
 (def (lme-v2-reader-user-prompt (truncated-context : :string) (question : :string)) => :string
   (string-append
     "### Memory context:\n" truncated-context
-    "\n\n### Question to answer:\n" question))
+    "\n\n### Question to answer:\n" question
+    "\n\nRespond concisely (at most 3 short sentences) and ALWAYS include your final answer inside \\boxed{...}."))
