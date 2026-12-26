@@ -8,6 +8,8 @@
   ],
   "main": "epistemic_fabric_governor_spec",
   "sources": [
+    "std/algorithms/epistemic-fabric-store.ss",
+    "std/algorithms/epistemic-fabric-admission.ss",
     "std/algorithms/epistemic-fabric-governor.ss"
   ],
   "implArgs": [

@@ -143,6 +143,8 @@
         "epistemic-decision-collapse"
         "epistemic-decision-packstore"
         "epistemic-fabric-codec"
+        "epistemic-fabric-store"
+        "epistemic-fabric-admission"
         "epistemic-fabric-governor"
         "epistemic-frontier-kernels"
         "epistemic-governor"
