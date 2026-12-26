@@ -7,6 +7,7 @@ import QuintProjection.ActorOffheapLanePipelineSpec
 import QuintProjection.ActorTransportWireDirectReplySpec
 import QuintProjection.UniversalStagingRingFabricSpec
 import QuintProjection.FabricBackendsAndOneshotSpec
+import QuintProjection.BeyondTransformerEdvmSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -58,6 +59,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt"
       "fabric_backends_and_oneshot_positive"
-      (fun _ => FabricBackendsAndOneshot.artifact) ]
+      (fun _ => FabricBackendsAndOneshot.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_edvm_spec.qnt"
+      "beyond_transformer_edvm_positive"
+      (fun _ => BeyondTransformerEdvm.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

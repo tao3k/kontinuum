@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.10 RFC-0010: Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.10 RFC-0010: Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0010
+:CUSTOM_ID: jd-01-10
+:JD_AREA: 00-09
+:JD_ID: 01.10
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_edvm_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_PLASTICITY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
+- PEER_SPACETIME_RFC :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
+- STAGING_RING_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02][48.02 Layer-4 Universal Staging Ring & Thin C ABI]]
+- SUPERWAVE_ARCH :: [[file:../30-39-architecture/31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09][31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution]]
+- LEAN_ROUTER_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe][cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe]]
+- LEAN_SELECTIVE_RECERT :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::edvm_online_superwave_evolution_selective_recertification][edvm_online_superwave_evolution_selective_recertification]]
+:END:
+
+Calibrates Dimensions IV and V of Kontinuum's Beyond-Transformer *Epistemic Dynamical Virtual Machine (EDVM)*: enabling heterogeneous neural architectures (`Pure-SSM / Mamba`, `Hybrid GDN + MoE`, `Diffusion-Drafter`, `Neuro-Symbolic Verifier`) across macOS TB5 `librdma`, Linux RoCEv2/IB `libibverbs`, and Huawei Ascend DaVinci P2P to collaborate over the `32 MiB` Universal Staging Ring without hidden-dimension or KV-layout coupling, while online `S-Tile-Lang` Ordered-Spine `0-ULP` E-Graph synthesis evolves Super-Wave kernels with `LeanPoo` `O(1)` selective proof recertification.
+
+** 01.10.10 Core Thesis: Breaking Homogeneous KV/Hidden-State Lock-In and Static C++/Python Kernel Libraries
+:PROPERTIES:
+:CUSTOM_ID: jd-01-10-10
+:END:
+
+#+begin_invariant
+Cross-node epistemic federation over the =32 MiB= Universal Staging Ring MUST remain strictly hidden-dimension-agnostic — routing =Bucket-0 (4 KiB)= token-tree grafts only across matching =vocab_digest= peers and auto-elevating cross-tokenizer peers to =Bucket-1 (64 KiB)= canonical UTF-8 / =Thought-Graph-AST= / =:gerbil-ascent= Lemma Cartridges with saturated multi-hop tropical risk conservation; online =S-Tile-Lang= Super-Wave evolution MUST preserve Ordered-Spine =0-ULP= reduction semantics and selectively recertify only touched =LeanPoo= obligations.
+#+end_invariant
+
+Mainstream disaggregated inference stacks (`Mooncake`, `Dynamo`, `vLLM P/D`, `EAGLE`) ship raw KV tensors or hidden states across the network, locking every node in a cluster to the *exact same model family, layer count, and hidden dimension* ($H_A = H_B$), while relying on static, hand-authored C++/CUDA/Triton operator libraries that lag behind novel Beyond-Transformer recurrences. Formal falsification uncovers two subtle distributed hazards that RFC-0010 closes:
+
+1. *Cross-Tokenizer Raw Token-ID Corruption vs False Hidden-Dim Rejection (=EDVM-F4a=)*: Requiring $H_A = H_B$ needlessly blocks cross-architecture grafting (e.g. a lightweight `Pure-SSM` $H = 1536$ node drafting for a `Hybrid-MoE` $H = 4096$ node sharing the same tokenizer), whereas blindly transmitting `284B` `Bucket-0` token-ID grafts across distinct tokenizers ($\text{vocab\_digest}_A \neq \text{vocab\_digest}_B$) silently corrupts target decoding.
+2. *Multi-Hop Conformal Risk Laundering (=EDVM-F4b=)*: If node $B$ imports a peer lemma from node $A$ ($r_A = 70 \le 105\text{ mnats}$) and resets imported risk to $0$ before adding its own step ($r_B = 65 \le 105\text{ mnats}$), cumulative multi-hop hallucination risk ($70 + 65 + 5 = 140 > 105\text{ mnats}$) bypasses Constitutional Law 3.
+
+** 01.10.20 Two-Tier Cross-Architecture Routing, Tropical Risk Conservation & LeanPoo Selective Recertification
+:PROPERTIES:
+:CUSTOM_ID: jd-01-10-20
+:END:
+
+*** 2.1 High-Leverage Calibration 4a: Hidden-Dimension-Free Two-Tier Staging Ring Protocol
+
+Over the `32 MiB` zero-pinning Universal Staging Ring (`64B` `KWAV` idempotent header + 4 fixed-size buckets), `routeCrossArchFederation` decouples epistemic transfer completely from backbone hidden dimensions ($H_A, H_B$):
+- *Tier-0 Same-Tokenizer Fast Path ($\text{vocab\_digest}_A = \text{vocab\_digest}_B$)*: Routes $\le 4032\text{ B}$ (typically `284B`) token-tree grafts + expert-prefetch hints in **Bucket 0 (`4 KiB`)** even when $H_A \neq H_B$ (`Pure-SSM -> Hybrid-MoE`), eliminating `64 KiB` hidden-state payloads (`228x` wire reduction).
+- *Tier-1 Cross-Tokenizer Epistemic Path ($\text{vocab\_digest}_A \neq \text{vocab\_digest}_B$)*: Automatically elevates to **Bucket 1 (`64 KiB`, $\le 65,472\text{ B}$)** carrying canonical UTF-8 / `Thought-Graph-AST` / `:gerbil-ascent` proof-carrying Lemma Cartridges — zero cross-tokenizer ID corruption ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe][cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe]], refuting vocab-blind grafting in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::unverified_raw_token_graft_across_mismatched_vocab_refuted][unverified_raw_token_graft_across_mismatched_vocab_refuted]]).
+- *Intra-Architecture State Takeover*: `Bucket 2 (1 MiB)` and `Bucket 3 (8 MiB)` Ping-Pong slots remain dedicated to same-model compressed PD capsules and `SIGKILL`-atomic quaternary $\Sigma_c^{(4)}$ takeover.
+
+*** 2.2 High-Leverage Calibration 4b: Multi-Hop Tropical Risk-Semiring Conservation
+
+Every federated hop composes 60-bit milli-nat conformal risk monotonically over $\mathcal{S}_{\text{risk}}^{(60)} = (\mathbb{N} \cup \{\top_{60}\}, \min, +_{\text{sat}})$:
+$$r_{\text{out}} = \min\!\big(\top_{60},\; r_{\text{imported}} + r_{\text{local}} + r_{\text{x-silicon}}\big)$$
+Before Plane A memory is touched, `KWAV` boundary verification enforces $r_{\text{out}} \le \tau_{\text{cert}}$ (`105 mnats`), preventing arbitrary $k$-hop heterogeneous meshes from laundering sub-threshold hallucinations ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::multihop_tropical_risk_monotone_and_non_laundering][multihop_tropical_risk_monotone_and_non_laundering]], refuting per-hop risk reset in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::multihop_risk_reset_launders_hallucination_refuted][multihop_risk_reset_launders_hallucination_refuted]]).
+
+*** 2.3 Dimension V: Homoiconic =S-Tile-Lang= Ordered-Spine =0-ULP= E-Graph & =LeanPoo= Selective Recertification
+
+Because `S-Tile-Lang` represents GPU/AMX/Ascend-Cube tile pipelines as pure Scheme S-expressions lowered across the sealed 13-symbol blind actuator boundary:
+1. *Ordered-Spine `0-ULP` Super-Wave Evolution*: Background `TileCrucible` equality saturation fuses novel `GDN + Attention + Rank-r TTT Epilogue + MoE` layer graphs into persistent Super-Waves strictly when `orderedSpine0Ulp = true`, $0 < W_{\text{cand}} < W_{\text{base}}$, and SRAM fits hardware caps ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::ordered_spine_egraph_rewrite_preserves_0ulp_and_reduces_waves][ordered_spine_egraph_rewrite_preserves_0ulp_and_reduces_waves]]).
+2. *5-Dimension `LeanPoo` ProofObject & `O(1)` Selective Recertification*: Assembling all five EDVM dimensions under deterministic C3 MRO (`edvmHierarchy`) and orthogonal `Obligation` slots (`EdvmSlot`) ensures hot-patching `.evolvedWaves` (or `.tttRank`) via `LeanPoo.Proof.closePending` re-verifies **only 1 of 5 obligations**, framing the remaining four dimensions with zero global proof rebuild ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::edvm_online_superwave_evolution_selective_recertification][edvm_online_superwave_evolution_selective_recertification]] and [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::edvm_online_ttt_rank_patch_selective_recertification][edvm_online_ttt_rank_patch_selective_recertification]]).
+
+** 01.10.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-10-30
+:END:
+
+*** Requirement: Hidden-Dimension-Free Two-Tier Cross-Architecture Staging Routing and Multi-Hop Risk Conservation
+:PROPERTIES:
+:ID: kont-rfc-0010-req-1
+:END:
+
+The federation router SHALL admit `Bucket-0` token-tree grafts across heterogeneous hidden dimensions when `vocab_digest` matches, auto-elevate cross-tokenizer peers to `Bucket-1` canonical AST/`:gerbil-ascent` Lemma Cartridges, and enforce saturated multi-hop conformal risk conservation at the `32 MiB` staging boundary.
+
+**** Scenario: Cross-Tokenizer Pure-SSM to Hybrid-MoE Gossip Under Multi-Hop Risk Gate
+- WHEN a `Pure-SSM` node ($H_A = 1536, \text{vocab} = 101$) forwards a derived lemma to a `Hybrid-MoE` node ($H_B = 4096, \text{vocab} = 202$) and a two-hop chain accumulates $70 + 65 + 5 = 140 > 105$ milli-nats
+- THEN the valid cross-tokenizer lemma ($R^{\text{LCB}} \le 105$) SHALL auto-elevate to `Bucket-1` (`0` raw token-ID mismatch) while the `140`-mnat two-hop chain SHALL be rejected fail-closed at the staging ring before touching Plane A.
+
+*** Requirement: Ordered-Spine 0-ULP Super-Wave Evolution with LeanPoo Selective Recertification
+:PROPERTIES:
+:ID: kont-rfc-0010-req-2
+:END:
+
+Online `S-Tile-Lang` Super-Wave kernel evolution SHALL preserve floating-point reduction spine ordering (`Audit0ULP`), strictly reduce wave launches within SRAM bounds, and recertify only touched `LeanPoo` obligations via `LeanPoo.Proof.closePending`.
+
+**** Scenario: Hot-Swapping a Fused Super-Wave Schedule Without Global Proof Rebuild
+- WHEN `TileCrucible` synthesizes an Ordered-Spine `0-ULP` Super-Wave reducing dispatches from `8` to `2` waves and patches `.evolvedWaves`
+- THEN `LeanPoo.Proof.closePending` SHALL discharge `oblDim5SelfEvolvingSuperWave` alone while framing Dimensions I–IV untouched.
+
+** 01.10.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-10-40
+:END:
+
+- *Lean 4 Mechanized Proofs, C3 Prototype MRO & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean][CrossArchFederationAndSelfEvolution.lean]] & [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe`, `multihop_tropical_risk_monotone_and_non_laundering`, `ordered_spine_egraph_rewrite_preserves_0ulp_and_reduces_waves`, `edvm_universal_certificate`, `edvm_online_superwave_evolution_selective_recertification`, `edvm_online_ttt_rank_patch_selective_recertification`, `#guard` C3 MRO parity on `edvmHierarchy`, and constructive disproofs `unverified_raw_token_graft_across_mismatched_vocab_refuted` (`EDVM-F4a`) and `multihop_risk_reset_launders_hallucination_refuted` (`EDVM-F4b`).
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerEdvmSpec.lean][BeyondTransformerEdvmSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_edvm_spec.qnt][beyond_transformer_edvm_spec.qnt]]): verifies `invCrossArchAndSelfEvolution` and kills oracle-preserving mutants `neg_cross_vocab_raw_token_graft_admitted` and `neg_multihop_gossip_launders_conformal_risk`.

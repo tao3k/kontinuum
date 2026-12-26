@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.08 RFC-0008: Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.08 RFC-0008: Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0008
+:CUSTOM_ID: jd-01-08
+:JD_AREA: 00-09
+:JD_ID: 01.08
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_edvm_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_MVCC_RFC :: [[id:kont-rfc-0004][01.04 RFC-0004 Beyond-Transformer Epistemic MVCC Axioms]]
+- PEER_SPACETIME_RFC :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_FEDERATION_RFC :: [[id:kont-rfc-0010][01.10 RFC-0010 Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon]]
+- EMMU_SPEC_SECTION :: [[file:../40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org::#jd-41-05-10][41.05.10 Super32 & Chunked-WY GDN]]
+- LEAN_SEMIGROUP_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::quaternary_semigroup_associative][quaternary_semigroup_associative]]
+- LEAN_REFUTATION_F1A :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::unisolated_ttt_taints_orthogonal_excision_refuted][unisolated_ttt_taints_orthogonal_excision_refuted]]
+- LEAN_REFUTATION_F1B :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::uncertified_ttt_self_poisoning_refuted][uncertified_ttt_self_poisoning_refuted]]
+:END:
+
+Calibrates Dimension I of Kontinuum's Beyond-Transformer *Epistemic Dynamical Virtual Machine (EDVM)*, elevating the ternary Markov cut-set $\Sigma_c = (S_c^{\text{rec}}, R_c^{\text{conv}}, \mathcal{T}_c^{\text{emuu}})$ of [[file:01.04-beyond-transformer-epistemic-mvcc-axioms.org][RFC-0004]] into a right-affine *Quaternary State Semigroup* $\Sigma_c^{(4)}$ that unifies linear state-space compression (`GDN` / `Mamba-3` / `GLA`), exact sliding/sparse causal memory (`EMUU-KV`), and transactionally isolated Test-Time Training / Neural Memory (`Titans` / `TTT-MLP` / Low-Rank Fast-Weights).
+
+** 01.08.10 Core Thesis: Defeating Both "Everything is Transformer" Append-Only Tape and Unchecked Continual TTT Self-Poisoning
+:PROPERTIES:
+:CUSTOM_ID: jd-01-08-10
+:END:
+
+#+begin_invariant
+Every reasoning cut $c$ in the Epistemic Dynamical Virtual Machine MUST govern the indivisible quaternary state $\Sigma_c^{(4)} = (S_c^{\text{fast}}, R_c^{\text{conv}}, \mathcal{T}_c^{\text{emuu}}, \Delta \Theta_c^{\text{TTT}})$ under Turn/Cone Snapshot Isolation (=SI-Plasticity=) and an ACID Conformal Consolidation Firewall ($R^{\text{LCB}} \le 105\text{ mnats} \land \mathcal{D}_{\text{ASCENT}} \not\vdash \bot$), guaranteeing =State-0-ULP= non-chronological causal excision and zero persistent fast-weight self-poisoning.
+#+end_invariant
+
+Mainstream inference engines (=vLLM=, =SGLang=, =TensorRT-LLM=) remain trapped in the *"Everything is Transformer"* paradigm where all working memory is an append-only $O(N)$ token KV tape with frozen parameters ($\Delta \Theta \equiv 0$). Conversely, recent academic Beyond-Transformer proposals (=Titans=, =TTT=, =Mirage/Mamba= continual fast-weight updates) mutate fast weights $\Theta_t = \Theta_{t-1} - \eta \nabla \ell_t$ *in-place* along a single irreversible stream, introducing three fatal systems and mathematical failures exposed by formal falsification:
+
+1. *Orthogonal Subgoal Parameter Taint (=EDVM-F1a=)*: When subgoal $G_1$ mutates $\Delta \Theta_{G_1}^{\text{TTT}}$ in-place before causally orthogonal subgoal $G_2$ ($G_1 \perp G_2$) computes its Chunked-WY summary $\mathcal{U}_{G_2}(\Theta_0 + \Delta \Theta_{G_1})$, any subsequent `:gerbil-ascent` contradiction on $G_1$ cannot be non-chronologically excised without invalidating $G_2$ — violating =State-0-ULP= even if $S_{G_1}^{\text{fast}}$ is rolled back.
+2. *Persistent Memory Self-Poisoning (=EDVM-F1b=)*: Folding unverified or high-risk neural gradient steps ($R^{\text{LCB}} > 105\text{ mnats}$ or open-world negation without `CompletenessWitness`) into session/cartridge weights permanently corrupts future turns.
+3. *Multi-Cone / Multi-Tenant MIMO Weight-Bandwidth Explosion*: Per-branch dense fast-weight mutation ($B \cdot D^2$ reads per layer) destroys weight-sharing arithmetic intensity across concurrent `M-Cone` branches and multi-tenant batches.
+
+** 01.08.20 Quaternary State Semigroup, SI-Plasticity & Rank-r MIMO Epilogue Lever
+:PROPERTIES:
+:CUSTOM_ID: jd-01-08-20
+:END:
+
+*** 2.1 Right-Affine Quaternary State Semigroup $\Sigma_c^{(4)}$
+
+At every `SRFI-226` continuation cut or subgoal boundary $c$, state transitions act via associative right-affine operators $\mathcal{F}_k = (\alpha_k, u_k, \rho_k^{\text{conv}}, \delta_k^{\text{emuu}}, \Delta \Theta_k^{\text{TTT}})$ on $\Sigma_c^{(4)} = (S_c^{\text{fast}}, R_c^{\text{conv}}, \mathcal{T}_c^{\text{emuu}}, \Theta_c^{\text{TTT}})$:
+$$\mathcal{F}_2 \circ \mathcal{F}_1 = \Big(\alpha_2 \alpha_1,\; \alpha_2 u_1 + u_2,\; \rho_2^{\text{conv}} \triangleright \rho_1^{\text{conv}},\; \delta_1^{\text{emuu}} + \delta_2^{\text{emuu}},\; \Delta \Theta_1^{\text{TTT}} + \Delta \Theta_2^{\text{TTT}}\Big)$$
+Proved strictly associative and action-homomorphic in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::quaternary_semigroup_associative][quaternary_semigroup_associative]] and [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::quaternary_semigroup_action_homomorphism][quaternary_semigroup_action_homomorphism]].
+
+*** 2.2 High-Leverage Calibration 1a: =SI-Plasticity= Preserves Non-Chronological Causal Excision
+
+Under *Turn/Cone Snapshot Isolation (=SI-Plasticity=)*, uncommitted test-time plasticity $\Delta \Theta_{G_k}^{\text{TTT}}$ remains private to subgoal cone $\text{Cone}^+(G_k)$ in SRAM/CoW scratch slabs until quiescent `:gerbil-ascent` commit:
+- Every causally orthogonal subgoal $G_2$ ($G_1 \perp G_2$) evaluates against the last ACID-committed epoch $\Theta_{\text{committed}}$.
+- If `:gerbil-ascent` detects `UNSAT` on $G_1$, excising $\text{Cone}^+(G_1)$ discards $\Delta \Theta_{G_1}^{\text{TTT}}$ in $O(1)$ (`0` byte copy) while $G_2$'s Chunked-WY summary remains bit-exact (`0` parameter taint, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::si_plasticity_orthogonal_excision_zero_taint][si_plasticity_orthogonal_excision_zero_taint]]).
+- Naive in-place TTT (`snapshotIsolated = false`) is constructively disproved in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::unisolated_ttt_taints_orthogonal_excision_refuted][unisolated_ttt_taints_orthogonal_excision_refuted]] (`leanpoo.counterexample.v1` witness `edvmF1aWitness`).
+
+*** 2.3 High-Leverage Calibration 1b: ACID Conformal Consolidation Firewall
+
+Candidate plasticity $\Delta \Theta_{\text{cand}}^{\text{TTT}}$ graduates into persistent session or A/B `PackStore` Cartridge memory *if and only if*:
+$$\neg \text{ascentUnsat} \;\land\; \text{completenessOk} \;\land\; R^{\text{LCB}} \le \tau_{\text{cert}}\; (105\text{ mnats})$$
+Any violation leaves $\Theta_{\text{committed}}$ untouched ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::acid_ttt_consolidation_firewall_sound][acid_ttt_consolidation_firewall_sound]]), refuting unchecked continual-TTT self-poisoning ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::uncertified_ttt_self_poisoning_refuted][uncertified_ttt_self_poisoning_refuted]]).
+
+*** 2.4 High-Leverage Calibration 1c: Rank-$r$ LoRA-TTT Epilogue Leverage Across Multi-Cone MIMO
+
+Factoring cone/session plasticity as $\Delta \Theta_b^{\text{TTT}} = U_b V_b^\top$ ($\operatorname{rank} = r$, $4r < D$) transforms per-branch forward evaluation into a shared-base MIMO projection plus an in-SRAM epilogue $y_b = W_0 x_b + U_b (V_b^\top x_b)$:
+- Single-branch delta footprint shrinks by exact factor $\frac{D^2}{2rD} = \frac{D}{2r}$ (e.g., =256x= at $D = 4096, r = 8$, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::single_branch_ttt_delta_leverage_ratio][single_branch_ttt_delta_leverage_ratio]]).
+- Across ANY $B \ge 2$ concurrent cones/tenants with $4r < D$, total weight elements read satisfy $D^2 + 2BrD < B D^2$ without hardcoded dimension constants ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean::rank_r_epilogue_strictly_beats_per_branch_dense][rank_r_epilogue_strictly_beats_per_branch_dense]]).
+
+** 01.08.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-08-30
+:END:
+
+*** Requirement: Snapshot-Isolated Quaternary Plasticity and Untainted Causal Excision
+:PROPERTIES:
+:ID: kont-rfc-0008-req-1
+:END:
+
+The inference engine SHALL isolate uncommitted $\Delta \Theta_{G_k}^{\text{TTT}}$ deltas per causal cone until ACID certification so non-chronological excision of contradicted subgoals preserves =State-0-ULP= on all causally orthogonal subgoals.
+
+**** Scenario: Excising a Contradicted Subgoal Without Tainting Orthogonal Sibling WY State
+- WHEN subgoals $G_1 \perp G_2$ execute concurrently with $G_1$ staging private $\Delta \Theta_{G_1}^{\text{TTT}}$ and `:gerbil-ascent` subsequently refutes $G_1$ (`UNSAT`)
+- THEN excising $G_1$ SHALL discard $\Delta \Theta_{G_1}^{\text{TTT}}$ in $O(1)$ and preserve $G_2$'s Chunked-WY operator output bit-identically to a clean execution where $G_1$ never ran.
+
+*** Requirement: ACID Conformal Risk Firewall and Shared-Base Rank-r MIMO Epilogue
+:PROPERTIES:
+:ID: kont-rfc-0008-req-2
+:END:
+
+Test-time plasticity commits SHALL be rejected fail-closed whenever `:gerbil-ascent` detects contradiction, lacks open-world completeness, or exceeds the conformal risk ceiling ($R^{\text{LCB}} > \tau_{\text{cert}}$), and admitted deltas SHALL execute as rank-$r$ ($4r < D$) post-projection epilogues over a single shared read-only base weight tile.
+
+**** Scenario: Blocking High-Risk Hallucinated Gradient Consolidation Across Multi-Cone Batch
+- WHEN a candidate TTT update carries $R^{\text{LCB}} = 140 > 105$ milli-nats alongside $B \ge 2$ active `M-Cone` branches sharing base dimension $D > 4r$
+- THEN the ACID gate SHALL reject persistent consolidation (`poisonedWeightCommits = 0`) while active MIMO waves share one $D \times D$ base weight read plus $2BrD$ SRAM epilogue reads.
+
+** 01.08.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-08-40
+:END:
+
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean][QuaternaryStateAndAcidPlasticity.lean]] & umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `quaternary_semigroup_action_homomorphism`, `quaternary_semigroup_associative`, `si_plasticity_orthogonal_excision_zero_taint`, `acid_ttt_consolidation_firewall_sound`, `single_branch_ttt_delta_leverage_ratio`, `rank_r_epilogue_strictly_beats_per_branch_dense`, and kernel-checked `LeanPoo.Verification.AlgorithmicRefutation` disproofs `unisolated_ttt_taints_orthogonal_excision_refuted` (`EDVM-F1a`) and `uncertified_ttt_self_poisoning_refuted` (`EDVM-F1b`).
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerEdvmSpec.lean][BeyondTransformerEdvmSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_edvm_spec.qnt][beyond_transformer_edvm_spec.qnt]]): verifies `invQuaternaryAcidPlasticity` across positive multi-step lifecycles and kills oracle-preserving mutants `neg_unisolated_ttt_taints_orthogonal_wy` and `neg_hallucinated_ttt_commits_above_105mnats`.
