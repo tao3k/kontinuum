@@ -316,6 +316,48 @@
       (ics-blind-dred-store-base-facts st))
     (reverse out)))
 
+(def (%active-fact-semantic-group (ent : :string)) => :string
+  (let ((e (string-downcase ent)))
+    (cond
+      ((or (member e '("team lead" "team channel" "team meeting" "standup format"
+                       "escalation contact" "onboarding guide" "documentation url"))
+           (bench-ci-contains? e "channel")
+           (bench-ci-contains? e "meeting")
+           (bench-ci-contains? e "standup"))
+       "Team & Coordination")
+      ((or (member e '("code review policy" "test coverage target" "design system"
+                       "testing framework" "test command"))
+           (bench-ci-contains? e "code review")
+           (bench-ci-contains? e "coverage")
+           (bench-ci-contains? e "design system"))
+       "Code Quality & Engineering Standards")
+      ((or (member e '("release cadence" "branching strategy" "default branch"
+                       "changelog" "sprint deadline"))
+           (bench-ci-contains? e "release")
+           (bench-ci-contains? e "branch")
+           (bench-ci-contains? e "changelog"))
+       "Release & Branching Process")
+      ((or (member e '("infrastructure" "framework" "docker image" "dockerfile"
+                       "ci config" "deploy command" "build tool" "build command"
+                       "staging" "log drain endpoint" "monitoring dashboard"
+                       "production alerts" "on-call rotation" "incident runbook"
+                       "package manager" "secret manager" "database"
+                       "auth provider" "authentication method" "project structure")))
+       "Infrastructure, Deployment & Operations")
+      ((or (member e '("health condition" "food allergy" "medication"
+                       "exercise routine" "workout facility" "regular appointment"
+                       "insurance"))
+           (bench-ci-contains? e "diet")
+           (bench-ci-contains? e "allerg"))
+       "Health, Diet & Appointments")
+      ((or (member e '("residence" "living arrangement" "commute" "partner"
+                       "relationship status" "employer" "education" "vehicle"
+                       "favorite restaurant" "hobby" "sport" "club"
+                       "social meetup" "subscription" "big purchase"
+                       "financial goal" "current media" "travel plan")))
+       "Personal, Home & Lifestyle")
+      (else "Other Active Facts"))))
+
 (def (ics-blind-dred-render-context (st : ics-blind-dred-store)) => :string
   (let-values (((dred ver)
                 (if (and (ics-ascent-fact-dred-receipt? (ics-blind-dred-store-fact-dred-receipt st))
@@ -340,7 +382,7 @@
            (os       (open-output-string)))
       (display "* ASCENT 4-STRATUM DReD MATERIALIZED EPISTEMIC STATE\n" os)
       (display "Report ONLY the sole definitive CURRENT value below. Never report superseded old values or future tense.\n" os)
-      (display "When asked to list or tell everything about a topic (coordination, quality/standards, release, on-call, health, lifestyle), include EVERY relevant active current item below.\n" os)
+      (display "When asked to list or tell everything about a topic (coordination, quality/standards, release, on-call, health, lifestyle), include EVERY item under the matching topic section below.\n" os)
       (when (pair? cas)
         (display "\n** CASCADED CURRENT VALUES (sole authoritative current value after upstream change)\n" os)
         (for-each
@@ -355,6 +397,8 @@
             (unless (hash-key? tomb-ht e)
               (display "- " os) (display e os) (display " = " os) (display nv os) (newline os)))
           chg-ht))
+      ;; Theorem 111a: Disjoint semantic-group partition of ALL active non-tombstoned facts
+      ;; (sum of group sizes = total active slots, zero drops, zero tombstoned leakage!)
       (let ((active-lines '()))
         (for-each
           (lambda (p)
@@ -364,11 +408,30 @@
                 (set! active-lines (cons (cons e (hash-ref lat-ht e (cdr p))) active-lines)))))
           act)
         (when (pair? active-lines)
-          (display "\n** ACTIVE CURRENT FACTS\n" os)
-          (for-each
-            (lambda (p)
-              (display "- " os) (display (car p) os) (display " = " os) (display (cdr p) os) (newline os))
-            (reverse active-lines))))
+          (display "\n** ACTIVE CURRENT FACTS (GROUPED BY TOPIC)\n" os)
+          (let ((g-ht (make-hash-table))
+                (g-order '("Team & Coordination"
+                           "Code Quality & Engineering Standards"
+                           "Release & Branching Process"
+                           "Infrastructure, Deployment & Operations"
+                           "Health, Diet & Appointments"
+                           "Personal, Home & Lifestyle"
+                           "Other Active Facts")))
+            (for-each
+              (lambda (p)
+                (let ((g (%active-fact-semantic-group (car p))))
+                  (hash-put! g-ht g (cons p (hash-ref g-ht g '())))))
+              (reverse active-lines))
+            (for-each
+              (lambda (g)
+                (let ((items (reverse (hash-ref g-ht g '()))))
+                  (when (pair? items)
+                    (display "*** " os) (display g os) (newline os)
+                    (for-each
+                      (lambda (p)
+                        (display "- " os) (display (car p) os) (display " = " os) (display (cdr p) os) (newline os))
+                      items))))
+              g-order))))
       (when (pair? absn)
         (display "\n** INVALIDATED / UNCERTAIN ENTITIES (answer Uncertain; NEVER report old value)\n" os)
         (for-each

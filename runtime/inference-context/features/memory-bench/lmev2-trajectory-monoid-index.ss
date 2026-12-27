@@ -250,8 +250,10 @@
               (hash-put! sht (%slice-key tid idx) sl)
               (ics-lmev2-monoid-store-leaves-set!
                 st (cons lf (ics-lmev2-monoid-store-leaves st)))
-              (when (and (fx> (string-length act) 0) (not (string-ci=? act "None"))
-                         (fx< (length acts) 14))
+              (when (and (fx> (string-length act) 0)
+                         (not (string-ci=? act "None"))
+                         (not (bench-ci-contains? act "noop("))
+                         (fx< (length acts) 24))
                 (set! acts (cons (string-append "s" (number->string idx) ":" act) acts)))
               (when (and (string-ci=? outc "failure")
                          (fx> (string-length th) 20)
@@ -342,8 +344,10 @@
          (has-ui?  (pair? ui-ls))
          (ui-q?    (pair? q-roles))
          (price-q? (and (memq 'price-spec q-roles) #t))
+         (banner-q? (and (memq 'status-banner q-roles) #t))
          (role-cnt 0)
          (price-cnt 0)
+         (banner-app-cnt 0)
          (anc-hits 0)
          (blob-meta (string-append (ics-lmev2-state-slice-goal sl) "\n"
                                    (ics-lmev2-state-slice-action sl) "\n"
@@ -396,6 +400,8 @@
                                    (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
                                                       (chk (cdr x)))))
                                8 0)))
+                  (when (and banner-q? (memq 'status-banner rs))
+                    (set! banner-app-cnt (fx+ banner-app-cnt 1)))
                   (lp (cdr ls) (fx+ s (min (fx+ h rb) 24)))))))
          ;; Co-occurrence bonus: state has BOTH anchor/phrase hits AND asked UI control role!
          (co-occ  (if (and ui-q? (or (fx> anc-hits 0) (fx> ph-hits 0)) (fx> role-cnt 0))
@@ -405,13 +411,18 @@
          (p-bonus (if (and price-q? (fx> price-cnt 0) (or (fx> anc-hits 0) (fx> ph-hits 0)))
                     (fx+ 140 (min 50 (fx* price-cnt 15)))
                     0))
+         ;; Theorem 110b: Post-action status-banner appearance boost (`Message is added to queue`, etc.)
+         (b-bonus (if (and banner-q? (fx> banner-app-cnt 0)
+                           (or (fx> anc-hits 0) (fx> ph-hits 0)))
+                    (fx+ 220 (min 60 (fx* banner-app-cnt 20)))
+                    (if (and banner-q? (fx> banner-app-cnt 0)) 95 0)))
          ;; Failure-gotcha bonus (`Theorem 93`)
          (g-bonus (if (and gotcha-q? (string-ci=? (ics-lmev2-state-slice-outcome sl) "failure"))
                     55
                     0)))
     (if ui-q?
-      (if has-ui? (fx+ ph-hits (fx* ui-hits 2) app-hits co-occ p-bonus g-bonus) (fx+ ph-hits -50 g-bonus))
-      (fx+ ph-hits ui-hits app-hits p-bonus g-bonus))))
+      (if has-ui? (fx+ ph-hits (fx* ui-hits 2) app-hits co-occ p-bonus b-bonus g-bonus) (fx+ ph-hits -50 g-bonus))
+      (fx+ ph-hits ui-hits app-hits p-bonus b-bonus g-bonus))))
 
 (def (%route-ranked-slices
        (pyr : ics-monoid-pyramid)
@@ -468,6 +479,7 @@
                             (if price-q? '("price_delta_spec") '())
                             (if ssd-q? '("ssd_storage") '())))
          (phrases   (%extract-question-phrases question))
+         (proc-q?   (ics-lmev2-detect-procedure-query? question))
          (gotcha-q? (ics-lmev2-detect-gotcha-query? question))
          (comp-pair (ics-lmev2-split-comparative-query question))
          ;; Enforce strict <= 2,600-token non-swapping, zero-compression prompt envelope (`Theorem 108`)!
@@ -514,6 +526,19 @@
                                   (car xs) (lp (cdr xs)))))))
             (when fail-pr (add-choice! fail-pr 1))
             (when succ-pr (add-choice! succ-pr 1))))
+        ;; Theorem 110b: For banner/confirmation/message queries, ensure the top
+        ;; state whose `APPEARED` diff introduces a `status-banner` is included!
+        (when (memq 'status-banner q-roles)
+          (let ((bn-pr (let lp ((xs reranked))
+                         (and (pair? xs)
+                              (let* ((sl  (ics-monoid-leaf-payload (caar xs)))
+                                     (app (ics-lmev2-state-slice-appeared sl))
+                                     (has-b? (let chk ((ls app))
+                                               (and (pair? ls)
+                                                    (or (memq 'status-banner (ics-lmev2-line-control-roles (car ls)))
+                                                        (chk (cdr ls)))))))
+                                (if has-b? (car xs) (lp (cdr xs))))))))
+            (when bn-pr (add-choice! bn-pr 1))))
         ;; Fill remaining slots from primary ranked candidates
         (for-each (lambda (pr) (add-choice! pr 2)) reranked)
         (set! chosen (reverse chosen))
@@ -540,7 +565,8 @@
                           (display (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 160) ws) (newline ws)
                           (when (fx> (string-length (ics-lmev2-workflow-summary-actions-brief wf)) 0)
                             (display "  WORKFLOW: " ws)
-                            (display (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 380) ws) (newline ws))
+                            (display (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf)
+                                                       (if proc-q? 760 440)) ws) (newline ws))
                           (for-each
                             (lambda (fn)
                               (display "  FAILURE_GOTCHA: " ws)
@@ -549,7 +575,7 @@
                               (if (fx> (length fns) 2) (list (car fns) (cadr fns)) fns))))))
                     ret-tids)
                   (get-output-string ws)))
-               (wf-str     (%clip-str-budget wf-raw 2000))
+               (wf-str     (%clip-str-budget wf-raw (if proc-q? 2800 2000)))
                (rem-chars  (max 800 (fx- total-chars (fx+ (string-length hdr-str) (string-length wf-str) 32))))
                (n-chosen   (max 1 (length chosen)))
                (per-slice  (quotient rem-chars n-chosen))

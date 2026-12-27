@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into twenty-one cohesive submodules (< 800 LOC each):
+  Modularized into twenty-two cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -26,6 +26,7 @@
     - `Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDredMaintenanceCalculus` (Theorems 100-102)
     - `Reasoning.EfficiencyCeilingHalting.DomControlInventoryAndBlindClauseSoundness` (Theorems 103-105)
     - `Reasoning.EfficiencyCeilingHalting.PriceSpecCoIndexAndMultiSlotAggSoundness` (Theorems 106-108)
+    - `Reasoning.EfficiencyCeilingHalting.SemanticActionBidAndGroupPinningSoundness` (Theorems 109-111)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -48,3 +49,4 @@ import Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCal
 import Reasoning.EfficiencyCeilingHalting.MonoidStateDiffAndBlindDredMaintenanceCalculus
 import Reasoning.EfficiencyCeilingHalting.DomControlInventoryAndBlindClauseSoundness
 import Reasoning.EfficiencyCeilingHalting.PriceSpecCoIndexAndMultiSlotAggSoundness
+import Reasoning.EfficiencyCeilingHalting.SemanticActionBidAndGroupPinningSoundness

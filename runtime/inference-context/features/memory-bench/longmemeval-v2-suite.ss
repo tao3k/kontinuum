@@ -36,6 +36,7 @@
         "../org-gql-context/memory-bench-adapter.ss"
         "./types.ss"
         "./suite-protocol.ss"
+        "./lmev2-dom-control-extractor.ss"
         "./lmev2-trajectory-monoid-index.ss")
 
 (export
@@ -227,22 +228,32 @@
                   (string-append "domain=" dom " | environment=" env " | outcome=" outcome
                                  " | goal=" (%truncate-clean goal 300)
                                  (if (fx> (string-length surl) 0) (string-append " | start_url=" surl) "")))
-            (map (lambda (st)
-                   (let* ((idx  (hash-ref st "state_index" 0))
-                          (url  (%str-or-empty (hash-ref st "url" "")))
-                          (act  (%str-or-empty (hash-ref st "action" "")))
-                          (th   (%str-or-empty (hash-ref st "thought" "")))
-                          (ax   (%str-or-empty (hash-ref st "accessibility_tree" ""))))
-                     (cons (string-append "step_" (number->string (if (fixnum? idx) idx 0)))
-                           (string-append
-                             (if (fx> (string-length url) 0) (string-append "URL=" url " | ") "")
-                             (if (fx> (string-length act) 0) (string-append "ACTION=" (%truncate-clean act 280) " | ") "")
-                             (if (fx> (string-length th) 0)  (string-append "THOUGHT=" (%truncate-clean th 360) " | ") "")
-                             (if (fx> (string-length ax) 0)
-                               (let ((ui-lines (ics-lmev2-compact-axtree-lines ax max-lines: 1200)))
-                                 (string-append "AXTREE=" (string-join ui-lines "\n")))
-                               "")))))
-                 states))))
+            (let lp-st ((ss states) (prev-ax "") (acc '()))
+              (if (null? ss)
+                (reverse acc)
+                (let* ((st   (car ss))
+                       (idx  (hash-ref st "state_index" 0))
+                       (url  (%str-or-empty (hash-ref st "url" "")))
+                       (act0 (%str-or-empty (hash-ref st "action" "")))
+                       (th   (%str-or-empty (hash-ref st "thought" "")))
+                       (ax   (%str-or-empty (hash-ref st "accessibility_tree" "")))
+                       ;; Theorem 109a: Fast single-bid scan BEFORE stripping [bid],
+                       ;; resolving action target against prev-state (s_{i-1}) first, then cur-state!
+                       (act  (if (fx> (string-length act0) 0)
+                               (ics-lmev2-resolve-action-with-axtrees act0 prev-ax ax)
+                               "")))
+                  (lp-st (cdr ss) ax
+                         (cons
+                           (cons (string-append "step_" (number->string (if (fixnum? idx) idx 0)))
+                                 (string-append
+                                   (if (fx> (string-length url) 0) (string-append "URL=" url " | ") "")
+                                   (if (fx> (string-length act) 0) (string-append "ACTION=" (%truncate-clean act 280) " | ") "")
+                                   (if (fx> (string-length th) 0)  (string-append "THOUGHT=" (%truncate-clean th 360) " | ") "")
+                                   (if (fx> (string-length ax) 0)
+                                     (let ((ui-lines (ics-lmev2-compact-axtree-lines ax max-lines: 1200)))
+                                       (string-append "AXTREE=" (string-join ui-lines "\n")))
+                                     "")))
+                           acc))))))))
     (make-ics-memory-bench-session
       tid date-s ts 3 tenant tags l1-abs turns #f 'none)))
 

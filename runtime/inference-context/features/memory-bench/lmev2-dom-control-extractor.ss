@@ -17,10 +17,14 @@
         "./suite-protocol.ss")
 
 (export
+  ics-lmev2-build-bid-map
+  ics-lmev2-resolve-action-with-bid-maps
+  ics-lmev2-resolve-action-with-axtrees
   ics-lmev2-compact-axtree-lines
   ics-lmev2-line-control-role
   ics-lmev2-line-control-roles
   ics-lmev2-detect-query-roles
+  ics-lmev2-detect-procedure-query?
   ics-lmev2-detect-gotcha-query?
   ics-lmev2-split-comparative-query
   ics-lmev2-select-control-group-lines
@@ -73,6 +77,7 @@
       (bench-ci-contains? ln "listbox")
       (bench-ci-contains? ln "option ")
       (bench-ci-contains? ln "checkbox ")
+      (bench-ci-contains? ln "radiogroup ")
       (bench-ci-contains? ln "radio ")
       (bench-ci-contains? ln "menuitem")
       (bench-ci-contains? ln "tab ")
@@ -123,6 +128,155 @@
            (write-char #\space os))
           (else (write-char c os)))))
     (string-trim (get-output-string os))))
+
+;; ============================================================================
+;; 1b. Pre-Strip Action-Bid -> Semantic UI Label Resolution (`Theorem 109`)
+;;     Extracts `[bid] role 'label'` BEFORE stripping `[bid]`, then rewrites
+;;     `click('1097')` -> `click(link 'Problem List Cleanup')` and
+;;     `fill('386', 'q')` -> `fill(combobox 'Search', 'q')` using prev-state
+;;     AXTree first (action triggers s_{i-1} -> s_i), falling back to cur-state!
+;; ============================================================================
+
+(def (%extract-role-and-label (body : :string)) => :string
+  (let* ((clean (%sanitize-axtree-line body))
+         (n     (string-length clean))
+         ;; Role is the first token before space
+         (sp    (let lp ((i 0))
+                  (cond ((fx>= i n) n)
+                        ((char=? (string-ref clean i) #\space) i)
+                        (else (lp (fx+ i 1))))))
+         (role  (substring clean 0 sp))
+         (lbl   (%extract-single-quoted-label clean)))
+    (if (and (string? lbl) (fx> (string-length (string-trim lbl)) 0))
+      (let* ((tl (string-trim lbl))
+             (short (if (fx> (string-length tl) 52)
+                      (string-append (substring tl 0 49) "...")
+                      tl)))
+        (string-append role " '" short "'"))
+      (if (fx> (string-length clean) 56)
+        (string-append (substring clean 0 53) "...")
+        clean))))
+
+;;; Builds a hash-table mapping raw `[bid]` strings to sanitized `"role 'label'"`
+;;; descriptors BEFORE `[bid]` stripping (`Theorem 109a`). Pure Scheme, zero regex.
+(def (ics-lmev2-build-bid-map (ax : :string))
+  (let ((ht (make-hash-table)))
+    (when (fx> (string-length ax) 0)
+      (for-each
+        (lambda (raw)
+          (let* ((t (string-trim raw))
+                 (n (string-length t)))
+            (when (and (fx> n 4) (char=? (string-ref t 0) #\[))
+              (let lp ((i 1))
+                (cond
+                  ((or (fx>= i n) (fx> i 12)) (void))
+                  ((char=? (string-ref t i) #\])
+                   (let ((bid  (substring t 1 i))
+                         (rest (string-trim (substring t (fx+ i 1) n))))
+                     (when (and (fx> (string-length bid) 0)
+                                (fx> (string-length rest) 0)
+                                (not (hash-key? ht bid)))
+                       (hash-put! ht bid (%extract-role-and-label rest)))))
+                  (else (lp (fx+ i 1))))))))
+        (string-split ax #\newline)))
+    ht))
+
+;;; Zero-allocation direct scan for a single `[bid] ...` line inside raw AXTree
+;;; string `ax`, formatting ONLY the single matched line (`O(1)` allocations vs
+;;; building a 2000-entry hash-table per state!). Pure Scheme, zero regex.
+(def (%lookup-bid-in-raw-axtree (ax : :string) (bid : :string))
+  (let ((n (string-length ax))
+        (bl (string-length bid)))
+    (if (or (fx= n 0) (fx= bl 0))
+      #f
+      (let* ((needle (string-append "[" bid "]"))
+             (nl     (string-length needle)))
+        (let lp ((i 0))
+          (cond
+            ((fx> (fx+ i nl) n) #f)
+            ((and (char=? (string-ref ax i) #\[)
+                  (let chk ((k 1))
+                    (cond ((fx>= k nl) #t)
+                          ((char=? (string-ref ax (fx+ i k)) (string-ref needle k))
+                           (chk (fx+ k 1)))
+                          (else #f)))
+                  ;; Ensure `[bid]` starts the trimmed line (only tabs/spaces before `[` on its line)
+                  (let chk-sol ((p (fx- i 1)))
+                    (cond ((fx< p 0) #t)
+                          ((char=? (string-ref ax p) #\newline) #t)
+                          ((or (char=? (string-ref ax p) #\space)
+                               (char=? (string-ref ax p) #\tab))
+                           (chk-sol (fx- p 1)))
+                          (else #f))))
+             ;; Extract to end of line and format ONLY this 1 line!
+             (let find-eol ((e (fx+ i nl)))
+               (if (or (fx>= e n) (char=? (string-ref ax e) #\newline))
+                 (let ((rest (string-trim (substring ax (fx+ i nl) e))))
+                   (if (fx> (string-length rest) 0)
+                     (%extract-role-and-label rest)
+                     #f))
+                 (find-eol (fx+ e 1)))))
+            (else (lp (fx+ i 1)))))))))
+
+;;; Fast single-bid action resolver directly against `prev-ax` (s_{i-1}) then
+;;; `cur-ax` (s_i) — ZERO hash-table allocation per state!
+(def (ics-lmev2-resolve-action-with-axtrees (act : :string) (prev-ax : :string) (cur-ax : :string)) => :string
+  (let* ((t (string-trim act))
+         (n (string-length t)))
+    (if (fx< n 6)
+      t
+      (let lp ((i 0))
+        (cond
+          ((fx>= i (fx- n 3)) t)
+          ((char=? (string-ref t i) #\()
+           (let ((q (string-ref t (fx+ i 1))))
+             (if (or (char=? q #\') (char=? q #\"))
+               (let find-q ((j (fx+ i 2)))
+                 (cond
+                   ((or (fx>= j n) (fx> (fx- j i) 16)) t)
+                   ((char=? (string-ref t j) q)
+                    (let* ((bid (substring t (fx+ i 2) j))
+                           (res (or (%lookup-bid-in-raw-axtree prev-ax bid)
+                                    (%lookup-bid-in-raw-axtree cur-ax bid))))
+                      (if (string? res)
+                        (string-append (substring t 0 (fx+ i 1))
+                                       res
+                                       (substring t (fx+ j 1) n))
+                        t)))
+                   (else (find-q (fx+ j 1)))))
+               t)))
+          (else (lp (fx+ i 1))))))))
+
+;;; Resolves opaque bid arguments in trajectory actions (`click('a42')`,
+;;; `fill('386', 'query')`, `select_option('1500', 'Price')`) against `prev-bmap`
+;;; first (the pre-action state `s_{i-1}`), falling back to `cur-bmap` (`s_i`).
+(def (ics-lmev2-resolve-action-with-bid-maps (act : :string) prev-bmap cur-bmap) => :string
+  (let* ((t (string-trim act))
+         (n (string-length t)))
+    (if (fx< n 6)
+      t
+      ;; Locate `(` followed by `'bid'` or `"bid"`
+      (let lp ((i 0))
+        (cond
+          ((fx>= i (fx- n 3)) t)
+          ((char=? (string-ref t i) #\()
+           (let ((q (string-ref t (fx+ i 1))))
+             (if (or (char=? q #\') (char=? q #\"))
+               (let find-q ((j (fx+ i 2)))
+                 (cond
+                   ((or (fx>= j n) (fx> (fx- j i) 16)) t)
+                   ((char=? (string-ref t j) q)
+                    (let* ((bid (substring t (fx+ i 2) j))
+                           (res (or (and (hash-table? prev-bmap) (hash-ref prev-bmap bid #f))
+                                    (and (hash-table? cur-bmap)  (hash-ref cur-bmap bid #f)))))
+                      (if (string? res)
+                        (string-append (substring t 0 (fx+ i 1))
+                                       res
+                                       (substring t (fx+ j 1) n))
+                        t)))
+                   (else (find-q (fx+ j 1)))))
+               t)))
+          (else (lp (fx+ i 1))))))))
 
 ;;; Compacts raw AXTree losslessly: strips navigation boilerplate, private-use icon
 ;;; glyphs, & redundant immediate `StaticText 'X'` duplicates while preserving ALL
@@ -182,7 +336,8 @@
       (set! rs (cons 'toolbar-button rs)))
     (when (or (bench-ci-contains? ln "alert") (bench-ci-contains? ln "status ")
               (bench-ci-contains? ln "message is ") (bench-ci-contains? ln "successfully")
-              (bench-ci-contains? ln "added to queue") (bench-ci-contains? ln "no results for")
+              (bench-ci-contains? ln "added to queue") (bench-ci-contains? ln "scheduled for")
+              (bench-ci-contains? ln "in queue") (bench-ci-contains? ln "no results for")
               (bench-ci-contains? ln "saved"))
       (set! rs (cons 'status-banner rs)))
     (when (or (bench-ci-contains? ln "$") (bench-ci-contains? ln "+$")
@@ -241,6 +396,21 @@
               (bench-ci-contains? question "cost"))
       (set! roles (cons 'price-spec roles)))
     roles))
+
+;;; Detects multi-step procedure / navigation workflow questions (`Theorem 109`).
+(def (ics-lmev2-detect-procedure-query? (question : :string)) => :boolean
+  (or (bench-ci-contains? question "minimum actions")
+      (bench-ci-contains? question "minimum number of")
+      (bench-ci-contains? question "how many actions")
+      (bench-ci-contains? question "how many steps")
+      (bench-ci-contains? question "two modules")
+      (bench-ci-contains? question "which modules")
+      (bench-ci-contains? question "in order")
+      (bench-ci-contains? question "step by step")
+      (bench-ci-contains? question "workflow")
+      (bench-ci-contains? question "navigate to")
+      (bench-ci-contains? question "need to open")
+      (bench-ci-contains? question "to fully update")))
 
 ;;; Detects error/gotcha/approach-validity questions (`Theorem 93`).
 (def (ics-lmev2-detect-gotcha-query? (question : :string)) => :boolean
@@ -303,11 +473,10 @@
 ;; 3. Ordered Contiguous Control-Group Selection (`Theorem 103`)
 ;; ============================================================================
 
-;;; Selects relevant UI lines WITHOUT clipping matched contiguous control groups:
-;;; whenever a line matches a query/anchor token OR belongs to an asked UI role
-;;; adjacent to a hit, expands smoothly across the ENTIRE contiguous run of the
-;;; same control role (`menuitem`/`option`, `checkbox`/`radio`, `button`,
-;;; `columnheader`, `status-banner`) in exact DOM order!
+;;; Selects relevant UI lines WITHOUT clipping matched contiguous control groups
+;;; (`Theorem 103`), pinning matched `radiogroup` child `radio` options (`Theorem 110a`)
+;;; and hoisting `status-banner` / `price-spec` lines to top priority (`Theorem 110b`)
+;;; while preserving exact relative DOM order within each priority tier!
 (def (ics-lmev2-select-control-group-lines
        (lines : :list)
        (q-ht : :t)
@@ -316,8 +485,13 @@
        (max-out : :fixnum := 44)) => :list
   (let* ((vec   (list->vector lines))
          (n     (vector-length vec))
-         (roles (make-vector n 'other))
-         (keep  (make-vector n #f)))
+         (roles (make-vector n '(other)))
+         (prio  (make-vector n 0))
+         (want-banner? (and (memq 'status-banner q-roles) #t))
+         (want-price?  (and (memq 'price-spec q-roles) #t)))
+    (def (set-prio! idx p)
+      (when (and (fx>= idx 0) (fx< idx n) (fx> p (vector-ref prio idx)))
+        (vector-set! prio idx p)))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (vector-set! roles i (ics-lmev2-line-control-roles (vector-ref vec i))))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
@@ -332,31 +506,63 @@
              (role-hit? (let lp ((x rs))
                           (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
                                              (lp (cdr x))))))
-             (pri-role? (or (memq 'status-banner rs) (memq 'price-spec rs))))
-        (when (or hit? (and role-hit? pri-role?))
-          ;; Keep immediate context +/- 3 lines
+             (is-banner? (and (memq 'status-banner rs) #t))
+             (is-price?  (and (memq 'price-spec rs)
+                              (or (bench-ci-contains? ln "add $")
+                                  (bench-ci-contains? ln "+$")
+                                  (bench-ci-contains? ln "gb"))
+                              #t))
+             (is-rg?     (or (bench-ci-contains? ln "radiogroup ")
+                             (and (bench-ci-contains? ln "heading ")
+                                  (fx< (fx+ i 1) n)
+                                  (or (bench-ci-contains? (vector-ref vec (fx+ i 1)) "radiogroup ")
+                                      (bench-ci-contains? (vector-ref vec (fx+ i 1)) "radio "))))))
+        ;; Theorem 110b: Hoist post-action status/confirmation banners to highest priority!
+        (when (and is-banner? (or want-banner? hit?))
+          (set-prio! i 3))
+        ;; Theorem 110a: Matched radiogroup heading pins ALL child `radio` / option lines!
+        (when (and is-rg? hit?)
+          (set-prio! i 3)
+          (let lp-rg ((f (fx+ i 1)) (steps 0))
+            (when (and (fx< f n) (fx< steps 14))
+              (let ((fln (vector-ref vec f)))
+                (when (or (bench-ci-contains? fln "radiogroup ")
+                          (bench-ci-contains? fln "radio ")
+                          (bench-ci-contains? fln "StaticText ")
+                          (bench-ci-contains? fln "LabelText"))
+                  (set-prio! f 3)
+                  (lp-rg (fx+ f 1) (fx+ steps 1)))))))
+        ;; Price/spec option lines (`500 GB [add $300.00]`) get top priority when price-q
+        (when (and is-price? want-price?)
+          (set-prio! i 3))
+        (when (or hit? (and role-hit? (or is-banner? is-price?)))
           (let ((lo (max 0 (fx- i 3)))
                 (hi (min (fx- n 1) (fx+ i 4))))
             (do ((j lo (fx+ j 1))) ((fx> j hi))
-              (vector-set! keep j #t)))
+              (set-prio! j (if (fx= j i) 2 1))))
           ;; Expand across ENTIRE contiguous control group of same non-other role (`Theorem 103`)!
           (when (and (not (eq? r0 'other)) (or role-hit? hit?))
             (let lp-back ((b (fx- i 1)) (steps 0))
               (when (and (fx>= b 0) (fx< steps 28) (memq r0 (vector-ref roles b)))
-                (vector-set! keep b #t)
+                (set-prio! b 1)
                 (lp-back (fx- b 1) (fx+ steps 1))))
             (let lp-fwd ((f (fx+ i 1)) (steps 0))
               (when (and (fx< f n) (fx< steps 28) (memq r0 (vector-ref roles f)))
-                (vector-set! keep f #t)
+                (set-prio! f 1)
                 (lp-fwd (fx+ f 1) (fx+ steps 1))))))))
+    ;; Emit priority-3 (banners, pinned radiogroup+children, price-spec) first, then 2, then 1,
+    ;; preserving exact DOM order within each tier (`Theorem 110a/b`)!
     (let ((out '()) (cnt 0))
-      (do ((i 0 (fx+ i 1))) ((or (fx>= i n) (fx>= cnt max-out)))
-        (when (vector-ref keep i)
-          (set! out (cons (vector-ref vec i) out))
-          (set! cnt (fx+ cnt 1))))
+      (for-each
+        (lambda (tier)
+          (do ((i 0 (fx+ i 1))) ((or (fx>= i n) (fx>= cnt max-out)))
+            (when (fx= (vector-ref prio i) tier)
+              (set! out (cons (vector-ref vec i) out))
+              (set! cnt (fx+ cnt 1)))))
+        '(3 2 1))
       (when (fx< cnt 12)
         (do ((i 0 (fx+ i 1))) ((or (fx>= i n) (fx>= cnt (min max-out 28))))
-          (unless (vector-ref keep i)
+          (when (fx= (vector-ref prio i) 0)
             (set! out (cons (vector-ref vec i) out))
             (set! cnt (fx+ cnt 1)))))
       (reverse out))))

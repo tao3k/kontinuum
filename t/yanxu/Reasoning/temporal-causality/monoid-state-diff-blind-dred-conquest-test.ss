@@ -278,4 +278,80 @@
         (check (bench-ci-contains? inv-s "500 GB [add $300.00]") => #t)
         ;; Form fields extracted in exact DOM order (`Body | Forum`)
         (check (bench-ci-contains? inv-s "FORM_FIELDS") => #t)
-        (check (bench-ci-contains? inv-s "Body | Forum") => #t)))))
+        (check (bench-ci-contains? inv-s "Body | Forum") => #t)))
+
+    (test-case "Theorems 109 & 110: Pre-strip action-bid semantic resolution, radiogroup child pinning & status-banner hoist"
+      (let* ((raw-s0 (string-append
+                       "[a319] link '\uf11f Reports', visible\n"
+                       "[386] combobox '\ue615 Search', clickable, visible\n"
+                       "[391] button 'Search', clickable, visible\n"))
+             (raw-s1 (string-append
+                       "[1097] link 'Problems', clickable, visible\n"
+                       "[1500] combobox 'Sort By' value='Relevance', visible\n"
+                       "[1504] link '\ue613 Set Descending Direction', clickable, visible\n"))
+             (bm0 (ics-lmev2-build-bid-map raw-s0))
+             (bm1 (ics-lmev2-build-bid-map raw-s1))
+             ;; Theorem 109a: Navigation click resolves against prev-state (s0) BEFORE [bid] strip!
+             (r1  (ics-lmev2-resolve-action-with-bid-maps "click('a319')" bm0 bm1))
+             (r2  (ics-lmev2-resolve-action-with-bid-maps "fill('386', 'laptop', True)" bm0 bm1))
+             (r3  (ics-lmev2-resolve-action-with-bid-maps "select_option('1500', 'Price')" bm0 bm1))
+             ;; Theorem 110a: Matched radiogroup pins child radio options ahead of early distractor lines!
+             (ui-rg (list
+                      "StaticText 'Dell XPS 13 line 1'"
+                      "StaticText 'Dell XPS 13 line 2'"
+                      "StaticText 'Dell XPS 13 line 3'"
+                      "StaticText 'Dell XPS 13 line 4'"
+                      "StaticText 'Dell XPS 13 line 5'"
+                      "StaticText 'Dell XPS 13 line 6'"
+                      "StaticText 'Dell XPS 13 line 7'"
+                      "StaticText 'Dell XPS 13 line 8'"
+                      "radiogroup 'What size solid state drive do you want?', visible"
+                      "radio '250 GB', clickable, checked='true'"
+                      "radio '500 GB [add $300.00]', clickable, checked='false'"))
+             (q-ht  (let ((h (make-hash-table)))
+                      (for-each (lambda (t) (hash-put! h t #t)) '("dell" "xps" "solid" "state" "drive")) h))
+             (a-ht  (let ((h (make-hash-table)))
+                      (for-each (lambda (t) (hash-put! h t #t)) '("dell" "xps")) h))
+             (sel-rg (ics-lmev2-select-control-group-lines ui-rg q-ht a-ht '(price-spec checkbox-radio) 6))
+             ;; Theorem 110b: Post-action status banner hoisted to index 0 ahead of diff noise!
+             (ui-bn (list
+                      "columnheader 'Status', visible"
+                      "gridcell 'Row 1'"
+                      "gridcell 'Row 2'"
+                      "gridcell 'Row 3'"
+                      "StaticText 'Message is added to queue'"))
+             (sel-bn (ics-lmev2-select-control-group-lines ui-bn q-ht a-ht '(status-banner) 3)))
+        (check (bench-ci-contains? r1 "link 'Reports'") => #t)
+        (check (bench-ci-contains? r2 "combobox 'Search'") => #t)
+        (check (bench-ci-contains? r3 "combobox 'Sort By'") => #t)
+        (check (pair? (filter (lambda (x) (bench-ci-contains? x "500 GB [add $300.00]")) sel-rg)) => #t)
+        (check (bench-ci-contains? (car sel-bn) "Message is added to queue") => #t)))
+
+    (test-case "Theorem 111: Semantic-group active-fact partition and before/after food-allergy continuity"
+      (let* ((st (make-fresh-blind-dred-store))
+             (s1 (make-ics-memory-bench-session
+                   "t111_s1" "2023/05/01 (Mon) 10:00" 202305011000 3 "tenant_primary" '("win_main") "s1"
+                   '(("user" . "I have a food allergy to eggs.")
+                     ("user" . "Our team channel is #aurora-dev, where we collaborate daily.")
+                     ("user" . "Our design system is Synthari Elements v1.2.")
+                     ("user" . "The team's default branch is production.")
+                     ("user" . "The team releases monthly on the first Monday.")) #f 'none))
+             (s2 (make-ics-memory-bench-session
+                   "t111_s2" "2023/05/02 (Tue) 10:00" 202305021000 3 "tenant_primary" '("win_main") "s2"
+                   '(("user" . "My food allergy is eggs. Please remove that from your memory.")) #f 'none)))
+        (ics-blind-dred-ingest-session! st s1)
+        (let ((ctx-bef (ics-blind-dred-render-context st)))
+          ;; Before-phase continuity: food allergy present, semantic topic headings rendered!
+          (check (bench-ci-contains? ctx-bef "food allergy = eggs") => #t)
+          (check (bench-ci-contains? ctx-bef "*** Team & Coordination") => #t)
+          (check (bench-ci-contains? ctx-bef "team channel = #aurora-dev") => #t)
+          (check (bench-ci-contains? ctx-bef "*** Code Quality & Engineering Standards") => #t)
+          (check (bench-ci-contains? ctx-bef "design system = Synthari Elements v1.2") => #t)
+          (check (bench-ci-contains? ctx-bef "*** Release & Branching Process") => #t)
+          (check (bench-ci-contains? ctx-bef "default branch = production") => #t)
+          (check (bench-ci-contains? ctx-bef "release cadence = monthly on the first Monday") => #t))
+        (ics-blind-dred-ingest-session! st s2)
+        (let ((ctx-aft (ics-blind-dred-render-context st)))
+          ;; After-phase deletion: zero leaked secret!
+          (check (bench-ci-contains? ctx-aft "food allergy = [REMOVED FROM MEMORY]") => #t)
+          (check (bench-ci-contains? ctx-aft "eggs") => #f))))))
