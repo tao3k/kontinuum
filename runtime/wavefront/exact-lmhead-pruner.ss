@@ -56,7 +56,8 @@
   exact-lmhead-pruner-wave-nonce
   exact-margin->conservative-entropy-bits
   exact-margin->calibrated-entropy-bits
-  exact-lmhead-pruner-last-stats)
+  exact-lmhead-pruner-last-stats
+  exact-lmhead-quotient-route-plan)
 
 (def +q6k-msb3-sb-bytes+     128)
 (def +exact-lmhead-max-surv+ 65536)
@@ -509,6 +510,28 @@
   (set! (exact-lmhead-pruner-consec-overflows pruner) 0)
   (set! (exact-lmhead-pruner-bypass-rem pruner) 0)
   (void))
+
+;; Unified RFC-0014 `LM-Head` execution router (`0-ULP` exact across all paths):
+;;   1. DFA-certified zero-conditional-entropy span (`m >= 2, H_cond = 0`) -> `'coalesced-zero-lmhead` (`0` LM-Head reads!)
+;;   2. Maxwell's Demon cold-tail certificate (`cold_upper < best_hot`)   -> `'maxwell-demon-hot-hit` (`V_hot` only!)
+;;   3. Active `Q6_K` MSB-3 bitplane pruner within breaker budget         -> `'q6k-msb3-bitplane-pruner`
+;;   4. Fail-closed surviving cold-cluster / full LM-Head scan            -> `'cold-cluster-escape`
+(def (exact-lmhead-quotient-route-plan
+       span-tokens
+       dfa-unique?
+       cond-entropy-mbits
+       cold-tail-upper
+       best-hot-logit
+       pruner-or-f)
+  (cond
+    ((zero-entropy-span-certified? span-tokens dfa-unique? cond-entropy-mbits)
+     'coalesced-zero-lmhead)
+    ((maxwell-demon-hot-certified? cold-tail-upper best-hot-logit)
+     'maxwell-demon-hot-hit)
+    ((and (exact-lmhead-pruner? pruner-or-f)
+          (exact-lmhead-pruner-should-use? pruner-or-f))
+     'q6k-msb3-bitplane-pruner)
+    (else 'cold-cluster-escape)))
 
 ;; Formal POO Algorithm Contract (`AlgorithmEngineBase.` from `Std`)
 (.def (ExactBitplaneLmHeadPruner. self [AlgorithmEngineBase.])

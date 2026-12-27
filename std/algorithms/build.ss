@@ -214,4 +214,5 @@
         "actor-wave-pipeline"
         "utf-bpe-normalizer"
         "vocab-bitset"
-        "byte-dfa")))
+        "byte-dfa"
+        "vocab-quotient-index")))

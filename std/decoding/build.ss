@@ -31,4 +31,7 @@
         "features/jacobi/types"
         "features/jacobi/objects"
         "features/jacobi/interface"
+        "features/concept-quotient/types"
+        "features/concept-quotient/objects"
+        "features/concept-quotient/interface"
         "interface")))

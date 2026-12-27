@@ -22,6 +22,7 @@
         "features/graph-ast/coalesced-lmhead-mma-tiles"
         "features/graph-ast/epistemic-super-attn-tiles"
         "features/graph-ast/exact-lmhead-pruning-tiles"
+        "features/graph-ast/vocab-quotient-lmhead-tiles"
         "features/graph-ast/hc-ssm-gdn-ser"
         "features/graph-ast/hc-ssm-gdn-wy"
         "features/graph-ast/moe-lookahead-confinement-tiles"

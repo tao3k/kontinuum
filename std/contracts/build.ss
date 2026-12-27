@@ -17,6 +17,7 @@
         "right-affine-state-manifold"
         "thermodynamic-hierarchy"
         "epistemic-federation-envelope"
+        "vocab-quotient-manifold"
         "capability-mop"
         "blind-gpu-device-capability"
         "blind-interconnect-port-capability"

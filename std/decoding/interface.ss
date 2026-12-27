@@ -9,7 +9,8 @@
         "types.ss"
         "rules.ss"
         (prefix-in "funcs.ss" fn.)
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "features/concept-quotient/objects.ss" cq.))
 
 (export Decoding)
 
@@ -97,12 +98,17 @@
           deep-verbatim-r-bps:         impl.deep-verbatim-effective-r-bps
           dead-token-horizon-cap:      impl.dead-token-horizon-cap
           streaming-ast-proto:         impl.StreamingAstDecodingProto.
+          concept-quotient-proto:      cq.ConceptQuotientDecodingProto.
+          concept-span-skip-admit?:    cq.concept-span-skip-admissible?
+          vq-shortlist-size:           cq.vocab-quotient-shortlist-size
+          maxwell-hot-admit?:          cq.maxwell-demon-hot-admissible?
           rule-packs:                  (list impl.BpatGovernorRulePack.
                                              impl.DflashRulePack.
                                              impl.Eagle3RulePack.
                                              impl.Eagle4RulePack.
                                              impl.JacobiRulePack.
-                                             impl.StreamingAstRulePack.)
+                                             impl.StreamingAstRulePack.
+                                             cq.ConceptQuotientRulePack.)
           evaluators:              (.o fast:     DirectFastEvaluator.
                                        contract: DualLayerContractEvaluator.
                                        explain:  ExplainTraceEvaluator.
@@ -139,4 +145,5 @@
               dflash
               eagle3
               eagle4
-              jacobi))
+              jacobi
+              concept-quotient))

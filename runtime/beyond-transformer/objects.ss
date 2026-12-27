@@ -26,6 +26,22 @@
                  latent-loop-step-verdict
                  dflash-tri-epoch-handoff
                  minimax-cold-expert-offload-beneficial?)
+        (only-in :tao3k/kontinuum/std/contracts/vocab-quotient-manifold
+                 ConceptManifoldContractMixin.
+                 BeyondTransformerEnvelopeMixin.
+                 beyond-transformer-dynamic-envelope
+                 beyond-transformer-dynamic-envelope?
+                 beyond-transformer-dynamic-envelope-max-lemma-capsule-bytes
+                 default-beyond-transformer-dynamic-envelope
+                 dynamic-envelope-valid?
+                 make-live-dynamic-envelope-cell
+                 live-dynamic-envelope-ref
+                 live-dynamic-envelope-reload!
+                 make-concept-span-frame
+                 concept-span-dram-plan
+                 concept-span-dram-bytes-saved
+                 make-vocab-quotient-frame
+                 vocab-quotient-argmax-decide)
         :tao3k/kontinuum/std/telemetry/objects
         "./types.ss")
 
@@ -47,6 +63,13 @@
   bt-latent-loop-step-verdict
   bt-dflash-tri-epoch-handoff
   bt-minimax-cold-expert-offload?
+
+  ;; Multi-Rate Concept Manifold, Vocabulary Quotient & Zero-Hardcoding Dynamic Envelope
+  default-beyond-transformer-envelope-cell
+  beyond-transformer-active-envelope
+  beyond-transformer-reload-envelope!
+  beyond-transformer-eval-concept-span!
+  beyond-transformer-eval-vocab-quotient!
 
   ;; Policy & session constructors
   default-beyond-transformer-policy
@@ -172,8 +195,16 @@
                                (fx<= risk-milli tau-cert-milli))))
        (or spin-soft? spin-hard? budget-soft? budget-hard? conf-ok?)))))
 
+(def default-beyond-transformer-envelope-cell
+  (make-live-dynamic-envelope-cell default-beyond-transformer-dynamic-envelope))
+
+(def (beyond-transformer-active-envelope)
+  (live-dynamic-envelope-ref default-beyond-transformer-envelope-cell))
+
 (def (bt-lemma-capsule-bytes-bounded? (capsule-bytes : :fixnum)) => :boolean
-  (and (fx>= capsule-bytes 0) (fx<= capsule-bytes +bt-max-lemma-capsule-bytes+)))
+  (let ((cap (beyond-transformer-dynamic-envelope-max-lemma-capsule-bytes
+               (beyond-transformer-active-envelope))))
+    (and (fx>= capsule-bytes 0) (fx<= capsule-bytes cap))))
 
 (def (bt-depth-exit-admissible?
        (exact-lossless? : :boolean)
@@ -210,6 +241,8 @@
 ;;   0 = waves-evaluated     1 = think-folds         2 = spin-folds
 ;;   3 = budget-folds        4 = converged-folds     5 = think-tokens-saved
 ;;   6 = lemma-capsules      7 = depth-exits-cert    8 = lossless-or-json-bypasses
+;;   9 = concept-span-skips 10 = vocab-quotient-hits 11 = vocab-quotient-escapes
+;;  12 = envelope-reloads   13 = envelope-proof-recerts
 (def default-beyond-transformer-telemetry-sink
   (make-still-telemetry-sink
     16
@@ -221,10 +254,15 @@
       bt-think-tokens-saved
       bt-lemma-capsules
       bt-depth-exits-cert
-      bt-lossless-or-json-bypasses)))
+      bt-lossless-or-json-bypasses
+      bt-concept-span-skips
+      bt-vocab-quotient-hits
+      bt-vocab-quotient-escapes
+      bt-envelope-reloads
+      bt-envelope-proof-recerts)))
 
 (def (%bt-tel-add! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 9) (fx> delta 0))
+  (when (and (fx>= slot 0) (fx< slot 14) (fx> delta 0))
     (telemetry-sink-record-slot! default-beyond-transformer-telemetry-sink slot delta))
   (void))
 
@@ -246,20 +284,30 @@
         (cons 'think-tokens-saved         (%bt-tel-ref 5))
         (cons 'lemma-capsules             (%bt-tel-ref 6))
         (cons 'depth-exits-cert           (%bt-tel-ref 7))
-        (cons 'lossless-or-json-bypasses  (%bt-tel-ref 8))))
+        (cons 'lossless-or-json-bypasses  (%bt-tel-ref 8))
+        (cons 'concept-span-skips         (%bt-tel-ref 9))
+        (cons 'vocab-quotient-hits        (%bt-tel-ref 10))
+        (cons 'vocab-quotient-escapes     (%bt-tel-ref 11))
+        (cons 'envelope-reloads           (%bt-tel-ref 12))
+        (cons 'envelope-proof-recerts     (%bt-tel-ref 13))))
 
 (def (beyond-transformer-metrics-hash)
   (let ((al (beyond-transformer-metrics)))
-    (hash ("authority" "runtime/beyond-transformer")
-          ("waves"     (cdr (assq 'waves-evaluated al)))
-          ("folds"     (cdr (assq 'think-folds al)))
-          ("spin"      (cdr (assq 'spin-folds al)))
-          ("budget"    (cdr (assq 'budget-folds al)))
-          ("conv"      (cdr (assq 'converged-folds al)))
-          ("saved"     (cdr (assq 'think-tokens-saved al)))
-          ("lemmas"    (cdr (assq 'lemma-capsules al)))
-          ("mcde"      (cdr (assq 'depth-exits-cert al)))
-          ("bypass"    (cdr (assq 'lossless-or-json-bypasses al))))))
+    (hash ("authority"      "runtime/beyond-transformer")
+          ("waves"          (cdr (assq 'waves-evaluated al)))
+          ("folds"          (cdr (assq 'think-folds al)))
+          ("spin"           (cdr (assq 'spin-folds al)))
+          ("budget"         (cdr (assq 'budget-folds al)))
+          ("conv"           (cdr (assq 'converged-folds al)))
+          ("saved"          (cdr (assq 'think-tokens-saved al)))
+          ("lemmas"         (cdr (assq 'lemma-capsules al)))
+          ("mcde"           (cdr (assq 'depth-exits-cert al)))
+          ("bypass"         (cdr (assq 'lossless-or-json-bypasses al)))
+          ("concept_skips"  (cdr (assq 'concept-span-skips al)))
+          ("vq_hits"        (cdr (assq 'vocab-quotient-hits al)))
+          ("vq_escapes"     (cdr (assq 'vocab-quotient-escapes al)))
+          ("env_reloads"    (cdr (assq 'envelope-reloads al)))
+          ("env_recerts"    (cdr (assq 'envelope-proof-recerts al))))))
 
 ;; ============================================================================
 ;; 3. Policy & Per-Turn Session Management
@@ -558,11 +606,57 @@
     token-load gpu-hot-wave-us cold-expert-dma-us
     cold-expert-gpu-us host-simd-us uma-shared-bus-penalty-us))
 
-(.def (BeyondTransformerComponent. self [ThermodynamicContinuumMixin. RateDistortionContractMixin.])
+(def (beyond-transformer-reload-envelope! cand (discharged-mask #b1111))
+  (let-values (((ok? active pend-mask recert?)
+                (live-dynamic-envelope-reload!
+                  default-beyond-transformer-envelope-cell cand discharged-mask)))
+    (when ok?
+      (%bt-tel-add! 12 1)
+      (when recert? (%bt-tel-add! 13 1)))
+    (values ok? active pend-mask recert?)))
+
+(def (beyond-transformer-eval-concept-span!
+       (span-tokens : :fixnum)
+       (dfa-unique? : :boolean)
+       (cond-entropy-mbits : :fixnum)
+       (body-bytes : :fixnum)
+       (lmhead-bytes : :fixnum))
+  (let ((frame (make-concept-span-frame
+                 span-tokens dfa-unique? cond-entropy-mbits body-bytes lmhead-bytes)))
+    (let-values (((mode dram-b skips) (concept-span-dram-plan frame)))
+      (when (fx> skips 0)
+        (%bt-tel-add! 9 skips))
+      (values mode dram-b skips (concept-span-dram-bytes-saved frame)))))
+
+(def (beyond-transformer-eval-vocab-quotient!
+       (best-hot-id : :fixnum)
+       (best-hot-logit : :real)
+       (best-cold-id : :fixnum)
+       (best-cold-actual : :real)
+       (cold-tail-upper : :real)
+       (hot-bytes : :fixnum)
+       (env-bytes : :fixnum)
+       (fallback-bytes : :fixnum)
+       (full-bytes : :fixnum))
+  (let ((frame (make-vocab-quotient-frame
+                 best-hot-id best-hot-logit best-cold-id
+                 best-cold-actual cold-tail-upper
+                 hot-bytes env-bytes fallback-bytes full-bytes)))
+    (let-values (((win dram-b mode) (vocab-quotient-argmax-decide frame)))
+      (if (eq? mode 'maxwell-demon-hot-hit)
+        (%bt-tel-add! 10 1)
+        (%bt-tel-add! 11 1))
+      (values win dram-b mode))))
+
+(.def (BeyondTransformerComponent. self [ConceptManifoldContractMixin. BeyondTransformerEnvelopeMixin. ThermodynamicContinuumMixin. RateDistortionContractMixin.])
   feature-name:        'runtime-beyond-transformer
   implementation-name: 'independent-top-level-conformal-wy-fold-and-mcde-runtime
   zero-ulp-exact?:     #t
   default-policy:      default-beyond-transformer-policy
+  active-envelope:     beyond-transformer-active-envelope
+  reload-envelope!:    beyond-transformer-reload-envelope!
+  eval-concept-span!:  beyond-transformer-eval-concept-span!
+  eval-vocab-quotient!: beyond-transformer-eval-vocab-quotient!
   component-iface:     default-beyond-transformer-component
   telemetry-sink:      default-beyond-transformer-telemetry-sink
   create-session:      create-beyond-transformer-session
