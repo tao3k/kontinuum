@@ -4,6 +4,7 @@
 
 .gerbil
 .cache
+.lake/
 .state/
 .venv/
 dist/

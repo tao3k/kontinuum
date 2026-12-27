@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/runtime/beyond-transformer/objects
-        :tao3k/kontinuum/dev/leanpoo-ffi)
+        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter)
 
 (export edvm-tri-module-closed-loop-pbt-test)
 

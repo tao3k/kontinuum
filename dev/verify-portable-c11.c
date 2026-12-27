@@ -18,6 +18,7 @@
 #include "kont_gpu_dispatch.h"
 #include "kont_hotpath_kernels.h"
 #include "kont_interconnect_actuator.h"
+#include "kont_proof_kernel_actuator.h"
 #include "kont_silicon_concurrency.h"
 
 _Static_assert(sizeof(kont_gpu_dispatch_t) == 256u, "256B blind GPU dispatch tape");
@@ -31,7 +32,12 @@ _Static_assert(sizeof(kont_ic_qp_cmd_t) == 64u &&
                "QP mailbox layout");
 
 int main(void) {
-    /* 1. Bounds & container-capacity C11 contracts */
+    /* 1. Bounds, proof-kernel bitmask gates & container-capacity C11 contracts */
+    assert(kont_pk_obl_affected_fx(6, 4) == 1 && kont_pk_obl_affected_fx(6, 8) == 0);
+    assert(kont_pk_close_pending_fx(0xF, 0xF, 0x8, 0x8) == 0xF);
+    assert(kont_pk_close_pending_fx(0xF, 0xF, 0x8, 0x0) == 0);
+    uint64_t pk_words[4] = {1u, 6u, 4u, 8u};
+    assert(kont_pk_pending_u64v_fx(pk_words, 4, 4) == 6);
     assert(kont_gguf_cursor_can_advance(16, 64, 48) == 1);
     assert(kont_gguf_cursor_can_advance(16, 64, 49) == 0);
     assert(kont_m16_bpe_heap_cap_sufficient(32, 93) == 1);

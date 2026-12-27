@@ -75,13 +75,15 @@
           (lambda ()
             (check (host-os-process-rss-bytes 12345) => (* 65536 1024))))))
 
-    (test-case "4. Positive 5-file allowlist in runtime/substrate-bridge (all 18 shims excised)"
+    (test-case "4. Positive 7-file tri-pillar allowlist in runtime/substrate-bridge (all 18 shims excised)"
       (let ((expected '("blind-gpu-device-adapter.ss"
+                        "blind-interconnect-adapter.ss"
+                        "blind-proof-kernel-adapter.ss"
                         "build.ss"
                         "interface.ss"
                         "objects.ss"
                         "types.ss"))
             (actual   (directory-files "runtime/substrate-bridge")))
-        (check (length actual) => 5)
+        (check (length actual) => 7)
         (check (andmap (lambda (f) (if (member f expected) #t #f)) actual) => #t)
         (check (andmap (lambda (f) (if (member f actual) #t #f)) expected) => #t)))))

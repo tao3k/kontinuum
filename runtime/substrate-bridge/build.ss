@@ -10,6 +10,7 @@
   (.o spec:
       '("blind-gpu-device-adapter"
         "blind-interconnect-adapter"
+        "blind-proof-kernel-adapter"
         "interface"
         "objects"
         "types")))

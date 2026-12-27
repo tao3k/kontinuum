@@ -7,7 +7,7 @@
 formal_workers := env_var_or_default("KONTINUUM_FORMAL_WORKERS", GERBIL_BUILD_CORES)
 quint_sim_steps := env_var_or_default("KONTINUUM_QUINT_STEPS", "25")
 quint_sim_samples := env_var_or_default("KONTINUUM_QUINT_SAMPLES", "2000")
-lean_poo_dir := env_var_or_default("KONTINUUM_LEAN_POO_DIR", "../lean-poo")
+lean_poo_dir := env_var_or_default("KONTINUUM_LEAN_POO_DIR", justfile_directory() + "/dev/proofs/lean")
 
 formal_env := "KONTINUUM_ROOT=\"" + justfile_directory() + "\" KONTINUUM_LEAN_POO_DIR=\"" + lean_poo_dir + "\" KONTINUUM_FORMAL_WORKERS=\"" + formal_workers + "\" KONTINUUM_QUINT_STEPS=\"" + quint_sim_steps + "\" KONTINUUM_QUINT_SAMPLES=\"" + quint_sim_samples + "\" KONTINUUM_MAX_HEAP=\"" + gerbil_max_heap + "\" GERBIL_PATH=\"" + GERBIL_PATH + "\" GERBIL_LOADPATH=\"" + GERBIL_PATH + "/lib:" + GERBIL_PATH + "/smp-home/lib\""
 
@@ -59,6 +59,9 @@ verify-cbmc *args: (_formal "cbmc" args)
 
 [group('proofs')]
 verify-cbmc-harness harness *args: (_dispatch "cbmc-harness" harness args)
+
+[group('proofs')]
+sync-lean-deps: (_dispatch "sync-lean-deps")
 
 [group('proofs')]
 build-leanpoo-ffi: (_dispatch "build-leanpoo-ffi")

@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .def .o .@ .mix)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/dev/leanpoo-ffi)
+        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter)
 
 (export quaternary-right-affine-state-manifold-pbt-test)
 

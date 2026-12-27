@@ -9,7 +9,7 @@
         (only-in :clan/poo/object .o .@ .mix)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/dev/leanpoo-ffi)
+        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter)
 
 (export heterogeneous-epistemic-federation-envelope-pbt-test)
 

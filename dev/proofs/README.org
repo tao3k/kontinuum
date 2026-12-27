@@ -12,7 +12,7 @@ and algebraic conservation lemma, co-located with Yuanxu mount =Proofs.Quint=
 under [[file:../../init.ss][init.ss]].
 
 - *Quint version*: =0.33.0=
-- *Lean version*: =4.36.0=
+- *Lean version*: =4.34.0= (pinned by [[file:lean/lean-toolchain][dev/proofs/lean/lean-toolchain]] & [[file:lean/lake-manifest.json][dev/proofs/lean/lake-manifest.json]])
 - *Modular scoped checking commands* ([[file:../just/proofs.just][dev/just/proofs.just]]):
   - *Local development (recommended, scope-driven)*: =just verify-formal-changed=
     auto-discovers and verifies *only* the Quint specs, Lean 4 suites, and CBMC

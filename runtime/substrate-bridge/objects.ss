@@ -5,7 +5,10 @@
 ;;; Published Core POO Scope Object for `Runtime.substrate-bridge` DI Module (ADR-0097).
 
 (import (only-in :clan/poo/object .o)
-        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability)
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
+        (only-in "./blind-proof-kernel-adapter.ss"
+                 dock-formal-proof-kernel-capability!
+                 proof-kernel-native-leanpoo-loaded?))
 
 (export SubstrateBridgeExports.)
 
@@ -26,4 +29,6 @@
       (substrate-has-emmu-tier-migrate-overlap? := substrate-has-emmu-tier-migrate-overlap?)
       (substrate-has-emmu-merkle-hybrid? := substrate-has-emmu-merkle-hybrid?)
       (substrate-has-emmu-spec-tree-i8mm-gdn? := substrate-has-emmu-spec-tree-i8mm-gdn?)
-      (substrate-has-emmu-metal-async-ffn? := substrate-has-emmu-metal-async-ffn?)))
+      (substrate-has-emmu-metal-async-ffn? := substrate-has-emmu-metal-async-ffn?)
+      (dock-formal-proof-kernel-capability! := dock-formal-proof-kernel-capability!)
+      (proof-kernel-native-leanpoo-loaded? := proof-kernel-native-leanpoo-loaded?)))

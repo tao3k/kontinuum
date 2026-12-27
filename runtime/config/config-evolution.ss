@@ -13,6 +13,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
         "config-guard.ss"
         "dynamic-config.ss")
@@ -28,6 +29,9 @@
   config-evo-summary)
 
 (def +CFG-EVO-MAX-HOST-JITTER-PCT+ 15)
+;; Four orthogonal `Runtime.Config` evolution obligations (`contract`, `jitter`, `pareto`, `cas`):
+(def +cfg-evo-obl-deps+ (u64vector #b0001 #b0010 #b0100 #b1000))
+(def +cfg-evo-full-cert-mask+ #b1111)
 
 (defstruct config-evo-driver
   (rt
@@ -42,6 +46,7 @@
    pareto-non-improving-af
    stale-base-gen-af
    unverified-leaks-af
+   proof-recerts-af
    winners-mutex)
   transparent: #t)
 
@@ -50,6 +55,7 @@
     rt
     (evolution-governor-create 1 10000 32768 64)
     (make-hash-table)
+    (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -183,29 +189,49 @@
                         (atomic-fxbox-fetch-add! (config-evo-driver-pareto-non-improving-af drv) 1 (memory-order relaxed))
                         (values 'pareto-rolled-back (dynamic-config-active-gen rt domain-id)
                                 "non-improving pareto shadow candidate rejected without mutating live head"))
-                      (let-values (((prom-ok? win-gen prom-info)
-                                    (dynamic-config-promote-if-gen! rt domain-id base-gen sh-or-err)))
-                        (if (not prom-ok?)
+                      ;; Sub-20-ns `FormalProofKernelCap.` `closePending` selective re-certification gate
+                      (let* ((pk-active? (if (active-formal-proof-kernel-capability) #t #f))
+                             (touched-m  (fxior (if json-patch-or-f #b0111 0)
+                                                (if scheme-overlay-or-f #b1111 #b0111)))
+                             (pend-m     (if pk-active?
+                                           (formal-proof-kernel-pending-mask +cfg-evo-obl-deps+ touched-m)
+                                           touched-m))
+                             (cert-m     (if pk-active?
+                                           (formal-proof-kernel-close-pending-mask
+                                             +cfg-evo-full-cert-mask+ +cfg-evo-full-cert-mask+
+                                             pend-m +cfg-evo-full-cert-mask+)
+                                           +cfg-evo-full-cert-mask+)))
+                        (if (not (fx= cert-m +cfg-evo-full-cert-mask+))
                           (begin
-                            (atomic-fxbox-fetch-add! (config-evo-driver-stale-base-gen-af drv) 1 (memory-order relaxed))
-                            (values 'stale-base-gen-conflict win-gen
-                                    (%non-empty-diagnostic prom-info "concurrent operator reload invalidated shadow base-gen")))
-                          (let* ((win-delta (or json-patch-or-f (dynamic-config-export-json-string rt domain-id)))
-                                 (win-json  (dynamic-config-export-json-string rt domain-id))
-                                 (recorded-best?
-                                   (with-completion-fifo-gate mu
-                                     (let* ((k   (%case-key domain-id case-id))
-                                            (cur (hash-get ht k)))
-                                       ;; Strictly monotonic winner commit: never regress best score.
-                                       (if (or (not cur) (fx> score-milli (vector-ref cur 0)))
-                                         (begin
-                                           (hash-put! ht k (vector score-milli win-gen win-json))
-                                           #t)
-                                         #f)))))
-                            (when recorded-best?
-                              (%persist-evolution-leaf! rt domain-id case-id win-delta))
-                            (atomic-fxbox-fetch-add! (config-evo-driver-promotions-af drv) 1 (memory-order relaxed))
-                            (values 'promoted win-gen win-json)))))))))))))))
+                            (atomic-fxbox-fetch-add! (config-evo-driver-contract-rejected-af drv) 1 (memory-order relaxed))
+                            (values 'contract-rejected (dynamic-config-active-gen rt domain-id)
+                                    "FormalProofKernelCap closePending failed closed on shadow candidate"))
+                          (begin
+                            (when pk-active?
+                              (atomic-fxbox-fetch-add! (config-evo-driver-proof-recerts-af drv) 1 (memory-order relaxed)))
+                            (let-values (((prom-ok? win-gen prom-info)
+                                          (dynamic-config-promote-if-gen! rt domain-id base-gen sh-or-err)))
+                              (if (not prom-ok?)
+                                (begin
+                                  (atomic-fxbox-fetch-add! (config-evo-driver-stale-base-gen-af drv) 1 (memory-order relaxed))
+                                  (values 'stale-base-gen-conflict win-gen
+                                          (%non-empty-diagnostic prom-info "concurrent operator reload invalidated shadow base-gen")))
+                                (let* ((win-delta (or json-patch-or-f (dynamic-config-export-json-string rt domain-id)))
+                                       (win-json  (dynamic-config-export-json-string rt domain-id))
+                                       (recorded-best?
+                                         (with-completion-fifo-gate mu
+                                           (let* ((k   (%case-key domain-id case-id))
+                                                  (cur (hash-get ht k)))
+                                             ;; Strictly monotonic winner commit: never regress best score.
+                                             (if (or (not cur) (fx> score-milli (vector-ref cur 0)))
+                                               (begin
+                                                 (hash-put! ht k (vector score-milli win-gen win-json))
+                                                 #t)
+                                               #f)))))
+                                  (when recorded-best?
+                                    (%persist-evolution-leaf! rt domain-id case-id win-delta))
+                                  (atomic-fxbox-fetch-add! (config-evo-driver-promotions-af drv) 1 (memory-order relaxed))
+                                  (values 'promoted win-gen win-json))))))))))))))))))
 
 (def (config-evo-adapt-case! drv domain-id case-id candidates trial-fn)
   (let lp ((cs candidates) (trace '()))
@@ -233,4 +259,5 @@
           (cons 'pareto-non-improving (atomic-fxbox-ref (config-evo-driver-pareto-non-improving-af drv) (memory-order acquire)))
           (cons 'stale-base-gen-conflicts (atomic-fxbox-ref (config-evo-driver-stale-base-gen-af drv) (memory-order acquire)))
           (cons 'unverified-trial-traffic-leaks (atomic-fxbox-ref (config-evo-driver-unverified-leaks-af drv) (memory-order acquire)))
+          (cons 'proof-recertifications (atomic-fxbox-ref (config-evo-driver-proof-recerts-af drv) (memory-order acquire)))
           (cons 'm7-goodhart-accepted gh))))
