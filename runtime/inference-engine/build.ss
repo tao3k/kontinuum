@@ -21,6 +21,7 @@
         "execution-engine-protos"
         "forward-kernels"
         "model-formats"
+        "batch-layer-major"
         "execution-engine-batch"
         "execution-engine"
         "execution-policy"

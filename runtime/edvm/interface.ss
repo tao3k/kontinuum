@@ -271,6 +271,8 @@
           physical-elastic-moe-exact-window-live-bytes
           physical-elastic-moe-exact-window-invalidate!
           physical-elastic-moe-prefetch-exact-window!
+          physical-elastic-moe-start-async-lookahead!
+          physical-elastic-moe-await-async-lookahead!
           physical-elastic-moe-prewave-prepack-budget
           physical-elastic-moe-prepack-slot!
           physical-elastic-moe-step-prewave-prepacks!

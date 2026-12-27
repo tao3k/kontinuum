@@ -267,6 +267,8 @@
                physical-elastic-moe-exact-window-live-bytes: [BeyondTransformerProcedureType]
                physical-elastic-moe-exact-window-invalidate!: [BeyondTransformerProcedureType]
                physical-elastic-moe-prefetch-exact-window!: [BeyondTransformerProcedureType]
+               physical-elastic-moe-start-async-lookahead!: [BeyondTransformerProcedureType]
+               physical-elastic-moe-await-async-lookahead!: [BeyondTransformerProcedureType]
                physical-elastic-moe-prewave-prepack-budget: [BeyondTransformerProcedureType]
                physical-elastic-moe-prepack-slot!:          [BeyondTransformerProcedureType]
                physical-elastic-moe-step-prewave-prepacks!: [BeyondTransformerProcedureType]

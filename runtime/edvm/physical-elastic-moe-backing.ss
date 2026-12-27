@@ -19,6 +19,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
                  host-block-device-open host-block-device-seek
                  host-block-device-read host-block-device-write host-block-device-close!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-spawn/name host-thread-join!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-f32-le! u8-ref-f32-le)
         :tao3k/kontinuum/std/telemetry/objects
         "./intent-moe-residency.ss"
@@ -29,6 +31,8 @@
   PhysicalElasticMoeSlabProto.
   (struct-out elastic-refinement-job)
   (struct-out exact-window-slot)
+  (struct-out async-lookahead-stage-slot)
+  (struct-out async-lookahead-handle)
   (struct-out physical-expert-slab)
   (struct-out physical-elastic-moe-store)
   default-physical-elastic-slab-telemetry-sink
@@ -46,6 +50,8 @@
   physical-elastic-exact-window-lookup
   physical-elastic-exact-window-select-victim
   physical-elastic-moe-prefetch-exact-window!
+  physical-elastic-moe-start-async-lookahead!
+  physical-elastic-moe-await-async-lookahead!
   create-physical-elastic-moe-store
   physical-elastic-moe-store-close!
   physical-elastic-write-cold-backing!
@@ -82,6 +88,7 @@
         two-phase-nonblocking-eora-refinement
         bounded-exact-window-cold-ring-cache
         cross-layer-bounded-exact-window-lookahead
+        overlapped-async-cold-ring-lookahead-lane
         atomic-coalesced-tri-backend-layer-tape-256b
         tri-backend-indirect-gpu-dispatch-256b
         host-block-device-bounded-direct-ring))))
@@ -123,6 +130,15 @@
    (access-count : :fixnum) (gate : :t) (up : :t) (down : :t))
   transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#exact-window-slot)
 
+(defstruct async-lookahead-stage-slot
+  ((gate : :f32vector) (up : :f32vector) (down : :f32vector))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#async-lookahead-stage-slot)
+
+(defstruct async-lookahead-handle
+  ((thread : :t) (bank : intent-moe-bank) (layer : :fixnum)
+   (force-exact? : :boolean) (jobs-count : :fixnum))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#async-lookahead-handle)
+
 (defstruct physical-expert-slab
   ((layer : :fixnum) (eid : :fixnum) (tier : :symbol) (generation : :fixnum)
    (hot-gate : :t) (hot-up : :t) (hot-down : :t)
@@ -141,6 +157,10 @@
    (exact-window-cap : :fixnum) (exact-window-slots : :vector) (exact-window-tick : :fixnum)
    (exact-window-hits : :fixnum) (exact-window-misses : :fixnum)
    (exact-window-invalidations : :fixnum) (exact-window-prefetches : :fixnum)
+   (async-backing-dev : :t) (async-ring-u8 : :t) (async-stage-slots : :t)
+   (async-inflight : :t) (async-lookahead-launches : :fixnum)
+   (async-lookahead-commits : :fixnum) (async-lookahead-stale-drops : :fixnum)
+   (async-lookahead-seal-drops : :fixnum)
    (prepack-cursor : :fixnum) (prepack-builds : :fixnum)
    (prepack-hits : :fixnum) (prepack-stale-drops : :fixnum)
    (async-eora-demote? : :boolean) (refinement-queue : :list)
@@ -312,11 +332,21 @@
       lvec (make-f32vector (fxmax 1 rk) 0.0)
       (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0)
       wcap (make-vector wcap #f) 0 0 0 0 0
+      #f #f #f #f 0 0 0 0
       0 0 0 0
       (and async-eora? #t) '() 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (physical-elastic-moe-store-close! (store : physical-elastic-moe-store)) => :void
   (using (st store :- physical-elastic-moe-store)
+    (when (async-lookahead-handle? st.async-inflight)
+      (let ((h st.async-inflight))
+        (set! st.async-inflight #f)
+        (host-thread-join! (async-lookahead-handle-thread h))))
+    (when st.async-backing-dev
+      (host-block-device-close! st.async-backing-dev)
+      (set! st.async-backing-dev #f))
+    (set! st.async-ring-u8 #f)
+    (set! st.async-stage-slots #f)
     (set! st.refinement-queue '())
     (physical-elastic-moe-exact-window-invalidate! store -1 -1)
     (let lp ((i 0))
@@ -444,3 +474,193 @@
                           (set! st.exact-window-prefetches (fx+ st.exact-window-prefetches 1))
                           (lp (cdr es) (fx+ admitted 1)))
                         (lp (cdr es) admitted)))))))))))))
+
+;; Overlapped Async Cross-Layer (`l -> l+1`) Cold-Ring Lookahead Lane:
+;; Uses a dedicated secondary `HostBlockDeviceCap.` handle, disjoint staging ring,
+;; and disjoint stage buffers so Layer `l` compute overlaps cold I/O + 64-bit seal
+;; verification with zero shared mutable state; main thread atomically commits on join.
+(def (%async-read-cold-into-stage! dev (ring : :u8vector) (rcap : :fixnum)
+                                   (n1 : :fixnum) (n2 : :fixnum)
+                                   (layer : :fixnum) (eid : :fixnum)
+                                   (off0 : :integer) (tot-b : :fixnum) (expected-seal : :integer)
+                                   (wg : :f32vector) (wu : :f32vector) (wd : :f32vector))
+  (let* ((lo0 (fxand (fx* (fxxor (fxand (fx* (fxxor 2166136261 layer) 16777619) #xFFFFFFFF) eid) 16777619) #xFFFFFFFF))
+         (hi0 (fxand (fx* (fxxor (fxand (fx* (fxxor 331804471 eid) 16777619) #xFFFFFFFF) layer) 16777619) #xFFFFFFFF)))
+    (host-block-device-seek dev off0 'set)
+    (let lp ((done-b 0) (lo lo0) (hi hi0) (chunks 0))
+      (if (fx>= done-b tot-b)
+        (values (= (bitwise-ior (arithmetic-shift hi 32) lo) expected-seal) chunks)
+        (let* ((ch-b (fxmin (fx- tot-b done-b) rcap))
+               (got  (host-block-device-read dev ring 0 ch-b)))
+          (if (or (not (fixnum? got)) (not (fx= got ch-b)))
+            (values #f chunks)
+            (let ((fi0 (fxquotient done-b 4)) (ch-f (fxquotient ch-b 4)))
+              (let ulp ((k 0))
+                (when (##fx< k ch-f)
+                  (let ((idx (##fx+ fi0 k)) (v (u8-ref-f32-le ring (##fxarithmetic-shift-left k 2))))
+                    (cond ((##fx< idx n1) (##f32vector-set! wg idx v))
+                          ((##fx< idx (##fx+ n1 n2)) (##f32vector-set! wu (##fx- idx n1) v))
+                          (else (##f32vector-set! wd (##fx- idx (##fx+ n1 n2)) v))))
+                  (ulp (##fx+ k 1))))
+              (let-values (((lo1 hi1) (elastic-slab-word-seal-lanes lo hi ring 0 ch-b)))
+                (lp (fx+ done-b ch-b) lo1 hi1 (fx+ chunks 1))))))))))
+
+(def (%ensure-async-staging! (store : physical-elastic-moe-store)) => :boolean
+  (using (st store :- physical-elastic-moe-store)
+    (if (or (not st.backing-open?) (fx= (string-length st.backing-path) 0))
+      #f
+      (begin
+        (unless st.async-backing-dev
+          (set! st.async-backing-dev (host-block-device-open st.backing-path #f)))
+        (unless (u8vector? st.async-ring-u8)
+          (set! st.async-ring-u8 (make-u8vector st.ring-cap-bytes 0)))
+        (unless (vector? st.async-stage-slots)
+          (let ((n1 (fxmax 1 (fx* st.moed st.hdim)))
+                (n3 (fxmax 1 (fx* st.hdim st.moed))))
+            (set! st.async-stage-slots
+                  (vector (make-async-lookahead-stage-slot (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0))
+                          (make-async-lookahead-stage-slot (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0))))))
+        (and st.async-backing-dev #t)))))
+
+(def (physical-elastic-moe-await-async-lookahead! (store : physical-elastic-moe-store)) => :fixnum
+  (using (st store :- physical-elastic-moe-store)
+    (let ((h st.async-inflight))
+      (if (not (async-lookahead-handle? h))
+        0
+        (begin
+          (set! st.async-inflight #f)
+          (let* ((receipts (host-thread-join! (async-lookahead-handle-thread h)))
+                 (bank     (async-lookahead-handle-bank h))
+                 (force?   (async-lookahead-handle-force-exact? h)))
+            (let lp ((rs (if (list? receipts) receipts '())) (committed 0))
+              (if (null? rs)
+                committed
+                (let* ((rc       (car rs))
+                       (layer    (vector-ref rc 0)) (eid       (vector-ref rc 1))
+                       (snap-gen (vector-ref rc 2)) (snap-seal (vector-ref rc 3))
+                       (cfreq    (vector-ref rc 4)) (ok?       (vector-ref rc 5))
+                       (chunks   (vector-ref rc 6)) (stage     (vector-ref rc 7))
+                       (sl       (physical-elastic-moe-slab-ref store layer eid)))
+                  (set! st.cold-ring-chunks (fx+ st.cold-ring-chunks chunks))
+                  (if (not ok?)
+                    (begin
+                      (when (and sl (fx= (physical-expert-slab-generation sl) snap-gen))
+                        (set! (physical-expert-slab-seal-valid? sl) #f))
+                      (set! st.async-lookahead-seal-drops (fx+ st.async-lookahead-seal-drops 1))
+                      (set! st.seal-rejects (fx+ st.seal-rejects 1))
+                      (elastic-slab-record-telemetry! 6 1)
+                      (lp (cdr rs) committed))
+                    (begin
+                      (set! st.cold-direct-reads (fx+ st.cold-direct-reads 1))
+                      (elastic-slab-record-telemetry! 5 1)
+                      (if (or (not sl)
+                              (not (eq? (intent-moe-bank-coexist-regime bank) 'nominal))
+                              (and (not force?) (not (intent-moe-bank-exact-lossless? bank)))
+                              (not (fx= (physical-expert-slab-generation sl) snap-gen))
+                              (not (= (physical-expert-slab-cold-seal-u64 sl) snap-seal))
+                              (not (physical-expert-slab-seal-valid? sl))
+                              (f32vector? (physical-expert-slab-hot-gate sl))
+                              (physical-elastic-exact-window-find store sl))
+                        (begin
+                          (set! st.async-lookahead-stale-drops (fx+ st.async-lookahead-stale-drops 1))
+                          (lp (cdr rs) committed))
+                        (let ((vic (physical-elastic-exact-window-select-victim store cfreq)))
+                          (if (not (exact-window-slot? vic))
+                            (lp (cdr rs) committed)
+                            (using (v vic :- exact-window-slot)
+                              (using (sg stage :- async-lookahead-stage-slot)
+                                (let ((og v.gate) (ou v.up) (od v.down))
+                                  (set! v.valid? #f)
+                                  (set! v.gate sg.gate) (set! v.up sg.up) (set! v.down sg.down)
+                                  (set! sg.gate og) (set! sg.up ou) (set! sg.down od)
+                                  (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+                                  (set! v.layer layer) (set! v.eid eid)
+                                  (set! v.generation snap-gen) (set! v.seal-u64 snap-seal)
+                                  (set! v.lru-tick st.exact-window-tick) (set! v.access-count cfreq)
+                                  (set! v.valid? #t)
+                                  (set! st.exact-window-prefetches (fx+ st.exact-window-prefetches 1))
+                                  (set! st.async-lookahead-commits (fx+ st.async-lookahead-commits 1))
+                                  (lp (cdr rs) (fx+ committed 1)))))))))))))))))))
+
+(def (%exact-window-can-admit? (store : physical-elastic-moe-store) (cand-freq : :fixnum)) => :boolean
+  (using (st store :- physical-elastic-moe-store)
+    (let ((wvec st.exact-window-slots) (wcap st.exact-window-cap))
+      (let lp ((i 0) (best-freq 2147483647))
+        (if (fx>= i wcap)
+          (fx> cand-freq best-freq)
+          (let ((ws (vector-ref wvec i)))
+            (if (or (not (exact-window-slot? ws)) (not (exact-window-slot-valid? ws)))
+              #t
+              (let ((wf (exact-window-slot-access-count ws)))
+                (lp (fx+ i 1) (if (fx< wf best-freq) wf best-freq))))))))))
+
+(def (physical-elastic-moe-start-async-lookahead! (store : physical-elastic-moe-store)
+                                                  (bank : intent-moe-bank)
+                                                  (layer : :fixnum)
+                                                  (eids : :list)
+                                                  max-admit: (max-admit 2)
+                                                  force-exact?: (force-exact? #f))
+  (using (st store :- physical-elastic-moe-store)
+    (when (async-lookahead-handle? st.async-inflight)
+      (physical-elastic-moe-await-async-lookahead! store))
+    (let ((cap-jobs (fxmin 2 (fxmax 0 max-admit))))
+      (if (or (fx<= st.exact-window-cap 0) (fx<= cap-jobs 0)
+              (not st.backing-open?) (not st.backing-dev)
+              (fx= (string-length st.backing-path) 0)
+              (not (eq? (intent-moe-bank-coexist-regime bank) 'nominal))
+              (and (not force-exact?) (not (intent-moe-bank-exact-lossless? bank))))
+        #f
+        (let collect ((es eids) (jobs '()) (n 0))
+          (if (or (null? es) (fx>= n cap-jobs))
+            (if (null? jobs)
+              #f
+              (if (not (%ensure-async-staging! store))
+                #f
+                (let* ((ordered (reverse jobs))
+                       (dev     st.async-backing-dev)
+                       (ring    st.async-ring-u8)
+                       (rcap    (fxmax 4 (fx* (fxquotient st.ring-cap-bytes 4) 4)))
+                       (n1      (fx* st.moed st.hdim))
+                       (stages  st.async-stage-slots)
+                       (th      (host-thread-spawn/name
+                                  'edvm-async-cold-lookahead
+                                  (lambda ()
+                                    (let rlp ((js ordered) (si 0) (acc '()))
+                                      (if (null? js)
+                                        (reverse acc)
+                                        (let* ((jb (car js))
+                                               (sg (vector-ref stages si)))
+                                          (using (ssg sg :- async-lookahead-stage-slot)
+                                            (let-values (((ok? chunks)
+                                                          (%async-read-cold-into-stage!
+                                                            dev ring rcap n1 n1
+                                                            (vector-ref jb 0) (vector-ref jb 1)
+                                                            (vector-ref jb 3) (vector-ref jb 4)
+                                                            (vector-ref jb 5)
+                                                            ssg.gate ssg.up ssg.down)))
+                                              (rlp (cdr js) (fx+ si 1)
+                                                   (cons (vector (vector-ref jb 0) (vector-ref jb 1)
+                                                                 (vector-ref jb 2) (vector-ref jb 5)
+                                                                 (vector-ref jb 6) ok? chunks sg)
+                                                         acc)))))))))))
+                  (let ((h (make-async-lookahead-handle th bank layer (and force-exact? #t) n)))
+                    (set! st.async-inflight h)
+                    (set! st.async-lookahead-launches (fx+ st.async-lookahead-launches 1))
+                    h))))
+            (let ((sl (physical-elastic-moe-slab-ref store layer (car es))))
+              (if (or (not sl)
+                      (f32vector? (physical-expert-slab-hot-gate sl))
+                      (not (physical-expert-slab-seal-valid? sl))
+                      (fx<= (physical-expert-slab-cold-bytes sl) 0)
+                      (< (physical-expert-slab-cold-offset sl) 0)
+                      (> (+ (physical-expert-slab-cold-offset sl) (physical-expert-slab-cold-bytes sl))
+                         st.backing-size)
+                      (physical-elastic-exact-window-find store sl)
+                      (not (%exact-window-can-admit? store (fxmax 1 (physical-expert-slab-exact-access-count sl)))))
+                (collect (cdr es) jobs n)
+                (using (s sl :- physical-expert-slab)
+                  (collect (cdr es)
+                           (cons (vector s.layer s.eid s.generation s.cold-offset s.cold-bytes
+                                         s.cold-seal-u64 (fxmax 1 s.exact-access-count))
+                                 jobs)
+                           (fx+ n 1)))))))))))
