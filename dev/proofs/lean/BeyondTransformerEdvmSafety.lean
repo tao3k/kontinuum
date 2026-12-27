@@ -38,6 +38,7 @@ import BeyondTransformerEdvm.ParallelExactWindowAndPersistentLookaheadSoundness
 import BeyondTransformerEdvm.UnboxedSmpQuantizationAndDeepAsyncPipelineSoundness
 import BeyondTransformerEdvm.EndogenousWeaveRouterLaw
 import BeyondTransformerEdvm.SpeculativeTreeAndOnlinePlasticityLaw
+import BeyondTransformerEdvm.CyclicWaveWrapLookaheadAndHoistedBatchTileSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

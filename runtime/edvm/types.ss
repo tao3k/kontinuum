@@ -151,6 +151,7 @@
                intent-moe-unload-reasoning-clause!: [BeyondTransformerProcedureType]
                intent-moe-observe-coactivation!: [BeyondTransformerProcedureType]
                intent-moe-predict-next-experts: [BeyondTransformerProcedureType]
+               intent-moe-bank-last-layer-eids: [BeyondTransformerProcedureType]
                intent-moe-route-adaptive!: [BeyondTransformerProcedureType]
                intent-moe-bank-stats: [BeyondTransformerProcedureType]
                OsCoexistentElasticMoeProto.: [EdvmProtoObjectType]

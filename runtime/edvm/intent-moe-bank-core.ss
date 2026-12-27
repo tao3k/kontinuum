@@ -115,6 +115,7 @@
    (physical-slab-store : :t) (slab-transition-fn : :t) (slab-prewave-refine-fn : :t) (epoch : :fixnum)
    (layers : :vector) (predicted-by-layer : :vector)
    (coact-eids : :s32vector) (coact-counts : :s32vector)
+   (last-layer-eids : :list)
    (auto-coact-lookahead? : :boolean)
    (coact-observations : :fixnum) (coact-predictions : :fixnum)
    (total-tokens : :fixnum) (fixed-topk-experts : :fixnum) (adaptive-experts : :fixnum)
@@ -169,7 +170,7 @@
          (tb   (or tau-bps (:- (.@ proto default-tau-tail-bps) :fixnum)))
          (pt   (or prom-thr (:- (.@ proto promote-miss-threshold) :fixnum)))
          (lvec (make-vector nl #f)) (pvec (make-vector nl '()))
-         (cn   (fxmax 4 (fx* (fxmax 1 (fx- nl 1)) (fx* ne 4))))
+         (cn   (fxmax 4 (fx* nl (fx* ne 4))))
          (ceid (make-s32vector cn -1))
          (ccnt (make-s32vector cn 0)))
     (let llp ((l 0))
@@ -184,7 +185,7 @@
     (make-intent-moe-bank
       proto nl ne bc cap eb q2b eorb tb pt exact?
       0 'read-only-status-audit 0 'idle 'nominal 3 #f #f #f #f #f 0 lvec pvec
-      ceid ccnt (and auto-coact? #t) 0 0
+      ceid ccnt '() (and auto-coact? #t) 0 0
       0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (intent-moe-slot-ref (bank : intent-moe-bank) (layer : :fixnum) (eid : :fixnum))

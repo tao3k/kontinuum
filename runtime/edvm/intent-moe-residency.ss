@@ -125,12 +125,12 @@
           (set! b.active-reasoning-phase 'folded-or-retracted))
         unloaded))))
 
-;; ── Bounded Online Cross-Layer Co-Activation Predictor (l -> l+1) ───────────
+;; ── Bounded Online Cyclic Cross-Layer Co-Activation Predictor (l -> (l+1) mod L)
 
 (def (intent-moe-observe-coactivation! (bank : intent-moe-bank) (prev-layer : :fixnum)
                                        (prev-eids : :list) (next-eids : :list)) => :void
   (using (b bank :- intent-moe-bank)
-    (when (and (fx>= prev-layer 0) (fx< prev-layer (fx- b.n-layers 1))
+    (when (and (fx>= b.n-layers 2) (fx>= prev-layer 0) (fx< prev-layer b.n-layers)
                (pair? prev-eids) (pair? next-eids))
       (let ((ceids b.coact-eids) (ccnts b.coact-counts) (nexp b.n-experts)
             (lbase (fx* prev-layer (fx* b.n-experts 4))))
@@ -171,7 +171,7 @@
                                       (cur-eids : :list) max-preds: (max-preds 2)
                                       min-score: (min-score 2)) => :list
   (using (b bank :- intent-moe-bank)
-    (if (or (fx< cur-layer 0) (fx>= cur-layer (fx- b.n-layers 1))
+    (if (or (fx< b.n-layers 2) (fx< cur-layer 0) (fx>= cur-layer b.n-layers)
             (fx<= max-preds 0) (null? cur-eids))
       '()
       (let ((ceids b.coact-eids) (ccnts b.coact-counts) (nexp b.n-experts)

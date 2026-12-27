@@ -130,7 +130,8 @@
           intent-moe-pin-expert! intent-moe-unpin-expert! intent-moe-hot-reload-expert!
           intent-moe-bind-user-intent! intent-moe-enter-reasoning-phase!
           intent-moe-unload-reasoning-clause! intent-moe-observe-coactivation!
-          intent-moe-predict-next-experts intent-moe-route-adaptive! intent-moe-bank-stats)
+          intent-moe-predict-next-experts intent-moe-bank-last-layer-eids
+          intent-moe-route-adaptive! intent-moe-bank-stats)
         (export-impl-slots ucm.
           OsCoexistentElasticMoeProto. uma-coexistent-moe-metrics reset-uma-coexistent-moe-metrics!
           uma-coexist-precision-lattice-valid? uma-coexist-admit-lossy-precision?

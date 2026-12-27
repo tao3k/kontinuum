@@ -22,6 +22,7 @@
         "forward-row-scratch"
         "forward-kernels"
         "model-formats"
+        "batch-smp-pool"
         "batch-layer-major"
         "execution-engine-batch"
         "execution-engine"
