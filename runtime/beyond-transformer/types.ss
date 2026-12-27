@@ -15,7 +15,7 @@
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, ZERO `Any`.
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool List String)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool List String Symbol)
         (only-in :clan/poo/number Integer))
 
 (export
@@ -134,6 +134,18 @@
                  [(.cc Function. inputs: [Bool Integer Integer Integer Integer] outputs: [Bool])]
                bt-mcde-moe-admissible?:
                  [(.cc Function. inputs: [Bool Bool Bool Integer Integer] outputs: [Bool])]
+               bt-latent-loop-step-verdict:
+                 [(.cc Function.
+                       inputs: [Bool Integer Integer Integer Integer
+                                Integer Integer Integer Integer
+                                Integer Integer Integer]
+                       outputs: [Symbol])]
+               bt-dflash-tri-epoch-handoff:
+                 [(.cc Function. inputs: [List Integer] outputs: [List])]
+               bt-minimax-cold-expert-offload?:
+                 [(.cc Function.
+                       inputs: [Integer Integer Integer Integer Integer Integer]
+                       outputs: [Bool])]
                create-beyond-transformer-session:
                  [(.cc Function. inputs: [] optional: [Bool Bool] outputs: [BeyondTransformerSessionType])]
                beyond-transformer-observe-piece!:

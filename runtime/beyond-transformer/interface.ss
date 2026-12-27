@@ -27,6 +27,9 @@
         bt-lemma-capsule-bytes-bounded?
         bt-depth-exit-admissible?
         bt-mcde-moe-admissible?
+        bt-latent-loop-step-verdict
+        bt-dflash-tri-epoch-handoff
+        bt-minimax-cold-expert-offload?
         create-beyond-transformer-session
         beyond-transformer-observe-piece!
         beyond-transformer-session-boundary-safe?

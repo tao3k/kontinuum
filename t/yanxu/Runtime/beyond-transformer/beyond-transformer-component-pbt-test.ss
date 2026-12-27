@@ -124,4 +124,22 @@
             (s-js (create-beyond-transformer-session #f #t)))
         (check (beyond-transformer-evaluate-mcde-moe! s-ok 120 8500) => #t)
         (check (beyond-transformer-evaluate-mcde-moe! s-ok 500 8500) => #f)
-        (check (beyond-transformer-evaluate-mcde-moe! s-js 120 8500) => #f)))))
+        (check (beyond-transformer-evaluate-mcde-moe! s-js 120 8500) => #f)))
+
+    (test-case "BT-7..BT-9: On-chip latent period-2 bifurcation, tri-epoch DFlash handoff, and PCIe-vs-UMA minimax offload"
+      (check (.@ BeyondTransformerComponent. max-latent-loop-steps) => 6)
+      (check (.@ BeyondTransformerComponent. engram-gpu-vram-bytes) => 0)
+      ;; Frozen backbone outside RMS sphere -> immediate discrete token fallback
+      (check (bt-latent-loop-step-verdict #f 2850 1150 1 6 12 -12 12 -12 2 2400 900)
+             => 'fallback-discrete-token)
+      ;; Period-2 oscillation `[12, -12, 12, -12]` at step 2 -> immediate M-Cone bifurcation!
+      (check (bt-latent-loop-step-verdict #f 1040 1150 2 6 12 -12 12 -12 2 2400 900)
+             => 'bifurcate-mcone)
+      ;; Calm entropy collapse -> exit directly to DFlash block crystallization
+      (check (bt-latent-loop-step-verdict #t 1400 1150 1 6 18 5 -9 3 2 600 900)
+             => 'exit-to-dflash)
+      ;; Atomic tri-epoch conservation across DFlash 16-token block acceptance
+      (check (bt-dflash-tri-epoch-handoff '(128 128 128) 16) => '(144 144 144))
+      ;; Hardware-blind S2 minimax offload: beneficial over PCIe DMA (1330 us), suppressed on UMA (0 DMA, 190 us bus tax)
+      (check (bt-minimax-cold-expert-offload? 1 420 1330 35 220 0) => #t)
+      (check (bt-minimax-cold-expert-offload? 1 420 0 35 220 190) => #f))))

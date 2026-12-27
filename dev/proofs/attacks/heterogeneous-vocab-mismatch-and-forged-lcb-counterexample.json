@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "byzantine-protocol-soundness",
+  "property": "raw-token-gossip-and-sender-header-lcb-trust-are-safe-across-heterogeneous-models",
+  "module": "Kontinuum.HeterogeneousEpistemicFederation",
+  "theorem": "cross_vocab_token_bleed_and_forged_sender_lcb_header_refuted",
+  "witness": {
+    "senderVocabSize": 151936,
+    "receiverVocabSize": 262144,
+    "senderHiddenDim": 2560,
+    "receiverHiddenDim": 3840,
+    "rawTokenIdSent": 148201,
+    "senderClaimedRiskLcbMnats": 10,
+    "tauCertMnats": 105,
+    "hasTier0AscentProof": false,
+    "receiverMeasuredMarginMilli": -340,
+    "epsHwMilli": 15
+  },
+  "expected": {
+    "semanticMeaningPreservedUnderRawTokenId": true,
+    "forgedHallucinationRejectedByHeaderAlone": true
+  },
+  "actual": {
+    "semanticMeaningPreservedUnderRawTokenId": false,
+    "forgedHallucinationRejectedByHeaderAlone": false
+  }
+}

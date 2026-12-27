@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-soundness",
+  "property": "naive-non-chronological-excision-and-unprojected-ttt-preserve-clean-trajectory",
+  "module": "Kontinuum.EpistemicStateManifold",
+  "theorem": "quaternary_coupled_excision_and_unbounded_ttt_refuted",
+  "witness": {
+    "subgoalG1Steps": 300,
+    "subgoalG1MutatedPlasticityRank": 4,
+    "subgoalG2ReadsPriorPlasticity": true,
+    "conv1dKernelWidth": 4,
+    "unrestitchedSeamTokens": 3,
+    "multiTurnCount": 16,
+    "perTurnRiskLcbMnats": 95,
+    "tauCertMnats": 105,
+    "perTurnDeltaNorm": 0.04,
+    "trustRadiusMax": 0.25
+  },
+  "expected": {
+    "excisionMatchesCleanReplay": true,
+    "convSeamLeakTokens": 0,
+    "accumulatedDeltaNormWithinTrustBall": true
+  },
+  "actual": {
+    "excisionMatchesCleanReplay": false,
+    "convSeamLeakTokens": 3,
+    "accumulatedDeltaNormWithinTrustBall": false
+  }
+}

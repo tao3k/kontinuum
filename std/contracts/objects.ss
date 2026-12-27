@@ -22,7 +22,10 @@
         "rate-distortion.ss"
         "roofline.ss"
         "tail-stability.ss"
-        "resource-envelope.ss")
+        "resource-envelope.ss"
+        "right-affine-state-manifold.ss"
+        "thermodynamic-hierarchy.ss"
+        "epistemic-federation-envelope.ss")
 
 (export
   (import: "types.ss")
@@ -31,6 +34,9 @@
   (import: "roofline.ss")
   (import: "tail-stability.ss")
   (import: "resource-envelope.ss")
+  (import: "right-affine-state-manifold.ss")
+  (import: "thermodynamic-hierarchy.ss")
+  (import: "epistemic-federation-envelope.ss")
   AlgorithmEngineBase.
   AlgorithmEngineClass
   engine-describe

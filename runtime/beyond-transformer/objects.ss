@@ -21,6 +21,11 @@
 (import :std/interface
         (only-in :clan/poo/object .def .@ .call object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/rate-distortion RateDistortionContractMixin.)
+        (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy
+                 ThermodynamicContinuumMixin.
+                 latent-loop-step-verdict
+                 dflash-tri-epoch-handoff
+                 minimax-cold-expert-offload-beneficial?)
         :tao3k/kontinuum/std/telemetry/objects
         "./types.ss")
 
@@ -33,12 +38,15 @@
   BeyondTransformerComponentIface-certify-depth-exit!
   BeyondTransformerComponentIface-metrics
 
-  ;; Pure Lean-bound laws (`BT-1..BT-6`)
+  ;; Pure Lean-bound laws (`BT-1..BT-9`)
   bt-think-fold-admissible?
   bt-boundary-safe-think-fold-admissible?
   bt-lemma-capsule-bytes-bounded?
   bt-depth-exit-admissible?
   bt-mcde-moe-admissible?
+  bt-latent-loop-step-verdict
+  bt-dflash-tri-epoch-handoff
+  bt-minimax-cold-expert-offload?
 
   ;; Policy & session constructors
   default-beyond-transformer-policy
@@ -517,7 +525,40 @@
 (def default-beyond-transformer-component
   (make-runtime-beyond-transformer-component-iface default-beyond-transformer-policy))
 
-(.def (BeyondTransformerComponent. self [RateDistortionContractMixin.])
+(def (bt-latent-loop-step-verdict
+       (trained-adapter? : :boolean)
+       (sphere-drift-milli : :fixnum)
+       (max-drift-milli : :fixnum)
+       (step-idx : :fixnum)
+       (max-steps : :fixnum)
+       (tap-cur : :fixnum)
+       (tap-prev-one : :fixnum)
+       (tap-prev-two : :fixnum)
+       (tap-prev-three : :fixnum)
+       (cycle-eps : :fixnum)
+       (live-entropy-mbits : :fixnum)
+       (calm-floor-mbits : :fixnum)) => :symbol
+  (latent-loop-step-verdict
+    trained-adapter? sphere-drift-milli max-drift-milli
+    step-idx max-steps
+    tap-cur tap-prev-one tap-prev-two tap-prev-three
+    cycle-eps live-entropy-mbits calm-floor-mbits))
+
+(def (bt-dflash-tri-epoch-handoff (tri-epoch : :list) (accepted-block-toks : :fixnum)) => :list
+  (dflash-tri-epoch-handoff tri-epoch accepted-block-toks))
+
+(def (bt-minimax-cold-expert-offload?
+       (token-load : :fixnum)
+       (gpu-hot-wave-us : :fixnum)
+       (cold-expert-dma-us : :fixnum)
+       (cold-expert-gpu-us : :fixnum)
+       (host-simd-us : :fixnum)
+       (uma-shared-bus-penalty-us : :fixnum)) => :boolean
+  (minimax-cold-expert-offload-beneficial?
+    token-load gpu-hot-wave-us cold-expert-dma-us
+    cold-expert-gpu-us host-simd-us uma-shared-bus-penalty-us))
+
+(.def (BeyondTransformerComponent. self [ThermodynamicContinuumMixin. RateDistortionContractMixin.])
   feature-name:        'runtime-beyond-transformer
   implementation-name: 'independent-top-level-conformal-wy-fold-and-mcde-runtime
   zero-ulp-exact?:     #t

@@ -44,7 +44,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 
 | JD Area | Directory / Plane | S-Expression Contract & Schema | Settled Assets |
 |---------+-------------------+--------------------------------+----------------|
-| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 16 capability RFCs (=01.01..01.16=), 10 contracts, 5 templates |
+| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 19 capability RFCs (=01.01..01.19=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 9 consolidated architectural views (=31.01..31.09=) |
@@ -104,6 +104,9 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
   - [[file:00-09-rfcs/01.14-multi-rate-concept-manifold-and-six-layer-poo-blueprint.org][01.14 RFC-0014: Multi-Rate Dynamic Concept Manifold, Exact Vocabulary Quotient & Six-Layer POO Blueprint]]
   - [[file:00-09-rfcs/01.15-speculative-epistemic-concurrency-and-causal-stm.org][01.15 RFC-0015: Speculative Epistemic Concurrency Control & Wait-Free Causal STM]]
   - [[file:00-09-rfcs/01.16-progressive-bitplane-paging-and-compound-edvm-roofline.org][01.16 RFC-0016: Progressive Bitplane Paging, Four-Axis Compound Roofline & Conformal Risk Conservation]]
+  - [[file:00-09-rfcs/01.17-quaternary-state-manifold-and-transactional-plasticity.org][01.17 RFC-0017: Quaternary Right-Affine State Manifold & Transactional Test-Time Plasticity]]
+  - [[file:00-09-rfcs/01.18-adaptive-compute-spacetime-and-thermodynamic-hierarchy.org][01.18 RFC-0018: 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy]]
+  - [[file:00-09-rfcs/01.19-heterogeneous-epistemic-federation-and-cartridge-protocol.org][01.19 RFC-0019: Cross-Architecture Two-Sort Byzantine Epistemic Federation Over 32 MiB Staging Ring]]
 
 ** 00.00.50 Settled Subsystem Specifications Plane (40-49)
 :PROPERTIES:

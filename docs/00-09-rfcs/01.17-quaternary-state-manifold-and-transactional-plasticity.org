@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.17 RFC-0017: Quaternary Right-Affine State Manifold & Transactional Test-Time Plasticity
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.17 RFC-0017: Quaternary Right-Affine State Manifold & Transactional Test-Time Plasticity :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0017
+:CUSTOM_ID: jd-01-17
+:JD_AREA: 00-09
+:JD_ID: 01.17
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumQuaternaryStateManifoldAndPlasticity
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicStateManifold/QuaternaryRightAffineAndPlasticitySafety.lean
+:QUINT_SPEC: dev/proofs/quint/quaternary_state_plasticity_mvcc_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_RFC :: [[id:kont-rfc-0004][01.04 RFC-0004 Beyond-Transformer Inference Engine Axioms & Epistemic MVCC]]
+- PEER_SEMIGROUP_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
+- ARCHITECTURE_SUPERWAVE :: [[file:../30-39-architecture/31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09-10][31.09.10 Persistent Super-Wave & Proof-Carrying Evolution]]
+- POO_CONTRACT :: [[file:../../std/contracts/right-affine-state-manifold.ss::QuaternaryStateManifoldMixin.][QuaternaryStateManifoldMixin.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EpistemicStateManifold/QuaternaryRightAffineAndPlasticitySafety.lean::non_chronological_surgery_exact_clean_equivalence][non_chronological_surgery_exact_clean_equivalence]]
+:END:
+
+Extends the ternary Markov cut-set $\Sigma_c = (S_c^{\text{rec}}, R_c^{\text{conv}}, \mathcal{T}_c^{\text{emuu}})$ of [[file:01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04 RFC-0004]] into the unified **Quaternary Right-Affine State Manifold** $\Sigma_c^{(4)}$ of the Epistemic Dynamical Virtual Machine (EDVM), closing two foundational limits of frozen-weight 1D sequence engines:
+1. **Chronological Tape Entrapment**: Conventional snapshot-restore engines can only truncate suffixes chronologically—rewinding a contradicted early subgoal $G_1$ destroys all subsequent causally orthogonal subgoals $G_2$.
+2. **Self-Brainwashing Under Test-Time Training (`TTT`)**: Next-generation sequence backbones incorporating online gradient fast-weight plasticity permanently poison shared weights whenever an exploratory branch hallucinates or encounters prompt injection, or slowly drift out of distribution across turns even when per-turn confidence appears acceptable.
+
+** 01.17.10 Thesis & Unified Quaternary Right-Affine Semigroup Ontology
+:PROPERTIES:
+:CUSTOM_ID: jd-01-17-10
+:END:
+
+#+begin_invariant
+Every sequence transition across hybrid linear/Delta fast weights, local convolutional/multi-stream rings, holographic sparse attention anchors, and low-rank test-time plasticity MUST act as a right-affine monoid morphism on $\Sigma_c^{(4)} = (S_c^{\text{fast}}, R_c^{\text{local}}, \mathcal{T}_c^{\text{emuu}}, \Delta\Theta_c^{\text{TTT}})$ with immutable shared backbone weights, spectral trust-region clamping, 3-tap seam restitching on non-chronological excision, and $O(1)$ `LeanPoo.Proof.closePending` stratum frame isolation.
+#+end_invariant
+
+Rather than maintaining ad-hoc state managers for linear recurrence, multi-stream hyper-connections, sparse KV caches, and online fast-weight adaptation, Kontinuum models all four strata uniformly through `:clan/poo` open prototypes (`RightAffineStateStratumMixin.`, `ProductStateManifoldMixin.`, and `QuaternaryStateManifoldMixin.` in [[file:../../std/contracts/right-affine-state-manifold.ss][right-affine-state-manifold.ss]]) over a parameterized right-affine state semigroup $(\mathcal{S}, \rtimes)$:
+
+$$\Sigma_c^{(4)} = \Big(\underbrace{S_c^{\text{fast}}}_{\text{Chunked-WY Linear/Delta Matrix}},\; \underbrace{R_c^{\text{local}}}_{\text{(w\_conv - 1) Short-Conv1D + mHC Ring}},\; \underbrace{\mathcal{T}_c^{\text{emuu}}}_{\text{Super32 + Axiom I+ Hologram}},\; \underbrace{\Delta\Theta_c^{\text{TTT}}}_{\text{MVCC Low-Rank Plasticity Slot}}\Big)$$
+
+At every `SRFI-226` continuation cut $c$, the summary transition operator $\mathcal{U}_{[c, c+1)} = (A_c, B_c, \tau_{\text{head}}, \tau_{\text{tail}}, \delta\mathcal{T}_c, \delta\Theta_c)$ composes associatively via $(s \rtimes u_1) \rtimes u_2 = s \rtimes (u_1 \circ u_2)$ without materializing raw token-by-token intermediate trajectories.
+
+** 01.17.20 Non-Chronological Causal Surgery & Exact Boundary Seam Restitching
+:PROPERTIES:
+:CUSTOM_ID: jd-01-17-20
+:END:
+
+When an episode transitions $c_0 \to G_1 \to G_2$ and `:gerbil-ascent` subsequently refutes early subgoal $G_1$ while certifying $G_2$, naive fast-weight excision suffers two subtle failure modes constructively falsified in [[file:../../dev/proofs/attacks/quaternary-state-surgery-and-ttt-drift-counterexample.json][quaternary-state-surgery-and-ttt-drift-counterexample.json]]:
+1. **Coupled Uncommitted Plasticity Leak**: If $G_1$ wrote uncommitted $\Delta\Theta_{G_1}^{\text{TTT}} \neq 0$ and $G_2$ evaluated projections against $\Theta_{\text{base}} + \Delta\Theta_{G_1}^{\text{TTT}}$, then $\mathcal{U}_{G_2}$ is algebraically coupled to $G_1$'s refuted fast-weight hypothesis.
+2. **Local `Short-Conv1D + mHC` Boundary Shock**: Even when $G_1$ and $G_2$ are plasticity-orthogonal and EMUU-cone disjoint, the first $w_{\text{conv}} - 1$ tokens of $G_2$ originally convolved against $G_1$'s tail ring $R_{c_1}^{\text{local}}$ rather than $R_{c_0}^{\text{local}}$.
+
+*Law 01.17-A (Admissible Non-Chronological Causal Surgery).* Surgical excision of $G_1$ across $c_0 \to G_1 \to G_2$ is admissible if and only if:
+- $G_2$'s `EMUU` causal cone is disjoint from $G_1$ ($\mathcal{C}(G_1) \cap \mathcal{C}(G_2) = \emptyset$),
+- $\neg\big(\Delta\Theta_{G_1}^{\text{TTT}} \neq 0 \land \text{readsUncommittedPlasticity}(G_2)\big)$, and
+- cut $c_0$ lies at or above the unified irreversible output/tool floor $p_{c_0} \ge \max(p_{\text{sse}}, p_{\text{tool}})$.
+
+When admissible, the engine restores $\Sigma_{c_0}^{(4)}$, restitches the $(w_{\text{conv}} - 1)$-token prefix of $G_2$ against $R_{c_0}^{\text{local}}$, and refolds $\Sigma_{\text{clean}}^{(4)} = \Sigma_{c_0}^{(4)} \rtimes \widetilde{\mathcal{U}}_{G_2}$ in a single matrix wave with **IEEE-754 `0-ULP` bitwise equivalence** to a clean trajectory that never executed $G_1$. When inadmissible due to plasticity coupling, the engine fails closed to exact chronological rollback at $c_0$.
+
+** 01.17.30 Transactional ACID Test-Time Plasticity & Zero-Serialization `closePending` Framing
+:PROPERTIES:
+:CUSTOM_ID: jd-01-17-30
+:END:
+
+To harness inference-time fast-weight adaptation without weight contamination or multi-turn drift:
+1. **MVCC Low-Rank Isolation (`0` Shared Backbone Mutation)**: All exploratory test-time updates execute inside per-branch `##still-copy` low-rank slots $\Delta\Theta_c^{\text{TTT}} = U_c V_c^\top$ ($\text{rank} \le r_{\max}$). Shared backbone weights remain strictly read-only across all tenants; discarding a failed `SRFI-226` continuation physically annihilates its $\Delta\Theta_c^{\text{TTT}}$ in $O(1)$ (`0` inverse-gradient computation).
+2. **Multi-Turn Spectral Trust-Region Projection**: Every candidate plasticity increment is projected onto the Frobenius/spectral ball $\|\Delta\Theta_c^{\text{TTT}}\|_F^2 \le \rho_{\text{trust}}^2$ before visibility, defeating multi-turn slow-poison drift where individually low-risk turns would otherwise compound beyond safe Lipschitz bounds.
+3. **Quiescent `SkillCartridge` Commit & `LeanPoo.FFI` `closePending` Frame Isolation**: Uncommitted $\Delta\Theta_c^{\text{TTT}}$ graduates to a persistent tenant/domain `SkillCartridge` strictly at quiescent epoch boundaries when `:gerbil-ascent` reaches a contradiction-free fixpoint and `60-bit` conformal LCB risk satisfies $R^{\text{LCB}} \le 105\text{ mnats}$. Because `.lowRankPlasticity` is orthogonal to `.fastLinear`, `.localConvMhc`, and `.emuuHologram` inside the `QuaternaryStratumSlot` `ProofObject`, Kontinuum's zero-serialization `LeanPoo.FFI` capability ([[file:../../std/contracts/formal-proof-kernel-capability.ss][formal-proof-kernel-capability.ss]], [[file:../../dev/leanpoo-ffi.ss][dev/leanpoo-ffi.ss]]) discharges `closePending` in nanoseconds while automatically framing out the remaining three strata with zero re-verification.
+
+** 01.17.40 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-17-40
+:END:
+
+*** Requirement: Non-Chronological Quaternary Causal Surgery With Seam Restitching
+:PROPERTIES:
+:ID: kont-rfc-0017-req-1
+:REQ_ID: REQ-RFC-0017-1
+:END:
+
+`QuaternaryStateManifoldMixin.` SHALL permit non-chronological excision of a contradicted subgoal $G_1$ prior to $G_2$ strictly when $G_2$ is EMUU-cone disjoint and did not read uncommitted plasticity from $G_1$, restitching the $(w_{\text{conv}} - 1)$-token local boundary against $R_{c_0}^{\text{local}}$ to achieve `0-ULP` equivalence with clean replay, and failing closed to chronological rollback whenever plasticity coupling is present.
+
+**** Scenario: Excising Contradicted Early Subgoal Preserves Orthogonal Suffix At Zero ULP
+- WHEN an exploratory episode executes $c_0 \to G_1 \to G_2$ with `Short-Conv1D` width $w_{\text{conv}} = 4$, `:gerbil-ascent` refutes $G_1$, and $G_2$ is cone-disjoint and plasticity-orthogonal
+- THEN surgical refold $\Sigma_{c_0}^{(4)} \rtimes \text{restitch}(R_{c_0}^{\text{local}}, \mathcal{U}_{G_2})$ SHALL produce `0` non-zero-ULP float differences across all quaternary coordinates compared to a clean pass $c_0 \to G_2$, whereas a plasticity-coupled $G_2$ SHALL be rejected fail-closed.
+
+*** Requirement: Transactional ACID Test-Time Plasticity and Selective `closePending` Certification
+:PROPERTIES:
+:ID: kont-rfc-0017-req-2
+:REQ_ID: REQ-RFC-0017-2
+:END:
+
+Test-time plasticity updates SHALL remain isolated in MVCC low-rank slots with zero shared-backbone mutation, enforce $\|\Delta\Theta_c^{\text{TTT}}\|_F^2 \le \rho_{\text{trust}}^2$ across multi-turn trajectories, graduate to persistent `SkillCartridge` artifacts only at quiescent boundaries with `ASCENT` consistency and $R^{\text{LCB}} \le 105\text{ mnats}$, and re-certify via `FormalProofKernelCap.` `closePending` framing out unaffected strata in $O(1)$.
+
+**** Scenario: Multi-Turn Slow-Poison Clamping and Nanosecond Selective Re-Certification
+- WHEN 16 consecutive exploratory turns propose directional low-rank `TTT` increments or an adversarial branch fails `ASCENT` / conformal risk gating ($R^{\text{LCB}} > 105\text{ mnats}$)
+- THEN spectral trust-region projection SHALL keep $\|\Delta\Theta_c^{\text{TTT}}\|_F^2 \le \rho_{\text{trust}}^2$ on every turn, failed continuations SHALL discard in $O(1)$ leaving shared backbone weights bitwise unchanged, and quiescent commit/rollback SHALL re-certify only bit `0x8` (`closePendingMask64` returning `0xF` when discharged and `0x0` if undischarged).
+
+** 01.17.50 Formal Verification & Falsification Evidence Chain
+:PROPERTIES:
+:CUSTOM_ID: jd-01-17-50
+:END:
+
+- *Red-Team Counterexample Fixture*: [[file:../../dev/proofs/attacks/quaternary-state-surgery-and-ttt-drift-counterexample.json][quaternary-state-surgery-and-ttt-drift-counterexample.json]] (falsifies coupled plasticity excision, 3-token unrestitched `Conv1D` splices, and 16-turn unprojected `TTT` drift).
+- *CBMC IEEE-754 `--floatbv` C11 Symbolic Proof*: [[file:../../dev/proofs/cbmc/quaternary-state-surgery-c11/harness.c][quaternary-state-surgery-c11/harness.c]] (baseline `rc == 0` bitwise `0-ULP` float equivalence + trust-region & `closePending` safety; `6 / 6` Red-Team mutants killed at `rc == 10`).
+- *Lean 4 `LeanPoo` Unbounded Algebraic & `closePending` Proof*: [[file:../../dev/proofs/lean/EpistemicStateManifold/QuaternaryRightAffineAndPlasticitySafety.lean][QuaternaryRightAffineAndPlasticitySafety.lean]] (`7` theorems + `3` constructive refutations, `0` `sorry`, `0` `axiom`, verified with `-DwarningAsError=true` against `LeanPoo.Proof.Invalidation`, `LeanPoo.Prototype.C3`, and `LeanPoo.FFI.BitmaskInvalidation`).
+- *Quint Bounded Model Checking & Adversarial Mutant Suite*: [[file:../../dev/proofs/quint/quaternary_state_plasticity_mvcc_spec.qnt][quaternary_state_plasticity_mvcc_spec.qnt]] (`2500` samples $\times$ `40` steps, `100,000` transitions `invAll` green) and [[file:../../dev/proofs/quint/quaternary_state_plasticity_mvcc_adversarial.qnt][quaternary_state_plasticity_mvcc_adversarial.qnt]] (`8 / 8` Red-Team mutants killed, `100%` kill rate).
+- *SysML v2 Structural & Adversarial Contract*: [[file:../../dev/sysml/compiler/structural-context/quaternary-state-manifold-and-plasticity.sysml][quaternary-state-manifold-and-plasticity.sysml]] (`Audit() == true`, `2 / 2` positive witnesses admitted + `6 / 6` adversarial mutants rejected).
+- *Pure-Scheme Tier-1 POO Algebra, Zero-Serialization `LeanPoo.FFI` & PBT Crucible*: [[file:../../std/contracts/right-affine-state-manifold.ss][right-affine-state-manifold.ss]], [[file:../../std/contracts/formal-proof-kernel-capability.ss][formal-proof-kernel-capability.ss]], [[file:../../dev/leanpoo-ffi.ss][dev/leanpoo-ffi.ss]], [[file:../../t/yanxu/Std/leanpoo-ffi-and-proof-kernel-cap-pbt-test.ss][leanpoo-ffi-and-proof-kernel-cap-pbt-test.ss]], and [[file:../../t/yanxu/Std/quaternary-right-affine-state-manifold-pbt-test.ss][quaternary-right-affine-state-manifold-pbt-test.ss]].

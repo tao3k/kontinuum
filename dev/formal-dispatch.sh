@@ -9,7 +9,15 @@
 set -euo pipefail
 
 ROOT="${KONTINUUM_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-LP="${KONTINUUM_LEAN_POO_DIR:-$ROOT/../lean-poo}"
+if [ -n "${KONTINUUM_LEAN_POO_DIR:-}" ] && [ -d "${KONTINUUM_LEAN_POO_DIR}/.lake/build/lib/lean" ]; then
+  LP="$KONTINUUM_LEAN_POO_DIR"
+elif [ -d "$ROOT/../lean-poo/.lake/build/lib/lean" ]; then
+  LP="$ROOT/../lean-poo"
+elif [ -d "$ROOT/../lean-poo-protocol-api/.lake/build/lib/lean" ]; then
+  LP="$ROOT/../lean-poo-protocol-api"
+else
+  LP="${KONTINUUM_LEAN_POO_DIR:-$ROOT/../lean-poo}"
+fi
 WORKERS="${KONTINUUM_FORMAL_WORKERS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)}"
 LP_BIN="$LP/.lake/build/bin/leanpoo-verify"
 LP_LIB="$LP/.lake/build/lib/lean"
@@ -177,6 +185,34 @@ case "$cmd" in
     run_funflow cbmc --filter "cbmc/${n}/" "$@"
     echo "CBMC_HARNESS_OK (harness=${n})" ;;
 
+  build-leanpoo-ffi)
+    LP_ABS="$(cd "$LP" && pwd)"
+    LP_DYLIB_DIR="$LP_ABS/.lake/build/lib"
+    [ -f "$LP_DYLIB_DIR/libLeanPoo_LeanPoo.dylib" ] || [ -f "$LP_DYLIB_DIR/libLeanPoo_LeanPoo.so" ] || {
+      echo "ERROR: Missing LeanPoo shared library in $LP_DYLIB_DIR (run: lake build LeanPoo:shared)" >&2
+      exit 1
+    }
+    LEAN_TC_PREFIX="$( (cd "$LP_ABS" && lake env lean --print-prefix) )"
+    LEAN_INC="$LEAN_TC_PREFIX/include"
+    LEAN_LIB="$LEAN_TC_PREFIX/lib/lean"
+    MACOS_MAJ="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1 || true)"
+    DARWIN_CC=""; DARWIN_LD=""
+    if [ -n "$MACOS_MAJ" ]; then
+      unset SDKROOT DEVELOPER_DIR
+      export COMPILER_PATH=/usr/bin
+      export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-${MACOS_MAJ}.0}"
+      export MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin="${MACOSX_DEPLOYMENT_TARGET}"
+      DARWIN_CC=" -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization"
+      DARWIN_LD=" -Wl,-no_compact_unwind"
+    fi
+    GPATH="${GERBIL_PATH:-$ROOT/.gerbil/smp-home}"
+    (cd "$ROOT" && \
+      gxc -d "$GPATH/lib" -O \
+        -cc-options "-O2 -D___SINGLE_HOST_LIMIT=512 -I$LP_ABS/include -I$LEAN_INC${DARWIN_CC}" \
+        -ld-options "-L$LP_DYLIB_DIR -lLeanPoo_LeanPoo -L$LEAN_LIB -lleanshared -Wl,-rpath,$LP_DYLIB_DIR -Wl,-rpath,$LEAN_LIB${DARWIN_LD}" \
+        dev/leanpoo-ffi.ss)
+    echo "KONTINUUM_LEANPOO_FFI_BUILD_OK (lp=$LP_ABS)" ;;
+
   changed)
     base="${1:-HEAD}"
     changed=$( { git -C "$ROOT" diff --name-only "$base" 2>/dev/null || true; git -C "$ROOT" diff --cached --name-only "$base" 2>/dev/null || true; git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null || true; } | sort -u )
@@ -210,5 +246,5 @@ case "$cmd" in
     fi
     [ "$ran" = "1" ] || echo "FORMAL_CHANGED_NONE (base=${base})" ;;
 
-  *) echo "Usage: $0 {lean|lean-suite|quint|quint-spec|quint-policy|quint-dir|emit-quint|verify-leanpoo-quint|verify-leanpoo-quint-bmc|audit|conformance|mutations|discovery|formal|unit|scope|cbmc-harness|changed}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {lean|lean-suite|quint|quint-spec|quint-policy|quint-dir|emit-quint|verify-leanpoo-quint|verify-leanpoo-quint-bmc|audit|conformance|mutations|discovery|formal|unit|scope|cbmc-harness|build-leanpoo-ffi|changed}" >&2; exit 2 ;;
 esac

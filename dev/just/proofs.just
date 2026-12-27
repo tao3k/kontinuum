@@ -61,6 +61,9 @@ verify-cbmc *args: (_formal "cbmc" args)
 verify-cbmc-harness harness *args: (_dispatch "cbmc-harness" harness args)
 
 [group('proofs')]
+build-leanpoo-ffi: (_dispatch "build-leanpoo-ffi")
+
+[group('proofs')]
 verify-formal *args: (_dispatch "formal" args)
 
 [group('proofs')]
