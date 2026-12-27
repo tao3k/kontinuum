@@ -19,7 +19,8 @@
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        :tao3k/kontinuum/runtime/inference-engine/edvm-forward-manifold)
+        :tao3k/kontinuum/runtime/inference-engine/edvm-forward-manifold
+        :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-manifold)
 
 (export forward-row-step!
         commit-ssm-state-to-seq!)
@@ -384,7 +385,10 @@
                 (%write-block-u8! arena bid buf)))))))))
 
 (def (%exec-ssm-layer! m lw lslot seq pos xb out-buf capture-vec)
-  (let* ((hdim   (model-hidden-dim m))
+  (let ((edvm-mf (seq-edvm-manifold seq)))
+    (if edvm-mf
+      (exec-edvm-ssm-layer! edvm-mf m lw lslot seq pos xb out-buf capture-vec %write-ssm-state!)
+      (let* ((hdim   (model-hidden-dim m))
          (snh    (max 1 (model-ssm-n-heads m)))
          (shk    (max 1 (model-ssm-head-k-dim m)))
          (shv    (max 1 (model-ssm-head-v-dim m)))
@@ -467,7 +471,7 @@
     (%write-ssm-state! m lslot seq pos state)
     (when (and (vector? capture-vec) (< lslot (vector-length capture-vec)))
       (vector-set! capture-vec lslot state))
-    (matvec-f32! (layer-weights-wo lw) y-out out-buf hdim dv)))
+    (matvec-f32! (layer-weights-wo lw) y-out out-buf hdim dv)))))
 
 ;; Commit captured speculative SSM snapshot back into `seq` at `blk-idx`
 (def (commit-ssm-state-to-seq! m seq blk-idx cap-vec)
@@ -614,6 +618,9 @@
           (axpy-f32! 1.0 xb2 0 x 0 hdim)
           (rmsnorm-f32! x 0 (layer-weights-rms-ffn lw) 0 xb 0 hdim 1e-5)
           (%exec-ffn-or-moe! m lw xb xb2)
+          (let ((edvm-mf (seq-edvm-manifold seq)))
+            (when edvm-mf
+              (edvm-apply-plasticity-cone-epilogue! edvm-mf xb2 xb)))
           (when (layer-weights-post-ffn-norm lw)
             (rmsnorm-f32! xb2 0 (layer-weights-post-ffn-norm lw) 0 xb2 0 hdim 1e-5))
           (axpy-f32! 1.0 xb2 0 x 0 hdim))))

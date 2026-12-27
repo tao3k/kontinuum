@@ -13,31 +13,22 @@
 
 (import (only-in :clan/poo/object .def .@ force-object)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32 rope-neox-f32!)
+        (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
+                 si-plasticity-cone? si-plasticity-cone-active?
+                 si-plasticity-cone-dim si-plasticity-apply-lora-wy-fvec)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/telemetry/objects)
 
-(export
-  EdvmManifoldPolicyProto.
-  (struct-out edvm-manifold-policy)
-  (struct-out sgpt-head-block-env)
-  (struct-out edvm-seq-manifold)
-  make-edvm-manifold-policy-from-proto
-  create-edvm-seq-manifold
-  attach-edvm-manifold!
-  seq-edvm-manifold
-  edvm-manifold-fork
-  edvm-seq-fork-with-manifold
-  edvm-manifold-set-active-clause!
-  edvm-manifold-dred-retract-clause!
-  edvm-manifold-clause-retracted?
-  edvm-manifold-stats
-  default-edvm-manifold-telemetry-sink
-  %edvm-tel!
-  reset-edvm-manifold-telemetry!
-  edvm-manifold-global-metrics
-  %edvm-vec-l2-norm
-  edvm-update-block-env!)
+(export EdvmManifoldPolicyProto.
+        (struct-out edvm-manifold-policy) (struct-out sgpt-head-block-env) (struct-out edvm-seq-manifold)
+        make-edvm-manifold-policy-from-proto create-edvm-seq-manifold attach-edvm-manifold! seq-edvm-manifold
+        edvm-register-ssm-cloner! edvm-manifold-fork edvm-seq-fork-with-manifold
+        edvm-manifold-set-active-clause! edvm-stamp-token-clause!
+        edvm-manifold-set-plasticity-cone! edvm-apply-plasticity-cone-epilogue!
+        edvm-manifold-dred-retract-clause! edvm-manifold-clause-retracted? edvm-manifold-stats
+        default-edvm-manifold-telemetry-sink %edvm-tel! reset-edvm-manifold-telemetry!
+        edvm-manifold-global-metrics %edvm-vec-l2-norm edvm-update-block-env!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -77,64 +68,39 @@
   transparent: #t
   final: #t)
 
-(def (make-edvm-manifold-policy-from-proto (proto EdvmManifoldPolicyProto.))
-  => edvm-manifold-policy
+(def (make-edvm-manifold-policy-from-proto (proto EdvmManifoldPolicyProto.)) => edvm-manifold-policy
   (make-edvm-manifold-policy
-    (fxmax 1 (.@ proto sink-blocks))
-    (fxmax 1 (.@ proto local-blocks))
-    (exact->inexact (.@ proto theta-ulp-cutoff))
-    (and (.@ proto cegar-enabled?) #t)
-    (exact->inexact (.@ proto cegar-score-err-budget))
-    (exact->inexact (.@ proto cegar-margin-factor))
+    (fxmax 1 (.@ proto sink-blocks)) (fxmax 1 (.@ proto local-blocks))
+    (exact->inexact (.@ proto theta-ulp-cutoff)) (and (.@ proto cegar-enabled?) #t)
+    (exact->inexact (.@ proto cegar-score-err-budget)) (exact->inexact (.@ proto cegar-margin-factor))
     (exact->inexact (.@ proto cegar-dominance-floor))
-    (exact->inexact (.@ proto outward-rel-pad))
-    (exact->inexact (.@ proto outward-abs-pad))
-    (and (.@ proto canonical-pre-rope?) #t)
-    (and (.@ proto require-proof-gate?) #t)
-    (.@ proto proof-full-mask)
-    (.@ proto proof-dred-touch)))
+    (exact->inexact (.@ proto outward-rel-pad)) (exact->inexact (.@ proto outward-abs-pad))
+    (and (.@ proto canonical-pre-rope?) #t) (and (.@ proto require-proof-gate?) #t)
+    (.@ proto proof-full-mask) (.@ proto proof-dred-touch)))
 
 ;; ── Lock-Free 128B `still` Telemetry Sink (Zero-Counter Invariants) ──────────
 
 (def default-edvm-manifold-telemetry-sink
   (make-still-telemetry-sink
-    16
-    '(edvm-sgpt-blocks-skipped
-      edvm-sgpt-page-faults
-      edvm-cegar-msb-certified
-      edvm-cegar-lsb-escalations
-      edvm-dred-excised-tokens
-      edvm-dred-zombie-mounts
-      edvm-zone0-anchor-evictions
-      edvm-proof-admissions
-      edvm-dense-kv-bytes
-      edvm-actual-kv-bytes)))
+    16 '(edvm-sgpt-blocks-skipped edvm-sgpt-page-faults edvm-cegar-msb-certified
+         edvm-cegar-lsb-escalations edvm-dred-excised-tokens edvm-dred-zombie-mounts
+         edvm-zone0-anchor-evictions edvm-proof-admissions edvm-dense-kv-bytes edvm-actual-kv-bytes)))
 
 (def (%edvm-tel! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (fx> delta 0)
-    (telemetry-sink-record-slot! default-edvm-manifold-telemetry-sink slot delta))
-  (void))
+  (when (fx> delta 0) (telemetry-sink-record-slot! default-edvm-manifold-telemetry-sink slot delta)) (void))
 
 (def (%edvm-tel-ref (slot : :fixnum)) => :fixnum
-  (let-values (((_c s _mx _lv)
-                (telemetry-sink-read-slot default-edvm-manifold-telemetry-sink slot)))
-    s))
+  (let-values (((_c s _mx _lv) (telemetry-sink-read-slot default-edvm-manifold-telemetry-sink slot))) s))
 
 (def (reset-edvm-manifold-telemetry!) => :void
-  (telemetry-sink-reset! default-edvm-manifold-telemetry-sink)
-  (void))
+  (telemetry-sink-reset! default-edvm-manifold-telemetry-sink) (void))
 
 (def (edvm-manifold-global-metrics) => :list
-  (list (cons 'sgpt-blocks-skipped    (%edvm-tel-ref 0))
-        (cons 'sgpt-page-faults       (%edvm-tel-ref 1))
-        (cons 'cegar-msb-certified    (%edvm-tel-ref 2))
-        (cons 'cegar-lsb-escalations  (%edvm-tel-ref 3))
-        (cons 'dred-excised-tokens    (%edvm-tel-ref 4))
-        (cons 'dred-zombie-mounts     (%edvm-tel-ref 5))
-        (cons 'zone0-anchor-evictions (%edvm-tel-ref 6))
-        (cons 'proof-admissions       (%edvm-tel-ref 7))
-        (cons 'dense-kv-bytes         (%edvm-tel-ref 8))
-        (cons 'actual-kv-bytes        (%edvm-tel-ref 9))))
+  (list (cons 'sgpt-blocks-skipped (%edvm-tel-ref 0)) (cons 'sgpt-page-faults (%edvm-tel-ref 1))
+        (cons 'cegar-msb-certified (%edvm-tel-ref 2)) (cons 'cegar-lsb-escalations (%edvm-tel-ref 3))
+        (cons 'dred-excised-tokens (%edvm-tel-ref 4)) (cons 'dred-zombie-mounts (%edvm-tel-ref 5))
+        (cons 'zone0-anchor-evictions (%edvm-tel-ref 6)) (cons 'proof-admissions (%edvm-tel-ref 7))
+        (cons 'dense-kv-bytes (%edvm-tel-ref 8)) (cons 'actual-kv-bytes (%edvm-tel-ref 9))))
 
 ;; ── Typed `SGPT + 4-Bit MSB` Block Envelope & Sequence Manifold ──────────────
 
@@ -151,6 +117,9 @@
   transparent: #t
   final: #t)
 
+(def %edvm-ssm-cloner #f)
+(def (edvm-register-ssm-cloner! fn) => :void (set! %edvm-ssm-cloner fn) (void))
+
 (defstruct edvm-seq-manifold
   ((policy                 : edvm-manifold-policy)
    (max-tokens             : :fixnum)
@@ -163,6 +132,8 @@
    (proof-cert-mask        : :integer)
    (proof-obl-table        : :t)
    (layer-envs             : :vector)
+   (layer-ssm-manifolds    : :vector)
+   (plasticity-cone        : :t)
    (dense-kv-bytes         : :fixnum)
    (actual-kv-bytes        : :fixnum)
    (sgpt-blocks-skipped    : :fixnum)
@@ -179,11 +150,13 @@
 (def (create-edvm-seq-manifold (max-tokens : :fixnum)
                                (max-layer-slots : :fixnum)
                                policy: (pol (make-edvm-manifold-policy-from-proto))
-                               proof-obl-table: (obl-tbl '(#b0001 #b0010 #b0100 #b1000)))
+                               proof-obl-table: (obl-tbl '(#b0001 #b0010 #b0100 #b1000))
+                               plasticity-cone: (pcone #f))
   => edvm-seq-manifold
   (let ((nt (fxmax 1 max-tokens))
         (nl (fxmax 1 max-layer-slots))
-        (le (make-vector (fxmax 1 max-layer-slots) #f)))
+        (le (make-vector (fxmax 1 max-layer-slots) #f))
+        (ls (make-vector (fxmax 1 max-layer-slots) #f)))
     (let lp ((i 0))
       (when (fx< i nl)
         (vector-set! le i (make-hash-table-eq))
@@ -195,7 +168,7 @@
       (make-s32vector nt 0)
       0 1 0
       (edvm-manifold-policy-proof-full-mask pol)
-      obl-tbl le
+      obl-tbl le ls pcone
       0 0 0 0 0 0 0 0 0 0)))
 
 (def (attach-edvm-manifold! (seq : emmu-seq) (mf : edvm-seq-manifold)) => edvm-seq-manifold
@@ -223,7 +196,9 @@
 (def (edvm-manifold-fork (parent : edvm-seq-manifold)) => edvm-seq-manifold
   (using (p parent :- edvm-seq-manifold)
     (let* ((nl (vector-length p.layer-envs))
-           (le (make-vector nl #f)))
+           (le (make-vector nl #f))
+           (ns (vector-length p.layer-ssm-manifolds))
+           (ls (make-vector ns #f)))
       (let lp ((i 0))
         (when (fx< i nl)
           (let ((ht (make-hash-table-eq))
@@ -231,13 +206,18 @@
             (hash-for-each (lambda (k v) (hash-put! ht k (%clone-env v))) src)
             (vector-set! le i ht))
           (lp (fx+ i 1))))
+      (let slp ((i 0))
+        (when (fx< i ns)
+          (let ((sv (vector-ref p.layer-ssm-manifolds i)))
+            (vector-set! ls i (if (and sv %edvm-ssm-cloner) (%edvm-ssm-cloner sv) sv)))
+          (slp (fx+ i 1))))
       (make-edvm-seq-manifold
         p.policy p.max-tokens
         (s32vector-copy p.clause-ids)
         (s64vector-copy p.ancestor-masks)
         (s32vector-copy p.ingest-log-pos)
         p.active-clause-id p.active-ancestor-mask p.retracted-clause-mask
-        p.proof-cert-mask p.proof-obl-table le
+        p.proof-cert-mask p.proof-obl-table le ls p.plasticity-cone
         p.dense-kv-bytes p.actual-kv-bytes
         p.sgpt-blocks-skipped p.sgpt-page-faults
         p.cegar-msb-certified p.cegar-lsb-escalations
@@ -260,6 +240,34 @@
     (using (m mf :- edvm-seq-manifold)
       (set! m.active-clause-id clause-id)
       (set! m.active-ancestor-mask (bitwise-ior ancestor-clause-mask self-bit))))
+  (void))
+
+(def (edvm-stamp-token-clause! (mf : edvm-seq-manifold) (pos : :fixnum)) => :void
+  (using (m mf :- edvm-seq-manifold)
+    (when (and (fx>= pos 0) (fx< pos m.max-tokens))
+      (s32vector-set! m.clause-ids pos m.active-clause-id)
+      (s64vector-set! m.ancestor-masks pos m.active-ancestor-mask)))
+  (void))
+
+(def (edvm-manifold-set-plasticity-cone! (mf : edvm-seq-manifold) (cone : :t)) => :void
+  (when (and cone (not (si-plasticity-cone? cone)))
+    (error "edvm-manifold-set-plasticity-cone!: expected si-plasticity-cone or #f" cone))
+  (set! (edvm-seq-manifold-plasticity-cone mf) cone)
+  (void))
+
+(def (edvm-apply-plasticity-cone-epilogue! (mf : edvm-seq-manifold)
+                                           (y-buf : :f32vector)
+                                           (x-in : :f32vector)) => :void
+  (let ((cone (edvm-seq-manifold-plasticity-cone mf)))
+    (when (and (si-plasticity-cone? cone)
+               (si-plasticity-cone-active? cone)
+               (fx= (si-plasticity-cone-dim cone) (f32vector-length y-buf)))
+      (let ((out (si-plasticity-apply-lora-wy-fvec cone y-buf x-in))
+            (n   (f32vector-length y-buf)))
+        (let lp ((i 0))
+          (when (fx< i n)
+            (f32vector-set! y-buf i (f32vector-ref out i))
+            (lp (fx+ i 1)))))))
   (void))
 
 (def (edvm-manifold-clause-retracted? (mf : edvm-seq-manifold) (cid : :fixnum)) => :boolean

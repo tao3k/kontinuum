@@ -29,6 +29,8 @@
         "execution-engine-protos"
         "edvm-manifold-state"
         "edvm-forward-manifold"
+        "edvm-ssm-algebra"
+        "edvm-ssm-manifold"
         "forward-kernels"
         "model-formats"
         "execution-engine-batch"
