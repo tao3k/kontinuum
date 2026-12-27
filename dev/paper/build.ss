@@ -7,4 +7,4 @@
 
 (.def Build
   defbuild-script:
-  (.o spec: '("types" "objects" "interface")))
+  (.o spec: '("types" "crucible-hook" "studies" "crucible-neural" "empirical-crucible" "objects" "interface")))

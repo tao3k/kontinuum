@@ -1,0 +1,298 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Beyond-Transformer EDVM Paper Monograph and Four-Plane Study Registry
+;;; (`dev/paper/studies.ss`: SysML v2 <-> Lean 4 <-> Quint <-> CBMC <-> Live Crucible).
+
+(import (only-in :clan/poo/object .o .@))
+
+(export
+  ideas
+  reference
+  process-check
+  crucible-check)
+
+(def (reference file anchors)
+  (.o path: file declarations: anchors))
+
+(def (sysml-contract file . anchors)
+  (reference (string-append "dev/sysml/" file ".sysml") anchors))
+
+(def (lean-proof file . names)
+  (reference (string-append "dev/proofs/lean/" file ".lean")
+             (map (lambda (n) (string-append "theorem " n)) names)))
+
+(def (quint-model file . names)
+  (reference (string-append "dev/proofs/quint/" file ".qnt")
+             (map (lambda (n) (string-append "run " n)) names)))
+
+(def (cbmc-harness dir . decls)
+  (reference (string-append "dev/proofs/cbmc/" dir "/harness.c") decls))
+
+(def (process-check sid command expected)
+  (.o kind: 'process study-id: sid argv: command markers: expected))
+
+(def (crucible-check sid expected)
+  (.o kind: 'empirical-crucible study-id: sid argv: [] markers: expected))
+
+(def (milestone stage-sym paths gates)
+  (.o stage: stage-sym artifacts: paths checks: gates))
+
+(def (as-ref-list x)
+  (if (list? x) x [x]))
+
+(def (modeled-stage study-id sys package)
+  (def sp (.@ sys path))
+  (milestone 'modeled [sp]
+    [(process-check study-id
+       ["sysml" "-strict" "-no-record-cache" "-validate" sp]
+       [(string-append "package " package) "no errors"])]))
+
+(def (cbmc-command-for path unwind-str floatbv?)
+  (append ["cbmc"]
+          (if floatbv? ["--floatbv"] [])
+          ["--bounds-check" "--signed-overflow-check"
+           "--unwind" unwind-str "--unwinding-assertions" path]))
+
+(def (formal-stage study-id lean-refs quint-refs cbmc-refs cbmc-unwind floatbv?)
+  (def ls (as-ref-list lean-refs))
+  (def qs (as-ref-list quint-refs))
+  (def cs (as-ref-list cbmc-refs))
+  (milestone 'formally-verified
+    (append (map (lambda (r) (.@ r path)) ls)
+            (map (lambda (r) (.@ r path)) qs)
+            (map (lambda (r) (.@ r path)) cs))
+    (append
+      (map (lambda (r)
+             (process-check study-id
+               ["bash" "dev/formal-dispatch.sh" "lean-suite" (.@ r path)]
+               ["LEAN_SUITE_OK"]))
+           ls)
+      (map (lambda (r)
+             (process-check study-id
+               ["quint" "typecheck" (.@ r path)]
+               []))
+           qs)
+      (map (lambda (r)
+             (process-check study-id
+               (cbmc-command-for (.@ r path) cbmc-unwind floatbv?)
+               ["VERIFICATION SUCCESSFUL"]))
+           cs))))
+
+(def (implemented-stage study-id monograph-path runtime-artifacts markers)
+  (milestone 'implemented
+    (cons monograph-path runtime-artifacts)
+    [(crucible-check study-id markers)]))
+
+(def (edvm-study
+       key study-title study-url mono-path question scope pending
+       sys sys-pkg lean-refs quint-refs cbmc-refs
+       cbmc-unwind floatbv? runtime-artifacts expected-markers)
+  (.o id:         key
+      title:      study-title
+      source:     study-url
+      monograph:  mono-path
+      claim:      question
+      coverage:   scope
+      next:       pending
+      sysml:      sys
+      lean:       lean-refs
+      quint:      quint-refs
+      cbmc:       cbmc-refs
+      milestones: [(modeled-stage key sys sys-pkg)
+                   (formal-stage key lean-refs quint-refs cbmc-refs cbmc-unwind floatbv?)
+                   (implemented-stage key mono-path runtime-artifacts expected-markers)]))
+
+(def ideas
+  (list
+    (edvm-study
+      'edvm-causal-manifold-and-cone-plasticity
+      "Quaternary Right-Affine Hybrid Causal Manifold and Continuation-Cone Plasticity"
+      "https://arxiv.org/abs/2612.32186 | https://arxiv.org/abs/2612.29462 | https://arxiv.org/abs/2610.05484"
+      "dev/paper/edvm-causal-manifold-and-cone-plasticity.org"
+      "How can a hybrid Gated-DeltaNet + Short-Conv1D + GQA + Sparse-MoE runtime excise contradicted premises in O(w_conv - 1) and isolate speculative TTT fast weights with zero second-order Hessian rollback taint?"
+      "See dev/paper/edvm-causal-manifold-and-cone-plasticity.org. Right-affine Gated-DeltaNet operator composition and cached boundary seam taps achieve 0-ULP Diamond-DAG excision and machine-precision sequential seam surgery without token-zero re-prefill, while SRFI-226 continuation-cone LoRA-WY epilogues keep base weights immutable (hessian_retraction_taint_ulp == 0) under LeanPoo.FFI quiescent SkillCartridge consolidation."
+      "Extend hardware persistent megakernel WY seam fusion across multi-socket unified-memory topologies under open Pareto governance."
+      (sysml-contract
+        "compiler/structural-context/beyond-transformer-edvm-constitution"
+        "requirement <'REQ-EDVM-1'> QuaternarySemigroupAndSiPlasticityReq"
+        "requirement <'REQ-EDVM-2'> AcidConformalConsolidationAndRankREpilogueReq"
+        "requirement <'REQ-EDVM-22'> SiPlasticityHessianIsolationAndCertifiedDflashReq"
+        "calc def EdvmConstitutionAdmitted")
+      "KontinuumBeyondTransformerEdvm"
+      (list
+        (lean-proof "BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity"
+          "quaternary_semigroup_action_homomorphism"
+          "si_plasticity_orthogonal_excision_zero_taint"
+          "acid_ttt_consolidation_firewall_sound"
+          "rank_r_epilogue_strictly_beats_per_branch_dense")
+        (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
+          "srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint"
+          "inplace_uttt_hessian_coupled_update_leaves_retraction_taint_refuted"))
+      (quint-model "beyond_transformer_edvm_spec"
+        "positiveEdvmFiveDimLifecycleTest")
+      (cbmc-harness "quaternary-state-surgery-c11" "int main")
+      "8" #t
+      ["runtime/inference-engine/edvm-ssm-algebra.ss"
+       "runtime/inference-engine/edvm-ssm-manifold.ss"
+       "runtime/inference-engine/edvm-manifold-state.ss"
+       "std/algorithms/si-plasticity-morphism.ss"]
+      ["HYBRID_DAG_0ULP" "SEAM_SURGERY_OK" "CONE_PLASTICITY_0TAINT"])
+
+    (edvm-study
+      'edvm-virtual-memory-and-progressive-bitplanes
+      "EMUU-KV Zero-Pointer Subsumption, Outward SGPT Virtual Memory, and Progressive Bitplanes"
+      "https://arxiv.org/abs/2611.33625 | https://arxiv.org/abs/2611.38968 | https://arxiv.org/abs/2610.11214"
+      "dev/paper/edvm-virtual-memory-and-progressive-bitplanes.org"
+      "How can episodic attention demote to an O(log N) virtual-memory page fault over zero-pointer EMUU-KV bitplanes with zero delayed-needle drops, zero zombie mounts, and zero narrow-margin quantization flips?"
+      "See dev/paper/edvm-virtual-memory-and-progressive-bitplanes.org. Zone-0-pinned Super32 outward [K_min, K_max] intervals fault back delayed-salience clauses at 100% recall while reading < 50% physical KV bytes; canonical pre-RoPE DRed intersection achieves 0-ULP non-prefix clause excision; CEGAR MSB -> LSB dominance escalation eliminates static 4-bit argmax flips."
+      "Couple adaptive Super32 bitplane prefetch directly to multi-host RDMA/TB5 Split-Merkle delta cut migration."
+      (sysml-contract
+        "compiler/structural-context/beyond-transformer-edvm-constitution"
+        "requirement <'REQ-EDVM-7'> SpectralGramianCertificateAndAttentionAsPageFaultReq"
+        "requirement <'REQ-EDVM-10'> EpistemicVirtualMemoryAndSgptDredPagingReq"
+        "requirement <'REQ-EDVM-14'> ProgressiveBitplanePagingAndCompoundRiskConservationReq"
+        "requirement <'REQ-EDVM-17'> EmuuKvZeroPointerColumnarSubsumptionReq"
+        "requirement <'REQ-EDVM-18'> EmuuKvNonPrefixCanonicalClauseEquivalenceAndDeltaCutReq"
+        "requirement <'REQ-EDVM-21'> Q4HybridSeamAndDelayedSalienceSgptSafetyReq")
+      "KontinuumBeyondTransformerEdvm"
+      (list
+        (lean-proof "BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging"
+          "sgpt_ball_pruning_zero_false_negatives"
+          "dred_fenced_sgpt_zero_zombie_mounts")
+        (lean-proof "BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundRoofline"
+          "cegar_msb_bitplane_margin_preserves_exact_winner"
+          "grand_compound_edvm_four_axis_strict_dominance"
+          "sequential_conformal_risk_ledger_conservation")
+        (lean-proof "BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence"
+          "emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph"
+          "emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant")
+        (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
+          "emuu_zone0_pinned_tier_demotion_preserves_sink_and_recoverable_recall"
+          "sgpt_tier_demoted_outward_interval_zero_delayed_query_drops"))
+      (list
+        (quint-model "beyond_transformer_emuu_subsumption_spec"
+          "positiveBeyondTransformerEmuuSubsumptionLifecycleTest")
+        (quint-model "beyond_transformer_concurrency_bitplane_spec"
+          "positiveBeyondTransformerConcurrencyBitplaneLifecycleTest"))
+      (cbmc-harness "sgpt-si-plasticity-morphism-c11" "int main")
+      "8" #t
+      ["runtime/inference-engine/edvm-forward-manifold.ss"
+       "runtime/epistemic-attention/sgpt-cegar-actuator.ss"
+       "std/algorithms/sgpt-page-table.ss"]
+      ["GQAMOE_DRED_0ULP" "SGPT_NEEDLE_RECALL_OK" "CEGAR_ESCALATION_0FLIP"])
+
+    (edvm-study
+      'edvm-concept-quotient-and-bellman-spacetime
+      "Multi-Rate Concept Manifold, Maxwell's Demon Vocabulary Quotient, and Bellman Latent Spacetime"
+      "https://arxiv.org/abs/2611.22191"
+      "dev/paper/edvm-concept-quotient-and-bellman-spacetime.org"
+      "When can decode prune cold LM-Head clusters with strict 0-ULP argmax identity, loop continuously in latent space without desynchronizing GDN/RoPE coordinates, and recover mid-denoising multi-hop drift in block diffusion?"
+      "See dev/paper/edvm-concept-quotient-and-bellman-spacetime.org. Outward-rounded IEEE-754 Cauchy-Schwarz cluster bounds prune > 70% cold LM-Head rows with 100% 0-ULP argmax parity including rare cold symbols; gdnRoMode=1 pins kvPos == gdnSteps == ropePos up to the division-free Bellman knee; certificate-gated SGPT x DFlash faults delta blocks on mid-step drift; plasticityEpoch-fenced L0 TLB short-circuits verified morphisms at 0 GPU wakes."
+      "Synthesize hardware-fused centroid-bound registers inside persistent LM-Head tile pipelines across quantized safetensors and GGUF strata."
+      (sysml-contract
+        "compiler/structural-context/beyond-transformer-edvm-constitution"
+        "requirement <'REQ-EDVM-3'> CoordinatePinnedLatentLoopAndThreeRegimeSpacetimeReq"
+        "requirement <'REQ-EDVM-4'> PlasticityFencedL0AndCompoundMemoryLendingReq"
+        "requirement <'REQ-EDVM-8'> TypedUnitsTwoSidedSpineDepthAndBellmanDflashReq"
+        "requirement <'REQ-EDVM-11'> MultiRateConceptManifoldAndExactVocabQuotientReq")
+      "KontinuumBeyondTransformerEdvm"
+      (list
+        (lean-proof "BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient"
+          "certified_zero_entropy_span_coalescing_exact_and_dominant"
+          "vocab_quotient_maxwell_demon_exact_argmax"
+          "vocab_quotient_multiwave_dram_strictly_dominates_full_lmhead")
+        (lean-proof "BeyondTransformerEdvm/TwoSidedDepthAndBellmanLatentControl"
+          "two_sided_adaptive_depth_preserves_causal_coordinates"
+          "bellman_latent_primed_dflash_expands_horizon_and_throughput")
+        (lean-proof "BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers"
+          "gdn_ro_mode_preserves_causal_coordinates"
+          "plasticity_fenced_l0_never_serves_stale_ttt_epoch")
+        (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
+          "certificate_gated_incremental_sgpt_dflash_zero_multihop_unmask_miss"))
+      (list
+        (quint-model "beyond_transformer_evm_concept_spec"
+          "positiveBeyondTransformerEvmConceptLifecycleTest")
+        (quint-model "beyond_transformer_deep_dive_spec"
+          "positiveBeyondTransformerDeepDiveLifecycleTest"))
+      (list
+        (cbmc-harness "vocab-quotient-maxwell-demon-c11" "int main")
+        (cbmc-harness "latent-loop-bellman-dflash-c11" "int main"))
+      "8" #t
+      ["std/algorithms/vocab-quotient-index.ss"
+       "runtime/beyond-transformer/latent-loop-controller.ss"
+       "std/algorithms/si-plasticity-morphism.ss"]
+      ["VOCAB_QUOTIENT_0ULP" "BELLMAN_DFLASH_ALIGNED" "L0_TLB_FENCED"])
+
+    (edvm-study
+      'edvm-micro-quantum-and-holographic-evolution
+      "Preemptive SRFI-226 Micro-Quanta, Holographic MoE Co-Routing, and Proof-Carrying Pareto Evolution"
+      "https://srfi.schemers.org/srfi-226/ | https://srfi.schemers.org/srfi-230/"
+      "dev/paper/edvm-micro-quantum-and-holographic-evolution.org"
+      "How can multi-millisecond hydrations and online kernel evolution avoid Head-of-Line decode stalls, divorced MoE cold-cache stalls, IPC proof serialization tax, and static architectural lock-in?"
+      "See dev/paper/edvm-micro-quantum-and-holographic-evolution.org. Delimited Zero-GC SRFI-226 one-shot micro-quanta cap interactive decode wait with 0 copied tensor bytes; Plane-0 holographic expert lookahead overlaps cold-expert DMA without Base-Core eviction or zombie staging; open 4D Pareto POO/C3 evolution verifies C3 precedence and O(|Delta deps|) closePending obligations in-process via sub-20ns LeanPoo.FFI."
+      "Couple hardware performance-counter feedback loops into quiescent 4D Pareto S-Tile-Lang Super-Wave promotion."
+      (sysml-contract
+        "compiler/structural-context/beyond-transformer-edvm-constitution"
+        "requirement <'REQ-EDVM-12'> SixLayerPooRankedContractAndFailClosedEnvelopeReq"
+        "requirement <'REQ-EDVM-13'> SpeculativeEpistemicConcurrencyAndSingleFlightReq"
+        "requirement <'REQ-EDVM-15'> PreemptiveSrfi226MicroQuantumAndZeroCopyHolReq"
+        "requirement <'REQ-EDVM-16'> OpenEndedParetoEvolutionAndNoTerminalCeilingReq"
+        "requirement <'REQ-EDVM-19'> HolographicContextMoeLookaheadCoRoutingReq"
+        "requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq")
+      "KontinuumBeyondTransformerEdvm"
+      (list
+        (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
+          "srfi226_zero_copy_micro_quantum_hol_bound"
+          "open_ended_strictly_better_pareto_extensibility"
+          "micro_quantum_envelope_patch_selective_recertification")
+        (lean-proof "BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission"
+          "holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe"
+          "dred_fenced_base_core_protected_corouting_zero_hot_eviction_and_zombie_staging"
+          "turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou")
+        (lean-proof "BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm"
+          "orthogonal_epistemic_stm_commutes_and_preserves_reads"
+          "epoch_fenced_single_flight_promise_sound_and_dominant"))
+      (list
+        (quint-model "beyond_transformer_quantum_evolution_spec"
+          "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
+        (quint-model "beyond_transformer_holographic_admission_spec"
+          "positiveBeyondTransformerHolographicAdmissionLifecycleTest"))
+      (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
+      "65" #f
+      ["runtime/beyond-transformer/objects.ss"
+       "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
+      ["MICRO_QUANTUM_0COPY" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
+
+    (edvm-study
+      'edvm-byzantine-federation-and-staging-roofline
+      "Open-Extensible Two-Sort Byzantine Federation Over the 32 MiB Universal Staging Ring"
+      "https://arxiv.org/abs/2611.12062"
+      "dev/paper/edvm-byzantine-federation-and-staging-roofline.org"
+      "How can heterogeneous SSM, GQA, and MLA-MoE models across Apple TB5, Linux RoCEv2, and Ascend HIXL collaborate in linear 2M codecs without O(M^2) KV translation drift, risk laundering, or honest cross-silicon slashing?"
+      "See dev/paper/edvm-byzantine-federation-and-staging-roofline.org. The 64-byte MAC-authenticated Two-Sort wire protocol over the 32 MiB 4-bucket staging ring scales linearly (2M < M(M-1) for M >= 4), mounts Tier-0 ASCENT + LeanPoo-attested E_univ Lemma Cartridges at 0 GPU waves, quarantines honest [-2*eps_hw, 2*eps_hw] cross-silicon ties at 0 false slashes, and deflects TB5 >10-QP UC overflow idempotently."
+      "Benchmark multi-host TB5 librdma and RoCEv2 libibverbs hardware transport latency over Bucket-1 Lemma Cartridges and Bucket-3 Ping-Pong cut failover."
+      (sysml-contract
+        "compiler/structural-context/heterogeneous-epistemic-federation-and-cartridge-protocol"
+        "requirement <'REQ-RFC-0019-1'> TwoSortEpistemicWireEnvelopeAlgebraReq"
+        "requirement <'REQ-RFC-0019-2'> ZeroTrustTwoTierByzantineAdmissionAndTakeoverReq"
+        "calc def FederationEnvelopeAdmitted")
+      "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
+      (list
+        (lean-proof "BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution"
+          "cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe"
+          "multihop_tropical_risk_monotone_and_non_laundering")
+        (lean-proof "BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign"
+          "honest_cross_silicon_peer_never_falsely_slashed"
+          "staked_epistemic_mechanism_strictly_incentive_compatible")
+        (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
+          "two_sort_epistemic_hub_strictly_dominates_pairwise_kv_translation_adapters"
+          "pairwise_hybrid_kv_translation_linear_scaling_refuted"))
+      (quint-model "beyond_transformer_frontier_falsification_spec"
+        "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
+      (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
+      "8" #t
+      ["std/algorithms/epistemic-federation.ss"
+       "runtime/emmu-kv/features/epistemic-federation/objects.ss"]
+      ["TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Open-Extensible Two-Sort Byzantine Federation Over the 32 MiB Universal Staging Ring
+#+STARTUP: content
+
+* Problem Statement and Q4-2026 Frontier Falsification
+
+Heterogeneous multi-model and multi-silicon clusters (`Apple TB5 librdma`, `Linux RoCEv2 libibverbs`, `Huawei Ascend P2P HIXL`) break down when cross-node collaboration relies on raw KV tensor projection or unverified text gossip:
+
+- *Quadratic $O(M^2)$ Pairwise Hybrid KV Translation & `9B` Writer Overhead (`arXiv:2611.12062`, Nov 2026; `MemoraX W1`, Dec 2026)*: Translating `MLA`, `GQA`, and `Gated-DeltaNet` states across $M$ distinct model families requires $M(M-1)$ approximate linear adapters with uncontrolled L2 drift, while dedicated memory-writer LLMs burn an extra autoregressive pass per turn.
+- *Cross-Vocabulary Raw-Token Corruption & Multi-Hop Risk Laundering*: Grafting raw token IDs across mismatched tokenizers silently corrupts semantics, and resetting confidence across gossip hops launders upstream hallucinations.
+- *Bit-Exact Cross-Silicon Slashing & Unstaked Sybil Flooding*: Naive bit-exact consensus slashes honest cross-silicon peers (`Apple AMX/Metal` vs. `NVIDIA SM` vs. `Ascend Cube/Vector`) whose valid reductions differ within hardware rounding $[0, 2\varepsilon_{\text{hw}}]$.
+
+* Algebraic Law: Linear $2M$ Two-Sort $\mathcal{E}_{\text{univ}} / \mathcal{E}_{\text{iso}}$ Envelopes and Tie-Safe `Tier-C` Adjudication
+
+1. *`32 MiB` Four-Bucket Staging Ring & `64-Byte` Authenticated Wire Header*: All inter-node transfers stage through fixed, `512B`-aligned buckets (`B0 = 4 KiB`, `B1 = 64 KiB`, `B2 = 1 MiB`, `B3 = 8 MiB` Ping-Pong) under a `10-QP` Thunderbolt-5 UC ceiling with idempotent IP-escape deflection and `< 16`-token `SIGKILL` hot takeover.
+2. *Open-Extensible Envelope Sorts & Linear $2M < M(M-1)$ Scaling*: Same-vocabulary peers exchange `Bucket-0` token grafts; heterogeneous `(hiddenDim, vocabDigest)` families auto-elevate to `Universal` (`E_univ`) `Bucket-1` canonical UTF-8 / `ThoughtGraphAST` / `:gerbil-ascent` Lemma Cartridges ($2M < M(M-1)$ codecs for all $M \ge 4$, e.g., $12 < 30$ at $M = 6$), while `Isomorphic` (`E_iso`) $\Sigma_c^{(4)}$ cut takeover locks strictly to matching `(weightMerkleRoot, layoutDigest)`. New future sorts register dynamically under the same Zero-Trust firewall.
+3. *Tropical Risk Conservation & Three-Zone `Tier-C` Byzantine Firewall*: Every ingress frame enforces keyed MAC authentication, monotonic sequence replay fencing, saturated 60-bit multi-hop tropical risk $r_{\text{composed}} \le \tau_{\text{cert}}$, staked negative-EV Sybil bonds, `Tier-0` zero-GPU-wave `ASCENT` + `LeanPoo.FFI` (`attestDigest` + `closePending`) mount, and `Tier-C` $[-2\varepsilon_{\text{hw}}, 2\varepsilon_{\text{hw}}]$ cross-silicon tie quarantine (`0` honest false slashes).
+
+* Four-Plane Formal and Silicon Evidence Chain
+
+| Verification Plane | Repository Artifact | Mechanized Obligation |
+|--------------------+---------------------+-----------------------|
+| SysML v2 Contract | [[file:../sysml/compiler/structural-context/heterogeneous-epistemic-federation-and-cartridge-protocol.sysml][heterogeneous-epistemic-federation-and-cartridge-protocol.sysml]], [[file:../sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml][beyond-transformer-edvm-constitution.sysml]] | `REQ-RFC-0019-1`, `REQ-RFC-0019-2`, `REQ-EDVM-5`, `REQ-EDVM-9`, `FederationEnvelopeAdmitted` |
+| Lean 4 Theorems | [[file:../proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean][CrossArchFederationAndSelfEvolution.lean]], [[file:../proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean][ByzantineEpistemicMechanismDesign.lean]], [[file:../proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean][CrossSiliconDimensionlessRooflineLaw.lean]] | `cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe`, `multihop_tropical_risk_monotone_and_non_laundering`, `honest_cross_silicon_peer_never_falsely_slashed`, `asymmetric_vector_vs_matrix_phase_transition_optimal` |
+| Quint Protocol | [[file:../proofs/quint/beyond_transformer_frontier_falsification_spec.qnt][beyond_transformer_frontier_falsification_spec.qnt]] | `positiveBeyondTransformerFrontierFalsificationLifecycleTest` + pairwise/translation mutants |
+| IEEE-754 CBMC | [[file:../proofs/cbmc/epistemic-federation-staging-ring-c11/harness.c][epistemic-federation-staging-ring-c11/harness.c]] | `32 MiB` 4-bucket non-overlap, `10-QP` TB5 ceiling, `2M < M(M-1)` scaling, and Ping-Pong hot takeover |
+| Live Runtime | [[file:../../std/algorithms/epistemic-federation.ss][epistemic-federation.ss]], [[file:../../runtime/emmu-kv/features/epistemic-federation/objects.ss][emmu-kv/features/epistemic-federation/objects.ss]] | Live `64B` wire codec, MAC/replay/risk Byzantine firewall, `Tier-0` `L0` Morphism TLB mount, and `UC -> IP` escape |
+
+Run =just paper edvm-byzantine-federation-and-staging-roofline= to verify all formal proofs, C11 `32 MiB` staging-ring bounds, and the live Byzantine federation crucible.

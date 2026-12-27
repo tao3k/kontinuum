@@ -1,35 +1,83 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-(import :std/test :clan/poo/object :tao3k/kontinuum/init)
+
+;;; Verification Suite for the Unified Beyond-Transformer EDVM Paper Evidence Plane
+;;; (`t/yanxu/Dev/paper/paper-test.ss`).
+
+(import :std/test
+        :clan/poo/object
+        (only-in :clan/poo/type element?)
+        :tao3k/kontinuum/dev/paper/types
+        :tao3k/kontinuum/dev/paper/interface)
+
 (export paper-test)
+
+(def (as-list x)
+  (if (list? x) x [x]))
+
+(def (paper-exports)
+  (.@ (.@ Paper core) exports))
+
 (def paper-test
-  (test-suite "Dev.paper"
-    (test-case "each published study exposes scoped evidence and verifies its registered stage"
-      (def paper (.get Dev paper))
+  (test-suite "Dev.paper Beyond-Transformer EDVM Four-Plane and Live Empirical Evidence"
+
+    (test-case "zero legacy GraphKV mental-model residue remains in Dev.paper or dev/paper directory"
+      (def paper (paper-exports))
+      (check (element? PaperScopeType paper) => #t)
+      (def entries (.@ paper ideas))
+      (for-each
+        (lambda (item)
+          (let ((id-str (symbol->string (.@ item id)))
+                (mono   (.@ item monograph)))
+            (check (string-contains id-str "graph-kv") => #f)
+            (check (string-contains mono "graph-kv") => #f)
+            (check (file-exists? mono) => #t)))
+        entries)
+      (for-each
+        (lambda (fname)
+          (check (string-prefix? "graph-kv-" fname) => #f))
+        (directory-files "dev/paper")))
+
+    (test-case "each Beyond-Transformer EDVM study verifies SysML, Lean, Quint, CBMC, and live implemented crucible"
+      (def paper (paper-exports))
       (def entries (.@ paper ideas))
       (def ids (map (lambda (item) (.@ item id)) entries))
-      (def studies '(graph-kv-structural-wake graph-kv-conditional-resume graph-kv-coded-delivery graph-kv-early-signal graph-kv-lookahead graph-kv-residual-dispatch graph-kv-recovery-demand continuation-decision-demand structural-decision-panel suffix-rejoin entropy-gated-branching nested-stores multi-resumption-state
-                     smc-steering arbor-kv sequential-vs-parallel cypress legion regent exo2 terra
-                     delimited-control effect-handlers tilelang mlir sglang))
-      (for-each (lambda (id) (check (length (filter (lambda (key) (eq? id key)) ids)) => 1)) ids)
+      (def expected-studies
+        '(edvm-causal-manifold-and-cone-plasticity
+          edvm-virtual-memory-and-progressive-bitplanes
+          edvm-concept-quotient-and-bellman-spacetime
+          edvm-micro-quantum-and-holographic-evolution
+          edvm-byzantine-federation-and-staging-roofline))
+      (check ids => expected-studies)
       (for-each
-       (lambda (id)
-         (check (and (memq id ids) #t) => #t)
-         (check ((.@ paper verify-idea) id) =>
-                (if (memq id '(graph-kv-structural-wake graph-kv-conditional-resume graph-kv-coded-delivery graph-kv-early-signal graph-kv-lookahead graph-kv-residual-dispatch graph-kv-recovery-demand continuation-decision-demand structural-decision-panel suffix-rejoin entropy-gated-branching)) 'formally-verified 'modeled)))
-       studies)
-      (check-exception ((.@ paper verify-idea) 'missing) exception?))
-    (test-case "the public catalog reports sources, declarations and open work for every entry"
-      (def paper (.get Dev paper))
-      (def output ((.@ paper report) ""))
-      (for-each (lambda (item)
-                  (let* ((l  (.@ item lean))
-                         (ls (if (list? l) l [l]))
-                         (q  (.@ item quint))
-                         (qs (if (list? q) q [q])))
-                    (for-each (lambda (s) (check (and (string-contains output s) #t) => #t))
-                              (append
-                                [(.@ item title) (.@ item source) (.@ item claim) (.@ item coverage)
-                                 (.@ item next) (.@ (.@ item sysml) path)]
-                                (map (lambda (r) (.@ r path)) ls)
-                                (map (lambda (r) (.@ r path)) qs)))))
-                (.@ paper ideas)))))
+        (lambda (id)
+          (check ((.@ paper verify-idea) id) => 'implemented)
+          (let ((rcpt ((.@ paper run-crucible) id)))
+            (check (.@ rcpt id) => id)
+            (check (.@ rcpt zero-ulp-parity?) => #t)
+            (check (.@ rcpt strict-dominance?) => #t)
+            (check (.@ rcpt zero-counter-violations) => 0)
+            (check (<= (.@ rcpt conformal-risk-mnats) (.@ rcpt tau-cert-mnats)) => #t)
+            (check (.@ rcpt proof-cert-mask) => (.@ rcpt required-cert-mask))))
+        expected-studies)
+      (check-exception ((.@ paper verify-idea) 'missing-edvm-study) exception?))
+
+    (test-case "public paper report and empirical receipt synthesizer emit complete reproducible artifacts"
+      (def paper (paper-exports))
+      (def catalog-out ((.@ paper report) ""))
+      (def empirical-out ((.@ paper report) "--empirical"))
+      (for-each
+        (lambda (item)
+          (for-each
+            (lambda (s)
+              (check (and (string-contains catalog-out s) #t) => #t))
+            (append
+              [(.@ item title) (.@ item monograph) (.@ item source)
+               (.@ item claim) (.@ item coverage) (.@ item next)
+               (.@ (.@ item sysml) path)]
+              (map (lambda (r) (.@ r path)) (as-list (.@ item lean)))
+              (map (lambda (r) (.@ r path)) (as-list (.@ item quint)))
+              (map (lambda (r) (.@ r path)) (as-list (.@ item cbmc)))))
+          (check (and (string-contains empirical-out (symbol->string (.@ item id))) #t) => #t))
+        (.@ paper ideas)))))

@@ -55,15 +55,13 @@ package KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol {
             e.payloadPlusHeaderFitsBucket and
             e.macValid and
             (e.claimedRiskLcbMnats <= e.tauCertMnats) and
-            (e.isUniversalSort
-                ? ((not e.carriesRawTokenIdOrKv) or e.sameVocabulary)
-                : e.sameWeightMerkleAndLayout) and
+            ((not e.isUniversalSort) or (not e.carriesRawTokenIdOrKv) or e.sameVocabulary) and
+            (e.isUniversalSort or e.sameWeightMerkleAndLayout) and
             (not e.forgedPacketMounted) and
             (not e.honestPeerSlashed) and
             ((not e.isUniversalSort) or
-             (e.hasTier0AscentProof
-                ? e.localAscentVerified
-                : (e.recvMarginMilli >= -e.twoEpsHwMilli))) and
+             (((not e.hasTier0AscentProof) or e.localAscentVerified) and
+              (e.hasTier0AscentProof or (e.recvMarginMilli >= -e.twoEpsHwMilli)))) and
             ((e.bucket3ActiveSlot == 0) or (e.bucket3ActiveSlot == 1)) and
             (e.bucket3WriteSlot == (1 - e.bucket3ActiveSlot)) and
             (e.closePendingCertMask == e.requiredFullCertMask);

@@ -11,7 +11,9 @@ set -euo pipefail
 ROOT="${KONTINUUM_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 LP="${KONTINUUM_LEAN_POO_DIR:-$ROOT/dev/proofs/lean}"
 WORKERS="${KONTINUUM_FORMAL_WORKERS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)}"
-if [ -f "$LP/lake-manifest.json" ] && grep -q '"name": "LeanPoo"' "$LP/lake-manifest.json" 2>/dev/null; then
+if [ -d "$LP/.lake/build/lib/lean/LeanPoo" ] || [ -x "$LP/.lake/build/bin/leanpoo-verify" ]; then
+  LP_BUILD="$LP/.lake/build"
+elif [ -f "$LP/lake-manifest.json" ] && grep -q '"name": "LeanPoo"' "$LP/lake-manifest.json" 2>/dev/null; then
   LP_BUILD="$LP/.lake/packages/LeanPoo/.lake/build"
 else
   LP_BUILD="$LP/.lake/build"
@@ -67,6 +69,7 @@ case "$cmd" in
 
   lean-suite)
     t="${1%/}"; shift; s=$(basename "$t" .lean)
+    has_lp_full || ensure_lake_deps
     if has_lp_full; then
       if [ -f "$t" ]; then flag=(--lean-file "${t#dev/proofs/lean/}")
       elif [ -f "$ROOT/dev/proofs/lean/$t" ]; then flag=(--lean-file "$t")
