@@ -5,9 +5,10 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
 ;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
 ;;;
-;;; Physical Elastic Multi-Precision MoE Weight Binding, Two-Phase Non-Blocking
-;;; Demotion, Autonomous Regime-Gated Prewave EoRA Refinement, Batched 256B Layer
-;;; Tape Packing, and Layer-Major Expert-Grouped Execution (< 400 LOC).
+;;; Physical Elastic Multi-Precision MoE Weight Binding, Incremental Sealed
+;;; Sidecar Pre-Packing (O(1) Foreground Yield), Generation-Guarded Deferred
+;;; EoRA Refinement, Lock-Free SMP Read-Only Group Execution, and Batched 256B
+;;; Layer Tape Packing. Pure Gerbil Scheme.
 
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32)
         "./intent-moe-residency.ss"
@@ -15,13 +16,27 @@
         "./physical-elastic-moe-backing.ss")
 
 (export
-  (import: "./elastic-slab-kernels.ss") (import: "./physical-elastic-moe-backing.ss")
-  physical-elastic-moe-bind-model-weights! physical-elastic-moe-prewave-refinement-budget
-  physical-elastic-moe-pending-refinements physical-elastic-moe-step-refinement!
-  physical-elastic-moe-step-prewave-refinements! physical-elastic-moe-drain-refinements!
-  physical-elastic-moe-transition-slot! physical-elastic-moe-plan-gpu-dispatch
-  physical-elastic-moe-pack-gpu-dispatch-256b! physical-elastic-moe-pack-layer-tape-256b!
-  physical-elastic-moe-exec-expert! physical-elastic-moe-exec-expert-batch!
+  (import: "./elastic-slab-kernels.ss")
+  (import: "./physical-elastic-moe-backing.ss")
+  physical-elastic-moe-bind-model-weights!
+  physical-elastic-moe-prewave-prepack-budget
+  physical-elastic-moe-prepack-slot!
+  physical-elastic-moe-step-prewave-prepacks!
+  physical-elastic-moe-prepack-all-hot!
+  physical-elastic-moe-prewave-refinement-budget
+  physical-elastic-moe-pending-refinements
+  physical-elastic-moe-step-refinement!
+  physical-elastic-moe-step-prewave-refinements!
+  physical-elastic-moe-drain-refinements!
+  physical-elastic-moe-transition-slot!
+  physical-elastic-moe-plan-gpu-dispatch
+  physical-elastic-moe-pack-gpu-dispatch-256b!
+  physical-elastic-moe-pack-layer-tape-256b!
+  physical-elastic-moe-classify-group-path
+  physical-elastic-moe-exec-readonly-group!
+  physical-elastic-moe-record-group-exec!
+  physical-elastic-moe-exec-expert!
+  physical-elastic-moe-exec-expert-batch!
   physical-elastic-moe-store-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -52,6 +67,7 @@
                        (eu (%copy-f32-slice wu (fx* e n1) n1))
                        (ed (%copy-f32-slice wd (fx* e n3) n3)))
                   (physical-elastic-write-cold-backing! store sl eg eu ed)
+                  (physical-elastic-clear-slab-prepack! sl)
                   (set! (physical-expert-slab-tier sl) ti)
                   (set! (physical-expert-slab-generation sl) (fx+ (physical-expert-slab-generation sl) 1))
                   (set! (physical-expert-slab-exact-access-count sl) 0)
@@ -67,9 +83,66 @@
       (set! (intent-moe-bank-slab-transition-fn bank)
             (lambda (l e ot nt) (physical-elastic-moe-transition-slot! store l e ot nt)))
       (set! (intent-moe-bank-slab-prewave-refine-fn bank)
-            (lambda (reg) (physical-elastic-moe-step-prewave-refinements! store reg)))))
+            (lambda (regime)
+              (physical-elastic-moe-step-prewave-refinements! store regime)
+              (physical-elastic-moe-step-prewave-prepacks! store regime)))))
   store)
 
+;; ── Incremental Sealed Sidecar Pre-Packing (O(1) Browser-Burst Yield) ────────
+
+(def (physical-elastic-moe-prewave-prepack-budget (regime : :symbol)) => :fixnum
+  (if (eq? regime 'nominal) 4 0))
+
+(def (physical-elastic-moe-prepack-slot! (store : physical-elastic-moe-store)
+                                         (layer : :fixnum) (eid : :fixnum)) => :symbol
+  (let ((sl (physical-elastic-moe-slab-ref store layer eid)))
+    (if (not sl) 'skipped
+      (using (st store :- physical-elastic-moe-store)
+        (using (s sl :- physical-expert-slab)
+          (cond
+            ((or (not (eq? s.tier 'hot-resident))
+                 (not (f32vector? s.hot-gate))
+                 (not (f32vector? s.hot-up))
+                 (not (f32vector? s.hot-down)))
+             'skipped)
+            ((physical-elastic-slab-prepack-valid? sl s.generation)
+             'already-fresh)
+            (else
+             (set! s.prepack-q2-gate (pack-matrix-q2-0-emmu s.hot-gate 0 st.moed st.hdim))
+             (set! s.prepack-q2-up   (pack-matrix-q2-0-emmu s.hot-up   0 st.moed st.hdim))
+             (set! s.prepack-q2-down (pack-matrix-q2-0-emmu s.hot-down 0 st.hdim st.moed))
+             (set! s.prepack-gen s.generation)
+             (set! st.prepack-builds (fx+ st.prepack-builds 1))
+             (set! st.q2-packs (fx+ st.q2-packs 3))
+             (elastic-slab-record-telemetry! 0 3)
+             'built)))))))
+
+(def (physical-elastic-moe-step-prewave-prepacks! (store : physical-elastic-moe-store)
+                                                  (regime : :symbol)) => :fixnum
+  (let ((budget (physical-elastic-moe-prewave-prepack-budget regime)))
+    (if (fx<= budget 0) 0
+      (using (st store :- physical-elastic-moe-store)
+        (let ((tot (fx* st.n-layers st.n-experts)))
+          (let lp ((scanned 0) (built 0))
+            (if (or (fx>= scanned tot) (fx>= built budget))
+              built
+              (let* ((idx (fxmodulo st.prepack-cursor tot))
+                     (l   (fxquotient idx st.n-experts))
+                     (e   (fxmodulo idx st.n-experts)))
+                (set! st.prepack-cursor (fxmodulo (fx+ idx 1) tot))
+                (if (eq? (physical-elastic-moe-prepack-slot! store l e) 'built)
+                  (lp (fx+ scanned 1) (fx+ built 1))
+                  (lp (fx+ scanned 1) built))))))))))
+
+(def (physical-elastic-moe-prepack-all-hot! (store : physical-elastic-moe-store)) => :fixnum
+  (using (st store :- physical-elastic-moe-store)
+    (let llp ((l 0) (built 0))
+      (if (fx>= l st.n-layers) built
+        (let elp ((e 0) (acc built))
+          (if (fx>= e st.n-experts) (llp (fx+ l 1) acc)
+            (elp (fx+ e 1) (if (eq? (physical-elastic-moe-prepack-slot! store l e) 'built) (fx+ acc 1) acc))))))))
+
+;; ── Two-Phase Non-Blocking Demotion & Autonomous Prewave Refinement ──────────
 (def (physical-elastic-moe-prewave-refinement-budget (regime : :symbol)) => :fixnum
   (cond ((eq? regime 'nominal) 2) ((eq? regime 'coexist-trim) 1) (else 0)))
 
@@ -115,8 +188,7 @@
           (lp (fx+ k 1) (fx+ ran 1)))))))
 
 (def (physical-elastic-moe-drain-refinements! (store : physical-elastic-moe-store)) => :fixnum
-  (let lp ((n 0))
-    (if (eq? (physical-elastic-moe-step-refinement! store) 'empty) n (lp (fx+ n 1)))))
+  (let lp ((n 0)) (if (eq? (physical-elastic-moe-step-refinement! store) 'empty) n (lp (fx+ n 1)))))
 
 (def (physical-elastic-moe-transition-slot! (store : physical-elastic-moe-store)
                                             (layer : :fixnum) (eid : :fixnum)
@@ -125,18 +197,29 @@
     (if (or (not sl) (eq? old-tier new-tier)) 0
       (using (st store :- physical-elastic-moe-store)
         (using (s sl :- physical-expert-slab)
-          (let ((before (physical-elastic-moe-slab-live-bytes sl)))
+          (let ((before  (physical-elastic-moe-slab-live-bytes sl))
+                (pre-gen s.generation))
             (set! s.generation (fx+ s.generation 1))
             (set! s.exact-access-count 0)
             (physical-elastic-moe-exact-window-invalidate! store layer eid)
             (cond
               ((eq? new-tier 'q2-eora)
                (when (and (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))
-                 (let ((qg (pack-matrix-q2-0-emmu s.hot-gate 0 st.moed st.hdim))
-                       (qu (pack-matrix-q2-0-emmu s.hot-up   0 st.moed st.hdim))
-                       (qd (pack-matrix-q2-0-emmu s.hot-down 0 st.hdim st.moed)))
-                   (set! st.q2-packs (fx+ st.q2-packs 3))
-                   (elastic-slab-record-telemetry! 0 3)
+                 (let-values (((qg qu qd)
+                               (if (physical-elastic-slab-prepack-valid? sl pre-gen)
+                                 (let ((pg s.prepack-q2-gate) (pu s.prepack-q2-up) (pd s.prepack-q2-down))
+                                   (physical-elastic-clear-slab-prepack! sl)
+                                   (set! st.prepack-hits (fx+ st.prepack-hits 1))
+                                   (values pg pu pd))
+                                 (begin
+                                   (when (or (q2-eora-matrix? s.prepack-q2-gate) (fx> s.prepack-gen 0))
+                                     (set! st.prepack-stale-drops (fx+ st.prepack-stale-drops 1)))
+                                   (physical-elastic-clear-slab-prepack! sl)
+                                   (set! st.q2-packs (fx+ st.q2-packs 3))
+                                   (elastic-slab-record-telemetry! 0 3)
+                                   (values (pack-matrix-q2-0-emmu s.hot-gate 0 st.moed st.hdim)
+                                           (pack-matrix-q2-0-emmu s.hot-up   0 st.moed st.hdim)
+                                           (pack-matrix-q2-0-emmu s.hot-down 0 st.hdim st.moed))))))
                    (if (and st.async-eora-demote? st.backing-open? (fx> st.eora-rank 0))
                      (begin
                        (set! st.refinement-queue
@@ -155,16 +238,19 @@
                    (set! st.hot-drops (fx+ st.hot-drops 1))))
                (set! s.tier 'q2-eora))
               ((eq? new-tier 'q2-warm)
+               (physical-elastic-clear-slab-prepack! sl)
                (when (q2-eora-matrix? s.q2-gate) (drop-eora-factors! s.q2-gate))
                (when (q2-eora-matrix? s.q2-up)   (drop-eora-factors! s.q2-up))
                (when (q2-eora-matrix? s.q2-down) (drop-eora-factors! s.q2-down))
                (set! s.hot-gate #f) (set! s.hot-up #f) (set! s.hot-down #f)
                (set! st.eora-drops (fx+ st.eora-drops 1)) (set! s.tier 'q2-warm))
               ((eq? new-tier 'cold-unloaded)
+               (physical-elastic-clear-slab-prepack! sl)
                (set! s.hot-gate #f) (set! s.hot-up #f) (set! s.hot-down #f)
                (set! s.q2-gate  #f) (set! s.q2-up  #f) (set! s.q2-down  #f)
                (set! st.cold-drops (fx+ st.cold-drops 1)) (set! s.tier 'cold-unloaded))
               ((or (eq? new-tier 'hot-resident) (eq? new-tier 'base-core))
+               (physical-elastic-clear-slab-prepack! sl)
                (when (not (f32vector? s.hot-gate))
                  (let-values (((ok? wg wu wd) (physical-elastic-read-cold-alloc! store sl)))
                    (when ok?
@@ -179,6 +265,7 @@
                 (elastic-slab-record-telemetry! 7 (fxmax 1 (fxquotient freed 1024))))
               freed)))))))
 
+;; ── Tri-Backend GPU Indirect Dispatch Planning & Host Fused Execution ────────
 (def (physical-elastic-moe-plan-gpu-dispatch (store : physical-elastic-moe-store) (bank : intent-moe-bank)
                                              (layer : :fixnum) (eid : :fixnum)
                                              (backend : :symbol) (grammar-constrained? : :boolean)
@@ -275,6 +362,61 @@
         (elastic-slab-select-exec-path tier (intent-moe-bank-exact-lossless? bank)
                                        grammar-constrained? (and s.seal-valid? q2-ok?))))))
 
+(def (physical-elastic-moe-classify-group-path (store : physical-elastic-moe-store) (bank : intent-moe-bank)
+                                               (layer : :fixnum) (eid : :fixnum)
+                                               (grammar-constrained? : :boolean))
+  (let ((sl (physical-elastic-moe-slab-ref store layer eid)))
+    (if (not sl)
+      (values 'fail-closed #f #f)
+      (let ((path (%slab-select-verified-path bank sl layer eid grammar-constrained?)))
+        (values path sl
+                (or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm)
+                    (and (eq? path 'exact-fp32)
+                         (f32vector? (physical-expert-slab-hot-gate sl))
+                         (f32vector? (physical-expert-slab-hot-up sl))
+                         (f32vector? (physical-expert-slab-hot-down sl)))))))))
+
+(def (physical-elastic-moe-exec-readonly-group! (store : physical-elastic-moe-store)
+                                                (sl : physical-expert-slab) (path : :symbol)
+                                                (xbs-vec : :vector) (gate-bs : :vector)
+                                                (up-bs : :vector) (act-bs : :vector)
+                                                (outs-vec : :vector) (m : :fixnum)
+                                                (act-fn : :procedure) (scratch-vx : :f32vector)) => :void
+  (using (st store :- physical-elastic-moe-store)
+    (using (s sl :- physical-expert-slab)
+      (if (or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
+        (if (fx= m 1)
+          (let ((xb (vector-ref xbs-vec 0)) (gb (vector-ref gate-bs 0))
+                (ub (vector-ref up-bs 0))   (ab (vector-ref act-bs 0))
+                (ob (vector-ref outs-vec 0)))
+            (q2-eora-matvec-f32! s.q2-gate xb gb scratch-vx)
+            (q2-eora-matvec-f32! s.q2-up   xb ub scratch-vx)
+            (act-fn gb ub ab st.moed)
+            (q2-eora-matvec-f32! s.q2-down ab ob scratch-vx))
+          (begin
+            (q2-eora-matvec-batch-f32! s.q2-gate xbs-vec gate-bs m scratch-vx)
+            (q2-eora-matvec-batch-f32! s.q2-up   xbs-vec up-bs   m scratch-vx)
+            (let jlp ((j 0))
+              (when (##fx< j m)
+                (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) st.moed)
+                (jlp (##fx+ j 1))))
+            (q2-eora-matvec-batch-f32! s.q2-down act-bs outs-vec m scratch-vx)))
+        (%exec-exact-f32-expert-batch! s.hot-gate s.hot-up s.hot-down
+                                       xbs-vec gate-bs up-bs act-bs outs-vec m st.hdim st.moed act-fn))))
+  (void))
+
+(def (physical-elastic-moe-record-group-exec! (store : physical-elastic-moe-store)
+                                              (path : :symbol) (m : :fixnum)) => :void
+  (using (st store :- physical-elastic-moe-store)
+    (cond
+      ((eq? path 'fused-q2-eora)
+       (set! st.fused-q2-eora-execs (fx+ st.fused-q2-eora-execs m)) (elastic-slab-record-telemetry! 2 m))
+      ((eq? path 'fused-q2-warm)
+       (set! st.fused-q2-warm-execs (fx+ st.fused-q2-warm-execs m)) (elastic-slab-record-telemetry! 3 m))
+      ((eq? path 'exact-fp32)
+       (set! st.exact-fp32-execs (fx+ st.exact-fp32-execs m)) (elastic-slab-record-telemetry! 4 m))))
+  (void))
+
 (def (%resolve-exact-f32-weights! (store : physical-elastic-moe-store) (sl : physical-expert-slab)
                                   (layer : :fixnum) (eid : :fixnum) (m : :fixnum))
   (using (st store :- physical-elastic-moe-store)
@@ -327,12 +469,9 @@
                (q2-eora-matvec-f32! s.q2-up   xb up-b   st.scratch-vx)
                (act-fn gate-b up-b act-b st.moed)
                (q2-eora-matvec-f32! s.q2-down act-b tmp-o st.scratch-vx)
-               (if (eq? path 'fused-q2-eora)
-                 (begin (set! st.fused-q2-eora-execs (fx+ st.fused-q2-eora-execs 1)) (elastic-slab-record-telemetry! 2 1))
-                 (begin (set! st.fused-q2-warm-execs (fx+ st.fused-q2-warm-execs 1)) (elastic-slab-record-telemetry! 3 1)))
-               path)
+               (physical-elastic-moe-record-group-exec! store path 1) path)
               (else
-               (set! st.exact-fp32-execs (fx+ st.exact-fp32-execs 1)) (elastic-slab-record-telemetry! 4 1)
+               (physical-elastic-moe-record-group-exec! store 'exact-fp32 1)
                (let-values (((wg wu wd) (%resolve-exact-f32-weights! store sl layer eid 1)))
                  (%exec-exact-f32-expert! wg wu wd xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))
                'exact-fp32))))))))
@@ -341,7 +480,8 @@
                                               (layer : :fixnum) (eid : :fixnum)
                                               (xbs-vec : :vector) (gate-bs : :vector) (up-bs : :vector)
                                               (act-bs : :vector) (outs-vec : :vector) (m : :fixnum)
-                                              (act-fn : :procedure) (grammar-constrained? : :boolean)) => :symbol
+                                              (act-fn : :procedure) (grammar-constrained? : :boolean)
+                                              scratch-vx: (svx-opt #f)) => :symbol
   (cond
     ((fx<= m 0) 'empty)
     ((fx= m 1)
@@ -352,37 +492,33 @@
      (let ((sl (physical-elastic-moe-slab-ref store layer eid)))
        (if (not sl) 'fail-closed
          (using (st store :- physical-elastic-moe-store)
-           (using (s sl :- physical-expert-slab)
-             (let ((path (%slab-select-verified-path bank sl layer eid grammar-constrained?)))
-               (cond
-                 ((eq? path 'fail-closed)
-                  (set! st.seal-rejects (fx+ st.seal-rejects 1)) (elastic-slab-record-telemetry! 6 1)
-                  (error "physical-elastic-moe-exec-expert-batch!: fail-closed seal violation" layer eid))
-                 ((or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
-                  (q2-eora-matvec-batch-f32! s.q2-gate xbs-vec gate-bs m st.scratch-vx)
-                  (q2-eora-matvec-batch-f32! s.q2-up   xbs-vec up-bs   m st.scratch-vx)
-                  (let jlp ((j 0))
-                    (when (##fx< j m)
-                      (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) st.moed)
-                      (jlp (##fx+ j 1))))
-                  (q2-eora-matvec-batch-f32! s.q2-down act-bs outs-vec m st.scratch-vx)
-                  (if (eq? path 'fused-q2-eora)
-                    (begin (set! st.fused-q2-eora-execs (fx+ st.fused-q2-eora-execs m)) (elastic-slab-record-telemetry! 2 m))
-                    (begin (set! st.fused-q2-warm-execs (fx+ st.fused-q2-warm-execs m)) (elastic-slab-record-telemetry! 3 m)))
-                  path)
-                 (else
-                  (set! st.exact-fp32-execs (fx+ st.exact-fp32-execs m)) (elastic-slab-record-telemetry! 4 m)
-                  (let-values (((wg wu wd) (%resolve-exact-f32-weights! store sl layer eid m)))
-                    (%exec-exact-f32-expert-batch! wg wu wd xbs-vec gate-bs up-bs act-bs outs-vec
-                                                   m st.hdim st.moed act-fn))
-                  'exact-fp32))))))))))
+           (let ((path (%slab-select-verified-path bank sl layer eid grammar-constrained?)))
+             (cond
+               ((eq? path 'fail-closed)
+                (set! st.seal-rejects (fx+ st.seal-rejects 1)) (elastic-slab-record-telemetry! 6 1)
+                (error "physical-elastic-moe-exec-expert-batch!: fail-closed seal violation" layer eid))
+               ((or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
+                (physical-elastic-moe-exec-readonly-group!
+                  store sl path xbs-vec gate-bs up-bs act-bs outs-vec m act-fn
+                  (if (f32vector? svx-opt) svx-opt st.scratch-vx))
+                (physical-elastic-moe-record-group-exec! store path m) path)
+               (else
+                (physical-elastic-moe-record-group-exec! store 'exact-fp32 m)
+                (let-values (((wg wu wd) (%resolve-exact-f32-weights! store sl layer eid m)))
+                  (%exec-exact-f32-expert-batch! wg wu wd xbs-vec gate-bs up-bs act-bs outs-vec
+                                                 m st.hdim st.moed act-fn))
+                'exact-fp32)))))))))
 
 (def (physical-elastic-moe-store-stats (store : physical-elastic-moe-store)) => :list
   (using (st store :- physical-elastic-moe-store)
     (list (cons 'live-physical-bytes (physical-elastic-moe-store-live-bytes store))
           (cons 'exact-window-live-bytes (physical-elastic-moe-exact-window-live-bytes store))
           (cons 'exact-window-cap st.exact-window-cap) (cons 'exact-window-hits st.exact-window-hits)
-          (cons 'exact-window-misses st.exact-window-misses) (cons 'exact-window-invalidations st.exact-window-invalidations)
+          (cons 'exact-window-misses st.exact-window-misses)
+          (cons 'exact-window-invalidations st.exact-window-invalidations)
+          (cons 'exact-window-prefetches st.exact-window-prefetches)
+          (cons 'prepack-builds st.prepack-builds) (cons 'prepack-hits st.prepack-hits)
+          (cons 'prepack-stale-drops st.prepack-stale-drops)
           (cons 'ring-cap-bytes st.ring-cap-bytes) (cons 'backing-size st.backing-size)
           (cons 'q2-packs st.q2-packs) (cons 'eora-fits st.eora-fits) (cons 'hot-drops st.hot-drops)
           (cons 'eora-drops st.eora-drops) (cons 'cold-drops st.cold-drops)

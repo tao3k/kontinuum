@@ -266,6 +266,11 @@
           physical-elastic-moe-store-live-bytes
           physical-elastic-moe-exact-window-live-bytes
           physical-elastic-moe-exact-window-invalidate!
+          physical-elastic-moe-prefetch-exact-window!
+          physical-elastic-moe-prewave-prepack-budget
+          physical-elastic-moe-prepack-slot!
+          physical-elastic-moe-step-prewave-prepacks!
+          physical-elastic-moe-prepack-all-hot!
           physical-elastic-moe-transition-slot!
           physical-elastic-moe-prewave-refinement-budget
           physical-elastic-moe-pending-refinements
@@ -275,6 +280,9 @@
           physical-elastic-moe-plan-gpu-dispatch
           physical-elastic-moe-pack-gpu-dispatch-256b!
           physical-elastic-moe-pack-layer-tape-256b!
+          physical-elastic-moe-classify-group-path
+          physical-elastic-moe-exec-readonly-group!
+          physical-elastic-moe-record-group-exec!
           physical-elastic-moe-exec-expert!
           physical-elastic-moe-exec-expert-batch!
           physical-elastic-moe-store-stats)

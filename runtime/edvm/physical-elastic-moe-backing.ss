@@ -21,6 +21,7 @@
                  host-block-device-read host-block-device-write host-block-device-close!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-f32-le! u8-ref-f32-le)
         :tao3k/kontinuum/std/telemetry/objects
+        "./intent-moe-residency.ss"
         "./uma-coexistent-moe-governor.ss"
         "./elastic-slab-kernels.ss")
 
@@ -39,8 +40,12 @@
   physical-elastic-moe-slab-ref
   physical-elastic-moe-exact-window-live-bytes
   physical-elastic-moe-exact-window-invalidate!
+  physical-elastic-clear-slab-prepack!
+  physical-elastic-slab-prepack-valid?
+  physical-elastic-exact-window-find
   physical-elastic-exact-window-lookup
   physical-elastic-exact-window-select-victim
+  physical-elastic-moe-prefetch-exact-window!
   create-physical-elastic-moe-store
   physical-elastic-moe-store-close!
   physical-elastic-write-cold-backing!
@@ -70,11 +75,13 @@
     (.defmethod (engine-capabilities (m (prototype PhysicalElasticMoeSlabProto.)))
       (qualifier (policy-append))
       '(physical-q2-0-emmu-weight-compression
+        incremental-sealed-sidecar-prepack-o1-yield
         deterministic-pythagorean-eora-residual
         zero-alloc-fused-q2-eora-matvec
         vectorized-quad-lut-row-aligned-matvec
         two-phase-nonblocking-eora-refinement
         bounded-exact-window-cold-ring-cache
+        cross-layer-bounded-exact-window-lookahead
         atomic-coalesced-tri-backend-layer-tape-256b
         tri-backend-indirect-gpu-dispatch-256b
         host-block-device-bounded-direct-ring))))
@@ -120,6 +127,7 @@
   ((layer : :fixnum) (eid : :fixnum) (tier : :symbol) (generation : :fixnum)
    (hot-gate : :t) (hot-up : :t) (hot-down : :t)
    (q2-gate : :t) (q2-up : :t) (q2-down : :t)
+   (prepack-gen : :fixnum) (prepack-q2-gate : :t) (prepack-q2-up : :t) (prepack-q2-down : :t)
    (cold-offset : :integer) (cold-bytes : :fixnum) (cold-seal-u64 : :integer)
    (seal-valid? : :boolean) (exact-access-count : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#physical-expert-slab)
@@ -131,7 +139,10 @@
    (slabs : :vector) (scratch-vx : :f32vector)
    (scratch-exact-gate : :f32vector) (scratch-exact-up : :f32vector) (scratch-exact-down : :f32vector)
    (exact-window-cap : :fixnum) (exact-window-slots : :vector) (exact-window-tick : :fixnum)
-   (exact-window-hits : :fixnum) (exact-window-misses : :fixnum) (exact-window-invalidations : :fixnum)
+   (exact-window-hits : :fixnum) (exact-window-misses : :fixnum)
+   (exact-window-invalidations : :fixnum) (exact-window-prefetches : :fixnum)
+   (prepack-cursor : :fixnum) (prepack-builds : :fixnum)
+   (prepack-hits : :fixnum) (prepack-stale-drops : :fixnum)
    (async-eora-demote? : :boolean) (refinement-queue : :list)
    (refinements-enqueued : :fixnum) (refinements-installed : :fixnum) (refinements-stale-rejected : :fixnum)
    (q2-packs : :fixnum) (eora-fits : :fixnum) (hot-drops : :fixnum) (eora-drops : :fixnum)
@@ -140,6 +151,24 @@
    (seal-rejects : :fixnum) (physical-bytes-freed : :integer))
   transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#physical-elastic-moe-store)
 
+(def (physical-elastic-clear-slab-prepack! (sl : physical-expert-slab)) => :void
+  (using (s sl :- physical-expert-slab)
+    (set! s.prepack-gen 0)
+    (set! s.prepack-q2-gate #f)
+    (set! s.prepack-q2-up #f)
+    (set! s.prepack-q2-down #f))
+  (void))
+
+(def (physical-elastic-slab-prepack-valid? (sl : physical-expert-slab) (expected-gen : :fixnum)) => :boolean
+  (using (s sl :- physical-expert-slab)
+    (and (fx= s.prepack-gen expected-gen)
+         (q2-eora-matrix? s.prepack-q2-gate)
+         (q2-eora-matrix? s.prepack-q2-up)
+         (q2-eora-matrix? s.prepack-q2-down)
+         (verify-q2-eora-matrix-seal? s.prepack-q2-gate)
+         (verify-q2-eora-matrix-seal? s.prepack-q2-up)
+         (verify-q2-eora-matrix-seal? s.prepack-q2-down))))
+
 (def (physical-elastic-moe-slab-live-bytes (sl : physical-expert-slab)) => :fixnum
   (using (s sl :- physical-expert-slab)
     (fx+ (if (f32vector? s.hot-gate) (fx* (f32vector-length s.hot-gate) 4) 0)
@@ -147,7 +176,10 @@
               (fx+ (if (f32vector? s.hot-down) (fx* (f32vector-length s.hot-down) 4) 0)
                    (fx+ (if (q2-eora-matrix? s.q2-gate) (elastic-slab-matrix-live-bytes s.q2-gate) 0)
                         (fx+ (if (q2-eora-matrix? s.q2-up) (elastic-slab-matrix-live-bytes s.q2-up) 0)
-                             (if (q2-eora-matrix? s.q2-down) (elastic-slab-matrix-live-bytes s.q2-down) 0))))))))
+                             (fx+ (if (q2-eora-matrix? s.q2-down) (elastic-slab-matrix-live-bytes s.q2-down) 0)
+                                  (fx+ (if (q2-eora-matrix? s.prepack-q2-gate) (elastic-slab-matrix-live-bytes s.prepack-q2-gate) 0)
+                                       (fx+ (if (q2-eora-matrix? s.prepack-q2-up) (elastic-slab-matrix-live-bytes s.prepack-q2-up) 0)
+                                            (if (q2-eora-matrix? s.prepack-q2-down) (elastic-slab-matrix-live-bytes s.prepack-q2-down) 0)))))))))))
 
 (def (physical-elastic-moe-store-live-bytes (store : physical-elastic-moe-store)) => :integer
   (using (st store :- physical-elastic-moe-store)
@@ -196,7 +228,7 @@
                 (lp (fx+ i 1) (fx+ n 1)))
               (lp (fx+ i 1) n))))))))
 
-(def (physical-elastic-exact-window-lookup (store : physical-elastic-moe-store) (sl : physical-expert-slab))
+(def (physical-elastic-exact-window-find (store : physical-elastic-moe-store) (sl : physical-expert-slab))
   (using (st store :- physical-elastic-moe-store)
     (using (s sl :- physical-expert-slab)
       (if (or (fx<= st.exact-window-cap 0) (not s.seal-valid?))
@@ -211,14 +243,19 @@
                          (fx= (exact-window-slot-eid ws) s.eid)
                          (fx= (exact-window-slot-generation ws) s.generation)
                          (= (exact-window-slot-seal-u64 ws) s.cold-seal-u64))
-                  (begin
-                    (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
-                    (set! s.exact-access-count (fx+ s.exact-access-count 1))
-                    (set! (exact-window-slot-lru-tick ws) st.exact-window-tick)
-                    (set! (exact-window-slot-access-count ws) s.exact-access-count)
-                    (set! st.exact-window-hits (fx+ st.exact-window-hits 1))
-                    ws)
-                  (lp (fx+ i 1)))))))))))
+                  ws (lp (fx+ i 1)))))))))))
+
+(def (physical-elastic-exact-window-lookup (store : physical-elastic-moe-store) (sl : physical-expert-slab))
+  (let ((ws (physical-elastic-exact-window-find store sl)))
+    (when ws
+      (using (st store :- physical-elastic-moe-store)
+        (using (s sl :- physical-expert-slab)
+          (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+          (set! s.exact-access-count (fx+ s.exact-access-count 1))
+          (set! (exact-window-slot-lru-tick ws) st.exact-window-tick)
+          (set! (exact-window-slot-access-count ws) s.exact-access-count)
+          (set! st.exact-window-hits (fx+ st.exact-window-hits 1)))))
+    ws))
 
 (def (physical-elastic-exact-window-select-victim (store : physical-elastic-moe-store) (cand-freq : :fixnum))
   (using (st store :- physical-elastic-moe-store)
@@ -265,7 +302,8 @@
         (let ((svec (make-vector ne #f)))
           (let elp ((e 0))
             (when (fx< e ne)
-              (vector-set! svec e (make-physical-expert-slab l e 'cold-unloaded 0 #f #f #f #f #f #f 0 0 0 #t 0))
+              (vector-set! svec e
+                (make-physical-expert-slab l e 'cold-unloaded 0 #f #f #f #f #f #f 0 #f #f #f 0 0 0 #t 0))
               (elp (fx+ e 1))))
           (vector-set! lvec l svec))
         (llp (fx+ l 1))))
@@ -273,7 +311,8 @@
       proto nl ne hdim moed rk its rcap ring bpath dev 0 (and dev #t)
       lvec (make-f32vector (fxmax 1 rk) 0.0)
       (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0)
-      wcap (make-vector wcap #f) 0 0 0 0
+      wcap (make-vector wcap #f) 0 0 0 0 0
+      0 0 0 0
       (and async-eora? #t) '() 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (physical-elastic-moe-store-close! (store : physical-elastic-moe-store)) => :void
@@ -366,3 +405,42 @@
       (if (physical-elastic-read-cold-into! store sl wg wu wd)
         (values #t wg wu wd)
         (values #f #f #f #f)))))
+
+(def (physical-elastic-moe-prefetch-exact-window! (store : physical-elastic-moe-store)
+                                                  (bank : intent-moe-bank)
+                                                  (layer : :fixnum)
+                                                  (eids : :list)
+                                                  max-admit: (max-admit 2)
+                                                  force-exact?: (force-exact? #f)) => :fixnum
+  (using (st store :- physical-elastic-moe-store)
+    (if (or (fx<= st.exact-window-cap 0) (fx<= max-admit 0)
+            (not st.backing-open?) (not st.backing-dev)
+            (not (eq? (intent-moe-bank-coexist-regime bank) 'nominal))
+            (and (not force-exact?) (not (intent-moe-bank-exact-lossless? bank))))
+      0
+      (let lp ((es eids) (admitted 0))
+        (if (or (null? es) (fx>= admitted max-admit))
+          admitted
+          (let ((sl (physical-elastic-moe-slab-ref store layer (car es))))
+            (if (or (not sl)
+                    (f32vector? (physical-expert-slab-hot-gate sl))
+                    (not (physical-expert-slab-seal-valid? sl))
+                    (physical-elastic-exact-window-find store sl))
+              (lp (cdr es) admitted)
+              (using (s sl :- physical-expert-slab)
+                (let* ((cfreq (fxmax 1 s.exact-access-count))
+                       (vic   (physical-elastic-exact-window-select-victim store cfreq)))
+                  (if (not vic)
+                    (lp (cdr es) admitted)
+                    (using (v vic :- exact-window-slot)
+                      (set! v.valid? #f)
+                      (if (physical-elastic-read-cold-into! store sl v.gate v.up v.down)
+                        (begin
+                          (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+                          (set! v.layer s.layer) (set! v.eid s.eid)
+                          (set! v.generation s.generation) (set! v.seal-u64 s.cold-seal-u64)
+                          (set! v.lru-tick st.exact-window-tick) (set! v.access-count cfreq)
+                          (set! v.valid? #t)
+                          (set! st.exact-window-prefetches (fx+ st.exact-window-prefetches 1))
+                          (lp (cdr es) (fx+ admitted 1)))
+                        (lp (cdr es) admitted)))))))))))))
