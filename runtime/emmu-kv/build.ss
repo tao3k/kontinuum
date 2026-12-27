@@ -360,4 +360,7 @@
         "features/epistemic-federation/interface"
         "features/holographic-evolution/types"
         "features/holographic-evolution/objects"
-        "features/holographic-evolution/interface")))
+        "features/holographic-evolution/interface"
+        "features/epistemic-concurrency-quantum/types"
+        "features/epistemic-concurrency-quantum/objects"
+        "features/epistemic-concurrency-quantum/interface")))
