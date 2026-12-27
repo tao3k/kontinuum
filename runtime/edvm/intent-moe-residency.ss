@@ -48,12 +48,17 @@
   intent-moe-residency-metrics
   reset-intent-moe-residency-metrics!
   intent-moe-admit-tail-prune?
+  intent-moe-resident-tier?
+  intent-moe-demote-tier-once
+  intent-moe-tier-bytes
   intent-moe-can-evict-or-unload?
   intent-moe-admit-demand-hot-reload?
   create-intent-moe-bank
   intent-moe-layer-live-count
   intent-moe-layer-hot-experts
   intent-moe-slot-ref
+  intent-moe-slot-demote-step!
+  intent-moe-coexist-prewave-sync!
   intent-moe-pin-expert!
   intent-moe-unpin-expert!
   intent-moe-unpin-experts!
@@ -134,11 +139,12 @@
 
 (defstruct intent-moe-slot
   ((eid              : :fixnum)
-   (tier             : :symbol)   ;; 'base-core | 'hot-resident | 'cold-unloaded
+   (tier             : :symbol)   ;; 'base-core | 'hot-resident | 'q2-eora | 'q2-warm | 'cold-unloaded
    (owner-intent     : :fixnum)
    (owner-clause     : :fixnum)
    (inflight-pins    : :fixnum)
    (deferred-unload? : :boolean)
+   (deferred-demote? : :boolean)
    (miss-streak      : :fixnum)
    (last-epoch       : :fixnum))
   transparent: #t
@@ -152,6 +158,8 @@
    (base-core-cap         : :fixnum)
    (cap-per-layer         : :fixnum)
    (expert-bytes          : :fixnum)
+   (q2-bytes              : :fixnum)
+   (eora-bytes            : :fixnum)
    (tau-tail-bps          : :fixnum)
    (promote-threshold     : :fixnum)
    (exact-lossless?       : :boolean)
@@ -159,6 +167,10 @@
    (active-speech-act     : :symbol)
    (active-clause-id      : :fixnum)
    (active-reasoning-phase : :symbol)
+   (coexist-regime        : :symbol)   ;; 'nominal | 'coexist-trim | 'pressure-contract | 'critical-survival
+   (lookahead-horizon     : :fixnum)
+   (coexist-prewave-fn    : :t)        ;; #f or `(lambda (bank) ...)`
+   (coexist-stream-fn     : :t)        ;; #f or `(lambda (chunk-bytes) ...)`
    (epoch                 : :fixnum)
    (layers                : :vector)   ;; vector(n-layers) of vector(n-experts) of intent-moe-slot
    (predicted-by-layer    : :vector)   ;; vector(n-layers) of list of predicted expert IDs
@@ -192,11 +204,30 @@
        has-hot?
        (fx<= mass-bps rem-budget-bps)))
 
+(def (intent-moe-resident-tier? (tier : :symbol)) => :boolean
+  (not (eq? tier 'cold-unloaded)))
+
+(def (intent-moe-demote-tier-once (tier : :symbol)) => :symbol
+  (cond
+    ((eq? tier 'hot-resident) 'q2-eora)
+    ((eq? tier 'q2-eora)      'q2-warm)
+    ((eq? tier 'q2-warm)      'cold-unloaded)
+    (else tier)))
+
+(def (intent-moe-tier-bytes (bank : intent-moe-bank) (tier : :symbol)) => :fixnum
+  (using (b bank :- intent-moe-bank)
+    (cond
+      ((or (eq? tier 'base-core) (eq? tier 'hot-resident)) b.expert-bytes)
+      ((eq? tier 'q2-eora) (fx+ b.q2-bytes b.eora-bytes))
+      ((eq? tier 'q2-warm) b.q2-bytes)
+      (else 0))))
+
 (def (intent-moe-can-evict-or-unload? (base-core-cap : :fixnum)
                                       (slot : intent-moe-slot)) => :boolean
   (using (s slot :- intent-moe-slot)
     (and (fx>= s.eid base-core-cap)
-         (eq? s.tier 'hot-resident)
+         (not (eq? s.tier 'base-core))
+         (not (eq? s.tier 'cold-unloaded))
          (fx= s.inflight-pins 0))))
 
 (def (intent-moe-admit-demand-hot-reload? (miss-streak : :fixnum)
@@ -210,6 +241,8 @@
                              base-core-cap: (base-cap 1)
                              cap-per-layer: (cap-layer 3)
                              expert-bytes: (exp-bytes #f)
+                             q2-bytes: (q2b-opt #f)
+                             eora-bytes: (eorab-opt #f)
                              tau-tail-bps: (tau-bps #f)
                              promote-threshold: (prom-thr #f)
                              exact-lossless?: (exact? #f)
@@ -219,7 +252,9 @@
          (ne   (fxmax 1 n-experts))
          (bc   (fxmin ne (fxmax 0 base-cap)))
          (cap  (fxmin ne (fxmax bc cap-layer)))
-         (eb   (or exp-bytes (:- (.@ proto default-expert-bytes) :fixnum)))
+         (eb   (fxmax 18 (or exp-bytes (:- (.@ proto default-expert-bytes) :fixnum))))
+         (q2b  (or q2b-opt (fxmax 1 (fxquotient (fx* eb 10) 18))))
+         (eorb (or eorab-opt (fxmax 1 (fxmin (fx- (fx- eb q2b) 1) (fxquotient (fx* eb 2) 18)))))
          (tb   (or tau-bps (:- (.@ proto default-tau-tail-bps) :fixnum)))
          (pt   (or prom-thr (:- (.@ proto promote-miss-threshold) :fixnum)))
          (lvec (make-vector nl #f))
@@ -231,13 +266,13 @@
             (when (fx< e ne)
               (vector-set! svec e
                 (make-intent-moe-slot
-                  e (if (fx< e bc) 'base-core 'cold-unloaded) 0 0 0 #f 0 0))
+                  e (if (fx< e bc) 'base-core 'cold-unloaded) 0 0 0 #f #f 0 0))
               (elp (fx+ e 1))))
           (vector-set! lvec l svec))
         (llp (fx+ l 1))))
     (make-intent-moe-bank
-      proto nl ne bc cap eb tb pt exact?
-      0 'read-only-status-audit 0 'idle 0
+      proto nl ne bc cap eb q2b eorb tb pt exact?
+      0 'read-only-status-audit 0 'idle 'nominal 3 #f #f 0
       lvec pvec
       0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
@@ -273,17 +308,51 @@
 (def (%unload-slot! (bank : intent-moe-bank) (s : intent-moe-slot)) => :void
   (using (b bank :- intent-moe-bank)
     (using (sl s :- intent-moe-slot)
-      (set! sl.tier 'cold-unloaded)
-      (set! sl.owner-intent 0)
-      (set! sl.owner-clause 0)
-      (set! sl.deferred-unload? #f)
-      (set! sl.miss-streak 0)
-      (set! b.causal-unloads (fx+ b.causal-unloads 1))
-      (set! b.unloaded-bytes (+ b.unloaded-bytes b.expert-bytes))
-      (%irm-tel! 5 1)))
+      (let ((freed (intent-moe-tier-bytes bank sl.tier)))
+        (set! sl.tier 'cold-unloaded)
+        (set! sl.owner-intent 0)
+        (set! sl.owner-clause 0)
+        (set! sl.deferred-unload? #f)
+        (set! sl.deferred-demote? #f)
+        (set! sl.miss-streak 0)
+        (set! b.causal-unloads (fx+ b.causal-unloads 1))
+        (set! b.unloaded-bytes (+ b.unloaded-bytes freed))
+        (%irm-tel! 5 1))))
   (void))
 
-;; ── Quiescent Pin / Unpin (`IRM-2`) ──────────────────────────────────────────
+;; Execute one monotonic in-place precision demotion step (`OCM-2`), returning
+;; bytes freed (`> 0` on immediate demotion/unload, `0` when Base-Core, cold, or deferred).
+(def (intent-moe-slot-demote-step! (bank : intent-moe-bank) (s : intent-moe-slot)) => :fixnum
+  (using (b bank :- intent-moe-bank)
+    (using (sl s :- intent-moe-slot)
+      (cond
+        ((or (fx< sl.eid b.base-core-cap)
+             (eq? sl.tier 'base-core)
+             (eq? sl.tier 'cold-unloaded))
+         0)
+        ((fx> sl.inflight-pins 0)
+         (set! sl.deferred-demote? #t)
+         0)
+        (else
+         (let* ((old-b (intent-moe-tier-bytes bank sl.tier))
+                (nxt   (intent-moe-demote-tier-once sl.tier))
+                (new-b (intent-moe-tier-bytes bank nxt))
+                (freed (fxmax 0 (fx- old-b new-b))))
+           (if (eq? nxt 'cold-unloaded)
+             (%unload-slot! bank s)
+             (begin
+               (set! sl.tier nxt)
+               (set! sl.deferred-demote? #f)
+               (set! b.unloaded-bytes (+ b.unloaded-bytes freed))))
+           freed))))))
+
+(def (intent-moe-coexist-prewave-sync! (bank : intent-moe-bank)) => :void
+  (using (b bank :- intent-moe-bank)
+    (when (procedure? b.coexist-prewave-fn)
+      (b.coexist-prewave-fn bank)))
+  (void))
+
+;; ── Quiescent Pin / Unpin (`IRM-2`, `OCM-2`) ─────────────────────────────────
 
 (def (intent-moe-pin-expert! (bank : intent-moe-bank) (layer : :fixnum) (eid : :fixnum)) => :boolean
   (let ((s (intent-moe-slot-ref bank layer eid)))
@@ -302,10 +371,15 @@
           (when (fx> sl.inflight-pins 0)
             (set! sl.inflight-pins (fx- sl.inflight-pins 1)))
           (if (and (fx= sl.inflight-pins 0)
-                   sl.deferred-unload?
                    (fx>= sl.eid b.base-core-cap)
-                   (eq? sl.tier 'hot-resident))
-            (begin (%unload-slot! bank s) #t)
+                   (not (eq? sl.tier 'base-core))
+                   (not (eq? sl.tier 'cold-unloaded)))
+            (cond
+              (sl.deferred-unload?
+               (%unload-slot! bank s) #t)
+              (sl.deferred-demote?
+               (fx> (intent-moe-slot-demote-step! bank s) 0))
+              (else #f))
             #f))))))
 
 (def (intent-moe-unpin-experts! (bank : intent-moe-bank) (layer : :fixnum) (eids : :list)) => :void
@@ -360,11 +434,12 @@
               ((eq? sl.tier 'base-core)
                (set! sl.last-epoch b.epoch)
                #t)
-              ((eq? sl.tier 'hot-resident)
+              ((or (eq? sl.tier 'hot-resident) (eq? sl.tier 'q2-eora) (eq? sl.tier 'q2-warm))
                ;; Re-home ownership metadata in place without any DMA!
                (when (fx> iid 0) (set! sl.owner-intent iid))
                (when (fx> cid 0) (set! sl.owner-clause cid))
                (set! sl.deferred-unload? #f)
+               (set! sl.deferred-demote? #f)
                (set! sl.last-epoch b.epoch)
                #t)
               (else
@@ -380,9 +455,12 @@
                      (set! sl.owner-intent iid)
                      (set! sl.owner-clause cid)
                      (set! sl.deferred-unload? #f)
+                     (set! sl.deferred-demote? #f)
                      (set! sl.miss-streak 0)
                      (set! sl.last-epoch b.epoch)
                      (set! b.reloaded-bytes (+ b.reloaded-bytes b.expert-bytes))
+                     (when (procedure? b.coexist-stream-fn)
+                       (b.coexist-stream-fn b.expert-bytes))
                      (cond
                        ((eq? source 'intent)
                         (set! b.intent-hot-reloads (fx+ b.intent-hot-reloads 1))
@@ -427,7 +505,8 @@
               (let elp ((e b.base-core-cap))
                 (when (fx< e b.n-experts)
                   (let ((s (vector-ref svec e)))
-                    (when (and (eq? (intent-moe-slot-tier s) 'hot-resident)
+                    (when (and (not (eq? (intent-moe-slot-tier s) 'base-core))
+                               (not (eq? (intent-moe-slot-tier s) 'cold-unloaded))
                                (fx= (intent-moe-slot-owner-intent s) prev-intent)
                                (not (memv e hints)))
                       (if (intent-moe-can-evict-or-unload? b.base-core-cap s)
@@ -496,7 +575,8 @@
               (let elp ((e b.base-core-cap))
                 (when (fx< e b.n-experts)
                   (let ((s (vector-ref svec e)))
-                    (when (and (eq? (intent-moe-slot-tier s) 'hot-resident)
+                    (when (and (not (eq? (intent-moe-slot-tier s) 'base-core))
+                               (not (eq? (intent-moe-slot-tier s) 'cold-unloaded))
                                (fx= (intent-moe-slot-owner-clause s) dead-clause-id))
                       (if (intent-moe-can-evict-or-unload? b.base-core-cap s)
                         (begin (%unload-slot! bank s)
@@ -562,7 +642,13 @@
                  (sc       (flmax 0.0 (f32vector-ref rscores e)))
                  (mass-bps (fxmin 10000 (fxmax 0 (inexact->exact (flround (fl* 10000.0 (fl/ sc csum)))))))
                  (slot     (intent-moe-slot-ref bank layer e))
-                 (hot?     (and slot (not (eq? (intent-moe-slot-tier slot) 'cold-unloaded)))))
+                 (stier    (if slot (intent-moe-slot-tier slot) 'cold-unloaded))
+                 (lossy?   (or (eq? stier 'q2-eora) (eq? stier 'q2-warm)))
+                 ;; `OCM-2c`: Under `exact-lossless?` or `grammar-constrained?`, lossy Q2
+                 ;; tiers are strictly forbidden (`0-ULP` fail-closed -> stream exact Q4!).
+                 (hot?     (and slot
+                                (intent-moe-resident-tier? stier)
+                                (not (and strict? lossy?)))))
             (cond
               ;; Early Shannon mass-covering cut: once hot/active coverage >= 1 - tau_tail
               ;; and not strict/grammar, remaining low-mass tail experts need 0 compute & 0 DMA!
@@ -600,7 +686,8 @@
                                   nx)
                                 1))
                       (pred?  (and (memv e preds) #t)))
-                 (if (and (intent-moe-admit-demand-hot-reload? streak b.promote-threshold pred?)
+                 (if (and (fx> b.lookahead-horizon 0)
+                          (intent-moe-admit-demand-hot-reload? streak b.promote-threshold pred?)
                           (intent-moe-hot-reload-expert!
                             bank layer e
                             intent-id: b.active-intent-id
@@ -611,8 +698,11 @@
                      (intent-moe-pin-expert! bank layer e)
                      (lp (cdr rem) (cons e chosen) (cons e pinned) #t
                          (fx+ covered-bps mass-bps) rem-budget))
-                   ;; Zero-VRAM Host-SIMD streaming fallback: 0 hot-bank churn, 0 accuracy drop!
+                   ;; Zero-VRAM Host-SIMD + Page-Cache-Neutral Direct Stream fallback:
+                   ;; `0` hot-bank churn, `0` OS page-cache pollution, `0` accuracy drop!
                    (begin
+                     (when (procedure? b.coexist-stream-fn)
+                       (b.coexist-stream-fn b.expert-bytes))
                      (set! b.host-simd-fallbacks (fx+ b.host-simd-fallbacks 1))
                      (%irm-tel! 7 1)
                      (lp (cdr rem) (cons e chosen) pinned has-hot?

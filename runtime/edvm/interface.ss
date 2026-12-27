@@ -30,6 +30,7 @@
         (prefix-in "federation.ss" fed.)
         (prefix-in "holographic-evolution.ss" he.)
         (prefix-in "intent-moe-residency.ss" imr.)
+        (prefix-in "uma-coexistent-moe-governor.ss" ucm.)
         (prefix-in "manifold-state.ss" ms.)
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.))
@@ -52,6 +53,7 @@
           kontinuum.cap.epistemic-federation
           kontinuum.cap.holographic-evolution
           kontinuum.cap.intent-reasoning-moe-residency
+          kontinuum.cap.os-coexistent-elastic-moe
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.assurance.conformal-risk-semiring)
   core:
@@ -155,11 +157,16 @@
           intent-moe-residency-metrics
           reset-intent-moe-residency-metrics!
           intent-moe-admit-tail-prune?
+          intent-moe-resident-tier?
+          intent-moe-demote-tier-once
+          intent-moe-tier-bytes
           intent-moe-can-evict-or-unload?
           intent-moe-admit-demand-hot-reload?
           create-intent-moe-bank
           intent-moe-layer-live-count
           intent-moe-layer-hot-experts
+          intent-moe-slot-demote-step!
+          intent-moe-coexist-prewave-sync!
           intent-moe-pin-expert!
           intent-moe-unpin-expert!
           intent-moe-hot-reload-expert!
@@ -168,6 +175,24 @@
           intent-moe-unload-reasoning-clause!
           intent-moe-route-adaptive!
           intent-moe-bank-stats)
+        (export-impl-slots ucm.
+          OsCoexistentElasticMoeProto.
+          uma-coexistent-moe-metrics
+          reset-uma-coexistent-moe-metrics!
+          uma-coexist-precision-lattice-valid?
+          uma-coexist-admit-lossy-precision?
+          uma-coexist-regime-rank
+          uma-coexist-classify-regime
+          uma-coexist-foreground-floor-mib
+          uma-coexist-target-budget-mib
+          uma-coexist-contraction-priority
+          uma-coexist-bank-resident-bytes
+          uma-coexist-bank-tier-counts
+          create-uma-coexistent-moe-governor
+          uma-coexist-attach-bank!
+          uma-coexist-stream-cold-direct!
+          uma-coexist-sync-telemetry!
+          uma-coexist-governor-stats)
         (export-impl-slots ms.
           create-edvm-seq-manifold
           attach-edvm-manifold!

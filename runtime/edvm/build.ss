@@ -20,6 +20,7 @@
         "federation"
         "holographic-evolution"
         "intent-moe-residency"
+        "uma-coexistent-moe-governor"
         "manifold-state"
         "forward-manifold"
         "ssm-algebra"

@@ -29,6 +29,7 @@
                  edvm-seq-manifold-moe-residency-bank)
         (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
                  intent-moe-bank?
+                 intent-moe-coexist-prewave-sync!
                  intent-moe-route-adaptive!
                  intent-moe-unpin-experts!))
 
@@ -631,6 +632,11 @@
     ;; Helper to execute one physical layer `l` at logical cache slot `lslot`
     (def (run-layer! l lslot)
       (when (and (>= l slice-start) (< l slice-end))
+        (when (fx= l slice-start)
+          (let* ((mf0   (seq-edvm-manifold seq))
+                 (bank0 (and mf0 (edvm-seq-manifold-moe-residency-bank mf0))))
+            (when (intent-moe-bank? bank0)
+              (intent-moe-coexist-prewave-sync! bank0))))
         (let ((lw (vector-ref lvec l)))
           (rmsnorm-f32! x 0 (layer-weights-rms-att lw) 0 xb 0 hdim 1e-5)
           (cond
