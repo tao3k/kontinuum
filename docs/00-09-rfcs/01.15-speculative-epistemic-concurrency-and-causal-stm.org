@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.15 RFC-0015: Speculative Epistemic Concurrency Control & Wait-Free Causal STM
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.15 RFC-0015: Speculative Epistemic Concurrency Control & Wait-Free Causal STM :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0015
+:CUSTOM_ID: jd-01-15
+:JD_AREA: 00-09
+:JD_ID: 01.15
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_concurrency_bitplane_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- UPSTREAM_QUATERNARY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Plasticity]]
+- PEER_EVM_RFC :: [[id:kont-rfc-0013][01.13 RFC-0013 Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
+- PEER_BITPLANE_RFC :: [[id:kont-rfc-0016][01.16 RFC-0016 Progressive Bitplane Paging & Grand Compound EDVM Roofline]]
+- PARALLEL_PILLARS_ARCH :: [[file:../30-39-architecture/31.08-native-scheme-parallel-pillars-and-silicon-overlap.org::#jd-31-08][31.08 Three Native Scheme Parallel-Computing Pillars]]
+- ONESHOT_ATOMICS_SPEC :: [[file:../40-49-specs/48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03][48.03 SRFI-226 One-Shot Continuations & SRFI-230 Atomics]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_OESTM_COMMUTE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::orthogonal_epistemic_stm_commutes_and_preserves_reads][orthogonal_epistemic_stm_commutes_and_preserves_reads]]
+- LEAN_SINGLE_FLIGHT_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::epoch_fenced_single_flight_promise_sound_and_dominant][epoch_fenced_single_flight_promise_sound_and_dominant]]
+- LEAN_LINEAR_DMA_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::srfi226_oneshot_broadcast_isolates_linear_dma_slot][srfi226_oneshot_broadcast_isolates_linear_dma_slot]]
+:END:
+
+Resolves Cross-Stack Calibration Delta `Δ4` between `RFC-0008`/`RFC-0013` and `31.08`/`42.01`/`48.03`, establishing **Optimistic Epistemic Software Transactional Memory (`OESTM`)** and **Epoch-Fenced SRFI-226 Single-Flight Continuation Coalescing** for true multi-core `N:M` multi-agent reasoning.
+
+** 01.15.10 Core Thesis: Breaking the Multi-Agent HTTP Black-Box Concurrency Wall
+:PROPERTIES:
+:CUSTOM_ID: jd-01-15-10
+:END:
+
+#+begin_invariant
+Concurrent agent continuations mutating read-write-disjoint `ICS Micro-GraphAR DRed` causal cones and orthogonal low-rank `DeltaTheta_TTT` subspaces MUST commit wait-free in `O(1)` with **0 aborts, 0 re-prefill sweeps, and 0 Last-Writer-Wins clobber** (`OESTM`); concurrent agents hitting an identical 4-tuple epistemic promise key `(spineDigest, plasticityEpoch, dredRectificationEpoch, subgoalMorphismHash)` MUST coalesce onto **1** SRFI-226 single-flight leader compute step while isolating the leader's linear (`clone-fn = #f`) DMA slot from immutable `##still-copy` broadcast cells (**exact-once DMA release, 0 cross-epoch stale aliasing**).
+#+end_invariant
+
+Mainstream agentic serving stacks (`vLLM` + LangGraph/AutoGen, `SGLang` RadixAttention fork/join) treat concurrent agents as independent black-box token streams and hit three structural failure modes:
+
+1. *Blind Last-Writer-Wins (`LWW`) or Coarse Epoch-Lock Serialization (=SECC-F1a=)*: Either concurrent agent branches overwrite shared causal graph state (`txB` erasing `txA`'s `:SUPERSEDES:` tombstone and fast-weight delta), or a coarse global epoch lock aborts and re-prefills orthogonal sibling agents.
+2. *Cross-Epoch Subgoal Memoization Aliasing (=SECC-F1b=)*: Memoizing tool/subgoal promises solely by prompt or subgoal hash serves stale pre-consolidation verdicts after `plasticityEpoch` or `dredRectificationEpoch` advances.
+3. *In-Flight Thundering-Herd Stampede & Linear DMA Race (=SECC-F1c=)*: Radix prefix caches only deduplicate *already-completed* prefixes; $K$ agents encountering the same active subgoal simultaneously trigger $K$ redundant GPU compute sweeps, while naive multi-shot continuation sharing double-frees linear RDMA/SHM staging buffers.
+
+** 01.15.20 Mechanized Laws of Wait-Free Epistemic Concurrency (`SECC`)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-15-20
+:END:
+
+*** 2.1 Law `SECC-1`: Pointwise `OESTM` Serializable Commutativity & Zero-Abort Read Validity
+
+Each agent continuation transaction $T = (\text{readVertices}, \text{defeatVertices}, \text{tttRankIndices}, \Delta\theta)$ declares its `DRed` causal read/defeat sets and low-rank `DeltaTheta_TTT` subspace basis coordinates.
+
+1. *Serializable Commutativity & Zero-Abort Read Preservation*: Monotone `DRed` defeat join (`||`) and additive low-rank `DeltaTheta_TTT` subspace updates commute pointwise ($T_B \circ T_A = T_A \circ T_B$), and whenever $\text{defeat}_A \cap \text{read}_B = \emptyset \land \text{defeat}_B \cap \text{read}_A = \emptyset \land \text{rank}_A \cap \text{rank}_B = \emptyset$, every vertex in `txB.readVertices` retains identical liveness across `txA`'s commit ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::orthogonal_epistemic_stm_commutes_and_preserves_reads][orthogonal_epistemic_stm_commutes_and_preserves_reads]], constructively refuting blind `LWW` overwrite in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::blind_last_writer_wins_clobbers_orthogonal_causal_cone_refuted][blind_last_writer_wins_clobbers_orthogonal_causal_cone_refuted]]).
+2. *Strict Dominance Over Coarse Abort-and-Replay*: Across `1 + orthogonalCommits` concurrent orthogonal transactions, wait-free `OESTM` strictly dominates pessimistic epoch-abort OCC (`(1 + K) * B < (1 + 2K) * B`, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::waitfree_orthogonal_stm_strictly_dominates_coarse_abort_replay][waitfree_orthogonal_stm_strictly_dominates_coarse_abort_replay]]).
+
+*** 2.2 Law `SECC-2`: Epoch-Fenced SRFI-226 Single-Flight Coalescing & Linear DMA Fan-Out
+
+1. *4-Tuple Epistemic Fence & $(K - 1)\times$ Compute Elimination*: Coalescing $K \ge 2$ concurrent agent continuations iff `(spineDigest, plasticityEpoch, dredRectificationEpoch, subgoalMorphismHash)` match identically executes `1` leader compute step instead of $K$ thundering-herd sweeps, saving strictly $(K - 1) B_{\text{step}} > 0$ bytes with `0` stale cross-epoch aliasing ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::epoch_fenced_single_flight_promise_sound_and_dominant][epoch_fenced_single_flight_promise_sound_and_dominant]], refuting hash-only aliasing in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::unfenced_subgoal_memo_aliases_across_plasticity_epoch_refuted][unfenced_subgoal_memo_aliases_across_plasticity_epoch_refuted]] and uncoalesced stampedes in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::thundering_herd_uncoalesced_agents_multiply_dram_traffic_refuted][thundering_herd_uncoalesced_agents_multiply_dram_traffic_refuted]]).
+2. *Exact-Once Linear DMA Ownership*: Decoupling the leader fiber's linear (`clone-fn = #f`) DMA ticket from the immutable `##still-copy` broadcast promise cell guarantees `leaderLinearDmaReleases = 1` and `doubleFreeFaults = 0` for arbitrary follower counts ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::srfi226_oneshot_broadcast_isolates_linear_dma_slot][srfi226_oneshot_broadcast_isolates_linear_dma_slot]]).
+
+** 01.15.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-15-30
+:END:
+
+*** Requirement: Wait-Free Orthogonal Causal STM Commit Without `LWW` Clobber or Epoch Abort
+:PROPERTIES:
+:ID: kont-rfc-0015-req-1
+:END:
+
+Concurrent agent continuations whose `DRed` defeat sets are disjoint from peer read cones and whose `DeltaTheta_TTT` rank updates occupy disjoint subspaces SHALL commit wait-free in `O(1)` preserving both causal tombstones and fast-weight deltas.
+
+**** Scenario: Two Concurrent Agents Committing Orthogonal `:SUPERSEDES:` Tombstones and Rank Updates
+- WHEN Agent `A` (`read=[1], defeat=[10], rank=[0], delta=+5`) and Agent `B` (`read=[2], defeat=[20], rank=[1], delta=+7`) commit concurrently against base snapshot `st0`
+- THEN `OESTM` SHALL merge both updates wait-free (`0` aborts, `vertex 10` defeated, `rank 0 = +5`, `vertex 20` defeated, `rank 1 = +7`), rejecting blind `LWW` overwrite.
+
+*** Requirement: Four-Tuple Epoch-Fenced SRFI-226 Single-Flight Promise Coalescing
+:PROPERTIES:
+:ID: kont-rfc-0015-req-2
+:END:
+
+In-flight subgoal continuation coalescing SHALL verify `(spineDigest, plasticityEpoch, dredRectificationEpoch, subgoalMorphismHash)` equality and SHALL broadcast results via an immutable `##still-copy` cell without cloning linear DMA slots.
+
+**** Scenario: Eight Concurrent Agents Coalescing Within Epoch `4` vs. Advancing Plasticity Epoch `3 -> 4`
+- WHEN `8` agents query subgoal `777` inside `plasticityEpoch = 4`, while a prior promise from `plasticityEpoch = 3` resides in the cache
+- THEN `OESTM` SHALL fence out stale `epoch 3` verdict `1111`, coalesce all `8` `epoch 4` fibers onto `1` leader sweep (`65,536 B` vs `524,288 B`), and release the leader's linear DMA slot strictly once (`doubleFreeFaults = 0`).
+
+** 01.15.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-15-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-13`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean][SpeculativeEpistemicConcurrencyAndCausalStm.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `SECC-1a`, `SECC-1b`, `SECC-2a`, `SECC-2b`, and constructive disproofs `SECC-F1a`, `SECC-F1b`, `SECC-F1c`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerConcurrencyBitplaneSpec.lean][BeyondTransformerConcurrencyBitplaneSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_concurrency_bitplane_spec.qnt][beyond_transformer_concurrency_bitplane_spec.qnt]]): verifies `invSpeculativeEpistemicConcurrency` and kills `neg_blind_lww_clobbers_orthogonal_causal_cone`, `neg_unfenced_promise_aliases_across_plasticity_epoch`, `neg_multishot_clone_double_frees_linear_dma_slot`, and `neg_uncoalesced_stampede_exceeds_single_flight_bound`.

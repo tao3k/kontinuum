@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Unified SysML v2 Structural, Thermodynamic & Adversarial Architecture Contract:
-//   RFC-0008..0014 — Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
+//   RFC-0008..0016 — Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
 //   Constitution & Deep-Dive Laws (`package KontinuumBeyondTransformerEdvm`).
 
 package KontinuumBeyondTransformerEdvm {
     private import ScalarValues::*;
 
     // =========================================================================
-    // 1. Constitutional & Deep-Dive Requirements (`REQ-EDVM-1..12`)
+    // 1. Constitutional & Deep-Dive Requirements (`REQ-EDVM-1..14`)
     // =========================================================================
 
     requirement <'REQ-EDVM-1'> QuaternarySemigroupAndSiPlasticityReq {
@@ -101,6 +101,23 @@ package KontinuumBeyondTransformerEdvm {
              * constants), and selectively recertify touched mixins via `closePending`. */
     }
 
+    requirement <'REQ-EDVM-13'> SpeculativeEpistemicConcurrencyAndSingleFlightReq {
+        doc /* Concurrent agent continuations mutating read-write-disjoint `DRed` causal cones
+             * and orthogonal rank-`r` `DeltaTheta_TTT` subspaces SHALL commit wait-free with
+             * zero aborts and zero Last-Writer-Wins clobber (`OESTM`), while agents hitting an
+             * identical `(spineDigest, plasticityEpoch, dredRectificationEpoch, subgoalHash)`
+             * key SHALL coalesce onto one SRFI-226 single-flight leader wave with exact-once
+             * linear (`clone-fn = #f`) DMA slot release. */
+    }
+
+    requirement <'REQ-EDVM-14'> ProgressiveBitplanePagingAndCompoundRiskConservationReq {
+        doc /* `SGPT` `Super32` `EMUU-KV` page mounts and cold `S4` expert wakes SHALL stream
+             * progressive `MSB` bitplane strata first (`2 * epsRem < msbBest - msbRunnerUp` for
+             * `0-ULP` winner parity, escalating fail-closed to `LSB` bitplanes on narrow margins),
+             * multiply bandwidth reductions across `(K, S, P_mount, B_eff)`, and conserve global
+             * multi-stage conformal risk (`admittedRisk + remainingBudget == tauCertMilliNats`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -158,6 +175,19 @@ package KontinuumBeyondTransformerEdvm {
         attribute upwardTierViolations : Integer;
     }
 
+    part def EdvmConcurrencyAndBitplaneContract {
+        attribute blindLwwClobbers : Integer;
+        attribute crossEpochAliasFaults : Integer;
+        attribute linearDmaDoubleFrees : Integer;
+        attribute singleFlightWaveBytes : Integer;
+        attribute uncoalescedHerdWaveBytes : Integer;
+        attribute progressiveBitplaneBytes : Integer;
+        attribute fullPrecisionBitplaneBytes : Integer;
+        attribute admittedStageRiskMilliNats : Integer;
+        attribute remainingRiskBudgetMilliNats : Integer;
+        attribute tauCertMilliNats : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -169,6 +199,7 @@ package KontinuumBeyondTransformerEdvm {
         in c : EdvmCrossSiliconByzantineContract;
         in e : EdvmEpistemicVirtualMemoryContract;
         in m : EdvmConceptManifoldAndEnvelopeContract;
+        in q : EdvmConcurrencyAndBitplaneContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -190,6 +221,14 @@ package KontinuumBeyondTransformerEdvm {
             (0 < m.maxLemmaCapsuleBytes) and
             (m.maxLemmaCapsuleBytes <= m.bucket1PayloadCapBytes) and
             (m.hotPlusEnvelopeBytes < m.fullLmHeadBytes) and
-            (m.upwardTierViolations == 0);
+            (m.upwardTierViolations == 0) and
+            (q.blindLwwClobbers == 0) and
+            (q.crossEpochAliasFaults == 0) and
+            (q.linearDmaDoubleFrees == 0) and
+            (q.singleFlightWaveBytes <= q.uncoalescedHerdWaveBytes) and
+            (q.progressiveBitplaneBytes <= q.fullPrecisionBitplaneBytes) and
+            (q.admittedStageRiskMilliNats >= 0) and
+            (q.remainingRiskBudgetMilliNats >= 0) and
+            (q.admittedStageRiskMilliNats + q.remainingRiskBudgetMilliNats == q.tauCertMilliNats);
     }
 }
