@@ -114,6 +114,9 @@
    (coexist-prewave-fn : :t) (coexist-stream-fn : :t)
    (physical-slab-store : :t) (slab-transition-fn : :t) (slab-prewave-refine-fn : :t) (epoch : :fixnum)
    (layers : :vector) (predicted-by-layer : :vector)
+   (coact-eids : :s32vector) (coact-counts : :s32vector)
+   (auto-coact-lookahead? : :boolean)
+   (coact-observations : :fixnum) (coact-predictions : :fixnum)
    (total-tokens : :fixnum) (fixed-topk-experts : :fixnum) (adaptive-experts : :fixnum)
    (hot-hits : :fixnum) (tail-pruned : :fixnum)
    (intent-hot-reloads : :fixnum) (reasoning-hot-reloads : :fixnum) (demand-hot-reloads : :fixnum)
@@ -154,7 +157,9 @@
                              base-core-cap: (base-cap 1) cap-per-layer: (cap-layer 3)
                              expert-bytes: (exp-bytes #f) q2-bytes: (q2b-opt #f) eora-bytes: (eorab-opt #f)
                              tau-tail-bps: (tau-bps #f) promote-threshold: (prom-thr #f)
-                             exact-lossless?: (exact? #f) proto: (proto IntentMoeResidencyProto.))
+                             exact-lossless?: (exact? #f)
+                             auto-coact-lookahead?: (auto-coact? #t)
+                             proto: (proto IntentMoeResidencyProto.))
   => intent-moe-bank
   (let* ((nl   (fxmax 1 n-layers)) (ne (fxmax 1 n-experts))
          (bc   (fxmin ne (fxmax 0 base-cap))) (cap (fxmin ne (fxmax bc cap-layer)))
@@ -163,7 +168,10 @@
          (eorb (or eorab-opt (fxmax 1 (fxmin (fx- (fx- eb q2b) 1) (fxquotient (fx* eb 2) 18)))))
          (tb   (or tau-bps (:- (.@ proto default-tau-tail-bps) :fixnum)))
          (pt   (or prom-thr (:- (.@ proto promote-miss-threshold) :fixnum)))
-         (lvec (make-vector nl #f)) (pvec (make-vector nl '())))
+         (lvec (make-vector nl #f)) (pvec (make-vector nl '()))
+         (cn   (fxmax 4 (fx* (fxmax 1 (fx- nl 1)) (fx* ne 4))))
+         (ceid (make-s32vector cn -1))
+         (ccnt (make-s32vector cn 0)))
     (let llp ((l 0))
       (when (fx< l nl)
         (let ((svec (make-vector ne #f)))
@@ -176,6 +184,7 @@
     (make-intent-moe-bank
       proto nl ne bc cap eb q2b eorb tb pt exact?
       0 'read-only-status-audit 0 'idle 'nominal 3 #f #f #f #f #f 0 lvec pvec
+      ceid ccnt (and auto-coact? #t) 0 0
       0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (intent-moe-slot-ref (bank : intent-moe-bank) (layer : :fixnum) (eid : :fixnum))

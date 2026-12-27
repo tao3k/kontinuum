@@ -27,14 +27,23 @@
         (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
                  intent-moe-bank? intent-moe-bank-physical-slab-store
                  intent-moe-bank-predicted-by-layer
+                 intent-moe-bank-auto-coact-lookahead?
+                 intent-moe-observe-coactivation!
+                 intent-moe-predict-next-experts
                  intent-moe-coexist-prewave-sync! intent-moe-route-adaptive!
                  intent-moe-unpin-experts!)
         (only-in :tao3k/kontinuum/runtime/edvm/elastic-slab-kernels
                  elastic-layer-moe-tape-receipt-admitted?
                  elastic-layer-moe-tape-receipt-records-emitted)
         (only-in :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
+                 exact-window-slot? exact-window-slot-gate
+                 exact-window-slot-up exact-window-slot-down
                  physical-elastic-moe-store? physical-elastic-moe-store-eora-rank
                  physical-elastic-moe-classify-group-path-fast
+                 physical-elastic-moe-pin-exact-hit!
+                 physical-elastic-moe-admit-and-pin-exact!
+                 physical-elastic-moe-unpin-exact-slot!
+                 physical-elastic-moe-exec-exact-weights-group!
                  physical-elastic-moe-exec-readonly-group!
                  physical-elastic-moe-record-group-exec!
                  physical-elastic-moe-exec-expert-batch!
@@ -388,23 +397,32 @@
       (lp (cdr xs) (fx+ j 1)))))
 
 (def (%run-par-job! job lw xb-v gxbs gouts gate-v up-v act-v svx hdim moed act-fn)
-  (if (vector-ref job 0)
-    (let* ((ps (vector-ref job 1)) (sl (vector-ref job 2))
-           (path (vector-ref job 3)) (ms (vector-ref job 4)) (gsz (vector-ref job 5))
-           (rk (physical-elastic-moe-store-eora-rank ps))
-           (need (fxmax rk (fx* gsz rk)))
-           (vx (if (fx> need (f32vector-length svx)) (make-f32vector need 0.0) svx)))
-      (%fill-group-io! ms xb-v gxbs gouts)
-      (physical-elastic-moe-exec-readonly-group!
-        ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx verify-seals?: #t))
-    (let ((eid (vector-ref job 1)) (ms (vector-ref job 2)) (gsz (vector-ref job 3)))
-      (%fill-group-io! ms xb-v gxbs gouts)
-      (%exec-dense-moe-expert-group!
-        (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
-        (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz hdim moed act-fn))))
+  (let ((tag (vector-ref job 0)))
+    (cond
+      ((eq? tag 'slab-ro)
+       (let* ((ps (vector-ref job 1)) (sl (vector-ref job 2))
+              (path (vector-ref job 3)) (ms (vector-ref job 4)) (gsz (vector-ref job 5))
+              (rk (physical-elastic-moe-store-eora-rank ps))
+              (need (fxmax rk (fx* gsz rk)))
+              (vx (if (fx> need (f32vector-length svx)) (make-f32vector need 0.0) svx)))
+         (%fill-group-io! ms xb-v gxbs gouts)
+         (physical-elastic-moe-exec-readonly-group!
+           ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx verify-seals?: #t)))
+      ((eq? tag 'exact-pinned)
+       (let ((ps (vector-ref job 1)) (wg (vector-ref job 2)) (wu (vector-ref job 3))
+             (wd (vector-ref job 4)) (ms (vector-ref job 5)) (gsz (vector-ref job 6)))
+         (%fill-group-io! ms xb-v gxbs gouts)
+         (physical-elastic-moe-exec-exact-weights-group!
+           ps wg wu wd gxbs gate-v up-v act-v gouts gsz act-fn)))
+      (else
+       (let ((eid (vector-ref job 1)) (ms (vector-ref job 2)) (gsz (vector-ref job 3)))
+         (%fill-group-io! ms xb-v gxbs gouts)
+         (%exec-dense-moe-expert-group!
+           (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
+           (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz hdim moed act-fn))))))
 
 (def (%exec-groups-pooled! bc pool l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn)
-  (let ((par-l '()) (ser-l '()))
+  (let ((par-l '()) (cold-l '()) (ser-l '()) (pinned-slots '()))
     (for-each
       (lambda (g)
         (let* ((ps (car g)) (bk (cadr g)) (gram? (caddr g)) (eid (cadddr g))
@@ -414,38 +432,113 @@
               (when (eq? path 'fail-closed)
                 (error "physical-elastic-moe-exec-expert-batch!: fail-closed seal violation" l eid))
               (if ro?
-                (set! par-l (cons (vector #t ps sl path members gsz) par-l))
-                (set! ser-l (cons (vector ps bk gram? eid members gsz) ser-l))))
-            (set! par-l (cons (vector #f eid members gsz) par-l)))))
+                (set! par-l (cons (vector 'slab-ro ps sl path members gsz) par-l))
+                (set! cold-l (cons (vector ps bk gram? eid sl members gsz) cold-l))))
+            (set! par-l (cons (vector 'dense eid members gsz) par-l)))))
       ordered-groups)
-    (let* ((par-v (list->vector (reverse par-l)))
-           (n-par (vector-length par-v)))
-      (if (and (batch-smp-pool? pool) (fx>= n-par 2))
-        (begin
-          (%pool-dispatch! bc pool n-par
-            (lambda (gi sc)
-              (using (s sc :- batch-smp-worker-scratch)
-                (%run-par-job! (vector-ref par-v gi) lw xb-v
-                               s.gxbs s.gouts s.gate-v s.up-v s.act-v s.svx hdim moed act-fn))))
-          (set! (batch-context-smp-parallel-waves bc) (fx+ (batch-context-smp-parallel-waves bc) 1)))
-        (let ((s-svx (make-f32vector 16 0.0)))
-          (let slp ((i 0))
-            (when (fx< i n-par)
-              (%run-par-job! (vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v s-svx hdim moed act-fn)
-              (slp (fx+ i 1))))))
-      (let tel ((i 0))
-        (when (fx< i n-par)
-          (let ((job (vector-ref par-v i)))
-            (when (vector-ref job 0)
-              (physical-elastic-moe-record-group-exec! (vector-ref job 1) (vector-ref job 3) (vector-ref job 5))))
-          (tel (fx+ i 1))))
-      (for-each
-        (lambda (sj)
-          (%fill-group-io! (vector-ref sj 4) xb-v gxbs gouts)
-          (physical-elastic-moe-exec-expert-batch!
-            (vector-ref sj 0) (vector-ref sj 1) l (vector-ref sj 3) gxbs gate-v up-v act-v gouts
-            (vector-ref sj 5) act-fn (vector-ref sj 2)))
-        (reverse ser-l)))))
+    (try
+      ;; Pass 1 (Hit-Priority Pinning): pin all resident exact-window hits first
+      ;; so no same-layer cold miss can evict a resident hit within the same layer.
+      (let ((miss-l '()))
+        (for-each
+          (lambda (cg)
+            (let* ((ps (vector-ref cg 0)) (sl (vector-ref cg 4))
+                   (ms (vector-ref cg 5)) (gsz (vector-ref cg 6))
+                   (ws (physical-elastic-moe-pin-exact-hit! ps sl gsz)))
+              (if (exact-window-slot? ws)
+                (begin
+                  (set! pinned-slots (cons ws pinned-slots))
+                  (set! par-l (cons (vector 'exact-pinned ps
+                                            (exact-window-slot-gate ws) (exact-window-slot-up ws)
+                                            (exact-window-slot-down ws) ms gsz)
+                                    par-l)))
+                (set! miss-l (cons cg miss-l)))))
+          (reverse cold-l))
+        ;; Pass 2 (Unpinned Victim Admission): admit cold misses into unpinned slots
+        ;; so they also execute in parallel across all SMP workers.
+        (for-each
+          (lambda (cg)
+            (let* ((ps (vector-ref cg 0)) (bk (vector-ref cg 1)) (gram? (vector-ref cg 2))
+                   (eid (vector-ref cg 3)) (sl (vector-ref cg 4))
+                   (ms (vector-ref cg 5)) (gsz (vector-ref cg 6))
+                   (ws (or (physical-elastic-moe-pin-exact-hit! ps sl gsz)
+                           (physical-elastic-moe-admit-and-pin-exact! ps sl l eid gsz))))
+              (if (exact-window-slot? ws)
+                (begin
+                  (set! pinned-slots (cons ws pinned-slots))
+                  (set! par-l (cons (vector 'exact-pinned ps
+                                            (exact-window-slot-gate ws) (exact-window-slot-up ws)
+                                            (exact-window-slot-down ws) ms gsz)
+                                    par-l)))
+                (set! ser-l (cons (vector ps bk gram? eid ms gsz) ser-l)))))
+          (reverse miss-l)))
+      (let* ((par-v (list->vector (reverse par-l)))
+             (n-par (vector-length par-v)))
+        (if (and (batch-smp-pool? pool) (fx>= n-par 2))
+          (begin
+            (%pool-dispatch! bc pool n-par
+              (lambda (gi sc)
+                (using (s sc :- batch-smp-worker-scratch)
+                  (%run-par-job! (vector-ref par-v gi) lw xb-v
+                                 s.gxbs s.gouts s.gate-v s.up-v s.act-v s.svx hdim moed act-fn))))
+            (set! (batch-context-smp-parallel-waves bc) (fx+ (batch-context-smp-parallel-waves bc) 1)))
+          (let ((s-svx (make-f32vector 16 0.0)))
+            (let slp ((i 0))
+              (when (fx< i n-par)
+                (%run-par-job! (vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v s-svx hdim moed act-fn)
+                (slp (fx+ i 1))))))
+        (let tel ((i 0))
+          (when (fx< i n-par)
+            (let* ((job (vector-ref par-v i)) (tag (vector-ref job 0)))
+              (cond
+                ((eq? tag 'slab-ro)
+                 (physical-elastic-moe-record-group-exec! (vector-ref job 1) (vector-ref job 3) (vector-ref job 5)))
+                ((eq? tag 'exact-pinned)
+                 (physical-elastic-moe-record-group-exec! (vector-ref job 1) 'exact-fp32 (vector-ref job 6)))))
+            (tel (fx+ i 1))))
+        (for-each
+          (lambda (sj)
+            (%fill-group-io! (vector-ref sj 4) xb-v gxbs gouts)
+            (physical-elastic-moe-exec-expert-batch!
+              (vector-ref sj 0) (vector-ref sj 1) l (vector-ref sj 3) gxbs gate-v up-v act-v gouts
+              (vector-ref sj 5) act-fn (vector-ref sj 2)))
+          (reverse ser-l)))
+      (finally
+        (for-each physical-elastic-moe-unpin-exact-slot! pinned-slots)))))
+
+(def (%collect-layer-eids-by-bank ordered-groups)
+  (let lp ((gs ordered-groups) (acc '()))
+    (if (null? gs)
+      acc
+      (let* ((g (car gs)) (bk (cadr g)) (eid (cadddr g)))
+        (if (not (intent-moe-bank? bk))
+          (lp (cdr gs) acc)
+          (let ((cell (assq bk acc)))
+            (if cell
+              (begin (unless (memv eid (cdr cell)) (set-cdr! cell (cons eid (cdr cell))))
+                     (lp (cdr gs) acc))
+              (lp (cdr gs) (cons (cons bk (list eid)) acc)))))))))
+
+(def (%observe-and-launch-coact-lookahead! l sl-e prev-by-bank curr-by-bank la-stores)
+  (let lp ((cs curr-by-bank) (active la-stores))
+    (if (null? cs)
+      active
+      (let* ((bk   (caar cs))
+             (eids (cdar cs))
+             (prev (assq bk prev-by-bank))
+             (ps   (intent-moe-bank-physical-slab-store bk)))
+        (when (and prev (fx> l 0))
+          (intent-moe-observe-coactivation! bk (fx- l 1) (cdr prev) eids))
+        (if (and (fx< (fx+ l 1) sl-e)
+                 (physical-elastic-moe-store? ps)
+                 (not (memq ps active))
+                 (intent-moe-bank-auto-coact-lookahead? bk))
+          (let ((preds (intent-moe-predict-next-experts bk l eids max-preds: 2)))
+            (if (and (pair? preds)
+                     (physical-elastic-moe-start-async-lookahead! ps bk (fx+ l 1) preds max-admit: 2))
+              (lp (cdr cs) (cons ps active))
+              (lp (cdr cs) active)))
+          (lp (cdr cs) active))))))
 
 (def (%start-next-layer-async-lookahead! distinct-banks next-l)
   (let lp ((bs distinct-banks) (active '()))
@@ -523,13 +616,14 @@
             (forward-row-embed! model (batch-row-tok r) (vector-ref hrows idx)))
           (elp (fx+ p 1)))))
     ;; Layer-major loop `l = sl-s .. sl-e - 1` with overlapped `l -> l+1` async lookahead.
-    (let llp ((l sl-s))
-      (when (fx< l sl-e)
-        (let* ((lw (vector-ref lvec l))
-               (la-stores (if (and (> nexp 0) (fx< (fx+ l 1) sl-e))
-                            (%start-next-layer-async-lookahead! distinct-banks (fx+ l 1))
-                            '())))
-          (try
+    (let ((prev-by-bank '()))
+      (let llp ((l sl-s))
+        (when (fx< l sl-e)
+          (let* ((lw (vector-ref lvec l))
+                 (la-stores (if (and (> nexp 0) (fx< (fx+ l 1) sl-e))
+                              (%start-next-layer-async-lookahead! distinct-banks (fx+ l 1))
+                              '())))
+            (try
             ;; Attention/SSM + Post-Attn Residual + FFN RMSNorm in parallel across disjoint sequences.
             (%pool-dispatch! bc pool m
               (lambda (p sc)
@@ -611,7 +705,10 @@
                                 (gl (cdr es) (fx+ ki 1))))))))
                     (rlp (fx+ p 1))))
                 (try
-                  (let ((ordered-groups (reverse groups)))
+                  (let* ((ordered-groups (reverse groups))
+                         (curr-by-bank   (%collect-layer-eids-by-bank ordered-groups)))
+                    (set! la-stores (%observe-and-launch-coact-lookahead! l sl-e prev-by-bank curr-by-bank la-stores))
+                    (set! prev-by-bank curr-by-bank)
                     (%emit-live-layer-tape! bc l ordered-groups)
                     (%exec-groups-pooled!
                       bc pool l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn))
@@ -663,7 +760,7 @@
             (finally
               (when (pair? la-stores)
                 (%await-next-layer-async-lookahead! la-stores)))))
-        (llp (fx+ l 1))))
+          (llp (fx+ l 1)))))
     ;; Finalize norm + LM-Head in parallel when no shared vocab-quotient mutation is attached.
     (when (fx>= sl-e nl-phys)
       (let ((par-lm? (not (vocab-quotient-index? (model-prop model 'vocab-quotient-index #f)))))

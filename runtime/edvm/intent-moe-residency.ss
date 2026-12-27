@@ -15,6 +15,8 @@
   intent-moe-bind-user-intent!
   intent-moe-enter-reasoning-phase!
   intent-moe-unload-reasoning-clause!
+  intent-moe-observe-coactivation!
+  intent-moe-predict-next-experts
   intent-moe-route-adaptive!
   intent-moe-bank-stats)
 
@@ -123,6 +125,85 @@
           (set! b.active-reasoning-phase 'folded-or-retracted))
         unloaded))))
 
+;; ── Bounded Online Cross-Layer Co-Activation Predictor (l -> l+1) ───────────
+
+(def (intent-moe-observe-coactivation! (bank : intent-moe-bank) (prev-layer : :fixnum)
+                                       (prev-eids : :list) (next-eids : :list)) => :void
+  (using (b bank :- intent-moe-bank)
+    (when (and (fx>= prev-layer 0) (fx< prev-layer (fx- b.n-layers 1))
+               (pair? prev-eids) (pair? next-eids))
+      (let ((ceids b.coact-eids) (ccnts b.coact-counts) (nexp b.n-experts)
+            (lbase (fx* prev-layer (fx* b.n-experts 4))))
+        (for-each
+          (lambda (pe)
+            (when (and (fixnum? pe) (fx>= pe 0) (fx< pe nexp))
+              (let ((base (fx+ lbase (fx* pe 4))))
+                (for-each
+                  (lambda (ne)
+                    (when (and (fixnum? ne) (fx>= ne 0) (fx< ne nexp))
+                      (let lp ((k 0) (hit -1) (emp -1) (mi 0) (mc (s32vector-ref ccnts base)))
+                        (if (fx>= k 4)
+                          (begin
+                            (cond
+                              ((fx>= hit 0)
+                               (s32vector-set! ccnts (fx+ base hit) (fx+ (s32vector-ref ccnts (fx+ base hit)) 1)))
+                              ((fx>= emp 0)
+                               (s32vector-set! ceids (fx+ base emp) ne)
+                               (s32vector-set! ccnts (fx+ base emp) 1))
+                              ((fx<= mc 1)
+                               (s32vector-set! ceids (fx+ base mi) ne)
+                               (s32vector-set! ccnts (fx+ base mi) 1))
+                              (else
+                               (s32vector-set! ccnts (fx+ base mi) (fx- mc 1))))
+                            (set! b.coact-observations (fx+ b.coact-observations 1)))
+                          (let* ((idx (fx+ base k))
+                                 (ce  (s32vector-ref ceids idx))
+                                 (cc  (s32vector-ref ccnts idx)))
+                            (if (fx= ce ne)
+                              (lp 4 k emp mi mc)
+                              (lp (fx+ k 1) hit (if (and (fx< emp 0) (fx< ce 0)) k emp)
+                                  (if (fx< cc mc) k mi) (if (fx< cc mc) cc mc))))))))
+                  next-eids))))
+          prev-eids))))
+  (void))
+
+(def (intent-moe-predict-next-experts (bank : intent-moe-bank) (cur-layer : :fixnum)
+                                      (cur-eids : :list) max-preds: (max-preds 2)
+                                      min-score: (min-score 2)) => :list
+  (using (b bank :- intent-moe-bank)
+    (if (or (fx< cur-layer 0) (fx>= cur-layer (fx- b.n-layers 1))
+            (fx<= max-preds 0) (null? cur-eids))
+      '()
+      (let ((ceids b.coact-eids) (ccnts b.coact-counts) (nexp b.n-experts)
+            (lbase (fx* cur-layer (fx* b.n-experts 4)))
+            (scores (make-s32vector b.n-experts 0)))
+        (for-each
+          (lambda (pe)
+            (when (and (fixnum? pe) (fx>= pe 0) (fx< pe nexp))
+              (let ((base (fx+ lbase (fx* pe 4))))
+                (let lp ((k 0))
+                  (when (fx< k 4)
+                    (let* ((idx (fx+ base k))
+                           (ne  (s32vector-ref ceids idx))
+                           (cc  (s32vector-ref ccnts idx)))
+                      (when (and (fx>= ne 0) (fx< ne nexp) (fx> cc 0))
+                        (s32vector-set! scores ne (fx+ (s32vector-ref scores ne) cc))))
+                    (lp (fx+ k 1)))))))
+          cur-eids)
+        (let pick ((p 0) (acc '()))
+          (if (fx>= p max-preds)
+            (let ((out (reverse acc)))
+              (when (pair? out)
+                (set! b.coact-predictions (fx+ b.coact-predictions (length out))))
+              out)
+            (let best ((e 0) (be -1) (bs (fxmax 0 (fx- min-score 1))))
+              (if (fx>= e nexp)
+                (if (fx>= be 0)
+                  (begin (s32vector-set! scores be 0) (pick (fx+ p 1) (cons be acc)))
+                  (pick max-preds acc))
+                (let ((sc (s32vector-ref scores e)))
+                  (if (fx> sc bs) (best (fx+ e 1) e sc) (best (fx+ e 1) be bs)))))))))))
+
 ;; ── Shannon Adaptive-K + Three-Way Hot/Cold Arbitration ──────────────────────
 
 (def (intent-moe-route-adaptive! (bank : intent-moe-bank) (layer : :fixnum)
@@ -210,4 +291,5 @@
           (cons 'reasoning-hot-reloads b.reasoning-hot-reloads) (cons 'demand-hot-reloads b.demand-hot-reloads)
           (cons 'causal-unloads b.causal-unloads) (cons 'deferred-unloads b.deferred-unloads)
           (cons 'host-simd-fallbacks b.host-simd-fallbacks) (cons 'reloaded-bytes b.reloaded-bytes)
-          (cons 'unloaded-bytes b.unloaded-bytes) (cons 'saved-expert-bytes b.saved-expert-bytes))))
+          (cons 'unloaded-bytes b.unloaded-bytes) (cons 'saved-expert-bytes b.saved-expert-bytes)
+          (cons 'coact-observations b.coact-observations) (cons 'coact-predictions b.coact-predictions))))

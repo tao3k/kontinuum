@@ -34,6 +34,7 @@ import BeyondTransformerEdvm.ZeroStallPrepackAndSmpBatchedMoeSoundness
 import BeyondTransformerEdvm.FullWaveSmpPoolAndAsyncLookaheadSoundness
 import BeyondTransformerEdvm.ZeroAllocSmpScratchAndBulkColdRingSoundness
 import BeyondTransformerEdvm.UnboxedCellKernelsAndZeroGcManifoldSoundness
+import BeyondTransformerEdvm.ParallelExactWindowAndPersistentLookaheadSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

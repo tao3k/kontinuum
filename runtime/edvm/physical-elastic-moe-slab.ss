@@ -34,6 +34,10 @@
   physical-elastic-moe-pack-layer-tape-256b!
   physical-elastic-moe-classify-group-path
   physical-elastic-moe-classify-group-path-fast
+  physical-elastic-moe-pin-exact-hit!
+  physical-elastic-moe-admit-and-pin-exact!
+  physical-elastic-moe-unpin-exact-slot!
+  physical-elastic-moe-exec-exact-weights-group!
   physical-elastic-moe-exec-readonly-group!
   physical-elastic-moe-record-group-exec!
   physical-elastic-moe-exec-expert!
@@ -386,6 +390,60 @@
                         (and (eq? path 'exact-fp32)
                              (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))))))))))
 
+(def (physical-elastic-moe-pin-exact-hit! (store : physical-elastic-moe-store)
+                                          (sl : physical-expert-slab) (m : :fixnum))
+  (let ((hit (physical-elastic-exact-window-lookup store sl)))
+    (if (exact-window-slot? hit)
+      (using (st store :- physical-elastic-moe-store)
+        (using (w hit :- exact-window-slot)
+          (when (fx> m 1) (set! st.exact-window-hits (fx+ st.exact-window-hits (fx- m 1))))
+          (set! w.pin-count (fx+ w.pin-count 1))
+          hit))
+      #f)))
+
+(def (physical-elastic-moe-admit-and-pin-exact! (store : physical-elastic-moe-store)
+                                                (sl : physical-expert-slab)
+                                                (layer : :fixnum) (eid : :fixnum) (m : :fixnum))
+  (using (st store :- physical-elastic-moe-store)
+    (using (s sl :- physical-expert-slab)
+      (if (fx<= st.exact-window-cap 0)
+        #f
+        (let* ((cand-freq (fx+ s.exact-access-count m))
+               (vic (physical-elastic-exact-window-select-victim
+                      store cand-freq cur-layer: layer allow-stale-layer?: #t stale-tie-only?: #t)))
+          (if (not (exact-window-slot? vic))
+            #f
+            (begin
+              (set! st.exact-window-misses (fx+ st.exact-window-misses 1))
+              (when (fx> m 1) (set! st.exact-window-hits (fx+ st.exact-window-hits (fx- m 1))))
+              (set! s.exact-access-count cand-freq)
+              (using (v vic :- exact-window-slot)
+                (set! v.valid? #f)
+                (unless (physical-elastic-read-cold-into! store sl v.gate v.up v.down)
+                  (physical-elastic-moe-exact-window-invalidate! store layer eid)
+                  (error "physical-elastic-moe-admit-and-pin-exact!: cold direct-ring seal failure" layer eid))
+                (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+                (set! v.layer s.layer) (set! v.eid s.eid) (set! v.generation s.generation)
+                (set! v.seal-u64 s.cold-seal-u64) (set! v.lru-tick st.exact-window-tick)
+                (set! v.access-count cand-freq) (set! v.pin-count 1) (set! v.valid? #t)
+                vic))))))))
+
+(def (physical-elastic-moe-unpin-exact-slot! ws) => :void
+  (when (exact-window-slot? ws)
+    (using (w ws :- exact-window-slot)
+      (when (fx> w.pin-count 0) (set! w.pin-count (fx- w.pin-count 1)))))
+  (void))
+
+(def (physical-elastic-moe-exec-exact-weights-group! (store : physical-elastic-moe-store)
+                                                     (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
+                                                     (xbs-vec : :vector) (gate-bs : :vector)
+                                                     (up-bs : :vector) (act-bs : :vector)
+                                                     (outs-vec : :vector) (m : :fixnum)
+                                                     (act-fn : :procedure)) => :void
+  (using (st store :- physical-elastic-moe-store)
+    (%exec-exact-f32-expert-batch! wg wu wd xbs-vec gate-bs up-bs act-bs outs-vec m st.hdim st.moed act-fn))
+  (void))
+
 (def (physical-elastic-moe-exec-readonly-group! (store : physical-elastic-moe-store)
                                                 (sl : physical-expert-slab) (path : :symbol)
                                                 (xbs-vec : :vector) (gate-bs : :vector)
@@ -536,6 +594,8 @@
           (cons 'exact-window-invalidations st.exact-window-invalidations)
           (cons 'exact-window-prefetches st.exact-window-prefetches)
           (cons 'async-lookahead-launches st.async-lookahead-launches)
+          (cons 'async-worker-spawns st.async-worker-spawns)
+          (cons 'async-lookahead-cost-skips st.async-lookahead-cost-skips)
           (cons 'async-lookahead-commits st.async-lookahead-commits)
           (cons 'async-lookahead-stale-drops st.async-lookahead-stale-drops)
           (cons 'async-lookahead-seal-drops st.async-lookahead-seal-drops)

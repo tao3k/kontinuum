@@ -210,6 +210,8 @@
           intent-moe-bind-user-intent!
           intent-moe-enter-reasoning-phase!
           intent-moe-unload-reasoning-clause!
+          intent-moe-observe-coactivation!
+          intent-moe-predict-next-experts
           intent-moe-route-adaptive!
           intent-moe-bank-stats)
         (export-impl-slots ucm.
@@ -278,6 +280,11 @@
           physical-elastic-moe-pack-gpu-dispatch-256b!
           physical-elastic-moe-pack-layer-tape-256b!
           physical-elastic-moe-classify-group-path
+          physical-elastic-moe-classify-group-path-fast
+          physical-elastic-moe-pin-exact-hit!
+          physical-elastic-moe-admit-and-pin-exact!
+          physical-elastic-moe-unpin-exact-slot!
+          physical-elastic-moe-exec-exact-weights-group!
           physical-elastic-moe-exec-readonly-group!
           physical-elastic-moe-record-group-exec!
           physical-elastic-moe-exec-expert!
