@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/execution-engine

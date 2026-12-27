@@ -246,7 +246,7 @@
        (%inc-he-metric! 7 1)))
     v))
 
-;; Bridges `(emmu +epistemic-federation)` directly into online Super-Wave
+;; Feeds `(emmu +epistemic-federation)` directly into online Super-Wave
 ;; self-evolution: harvests & verifies a cross-architecture cartridge from the
 ;; `32 MiB` staging ring, then feeds the verified recipe into turn-quiescent
 ;; `LeanPoo`-certified catalog swap (`0` TOCTOU, `0` mid-wave tearing).

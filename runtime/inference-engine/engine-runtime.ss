@@ -12,7 +12,7 @@
 ;;; `csrc/ffi-looped.ss` and `csrc/ffi-model-props.ss` with Kontinuum's
 ;;; admitted `std/` + `runtime/inference-engine/` POO runtime.
 
-(import :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+(import :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/model-formats

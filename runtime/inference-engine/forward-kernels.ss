@@ -8,7 +8,7 @@
 ;;; Delegates ALL core FP32 linear algebra, RMSNorm, RoPE, Softmax, SwiGLU,
 ;;; Argmax, quantization codecs, COW KV/SSM slab storage, and vocab bitset
 ;;; masking directly to `std/ops/tensor-ops`, `std/algorithms/quant-codecs`,
-;;; `runtime/substrate-bridge/emmu-slab-arena`, and `std/algorithms/vocab-bitset`.
+;;; `std/lease/emmu-slab-arena`, and `std/algorithms/vocab-bitset`.
 
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops
                  dot-f32 axpy-f32! argmax-f32 rmsnorm-f32!
@@ -23,8 +23,9 @@
                  vocab-quotient-step-result-winner-id
                  vocab-quotient-step-result-dram-bytes-read
                  vocab-quotient-step-result-full-lmhead-bytes)
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/edvm/forward-manifold
         :tao3k/kontinuum/runtime/edvm/ssm-manifold
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
@@ -58,75 +59,9 @@
         model-attach-vocab-quotient!
         model-vocab-quotient-index)
 
-;; ── Extra Activations & Softcap (beyond `std/ops/tensor-ops`) ────────────────
-
-(def (%gelu-tanh-f64 x)
-  (let* ((k 0.7978845608028654) ;; sqrt(2/pi)
-         (z (fl* k (fl+ x (fl* 0.044715 (fl* x (fl* x x)))))))
-    (fl* 0.5 (fl* x (fl+ 1.0 (fltanh z))))))
-
-(def (%geglu-f32! gate up out n)
-  (let lp ((i 0))
-    (when (fx< i n)
-      (f32vector-set! out i (fl* (%gelu-tanh-f64 (f32vector-ref gate i))
-                                 (f32vector-ref up i)))
-      (lp (fx+ i 1)))))
-
-(def (%softcap-f64 x cap)
-  (if (fl> cap 0.0)
-    (fl* cap (fltanh (fl/ x cap)))
-    x))
-
-(def (%sigmoid-f64 x)
-  (fl/ 1.0 (fl+ 1.0 (flexp (fl- 0.0 x)))))
-
-;; ── KV / MLA / SSM Slab Byte Helpers directly on `emmu-slab-arena` ───────────
-
-(def (%ensure-seq-blocks! seq blk-idx)
-  (when (emmu-seq? seq)
-    (let lp ()
-      (when (fx<= (emmu-seq-block-count seq) blk-idx)
-        (when (fx< (emmu-seq-append-new-block! seq) 0)
-          (error "emmu-seq block allocation exhausted" blk-idx))
-        (lp)))
-    (emmu-seq-ensure-writable-block! seq blk-idx)))
-
-(def (%read-block-u8 arena bid)
-  (let* ((bpb (emmu-slab-arena-bytes-per-block arena))
-         (buf (make-u8vector bpb 0)))
-    (emmu-slab-read-bytes! arena bid buf 0 bpb)
-    buf))
-
-(def (%write-block-u8! arena bid buf)
-  (emmu-slab-write-bytes! arena bid buf 0 (u8vector-length buf)))
-
-(def (%layer-kv-offset m lslot)
-  (let ((offs (model-prop m 'layer-slab-offsets #f)))
-    (if (and offs (< lslot (vector-length offs)))
-      (vector-ref offs lslot)
-      (let* ((tpb  (model-tokens-per-block m))
-             (kvdt (model-kv-dtype m))
-             (sk   (model-state-kind m))
-             (sb   (if (fx= sk +state-mla-latent+)
-                     (mla-slot-bytes (model-mla-latent-dim m) kvdt)
-                     (kv-slot-bytes  (model-prop m 'kv-dim) kvdt))))
-        (* lslot tpb sb)))))
-
-(def (%encode-vec-into! fv fv-off u8 u8-off n dt)
-  (let ((sub (make-f32vector n 0.0)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (f32vector-set! sub i (f32vector-ref fv (fx+ fv-off i)))
-        (lp (fx+ i 1))))
-    (let ((enc (encode-f32-matrix-u8 sub dt 1 n)))
-      (subu8vector-move! enc 0 (min (u8vector-length enc) (- (u8vector-length u8) u8-off)) u8 u8-off))))
-
-(def (%decode-vec-from u8 u8-off n dt)
-  (decode-u8-matrix-f32 u8 u8-off dt 1 n))
-
 ;; ── GQA Attention Layer (with QK-Norm, V-Norm, Sliding Window, K=V, Softcap) ─
 
-(def (%exec-gqa-layer! m lw lslot seq pos x xb out-buf)
+(def (%exec-gqa-layer! m lw lslot seq pos x xb out-buf (row-sc #f))
   (let* ((hdim   (model-hidden-dim m))
          (nh     (model-prop m 'n-heads))
          (nkv    (model-prop m 'n-kv-heads))
@@ -144,10 +79,12 @@
          (sw     (model-sliding-window m))
          (acap   (model-attn-logit-softcap m))
          (rtheta (model-prop m 'rope-theta 10000.0))
-         (q      (make-f32vector qdim 0.0))
-         (k      (make-f32vector kvdim 0.0))
-         (v      (make-f32vector kvdim 0.0))
-         (attn-o (make-f32vector qdim 0.0)))
+         (sc?    (forward-row-scratch? row-sc))
+         (_ens   (when sc? (forward-row-scratch-ensure-gqa! row-sc qdim kvdim)))
+         (q      (if sc? (forward-row-scratch-q row-sc) (make-f32vector qdim 0.0)))
+         (k      (if sc? (forward-row-scratch-k row-sc) (make-f32vector kvdim 0.0)))
+         (v      (if sc? (forward-row-scratch-v row-sc) (make-f32vector kvdim 0.0)))
+         (attn-o (if sc? (forward-row-scratch-attn-o row-sc) (make-f32vector qdim 0.0))))
     (matvec-f32! wq xb q qdim hdim)
     (matvec-f32! wk xb k kvdim hdim)
     (if k-eq-v
@@ -174,33 +111,54 @@
               (rope-neox-f32! k off k off hd pos rtheta)))
           (klp (fx+ h 1))))
       (if edvm-mf
-        (exec-edvm-gqa-attention!
-          edvm-mf m lw lslot seq pos q k v attn-o
-          nh nkv hd kvdim grp tpb kvdt sw acap rtheta (%layer-kv-offset m lslot)
-          %read-block-u8 %write-block-u8! %encode-vec-into! %decode-vec-from %ensure-seq-blocks!)
+        (begin
+          (when sc? (forward-row-scratch-ensure-seq! row-sc (fx+ pos 1)))
+          (exec-edvm-gqa-attention!
+            edvm-mf m lw lslot seq pos q k v attn-o
+            nh nkv hd kvdim grp tpb kvdt sw acap rtheta (forward-layer-kv-offset m lslot)
+            forward-read-block-u8 forward-write-block-u8! forward-encode-vec-into! forward-decode-vec-from forward-ensure-seq-blocks!
+            (and sc? (forward-row-scratch-q-rot row-sc))
+            (and sc? (forward-row-scratch-k-st row-sc))
+            (and sc? (forward-row-scratch-scores row-sc))
+            (and sc? (forward-row-scratch-v-src row-sc))
+            (and sc? (forward-row-scratch-active row-sc))
+            (and sc? (forward-row-scratch-sc-c row-sc))
+            (and sc? (forward-row-scratch-pr-c row-sc))))
         ;; Store K, V into COW KV block in `emmu-slab-arena`
         (let* ((arena  (and (emmu-seq? seq) (emmu-seq-arena seq)))
-           (sb     (kv-slot-bytes kvdim kvdt))
-           (half-b (quotient sb 2))
-           (lbase  (%layer-kv-offset m lslot))
-           (cur-b  (fxquotient pos tpb))
-           (cur-s  (fxmodulo pos tpb)))
+               (sb     (kv-slot-bytes kvdim kvdt))
+               (half-b (quotient sb 2))
+               (lbase  (forward-layer-kv-offset m lslot))
+               (cur-b  (fxquotient pos tpb))
+               (cur-s  (fxmodulo pos tpb)))
       (when (and arena (> sb 0))
-        (let* ((bid (%ensure-seq-blocks! seq cur-b))
-               (buf (%read-block-u8 arena bid))
+        (let* ((bid (forward-ensure-seq-blocks! seq cur-b))
+               (buf (if sc?
+                      (let* ((bpb (emmu-slab-arena-bytes-per-block arena))
+                             (rb  (forward-row-scratch-ensure-blk! row-sc bpb)))
+                        (emmu-slab-read-bytes! arena bid rb 0 bpb)
+                        rb)
+                      (forward-read-block-u8 arena bid)))
                (off (+ lbase (* cur-s sb))))
           (when (<= (+ off sb) (u8vector-length buf))
-            (%encode-vec-into! k 0 buf off kvdim kvdt)
-            (%encode-vec-into! v 0 buf (+ off half-b) kvdim kvdt)
-            (%write-block-u8! arena bid buf))))
+            (forward-encode-vec-into! k 0 buf off kvdim kvdt)
+            (forward-encode-vec-into! v 0 buf (+ off half-b) kvdim kvdt)
+            (emmu-slab-write-bytes! arena bid buf 0 (emmu-slab-arena-bytes-per-block arena)))))
       ;; Causal + optional sliding-window attention over `[t-lo .. pos]`
       (let* ((t-lo   (if (and (> sw 0) (>= pos sw)) (+ (- pos sw) 1) 0))
              (t-len  (+ (- pos t-lo) 1))
-             (scores (make-f32vector t-len 0.0))
-             (probs  (make-f32vector t-len 0.0))
+             (_ens2  (when sc? (forward-row-scratch-ensure-seq! row-sc t-len)))
+             (scores (if sc? (forward-row-scratch-scores row-sc) (make-f32vector t-len 0.0)))
+             (probs  (if sc? (forward-row-scratch-probs row-sc) (make-f32vector t-len 0.0)))
              (scale  (fl/ 1.0 (flsqrt (exact->inexact hd))))
-             (k-hist (make-vector t-len #f))
-             (v-hist (make-vector t-len #f)))
+             (k-hist (if sc? (forward-row-scratch-k-hist row-sc) (make-vector t-len #f)))
+             (v-hist (if sc? (forward-row-scratch-v-hist row-sc) (make-vector t-len #f))))
+        (when sc?
+          (let clr ((i 0))
+            (when (##fx< i t-len)
+              (##vector-set! k-hist i #f)
+              (##vector-set! v-hist i #f)
+              (clr (##fx+ i 1)))))
         ;; Gather K/V history once per layer across cached blocks
         (if (and arena (> sb 0))
           (let ((blk-cache (make-hash-table-eq)))
@@ -210,15 +168,15 @@
                        (si  (fxmodulo t tpb))
                        (bid (emmu-seq-block-at seq bi))
                        (buf (or (hash-ref blk-cache bid #f)
-                                (let ((b (if (fx>= bid 0) (%read-block-u8 arena bid) #f)))
+                                (let ((b (if (fx>= bid 0) (forward-read-block-u8 arena bid) #f)))
                                   (when b (hash-put! blk-cache bid b))
                                   b)))
                        (off (+ lbase (* si sb)))
                        (idx (fx- t t-lo)))
                   (if (and buf (<= (+ off sb) (u8vector-length buf)))
                     (begin
-                      (vector-set! k-hist idx (%decode-vec-from buf off kvdim kvdt))
-                      (vector-set! v-hist idx (%decode-vec-from buf (+ off half-b) kvdim kvdt)))
+                      (vector-set! k-hist idx (forward-decode-vec-from buf off kvdim kvdt))
+                      (vector-set! v-hist idx (forward-decode-vec-from buf (+ off half-b) kvdim kvdt)))
                     (begin
                       (vector-set! k-hist idx k)
                       (vector-set! v-hist idx v))))
@@ -236,8 +194,7 @@
                 (when (fx< i t-len)
                   (let* ((kt (vector-ref k-hist i))
                          (s  (if kt (fl* (dot-f32 q qoff kt koff hd) scale) 0.0)))
-                    (f32vector-set! scores i (%softcap-f64 s acap))
-                    (lp-next i))
+                    (f32vector-set! scores i (forward-softcap-f64 s acap)))
                   (tlp (fx+ i 1))))
               (softmax-f32! scores 0 probs 0 t-len)
               (let tlp ((i 0))
@@ -247,8 +204,6 @@
                   (tlp (fx+ i 1)))))
             (hlp (fx+ h 1))))))))
     (matvec-f32! (layer-weights-wo lw) attn-o out-buf hdim qdim)))
-
-(def (lp-next _i) (void))
 
 ;; ── MLA Latent Attention Layer (with DSA Top-K Sparse Blocks) ────────────────
 
@@ -281,16 +236,16 @@
     ;; Store compressed latent into COW MLA slab
     (let* ((arena (and (emmu-seq? seq) (emmu-seq-arena seq)))
            (sb    (mla-slot-bytes lat kvdt))
-           (lbase (%layer-kv-offset m lslot))
+           (lbase (forward-layer-kv-offset m lslot))
            (cur-b (fxquotient pos tpb))
            (cur-s (fxmodulo pos tpb)))
       (when (and arena (> sb 0))
-        (let* ((bid (%ensure-seq-blocks! seq cur-b))
-               (buf (%read-block-u8 arena bid))
+        (let* ((bid (forward-ensure-seq-blocks! seq cur-b))
+               (buf (forward-read-block-u8 arena bid))
                (off (+ lbase (* cur-s sb))))
           (when (<= (+ off sb) (u8vector-length buf))
-            (%encode-vec-into! lat-v 0 buf off lat kvdt)
-            (%write-block-u8! arena bid buf))))
+            (forward-encode-vec-into! lat-v 0 buf off lat kvdt)
+            (forward-write-block-u8! arena bid buf))))
       ;; Compute attention over active latent tokens (DSA sparse topk pins sink block 0 + tail)
       (let* ((topk-b  (model-mla-sparse-topk-blocks m))
              (n-blks  (+ cur-b 1))
@@ -319,11 +274,11 @@
                      (lv  (if (and arena (> sb 0))
                             (let* ((bid (emmu-seq-block-at seq bi))
                                    (buf (or (hash-ref blk-cache bid #f)
-                                            (let ((b (if (fx>= bid 0) (%read-block-u8 arena bid) #f)))
+                                            (let ((b (if (fx>= bid 0) (forward-read-block-u8 arena bid) #f)))
                                               (when b (hash-put! blk-cache bid b)) b)))
                                    (off (+ lbase (* si sb))))
                               (if (and buf (<= (+ off sb) (u8vector-length buf)))
-                                (%decode-vec-from buf off lat kvdt)
+                                (forward-decode-vec-from buf off lat kvdt)
                                 lat-v))
                             lat-v))
                      (ck  (make-f32vector kvl 0.0))
@@ -374,18 +329,18 @@
                 (sid  (emmu-seq-ssm-slot-id seq))
                 (offs (model-prop m 'layer-ssm-offsets #f)))
             (when (and pool (fx>= sid 0) offs (< lslot (vector-length offs)))
-              (let* ((buf (%read-block-u8 pool sid))
+              (let* ((buf (forward-read-block-u8 pool sid))
                      (off (vector-ref offs lslot)))
                 (when (<= (+ off ssm-sb) (u8vector-length buf))
-                  (let ((dec (%decode-vec-from buf off nelem +dtype-f32+)))
+                  (let ((dec (forward-decode-vec-from buf off nelem +dtype-f32+)))
                     (let lp ((i 0)) (when (fx< i nelem) (f32vector-set! state i (f32vector-ref dec i)) (lp (fx+ i 1)))))))))
           (let ((bid  (emmu-seq-block-at seq prev-b))
                 (offs (model-prop m 'layer-slab-offsets #f)))
             (when (and (fx>= bid 0) offs (< lslot (vector-length offs)))
-              (let* ((buf (%read-block-u8 arena bid))
+              (let* ((buf (forward-read-block-u8 arena bid))
                      (off (vector-ref offs lslot)))
                 (when (<= (+ off ssm-sb) (u8vector-length buf))
-                  (let ((dec (%decode-vec-from buf off nelem +dtype-f32+)))
+                  (let ((dec (forward-decode-vec-from buf off nelem +dtype-f32+)))
                     (let lp ((i 0)) (when (fx< i nelem) (f32vector-set! state i (f32vector-ref dec i)) (lp (fx+ i 1))))))))))))
     state))
 
@@ -403,19 +358,19 @@
           (when (and pool offs (< lslot (vector-length offs)))
             (let* ((sid (emmu-seq-ensure-writable-ssm-slot! seq)))
               (when (fx>= sid 0)
-                (let* ((buf (%read-block-u8 pool sid))
+                (let* ((buf (forward-read-block-u8 pool sid))
                        (off (vector-ref offs lslot)))
                   (when (<= (+ off (* nelem 4)) (u8vector-length buf))
-                    (%encode-vec-into! state 0 buf off nelem +dtype-f32+)
-                    (%write-block-u8! pool sid buf)))))))
+                    (forward-encode-vec-into! state 0 buf off nelem +dtype-f32+)
+                    (forward-write-block-u8! pool sid buf)))))))
         (let ((offs (model-prop m 'layer-slab-offsets #f)))
           (when (and offs (< lslot (vector-length offs)))
-            (let* ((bid (%ensure-seq-blocks! seq cur-b))
-                   (buf (%read-block-u8 arena bid))
+            (let* ((bid (forward-ensure-seq-blocks! seq cur-b))
+                   (buf (forward-read-block-u8 arena bid))
                    (off (vector-ref offs lslot)))
               (when (<= (+ off (* nelem 4)) (u8vector-length buf))
-                (%encode-vec-into! state 0 buf off nelem +dtype-f32+)
-                (%write-block-u8! arena bid buf)))))))))
+                (forward-encode-vec-into! state 0 buf off nelem +dtype-f32+)
+                (forward-write-block-u8! arena bid buf)))))))))
 
 (def (%exec-ssm-layer! m lw lslot seq pos xb out-buf capture-vec)
   (let ((edvm-mf (seq-edvm-manifold seq)))
@@ -470,7 +425,7 @@
           (when (fx< h snh)
             (let* ((decay (flexp (fl- 0.0 (fl* (flabs (f32vector-ref ascale h))
                                                (fl+ 0.01 (flabs (fl+ (f32vector-ref a-raw h) (f32vector-ref abias h))))))))
-                   (beta  (%sigmoid-f64 (f32vector-ref b-raw h)))
+                   (beta  (forward-sigmoid-f64 (f32vector-ref b-raw h)))
                    (qoff  (fx* h shk))
                    (koff  (fx+ dk (fx* h shk)))
                    (voff  (fx+ (* 2 dk) (fx* h shv)))
@@ -539,7 +494,7 @@
         (if sig?
           (let lp ((e 0))
             (when (fx< e nexp)
-              (f32vector-set! rscores e (fl+ (%sigmoid-f64 (f32vector-ref rlogits e))
+              (f32vector-set! rscores e (fl+ (forward-sigmoid-f64 (f32vector-ref rlogits e))
                                              (if rbias (f32vector-ref rbias e) 0.0)))
               (lp (fx+ e 1))))
           (softmax-f32! rlogits 0 rscores 0 nexp))
@@ -576,7 +531,7 @@
                    (pstore (and (intent-moe-bank? moe-bank)
                                 (intent-moe-bank-physical-slab-store moe-bank)))
                    (act-fn (if geglu?
-                             %geglu-f32!
+                             forward-geglu-f32!
                              (lambda (gb ub ab n) (swiglu-f32! gb 0 ub 0 ab 0 n)))))
               (when edvm-mf
                 (edvm-manifold-observe-moe-experts! edvm-mf lslot chosen))
@@ -613,28 +568,30 @@
                 (so (make-f32vector hdim 0.0)))
             (matvec-f32! (layer-weights-moe-sh-gate lw) xb sg shd hdim)
             (matvec-f32! (layer-weights-moe-sh-up lw)   xb su shd hdim)
-            (if geglu? (%geglu-f32! sg su sa shd) (swiglu-f32! sg 0 su 0 sa 0 shd))
+            (if geglu? (forward-geglu-f32! sg su sa shd) (swiglu-f32! sg 0 su 0 sa 0 shd))
             (matvec-f32! (layer-weights-moe-sh-down lw) sa so hdim shd)
             (axpy-f32! 1.0 so 0 out-buf 0 hdim))))
       (forward-row-exec-dense-ffn! m lw xb out-buf))))
 
-(def (forward-row-sigmoid-f64 x) (%sigmoid-f64 x))
+(def (forward-row-sigmoid-f64 x) (forward-sigmoid-f64 x))
 
 (def (forward-row-ffn-act-fn m)
   (if (fx= (model-ffn-act-kind m) 1)
-    %geglu-f32!
+    forward-geglu-f32!
     (lambda (gb ub ab n) (swiglu-f32! gb 0 ub 0 ab 0 n))))
 
-(def (forward-row-exec-dense-ffn! m lw xb out-buf)
+(def (forward-row-exec-dense-ffn! m lw xb out-buf (row-sc #f))
   (let* ((hdim   (model-hidden-dim m))
          (ffn-d  (model-prop m 'ffn-dim))
          (geglu? (fx= (model-ffn-act-kind m) 1))
-         (gate-b (make-f32vector ffn-d 0.0))
-         (up-b   (make-f32vector ffn-d 0.0))
-         (act-b  (make-f32vector ffn-d 0.0)))
+         (sc?    (forward-row-scratch? row-sc))
+         (_ens   (when sc? (forward-row-scratch-ensure-ffn! row-sc ffn-d)))
+         (gate-b (if sc? (forward-row-scratch-ffn-gate row-sc) (make-f32vector ffn-d 0.0)))
+         (up-b   (if sc? (forward-row-scratch-ffn-up row-sc)   (make-f32vector ffn-d 0.0)))
+         (act-b  (if sc? (forward-row-scratch-ffn-act row-sc)  (make-f32vector ffn-d 0.0))))
     (matvec-f32! (layer-weights-w-gate lw) xb gate-b ffn-d hdim)
     (matvec-f32! (layer-weights-w-up lw)   xb up-b   ffn-d hdim)
-    (if geglu? (%geglu-f32! gate-b up-b act-b ffn-d) (swiglu-f32! gate-b 0 up-b 0 act-b 0 ffn-d))
+    (if geglu? (forward-geglu-f32! gate-b up-b act-b ffn-d) (swiglu-f32! gate-b 0 up-b 0 act-b 0 ffn-d))
     (matvec-f32! (layer-weights-w-down lw) act-b out-buf hdim ffn-d)))
 
 (def (forward-row-embed! m tok x)
@@ -646,7 +603,7 @@
         (f32vector-set! x i (fl* (f32vector-ref emb (fx+ eoff i)) esc))
         (lp (fx+ i 1))))))
 
-(def (forward-row-layer-attn-and-ffn-norm! m l lslot seq pos x xb xb2 capture-ssm-vec)
+(def (forward-row-layer-attn-and-ffn-norm! m l lslot seq pos x xb xb2 capture-ssm-vec (row-sc #f))
   (let* ((hdim (model-hidden-dim m))
          (sk   (model-state-kind m))
          (lw   (vector-ref (model-prop m 'layers) l)))
@@ -655,7 +612,7 @@
       ((fx= sk +state-mla-latent+) (%exec-mla-layer! m lw lslot seq pos xb xb2))
       ((fx= (layer-weights-kind lw) +layer-linear-ssm+)
        (%exec-ssm-layer! m lw lslot seq pos xb xb2 capture-ssm-vec))
-      (else (%exec-gqa-layer! m lw lslot seq pos x xb xb2)))
+      (else (%exec-gqa-layer! m lw lslot seq pos x xb xb2 row-sc)))
     (when (layer-weights-post-attn-norm lw)
       (rmsnorm-f32! xb2 0 (layer-weights-post-attn-norm lw) 0 xb2 0 hdim 1e-5))
     (axpy-f32! 1.0 xb2 0 x 0 hdim)
@@ -670,7 +627,7 @@
       (rmsnorm-f32! xb2 0 (layer-weights-post-ffn-norm lw) 0 xb2 0 hdim 1e-5))
     (axpy-f32! 1.0 xb2 0 x 0 hdim)))
 
-(def (forward-row-finalize-logits! m x xb mask-or-u64 want-logits?)
+(def (forward-row-finalize-logits! m x xb mask-or-u64 want-logits? (row-sc #f))
   (let ((hdim (model-hidden-dim m)) (vsz (model-vocab-size m)))
     (rmsnorm-f32! x 0 (model-prop m 'rms-final) 0 xb 0 hdim 1e-5)
     (let* ((vq-idx    (model-prop m 'vocab-quotient-index #f))
@@ -687,7 +644,9 @@
                            (+ (model-prop m 'vq-full-lmhead-bytes 0)
                               (vocab-quotient-step-result-full-lmhead-bytes vq-res)))
           (values tok-out #f 0))
-        (let ((logits (make-f32vector vsz 0.0)))
+        (let* ((reuse-lg? (and (not want-logits?) (forward-row-scratch? row-sc)))
+               (_ens      (when reuse-lg? (forward-row-scratch-ensure-logits! row-sc vsz)))
+               (logits    (if reuse-lg? (forward-row-scratch-logits row-sc) (make-f32vector vsz 0.0))))
           (matvec-f32! (model-prop m 'lm-head) xb logits vsz hdim)
           (when (vocab-quotient-index? vq-idx)
             (let ((full-b (* vsz hdim 4)))
@@ -696,7 +655,7 @@
           (when (fl> fcap 0.0)
             (let lp ((i 0))
               (when (fx< i vsz)
-                (f32vector-set! logits i (%softcap-f64 (f32vector-ref logits i) fcap))
+                (f32vector-set! logits i (forward-softcap-f64 (f32vector-ref logits i) fcap))
                 (lp (fx+ i 1)))))
           (let* ((fnv (fnv64-f32vector logits vsz))
                  (tok-out
@@ -718,7 +677,7 @@
                                 (lp (fx+ i 1) i v) (lp (fx+ i 1) best bv)))
                             (lp (fx+ i 1) best bv)))))
                      (else (let ((a (argmax-f32 logits 0 vsz))) (if (fx>= a 0) a 0))))))
-            (values tok-out logits fnv)))))))
+            (values tok-out (if reuse-lg? #f logits) fnv)))))))
 
 ;; ── Single-Row Deterministic Forward Pass (0-ULP B=1 == B=N!) ────────────────
 

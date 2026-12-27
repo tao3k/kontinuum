@@ -48,6 +48,7 @@
         batch-smp-parallel-waves
         batch-smp-pool-spawn-count
         batch-smp-pool-dispatch-count
+        batch-smp-scratch-reuse-hits
         batch-set-smp-workers!
         batch-attach-layer-tape-sink!
         batch-layer-tape-receipts
@@ -83,12 +84,15 @@
         0 0 0
         0 0
         0 0 #f 0 0
+        #f
         #f '()
         0 (model-n-layers model) 0
         #f 0 #f))))
 
 (def (batch-ctx-destroy! bc)
   (batch-smp-pool-destroy! bc)
+  (when (batch-context? bc)
+    (set! (batch-context-wave-scratch bc) #f))
   (void))
 
 (def (batch-ctx-tpb bc) (if (batch-context? bc) (batch-context-tpb bc) 16))

@@ -9,7 +9,7 @@
 ;;; directly to the REAL production Gerbil modules upgraded in the global
 ;;; zero-raw-box atomic-cell sweep:
 ;;;   - `runtime/continuation/features/dag-effects/effects.ss`
-;;;   - `runtime/inference-engine/dtype-bridge.ss`
+;;;   - `runtime/inference-engine/tensor-wire-codec.ss`
 ;;;   - `runtime/residency/features/oopp-effect-handlers/handlers.ss`
 ;;;   - `runtime/residency/features/oopp-effect-handlers/hybrid-wave.ss`
 ;;;   - `server/idwr-mesh/standard-serving-state.ss`
@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec)
 
 (include "itf-harness.ss")
 

@@ -24,7 +24,7 @@
                  weight-binding-entries-digest-fnv64)
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  platform-max-batch-cap)
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec)
 
 (export ;; Weight Binding Table (WBT)
         (struct-out wbt-entry)

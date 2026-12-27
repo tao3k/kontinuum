@@ -10,7 +10,7 @@
 
 (import :std/sync/atomic :std/encoding/json
         :tao3k/kontinuum/std/ops/binary-cursor-ops
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file host-storage-path-expand)

@@ -34,7 +34,7 @@
         (only-in :tao3k/kontinuum/std/protocols/objects clos-bump-epoch!)
         (only-in :tao3k/kontinuum/std/telemetry/objects
                  make-still-telemetry-sink telemetry-sink-slot-index telemetry-sink-record-slot!)
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos

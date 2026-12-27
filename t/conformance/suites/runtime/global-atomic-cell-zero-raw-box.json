@@ -4,7 +4,7 @@
   "main": "global_atomic_cell_zero_raw_box_safety_spec",
   "sources": [
     "runtime/continuation/features/dag-effects/effects.ss",
-    "runtime/inference-engine/dtype-bridge.ss"
+    "runtime/inference-engine/tensor-wire-codec.ss"
   ],
   "fault": {
     "anchor": "auxExecutions' = if (auxArmed) auxExecutions + 1 else auxExecutions,",

@@ -24,7 +24,7 @@
                  register-model-destroy-hook-cap!
                  invoke-model-load-hooks-capability!
                  invoke-model-destroy-hooks-capability!)
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?)
         :std/sync/atomic)
 

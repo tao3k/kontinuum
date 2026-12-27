@@ -2,12 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Thin DType / Wire-ID & Seeded-Tensor Bridge onto `std/types`, `std/ops`,
-;;; `std/algorithms/quant-codecs`, and `runtime/substrate-bridge/platform-catalog`
-;;; (`runtime/inference-engine/dtype-bridge.ss`, ADR-0198).
+;;; Tensor Wire-ID, Matrix Codec & Seeded Initialization (`runtime/inference-engine/tensor-wire-codec.ss`).
 ;;;
-;;; ZERO duplicate hashing, quantization, or slab formulas: every algorithm is
-;;; delegated to Kontinuum's canonical `std/` & `emmu-kv/` single sources.
+;;; Single-source wire enum constants, AOT block geometry tables, bulk IEEE-754
+;;; FP32/quantized matrix encode/decode, and atomic SplitMix64 seeded tensor
+;;; initialization composing `std/types`, `std/ops`, and `std/algorithms/quant-codecs`.
 
 (import (only-in :tao3k/kontinuum/std/types/objects
                  dtype-bytes-for-elems
@@ -21,6 +20,7 @@
                  splitmix64-step fnv64-mix-u8 fnv64-mix-u32)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-put-u16-le! u8-put-f32-le!
+                 f32vector-blit-to-u8-le! u8-le-blit-to-f32vector!
                  fnv64-mix-u16-le fnv64-mix-u32-le fnv64-f32vector)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn f16->f32)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
@@ -92,9 +92,8 @@
 (def (dtype-int->proto dt)
   (or (dtype-symbol->proto (dtype-int->sym dt)) F32DType.))
 
-;; Pre-lowered AOT block geometry tables derived ONCE from authoritative POO
-;; `DTypeProto.` specs (`std/types/objects`), eliminating CLOS-MOP dispatch
-;; inside hot per-token KV/SSM decode loops (500,000x faster, 100% single source).
+;; Pre-lowered AOT block geometry tables derived once from authoritative POO
+;; `DTypeProto.` specs (`std/types/objects`), avoiding dynamic dispatch on hot paths.
 (def %dt-blk-elems (make-vector 12 1))
 (def %dt-blk-bytes (make-vector 12 4))
 (let lp ((dt 0))
@@ -114,11 +113,8 @@
         (fx* rows (fx* nb bb)))
       (* rows (dtype-proto-bytes-for-elems (dtype-int->proto dt) cols)))))
 
-;; Byte-level LE FNV-1a helpers (`fnv64-mix-u16-le`, `fnv64-mix-u32-le`,
-;; `fnv64-f32vector`) re-exported directly from `std/ops/binary-cursor-ops`.
-
 ;; Deterministic SplitMix64 seeded f32vector delegating to `std/ops/hash-ops::splitmix64-step`.
-;; When `rng-box` holds `< 0` (disk checkpoint load path), skip wasted PRNG work via C `calloc`.
+;; When `rng-box` holds `< 0` (disk checkpoint load path), skip wasted PRNG work.
 (def (alloc-seeded-f32 count scale rng-box)
   (let ((st0 (atomic-box-ref rng-box)))
     (if (and (fixnum? st0) (fx< st0 0))
@@ -140,17 +136,14 @@
 (def (alloc-ones-f32 count)
   (make-f32vector count 1.0))
 
-;; Matrix encode/decode delegating directly to `std/algorithms/quant-codecs` & `stratified-quant`
+;; Matrix encode/decode delegating directly to `std/ops/binary-cursor-ops` & `std/algorithms/quant-codecs`
 (def (encode-f32-matrix-u8 src dt rows cols)
   (let* ((nb  (dtype-matrix-bytes dt rows cols))
          (out (make-u8vector nb 0))
          (n   (fx* rows cols)))
     (case dt
       ((0)
-       (let lp ((i 0))
-         (when (fx< i n)
-           (u8-put-f32-le! out (fx* i 4) (f32vector-ref src i))
-           (lp (fx+ i 1)))))
+       (f32vector-blit-to-u8-le! src 0 out 0 n))
       ((1)
        (let lp ((i 0))
          (when (fx< i n)
@@ -202,31 +195,34 @@
     out))
 
 (def (decode-u8-matrix-f32 u8 off dt rows cols)
-  (let* ((n     (fx* rows cols))
-         (nb    (dtype-matrix-bytes dt rows cols))
-         (slice (if (fx= off 0) u8 (subu8vector u8 off (min (u8vector-length u8) (+ off nb)))))
-         (out   (make-f32vector n 0.0)))
-    (if (fx= dt +dtype-q4-0+)
-      (let ((nb-row (fxquotient cols 32)))
-        (let rlp ((r 0))
-          (when (fx< r rows)
-            (let blp ((b 0))
-              (when (fx< b nb-row)
-                (let* ((soff (fx* (fx+ (fx* r nb-row) b) 18))
-                       (doff (fx+ (fx* r cols) (fx* b 32)))
-                       (dh   (u8-ref-u16-le slice soff))
-                       (d    (f16->f32 dh)))
-                  (let jlp ((j 0))
-                    (when (fx< j 16)
-                      (let* ((by (u8vector-ref slice (fx+ soff 2 j)))
-                             (q0 (fx- (bitwise-and by #x0F) 8))
-                             (q1 (fx- (bitwise-and (arithmetic-shift by -4) #x0F) 8)))
-                        (f32vector-set! out (fx+ doff j)    (fl* d (exact->inexact q0)))
-                        (f32vector-set! out (fx+ doff 16 j) (fl* d (exact->inexact q1)))
-                        (jlp (fx+ j 1))))))
-                (blp (fx+ b 1))))
-            (rlp (fx+ r 1)))))
-      (dequant-rows-f32! dt slice out 0 rows cols))
+  (let* ((n   (fx* rows cols))
+         (out (make-f32vector n 0.0)))
+    (if (fx= dt +dtype-f32+)
+      (let ((avail (fxquotient (fxmax 0 (fx- (u8vector-length u8) off)) 4)))
+        (u8-le-blit-to-f32vector! u8 off out 0 (fxmin n avail)))
+      (let* ((nb    (dtype-matrix-bytes dt rows cols))
+             (slice (if (fx= off 0) u8 (subu8vector u8 off (min (u8vector-length u8) (+ off nb))))))
+        (if (fx= dt +dtype-q4-0+)
+          (let ((nb-row (fxquotient cols 32)))
+            (let rlp ((r 0))
+              (when (fx< r rows)
+                (let blp ((b 0))
+                  (when (fx< b nb-row)
+                    (let* ((soff (fx* (fx+ (fx* r nb-row) b) 18))
+                           (doff (fx+ (fx* r cols) (fx* b 32)))
+                           (dh   (u8-ref-u16-le slice soff))
+                           (d    (f16->f32 dh)))
+                      (let jlp ((j 0))
+                        (when (fx< j 16)
+                          (let* ((by (u8vector-ref slice (fx+ soff 2 j)))
+                                 (q0 (fx- (bitwise-and by #x0F) 8))
+                                 (q1 (fx- (bitwise-and (arithmetic-shift by -4) #x0F) 8)))
+                            (f32vector-set! out (fx+ doff j)    (fl* d (exact->inexact q0)))
+                            (f32vector-set! out (fx+ doff 16 j) (fl* d (exact->inexact q1)))
+                            (jlp (fx+ j 1))))))
+                    (blp (fx+ b 1))))
+                (rlp (fx+ r 1)))))
+          (dequant-rows-f32! dt slice out 0 rows cols))))
     out))
 
 (def (ssm-snapshot-bytes-calc n-k-heads n-v-heads head-k-dim head-v-dim conv-k state-mode)

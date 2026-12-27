@@ -38,6 +38,8 @@
   pack-gpu-barrier-256b!
   tape-record-set-concurrent!
   ;; Little-Endian & Big-Endian u8vector readers/writers (`:std/vector/u8vector`)
+  host-little-endian?
+  f32vector-blit-to-u8-le! u8-le-blit-to-f32vector!
   u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le u8-ref-s32-le u8-ref-f32-le u8-ref-f64-le
   u8-put-u16-le! u8-put-u32-le! u8-put-u64-le! u8-put-s32-le! u8-put-f32-le! u8-put-f64-le!
   u8-ref-u16-be u8-ref-u32-be u8-ref-u64-be
@@ -122,6 +124,64 @@
 
 (def (u8-put-f64-le! (buf : :u8vector) (off : :fixnum) x)
   (u8vector-double-set! buf off (exact->inexact x) little))
+
+;; Runtime-verified native little-endian IEEE-754 f32vector layout probe.
+(def host-little-endian?
+  (let ((f (make-f32vector 1 1.0))
+        (u (make-u8vector 4 0)))
+    (##subu8vector-move! f 0 4 u 0)
+    (and (fx= (##u8vector-ref u 0) 0)
+         (fx= (##u8vector-ref u 1) 0)
+         (fx= (##u8vector-ref u 2) 128)
+         (fx= (##u8vector-ref u 3) 63))))
+
+;; Bounds-checked, endian-safe bulk IEEE-754 FP32 <-> little-endian u8vector transfer.
+;; Uses native byte-move on little-endian hosts and falls back to scalar LE codec on big-endian.
+(def (f32vector-blit-to-u8-le! (src : :f32vector) (src-f32-off : :fixnum)
+                               (dst : :u8vector) (dst-byte-off : :fixnum)
+                               (count : :fixnum)) => :void
+  (when (fx> count 0)
+    (let ((slen (f32vector-length src))
+          (dlen (##u8vector-length dst))
+          (nbytes (fx* count 4)))
+      (when (or (fx< src-f32-off 0) (fx< dst-byte-off 0)
+                (fx> (fx+ src-f32-off count) slen)
+                (fx> (fx+ dst-byte-off nbytes) dlen))
+        (error "binary-cursor: f32vector-blit-to-u8-le! out of bounds"
+               src-f32-off dst-byte-off count slen dlen))
+      (if host-little-endian?
+        (##subu8vector-move! src
+                             (##fxarithmetic-shift-left src-f32-off 2)
+                             (##fxarithmetic-shift-left (##fx+ src-f32-off count) 2)
+                             dst dst-byte-off)
+        (let lp ((k 0))
+          (when (##fx< k count)
+            (u8-put-f32-le! dst (##fx+ dst-byte-off (##fxarithmetic-shift-left k 2))
+                            (##f32vector-ref src (##fx+ src-f32-off k)))
+            (lp (##fx+ k 1)))))))
+  (void))
+
+(def (u8-le-blit-to-f32vector! (src : :u8vector) (src-byte-off : :fixnum)
+                               (dst : :f32vector) (dst-f32-off : :fixnum)
+                               (count : :fixnum)) => :void
+  (when (fx> count 0)
+    (let ((slen (##u8vector-length src))
+          (dlen (f32vector-length dst))
+          (nbytes (fx* count 4)))
+      (when (or (fx< src-byte-off 0) (fx< dst-f32-off 0)
+                (fx> (fx+ src-byte-off nbytes) slen)
+                (fx> (fx+ dst-f32-off count) dlen))
+        (error "binary-cursor: u8-le-blit-to-f32vector! out of bounds"
+               src-byte-off dst-f32-off count slen dlen))
+      (if host-little-endian?
+        (##subu8vector-move! src src-byte-off (##fx+ src-byte-off nbytes)
+                             dst (##fxarithmetic-shift-left dst-f32-off 2))
+        (let lp ((k 0))
+          (when (##fx< k count)
+            (##f32vector-set! dst (##fx+ dst-f32-off k)
+                              (u8-ref-f32-le src (##fx+ src-byte-off (##fxarithmetic-shift-left k 2))))
+            (lp (##fx+ k 1)))))))
+  (void))
 
 (def (u8-ref-u16-be (buf : :u8vector) (off : :fixnum))
   (u8vector-u16-ref buf off big))
@@ -418,6 +478,8 @@
   put-u32!:            u8-put-u32-le!
   put-u64!:            u8-put-u64-le!
   put-f32!:            u8-put-f32-le!
+  blit-f32-to-u8!:     f32vector-blit-to-u8-le!
+  blit-u8-to-f32!:     u8-le-blit-to-f32vector!
   read-cstr:           u8-read-cstr
   read-file:           read-file-u8-all
   read-head:           read-file-u8-prefix)
