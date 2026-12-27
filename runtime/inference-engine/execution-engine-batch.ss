@@ -9,10 +9,19 @@
 
 (import :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops
+                 dot-f32 axpy-f32! matvec-f32! softmax-f32!)
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
                  seq-edvm-manifold edvm-seq-manifold-dred-epoch
                  edvm-seq-manifold-plasticity-epoch edvm-seq-manifold-retracted-clause-mask
-                 edvm-seq-manifold-l0-tlb)
+                 edvm-seq-manifold-l0-tlb edvm-seq-manifold-moe-residency-bank
+                 edvm-manifold-observe-moe-experts!)
+        (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
+                 intent-moe-bank? intent-moe-bank-physical-slab-store
+                 intent-moe-coexist-prewave-sync! intent-moe-route-adaptive!
+                 intent-moe-unpin-experts!)
+        (only-in :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
+                 physical-elastic-moe-store? physical-elastic-moe-exec-expert-batch!)
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  l0-morphism-tlb? l0-morphism-tlb-lookup-and-run)
         (only-in :tao3k/kontinuum/runtime/edvm/oestm-single-flight
@@ -42,6 +51,8 @@
         batch-l0-short-circuits
         batch-sf-leader-waves
         batch-sf-coalesced-followers
+        batch-layer-major-waves
+        batch-prewave-syncs
         batch-set-layer-slice-plan!
         batch-ensure-spec-ssm-ring!
         batch-advise-spec-ssm-ring-idle!
@@ -64,6 +75,7 @@
    hidden-rows
    spec-op-dispatches looped-prelude-skips
    l0-short-circuits sf-leader-waves sf-coalesced-followers
+   layer-major-waves prewave-syncs
    slice-start slice-end slice-flags
    ssm-ring ssm-ring-cap ssm-capture?)
   transparent: #t
@@ -94,6 +106,7 @@
         hrows
         0 0
         0 0 0
+        0 0
         0 (model-n-layers model) 0
         #f 0 #f))))
 
@@ -147,6 +160,12 @@
 
 (def (batch-sf-coalesced-followers bc)
   (if (batch-context? bc) (batch-context-sf-coalesced-followers bc) 0))
+
+(def (batch-layer-major-waves bc)
+  (if (batch-context? bc) (batch-context-layer-major-waves bc) 0))
+
+(def (batch-prewave-syncs bc)
+  (if (batch-context? bc) (batch-context-prewave-syncs bc) 0))
 
 (def (batch-set-layer-slice-plan! bc start-l end-l flags)
   (when (batch-context? bc)
@@ -232,6 +251,269 @@
        (or (eq? (batch-row-seq r1) (batch-row-seq r2))
            (and (batch-row-read-only? r1) (batch-row-read-only? r2)))))
 
+(def (%rows-distinct-seqs? rows pend)
+  (let lp ((ps pend) (seen '()))
+    (if (null? ps)
+      #t
+      (let ((s (batch-row-seq (vector-ref rows (car ps)))))
+        (if (memq s seen) #f (lp (cdr ps) (cons s seen)))))))
+
+(def (%exec-dense-moe-expert-group! wg wu wd e xbs-vec gate-bs up-bs act-bs outs-vec g hdim moed act-fn)
+  (let ((go (fx* e moed hdim))
+        (do (fx* e hdim moed)))
+    (let rlp ((r 0))
+      (when (##fx< r moed)
+        (let ((ro (##fx+ go (##fx* r hdim))))
+          (let jlp ((j 0))
+            (when (##fx< j g)
+              (let ((xb (##vector-ref xbs-vec j)))
+                (##f32vector-set! (##vector-ref gate-bs j) r (dot-f32 wg ro xb 0 hdim))
+                (##f32vector-set! (##vector-ref up-bs   j) r (dot-f32 wu ro xb 0 hdim)))
+              (jlp (##fx+ j 1)))))
+        (rlp (##fx+ r 1))))
+    (let jlp ((j 0))
+      (when (##fx< j g)
+        (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed)
+        (jlp (##fx+ j 1))))
+    (let rlp ((r 0))
+      (when (##fx< r hdim)
+        (let ((ro (##fx+ do (##fx* r moed))))
+          (let jlp ((j 0))
+            (when (##fx< j g)
+              (##f32vector-set! (##vector-ref outs-vec j) r
+                                (dot-f32 wd ro (##vector-ref act-bs j) 0 moed))
+              (jlp (##fx+ j 1)))))
+        (rlp (##fx+ r 1))))))
+
+;; Layer-Major Expert-Grouped Batch Execution (`layer -> expert-group -> batch-rows`):
+;; Preserves 0-ULP bit-exact parity with serial B=1 by accumulating each row's active
+;; experts in exact `chosen` order while reading & decoding each shared expert's
+;; weights/exact-window slot ONCE across all co-routed rows in Layer `l`.
+(def (%exec-layer-major-batch! model bc rows pend m row-wl? sl-s sl-e nl-phys res lrows lfnv on-row-logits)
+  (let* ((hdim   (model-hidden-dim model))
+         (nexp   (model-n-routed-experts model))
+         (topk   (model-n-experts-per-tok model))
+         (moed   (model-prop model 'moe-ffn-dim 0))
+         (shd    (model-prop model 'shared-ffn-dim 0))
+         (sig?   (fx= (model-moe-routing-kind model) 1))
+         (lvec   (model-prop model 'layers))
+         (act-fn (forward-row-ffn-act-fn model))
+         (hrows  (batch-context-hidden-rows bc))
+         (p-idxs (list->vector pend))
+         (xb-v   (make-vector m #f))
+         (xb2-v  (make-vector m #f))
+         (rlog-v (and (> nexp 0) (make-vector m #f)))
+         (rscr-v (and (> nexp 0) (make-vector m #f)))
+         (gate-v (and (> nexp 0) (make-vector m #f)))
+         (up-v   (and (> nexp 0) (make-vector m #f)))
+         (act-v  (and (> nexp 0) (make-vector m #f)))
+         (gxbs   (and (> nexp 0) (make-vector m #f)))
+         (gouts  (and (> nexp 0) (make-vector m #f)))
+         (syncs  0))
+    ;; 1. Single prewave coexistence sync per distinct `intent-moe-bank` across the whole wave.
+    (let slp ((p 0) (seen '()))
+      (when (fx< p m)
+        (let* ((idx (vector-ref p-idxs p))
+               (r   (vector-ref rows idx))
+               (mf  (seq-edvm-manifold (batch-row-seq r)))
+               (bk  (and mf (edvm-seq-manifold-moe-residency-bank mf))))
+          (vector-set! xb-v  p (make-f32vector hdim 0.0))
+          (vector-set! xb2-v p (make-f32vector hdim 0.0))
+          (when (> nexp 0)
+            (vector-set! rlog-v p (make-f32vector nexp 0.0))
+            (vector-set! rscr-v p (make-f32vector nexp 0.0))
+            (vector-set! gate-v p (make-f32vector moed 0.0))
+            (vector-set! up-v   p (make-f32vector moed 0.0))
+            (vector-set! act-v  p (make-f32vector moed 0.0)))
+          (if (and (intent-moe-bank? bk) (not (memq bk seen)))
+            (begin
+              (intent-moe-coexist-prewave-sync! bk)
+              (set! syncs (fx+ syncs 1))
+              (slp (fx+ p 1) (cons bk seen)))
+            (slp (fx+ p 1) seen)))))
+    (set! (batch-context-layer-major-waves bc) (fx+ (batch-context-layer-major-waves bc) 1))
+    (set! (batch-context-prewave-syncs bc) (fx+ (batch-context-prewave-syncs bc) syncs))
+    ;; 2. Embedding lookup once when slice starts at layer 0.
+    (when (fx= sl-s 0)
+      (let elp ((p 0))
+        (when (fx< p m)
+          (let* ((idx (vector-ref p-idxs p))
+                 (r   (vector-ref rows idx)))
+            (forward-row-embed! model (batch-row-tok r) (vector-ref hrows idx)))
+          (elp (fx+ p 1)))))
+    ;; 3. Layer-major loop `l = sl-s .. sl-e - 1`.
+    (let llp ((l sl-s))
+      (when (fx< l sl-e)
+        (let ((lw (vector-ref lvec l)))
+          ;; 3a. Attention/SSM + Post-Attn Residual + FFN RMSNorm across all m rows.
+          (let alp ((p 0))
+            (when (fx< p m)
+              (let* ((idx (vector-ref p-idxs p))
+                     (r   (vector-ref rows idx)))
+                (forward-row-layer-attn-and-ffn-norm!
+                  model l l (batch-row-seq r) (batch-row-pos r)
+                  (vector-ref hrows idx) (vector-ref xb-v p) (vector-ref xb2-v p) #f))
+              (alp (fx+ p 1))))
+          ;; 3b. Zero FFN outputs and execute Dense FFN or Expert-Grouped Multi-Row MoE.
+          (let zlp ((p 0))
+            (when (fx< p m)
+              (let ((ob (vector-ref xb2-v p)))
+                (let clp ((k 0)) (when (##fx< k hdim) (##f32vector-set! ob k 0.0) (clp (##fx+ k 1)))))
+              (zlp (fx+ p 1))))
+          (if (fx<= nexp 0)
+            (let dlp ((p 0))
+              (when (fx< p m)
+                (forward-row-exec-dense-ffn! model lw (vector-ref xb-v p) (vector-ref xb2-v p))
+                (dlp (fx+ p 1))))
+            (let ((row-chosen (make-vector m '()))
+                  (row-wsum   (make-f64vector m 1.0))
+                  (row-pinned (make-vector m '()))
+                  (row-banks  (make-vector m #f))
+                  (row-eouts  (make-vector m #f))
+                  (rbias      (layer-weights-moe-router-bias lw))
+                  (groups     '()))
+              ;; Route every row in Layer `l` and group co-routed rows by `(pstore, bank, gram?, eid)`.
+              (let rlp ((p 0))
+                (when (fx< p m)
+                  (let* ((idx     (vector-ref p-idxs p))
+                         (r       (vector-ref rows idx))
+                         (seq     (batch-row-seq r))
+                         (gram?   (not (%row-unmasked? (batch-row-mask r))))
+                         (xb      (vector-ref xb-v p))
+                         (rlogits (vector-ref rlog-v p))
+                         (rscores (vector-ref rscr-v p))
+                         (mf      (seq-edvm-manifold seq))
+                         (bk      (and mf (edvm-seq-manifold-moe-residency-bank mf)))
+                         (ps      (and (intent-moe-bank? bk) (intent-moe-bank-physical-slab-store bk))))
+                    (vector-set! row-banks p bk)
+                    (matvec-f32! (layer-weights-moe-router lw) xb rlogits nexp hdim)
+                    (if sig?
+                      (let sl ((e 0))
+                        (when (fx< e nexp)
+                          (f32vector-set! rscores e (fl+ (forward-row-sigmoid-f64 (f32vector-ref rlogits e))
+                                                         (if rbias (f32vector-ref rbias e) 0.0)))
+                          (sl (fx+ e 1))))
+                      (softmax-f32! rlogits 0 rscores 0 nexp))
+                    (let-values (((chosen pinned)
+                                  (if (intent-moe-bank? bk)
+                                    (intent-moe-route-adaptive! bk l rscores nexp topk gram?)
+                                    (values
+                                      (let kl ((k 0) (picked '()))
+                                        (if (fx>= k topk) (reverse picked)
+                                          (let fb ((e 0) (bi -1) (bv -inf.0))
+                                            (if (fx>= e nexp) (kl (fx+ k 1) (cons bi picked))
+                                              (let ((sc (f32vector-ref rscores e)))
+                                                (if (and (not (memv e picked)) (or (fx< bi 0) (fl> sc bv)))
+                                                  (fb (fx+ e 1) e sc) (fb (fx+ e 1) bi bv)))))))
+                                      '()))))
+                      (when mf (edvm-manifold-observe-moe-experts! mf l chosen))
+                      (let* ((klen (length chosen))
+                             (eo   (make-vector klen #f))
+                             (ws   (let sl ((es chosen) (s 0.0))
+                                     (if (null? es) (if (fl> s 0.0) s 1.0)
+                                       (sl (cdr es) (fl+ s (f32vector-ref rscores (car es))))))))
+                        (vector-set! row-chosen p chosen)
+                        (f64vector-set! row-wsum p ws)
+                        (vector-set! row-pinned p pinned)
+                        (vector-set! row-eouts p eo)
+                        (let gl ((es chosen) (ki 0))
+                          (when (pair? es)
+                            (let* ((eid (car es))
+                                   (ob  (make-f32vector hdim 0.0)))
+                              (vector-set! eo ki ob)
+                              (let find-g ((gs groups))
+                                (if (null? gs)
+                                  (set! groups (cons (list ps bk gram? eid (list (cons p ob))) groups))
+                                  (let ((g (car gs)))
+                                    (if (and (eq? (car g) ps) (eq? (cadr g) bk)
+                                             (eq? (caddr g) gram?) (fx= (cadddr g) eid))
+                                      (set-car! (cddddr g) (cons (cons p ob) (car (cddddr g))))
+                                      (find-g (cdr gs))))))
+                              (gl (cdr es) (fx+ ki 1))))))))
+                  (rlp (fx+ p 1))))
+              ;; Execute each unique `(pstore, bank, gram?, eid)` group ONCE across all co-routed rows.
+              (try
+                (for-each
+                  (lambda (g)
+                    (let* ((ps      (car g))
+                           (bk      (cadr g))
+                           (gram?   (caddr g))
+                           (eid     (cadddr g))
+                           (members (reverse (car (cddddr g))))
+                           (gsz     (length members)))
+                      (let fill ((ms members) (j 0))
+                        (when (pair? ms)
+                          (vector-set! gxbs  j (vector-ref xb-v (caar ms)))
+                          (vector-set! gouts j (cdar ms))
+                          (fill (cdr ms) (fx+ j 1))))
+                      (if (physical-elastic-moe-store? ps)
+                        (physical-elastic-moe-exec-expert-batch!
+                          ps bk l eid gxbs gate-v up-v act-v gouts gsz act-fn gram?)
+                        (%exec-dense-moe-expert-group!
+                          (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
+                          (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz
+                          hdim moed act-fn))))
+                  (reverse groups))
+                ;; Accumulate each row's expert outputs in EXACT `chosen` order (0-ULP parity with B=1!).
+                (let alp ((p 0))
+                  (when (fx< p m)
+                    (let ((chosen  (vector-ref row-chosen p))
+                          (rscores (vector-ref rscr-v p))
+                          (ws      (f64vector-ref row-wsum p))
+                          (eo      (vector-ref row-eouts p))
+                          (out-b   (vector-ref xb2-v p)))
+                      (let kl ((es chosen) (ki 0))
+                        (when (pair? es)
+                          (let ((wt (fl/ (f32vector-ref rscores (car es)) ws)))
+                            (axpy-f32! wt (vector-ref eo ki) 0 out-b 0 hdim))
+                          (kl (cdr es) (fx+ ki 1)))))
+                    (alp (fx+ p 1))))
+                ;; Optional shared expert across all m rows.
+                (when (and (> shd 0) (layer-weights-moe-sh-gate lw))
+                  (let ((sg (make-f32vector shd 0.0)) (su (make-f32vector shd 0.0))
+                        (sa (make-f32vector shd 0.0)) (so (make-f32vector hdim 0.0)))
+                    (let slp ((p 0))
+                      (when (fx< p m)
+                        (let ((xb (vector-ref xb-v p)))
+                          (matvec-f32! (layer-weights-moe-sh-gate lw) xb sg shd hdim)
+                          (matvec-f32! (layer-weights-moe-sh-up lw)   xb su shd hdim)
+                          (act-fn sg su sa shd)
+                          (matvec-f32! (layer-weights-moe-sh-down lw) sa so hdim shd)
+                          (axpy-f32! 1.0 so 0 (vector-ref xb2-v p) 0 hdim))
+                        (slp (fx+ p 1))))))
+                (finally
+                  (let ulp ((p 0))
+                    (when (fx< p m)
+                      (let ((bk (vector-ref row-banks p))
+                            (pn (vector-ref row-pinned p)))
+                        (when (and (intent-moe-bank? bk) (not (null? pn)))
+                          (intent-moe-unpin-experts! bk l pn)))
+                      (ulp (fx+ p 1))))))))
+          ;; 3c. Plasticity cone epilogue + Post-FFN norm + Residual add across all m rows.
+          (let elp ((p 0))
+            (when (fx< p m)
+              (let* ((idx (vector-ref p-idxs p))
+                     (r   (vector-ref rows idx)))
+                (forward-row-layer-ffn-epilogue!
+                  model l (batch-row-seq r) (vector-ref xb-v p) (vector-ref xb2-v p) (vector-ref hrows idx)))
+              (elp (fx+ p 1)))))
+        (llp (fx+ l 1))))
+    ;; 4. Finalize norm + LM-Head when final physical layer was included.
+    (when (fx>= sl-e nl-phys)
+      (let flp ((p 0))
+        (when (fx< p m)
+          (let* ((idx (vector-ref p-idxs p))
+                 (r   (vector-ref rows idx)))
+            (let-values (((nt logits fnv)
+                          (forward-row-finalize-logits!
+                            model (vector-ref hrows idx) (vector-ref xb-v p)
+                            (batch-row-mask r) (vector-ref row-wl? idx))))
+              (s32vector-set! res idx nt)
+              (vector-set! lrows idx logits)
+              (u64vector-set! lfnv idx fnv)
+              (when (procedure? on-row-logits) (on-row-logits idx logits fnv))))
+          (flp (fx+ p 1)))))))
+
 (def (batch-exec-rows-core! model bc compute-logits on-row-logits)
   (let* ((n       (batch-context-count bc))
          (rows    (batch-context-rows bc))
@@ -311,27 +593,33 @@
                         (flp (cdr ls))))))))
             pend)
           (if (not has-dup?)
-            ;; Zero-overhead direct execution when all rows are distinct
-            (for-each
-              (lambda (i)
-                (let* ((r    (vector-ref rows i))
-                       (cvec (and cap? (< i (batch-context-ssm-ring-cap bc))
-                                  (let ((v (make-vector (max 1 nl) #f)))
-                                    (vector-set! (batch-context-ssm-ring bc) i v)
-                                    v)))
-                       (wl?  (vector-ref row-wl? i))
-                       (hbuf (vector-ref (batch-context-hidden-rows bc) i)))
-                  (let-values (((nt logits fnv)
-                                (forward-row-step! model (batch-row-seq r) (batch-row-pos r)
-                                                   (batch-row-tok r) (batch-row-mask r)
-                                                   wl? sl-s sl-e cvec hbuf)))
-                    (when (fx>= sl-e nl-phys)
-                      (s32vector-set! res i nt)
-                      (vector-set! lrows i logits)
-                      (u64vector-set! lfnv i fnv)
-                      (when (procedure? on-row-logits)
-                        (on-row-logits i logits fnv))))))
-              pend)
+            ;; Layer-major expert-grouped execution for eligible B > 1 distinct-sequence batches;
+            ;; falls back seamlessly to direct row-stepping for B = 1, SSM capture, looped models,
+            ;; or multi-row batches sharing a sequence object.
+            (if (and (fx> m 1) (not cap?) (fx> sl-e sl-s)
+                     (not (and (model-prop model 'loop-adapter #f) (> (model-loop-passes model) 1)))
+                     (%rows-distinct-seqs? rows pend))
+              (%exec-layer-major-batch! model bc rows pend m row-wl? sl-s sl-e nl-phys res lrows lfnv on-row-logits)
+              (for-each
+                (lambda (i)
+                  (let* ((r    (vector-ref rows i))
+                         (cvec (and cap? (< i (batch-context-ssm-ring-cap bc))
+                                    (let ((v (make-vector (max 1 nl) #f)))
+                                      (vector-set! (batch-context-ssm-ring bc) i v)
+                                      v)))
+                         (wl?  (vector-ref row-wl? i))
+                         (hbuf (vector-ref (batch-context-hidden-rows bc) i)))
+                    (let-values (((nt logits fnv)
+                                  (forward-row-step! model (batch-row-seq r) (batch-row-pos r)
+                                                     (batch-row-tok r) (batch-row-mask r)
+                                                     wl? sl-s sl-e cvec hbuf)))
+                      (when (fx>= sl-e nl-phys)
+                        (s32vector-set! res i nt)
+                        (vector-set! lrows i logits)
+                        (u64vector-set! lfnv i fnv)
+                        (when (procedure? on-row-logits)
+                          (on-row-logits i logits fnv))))))
+                pend))
             ;; Live `SRFI-226` Single-Flight Coalescer with Linear Exact-Once DMA Custody
             (let* ((pool (linear-dma-pool-create (fxmax 1 next-g)))
                    (wbytes (fxmax 64 (model-kv-block-bytes model)))

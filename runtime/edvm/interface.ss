@@ -249,6 +249,7 @@
           dequant-q2-eora-matrix-f32
           q2-eora-matvec-scalar-ref-f32!
           q2-eora-matvec-f32!
+          q2-eora-matvec-batch-f32!
           elastic-slab-backend-tile-width
           elastic-slab-plan-gpu-dispatch
           elastic-slab-pack-gpu-dispatch-256b!
@@ -271,6 +272,7 @@
           physical-elastic-moe-pack-gpu-dispatch-256b!
           physical-elastic-moe-pack-layer-tape-256b!
           physical-elastic-moe-exec-expert!
+          physical-elastic-moe-exec-expert-batch!
           physical-elastic-moe-store-stats)
         (export-impl-slots ms.
           create-edvm-seq-manifold

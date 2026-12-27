@@ -52,7 +52,9 @@
   physical-elastic-moe-plan-gpu-dispatch
   physical-elastic-moe-pack-gpu-dispatch-256b!
   physical-elastic-moe-pack-layer-tape-256b!
-  physical-elastic-moe-exec-expert! physical-elastic-moe-store-stats)
+  physical-elastic-moe-exec-expert!
+  physical-elastic-moe-exec-expert-batch!
+  physical-elastic-moe-store-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -564,7 +566,8 @@
 
 (def (physical-elastic-moe-plan-gpu-dispatch (store : physical-elastic-moe-store) (bank : intent-moe-bank)
                                              (layer : :fixnum) (eid : :fixnum)
-                                             (backend : :symbol) (grammar-constrained? : :boolean))
+                                             (backend : :symbol) (grammar-constrained? : :boolean)
+                                             group-size: (group-size 1))
   => elastic-gpu-dispatch-plan
   (let* ((sl     (physical-elastic-moe-slab-ref store layer eid))
          (bslot  (intent-moe-slot-ref bank layer eid))
@@ -572,44 +575,66 @@
          (exact? (intent-moe-bank-exact-lossless? bank)))
     (using (st store :- physical-elastic-moe-store)
       (if (not sl)
-        (elastic-slab-plan-gpu-dispatch backend tier st.moed st.hdim 0 exact? grammar-constrained? #f)
+        (elastic-slab-plan-gpu-dispatch backend tier st.moed st.hdim 0 exact? grammar-constrained? #f group-size: group-size)
         (using (s sl :- physical-expert-slab)
           (let* ((q2-ok? (if (or (eq? tier 'q2-eora) (eq? tier 'q2-warm))
                            (and (q2-eora-matrix? s.q2-gate) (q2-eora-matrix? s.q2-up) (q2-eora-matrix? s.q2-down)
-                                (verify-q2-eora-matrix-seal? s.q2-gate)
-                                (verify-q2-eora-matrix-seal? s.q2-up)
-                                (verify-q2-eora-matrix-seal? s.q2-down))
-                           #t))
+                                (verify-q2-eora-matrix-seal? s.q2-gate) (verify-q2-eora-matrix-seal? s.q2-up)
+                                (verify-q2-eora-matrix-seal? s.q2-down)) #t))
                  (rk     (if (q2-eora-matrix? s.q2-gate) (q2-eora-matrix-rank s.q2-gate) 0)))
-            (elastic-slab-plan-gpu-dispatch backend tier st.moed st.hdim rk
-                                            exact? grammar-constrained? (and s.seal-valid? q2-ok?))))))))
+            (elastic-slab-plan-gpu-dispatch backend tier st.moed st.hdim rk exact? grammar-constrained?
+                                            (and s.seal-valid? q2-ok?) group-size: group-size)))))))
 
 (def (physical-elastic-moe-pack-gpu-dispatch-256b!
-       (store : physical-elastic-moe-store) (bank : intent-moe-bank)
-       (layer : :fixnum) (eid : :fixnum) (backend : :symbol) (grammar-constrained? : :boolean)
-       (tape : :u8vector) (rec-idx : :fixnum) (pso-main : :fixnum) (pso-eora : :fixnum)
-       (buf-weights : :fixnum) (buf-x : :fixnum) (buf-out : :fixnum)
-       (buf-eora-u : :fixnum) (buf-eora-v : :fixnum)) => :fixnum
-  (let ((plan (physical-elastic-moe-plan-gpu-dispatch store bank layer eid backend grammar-constrained?)))
-    (elastic-slab-pack-gpu-dispatch-256b!
-      plan tape rec-idx pso-main pso-eora buf-weights buf-x buf-out buf-eora-u buf-eora-v
-      layer: layer eid: eid)))
+       (store : physical-elastic-moe-store) (bank : intent-moe-bank) (layer : :fixnum) (eid : :fixnum)
+       (backend : :symbol) (grammar-constrained? : :boolean) (tape : :u8vector) (rec-idx : :fixnum)
+       (pso-main : :fixnum) (pso-eora : :fixnum) (buf-weights : :fixnum) (buf-x : :fixnum)
+       (buf-out : :fixnum) (buf-eora-u : :fixnum) (buf-eora-v : :fixnum) group-size: (group-size 1)) => :fixnum
+  (let ((plan (physical-elastic-moe-plan-gpu-dispatch store bank layer eid backend grammar-constrained? group-size: group-size)))
+    (elastic-slab-pack-gpu-dispatch-256b! plan tape rec-idx pso-main pso-eora buf-weights buf-x buf-out buf-eora-u buf-eora-v layer: layer eid: eid)))
 
 (def (physical-elastic-moe-pack-layer-tape-256b!
-       (store : physical-elastic-moe-store) (bank : intent-moe-bank)
-       (layer : :fixnum) (chosen-eids : :list) (backend : :symbol) (grammar-constrained? : :boolean)
-       (tape : :u8vector) (base-rec-idx : :fixnum) (max-records : :fixnum)
-       (pso-main : :fixnum) (pso-eora : :fixnum)
-       (buf-weights-fn : :procedure) (buf-x : :fixnum) (buf-out : :fixnum)
-       (buf-eora-u-fn : :procedure) (buf-eora-v-fn : :procedure))
-  => elastic-layer-moe-tape-receipt
-  (let ((plans (map (lambda (eid)
-                      (physical-elastic-moe-plan-gpu-dispatch
-                        store bank layer eid backend grammar-constrained?))
-                    chosen-eids)))
-    (elastic-slab-pack-layer-moe-tape-256b!
-      backend layer chosen-eids plans tape base-rec-idx max-records
-      pso-main pso-eora buf-weights-fn buf-x buf-out buf-eora-u-fn buf-eora-v-fn)))
+       (store : physical-elastic-moe-store) (bank : intent-moe-bank) (layer : :fixnum) (chosen-eids : :list)
+       (backend : :symbol) (grammar-constrained? : :boolean) (tape : :u8vector) (base-rec-idx : :fixnum)
+       (max-records : :fixnum) (pso-main : :fixnum) (pso-eora : :fixnum) (buf-weights-fn : :procedure)
+       (buf-x : :fixnum) (buf-out : :fixnum) (buf-eora-u-fn : :procedure) (buf-eora-v-fn : :procedure)
+       group-sizes: (group-sizes #f)) => elastic-layer-moe-tape-receipt
+  (let ((plans (cond
+                 ((not (list? group-sizes))
+                  (map (lambda (eid) (physical-elastic-moe-plan-gpu-dispatch store bank layer eid backend grammar-constrained? group-size: 1)) chosen-eids))
+                 ((fx= (length group-sizes) (length chosen-eids))
+                  (map (lambda (eid gs) (physical-elastic-moe-plan-gpu-dispatch store bank layer eid backend grammar-constrained? group-size: gs)) chosen-eids group-sizes))
+                 (else '()))))
+    (elastic-slab-pack-layer-moe-tape-256b! backend layer chosen-eids plans tape base-rec-idx max-records
+                                            pso-main pso-eora buf-weights-fn buf-x buf-out buf-eora-u-fn buf-eora-v-fn)))
+
+(def (%exec-exact-f32-expert-batch! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
+                                    (xbs-vec : :vector) (gate-bs : :vector) (up-bs : :vector)
+                                    (act-bs : :vector) (outs-vec : :vector) (m : :fixnum)
+                                    (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)) => :void
+  (let rlp ((r 0))
+    (when (##fx< r moed)
+      (let ((ro (##fx* r hdim)))
+        (let jlp ((j 0))
+          (when (##fx< j m)
+            (let ((xb (##vector-ref xbs-vec j)))
+              (##f32vector-set! (##vector-ref gate-bs j) r (dot-f32 wg ro xb 0 hdim))
+              (##f32vector-set! (##vector-ref up-bs   j) r (dot-f32 wu ro xb 0 hdim)))
+            (jlp (##fx+ j 1)))))
+      (rlp (##fx+ r 1))))
+  (let jlp ((j 0))
+    (when (##fx< j m)
+      (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed)
+      (jlp (##fx+ j 1))))
+  (let rlp ((r 0))
+    (when (##fx< r hdim)
+      (let ((ro (##fx* r moed)))
+        (let jlp ((j 0))
+          (when (##fx< j m)
+            (##f32vector-set! (##vector-ref outs-vec j) r (dot-f32 wd ro (##vector-ref act-bs j) 0 moed))
+            (jlp (##fx+ j 1)))))
+      (rlp (##fx+ r 1))))
+  (void))
 
 (def (%exec-exact-f32-expert! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
                               (xb : :f32vector) (gate-b : :f32vector) (up-b : :f32vector)
@@ -617,8 +642,9 @@
                               (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)) => :void
   (let rlp ((r 0))
     (when (##fx< r moed)
-      (##f32vector-set! gate-b r (dot-f32 wg (##fx* r hdim) xb 0 hdim))
-      (##f32vector-set! up-b   r (dot-f32 wu (##fx* r hdim) xb 0 hdim))
+      (let ((ro (##fx* r hdim)))
+        (##f32vector-set! gate-b r (dot-f32 wg ro xb 0 hdim))
+        (##f32vector-set! up-b   r (dot-f32 wu ro xb 0 hdim)))
       (rlp (##fx+ r 1))))
   (act-fn gate-b up-b act-b moed)
   (let rlp ((r 0))
@@ -627,26 +653,62 @@
       (rlp (##fx+ r 1))))
   (void))
 
+(def (%slab-select-verified-path (bank : intent-moe-bank) (sl : physical-expert-slab)
+                                 (layer : :fixnum) (eid : :fixnum) (grammar-constrained? : :boolean)) => :symbol
+  (let* ((bslot (intent-moe-slot-ref bank layer eid))
+         (tier  (if bslot (intent-moe-slot-tier bslot) 'cold-unloaded)))
+    (using (s sl :- physical-expert-slab)
+      (let ((q2-ok? (if (or (eq? tier 'q2-eora) (eq? tier 'q2-warm))
+                      (and (q2-eora-matrix? s.q2-gate) (q2-eora-matrix? s.q2-up) (q2-eora-matrix? s.q2-down)
+                           (verify-q2-eora-matrix-seal? s.q2-gate) (verify-q2-eora-matrix-seal? s.q2-up)
+                           (verify-q2-eora-matrix-seal? s.q2-down))
+                      #t)))
+        (elastic-slab-select-exec-path tier (intent-moe-bank-exact-lossless? bank)
+                                       grammar-constrained? (and s.seal-valid? q2-ok?))))))
+
+(def (%resolve-exact-f32-weights! (store : physical-elastic-moe-store) (sl : physical-expert-slab)
+                                  (layer : :fixnum) (eid : :fixnum) (m : :fixnum))
+  (using (st store :- physical-elastic-moe-store)
+    (using (s sl :- physical-expert-slab)
+      (if (and (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))
+        (values s.hot-gate s.hot-up s.hot-down)
+        (let ((hit (%exact-window-lookup store sl)))
+          (if hit
+            (begin
+              (when (fx> m 1) (set! st.exact-window-hits (fx+ st.exact-window-hits (fx- m 1))))
+              (using (w hit :- exact-window-slot) (values w.gate w.up w.down)))
+            (begin
+              (set! st.exact-window-misses (fx+ st.exact-window-misses 1))
+              (when (fx> m 1) (set! st.exact-window-hits (fx+ st.exact-window-hits (fx- m 1))))
+              (set! s.exact-access-count (fx+ s.exact-access-count m))
+              (let ((vic (and (fx> st.exact-window-cap 0)
+                              (%exact-window-select-victim store s.exact-access-count))))
+                (if vic
+                  (using (v vic :- exact-window-slot)
+                    (set! v.valid? #f)
+                    (unless (%read-expert-cold-into! store sl v.gate v.up v.down)
+                      (physical-elastic-moe-exact-window-invalidate! store layer eid)
+                      (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid))
+                    (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+                    (set! v.layer s.layer) (set! v.eid s.eid) (set! v.generation s.generation)
+                    (set! v.seal-u64 s.cold-seal-u64) (set! v.lru-tick st.exact-window-tick)
+                    (set! v.access-count s.exact-access-count) (set! v.valid? #t)
+                    (values v.gate v.up v.down))
+                  (begin
+                    (unless (%read-expert-cold-into! store sl st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down)
+                      (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid))
+                    (values st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down)))))))))))
+
 (def (physical-elastic-moe-exec-expert! (store : physical-elastic-moe-store) (bank : intent-moe-bank)
                                         (layer : :fixnum) (eid : :fixnum)
                                         (xb : :f32vector) (gate-b : :f32vector) (up-b : :f32vector)
                                         (act-b : :f32vector) (tmp-o : :f32vector)
                                         (act-fn : :procedure) (grammar-constrained? : :boolean)) => :symbol
-  (let* ((sl    (physical-elastic-moe-slab-ref store layer eid))
-         (bslot (intent-moe-slot-ref bank layer eid))
-         (tier  (if bslot (intent-moe-slot-tier bslot) 'cold-unloaded))
-         (exact? (intent-moe-bank-exact-lossless? bank)))
-    (if (not sl)
-      'fail-closed
+  (let ((sl (physical-elastic-moe-slab-ref store layer eid)))
+    (if (not sl) 'fail-closed
       (using (st store :- physical-elastic-moe-store)
         (using (s sl :- physical-expert-slab)
-          (let* ((q2-ok? (if (or (eq? tier 'q2-eora) (eq? tier 'q2-warm))
-                           (and (q2-eora-matrix? s.q2-gate) (q2-eora-matrix? s.q2-up) (q2-eora-matrix? s.q2-down)
-                                (verify-q2-eora-matrix-seal? s.q2-gate)
-                                (verify-q2-eora-matrix-seal? s.q2-up)
-                                (verify-q2-eora-matrix-seal? s.q2-down))
-                           #t))
-                 (path   (elastic-slab-select-exec-path tier exact? grammar-constrained? (and s.seal-valid? q2-ok?))))
+          (let ((path (%slab-select-verified-path bank sl layer eid grammar-constrained?)))
             (cond
               ((eq? path 'fail-closed)
                (set! st.seal-rejects (fx+ st.seal-rejects 1)) (%elastic-slab-tel! 6 1)
@@ -662,67 +724,65 @@
                path)
               (else
                (set! st.exact-fp32-execs (fx+ st.exact-fp32-execs 1)) (%elastic-slab-tel! 4 1)
-               (if (and (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))
-                 (%exec-exact-f32-expert! s.hot-gate s.hot-up s.hot-down
-                                          xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn)
-                 (let ((hit (%exact-window-lookup store sl)))
-                   (if hit
-                     (using (w hit :- exact-window-slot)
-                       (%exec-exact-f32-expert! w.gate w.up w.down
-                                                xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))
-                     (begin
-                       (set! st.exact-window-misses (fx+ st.exact-window-misses 1))
-                       (set! s.exact-access-count (fx+ s.exact-access-count 1))
-                       (let ((vic (and (fx> st.exact-window-cap 0)
-                                       (%exact-window-select-victim store s.exact-access-count))))
-                         (if vic
-                           (using (v vic :- exact-window-slot)
-                             (set! v.valid? #f)
-                             (if (not (%read-expert-cold-into! store sl v.gate v.up v.down))
-                               (begin
-                                 (physical-elastic-moe-exact-window-invalidate! store layer eid)
-                                 (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid))
-                               (begin
-                                 (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
-                                 (set! v.layer s.layer)
-                                 (set! v.eid s.eid)
-                                 (set! v.generation s.generation)
-                                 (set! v.seal-u64 s.cold-seal-u64)
-                                 (set! v.lru-tick st.exact-window-tick)
-                                 (set! v.access-count s.exact-access-count)
-                                 (set! v.valid? #t)
-                                 (%exec-exact-f32-expert! v.gate v.up v.down
-                                                          xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))))
-                           (if (not (%read-expert-cold-into! store sl
-                                                             st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down))
-                             (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid)
-                             (%exec-exact-f32-expert! st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down
-                                                      xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))))))))
+               (let-values (((wg wu wd) (%resolve-exact-f32-weights! store sl layer eid 1)))
+                 (%exec-exact-f32-expert! wg wu wd xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))
                'exact-fp32))))))))
+
+(def (physical-elastic-moe-exec-expert-batch! (store : physical-elastic-moe-store) (bank : intent-moe-bank)
+                                              (layer : :fixnum) (eid : :fixnum)
+                                              (xbs-vec : :vector) (gate-bs : :vector) (up-bs : :vector)
+                                              (act-bs : :vector) (outs-vec : :vector) (m : :fixnum)
+                                              (act-fn : :procedure) (grammar-constrained? : :boolean)) => :symbol
+  (cond
+    ((fx<= m 0) 'empty)
+    ((fx= m 1)
+     (physical-elastic-moe-exec-expert! store bank layer eid (vector-ref xbs-vec 0) (vector-ref gate-bs 0)
+                                        (vector-ref up-bs 0) (vector-ref act-bs 0) (vector-ref outs-vec 0)
+                                        act-fn grammar-constrained?))
+    (else
+     (let ((sl (physical-elastic-moe-slab-ref store layer eid)))
+       (if (not sl) 'fail-closed
+         (using (st store :- physical-elastic-moe-store)
+           (using (s sl :- physical-expert-slab)
+             (let ((path (%slab-select-verified-path bank sl layer eid grammar-constrained?)))
+               (cond
+                 ((eq? path 'fail-closed)
+                  (set! st.seal-rejects (fx+ st.seal-rejects 1)) (%elastic-slab-tel! 6 1)
+                  (error "physical-elastic-moe-exec-expert-batch!: fail-closed seal violation" layer eid))
+                 ((or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
+                  (q2-eora-matvec-batch-f32! s.q2-gate xbs-vec gate-bs m st.scratch-vx)
+                  (q2-eora-matvec-batch-f32! s.q2-up   xbs-vec up-bs   m st.scratch-vx)
+                  (let jlp ((j 0))
+                    (when (##fx< j m)
+                      (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) st.moed)
+                      (jlp (##fx+ j 1))))
+                  (q2-eora-matvec-batch-f32! s.q2-down act-bs outs-vec m st.scratch-vx)
+                  (if (eq? path 'fused-q2-eora)
+                    (begin (set! st.fused-q2-eora-execs (fx+ st.fused-q2-eora-execs m)) (%elastic-slab-tel! 2 m))
+                    (begin (set! st.fused-q2-warm-execs (fx+ st.fused-q2-warm-execs m)) (%elastic-slab-tel! 3 m)))
+                  path)
+                 (else
+                  (set! st.exact-fp32-execs (fx+ st.exact-fp32-execs m)) (%elastic-slab-tel! 4 m)
+                  (let-values (((wg wu wd) (%resolve-exact-f32-weights! store sl layer eid m)))
+                    (%exec-exact-f32-expert-batch! wg wu wd xbs-vec gate-bs up-bs act-bs outs-vec
+                                                   m st.hdim st.moed act-fn))
+                  'exact-fp32))))))))))
 
 (def (physical-elastic-moe-store-stats (store : physical-elastic-moe-store)) => :list
   (using (st store :- physical-elastic-moe-store)
-    (list (cons 'live-physical-bytes       (physical-elastic-moe-store-live-bytes store))
-          (cons 'exact-window-live-bytes   (physical-elastic-moe-exact-window-live-bytes store))
-          (cons 'exact-window-cap          st.exact-window-cap)
-          (cons 'exact-window-hits         st.exact-window-hits)
-          (cons 'exact-window-misses       st.exact-window-misses)
+    (list (cons 'live-physical-bytes (physical-elastic-moe-store-live-bytes store))
+          (cons 'exact-window-live-bytes (physical-elastic-moe-exact-window-live-bytes store))
+          (cons 'exact-window-cap st.exact-window-cap) (cons 'exact-window-hits st.exact-window-hits)
+          (cons 'exact-window-misses st.exact-window-misses)
           (cons 'exact-window-invalidations st.exact-window-invalidations)
-          (cons 'ring-cap-bytes            st.ring-cap-bytes)
-          (cons 'backing-size              st.backing-size)
-          (cons 'q2-packs                  st.q2-packs)
-          (cons 'eora-fits                 st.eora-fits)
-          (cons 'hot-drops                 st.hot-drops)
-          (cons 'eora-drops                st.eora-drops)
-          (cons 'cold-drops                st.cold-drops)
-          (cons 'cold-direct-reads         st.cold-direct-reads)
-          (cons 'cold-ring-chunks          st.cold-ring-chunks)
-          (cons 'fused-q2-eora-execs       st.fused-q2-eora-execs)
-          (cons 'fused-q2-warm-execs       st.fused-q2-warm-execs)
-          (cons 'exact-fp32-execs          st.exact-fp32-execs)
-          (cons 'seal-rejects              st.seal-rejects)
-          (cons 'physical-bytes-freed      st.physical-bytes-freed)
-          (cons 'pending-refinements       (length st.refinement-queue))
-          (cons 'refinements-enqueued      st.refinements-enqueued)
-          (cons 'refinements-installed     st.refinements-installed)
+          (cons 'ring-cap-bytes st.ring-cap-bytes) (cons 'backing-size st.backing-size)
+          (cons 'q2-packs st.q2-packs) (cons 'eora-fits st.eora-fits)
+          (cons 'hot-drops st.hot-drops) (cons 'eora-drops st.eora-drops) (cons 'cold-drops st.cold-drops)
+          (cons 'cold-direct-reads st.cold-direct-reads) (cons 'cold-ring-chunks st.cold-ring-chunks)
+          (cons 'fused-q2-eora-execs st.fused-q2-eora-execs) (cons 'fused-q2-warm-execs st.fused-q2-warm-execs)
+          (cons 'exact-fp32-execs st.exact-fp32-execs) (cons 'seal-rejects st.seal-rejects)
+          (cons 'physical-bytes-freed st.physical-bytes-freed)
+          (cons 'pending-refinements (length st.refinement-queue))
+          (cons 'refinements-enqueued st.refinements-enqueued)
+          (cons 'refinements-installed st.refinements-installed)
           (cons 'refinements-stale-rejected st.refinements-stale-rejected))))
