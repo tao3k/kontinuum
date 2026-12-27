@@ -10,7 +10,7 @@
 ;;; EoRA Refinement, Lock-Free SMP Read-Only Group Execution, and Batched 256B
 ;;; Layer Tape Packing. Pure Gerbil Scheme.
 
-(import (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32)
+(import (only-in :tao3k/kontinuum/std/ops/tensor-ops matvec-offset-f32!)
         "./intent-moe-residency.ss"
         "./elastic-slab-kernels.ss"
         "./physical-elastic-moe-backing.ss")
@@ -33,6 +33,7 @@
   physical-elastic-moe-pack-gpu-dispatch-256b!
   physical-elastic-moe-pack-layer-tape-256b!
   physical-elastic-moe-classify-group-path
+  physical-elastic-moe-classify-group-path-fast
   physical-elastic-moe-exec-readonly-group!
   physical-elastic-moe-record-group-exec!
   physical-elastic-moe-exec-expert!
@@ -314,40 +315,28 @@
                                     (xbs-vec : :vector) (gate-bs : :vector) (up-bs : :vector)
                                     (act-bs : :vector) (outs-vec : :vector) (m : :fixnum)
                                     (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)) => :void
-  (let rlp ((r 0))
-    (when (##fx< r moed)
-      (let ((ro (##fx* r hdim)))
-        (let jlp ((j 0))
-          (when (##fx< j m)
-            (let ((xb (##vector-ref xbs-vec j)))
-              (##f32vector-set! (##vector-ref gate-bs j) r (dot-f32 wg ro xb 0 hdim))
-              (##f32vector-set! (##vector-ref up-bs   j) r (dot-f32 wu ro xb 0 hdim)))
-            (jlp (##fx+ j 1)))))
-      (rlp (##fx+ r 1))))
   (let jlp ((j 0))
     (when (##fx< j m)
-      (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed) (jlp (##fx+ j 1))))
-  (let rlp ((r 0))
-    (when (##fx< r hdim)
-      (let ((ro (##fx* r moed)))
-        (let jlp ((j 0))
-          (when (##fx< j m)
-            (##f32vector-set! (##vector-ref outs-vec j) r (dot-f32 wd ro (##vector-ref act-bs j) 0 moed))
-            (jlp (##fx+ j 1)))))
-      (rlp (##fx+ r 1))))
+      (let ((xb (##vector-ref xbs-vec j))
+            (gb (##vector-ref gate-bs j))
+            (ub (##vector-ref up-bs   j))
+            (ab (##vector-ref act-bs  j))
+            (ob (##vector-ref outs-vec j)))
+        (matvec-offset-f32! wg 0 xb gb moed hdim)
+        (matvec-offset-f32! wu 0 xb ub moed hdim)
+        (act-fn gb ub ab moed)
+        (matvec-offset-f32! wd 0 ab ob hdim moed))
+      (jlp (##fx+ j 1))))
   (void))
 
 (def (%exec-exact-f32-expert! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
                               (xb : :f32vector) (gate-b : :f32vector) (up-b : :f32vector)
                               (act-b : :f32vector) (tmp-o : :f32vector)
                               (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)) => :void
-  (let rlp ((r 0))
-    (when (##fx< r moed)
-      (##f32vector-set! gate-b r (dot-f32 wg (##fx* r hdim) xb 0 hdim))
-      (##f32vector-set! up-b   r (dot-f32 wu (##fx* r hdim) xb 0 hdim)) (rlp (##fx+ r 1))))
+  (matvec-offset-f32! wg 0 xb gate-b moed hdim)
+  (matvec-offset-f32! wu 0 xb up-b   moed hdim)
   (act-fn gate-b up-b act-b moed)
-  (let rlp ((r 0))
-    (when (##fx< r hdim) (##f32vector-set! tmp-o r (dot-f32 wd (##fx* r moed) act-b 0 moed)) (rlp (##fx+ r 1))))
+  (matvec-offset-f32! wd 0 act-b tmp-o hdim moed)
   (void))
 
 (def (%slab-select-verified-path (bank : intent-moe-bank) (sl : physical-expert-slab)
@@ -376,31 +365,60 @@
                          (f32vector? (physical-expert-slab-hot-up sl))
                          (f32vector? (physical-expert-slab-hot-down sl)))))))))
 
+;; Fast O(1) main-thread structural classifier (defers Q2 byte-seal hashing into
+;; parallel SMP workers via `physical-elastic-moe-exec-readonly-group! verify-seals?: #t`).
+(def (physical-elastic-moe-classify-group-path-fast (store : physical-elastic-moe-store) (bank : intent-moe-bank)
+                                                    (layer : :fixnum) (eid : :fixnum)
+                                                    (grammar-constrained? : :boolean))
+  (let ((sl (physical-elastic-moe-slab-ref store layer eid)))
+    (if (not sl)
+      (values 'fail-closed #f #f)
+      (let* ((bslot (intent-moe-slot-ref bank layer eid))
+             (tier  (if bslot (intent-moe-slot-tier bslot) 'cold-unloaded)))
+        (using (s sl :- physical-expert-slab)
+          (let* ((q2-present? (if (or (eq? tier 'q2-eora) (eq? tier 'q2-warm))
+                                (and (q2-eora-matrix? s.q2-gate) (q2-eora-matrix? s.q2-up) (q2-eora-matrix? s.q2-down))
+                                #t))
+                 (path (elastic-slab-select-exec-path tier (intent-moe-bank-exact-lossless? bank)
+                                                      grammar-constrained? (and s.seal-valid? q2-present?))))
+            (values path sl
+                    (or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm)
+                        (and (eq? path 'exact-fp32)
+                             (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))))))))))
+
 (def (physical-elastic-moe-exec-readonly-group! (store : physical-elastic-moe-store)
                                                 (sl : physical-expert-slab) (path : :symbol)
                                                 (xbs-vec : :vector) (gate-bs : :vector)
                                                 (up-bs : :vector) (act-bs : :vector)
                                                 (outs-vec : :vector) (m : :fixnum)
-                                                (act-fn : :procedure) (scratch-vx : :f32vector)) => :void
+                                                (act-fn : :procedure) (scratch-vx : :f32vector)
+                                                verify-seals?: (verify-seals? #f)) => :void
   (using (st store :- physical-elastic-moe-store)
     (using (s sl :- physical-expert-slab)
       (if (or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
-        (if (fx= m 1)
-          (let ((xb (vector-ref xbs-vec 0)) (gb (vector-ref gate-bs 0))
-                (ub (vector-ref up-bs 0))   (ab (vector-ref act-bs 0))
-                (ob (vector-ref outs-vec 0)))
-            (q2-eora-matvec-f32! s.q2-gate xb gb scratch-vx)
-            (q2-eora-matvec-f32! s.q2-up   xb ub scratch-vx)
-            (act-fn gb ub ab st.moed)
-            (q2-eora-matvec-f32! s.q2-down ab ob scratch-vx))
-          (begin
-            (q2-eora-matvec-batch-f32! s.q2-gate xbs-vec gate-bs m scratch-vx)
-            (q2-eora-matvec-batch-f32! s.q2-up   xbs-vec up-bs   m scratch-vx)
-            (let jlp ((j 0))
-              (when (##fx< j m)
-                (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) st.moed)
-                (jlp (##fx+ j 1))))
-            (q2-eora-matvec-batch-f32! s.q2-down act-bs outs-vec m scratch-vx)))
+        (begin
+          (when verify-seals?
+            (unless (and (q2-eora-matrix? s.q2-gate) (q2-eora-matrix? s.q2-up) (q2-eora-matrix? s.q2-down)
+                         (verify-q2-eora-matrix-seal? s.q2-gate)
+                         (verify-q2-eora-matrix-seal? s.q2-up)
+                         (verify-q2-eora-matrix-seal? s.q2-down))
+              (error "physical-elastic-moe-exec-readonly-group!: fail-closed seal violation" s.layer s.eid)))
+          (if (fx= m 1)
+            (let ((xb (vector-ref xbs-vec 0)) (gb (vector-ref gate-bs 0))
+                  (ub (vector-ref up-bs 0))   (ab (vector-ref act-bs 0))
+                  (ob (vector-ref outs-vec 0)))
+              (q2-eora-matvec-f32! s.q2-gate xb gb scratch-vx)
+              (q2-eora-matvec-f32! s.q2-up   xb ub scratch-vx)
+              (act-fn gb ub ab st.moed)
+              (q2-eora-matvec-f32! s.q2-down ab ob scratch-vx))
+            (begin
+              (q2-eora-matvec-batch-f32! s.q2-gate xbs-vec gate-bs m scratch-vx)
+              (q2-eora-matvec-batch-f32! s.q2-up   xbs-vec up-bs   m scratch-vx)
+              (let jlp ((j 0))
+                (when (##fx< j m)
+                  (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) st.moed)
+                  (jlp (##fx+ j 1))))
+              (q2-eora-matvec-batch-f32! s.q2-down act-bs outs-vec m scratch-vx))))
         (%exec-exact-f32-expert-batch! s.hot-gate s.hot-up s.hot-down
                                        xbs-vec gate-bs up-bs act-bs outs-vec m st.hdim st.moed act-fn))))
   (void))

@@ -20,7 +20,7 @@
                  host-thread-current host-thread-send host-thread-receive
                  hermetic-virtual-thread?)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
-                 dot-f32 axpy-f32! matvec-f32! softmax-f32!)
+                 axpy-f32! matvec-f32! matvec-offset-f32! softmax-f32!)
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
                  seq-edvm-manifold edvm-seq-manifold-moe-residency-bank
                  edvm-manifold-observe-moe-experts!)
@@ -34,7 +34,7 @@
                  elastic-layer-moe-tape-receipt-records-emitted)
         (only-in :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
                  physical-elastic-moe-store? physical-elastic-moe-store-eora-rank
-                 physical-elastic-moe-classify-group-path
+                 physical-elastic-moe-classify-group-path-fast
                  physical-elastic-moe-exec-readonly-group!
                  physical-elastic-moe-record-group-exec!
                  physical-elastic-moe-exec-expert-batch!
@@ -112,7 +112,7 @@
         (lp (fx+ j 1))))
     (make-batch-smp-worker-scratch
       cm ch cd cs
-      (make-vector cm #f) (make-vector cm #f) gv uv av (make-f32vector 16 0.0)
+      (make-vector cm #f) (make-vector cm #f) gv uv av (make-f32vector (fxmax 16 (fx* cm 4)) 0.0)
       (make-f32vector cs 0.0) (make-f32vector cs 0.0)
       (make-f32vector cs 0.0) (make-f32vector ch 0.0)
       (make-empty-forward-row-scratch))))
@@ -130,7 +130,9 @@
             (lp (fx+ j 1))))
         (set! s.cap-m nm) (set! s.cap-moed nd)
         (set! s.gxbs (make-vector nm #f)) (set! s.gouts (make-vector nm #f))
-        (set! s.gate-v gv) (set! s.up-v uv) (set! s.act-v av)))
+        (set! s.gate-v gv) (set! s.up-v uv) (set! s.act-v av)
+        (when (fx< (f32vector-length s.svx) (fx* nm 4))
+          (set! s.svx (make-f32vector (fxmax 16 (fx* nm 4)) 0.0)))))
     (when (fx< s.cap-hdim hdim)
       (set! s.cap-hdim hdim)
       (set! s.sh-o (make-f32vector hdim 0.0)))
@@ -341,29 +343,18 @@
 (def (%exec-dense-moe-expert-group! wg wu wd e xbs-vec gate-bs up-bs act-bs outs-vec g hdim moed act-fn)
   (let ((go (fx* e moed hdim))
         (do (fx* e hdim moed)))
-    (let rlp ((r 0))
-      (when (##fx< r moed)
-        (let ((ro (##fx+ go (##fx* r hdim))))
-          (let jlp ((j 0))
-            (when (##fx< j g)
-              (let ((xb (##vector-ref xbs-vec j)))
-                (##f32vector-set! (##vector-ref gate-bs j) r (dot-f32 wg ro xb 0 hdim))
-                (##f32vector-set! (##vector-ref up-bs   j) r (dot-f32 wu ro xb 0 hdim)))
-              (jlp (##fx+ j 1)))))
-        (rlp (##fx+ r 1))))
     (let jlp ((j 0))
       (when (##fx< j g)
-        (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed)
-        (jlp (##fx+ j 1))))
-    (let rlp ((r 0))
-      (when (##fx< r hdim)
-        (let ((ro (##fx+ do (##fx* r moed))))
-          (let jlp ((j 0))
-            (when (##fx< j g)
-              (##f32vector-set! (##vector-ref outs-vec j) r
-                                (dot-f32 wd ro (##vector-ref act-bs j) 0 moed))
-              (jlp (##fx+ j 1)))))
-        (rlp (##fx+ r 1))))))
+        (let ((xb (##vector-ref xbs-vec j))
+              (gb (##vector-ref gate-bs j))
+              (ub (##vector-ref up-bs   j))
+              (ab (##vector-ref act-bs  j))
+              (ob (##vector-ref outs-vec j)))
+          (matvec-offset-f32! wg go xb gb moed hdim)
+          (matvec-offset-f32! wu go xb ub moed hdim)
+          (act-fn gb ub ab moed)
+          (matvec-offset-f32! wd do ab ob hdim moed))
+        (jlp (##fx+ j 1))))))
 
 (def (%emit-live-layer-tape! bc l ordered-groups)
   (let ((ts (batch-context-tape-sink bc)))
@@ -401,10 +392,11 @@
     (let* ((ps (vector-ref job 1)) (sl (vector-ref job 2))
            (path (vector-ref job 3)) (ms (vector-ref job 4)) (gsz (vector-ref job 5))
            (rk (physical-elastic-moe-store-eora-rank ps))
-           (vx (if (fx> rk (f32vector-length svx)) (make-f32vector rk 0.0) svx)))
+           (need (fxmax rk (fx* gsz rk)))
+           (vx (if (fx> need (f32vector-length svx)) (make-f32vector need 0.0) svx)))
       (%fill-group-io! ms xb-v gxbs gouts)
       (physical-elastic-moe-exec-readonly-group!
-        ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx))
+        ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx verify-seals?: #t))
     (let ((eid (vector-ref job 1)) (ms (vector-ref job 2)) (gsz (vector-ref job 3)))
       (%fill-group-io! ms xb-v gxbs gouts)
       (%exec-dense-moe-expert-group!
@@ -418,7 +410,7 @@
         (let* ((ps (car g)) (bk (cadr g)) (gram? (caddr g)) (eid (cadddr g))
                (members (reverse (car (cddddr g)))) (gsz (length members)))
           (if (physical-elastic-moe-store? ps)
-            (let-values (((path sl ro?) (physical-elastic-moe-classify-group-path ps bk l eid gram?)))
+            (let-values (((path sl ro?) (physical-elastic-moe-classify-group-path-fast ps bk l eid gram?)))
               (when (eq? path 'fail-closed)
                 (error "physical-elastic-moe-exec-expert-batch!: fail-closed seal violation" l eid))
               (if ro?

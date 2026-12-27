@@ -48,6 +48,7 @@
   softmax-f32!
   rope-neox-f32!
   matvec-rows-f32!
+  matvec-offset-f32!
   matvec-f32!
   fused-matvec-rows-f32!
   fused-matvec-f32!
@@ -71,10 +72,33 @@
 ;; 1. Hygienic `defrules`-Emitted Unboxed Numerical Kernels (Zero Hand Loops)
 ;; ============================================================================
 
-;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`.
-(define-f32-fold-kernel (dot-f32 (a a-off) (b b-off) n)
-  0.0 (acc va vb)
-  (##fl+ acc (##fl* va vb)))
+;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`
+;; via left-associated 4x-unrolled unboxed 1-slot `f64vector` cell (0-ULP).
+(def (dot-f32 (a : :f32vector) (a-off : :fixnum)
+              (b : :f32vector) (b-off : :fixnum)
+              (n : :fixnum)) => :flonum
+  (let ((accv (make-f64vector 1 0.0))
+        (n4   (##fxand n -4)))
+    (let lp ((i 0))
+      (when (##fx< i n4)
+        (let ((ai (##fx+ a-off i)) (bi (##fx+ b-off i)))
+          (##f64vector-set! accv 0
+            (##fl+
+              (##fl+
+                (##fl+
+                  (##fl+ (##f64vector-ref accv 0)
+                         (##fl* (##f32vector-ref a ai) (##f32vector-ref b bi)))
+                  (##fl* (##f32vector-ref a (##fx+ ai 1)) (##f32vector-ref b (##fx+ bi 1))))
+                (##fl* (##f32vector-ref a (##fx+ ai 2)) (##f32vector-ref b (##fx+ bi 2))))
+              (##fl* (##f32vector-ref a (##fx+ ai 3)) (##f32vector-ref b (##fx+ bi 3))))))
+        (lp (##fx+ i 4))))
+    (let tlp ((i n4))
+      (when (##fx< i n)
+        (##f64vector-set! accv 0
+          (##fl+ (##f64vector-ref accv 0)
+                 (##fl* (##f32vector-ref a (##fx+ a-off i)) (##f32vector-ref b (##fx+ b-off i)))))
+        (tlp (##fx+ i 1))))
+    (##f64vector-ref accv 0)))
 
 ;; FP64-accumulated squared L2 norm over `a[a-off ..)`.
 (define-f32-fold-kernel (l2-norm-sq-f32 (a a-off) (b b-off) n)
@@ -204,12 +228,49 @@
     (store! (##fl- (##fl* x0 c) (##fl* x1 s))
             (##fl+ (##fl* x0 s) (##fl* x1 c)))))
 
-;; Row-range FP32 matrix-vector multiply `out[lo .. hi) = W[lo .. hi, 0 .. cols) * x`.
-(define-f32-row-batch-kernel!
-  (matvec-rows-f32! (w : :f32vector) (x : :f32vector) (out : :f32vector)
-                    (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum))
-  (r row-lo row-hi)
-  (##f32vector-set! out r (dot-f32 w (##fx* r cols) x 0 cols)))
+;; Row-range FP32 matrix-vector multiply `out[lo .. hi) = W[w-off + r*cols ..) * x`.
+;; Uses a single thread-local 1-slot `f64vector` cell with left-associated 4x unrolling
+;; for zero inner-loop flonum heap boxing and exact 0-ULP parity with scalar `dot-f32`.
+(def (%matvec-rows-offset-f32! (w : :f32vector) (w-off : :fixnum)
+                               (x : :f32vector) (out : :f32vector)
+                               (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)) => :void
+  (let ((accv (make-f64vector 1 0.0))
+        (c4   (##fxand cols -4)))
+    (let rlp ((r row-lo))
+      (when (##fx< r row-hi)
+        (let ((ro (##fx+ w-off (##fx* r cols))))
+          (##f64vector-set! accv 0 0.0)
+          (let clp ((i 0))
+            (when (##fx< i c4)
+              (let ((wi (##fx+ ro i)))
+                (##f64vector-set! accv 0
+                  (##fl+
+                    (##fl+
+                      (##fl+
+                        (##fl+ (##f64vector-ref accv 0)
+                               (##fl* (##f32vector-ref w wi) (##f32vector-ref x i)))
+                        (##fl* (##f32vector-ref w (##fx+ wi 1)) (##f32vector-ref x (##fx+ i 1))))
+                      (##fl* (##f32vector-ref w (##fx+ wi 2)) (##f32vector-ref x (##fx+ i 2))))
+                    (##fl* (##f32vector-ref w (##fx+ wi 3)) (##f32vector-ref x (##fx+ i 3))))))
+              (clp (##fx+ i 4))))
+          (let tlp ((i c4))
+            (when (##fx< i cols)
+              (##f64vector-set! accv 0
+                (##fl+ (##f64vector-ref accv 0)
+                       (##fl* (##f32vector-ref w (##fx+ ro i)) (##f32vector-ref x i))))
+              (tlp (##fx+ i 1))))
+          (##f32vector-set! out r (##f64vector-ref accv 0)))
+        (rlp (##fx+ r 1)))))
+  (void))
+
+(def (matvec-rows-f32! (w : :f32vector) (x : :f32vector) (out : :f32vector)
+                       (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)) => :void
+  (%matvec-rows-offset-f32! w 0 x out cols row-lo row-hi))
+
+(def (matvec-offset-f32! (w : :f32vector) (w-off : :fixnum)
+                         (x : :f32vector) (out : :f32vector)
+                         (rows : :fixnum) (cols : :fixnum)) => :void
+  (%matvec-rows-offset-f32! w w-off x out cols 0 rows))
 
 (def (matvec-f32! (w : :f32vector) (x : :f32vector) (out : :f32vector)
                   (rows : :fixnum) (cols : :fixnum)) => :void

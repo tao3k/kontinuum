@@ -45,6 +45,7 @@
    (cap-t : :fixnum)
    (scores : :t) (probs : :t) (k-hist : :t) (v-hist : :t)
    (v-src : :t) (active : :t) (sc-c : :t) (pr-c : :t)
+   (vis-ts : :t) (vis-lp : :t) (ac-idx : :t)
    (cap-ffn : :fixnum)
    (ffn-gate : :t) (ffn-up : :t) (ffn-act : :t)
    (cap-vocab : :fixnum)
@@ -60,7 +61,7 @@
   (make-forward-row-scratch
     0 #f #f #f
     0 #f #f #f
-    0 #f #f #f #f #f #f #f #f
+    0 #f #f #f #f #f #f #f #f #f #f #f
     0 #f #f #f
     0 #f
     0 #f
@@ -107,7 +108,10 @@
           (set! s.v-src  (make-vector nt #f))
           (set! s.active (make-u8vector nt 0))
           (set! s.sc-c   (make-f32vector nt 0.0))
-          (set! s.pr-c   (make-f32vector nt 0.0)))
+          (set! s.pr-c   (make-f32vector nt 0.0))
+          (set! s.vis-ts (make-s32vector nt 0))
+          (set! s.vis-lp (make-s32vector nt 0))
+          (set! s.ac-idx (make-s32vector nt 0)))
         (set! s.reuse-hits (fx+ s.reuse-hits 1)))))
   sc)
 

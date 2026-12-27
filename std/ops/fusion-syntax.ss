@@ -87,28 +87,35 @@
 ;; 2. Hygienic `defrules` Unboxed `f32vector` Kernel Fusion Combinators
 ;; ============================================================================
 
-;; 2-slice FP64-accumulated reduction over `a[a-off ..)` and `b[b-off ..)`.
+;; 2-slice FP64-accumulated reduction over `a[a-off ..)` and `b[b-off ..)`
+;; using a thread-local 1-slot `f64vector` cell to eliminate Gambit loop-edge flonum boxing.
 (defrules define-f32-fold-kernel ()
   ((_ (fn-name (a a-off) (b b-off) n extra ...) init-expr (acc va vb) step-expr)
    (def (fn-name (a : :f32vector) (a-off : :fixnum)
                  (b : :f32vector) (b-off : :fixnum)
                  (n : :fixnum) extra ...) => :flonum
-     (let lp ((i 0) (acc init-expr))
-       (if (##fx>= i n)
-         acc
-         (let ((va (##f32vector-ref a (##fx+ a-off i)))
-               (vb (##f32vector-ref b (##fx+ b-off i))))
-           (lp (##fx+ i 1) step-expr)))))))
+     (let ((%cell (make-f64vector 1 init-expr)))
+       (let lp ((i 0))
+         (if (##fx>= i n)
+           (##f64vector-ref %cell 0)
+           (let ((acc (##f64vector-ref %cell 0))
+                 (va  (##f32vector-ref a (##fx+ a-off i)))
+                 (vb  (##f32vector-ref b (##fx+ b-off i))))
+             (##f64vector-set! %cell 0 step-expr)
+             (lp (##fx+ i 1)))))))))
 
-;; 1-slice FP64-accumulated reduction over `x[x-off ..)`.
+;; 1-slice FP64-accumulated reduction over `x[x-off ..)` via unboxed 1-slot cell.
 (defrules define-f32-unary-fold-kernel ()
   ((_ (fn-name (x x-off) n extra ...) init-expr (acc vx) step-expr)
    (def (fn-name (x : :f32vector) (x-off : :fixnum) (n : :fixnum) extra ...) => :flonum
-     (let lp ((i 0) (acc init-expr))
-       (if (##fx>= i n)
-         acc
-         (let ((vx (##f32vector-ref x (##fx+ x-off i))))
-           (lp (##fx+ i 1) step-expr)))))))
+     (let ((%cell (make-f64vector 1 init-expr)))
+       (let lp ((i 0))
+         (if (##fx>= i n)
+           (##f64vector-ref %cell 0)
+           (let ((acc (##f64vector-ref %cell 0))
+                 (vx  (##f32vector-ref x (##fx+ x-off i))))
+             (##f64vector-set! %cell 0 step-expr)
+             (lp (##fx+ i 1)))))))))
 
 ;; 1-slice multi-accumulator indexed reduction with zero-alloc tail `next` macro.
 (defrules define-f32-indexed-fold-kernel (=>)
@@ -136,19 +143,22 @@
          (lp (##fx+ i 1))))
      (void))))
 
-;; 1-slice fused map+reduce over `x[x-off ..)` -> `out[out-off ..)` + FP64 fold.
+;; 1-slice fused map+reduce over `x[x-off ..)` -> `out[out-off ..)` + FP64 fold via unboxed cell.
 (defrules define-f32-map-fold-kernel! ()
   ((_ (fn-name (x x-off) (out out-off) n extra ...) init-expr (acc vx mv) val-expr acc-expr)
    (def (fn-name (x : :f32vector) (x-off : :fixnum)
                  (out : :f32vector) (out-off : :fixnum)
                  (n : :fixnum) extra ...) => :flonum
-     (let lp ((i 0) (acc init-expr))
-       (if (##fx>= i n)
-         acc
-         (let* ((vx (##f32vector-ref x (##fx+ x-off i)))
-                (mv val-expr))
-           (##f32vector-set! out (##fx+ out-off i) mv)
-           (lp (##fx+ i 1) acc-expr)))))))
+     (let ((%cell (make-f64vector 1 init-expr)))
+       (let lp ((i 0))
+         (if (##fx>= i n)
+           (##f64vector-ref %cell 0)
+           (let* ((acc (##f64vector-ref %cell 0))
+                  (vx  (##f32vector-ref x (##fx+ x-off i)))
+                  (mv  val-expr))
+             (##f32vector-set! out (##fx+ out-off i) mv)
+             (##f64vector-set! %cell 0 acc-expr)
+             (lp (##fx+ i 1)))))))))
 
 ;; 2-slice fused map over `a[a-off ..)` & `b[b-off ..)` -> `out[out-off ..)`.
 (defrules define-f32-zip-map-kernel! ()

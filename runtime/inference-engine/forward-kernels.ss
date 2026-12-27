@@ -123,7 +123,12 @@
             (and sc? (forward-row-scratch-v-src row-sc))
             (and sc? (forward-row-scratch-active row-sc))
             (and sc? (forward-row-scratch-sc-c row-sc))
-            (and sc? (forward-row-scratch-pr-c row-sc))))
+            (and sc? (forward-row-scratch-pr-c row-sc))
+            (and sc? (forward-row-scratch-k-hist row-sc))
+            (and sc? (forward-row-scratch-v-hist row-sc))
+            (and sc? (forward-row-scratch-vis-ts row-sc))
+            (and sc? (forward-row-scratch-vis-lp row-sc))
+            (and sc? (forward-row-scratch-ac-idx row-sc))))
         ;; Store K, V into COW KV block in `emmu-slab-arena`
         (let* ((arena  (and (emmu-seq? seq) (emmu-seq-arena seq)))
                (sb     (kv-slot-bytes kvdim kvdt))
