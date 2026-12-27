@@ -10,7 +10,8 @@
         "rules.ss"
         (prefix-in "funcs.ss" fn.)
         (prefix-in "objects.ss" impl.)
-        (prefix-in "features/concept-quotient/objects.ss" cq.))
+        (prefix-in "features/concept-quotient/objects.ss" cq.)
+        (prefix-in "features/latent-bellman/objects.ss" lb.))
 
 (export Decoding)
 
@@ -102,13 +103,19 @@
           concept-span-skip-admit?:    cq.concept-span-skip-admissible?
           vq-shortlist-size:           cq.vocab-quotient-shortlist-size
           maxwell-hot-admit?:          cq.maxwell-demon-hot-admissible?
+          latent-bellman-proto:        lb.LatentBellmanDecodingProto.
+          bellman-latent-admit?:       lb.bellman-latent-step-admissible?
+          two-sided-spine-admit?:      lb.two-sided-depth-spine-admissible?
+          dflash-delta-fault-req?:     lb.dflash-midstep-delta-fault-required?
+          latent-horizon-cap:          lb.latent-bellman-horizon-cap
           rule-packs:                  (list impl.BpatGovernorRulePack.
                                              impl.DflashRulePack.
                                              impl.Eagle3RulePack.
                                              impl.Eagle4RulePack.
                                              impl.JacobiRulePack.
                                              impl.StreamingAstRulePack.
-                                             cq.ConceptQuotientRulePack.)
+                                             cq.ConceptQuotientRulePack.
+                                             lb.LatentBellmanRulePack.)
           evaluators:              (.o fast:     DirectFastEvaluator.
                                        contract: DualLayerContractEvaluator.
                                        explain:  ExplainTraceEvaluator.

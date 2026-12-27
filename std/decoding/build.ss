@@ -34,4 +34,7 @@
         "features/concept-quotient/types"
         "features/concept-quotient/objects"
         "features/concept-quotient/interface"
+        "features/latent-bellman/types"
+        "features/latent-bellman/objects"
+        "features/latent-bellman/interface"
         "interface")))

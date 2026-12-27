@@ -10,4 +10,5 @@
   (.o spec:
       '("types"
         "objects"
+        "latent-loop-controller"
         "interface")))

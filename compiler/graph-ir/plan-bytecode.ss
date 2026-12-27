@@ -80,14 +80,19 @@
         +plan-flag-fused-next-rms+
         +plan-flag-use-ext-prov+
         +plan-flag-known-mask+
+        +plan-gdn-ro-mode-write+
+        +plan-gdn-ro-mode-readonly+
+        +plan-gdn-ro-mode-tree-wy+
         arch-spec->sexpr
         expand-model-plan-sexpr
         fuse-plan-ops
         verify-plan-liveness-and-custody
+        verify-latent-plan-coordinate-invariants
         plan-bytecode-digest-fnv64
         emit-plan-bytecode
         compile-plan-bytecode
-        compile-sexpr-model-plan)
+        compile-sexpr-model-plan
+        compile-latent-loop-plan)
 
 ;;; Exact constants matching `csrc/include/kont_plan_bytecode.h`.
 (def +plan-magic+          #x4B504C4E) ;; "KPLN"
@@ -151,6 +156,12 @@
 (def +plan-flag-fused-next-rms+ 4)
 (def +plan-flag-use-ext-prov+   8)
 (def +plan-flag-known-mask+     #x0F)
+
+;;; `param1` GDN/SSM read-only coordinate mode (`RFC-0009` / `RFC-0011`):
+;;; 0 = linear write, 1 = coordinate-frozen read-only latent pass, 2 = Tree-WY.
+(def +plan-gdn-ro-mode-write+    0)
+(def +plan-gdn-ro-mode-readonly+ 1)
+(def +plan-gdn-ro-mode-tree-wy+  2)
 
 (def +plan-fnv64-offset+ +fnv64-offset+)
 (def +plan-u64-mask+     +u64-mask+)
@@ -323,31 +334,42 @@
 (def (expand-single-layer-ops (layer-kind : :symbol)
                               (ffn-kind : :symbol)
                               (qk-norm? : :boolean)
-                              (layer-idx : :fixnum))
+                              (layer-idx : :fixnum)
+                              (gdn-ro-mode : :fixnum := 0)
+                              (skip-ffn? : :boolean := #f))
   => :list
   (let* ((f0     +plan-flag-audit-0ulp-ok+)
          (finp   (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+))
          (ffn-op (if (eq? ffn-kind 'sparse-moe)
                    +plan-op-sparse-moe-ffn+
-                   +plan-op-dense-swiglu-ffn+)))
+                   +plan-op-dense-swiglu-ffn+))
+         (ro?    (fx= gdn-ro-mode +plan-gdn-ro-mode-readonly+)))
     (cond
       ((eq? layer-kind 'hc-gdn)
-       (list
-         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-ssm-deltanet+ +scratch-xb+ +scratch-kv-cache+ +scratch-ssm-o+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-ssm-o+ +scratch-x+ finp layer-idx 0 0)
-         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 1 0)
-         (make-plan-op ffn-op +scratch-xb+ +scratch-none+ +scratch-xb2+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 1 0)))
+       (append
+         (list
+           (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 0 0)
+           (make-plan-op +plan-op-ssm-deltanet+ +scratch-xb+ +scratch-kv-cache+ +scratch-ssm-o+ f0 layer-idx 0 gdn-ro-mode)
+           (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-ssm-o+ +scratch-x+ finp layer-idx 0 0))
+         (if skip-ffn?
+           '()
+           (list
+             (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 1 0)
+             (make-plan-op ffn-op +scratch-xb+ +scratch-none+ +scratch-xb2+ f0 layer-idx 0 0)
+             (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 1 0)))))
       ((eq? layer-kind 'hc-qsa)
-       (list
-         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-qsa-prep-index+ +scratch-xb+ +scratch-kv-cache+ +scratch-q+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-qsa-sparse-attn+ +scratch-q+ +scratch-kv-cache+ +scratch-xb2+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 0 0)
-         (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 1 0)
-         (make-plan-op ffn-op +scratch-xb+ +scratch-none+ +scratch-xb2+ f0 layer-idx 0 0)
-         (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 1 0)))
+       (append
+         (list
+           (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 0 0)
+           (make-plan-op +plan-op-qsa-prep-index+ +scratch-xb+ +scratch-kv-cache+ +scratch-q+ f0 layer-idx 0 (if ro? 1 0))
+           (make-plan-op +plan-op-qsa-sparse-attn+ +scratch-q+ +scratch-kv-cache+ +scratch-xb2+ f0 layer-idx 0 (if ro? 1 0))
+           (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 0 0))
+         (if skip-ffn?
+           '()
+           (list
+             (make-plan-op +plan-op-hc-pre-mix+ +scratch-x+ +scratch-none+ +scratch-xb+ f0 layer-idx 1 0)
+             (make-plan-op ffn-op +scratch-xb+ +scratch-none+ +scratch-xb2+ f0 layer-idx 0 0)
+             (make-plan-op +plan-op-hc-post-inject+ +scratch-x+ +scratch-xb2+ +scratch-x+ finp layer-idx 1 0)))))
       (else
        (let* ((pre  (list (make-plan-op +plan-op-rmsnorm-att+ +scratch-x+ +scratch-none+
                                         +scratch-xb+ f0 layer-idx 0 0)))
@@ -355,7 +377,7 @@
                       ((ssm)
                        (list
                          (make-plan-op +plan-op-ssm-deltanet+ +scratch-xb+ +scratch-kv-cache+
-                                       +scratch-ssm-o+ f0 layer-idx 0 0)
+                                       +scratch-ssm-o+ f0 layer-idx 0 gdn-ro-mode)
                          (make-plan-op +plan-op-o-proj+ +scratch-ssm-o+ +scratch-none+
                                        +scratch-xb2+ f0 layer-idx 0 0)))
                       ((mla mla-dsa)
@@ -366,7 +388,7 @@
                                          +plan-op-mla-sparse-dsa+
                                          +plan-op-mla-dense-attn+)
                                        +scratch-q+ +scratch-kv-cache+
-                                       +scratch-xb+ f0 layer-idx 0 0)
+                                       +scratch-xb+ f0 layer-idx 0 (if ro? 1 0))
                          (make-plan-op +plan-op-o-proj+ +scratch-xb+ +scratch-none+
                                        +scratch-xb2+ f0 layer-idx 0 0)))
                       (else
@@ -377,20 +399,25 @@
                            (list (make-plan-op +plan-op-qk-norm+ +scratch-q+ +scratch-k+
                                                +scratch-q+ finp layer-idx 0 0))
                            '())
+                         (if ro?
+                           '()
+                           (list (make-plan-op +plan-op-rope-scatter+ +scratch-q+ +scratch-k+
+                                               +scratch-kv-cache+ f0 layer-idx 0 0)))
                          (list
-                           (make-plan-op +plan-op-rope-scatter+ +scratch-q+ +scratch-k+
-                                         +scratch-kv-cache+ f0 layer-idx 0 0)
                            (make-plan-op +plan-op-gqa-attn+ +scratch-q+ +scratch-kv-cache+
-                                         +scratch-xb+ f0 layer-idx 0 0)
+                                         +scratch-xb+ f0 layer-idx 0 (if ro? 1 0))
                            (make-plan-op +plan-op-o-proj+ +scratch-xb+ +scratch-none+
                                          +scratch-xb2+ f0 layer-idx 0 0))))))
-              (post (list
-                      (make-plan-op +plan-op-residual-rms-ffn+ +scratch-x+ +scratch-xb2+
-                                    +scratch-xb+ f0 layer-idx 0 0)
-                      (make-plan-op ffn-op +scratch-xb+ +scratch-none+
-                                    +scratch-xb2+ f0 layer-idx 0 0)
-                      (make-plan-op +plan-op-residual-add+ +scratch-x+ +scratch-xb2+
-                                    +scratch-x+ finp layer-idx 0 0))))
+              (post (if skip-ffn?
+                      (list (make-plan-op +plan-op-residual-add+ +scratch-x+ +scratch-xb2+
+                                          +scratch-x+ finp layer-idx 0 0))
+                      (list
+                        (make-plan-op +plan-op-residual-rms-ffn+ +scratch-x+ +scratch-xb2+
+                                      +scratch-xb+ f0 layer-idx 0 0)
+                        (make-plan-op ffn-op +scratch-xb+ +scratch-none+
+                                      +scratch-xb2+ f0 layer-idx 0 0)
+                        (make-plan-op +plan-op-residual-add+ +scratch-x+ +scratch-xb2+
+                                      +scratch-x+ finp layer-idx 0 0)))))
          (append pre attn post))))))
 
 (def (expand-model-plan-sexpr (spec : :list))
@@ -405,23 +432,31 @@
          (looped?  (sexpr-field spec 'looped? #f))
          (ple-id   (sexpr-field spec 'ple-layer-id -1))
          (hc-s     (sexpr-field spec 'hc-streams 0))
+         (gdn-ro   (sexpr-field spec 'gdn-ro-mode +plan-gdn-ro-mode-write+))
+         (exit-l   (sexpr-field spec 'exit-layer n-layers))
+         (keep-up? (sexpr-field spec 'preserve-upper-recurrent-spine? #t))
          (core-s   (sexpr-field spec 'core-start (if (and (fixnum? n-layers) (fx>= n-layers 40)) 24 0)))
          (core-e   (sexpr-field spec 'core-end   (if (and (fixnum? n-layers) (fx>= n-layers 40)) 40 0)))
          (f0       +plan-flag-audit-0ulp-ok+)
          (finp     (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+)))
     (unless (and (fixnum? n-layers) (fx> n-layers 0))
       (error "Expected positive integer n-layers in (model-plan ...)" n-layers))
-    (if unroll?
+    (unless (and (fixnum? gdn-ro) (fx>= gdn-ro 0) (fx<= gdn-ro 2))
+      (error "Invalid gdn-ro-mode in (model-plan ...)" gdn-ro))
+    (when (and (fx< exit-l n-layers) (not keep-up?))
+      (error "Fail-closed BEL-F2a: sub-depth exit MUST preserve upper recurrent spine" exit-l n-layers))
+    (if (or unroll? (fx< exit-l n-layers))
       (let lp ((l 0) (rest sched) (acc '()))
         (if (fx>= l n-layers)
           acc
           (let* ((lk (if (pair? rest) (car rest) 'gqa))
+                 (skip-ffn? (fx>= l exit-l))
                  (pre-ple
                    (if (and (fx>= ple-id 0) (fx= l ple-id))
                      (list (make-plan-op +plan-op-ple-gather-proj+ +scratch-x+ +scratch-none+
                                          +scratch-x+ finp l 0 0))
                      '()))
-                 (lops (expand-single-layer-ops lk ffn-kind qk-norm? l))
+                 (lops (expand-single-layer-ops lk ffn-kind qk-norm? l gdn-ro skip-ffn?))
                  ;; Stage XV-3: Annotate Looped T=3 declarative transitions with the
                  ;; 4 certified stateless Looped opcodes (monotonic layer-idx preserved).
                  (pre-loop
@@ -453,7 +488,7 @@
             (lp (fx+ l 1) (if (pair? rest) (cdr rest) '())
                 (append acc pre-ple pre-loop lops post-loop post-hc)))))
       (let ((lk (if (pair? sched) (car sched) 'gqa)))
-        (expand-single-layer-ops lk ffn-kind qk-norm? +plan-layer-per-iter+)))))
+        (expand-single-layer-ops lk ffn-kind qk-norm? +plan-layer-per-iter+ gdn-ro #f)))))
 
 ;;; =========================================================================
 ;;; Pass 2: Homoiconic Fusion Rewriting & Layer-4 Provider Annotation
@@ -523,7 +558,7 @@
                (rlp (plan-list-drop cur 6) (fx+ cur-l 1) (fx+ run 1))
                (let ((fused (make-plan-op +plan-op-gdn-moe-super-run+
                                           +scratch-x+ +scratch-kv-cache+ +scratch-x+
-                                          finp l0 run 0)))
+                                          finp l0 run (plan-op-param1 (cadr rest)))))
                  (lp cur (cons fused acc) (fx+ saved (fx- (fx* run 6) 1))))))))
         ;; Model-blind QSA post-index fusion: `QSA_SPARSE_ATTN + HC_POST + HC_PRE + MOE + HC_POST`
         ;; collapses into one `QSA_POST_MOE_FUSED` op on GPU.
@@ -680,6 +715,46 @@
     (let-values (((fused-ops saved) (fuse-plan-ops raw-ops backend audit-0ulp?)))
       (emit-plan-bytecode fused-ops n-layers regime generation audit-0ulp?
                           saved arch-kind backend))))
+
+;;; Static verifier for `RFC-0009` / `RFC-0011` coordinate-frozen continuous
+;;; latent plans (`gdnRoMode == 1`, zero `rope-scatter` KV writes).
+(def (verify-latent-plan-coordinate-invariants (plan : compiled-plan))
+  (let lp ((rest (compiled-plan-ops plan)) (ssm-ro-cnt 0))
+    (if (null? rest)
+      (if (fx> ssm-ro-cnt 0) 'ok 'no-readonly-recurrent-spine)
+      (using (o (car rest) :- plan-op)
+        (cond
+          ((fx= o.opcode +plan-op-rope-scatter+)
+           'latent-plan-mutates-kv-rope-scatter)
+          ((or (fx= o.opcode +plan-op-ssm-deltanet+)
+               (fx= o.opcode +plan-op-gdn-moe-super-run+))
+           (if (= o.param1 +plan-gdn-ro-mode-readonly+)
+             (lp (cdr rest) (fx+ ssm-ro-cnt 1))
+             'latent-plan-gdn-not-readonly))
+          (else
+           (lp (cdr rest) ssm-ro-cnt)))))))
+
+;;; Convenience entry point compiling a coordinate-frozen `gdnRoMode = 1`
+;;; continuous latent loop (and optional `BEL-1` sub-depth MoE exit) plan.
+(def (compile-latent-loop-plan (arch-kind : :symbol)
+                               (n-layers : :fixnum)
+                               (backend : :symbol)
+                               (audit-0ulp? : :boolean)
+                               (exit-layer : :fixnum := -1)
+                               (generation : :fixnum := 1))
+  (let* ((base-spec (arch-spec->sexpr arch-kind n-layers))
+         (eff-exit  (if (and (fx> exit-layer 0) (fx<= exit-layer n-layers))
+                      exit-layer
+                      n-layers))
+         (spec      (append base-spec
+                            (list (list 'gdn-ro-mode +plan-gdn-ro-mode-readonly+)
+                                  (list 'exit-layer eff-exit)
+                                  (list 'preserve-upper-recurrent-spine? #t))))
+         (plan      (compile-sexpr-model-plan spec backend audit-0ulp? 'decode generation))
+         (inv       (verify-latent-plan-coordinate-invariants plan)))
+    (unless (eq? inv 'ok)
+      (error "Fail-closed latent-loop plan invariant violation" inv arch-kind))
+    plan))
 
 ;;; Convenience entry point from native model parameters.
 (def (compile-plan-bytecode (arch-kind : :symbol)
