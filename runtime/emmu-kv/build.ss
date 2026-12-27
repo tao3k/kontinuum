@@ -351,4 +351,7 @@
         "features/prompt-prefix-cache/prefix-lifecycle"
         "features/prompt-prefix-cache/cache"
         "features/prompt-prefix-cache/objects"
-        "features/prompt-prefix-cache/interface")))
+        "features/prompt-prefix-cache/interface"
+        "features/sgpt-plasticity/types"
+        "features/sgpt-plasticity/objects"
+        "features/sgpt-plasticity/interface")))

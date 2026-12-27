@@ -215,4 +215,6 @@
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa"
-        "vocab-quotient-index")))
+        "vocab-quotient-index"
+        "sgpt-page-table"
+        "si-plasticity-morphism")))
