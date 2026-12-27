@@ -1,9 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-namespace Kontinuum.GraphKvLeveragePhaseDiagram
+namespace Kontinuum.EmuuKvLeveragePhaseDiagram
 
 /-!
-  Model 3: Unified Engine-Level Graph-KV Leverage Phase Diagram against the
+  Model 3: Unified Engine-Level EMUU-KV Leverage Phase Diagram against the
   Core Proposition Strongest Adversarial Baseline:
     `Marlin (Search + Topology Sort + Dual-Digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram spec-decode)`.
 
@@ -406,4 +406,4 @@ theorem phase_diagram_witnesses :
     10 * kontTotal10 regimeDagAttention ≤ baseTotal10 regimeDagAttention := by
   decide
 
-end Kontinuum.GraphKvLeveragePhaseDiagram
+end Kontinuum.EmuuKvLeveragePhaseDiagram

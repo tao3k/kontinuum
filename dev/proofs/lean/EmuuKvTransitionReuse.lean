@@ -5,7 +5,7 @@ import LeanPoo.Verification.BackwardSearch
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 
-namespace Kontinuum.GraphKvTransitionReuse
+namespace Kontinuum.EmuuKvTransitionReuse
 
 /-- Exact scalar instance of a block map. A provider can supply a richer
     summary only if applying it refines the observed transition on every
@@ -124,4 +124,4 @@ bind_code_contract realCodeContract
     backwardSearchProvesPlanBytecodeBypassUnreachable
   ]
 
-end Kontinuum.GraphKvTransitionReuse
+end Kontinuum.EmuuKvTransitionReuse

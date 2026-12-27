@@ -3,7 +3,7 @@ import LeanPoo.Verification.BackwardSearch
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 
-namespace Kontinuum.GraphKvAttentionReplay
+namespace Kontinuum.EmuuKvAttentionReplay
 
 /-- Each row is the native ordered stream of tiles for a single split.
     The tile value denotes all inputs read by one step at the bound query. -/
@@ -278,4 +278,4 @@ bind_code_contract realCodeContract
            backward_search_refutes_frozen_tape_or_positive_logdiff_overflow,
            backward_search_fixed_kda_replay_gate_exhausts]
 
-end Kontinuum.GraphKvAttentionReplay
+end Kontinuum.EmuuKvAttentionReplay

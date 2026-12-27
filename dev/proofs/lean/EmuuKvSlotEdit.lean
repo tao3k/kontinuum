@@ -4,7 +4,7 @@ import C4ContextPrefix
 import InheritedGraphQuery
 import LeanPoo.Functional.RecursiveRevision
 
-namespace Kontinuum.GraphKvSlotEdit
+namespace Kontinuum.EmuuKvSlotEdit
 open LeanPoo LeanPoo.Object LeanPoo.Functional
 
 /-- Recompiling the edited schema and revising a validated plan give the same
@@ -480,4 +480,4 @@ def retentionScores (a b : Nat) : Except C4.Error (Nat × Nat) := do
 theorem preferOldB (a b : Nat) :
     71*a + 51*b < 51*a + 53*b ↔ 10*a < b := by omega
 
-end Kontinuum.GraphKvSlotEdit
+end Kontinuum.EmuuKvSlotEdit

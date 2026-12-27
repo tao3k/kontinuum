@@ -134,6 +134,23 @@ package KontinuumBeyondTransformerEdvm {
              * static capability lock-in or scalarized reward-hacking regressions. */
     }
 
+    requirement <'REQ-EDVM-17'> EmuuKvZeroPointerColumnarSubsumptionReq {
+        doc /* `EMUU-KV` SHALL subsume all relational DAG and bitemporal context lineage via
+             * zero-pointer `16B/128B`-aligned `Super32` columnar bitplane slabs indexed
+             * out-of-band by `SGPT` centroids and `:gerbil-ascent` `DRed` liveness bitmaps
+             * (`interiorPointerFaults == 0`, `tombstoneFragmentBytes == 0`), strictly dominating
+             * pointer-chasing node stores in coalesced burst DMA transfers and post-retraction memory. */
+    }
+
+    requirement <'REQ-EDVM-18'> EmuuKvNonPrefixCanonicalClauseEquivalenceAndDeltaCutReq {
+        doc /* `EMUU-KV` SHALL deduplicate reordered multi-agent DAG clauses via epoch-fenced
+             * `(modelEpoch, plasticityEpoch, canonicalClauseDigest)` pre-RoPE equivalence classes
+             * with exact lazy relative rotary phase + `Chunked-WY` right-affine transport
+             * (`relativePhaseDriftFaults == 0`, `crossEpochClauseAliasFaults == 0`), and migrate
+             * federated cuts across the `32 MiB` staging ring via Split-Merkle digest intersection
+             * (`deltaMigrationBytes < fullShipMigrationBytes` whenever shared slabs exist). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -214,6 +231,19 @@ package KontinuumBeyondTransformerEdvm {
         attribute closedCeilingRejectFaults : Integer;
     }
 
+    part def EdvmEmuuKvSubsumptionContract {
+        attribute interiorPointerFaults : Integer;
+        attribute tombstoneFragmentBytes : Integer;
+        attribute emuuCoalescedBursts : Integer;
+        attribute pointerScatterReads : Integer;
+        attribute relativePhaseDriftFaults : Integer;
+        attribute crossEpochClauseAliasFaults : Integer;
+        attribute emuuEquivSlabs : Integer;
+        attribute radixDuplicatedSlabs : Integer;
+        attribute deltaMigrationBytes : Integer;
+        attribute fullShipMigrationBytes : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -227,6 +257,7 @@ package KontinuumBeyondTransformerEdvm {
         in m : EdvmConceptManifoldAndEnvelopeContract;
         in q : EdvmConcurrencyAndBitplaneContract;
         in p : EdvmMicroQuantumAndOpenEvolutionContract;
+        in k : EdvmEmuuKvSubsumptionContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -263,6 +294,13 @@ package KontinuumBeyondTransformerEdvm {
             (p.preemptCopiedTensorBytes == 0) and
             (p.stwGcPauseFaults == 0) and
             (p.paretoRegressionFaults == 0) and
-            (p.closedCeilingRejectFaults == 0);
+            (p.closedCeilingRejectFaults == 0) and
+            (k.interiorPointerFaults == 0) and
+            (k.tombstoneFragmentBytes == 0) and
+            (k.emuuCoalescedBursts <= k.pointerScatterReads) and
+            (k.relativePhaseDriftFaults == 0) and
+            (k.crossEpochClauseAliasFaults == 0) and
+            (k.emuuEquivSlabs <= k.radixDuplicatedSlabs) and
+            (k.deltaMigrationBytes <= k.fullShipMigrationBytes);
     }
 }

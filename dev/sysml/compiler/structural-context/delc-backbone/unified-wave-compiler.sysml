@@ -1,5 +1,5 @@
 /*
- * Kontinuum DELC-GraphKV Modular Package:
+ * Kontinuum DELC EMUU-KV Modular Package:
  * Single-Authority DecodeEngine Unified Wave Compiler, Parametric Tape
  * Dispatch & Fused Single-CB Recurrent Execution Backbone (`REQ-DELC-51`).
  */

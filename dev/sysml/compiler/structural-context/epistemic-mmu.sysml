@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // Executable SysML v2 Architecture Model for EMMU (Epistemic MMU)
-// (Rectified Distributed Epistemic Lattice-Continuation GraphKV):
-//   Formally rectifies the 6-pillar GraphKV architecture before C11/Metal
+// (Rectified Distributed Epistemic Lattice-Continuation EMUU-KV):
+//   Formally rectifies the 6-pillar EMUU-KV architecture before C11/Metal
 //   implementation, eliminating 5 mathematical/hardware defects:
 //     1. Split-Merkle (H_spine / H_dirty) + Scope-Header exact sibling fork
 //     2. Dual-plane 64B Read-Plane / 64B Ctrl-Plane SoA (zero false sharing)
@@ -34,7 +34,7 @@ package KontinuumEpistemicMmu {
     }
 
     requirement <'REQ-EMMU-2'> dualPlaneCachelineIsolationAndVirtualCap : 'KontinuumInvariant' {
-        doc /* Hot GraphKV metadata MUST split into two cache-line-isolated
+        doc /* Hot EMUU-KV metadata MUST split into two cache-line-isolated
              * 64 B planes (`readPlaneBytes == 64`, `ctrlPlaneBytes == 64`,
              * `seqlockSharedWithMutablePricing == false`) so E-core pricing and
              * drift sweeps never invalidate P-core Seqlock reads. Suspended

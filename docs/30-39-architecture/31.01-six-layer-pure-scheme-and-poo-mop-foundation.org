@@ -68,7 +68,7 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
 - [[file:../../dev/proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]]
 - [[file:../../dev/proofs/lean/FlashRowPacking.lean][FlashRowPacking.lean]]
-- [[file:../../dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]
+- [[file:../../dev/proofs/lean/EmuuKvLeveragePhaseDiagram.lean][EmuuKvLeveragePhaseDiagram.lean]]
 - [[file:../../dev/proofs/lean/HomeReadReceipt.lean][HomeReadReceipt.lean]]
 - [[file:../../dev/proofs/lean/HostSignalIdentityPortDecouplingSafety.lean][HostSignalIdentityPortDecouplingSafety.lean]]
 - [[file:../../dev/proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]]

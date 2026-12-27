@@ -1,9 +1,9 @@
 /*
- * Kontinuum DELC-GraphKV: Single-Authority Serving Control Sync Governor &
+ * Kontinuum DELC EMUU-KV: Single-Authority Serving Control Sync Governor &
  * Zero-Raw-Mutex Closure across Continuation, Epistemic, Delimited-Control &
  * Scheduler Planes (`REQ-DELC-41`).
  *
- * Modular SysML v2 domain package imported by `KontinuumDelcGraphKvEpistemicBackbone`.
+ * Modular SysML v2 domain package imported by `KontinuumDelcEmuuKvEpistemicBackbone`.
  */
 
 package KontinuumDelcServingControlSync {

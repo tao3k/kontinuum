@@ -1,8 +1,8 @@
 /*
- * Kontinuum DELC-GraphKV: Single-Authority Reasoning Epistemic Sync Governor
+ * Kontinuum DELC EMUU-KV: Single-Authority Reasoning Epistemic Sync Governor
  * & Total Zero-Raw-Mutex Reasoning Closure (`REQ-DELC-37`).
  *
- * Modular SysML v2 domain package imported by `KontinuumDelcGraphKvEpistemicBackbone`.
+ * Modular SysML v2 domain package imported by `KontinuumDelcEmuuKvEpistemicBackbone`.
  */
 
 package KontinuumDelcReasoningEpistemicSync {

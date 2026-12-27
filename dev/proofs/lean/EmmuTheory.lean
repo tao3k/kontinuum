@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
 -- Standalone Lean 4 Formalization for EMMU (Epistemic MMU) v1
--- (Rectified Distributed Epistemic Lattice-Continuation GraphKV):
+-- (Rectified Distributed Epistemic Lattice-Continuation EMUU-KV):
 --   Machine-checked proofs (zero `sorry`, zero external imports) for the
 --   rectified mathematical foundations shared by `Qwen4-35B-A3B` (40L =
 --   10 x (3 GDN + 1 QSA), 11.0 MiB SSM slot) and `Qwen3.5-27B` /

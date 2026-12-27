@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   Formal Machine-Checked Safety Proofs for Server-Plane Red-Team Hardening
-  (RT-6..RT-9) and DELC-GraphKV Pillar 6 Zero-Trust Distributed Ensemble
+  (RT-6..RT-9) and DELC EMUU-KV Pillar 6 Zero-Trust Distributed Ensemble
   (`REQ-DELC-10`):
     - RT-6a/b/c: `pareto-kdt-governor.ss` custody polarity, serialized admit/switch
       atomicity, 24-bit generation bound, and backend-matched profile loading.
@@ -227,7 +227,7 @@ theorem thm10_epoch_ring_u64_fence_saturates (closed : Bool) (ep : Nat) (hLe : e
     simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at h
     omega
 
--- ── DELC-GraphKV Pillar 6: Zero-Trust Ensemble, 284B Graft & Sink-Tail ──────
+-- ── DELC EMUU-KV Pillar 6: Zero-Trust Ensemble, 284B Graft & Sink-Tail ──────
 
 def delcGraftWireBytes : Nat :=
   4 + 4 + 8 + 8 + 8 + 32 + 8 + 4 + 128 + 16 + 32 + 32

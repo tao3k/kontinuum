@@ -1,5 +1,5 @@
 /*
- * Kontinuum DELC-GraphKV Modular Architecture Package:
+ * Kontinuum DELC EMUU-KV Modular Architecture Package:
  * Unified Serving-Plane Convergence, Compositional IDWR Shadow-DRAM Bridge,
  * Linearizable Lock-Free Egress Mailbox & GDN Soft-Limit Integrity (`REQ-DELC-46`, `RT-132..RT-138`).
  */

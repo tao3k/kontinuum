@@ -18,7 +18,7 @@
 :SDD_STATUS: accepted
 :SDD_VIEWPOINT: memory
 :SDD_PARENT: [[id:kont-rfc-0003][RFC-0003 Epistemic MMU & Content-Addressed Residency]]
-:SYSML_PACKAGE: KontinuumDelcGraphKvEpistemicBackbone
+:SYSML_PACKAGE: KontinuumDelcEmuuKvEpistemicBackbone
 :FORMAL_SCOPE: algebraic-lean
 :LEAN_PROOF: dev/proofs/lean/EmmuTheory.lean
 :IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
@@ -48,7 +48,7 @@ Distills and settles 42 historical ADR records into a single binding domain deci
 :END:
 
 - Authoritative Code Anchor: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.]]
-- Governed SysML v2 Packages (17): =KontinuumDelcGraphKvEpistemicBackbone=, =KontinuumEmmuAsyncOverlapTierMigrateProtocols=, =KontinuumEmmuBatchedTree8qProtocols=, =KontinuumEmmuEscapeResidencyProtocols=, =KontinuumEmmuFp16KvProtocols=, =KontinuumEmmuMerkleHybridGraphProtocols=, =KontinuumEmmuMetalAsyncFfnProtocols=, =KontinuumEmmuMixedKv1024xProtocols=, =KontinuumEmmuNativeWaveExecProtocols=, =KontinuumEmmuPipelineAndRuntimeDiProtocols=, =KontinuumEmmuSuperwaveUnifyProtocols=, =KontinuumEmmuTieredPyramidRingProtocols=, =KontinuumEmmuUnifiedInferenceOs=, =KontinuumEmmuVptMegawaveLiveProtocols=
+- Governed SysML v2 Packages (17): =KontinuumDelcEmuuKvEpistemicBackbone=, =KontinuumEmmuAsyncOverlapTierMigrateProtocols=, =KontinuumEmmuBatchedTree8qProtocols=, =KontinuumEmmuEscapeResidencyProtocols=, =KontinuumEmmuFp16KvProtocols=, =KontinuumEmmuMerkleHybridGraphProtocols=, =KontinuumEmmuMetalAsyncFfnProtocols=, =KontinuumEmmuMixedKv1024xProtocols=, =KontinuumEmmuNativeWaveExecProtocols=, =KontinuumEmmuPipelineAndRuntimeDiProtocols=, =KontinuumEmmuSuperwaveUnifyProtocols=, =KontinuumEmmuTieredPyramidRingProtocols=, =KontinuumEmmuUnifiedInferenceOs=, =KontinuumEmmuVptMegawaveLiveProtocols=
 
 ** 53.01.30 Requirements & Scenarios
 :PROPERTIES:
@@ -100,6 +100,7 @@ All code, profile, and proof changes within domain =53.01= SHALL uphold the cons
 - [[file:../../dev/proofs/lean/Step3ExternalDraftAndQ8SpecTree.lean][Step3ExternalDraftAndQ8SpecTree.lean]]
 - [[file:../../dev/proofs/lean/Step4AdaptiveDraftLinearFastpathAndMtp.lean][Step4AdaptiveDraftLinearFastpathAndMtp.lean]]
 - [[file:../../dev/proofs/lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]]
-- [[file:../../dev/proofs/lean/UnorderedGraphKV.lean][UnorderedGraphKV.lean]]
+- [[file:../../dev/proofs/lean/EmuuKvLeveragePhaseDiagram.lean][EmuuKvLeveragePhaseDiagram.lean]]
+- [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean][EmuuKvSubsumptionAndNonPrefixEquivalence.lean]]
 - [[file:../../dev/proofs/lean/ZeroTransitionRootArchitecture.lean][ZeroTransitionRootArchitecture.lean]]
 - [[file:../../dev/proofs/lean/InferenceContextSystem/HolographicContextParameterCoRoutingSafety.lean][HolographicContextParameterCoRoutingSafety.lean]]

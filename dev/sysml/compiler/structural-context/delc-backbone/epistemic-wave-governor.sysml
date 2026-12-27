@@ -1,5 +1,5 @@
 /*
- * Kontinuum DELC-GraphKV Modular Package:
+ * Kontinuum DELC EMUU-KV Modular Package:
  * Single-Authority DecodeEngine Epistemic Wave-Execution & Pareto Roofline
  * Batch Governor (`REQ-DELC-47`).
  */

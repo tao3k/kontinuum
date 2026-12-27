@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-// Core DELC-GraphKV Epistemic Pillars and Zero-Trust Enforcement
+// Core DELC EMUU-KV Epistemic Pillars and Zero-Trust Enforcement
 
 package KontinuumDelcEpistemicCore {
     private import ScalarValues::*;
@@ -250,7 +250,7 @@ package KontinuumDelcEpistemicCore {
     }
 
     requirement <'REQ-DELC-10'> ServerRedTeamAndPillar6ZeroTrustEnsemble {
-        doc /* Server-plane Red-Team Hardening (RT-6..RT-9) and DELC-GraphKV Pillar 6:
+        doc /* Server-plane Red-Team Hardening (RT-6..RT-9) and DELC EMUU-KV Pillar 6:
              * (1) Pareto-KDT live install MUST match audit-0ulp? custody polarity, serialize
              *     admit/switch-custody under mutex with 24-bit gen cap, and reject cross-backend profiles;
              * (2) Probationary Distiller MUST fence purge-vs-observe via monotonic purge-epoch

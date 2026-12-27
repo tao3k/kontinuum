@@ -1,8 +1,8 @@
 /*
- * Kontinuum DELC-GraphKV Domain Package: Compositional Shadow-DRAM & 3-Tier Cascade Fabric
+ * Kontinuum DELC EMUU-KV Domain Package: Compositional Shadow-DRAM & 3-Tier Cascade Fabric
  * (`REQ-DELC-40`, `RT-111..RT-117`).
  *
- * Modular SysML v2 contract imported by `delc-graph-kv-epistemic-backbone.sysml`.
+ * Modular SysML v2 contract imported by `delc-emuu-kv-epistemic-backbone.sysml`.
  */
 
 package KontinuumDelcCompositionalShadowDram {

@@ -52,7 +52,7 @@ package KontinuumDelcMemoryResidencyGovernance {
     }
 
     requirement def <'REQ-DELC-12'> ResidencyBorrowHeadroomAndEpochLeaseRequirement {
-        doc /* Serving-Plane Residency Borrow, Headroom Conservation & DELC-GraphKV Epoch/Lease Hardening (RT-15..RT-21):
+        doc /* Serving-Plane Residency Borrow, Headroom Conservation & DELC EMUU-KV Epoch/Lease Hardening (RT-15..RT-21):
              * (1) RT-15: RAII execution wave-borrow pinning prevents Use-After-Hibernate,
              *     Use-After-Condense, and premature release while `in_flight_borrows > 0`.
              * (2) RT-16: Conserved `live_avail_mib` headroom debit/credit prevents OS-reserve

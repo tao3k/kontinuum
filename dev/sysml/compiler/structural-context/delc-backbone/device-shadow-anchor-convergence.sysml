@@ -1,5 +1,5 @@
 /*
- * Kontinuum DELC-GraphKV Modular Package:
+ * Kontinuum DELC EMUU-KV Modular Package:
  * Live Metal Shadow-DRAM Anchor Convergence & Concave Circuit-Breaker Hardening
  * (`REQ-DELC-43`, `RT-118..RT-124`).
  */

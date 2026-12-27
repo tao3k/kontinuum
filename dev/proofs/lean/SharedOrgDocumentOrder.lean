@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-import GraphKvSlotEdit
+import EmuuKvSlotEdit
 import SharedOrgSubtreeMove
 import Std.Data.TreeMap.Slice
 
 namespace Kontinuum.SharedOrgDocumentOrder
-open GraphKvSlotEdit
+open EmuuKvSlotEdit
 
 /-- Four disjoint ownership intervals in preorder after projection into one
     governed query. Moving right exchanges the moved and crossed intervals.

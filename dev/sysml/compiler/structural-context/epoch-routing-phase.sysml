@@ -31,7 +31,7 @@ package GraphKvEpochAndRouter {
     }
 
     requirement <'REQ-ENGINE-LEVERAGE-CONTRACT'> engineGraphKvLeverageContract : 'KontinuumInvariant' {
-        doc /* Against the core-proposition strongest adversarial baseline — Marlin (search + topology sort + dual-digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram spec-decode) — Kontinuum separates 0-ULP proactive zombie-KV HBM reclamation (subject to GPU-fence and shared-prefix refcount custody, zombie_kv_hbm_reclaim.qnt) from explicit ModelSpec DAG-Attention + Tree-RoPE non-prefix reuse, and gates end-to-end 10x claims by the measured raw kernel latency ratio kappa (GraphKvLeveragePhaseDiagram.lean). */
+        doc /* Against the core-proposition strongest adversarial baseline — Marlin (search + topology sort + dual-digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram spec-decode) — Kontinuum separates 0-ULP proactive zombie-KV HBM reclamation (subject to GPU-fence and shared-prefix refcount custody, zombie_kv_hbm_reclaim.qnt) from explicit ModelSpec DAG-Attention + Tree-RoPE non-prefix reuse, and gates end-to-end 10x claims by the measured raw kernel latency ratio kappa (EmuuKvLeveragePhaseDiagram.lean). */
     }
 
     requirement <'REQ-SINGLE-WRITER-LIVE-RECLAIM'> singleWriterLiveSessionReclaim : 'KontinuumInvariant' {

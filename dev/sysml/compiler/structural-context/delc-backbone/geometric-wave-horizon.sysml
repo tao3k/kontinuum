@@ -1,5 +1,5 @@
 /*
- * Kontinuum DELC-GraphKV Modular Package:
+ * Kontinuum DELC EMUU-KV Modular Package:
  * Single-Authority DecodeEngine Geometric Wave-Horizon, Proactive Dyadic
  * Prewarm & Cost-Optimal Prefill Backbone (`REQ-DELC-53`).
  */

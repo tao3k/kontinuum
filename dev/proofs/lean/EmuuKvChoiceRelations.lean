@@ -1,9 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-import GraphKvDonorChoice
+import EmuuKvDonorChoice
 
-namespace Kontinuum.GraphKvChoiceRelations
-open GraphKvSlotEdit
+namespace Kontinuum.EmuuKvChoiceRelations
+open EmuuKvSlotEdit
 
 /-- An exact prefix length depends on the first mismatch or on end of input.
 Reading both sides through k+1 also detects an extension at the old EOF. -/
@@ -317,4 +317,4 @@ private def checkTrace : Except LeanPoo.C4.Error Bool := do
 
 #guard checkTrace.toOption == some true
 end Trace
-end Kontinuum.GraphKvChoiceRelations
+end Kontinuum.EmuuKvChoiceRelations

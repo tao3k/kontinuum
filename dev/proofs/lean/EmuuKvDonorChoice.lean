@@ -1,10 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import FiniteChoice
-import GraphKvSlotEdit
+import EmuuKvSlotEdit
 
-namespace Kontinuum.GraphKvDonorChoice
-open Ascent.FiniteChoice GraphKvSlotEdit
+namespace Kontinuum.EmuuKvDonorChoice
+open Ascent.FiniteChoice EmuuKvSlotEdit
 
 private def rule (ids : List Nat) : Rule := ⟨[], .closed 0 ids⟩
 private def picked (id : Nat) := assign (fun _ => none) 0 id
@@ -34,4 +34,4 @@ theorem sibling_retirement (id : Nat) :
   rw [choice_iff]
   simp [donorIds]
 
-end Kontinuum.GraphKvDonorChoice
+end Kontinuum.EmuuKvDonorChoice

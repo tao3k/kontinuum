@@ -1,5 +1,5 @@
 /*
- * Kontinuum DELC-GraphKV Modular Package:
+ * Kontinuum DELC EMUU-KV Modular Package:
  * Unified Dual-Track Hardware-Adaptive Residency, Live Causal-IR Breaker/Hibernation
  * Closure & Multi-Turn Zero-GPU Serving Hardening (`REQ-DELC-45`, `RT-125..RT-131`).
  */

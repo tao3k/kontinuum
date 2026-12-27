@@ -7,7 +7,7 @@ import Kontinuum.LiveRefutationReceipts
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   Formal Safety & Liveness Proofs for Core Engine Red-Team Hardening (RT-1..RT-5)
-  and DELC-GraphKV Pillar 3 (2-Bit Superposition + PosBool JTMS + Epsilon-Drift)
+  and DELC EMUU-KV Pillar 3 (2-Bit Superposition + PosBool JTMS + Epsilon-Drift)
   & Pillar 5 (Inline IDWR Wavefront Governor) (`REQ-DELC-9`).
 
   14 machine-checked theorems, 0 sorry, 0 axiom (`lean -DwarningAsError=true`).

@@ -101,7 +101,7 @@ data movement (56.5%) and pipeline synchronization (22.1%)*—not model math
    bandwidth-constrained HBM (1.6 TB/s on 910B; 1.52–1.58 TB/s cold HBM /
    1.82–2.48 TB/s clean L2 on 910C), they cannot natively stream =Q4_0=/=Q2_LM64=
    bitplanes through an =AIV0 -> AIC -> AIV1= 3-stage ring or exploit non-prefix
-   structural Graph-KV (=DELC= / =ASCENT= / =OrgContext=) and zero-copy
+   structural EMUU-KV (=DELC= / =ASCENT= / =OrgContext=) and zero-copy
    =nZ(R,C) == zN(C,R)= L1 reuse across Attention =QK^T -> PV=.
 5. *No Closed-Loop, Trust-Bounded Kernel Evolution*:
    Updating an =aclnn= / =ATB= / Triton-Ascend kernel in =vLLM= or =SGLang= is a
@@ -126,7 +126,7 @@ reinforce one another:
 | *Low-Bit Decode (W4/W2)* | Separate dequant + GEMM or fixed vendor INT4/INT8 kernels | Fixed vendor quant kernels; rigid shape coverage | Native =Q4_0= / =Q2_LM64= 256B SIMD bitplane unpack in =AIV0= overlapping =AIC= FP32 =L0C= (0-ULP); proven crossover theorems (Theorems 15a–15c) |
 | *Memory & Layout Physics* | Hidden inside =aclnn=/=ATB=; opaque L2/UB/DMA behavior | Hidden inside =aclnn=/Triton; manual per-op patches | Typed 5-tier DMA algebra (=GM/L1/L0A/L0B/L0C/UB=), mechanically proved zero-copy =nZ(R,C) == zN(C,R)= L1 view (Theorem 13), compile-time 32B/512B/1024B & 5-pool SRAM audit |
 | *Deadlock & Silicon Hygiene* | Runtime crashes / hangs discovered on live NPU hardware | Runtime crashes / hangs discovered on live NPU hardware | Compile-time CST linear =SetFlag=/=WaitFlag= & =aiv0=/=aiv1= cross-core audit + *iKernel*-derived CANN 9.2 CST hygiene gate (=0ULL= UB, =blkStride=8=, =vnchwconv=, flag =9=, =aclrtMemcpy=) + 32+ Lean 4 theorems + operational Quint |
-| *KV Cache & MoE Residency* | Token-prefix PagedAttention; static HBM layout | Token-prefix RadixAttention; static HBM layout | Non-prefix structural Graph-KV (=OrgContext= / =GQL= / =ASCENT= / =DELC=), EMMU tier-aware expert residency, Epistemic Collapse decoding |
+| *KV Cache & MoE Residency* | Token-prefix PagedAttention; static HBM layout | Token-prefix RadixAttention; static HBM layout | Non-prefix structural EMUU-KV (=OrgContext= / =GQL= / =ASCENT= / =DELC=), EMMU tier-aware expert residency, Epistemic Collapse decoding |
 | *Offline & Multi-SKU Tuning* | Requires live NPU hardware per tuning run | Requires live NPU hardware per tuning run | Zero-hardware tri-stream CST Event-DAG Gantt simulator + declarative =json-proto= =.cc= multi-SKU Pareto solver (=910B=, =910C=, =TPU v5e=, =XDNA2=) |
 | *Online Evolution & Fleet* | Static binary/wheel deployments; manual kernel upgrades | Static binary/wheel deployments; manual kernel upgrades | Shadow Firewall =tile-catalog= (=AscendCubeMachine.=, =R2-2= GPU$\leftrightarrow$NPU isolation, 4-arm =ABBA= drift-cancelled gate, scoped ledger, turn-quiescent hot-swap with =0= tears / =0= weight reloads) |
 

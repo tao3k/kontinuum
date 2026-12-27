@@ -3,10 +3,10 @@ import LeanPoo.Verification.AlgorithmicRefutation
 import LiveRefutationReceipts
 
 /-
-  DELC-GraphKV Distributed Epistemic Lattice-Continuation Backbone Safety Proofs
-  (`dev/proofs/lean/DelcGraphKvEpistemicBackboneSafety.lean`, `REQ-DELC-1..6`):
+  DELC EMUU-KV Distributed Epistemic Lattice-Continuation Backbone Safety Proofs
+  (`dev/proofs/lean/DelcEmuuKvEpistemicBackboneSafety.lean`, `REQ-DELC-1..6`):
 
-  Machine-checked formal verification of Kontinuum's Post-Bandwidth DELC-GraphKV
+  Machine-checked formal verification of Kontinuum's Post-Bandwidth DELC EMUU-KV
   Neuro-Symbolic Epistemic MMU replacing 1D passive token-prefix buffers:
     - REQ-DELC-1: Anti-1D-Radix admissibility, Split-Merkle `H_spine` surgical DRed
                   preserving orthogonal `pic_eligible` siblings, and ephemeral
@@ -24,7 +24,7 @@ import LiveRefutationReceipts
   12 machine-checked theorems (`0 sorry`, `0 axiom`, `-DwarningAsError=true`).
 -/
 
-namespace Kontinuum.DelcGraphKvBackbone
+namespace Kontinuum.DelcEmuuKvBackbone
 
 -- ============================================================================
 -- Core Structures
@@ -292,6 +292,6 @@ bind_code_contract stratumGraphKvCoreContract
 
 end RealCodeBinding
 
-end Kontinuum.DelcGraphKvBackbone
+end Kontinuum.DelcEmuuKvBackbone
 
-#eval IO.println "LEAN_DELC_GRAPHKV_BACKBONE_12_THEOREMS_OK"
+#eval IO.println "LEAN_DELC_EMUUKV_BACKBONE_12_THEOREMS_OK"

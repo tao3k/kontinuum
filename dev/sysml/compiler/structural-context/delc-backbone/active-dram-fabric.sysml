@@ -1,8 +1,8 @@
 /*
- * Kontinuum DELC-GraphKV Domain Package: Active Epistemic DRAM Fabric
+ * Kontinuum DELC EMUU-KV Domain Package: Active Epistemic DRAM Fabric
  * (`REQ-DELC-38`, `RT-104..RT-110`).
  *
- * Modular SysML v2 contract imported by `delc-graph-kv-epistemic-backbone.sysml`.
+ * Modular SysML v2 contract imported by `delc-emuu-kv-epistemic-backbone.sysml`.
  */
 
 package KontinuumDelcActiveDramFabric {

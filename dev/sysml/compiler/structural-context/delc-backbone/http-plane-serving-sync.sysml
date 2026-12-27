@@ -1,8 +1,8 @@
 /*
- * Kontinuum DELC-GraphKV Domain Package: Single-Authority EMMU Serving
+ * Kontinuum DELC EMUU-KV Domain Package: Single-Authority EMMU Serving
  * Lifecycle Governor & Zero-Raw-Mutex HTTP-Plane Closure (`REQ-DELC-42`).
  *
- * Modular SysML v2 contract imported by `delc-graph-kv-epistemic-backbone.sysml`.
+ * Modular SysML v2 contract imported by `delc-emuu-kv-epistemic-backbone.sysml`.
  */
 
 package KontinuumDelcHttpPlaneServingSync {

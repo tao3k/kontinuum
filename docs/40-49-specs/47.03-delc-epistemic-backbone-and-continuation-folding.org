@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: 47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations
+#+TITLE: 47.03 DELC EMUU-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations
 #+PROPERTY: ARTIFACT_CLASS design
 #+PROPERTY: header-args :eval never-export
 
-* 47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations :design:settled:sdd:
+* 47.03 DELC EMUU-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations :design:settled:sdd:
 :PROPERTIES:
 :ID: kont-design-47-03-delc-epistemic-backbone-and-continuation-folding
 :CUSTOM_ID: jd-47-03
@@ -41,15 +41,15 @@ Consolidates 11 historical design drafts into a single timeless, settled enginee
 :END:
 
 #+begin_invariant
-DELC Graph-KV backbones, keyless constant-memory state folding, and reversible epistemic continuations MUST preserve exact prefix recoverability and live cartridge revocation across bitemporal epochs.
+DELC EMUU-KV backbones, keyless constant-memory state folding, and reversible epistemic continuations MUST preserve exact prefix recoverability and live cartridge revocation across bitemporal epochs.
 #+end_invariant
 
 | Module | Settled Architectural Role | Max Budget |
 |--------+----------------------------+------------|
-| =std/algorithms/content-packstore.ss= | Content-addressed DELC graph extent & cartridge revocation store | 520L |
+| =std/algorithms/content-packstore.ss= | Content-addressed DELC EMUU-KV extent & cartridge revocation store | 520L |
 | =runtime/residency/composable-residency-mesh.ss= | Keyless state-folded strata & reversible continuation handles | 600L |
 
-Governed SysML v2 packages: =EpistemicDecisionCollapseAndYuanxuBench=, =EpistemicToSiliconJointSynthesis=, =KeylessConstantMemoryStateFolding=, =KontinuumDelcGraphKvEpistemicBackbone=, =KontinuumEpistemicExecutionBackbone=, =KontinuumEpistemicFabricGovernor=, =KontinuumEpistemicStateAlgebra=, =KontinuumNonAutoregressiveGraphDiffMorphism=, =KontinuumSelfEvolvingOracleGodelBoundary=, =KontinuumSynapticLiveEvolution=, =ReversibleEpistemicContinuation=.
+Governed SysML v2 packages: =EpistemicDecisionCollapseAndYuanxuBench=, =EpistemicToSiliconJointSynthesis=, =KeylessConstantMemoryStateFolding=, =KontinuumDelcEmuuKvEpistemicBackbone=, =KontinuumEpistemicExecutionBackbone=, =KontinuumEpistemicFabricGovernor=, =KontinuumEpistemicStateAlgebra=, =KontinuumNonAutoregressiveGraphDiffMorphism=, =KontinuumSelfEvolvingOracleGodelBoundary=, =KontinuumSynapticLiveEvolution=, =ReversibleEpistemicContinuation=.
 
 ** 47.03.20 Requirements & Scenarios
 :PROPERTIES:

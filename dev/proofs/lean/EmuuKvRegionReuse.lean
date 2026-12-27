@@ -1,12 +1,12 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-import GraphKvSlotEdit
-import GraphKvLayerRepair
+import EmuuKvSlotEdit
+import EmuuKvLayerRepair
 import LeanPoo.Functional.KeyIndex
 import DependencyInvalidation
 
-namespace Kontinuum.GraphKvRegionReuse
-open GraphKvSlotEdit
+namespace Kontinuum.EmuuKvRegionReuse
+open EmuuKvSlotEdit
 open LeanPoo.Functional.Requirements (KeyIndex)
 namespace Frame
 open Ascent.DependencyInvalidation
@@ -335,20 +335,20 @@ theorem indexed_layer_repair {S H K : Type} {T : Nat} (edit : Nat)
     (localLaw : ∀ a b, (∀ k ∈ keys, a k = b k) →
       ∀ i : Fin T, i.val ≠ edit → embed a i = embed b i)
     (noHit : (writes.any fun e => idx.contains e.1) = false)
-    (s : GraphKvLayerRepair.Stack T H K) (need : Fin T → Bool)
-    (d : GraphKvLayerRepair.Donor T H K) (unused : H)
+    (s : EmuuKvLayerRepair.Stack T H K) (need : Fin T → Bool)
+    (d : EmuuKvLayerRepair.Donor T H K) (unused : H)
     (held : ∀ st i, d.hasH st i = true →
-      d.storedH st i = GraphKvLayerRepair.reference (embed old) st i)
-    (pinned : ∀ st op (i : Fin T), GraphKvLayerRepair.marked edit (GraphKvLayerRepair.reach st) i = false →
-      d.storedKV st op i = op.project i (GraphKvLayerRepair.reference (embed old) st i)) :
+      d.storedH st i = EmuuKvLayerRepair.reference (embed old) st i)
+    (pinned : ∀ st op (i : Fin T), EmuuKvLayerRepair.marked edit (EmuuKvLayerRepair.reach st) i = false →
+      d.storedKV st op i = op.project i (EmuuKvLayerRepair.reference (embed old) st i)) :
     let new := embed (publish old writes)
-    let repaired := GraphKvLayerRepair.repair edit new d unused s need
-    (∀ i, need i = true → repaired.1 i = GraphKvLayerRepair.reference new s i) ∧
-      repaired.2 = GraphKvLayerRepair.images new s := by
+    let repaired := EmuuKvLayerRepair.repair edit new d unused s need
+    (∀ i, need i = true → repaired.1 i = EmuuKvLayerRepair.reference new s i) ∧
+      repaired.2 = EmuuKvLayerRepair.images new s := by
   let observe := fun a (i : {p : Fin T // p.val ≠ edit}) => embed a i.val
   have stable := clean_region idx observe
     (fun a b h => funext fun i => localLaw a b h i.val i.property) old writes noHit
-  exact GraphKvLayerRepair.repair_exact (embed old) _ edit d unused
+  exact EmuuKvLayerRepair.repair_exact (embed old) _ edit d unused
     (fun i clean => congrFun stable ⟨i,clean⟩) held pinned s need
 
 namespace Witness
@@ -407,4 +407,4 @@ private def sameModel : Except LeanPoo.C4.Error Bool := do
 #guard (issue .stem (publish b1 [(1,"[X@".toList)]) ids0).isNone
 #guard (check [(2,bRest ⟨1,8⟩)]).2 == ⟨72,19⟩
 end Witness
-end Kontinuum.GraphKvRegionReuse
+end Kontinuum.EmuuKvRegionReuse

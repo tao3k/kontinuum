@@ -1,8 +1,8 @@
 /*
- * Kontinuum DELC-GraphKV Domain Package: Single-Authority EMMU-KV Mesh Serving
+ * Kontinuum DELC EMUU-KV Domain Package: Single-Authority EMMU-KV Mesh Serving
  * Sync Governor & Total Repo-Wide Zero-Raw-Mutex Closure (`REQ-DELC-44`).
  *
- * Modular SysML v2 contract imported by `delc-graph-kv-epistemic-backbone.sysml`.
+ * Modular SysML v2 contract imported by `delc-emuu-kv-epistemic-backbone.sysml`.
  */
 
 package KontinuumDelcIdwrMeshServingSync {

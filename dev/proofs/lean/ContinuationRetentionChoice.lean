@@ -110,14 +110,14 @@ private def stem (tag : Nat) := common ++ (tag :: (List.replicate 31 'H'.toNat +
 private def input (tag changedToken : Nat) := stem tag ++ (changedToken :: "END".toList.map Char.toNat)
 
 theorem history_cuts (a b : Nat) (different : a ≠ b) :
-    (input a 49).length = 59 ∧ GraphKvSlotEdit.lcp (input a 48) (input a 49) = 55 ∧
-    GraphKvSlotEdit.lcp (input a 48) (input b 49) = 16 := by
+    (input a 49).length = 59 ∧ EmuuKvSlotEdit.lcp (input a 48) (input a 49) = 55 ∧
+    EmuuKvSlotEdit.lcp (input a 48) (input b 49) = 16 := by
   refine ⟨by simp [input,stem,common], ?_, ?_⟩
   · rw [input,input,SharedOrgDocumentOrder.lcp_after_anchor]
-    simp [GraphKvSlotEdit.lcp,stem,common]
+    simp [EmuuKvSlotEdit.lcp,stem,common]
   · simp only [input,stem,List.append_assoc,List.cons_append]
     rw [SharedOrgDocumentOrder.lcp_after_anchor]
-    simp [GraphKvSlotEdit.lcp,different,common]
+    simp [EmuuKvSlotEdit.lcp,different,common]
 
 /-- Two common pages guaranteed to both views. Five private pages compete.
     The last private page has seven useful rows; totals include one 59-token

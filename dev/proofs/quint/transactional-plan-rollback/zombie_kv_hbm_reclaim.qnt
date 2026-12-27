@@ -6,7 +6,7 @@
 //   mutants for ASCENT Proactive Zombie-KV Reclaim in Kontinuum's slab arena
 //   with in-flight Metal GPU ticket pins and shared-prefix sibling refcounts.
 //   (Unbounded LRU vs Kontinuum HBM thrashing cliff theorems belong exclusively
-//   to `dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean`.)
+//   to `dev/proofs/lean/EmuuKvLeveragePhaseDiagram.lean`.)
 module zombie_kv_hbm_reclaim {
   type Arena = {
     resident: Set[int],      // Slabs currently occupying HBM

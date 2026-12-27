@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   Formal Safety & Algebraic Proofs for:
-    - DELC-GraphKV Pillar 2: Gated DeltaNet Right-Affine Semigroup `(M_C, dS_C)`,
+    - DELC EMUU-KV Pillar 2: Gated DeltaNet Right-Affine Semigroup `(M_C, dS_C)`,
       Householder Contraction Stability, AST Def-Use `< 8%` Micro-Bridge, and
       Segmented Equidistant Virtual RoPE (`REQ-DELC-2`).
     - Std.Testing Decoupled Multi-Protocol Paired-Swap (`S_2`) Position-Debiased

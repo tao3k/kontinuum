@@ -1,8 +1,8 @@
 /*
- * Kontinuum DELC-GraphKV: Single-Authority Compiler Epistemic Sync Governor
+ * Kontinuum DELC EMUU-KV: Single-Authority Compiler Epistemic Sync Governor
  * & Total Zero-Raw-Mutex Non-Server Stack Closure (`REQ-DELC-39`).
  *
- * Modular SysML v2 domain package imported by `KontinuumDelcGraphKvEpistemicBackbone`.
+ * Modular SysML v2 domain package imported by `KontinuumDelcEmuuKvEpistemicBackbone`.
  */
 
 package KontinuumDelcCompilerEpistemicSync {

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
 
-namespace Kontinuum.GraphKvLayerRepair
+namespace Kontinuum.EmuuKvLayerRepair
 
 /-- One fixed numerical binding. A hidden row includes the residual stream.
     Positions are absolute. A full causal layer can use lookback T-1. -/
@@ -184,4 +184,4 @@ example : kvRows 24576 4096 32 = 700402 ∧ hiddenRows 24576 4096 32 = 761857 �
 example : kvRows 24576 24576 32 = 761857 ∧ hiddenRows 24576 24576 32 = 761857 ∧
     bestSaving 24576 24576 32 = 0 := by decide
 
-end Kontinuum.GraphKvLayerRepair
+end Kontinuum.EmuuKvLayerRepair

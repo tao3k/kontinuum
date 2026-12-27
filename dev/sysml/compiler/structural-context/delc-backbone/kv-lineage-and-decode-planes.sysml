@@ -9,7 +9,7 @@ package KontinuumDelcKvLineageDecodePlanes {
         doc /* Single-Authority EMMU-KV Architectural Constraint:
              * (1) `runtime/emmu-kv/` (with explicit Yuanxu Feature `(emmu-kv +kv-planner)`
              *     under `runtime/emmu-kv/features/kv-planner/`) is the sole authoritative
-             *     KV engine. Every KV tiering, paging, and Graph-KV serving solution MUST
+             *     KV engine. Every KV tiering, paging, and EMUU-KV serving solution MUST
              *     bind to the existing EMMU-KV contracts (`EmmuKvTierDramBankEngine.`,
              *     `DelcZeroTrustEnsembleEngine.`, `DelcRightAffineEngine.`, and
              *     `EmmuKvPlannerFeatureContract`) as hard architectural constraints rather

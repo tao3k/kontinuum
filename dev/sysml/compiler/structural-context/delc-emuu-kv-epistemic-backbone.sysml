@@ -1,13 +1,13 @@
 /*
- * Kontinuum DELC-GraphKV Epistemic Backbone Umbrella Architecture & Audit
+ * Kontinuum DELC EMUU-KV Epistemic Backbone Umbrella Architecture & Audit
  *
  * Modularized into domain packages under `delc-backbone/*.sysml` so each
  * architectural plane evolves independently well below the 800-line ceiling.
  *
- * Bound Design Spec: docs/designs/delc-graph-kv-epistemic-backbone-architecture.org
+ * Bound Design Spec: docs/40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org
  */
 
-package KontinuumDelcGraphKvEpistemicBackbone {
+package KontinuumDelcEmuuKvEpistemicBackbone {
     private import ScalarValues::*;
     private import KontinuumDelcEpistemicCore::*;
     private import KontinuumDelcMemoryResidencyGovernance::*;
