@@ -162,8 +162,12 @@
 ;; Pure Lean-bound Scale-Invariant Four-Stratum CBF Over-RAM Classification:
 ;; enters Four-Stratum Elastic Over-RAM (`#t`) whenever:
 ;;   1. `ws-mib` exceeds the hardware UMA/GPU ceiling (`wavefront-adaptive-inram-ceiling-mib`), OR
-;;   2. Host is under active kernel pressure (`pressure-lvl >= 1` or `swapout-pps > 0`) AND
-;;      `ws-mib > avail-ram-mib + already-wired-mib` (forbidding live swap explosions).
+;;   2. Live available RAM telemetry is present (`avail-ram-mib > 0`) AND
+;;      `ws-mib > avail-ram-mib + already-wired-mib` (proactively avoiding swap/compression
+;;      thrashing on shared desktop Macs even before `pressure-lvl` escalates to `>= 1`,
+;;      matching `live_avail_ram_guard_fail_closed`!), OR
+;;   3. Host is under active kernel pressure (`pressure-lvl >= 1` or `swapout-pps > 0`) AND
+;;      `ws-mib > live-cap`.
 ;; Strictly scale-invariant across ALL hosts (`16 GiB`, `24 GiB`, `32 GiB`, `64 GiB+`), ZERO hardcodes!
 (def (wavefront-thermodynamic-stratum-over-ram-regime?
        (ws-mib : :fixnum)
@@ -180,7 +184,7 @@
        (let ((hw-ceil (wavefront-adaptive-inram-ceiling-mib host-ram-mib gpu-cap-mib os-floor-bps emuu-cap-bps))
              (live-cap (fx+ (fxmax 0 avail-ram-mib) (fxmax 0 already-wired-mib))))
          (or (fx> ws-mib hw-ceil)
-             (and (or (fx>= pressure-lvl 1) (fx> swapout-pps 0))
+             (and (or (fx> avail-ram-mib 0) (fx>= pressure-lvl 1) (fx> swapout-pps 0))
                   (fx> ws-mib live-cap))))))
 
 ;; Pure Lean-bound Lagrangian Fisher Cross-Layer Non-Uniform Hot-Core Waterfilling

@@ -271,11 +271,31 @@
        max-states:  (max-st : :fixnum := 20)
        reader-opts: (reader-opts : :list := '())
        llm-judge-fn: (llm-judge : :t := #f))
-  (let ((recs '())
-        (lat-ms '())
-        (last-hay-key #f)
-        (oopp1 0)
-        (ctx-toks 0))
+  ;; Group questions by shared haystack key + environment (preserving relative order)
+  ;; so each shared 100-trajectory haystack is ingested ONCE (not re-ingested on every
+  ;; round-robin interleaved question!) AND consecutive queries share Level-1 Canonical Prefix KV!
+  (let* ((q-with-hkey
+          (map (lambda (qh)
+                 (let* ((qid  (or (hash-ref qh "id" #f) "unknown"))
+                        (dom  (or (hash-ref qh "domain" #f) "enterprise"))
+                        (env  (or (hash-ref qh "environment" #f) "workarena"))
+                        (tids (if (hash-table? haystack-table) (hash-ref haystack-table qid '()) '()))
+                        (hkey (if (pair? tids) (string-append dom ":" (car tids) ":" (number->string (length tids))) dom)))
+                   (list hkey env qh)))
+               question-hashes))
+         (grouped-qs
+          (map caddr
+               (c4-stable-sort
+                 q-with-hkey
+                 (lambda (a b)
+                   (if (string=? (car a) (car b))
+                     (string<? (cadr a) (cadr b))
+                     (string<? (car a) (car b)))))))
+         (recs '())
+         (lat-ms '())
+         (last-hay-key #f)
+         (oopp1 0)
+         (ctx-toks 0))
     (for-each
       (lambda (qh)
         (let* ((qid   (or (hash-ref qh "id" #f) "unknown"))
@@ -293,7 +313,8 @@
             (mem-sys-reset! sys (list (cons 'domain dom) (cons 'haystack-size (length tids))))
             (let lp ((xs tids) (ord 0))
               (unless (null? xs)
-                (let ((th (and (hash-table? trajectory-table) (hash-ref trajectory-table (car xs) #f))))
+                (let* ((tid (car xs))
+                       (th  (and (hash-table? trajectory-table) (hash-ref trajectory-table tid #f))))
                   (when (hash-table? th)
                     (mem-sys-insert! sys (lme-v2-trajectory-hash->session th ordinal: ord max-states: max-st))))
                 (lp (cdr xs) (fx+ ord 1))))
@@ -321,7 +342,7 @@
                                        qid dom env qtype evf fmt ok? unk? dt raw-t fin-t
                                        ecls rids ans (string-append "lme-v2:" evf))
                                      recs)))))))))
-      question-hashes)
+      grouped-qs)
     (let* ((ord-recs (reverse recs))
            (rep (bench-aggregate-lmev2-report
                   ord-recs

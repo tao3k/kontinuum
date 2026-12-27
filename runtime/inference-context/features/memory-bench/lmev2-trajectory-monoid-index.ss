@@ -16,8 +16,15 @@
 
 (import (only-in :clan/poo/object .def)
         (only-in :std/list/list filter)
-        (only-in :std/string/misc string-trim)
+        (only-in :std/string/misc string-trim string-join)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-state-action-causal-monoid
+                 causal-state-diff-lists)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-closed-world-premise-verifier
+                 epistemic-verify-closed-world-premise
+                 closed-world-premise-receipt-verdict
+                 closed-world-premise-receipt-missing-witnesses)
         "../org-gql-context/memory-bench-adapter.ss"
         "../org-gql-context/pyramidal-monoid-directory-router.ss"
         "../org-gql-context/star-causal-org-kv-projector.ss"
@@ -85,20 +92,17 @@
   ((leaves          : :list)
    (slice-by-key    : :t)
    (workflow-by-tid : :t)
-   (pyramid-cache   : :t))
+   (pyramid-cache   : :t)
+   (domain-atlas-cache : :t))
   transparent: #t)
 
 (def (make-fresh-lmev2-monoid-store) => ics-lmev2-monoid-store
-  (make-ics-lmev2-monoid-store '() (make-hash-table) (make-hash-table) #f))
+  (make-ics-lmev2-monoid-store '() (make-hash-table) (make-hash-table) #f (make-hash-table)))
 
-;;; Exact AXTree State-Transition Diff (`Theorem 100c`).
+;;; Exact State-Transition Diff delegated directly to Core Reasoning
+;;; `epistemic-state-action-causal-monoid` (`Theorems 100c, 121`).
 (def (ics-lmev2-compute-ui-diff (prev-lines : :list) (next-lines : :list))
-  (let ((pht (make-hash-table))
-        (nht (make-hash-table)))
-    (for-each (lambda (x) (hash-put! pht x #t)) prev-lines)
-    (for-each (lambda (x) (hash-put! nht x #t)) next-lines)
-    (values (filter (lambda (x) (not (hash-key? pht x))) next-lines)
-            (filter (lambda (x) (not (hash-key? nht x))) prev-lines))))
+  (causal-state-diff-lists prev-lines next-lines))
 
 ;; ============================================================================
 ;; 2. Question Structural Anchor Extractor (Quoted UI Labels + Specific Terms)
@@ -168,26 +172,22 @@
 ;; 3. Lossless Trajectory Session Ingestion into 3-Stratum Monoid Store
 ;; ============================================================================
 
+;;; Single-pass zero-allocation field extractor (`Theorem 120`):
+;;; uses `str-find-sub` directly (ZERO `string-downcase`, ZERO inner `substring`!).
 (def (%parse-field (txt : :string) (prefix : :string) (delim : :string)) => :string
   (let* ((tl (string-length txt))
          (pl (string-length prefix))
          (dl (string-length delim))
-         (low-t (string-downcase txt))
-         (low-p (string-downcase prefix)))
-    (let find-p ((i 0))
-      (cond
-        ((fx> (fx+ i pl) tl) "")
-        ((string=? (substring low-t i (fx+ i pl)) low-p)
-         (let ((start (fx+ i pl)))
-           (if (fx= dl 0)
-             (string-trim (substring txt start tl))
-             (let find-d ((j start))
-               (cond
-                 ((fx> (fx+ j dl) tl) (string-trim (substring txt start tl)))
-                 ((string=? (substring txt j (fx+ j dl)) delim)
-                  (string-trim (substring txt start j)))
-                 (else (find-d (fx+ j 1))))))))
-        (else (find-p (fx+ i 1)))))))
+         (p  (str-find-sub txt prefix)))
+    (if (not (and (fixnum? p) (fx>= p 0)))
+      ""
+      (let ((start (fx+ p pl)))
+        (if (fx= dl 0)
+          (string-trim (substring txt start tl))
+          (let ((e (str-find-sub txt delim start)))
+            (if (and (fixnum? e) (fx>= e start))
+              (string-trim (substring txt start e))
+              (string-trim (substring txt start tl)))))))))
 
 (def (%slice-key (tid : :string) (idx : :fixnum)) => :string
   (string-append tid "#" (number->string idx)))
@@ -279,6 +279,7 @@
       (make-ics-lmev2-workflow-summary
         tid env outc goal n-st (string-join (reverse acts) " -> ") (reverse fnotes)))
     (ics-lmev2-monoid-store-pyramid-cache-set! st #f)
+    (ics-lmev2-monoid-store-domain-atlas-cache-set! st (make-hash-table))
     (void)))
 
 ;; ============================================================================
@@ -333,6 +334,32 @@
 ;;;      (dropdown options, checkboxes, toolbar buttons, status banners, prices)
 ;;;      appear in the SAME state (`Theorem 103`),
 ;;;   4. Failure-gotcha boost (`outcome = "failure"`) on gotcha/error questions (`Theorem 93`).
+;;; Zero-hash-table inline line-token scorer (`Theorem 120`): scans identifiers
+;;; directly against `(anc-ht, q-ht)` without allocating per-line hash tables!
+(def (%score-line-tokens-fast (ln : :string) (anc-ht : :t) (q-ht : :t)
+                              (anc-w : :fixnum) (q-w : :fixnum))
+  (let* ((low (string-downcase ln))
+         (n   (string-length low))
+         (sc  0)
+         (ah  0)
+         (st  -1))
+    (def (score-tok! s e)
+      (when (fx>= (fx- e s) 3)
+        (let ((w (substring low s e)))
+          (cond
+            ((hash-key? anc-ht w)
+             (set! ah (fx+ ah 1))
+             (set! sc (fx+ sc anc-w)))
+            ((hash-key? q-ht w)
+             (set! sc (fx+ sc q-w)))))))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((c (string-ref low i)))
+        (if (or (char-alphabetic? c) (char-numeric? c))
+          (when (fx< st 0) (set! st i))
+          (when (fx>= st 0) (score-tok! st i) (set! st -1)))))
+    (when (fx>= st 0) (score-tok! st n))
+    (values sc ah)))
+
 (def (%slice-ui-priority-score
        (sl : ics-lmev2-state-slice)
        (q-ht : :t)
@@ -370,40 +397,32 @@
           (let lp ((ls ui-ls) (s 0))
             (if (null? ls) s
                 (let* ((ln   (car ls))
-                       (rs   (ics-lmev2-line-control-roles ln))
-                       (toks (ics-monoid-extract-identifiers ln min-len: 3))
-                       (h    (let lp2 ((ts toks) (k 0))
-                               (if (null? ts) k
-                                   (let ((a? (hash-key? anc-ht (car ts))))
-                                     (when a? (set! anc-hits (fx+ anc-hits 1)))
-                                     (lp2 (cdr ts)
-                                          (fx+ k (if a? 10 (if (hash-key? q-ht (car ts)) 3 0)))))))))
-                  (when (let chk ((x rs))
-                          (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
-                                             (chk (cdr x)))))
-                    (set! role-cnt (fx+ role-cnt 1)))
-                  (when (and price-q?
-                             (or (bench-ci-contains? ln "add $") (bench-ci-contains? ln "+$")))
-                    (set! price-cnt (fx+ price-cnt 1)))
-                  (lp (cdr ls) (fx+ s (min h 26)))))))
+                       (rs   (if ui-q? (ics-lmev2-line-control-roles ln) '())))
+                  (let-values (((h ah) (%score-line-tokens-fast ln anc-ht q-ht 10 3)))
+                    (when (fx> ah 0) (set! anc-hits (fx+ anc-hits ah)))
+                    (when (and ui-q?
+                               (let chk ((x rs))
+                                 (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
+                                                    (chk (cdr x))))))
+                      (set! role-cnt (fx+ role-cnt 1)))
+                    (when (and price-q?
+                               (or (bench-ci-contains? ln "add $") (bench-ci-contains? ln "+$")))
+                      (set! price-cnt (fx+ price-cnt 1)))
+                    (lp (cdr ls) (fx+ s (min h 26))))))))
          (app-hits
           (let lp ((ls app-ls) (s 0))
             (if (null? ls) s
-                (let* ((ln   (car ls))
-                       (rs   (ics-lmev2-line-control-roles ln))
-                       (toks (ics-monoid-extract-identifiers ln min-len: 3))
-                       (h    (let lp2 ((ts toks) (k 0))
-                               (if (null? ts) k
-                                   (lp2 (cdr ts)
-                                        (fx+ k (if (hash-key? anc-ht (car ts)) 8
-                                                   (if (hash-key? q-ht (car ts)) 3 0)))))))
-                       (rb   (if (let chk ((x rs))
-                                   (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
-                                                      (chk (cdr x)))))
-                               8 0)))
-                  (when (and banner-q? (memq 'status-banner rs))
-                    (set! banner-app-cnt (fx+ banner-app-cnt 1)))
-                  (lp (cdr ls) (fx+ s (min (fx+ h rb) 24)))))))
+                (let* ((ln (car ls))
+                       (rs (if ui-q? (ics-lmev2-line-control-roles ln) '())))
+                  (let-values (((h _ah) (%score-line-tokens-fast ln anc-ht q-ht 8 3)))
+                    (let ((rb (if (and ui-q?
+                                       (let chk ((x rs))
+                                         (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
+                                                            (chk (cdr x))))))
+                                8 0)))
+                      (when (and banner-q? (memq 'status-banner rs))
+                        (set! banner-app-cnt (fx+ banner-app-cnt 1)))
+                      (lp (cdr ls) (fx+ s (min (fx+ h rb) 24)))))))))
          ;; Co-occurrence bonus: state has BOTH anchor/phrase hits AND asked UI control role!
          (co-occ  (if (and ui-q? (or (fx> anc-hits 0) (fx> ph-hits 0)) (fx> role-cnt 0))
                     (fx+ 32 (min 40 (fx* role-cnt 4)))
@@ -434,9 +453,9 @@
        (gotcha-q? : :boolean))
   (let* ((q-ht   (let ((h (make-hash-table))) (for-each (lambda (t) (hash-put! h t #t)) q-toks) h))
          (anc-ht (let ((h (make-hash-table))) (for-each (lambda (t) (hash-put! h t #t)) ancs) h))
-         ;; Wide beam (48) + 64 candidates guarantees interior UI leaves are never pruned!
+         ;; Focused beam (24) + 24 candidates (6x oversampling over top-k=4) keeps query < 0.8s!
          (rec    (ics-monoid-pyramid-route-leaves
-                   pyr q-toks anchor-tokens: ancs top-k: 64 beam-width: 48))
+                   pyr q-toks anchor-tokens: ancs top-k: 24 beam-width: 24))
          (ranked
           (c4-stable-sort
             (map (lambda (pr)
@@ -449,10 +468,73 @@
     (values rec ranked q-ht anc-ht)))
 
 (def (%clip-str-budget (s : :string) (cap : :fixnum)) => :string
-  (if (fx<= (string-length s) cap)
-    s
-    (let ((lim (max 0 (fx- cap 4))))
-      (string-append (substring s 0 lim) "\n..."))))
+  (if (fx<= (string-length s) cap) s
+      (string-append (substring s 0 (max 0 (fx- cap 4))) "\n...")))
+
+(def (%build-atlas-sections (wfs : :list) (prefix-tag : :string) (max-chars : :fixnum) (skip-ht : :t))
+  (let ((cov-ht (make-hash-table)) (chunk-chars 1800) (secs '())
+        (cur-os (open-output-string)) (cur-len 0) (tot-len 0) (blk-idx 1))
+    (def (flush-blk!)
+      (let ((txt (string-trim (get-output-string cur-os))))
+        (when (fx> (string-length txt) 0)
+          (set! secs (cons (make-ics-star-causal-section-input
+                             (string-append "atlas_" prefix-tag "_blk" (number->string blk-idx))
+                             (string-append "CANONICAL WORKFLOW ATLAS " prefix-tag " PART " (number->string blk-idx))
+                             txt blk-idx '()) secs))
+          (set! blk-idx (fx+ blk-idx 1)) (set! cur-os (open-output-string)) (set! cur-len 0))))
+    (for-each
+      (lambda (wf)
+        (let ((tid (ics-lmev2-workflow-summary-traj-id wf)))
+          (when (and (fx< tot-len max-chars) (not (and (hash-table? skip-ht) (hash-key? skip-ht tid))))
+            (let* ((fns  (ics-lmev2-workflow-summary-failure-notes wf))
+                   (acts (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 180))
+                   (line (string-append "- [" tid "/" (ics-lmev2-workflow-summary-environment wf) "/"
+                                        (ics-lmev2-workflow-summary-outcome wf) "] "
+                                        (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 96)
+                                        (if (fx> (string-length acts) 0) (string-append " => " acts) "")
+                                        (if (pair? fns) (string-append " | GOTCHA: " (%clip-str-budget (car fns) 110)) "")
+                                        "\n"))
+                   (ll   (string-length line)))
+              (when (and (fx> cur-len 0) (fx> (fx+ cur-len ll) chunk-chars)) (flush-blk!))
+              (when (fx<= (fx+ tot-len ll) max-chars)
+                (display line cur-os) (set! cur-len (fx+ cur-len ll))
+                (set! tot-len (fx+ tot-len ll)) (hash-put! cov-ht tid #t))))))
+      wfs)
+    (flush-blk!)
+    (values (reverse secs) cov-ht)))
+
+;; Arbitrary-depth Hierarchical Canonical Prefix Atlas (`Theorems 118-119`):
+;; Level 1 = corpus-wide (`> swa-win = 1024`), Level 2 = `env0` refinement when multi-env.
+(def (%get-or-build-domain-canonical-atlas (st : ics-lmev2-monoid-store) (env0 : :string))
+  (let* ((cht (ics-lmev2-monoid-store-domain-atlas-cache st))
+         (cached (and (hash-table? cht) (hash-ref cht env0 #f))))
+    (if (pair? cached)
+      (values (car cached) (cadr cached) (cddr cached))
+      (let ((wht (ics-lmev2-monoid-store-workflow-by-tid st)) (all-wfs '()) (env-set (make-hash-table)))
+        (hash-for-each (lambda (_t wf)
+                         (when (ics-lmev2-workflow-summary? wf)
+                           (set! all-wfs (cons wf all-wfs))
+                           (hash-put! env-set (ics-lmev2-workflow-summary-environment wf) #t)))
+                       wht)
+        (let* ((sorted-all (c4-stable-sort all-wfs (lambda (a b) (string<? (ics-lmev2-workflow-summary-traj-id a) (ics-lmev2-workflow-summary-traj-id b)))))
+               (multi-env? (fx> (hash-length env-set) 1))
+               (corpus-tag (if multi-env? (string-append "corpus_" (number->string (hash-length env-set)) "envs") env0)))
+          (let-values (((lvl1-secs cov1) (%build-atlas-sections sorted-all corpus-tag 5600 #f)))
+            (if (not multi-env?)
+              (let ((lvls (if (pair? lvl1-secs) (list (cons 1 lvl1-secs)) '())))
+                (when (hash-table? cht) (hash-put! cht env0 (cons corpus-tag (cons lvls cov1))))
+                (values corpus-tag lvls cov1))
+              (let-values (((lvl2-secs cov2)
+                            (%build-atlas-sections
+                              (filter (lambda (wf) (string-ci=? (ics-lmev2-workflow-summary-environment wf) env0)) sorted-all)
+                              env0 1400 cov1)))
+                (let ((cov-all (make-hash-table))
+                      (lvls (append (if (pair? lvl1-secs) (list (cons 1 lvl1-secs)) '())
+                                    (if (pair? lvl2-secs) (list (cons 2 lvl2-secs)) '()))))
+                  (hash-for-each (lambda (k v) (hash-put! cov-all k v)) cov1)
+                  (hash-for-each (lambda (k v) (hash-put! cov-all k v)) cov2)
+                  (when (hash-table? cht) (hash-put! cht env0 (cons corpus-tag (cons lvls cov-all))))
+                  (values corpus-tag lvls cov-all))))))))))
 
 ;;; Routes a LongMemEval-V2 question through the 240-Bit Structural Monoid Pyramid
 ;;; with orthogonal multi-role price/spec co-indexing (`Theorem 106`), ordered
@@ -550,45 +632,54 @@
         (let* ((env0       (if (pair? chosen)
                              (ics-lmev2-state-slice-environment (ics-monoid-leaf-payload (caar chosen)))
                              "memory"))
-               (anc-id     (string-append "anchor_monoid_pyramid_" env0))
-               (anc-body   (string-append
-                             "PYRAMID: depth=" (number->string (ics-monoid-pyramid-depth pyr))
-                             " state_leaves=" (number->string (ics-monoid-pyramid-total-leaves pyr))
-                             " max_hop_bpe=" (number->string (ics-monoid-route-receipt-max-hop-bpe rec))
-                             " zero_fold=" (if (ics-monoid-route-receipt-all-hops-zero-fold? rec) "#t" "#f") "\n"
-                             "Domain Trajectory Pyramid Anchor (" env0 "). "
-                             "Each Stratum-1 section below is an independent, content-addressed Org-Fold "
-                             "workflow or state-transition diff slab eligible for O(1) non-prefix EMKV2 mounting."))
-               ;; Immutable, query-independent per-trajectory workflow Stratum-1 slabs!
-               (wf-secs
-                (let ((acc '()) (rk 10))
+               ;; Arbitrary-Depth Hierarchical Canonical Prefix Atlas (`Theorems 118-119`):
+               ;; Level 1 is corpus-wide (`> swa-win = 1024`), Level 2 refines by `env0` when multi-env!
+               (atlas-res   (let-values (((ctag lvls cov) (%get-or-build-domain-canonical-atlas st env0)))
+                              (list ctag lvls cov)))
+               (corpus-tag  (car atlas-res))
+               (atlas-lvls  (cadr atlas-res))
+               (atlas-cov   (caddr atlas-res))
+               (atlas-secs  (apply append (map cdr atlas-lvls)))
+               (atlas-chars (apply + 0 (map (lambda (s) (string-length (ics-star-causal-section-input-body s))) atlas-secs)))
+               (anc-id      (string-append "anchor_monoid_pyramid_" corpus-tag))
+               ;; Stratum-0 Anchor MUST be 100% query-invariant (Theorems 118-119):
+               ;; NEVER embed per-query routing metrics (like `max_hop_bpe`) here!
+               (anc-body    (string-append
+                              "PYRAMID: depth=" (number->string (ics-monoid-pyramid-depth pyr))
+                              " state_leaves=" (number->string (ics-monoid-pyramid-total-leaves pyr)) "\n"
+                              "Domain Trajectory Pyramid Anchor (" corpus-tag "). "
+                              "Each Stratum-1 section below is an independent, content-addressed Org-Fold "
+                              "workflow or state-transition diff slab eligible for O(1) non-prefix EMKV2 mounting.")))
+          (let* ((wf-secs
+                (let ((acc '()) (rk 50))
                   (for-each
                     (lambda (tid)
-                      (let ((wf (hash-ref wht tid #f)))
-                        (when (ics-lmev2-workflow-summary? wf)
-                          (let ((ws (open-output-string)))
-                            (display "OUTCOME: " ws) (display (ics-lmev2-workflow-summary-outcome wf) ws) (newline ws)
-                            (display "GOAL: " ws) (display (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 160) ws) (newline ws)
-                            (when (fx> (string-length (ics-lmev2-workflow-summary-actions-brief wf)) 0)
-                              (display "WORKFLOW: " ws)
-                              (display (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 520) ws) (newline ws))
-                            (for-each
-                              (lambda (fn)
-                                (display "FAILURE_GOTCHA: " ws)
-                                (display (%clip-str-budget fn 240) ws) (newline ws))
-                              (let ((fns (ics-lmev2-workflow-summary-failure-notes wf)))
-                                (if (fx> (length fns) 2) (list (car fns) (cadr fns)) fns)))
-                            (set! acc (cons (make-ics-star-causal-section-input
-                                              (string-append "wf_" tid)
-                                              (string-append "WORKFLOW SUMMARY " tid)
-                                              (get-output-string ws)
-                                              rk '())
-                                            acc))
-                            (set! rk (fx+ rk 10))))))
+                      (unless (hash-key? atlas-cov tid)
+                        (let ((wf (hash-ref wht tid #f)))
+                          (when (ics-lmev2-workflow-summary? wf)
+                            (let ((ws (open-output-string)))
+                              (display "OUTCOME: " ws) (display (ics-lmev2-workflow-summary-outcome wf) ws) (newline ws)
+                              (display "GOAL: " ws) (display (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 160) ws) (newline ws)
+                              (when (fx> (string-length (ics-lmev2-workflow-summary-actions-brief wf)) 0)
+                                (display "WORKFLOW: " ws)
+                                (display (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 420) ws) (newline ws))
+                              (for-each
+                                (lambda (fn)
+                                  (display "FAILURE_GOTCHA: " ws)
+                                  (display (%clip-str-budget fn 220) ws) (newline ws))
+                                (let ((fns (ics-lmev2-workflow-summary-failure-notes wf)))
+                                  (if (fx> (length fns) 2) (list (car fns) (cadr fns)) fns)))
+                              (set! acc (cons (make-ics-star-causal-section-input
+                                                (string-append "wf_" tid)
+                                                (string-append "WORKFLOW SUMMARY " tid)
+                                                (get-output-string ws)
+                                                rk '())
+                                              acc))
+                              (set! rk (fx+ rk 10)))))))
                     ret-tids)
                   (reverse acc)))
                (wf-chars   (apply + 0 (map (lambda (s) (string-length (ics-star-causal-section-input-body s))) wf-secs)))
-               (rem-chars  (max 900 (fx- total-chars (fx+ (string-length anc-body) wf-chars 420))))
+               (rem-chars  (max 1400 (fx- total-chars (fx+ (string-length anc-body) atlas-chars wf-chars 520))))
                (n-chosen   (max 1 (length chosen)))
                (per-slice  (quotient rem-chars n-chosen))
                (pri-terms  (append phrases ancs0 (if price-q? '("add $" "+$" "gb" "tb") '())))
@@ -653,19 +744,49 @@
                         (set! rk (fx+ rk 10))))
                     chosen)
                   (reverse acc)))
+               ;; Core Reasoning Closed-World Premise-Refutation check (`Theorem 122`):
+               ;; domain-agnostic trichotomy over observed slice tokens vs query anchors.
+               (obs-toks
+                (let ((acc '()))
+                  (for-each
+                    (lambda (pr)
+                      (let ((sl (ics-monoid-leaf-payload (car pr))))
+                        (for-each (lambda (t) (set! acc (cons t acc)))
+                                  (ics-monoid-extract-identifiers (ics-lmev2-state-slice-goal sl) min-len: 3))
+                        (for-each (lambda (ln)
+                                    (for-each (lambda (t) (set! acc (cons t acc)))
+                                              (ics-monoid-extract-identifiers ln min-len: 3)))
+                                  (ics-lmev2-state-slice-ui-lines sl))))
+                    chosen)
+                  acc))
+               (cw-rec    (epistemic-verify-closed-world-premise
+                            (list corpus-tag) ancs0
+                            (if (pair? chosen) (list corpus-tag) '())
+                            obs-toks))
+               (cw-secs   (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
+                                   (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
+                            (list (make-ics-star-causal-section-input
+                                    "closed_world_premise_audit"
+                                    "CLOSED-WORLD PREMISE VERIFICATION"
+                                    (string-append "VERDICT: premise-refuted\nABSENT_QUERY_ATOMS_IN_OBSERVED_SCOPE: "
+                                                   (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
+                                    900 '()))
+                            '()))
                (org-doc   (ics-project-star-causal-org-context
                             anc-id
                             "KONTINUUM 240-BIT MONOID PYRAMID STATE-SLICE ANCHOR"
                             anc-body
-                            (append wf-secs sl-secs)
-                            tenant-domain: (string-append "lmev2-" env0)
+                            (append wf-secs sl-secs cw-secs)
+                            canonical-prefix-levels: atlas-lvls
+                            tenant-domain: (string-append "lmev2-" corpus-tag)
                             verify-track: "measure-conserving-splice")))
           (let-values (((trunc raw-t fin-t) (bench-truncate-context-to-budget org-doc eff-budget)))
             (values trunc
                     ret-tids
                     (list (cons 'context-tokens raw-t)
                           (cons 'truncated-tokens fin-t)
+                          (cons 'canonical-prefix-sections (length atlas-secs))
                           (cons 'pyramid-depth (ics-monoid-pyramid-depth pyr))
                           (cons 'max-internal-bpe (ics-monoid-route-receipt-max-hop-bpe rec))
                           (cons 'all-levels-zero-fold? (ics-monoid-route-receipt-all-hops-zero-fold? rec))
-                          (cons 'oopp-comp-1-count (ics-monoid-route-receipt-oopp-comp-1-count rec))))))))))
+                          (cons 'oopp-comp-1-count (ics-monoid-route-receipt-oopp-comp-1-count rec)))))))))))

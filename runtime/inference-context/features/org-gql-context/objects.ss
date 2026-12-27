@@ -25,6 +25,8 @@
         "./org-layer-envelope.ss"
         "./star-causal-org-kv-projector.ss"
         "./memory-architecture-contract.ss"
+        "./org-gql-delta-ast-parser.ss"
+        "./epistemic-dred-ledger.ss"
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
@@ -80,7 +82,9 @@
   EnableOrgGqlJumpMaterializer
   (import: "./org-layer-envelope.ss")
   (import: "./star-causal-org-kv-projector.ss")
-  (import: "./memory-architecture-contract.ss"))
+  (import: "./memory-architecture-contract.ss")
+  (import: "./org-gql-delta-ast-parser.ss")
+  (import: "./epistemic-dred-ledger.ss"))
 
 (.def OrgGqlJumpMaterializer.
   reuses-native-iso-gql-parser?: #t

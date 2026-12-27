@@ -168,18 +168,27 @@
 ;; Pure Deterministic Answer Normalization Helpers (ZERO Regex!)
 ;; ============================================================================
 
+;;; Zero-allocation case-insensitive substring search (`Theorem 120`):
+;;; direct `char-ci=?` scan with ZERO `string-downcase` or `substring` allocations!
 (def (bench-ci-contains? (hay : :string) (needle : :string)) => :boolean
-  (let* ((h  (string-downcase hay))
-         (nd (string-downcase needle))
-         (hn (string-length h))
-         (nn (string-length nd)))
+  (let ((hn (string-length hay))
+        (nn (string-length needle)))
     (cond ((fx= nn 0) #t)
           ((fx> nn hn) #f)
           (else
-           (let lp ((i 0))
-             (cond ((fx> (fx+ i nn) hn) #f)
-                   ((string=? (substring h i (fx+ i nn)) nd) #t)
-                   (else (lp (fx+ i 1)))))))))
+           (let ((lim (fx- hn nn))
+                 (c0  (string-ref needle 0)))
+             (let lp ((i 0))
+               (cond
+                 ((fx> i lim) #f)
+                 ((char-ci=? (string-ref hay i) c0)
+                  (let chk ((j 1))
+                    (cond
+                      ((fx>= j nn) #t)
+                      ((char-ci=? (string-ref hay (fx+ i j)) (string-ref needle j))
+                       (chk (fx+ j 1)))
+                      (else (lp (fx+ i 1))))))
+                 (else (lp (fx+ i 1))))))))))
 
 (def (%word-char? (c : :char)) => :boolean
   (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_)))

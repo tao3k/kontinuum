@@ -29,6 +29,7 @@
   +structural-kv-max-host-anchor-bytes+
   +structural-kv-min-anchor-tokens+
   +org-c4-max-checkpoints-per-doc+
+  structural-kv-adaptive-host-anchor-cap-bytes
   structural-kv-select-cascade-mode
   structural-kv-admit-section-hit?
   structural-kv-mount-geometry-admissible?
@@ -40,9 +41,24 @@
 (def +structural-kv-default-uniform-oopp-cap+ 8192)
 (def +structural-kv-plain-chat-uniform-cap+   1024)
 (def +structural-kv-max-gpu-slab-bytes+       (* 192 1024 1024)) ;; 192 MiB bounded GPU section slab pool
-(def +structural-kv-max-host-anchor-bytes+    (* 2048 1024 1024)) ;; 2.0 GiB bounded Host-RAM EMKV2 C4-layer checkpoints (0 B persistent GPU VRAM)
+(def +structural-kv-max-host-anchor-bytes+    (* 256 1024 1024)) ;; 256 MiB bounded Host-RAM EMKV2 C4-layer checkpoints (aligned with `spine-slab-ledger`, 0 B persistent GPU VRAM)
 (def +structural-kv-min-anchor-tokens+        32)
 (def +org-c4-max-checkpoints-per-doc+         4)
+
+;; Pure adaptive Host-RAM EMKV2 anchor pool ceiling:
+;; caps Host-RAM EMKV2 checkpoints at `min(static_cap, max(32 MiB, avail_ram / 64))`,
+;; tightening to `<= 64 MiB` under kernel pressure `>= 1` and `0` under critical pressure `>= 2`.
+(def (structural-kv-adaptive-host-anchor-cap-bytes
+       (avail-ram-mib : :fixnum)
+       (pressure-lvl : :fixnum := 0)
+       (static-cap-bytes : :integer := +structural-kv-max-host-anchor-bytes+)) => :integer
+  (cond
+    ((fx>= pressure-lvl 2) 0)
+    ((fx<= avail-ram-mib 0) (min static-cap-bytes (* 128 1024 1024)))
+    (else
+     (let* ((share-mib (max 32 (quotient avail-ram-mib 64)))
+            (pres-mib  (if (fx>= pressure-lvl 1) (min share-mib 64) share-mib)))
+       (min static-cap-bytes (* pres-mib 1024 1024))))))
 
 ;; Theorem 1: Unified 5-Mode Trigger Cascade (`Mode 0 -> Mode 1A/2/3 -> EMKV2 -> Cold`).
 ;; Returns `(values chosen-mode saved-toks)`.

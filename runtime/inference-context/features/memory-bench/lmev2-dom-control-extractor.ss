@@ -40,55 +40,46 @@
 ;;    and catalog configuration sections survive intact (`max-lines: 1200`)!
 ;; ============================================================================
 
+(def *ui-control-first-token-ht*
+  (let ((ht (make-hash-table)))
+    (for-each
+      (lambda (r) (hash-put! ht r #t))
+      '("rootwebarea" "heading" "button" "link" "textbox" "combobox"
+        "listbox" "option" "checkbox" "radiogroup" "radio" "menuitem"
+        "menuitemcheckbox" "menuitemradio" "tab" "columnheader"
+        "gridcell" "cell" "alert" "alertdialog" "status" "dialog"
+        "label" "statictext"))
+    ht))
+
+(def (%first-token-lower (ln : :string)) => :string
+  (let ((n (string-length ln)))
+    (let lp ((i 0))
+      (if (or (fx>= i n)
+              (let ((c (string-ref ln i)))
+                (or (char=? c #\space) (char=? c #\,) (char=? c #\') (char=? c #\tab))))
+        (string-downcase (substring ln 0 i))
+        (lp (fx+ i 1))))))
+
 (def (%is-chrome-boilerplate? (ln : :string)) => :boolean
-  (or (fx< (string-length ln) 3)
-      (bench-ci-contains? ln "generic, live=")
-      (bench-ci-contains? ln "Skip to main content")
-      (bench-ci-contains? ln "Skip to page content")
-      (bench-ci-contains? ln "Open accessibility preferences")
-      (bench-ci-contains? ln "Global skip links")
-      (bench-ci-contains? ln "Unpinned All menu")
-      (bench-ci-contains? ln "Unpinned Favorites menu")
-      (bench-ci-contains? ln "Unpinned History menu")
-      (bench-ci-contains? ln "Unpinned Workspaces menu")
-      (bench-ci-contains? ln "Unpinned Admin menu")
-      (bench-ci-contains? ln "to favorites'")
-      (bench-ci-contains? ln "button 'Edit Module ")
-      (bench-ci-contains? ln "button 'Edit Application ")
-      (bench-ci-contains? ln "StaticText ''")
-      (bench-ci-contains? ln "LayoutTable ''")
-      (bench-ci-contains? ln "Section ''")
-      (bench-ci-contains? ln "banner ''")
-      (bench-ci-contains? ln "status ''")
-      (bench-ci-contains? ln "listitem ''")
-      (bench-ci-contains? ln "menu ''")
-      (bench-ci-contains? ln "menubar ''")
-      (bench-ci-contains? ln "navigation ''")
-      (string-ci=? ln "generic")
-      (string-ci=? ln "main ''")))
+  (let ((n (string-length ln)))
+    (or (fx< n 3)
+        (bench-ci-contains? ln "Skip to main content")
+        (bench-ci-contains? ln "Skip to page content")
+        (bench-ci-contains? ln "Open accessibility preferences")
+        (bench-ci-contains? ln "Global skip links")
+        (bench-ci-contains? ln "Unpinned All menu")
+        (bench-ci-contains? ln "Unpinned Favorites menu")
+        (bench-ci-contains? ln "Unpinned History menu")
+        (bench-ci-contains? ln "Unpinned Workspaces menu")
+        (bench-ci-contains? ln "Unpinned Admin menu")
+        (bench-ci-contains? ln "to favorites'")
+        (bench-ci-contains? ln "button 'Edit Module ")
+        (bench-ci-contains? ln "button 'Edit Application ")
+        (bench-ci-contains? ln "StaticText ''")
+        (bench-ci-contains? ln "status ''"))))
 
 (def (%is-ui-control-line? (ln : :string)) => :boolean
-  (or (bench-ci-contains? ln "RootWebArea")
-      (bench-ci-contains? ln "heading ")
-      (bench-ci-contains? ln "button ")
-      (bench-ci-contains? ln "link ")
-      (bench-ci-contains? ln "textbox ")
-      (bench-ci-contains? ln "combobox ")
-      (bench-ci-contains? ln "listbox")
-      (bench-ci-contains? ln "option ")
-      (bench-ci-contains? ln "checkbox ")
-      (bench-ci-contains? ln "radiogroup ")
-      (bench-ci-contains? ln "radio ")
-      (bench-ci-contains? ln "menuitem")
-      (bench-ci-contains? ln "tab ")
-      (bench-ci-contains? ln "columnheader ")
-      (bench-ci-contains? ln "gridcell ")
-      (bench-ci-contains? ln "cell ")
-      (bench-ci-contains? ln "alert")
-      (bench-ci-contains? ln "status ")
-      (bench-ci-contains? ln "dialog")
-      (bench-ci-contains? ln "label ")
-      (bench-ci-contains? ln "StaticText ")
+  (or (hash-key? *ui-control-first-token-ht* (%first-token-lower ln))
       (bench-ci-contains? ln "value=")))
 
 (def (%strip-leading-bracket-id (ln : :string)) => :string
@@ -117,17 +108,23 @@
         (else (lp1 (fx+ i 1)))))))
 
 (def (%sanitize-axtree-line (s : :string)) => :string
-  (let ((n (string-length s))
-        (os (open-output-string)))
-    (do ((i 0 (fx+ i 1))) ((fx>= i n))
-      (let* ((c (string-ref s i))
-             (code (char->integer c)))
-        (cond
-          ;; Strip control chars (<32) and Private-Use icon font glyphs (0xE000-0xF8FF, e.g. \uf137)
-          ((or (fx< code 32) (and (fx>= code #xe000) (fx<= code #xf8ff)))
-           (write-char #\space os))
-          (else (write-char c os)))))
-    (string-trim (get-output-string os))))
+  (let ((n (string-length s)))
+    ;; Fast path: 99% of AXTree lines have no control chars or PUA glyphs -> ZERO port allocation!
+    (let scan ((i 0))
+      (cond
+        ((fx>= i n) (string-trim s))
+        ((let ((code (char->integer (string-ref s i))))
+           (or (fx< code 32) (and (fx>= code #xe000) (fx<= code #xf8ff))))
+         (let ((os (open-output-string)))
+           (when (fx> i 0) (display (substring s 0 i) os))
+           (do ((k i (fx+ k 1))) ((fx>= k n))
+             (let* ((c (string-ref s k))
+                    (code (char->integer c)))
+               (if (or (fx< code 32) (and (fx>= code #xe000) (fx<= code #xf8ff)))
+                 (write-char #\space os)
+                 (write-char c os))))
+           (string-trim (get-output-string os))))
+        (else (scan (fx+ i 1)))))))
 
 ;; ============================================================================
 ;; 1b. Pre-Strip Action-Bid -> Semantic UI Label Resolution (`Theorem 109`)
@@ -278,39 +275,95 @@
                t)))
           (else (lp (fx+ i 1))))))))
 
-;;; Compacts raw AXTree losslessly: strips navigation boilerplate, private-use icon
-;;; glyphs, & redundant immediate `StaticText 'X'` duplicates while preserving ALL
-;;; DOM controls up to `max-lines` (default `1200`, never truncating bottom-of-DOM!).
+(def (%ui-role-slice-admitted? (s : :string) (st : :fixnum) (en : :fixnum)) => :boolean
+  (let ((len (fx- en st)))
+    (and (fx>= len 3) (fx<= len 16)
+         (let ((c0 (char-downcase (string-ref s st))))
+           (case c0
+             ((#\s) (or (and (fx= len 10) (char-ci=? (string-ref s (fx+ st 1)) #\t) (char-ci=? (string-ref s (fx+ st 6)) #\t)) ;; statictext
+                        (and (fx= len 6)  (char-ci=? (string-ref s (fx+ st 1)) #\t) (char-ci=? (string-ref s (fx+ st 5)) #\s)))) ;; status
+             ((#\b) (and (fx= len 6)  (char-ci=? (string-ref s (fx+ st 1)) #\u))) ;; button
+             ((#\l) (or (and (fx= len 4)  (char-ci=? (string-ref s (fx+ st 1)) #\i)) ;; link
+                        (and (fx= len 5)  (char-ci=? (string-ref s (fx+ st 1)) #\a)) ;; label
+                        (and (fx= len 7)  (char-ci=? (string-ref s (fx+ st 1)) #\i)))) ;; listbox
+             ((#\h) (and (fx= len 7)  (char-ci=? (string-ref s (fx+ st 1)) #\e))) ;; heading
+             ((#\t) (or (and (fx= len 3)  (char-ci=? (string-ref s (fx+ st 1)) #\a)) ;; tab
+                        (and (fx= len 7)  (char-ci=? (string-ref s (fx+ st 1)) #\e)))) ;; textbox
+             ((#\c) (or (and (fx= len 4)  (char-ci=? (string-ref s (fx+ st 1)) #\e)) ;; cell
+                        (and (fx= len 8)  (char-ci=? (string-ref s (fx+ st 1)) #\o)) ;; combobox
+                        (and (fx= len 8)  (char-ci=? (string-ref s (fx+ st 1)) #\h)) ;; checkbox
+                        (and (fx= len 12) (char-ci=? (string-ref s (fx+ st 1)) #\o)))) ;; columnheader
+             ((#\o) (and (fx= len 6)  (char-ci=? (string-ref s (fx+ st 1)) #\p))) ;; option
+             ((#\r) (or (and (fx= len 5)  (char-ci=? (string-ref s (fx+ st 1)) #\a)) ;; radio
+                        (and (fx= len 10) (char-ci=? (string-ref s (fx+ st 1)) #\a)) ;; radiogroup
+                        (and (fx= len 11) (char-ci=? (string-ref s (fx+ st 1)) #\o)))) ;; rootwebarea
+             ((#\m) (and (fx>= len 8) (char-ci=? (string-ref s (fx+ st 1)) #\e) (char-ci=? (string-ref s (fx+ st 4)) #\i))) ;; menuitem*
+             ((#\g) (and (fx= len 8)  (char-ci=? (string-ref s (fx+ st 1)) #\r))) ;; gridcell
+             ((#\a) (and (fx>= len 5) (char-ci=? (string-ref s (fx+ st 1)) #\l))) ;; alert / alertdialog
+             ((#\d) (and (fx= len 6)  (char-ci=? (string-ref s (fx+ st 1)) #\i))) ;; dialog
+             (else #f))))))
+
+;;; Single-pass zero-allocation AXTree line compactor (`Theorem 120`):
+;;; Scans raw AXTree directly by index WITHOUT `string-split` or per-line allocations
+;;; for rejected non-UI chrome (`generic`, `Section`, `LayoutTable`, `listitem`, etc.)!
 (def (ics-lmev2-compact-axtree-lines (ax : :string) max-lines: (ml : :fixnum := 1200)) => :list
-  (if (fx= (string-length ax) 0)
-    '()
-    (let* ((raw-lines  (string-split ax #\newline))
-           (seen       (make-hash-table))
-           (out        '())
-           (cnt        0)
-           (prev-label #f))
-      (for-each
-        (lambda (raw)
-          (when (fx< cnt ml)
-            (let ((ln (%sanitize-axtree-line (%strip-leading-bracket-id raw))))
-              (when (and (not (%is-chrome-boilerplate? ln))
-                         (%is-ui-control-line? ln))
-                (let* ((is-st? (and (fx>= (string-length ln) 11)
-                                    (string-ci=? (substring ln 0 11) "StaticText ")))
-                       (lbl    (%extract-single-quoted-label ln))
-                       (dup-st? (and is-st? (string? lbl) (string? prev-label)
-                                     (string=? lbl prev-label))))
-                  (unless dup-st?
-                    (let ((clean (if (fx> (string-length ln) 180)
-                                   (string-append (substring ln 0 177) "...")
-                                   ln)))
-                      (unless (hash-key? seen clean)
-                        (hash-put! seen clean #t)
-                        (set! out (cons clean out))
-                        (set! cnt (fx+ cnt 1))
-                        (set! prev-label (if (and (not is-st?) (string? lbl)) lbl #f))))))))))
-        raw-lines)
-      (reverse out))))
+  (let ((n (string-length ax)))
+    (if (fx= n 0)
+      '()
+      (let ((seen       (make-hash-table))
+            (out        '())
+            (cnt        0)
+            (prev-label #f))
+        (let lp ((pos 0))
+          (when (and (fx< pos n) (fx< cnt ml))
+            (let* ((eol (let find-nl ((j pos))
+                          (if (or (fx>= j n) (char=? (string-ref ax j) #\newline)) j (find-nl (fx+ j 1)))))
+                   ;; Skip leading spaces/tabs
+                   (s0  (let skip-ws ((i pos))
+                          (if (and (fx< i eol)
+                                   (let ((c (string-ref ax i))) (or (char=? c #\space) (char=? c #\tab))))
+                            (skip-ws (fx+ i 1)) i)))
+                   ;; Strip leading `[bid]` inline without substring allocation!
+                   (s1  (if (and (fx< (fx+ s0 3) eol) (char=? (string-ref ax s0) #\[))
+                          (let find-rb ((k (fx+ s0 1)) (lim (fxmin eol (fx+ s0 12))))
+                            (cond
+                              ((fx>= k lim) s0)
+                              ((char=? (string-ref ax k) #\])
+                               (let skip-ws2 ((i (fx+ k 1)))
+                                 (if (and (fx< i eol)
+                                          (let ((c (string-ref ax i))) (or (char=? c #\space) (char=? c #\tab))))
+                                   (skip-ws2 (fx+ i 1)) i)))
+                              (else (find-rb (fx+ k 1) lim))))
+                          s0))
+                   ;; Locate end of first role token
+                   (r-end (let scan-r ((i s1))
+                            (if (or (fx>= i eol)
+                                    (let ((c (string-ref ax i)))
+                                      (or (char=? c #\space) (char=? c #\,) (char=? c #\') (char=? c #\tab))))
+                              i (scan-r (fx+ i 1))))))
+              ;; Fast O(1) role gate: rejects ~70% of AXTree lines with ZERO allocations!
+              (when (and (fx>= (fx- eol s1) 3)
+                         (%ui-role-slice-admitted? ax s1 r-end))
+                (let ((ln (%sanitize-axtree-line (substring ax s1 eol))))
+                  (when (not (%is-chrome-boilerplate? ln))
+                    (let* ((is-st?  (and (fx>= (string-length ln) 11)
+                                         (char-ci=? (string-ref ln 0) #\S)
+                                         (char-ci=? (string-ref ln 6) #\T)
+                                         (string-ci=? (substring ln 0 11) "StaticText ")))
+                           (lbl     (%extract-single-quoted-label ln))
+                           (dup-st? (and is-st? (string? lbl) (string? prev-label)
+                                         (string=? lbl prev-label))))
+                      (unless dup-st?
+                        (let ((clean (if (fx> (string-length ln) 180)
+                                       (string-append (substring ln 0 177) "...")
+                                       ln)))
+                          (unless (hash-key? seen clean)
+                            (hash-put! seen clean #t)
+                            (set! out (cons clean out))
+                            (set! cnt (fx+ cnt 1))
+                            (set! prev-label (if (and (not is-st?) (string? lbl)) lbl #f)))))))))
+              (lp (fx+ eol 1)))))
+        (reverse out)))))
 
 ;; ============================================================================
 ;; 2. Orthogonal Multi-Role Control Classification (`Theorem 106`) & Query Analysis

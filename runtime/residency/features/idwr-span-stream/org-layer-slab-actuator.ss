@@ -43,6 +43,7 @@
                  ics-resolved-turn-envelope-tenant-tag
                  ics-resolved-turn-envelope-top-org-layer
                  ics-resolved-turn-envelope-doc-key
+                 ics-resolved-turn-envelope-canonical-prefix-boundaries
                  org-layer-precedence-chain
                  org-layer-select-checkpoints)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
@@ -222,6 +223,10 @@
             (not prog)
             (not (ics-resolved-turn-envelope? env))
             (not (ics-resolved-turn-envelope-has-org-c4-layers? env))
+            ;; Hierarchical canonical-prefix queries share `P_0 ⊂ P_1 ⊂ ... ⊂ P_d` across
+            ;; queries; skip capturing ephemeral query tails so Host-RAM stays bounded and
+            ;; dedicated to reusable hierarchical prefix boundaries (`Theorem 118`)!
+            (pair? (ics-resolved-turn-envelope-canonical-prefix-boundaries env))
             (fx< tot +structural-kv-min-anchor-tokens+))
       #f
       (using (p pool :- structural-kv-pool)
@@ -289,48 +294,94 @@
                   (when (fx= (structural-anchor-emkv2-entry-tenant-tag en) ttag)
                     (hash-put! anc-ht (structural-anchor-emkv2-entry-anchor-digest en) en))))
               ancs)
-            (let lp-lay ((rev (reverse layers)))
-              (if (null? rev)
-                (values 0 0 n-lays)
-                (let* ((lay  (car rev))
-                       (ldig (:- (.@ lay layer-digest) :string))
-                       (lidx (:- (.@ lay layer-index) :fixnum))
-                       (cand (hash-get anc-ht ldig))
-                       (hit  (and cand
-                                  (let ((elen (structural-anchor-emkv2-entry-tok-len cand)))
-                                    (and (fx< elen n-pids)
-                                         (fx> elen best-live)
-                                         (fx= (%lcp-len (structural-anchor-emkv2-entry-toks cand) pids elen) elen)
-                                         cand)))))
-                  (if (not hit)
-                    (lp-lay (cdr rev))
-                    (let* ((tlen (structural-anchor-emkv2-entry-tok-len hit))
-                           (evc  (org-layer-evict-superseded-slabs! pool ttag layers tlen pids dkey)))
-                      (with-catch
-                        (lambda (_e)
-                          (atomic-fxbox-fetch-add! p.faults-b 1 (memory-order acquire-release))
-                          (values 0 0 n-lays))
-                        (lambda ()
-                          (let* ((tb0  (%now-ms))
-                                 (topo (ics-discover-gpu-topology prog)))
-                            (let-values (((m-ok? _tb)
-                                          (ics-direct-live-mount-emkv2-transient!
-                                            prog topo
-                                            (structural-anchor-emkv2-entry-raw-u8 hit)
-                                            (structural-anchor-emkv2-entry-toks hit))))
-                              (if (not m-ok?)
-                                (values 0 0 n-lays)
-                                (begin
-                                  (gpu-prog-restore-oopp-cursors! prog tlen #f #f)
-                                  (set! p.seq (fx+ p.seq 1))
-                                  (set! (structural-anchor-emkv2-entry-last-use-seq hit) p.seq)
-                                  (set! p.last-hit-mode 'mode-1a-c4-layer-prefix)
-                                  (set! p.last-blit-ms (flmax 0.0 (fl- (%now-ms) tb0)))
-                                  (set! p.last-dred-inv evc)
-                                  (atomic-fxbox-fetch-add! p.mode1a-hits-b 1 (memory-order acquire-release))
-                                  (atomic-fxbox-fetch-add! p.emkv2-anchor-hits-b 1 (memory-order acquire-release))
-                                  (atomic-fxbox-fetch-add! p.structural-saved-toks-b tlen (memory-order acquire-release))
-                                  (values tlen (fx+ lidx 1) n-lays))))))))))))))))))
+            ;; Scan arbitrary-depth hierarchical canonical prefix boundaries from deepest `d` down to `1`
+            ;; and mount the deepest cached origin-aligned `"EMKV2"` checkpoint in O(1) (`Theorems 118-119`)!
+            (let* ((cpfx-bounds (ics-resolved-turn-envelope-canonical-prefix-boundaries env))
+                   (cpfx-hit
+                    (let lp-b ((rev-b (reverse cpfx-bounds)))
+                      (if (null? rev-b)
+                        #f
+                        (let* ((b    (car rev-b))
+                               (bdig (:- (cadr b) :string))
+                               (cand (hash-get anc-ht bdig)))
+                          (if (and cand
+                                   (let ((elen (structural-anchor-emkv2-entry-tok-len cand)))
+                                     (and (fx< elen n-pids)
+                                          (fx> elen best-live)
+                                          (fx= (%lcp-len (structural-anchor-emkv2-entry-toks cand) pids elen) elen))))
+                            (cons (:- (car b) :fixnum) cand)
+                            (lp-b (cdr rev-b))))))))
+              (if cpfx-hit
+                (let* ((hit-lvl (:- (car cpfx-hit) :fixnum))
+                       (hit-ent (:- (cdr cpfx-hit) structural-anchor-emkv2-entry))
+                       (tlen    (structural-anchor-emkv2-entry-tok-len hit-ent)))
+                  (with-catch
+                    (lambda (_e)
+                      (atomic-fxbox-fetch-add! p.faults-b 1 (memory-order acquire-release))
+                      (values 0 0 n-lays))
+                    (lambda ()
+                      (let* ((tb0  (%now-ms))
+                             (topo (ics-discover-gpu-topology prog)))
+                        (let-values (((m-ok? _tb)
+                                      (ics-direct-live-mount-emkv2-transient!
+                                        prog topo
+                                        (structural-anchor-emkv2-entry-raw-u8 hit-ent)
+                                        (structural-anchor-emkv2-entry-toks hit-ent))))
+                          (if (not m-ok?)
+                            (values 0 0 n-lays)
+                            (begin
+                              (gpu-prog-restore-oopp-cursors! prog tlen #f #f)
+                              (set! p.seq (fx+ p.seq 1))
+                              (set! (structural-anchor-emkv2-entry-last-use-seq hit-ent) p.seq)
+                              (set! p.last-hit-mode 'mode-1a-canonical-prefix)
+                              (set! p.last-blit-ms (flmax 0.0 (fl- (%now-ms) tb0)))
+                              (set! p.last-dred-inv 0)
+                              (atomic-fxbox-fetch-add! p.mode1a-hits-b 1 (memory-order acquire-release))
+                              (atomic-fxbox-fetch-add! p.emkv2-anchor-hits-b 1 (memory-order acquire-release))
+                              (atomic-fxbox-fetch-add! p.structural-saved-toks-b tlen (memory-order acquire-release))
+                              (values tlen hit-lvl n-lays))))))))
+                (let lp-lay ((rev (reverse layers)))
+                  (if (null? rev)
+                    (values 0 0 n-lays)
+                    (let* ((lay  (car rev))
+                           (ldig (:- (.@ lay layer-digest) :string))
+                           (lidx (:- (.@ lay layer-index) :fixnum))
+                           (cand (hash-get anc-ht ldig))
+                           (hit  (and cand
+                                      (let ((elen (structural-anchor-emkv2-entry-tok-len cand)))
+                                        (and (fx< elen n-pids)
+                                             (fx> elen best-live)
+                                             (fx= (%lcp-len (structural-anchor-emkv2-entry-toks cand) pids elen) elen)
+                                             cand)))))
+                      (if (not hit)
+                        (lp-lay (cdr rev))
+                        (let* ((tlen (structural-anchor-emkv2-entry-tok-len hit))
+                               (evc  (org-layer-evict-superseded-slabs! pool ttag layers tlen pids dkey)))
+                          (with-catch
+                            (lambda (_e)
+                              (atomic-fxbox-fetch-add! p.faults-b 1 (memory-order acquire-release))
+                              (values 0 0 n-lays))
+                            (lambda ()
+                              (let* ((tb0  (%now-ms))
+                                     (topo (ics-discover-gpu-topology prog)))
+                                (let-values (((m-ok? _tb)
+                                              (ics-direct-live-mount-emkv2-transient!
+                                                prog topo
+                                                (structural-anchor-emkv2-entry-raw-u8 hit)
+                                                (structural-anchor-emkv2-entry-toks hit))))
+                                  (if (not m-ok?)
+                                    (values 0 0 n-lays)
+                                    (begin
+                                      (gpu-prog-restore-oopp-cursors! prog tlen #f #f)
+                                      (set! p.seq (fx+ p.seq 1))
+                                      (set! (structural-anchor-emkv2-entry-last-use-seq hit) p.seq)
+                                      (set! p.last-hit-mode 'mode-1a-c4-layer-prefix)
+                                      (set! p.last-blit-ms (flmax 0.0 (fl- (%now-ms) tb0)))
+                                      (set! p.last-dred-inv evc)
+                                      (atomic-fxbox-fetch-add! p.mode1a-hits-b 1 (memory-order acquire-release))
+                                      (atomic-fxbox-fetch-add! p.emkv2-anchor-hits-b 1 (memory-order acquire-release))
+                                      (atomic-fxbox-fetch-add! p.structural-saved-toks-b tlen (memory-order acquire-release))
+                                      (values tlen (fx+ lidx 1) n-lays))))))))))))))))))))
 
 ;; Physical zero-extra-GEMM segmented prefill capturing `"EMKV2"` checkpoints at
 ;; the `:clan/poo` C4 boundary layers selected by `Runtime.InferenceContext`
@@ -365,7 +416,12 @@
                      (else "")))
          (tot      (fxmax 0 (fx- n-pids 1)))
          (min-step +structural-kv-min-anchor-tokens+)
-         (bnds     (let lp ((xs layers) (prev start-pos) (acc '()))
+         (cpfx-bs  (if (ics-resolved-turn-envelope? env)
+                     (ics-resolved-turn-envelope-canonical-prefix-boundaries env) '()))
+         ;; Arbitrary-Depth Hierarchical Canonical Prefix Capture (`Theorem 118`):
+         ;; Capture `L_0` plus EVERY ascending canonical prefix boundary `P_1, P_2, ..., P_d`
+         ;; (`> swa-win = 1024` supported via `Theorem ZP-1c`) in ONE single prefill pass!
+         (bnds-0   (let lp ((xs layers) (prev start-pos) (acc '()))
                      (if (null? xs)
                        (reverse acc)
                        (let* ((lay   (car xs))
@@ -377,7 +433,24 @@
                                   (fx< tlen tot))
                            (lp (cdr xs) tlen
                                (cons (cons tlen (:- (.@ lay layer-digest) :string)) acc))
-                           (lp (cdr xs) prev acc)))))))
+                           (lp (cdr xs) prev acc))))))
+         (bnds     (if (null? cpfx-bs)
+                     bnds-0
+                     (let lp-cp ((bs cpfx-bs)
+                                 (lastp (if (pair? bnds-0) (:- (caar (reverse bnds-0)) :fixnum) start-pos))
+                                 (acc (reverse bnds-0)))
+                       (if (null? bs)
+                         (reverse acc)
+                         (let* ((b     (car bs))
+                                (bdig  (:- (cadr b) :string))
+                                (bwire (:- (caddr b) :string))
+                                (apids (model-session-encode-chat-tokens rt bwire think?))
+                                (blen  (if (list? apids) (%lcp-len apids pids tot) 0)))
+                           (if (and (fx>= blen min-step)
+                                    (fx>= (fx- blen lastp) 16)
+                                    (fx< blen tot))
+                             (lp-cp (cdr bs) blen (cons (cons blen bdig) acc))
+                             (lp-cp (cdr bs) lastp acc))))))))
     (if (null? bnds)
       (model-session-continue-encoded-with-anchor! rt pids start-pos new-anc snap-mt!)
       (begin

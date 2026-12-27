@@ -81,7 +81,8 @@
    (sections-end-wire    : :string)   ;; exact chat wire truncated right after last Stratum-1 Org section
    (org-spine-spans      : :list)     ;; estimated `(lo . hi)` spans for Six-Law OOPP SL-4 protection
    (top-org-layer        : :t)        ;; composed top `:clan/poo` C4 Object Layer (or `#f`)
-   (doc-key              : :string))  ;; sibling-branch isolation key (Spec `:ID:` or `L_0` digest)
+   (doc-key              : :string)   ;; sibling-branch isolation key (Spec `:ID:` or `L_0` digest)
+   (canonical-prefix-boundaries : :list)) ;; ascending `((level chain-digest prefix-wire) ...)` for arbitrary-depth `:EMUU_PREFIX_LEVEL:` (`Theorems 118-119`)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#ics-resolved-turn-envelope)
@@ -224,7 +225,7 @@
   (make-ics-resolved-turn-envelope
     #f #f #f turns-str #f "" '() '() '() #f '() '()
     'strict-bit-zero-ulp "worker-chat" (%env-tenant-tag "worker-chat")
-    "" "" '() #f ""))
+    "" "" '() #f "" '()))
 
 (def (%str-prefix-ci? (s : :string) (pfx : :string)) => :boolean
   (let ((ns (string-length s)) (np (string-length pfx)))
@@ -523,20 +524,20 @@
                          (anc-est (fxmax 32 (fxquotient (string-length awire) 3))))
                     (make-ics-resolved-turn-envelope
                       #f has-c4? single? turns-str #f adig '() '() '() #f '() '()
-                      'strict-bit-zero-ulp dom-str dtag awire "" (list (cons 0 anc-est)) top-layer adig))
+                      'strict-bit-zero-ulp dom-str dtag awire "" (list (cons 0 anc-est)) top-layer adig '()))
                   (let* ((scanned (org-scan-projection-document org-body))
                          (specs   (ics-extract-org-element-sections-from-scanned scanned "live-turn.org")))
                     (if (null? specs)
                       (make-ics-resolved-turn-envelope
                         #f has-c4? single? turns-str #f "" '() '() '() #f '() '()
                         'strict-bit-zero-ulp dom-str dtag "" "" '() top-layer
-                        (if (pair? layers) (:- (.@ (car layers) layer-digest) :string) ""))
+                        (if (pair? layers) (:- (.@ (car layers) layer-digest) :string) "") '())
                       (let-values (((anchor siblings _ephemerals) (%env-partition-sections specs)))
                         (if (not anchor)
                           (make-ics-resolved-turn-envelope
                             #f has-c4? single? turns-str #f "" '() '() '() #f '() '()
                             'strict-bit-zero-ulp dom-str dtag "" "" '() top-layer
-                            (if (pair? layers) (:- (.@ (car layers) layer-digest) :string) ""))
+                            (if (pair? layers) (:- (.@ (car layers) layer-digest) :string) "") '())
                           (let* ((anc-id     (ics-org-element-section-spec-id anchor))
                                  (anc-dig    (ics-org-element-section-spec-content-digest anchor))
                                  (anc-raw    (ics-org-element-section-spec-raw-text anchor))
@@ -564,13 +565,62 @@
                                                'strict-bit-zero-ulp))
                                  (dom-str2   (or (%env-extract-drawer-prop anc-raw "TENANT_DOMAIN") "worker-chat"))
                                  (dtag2      (%env-tenant-tag dom-str2))
-                                 (anc-est    (fxmax 32 (fxquotient (string-length anc-wire) 3)))
+                                 ;; Arbitrary-Depth Hierarchical Canonical Prefix Cascade (`Theorems 118-119`):
+                                 ;; Collect contiguous non-decreasing `:EMUU_PREFIX_LEVEL: <n>` (`n >= 1`)
+                                 ;; Stratum-1 sections and emit Merkle-chained `(level chain-digest prefix-wire)`
+                                 ;; boundaries for EVERY depth present (0, 1, 2, ..., d — zero fixed tier count!).
+                                 (cpfx-bounds
+                                  (let lp ((xs siblings) (cur-lvl 0) (cur-digs '()) (cur-bend anc-bend)
+                                           (prev-chain (string-append (number->string dtag2) "|" anc-dig))
+                                           (acc '()))
+                                    (def (flush-level lvl digs bend pchain out)
+                                      (if (or (fx<= lvl 0) (null? digs) (fx<= bend anc-bend))
+                                        (values pchain out)
+                                        (let* ((cdig  (number->string
+                                                        (c4-fnv1a-64-string
+                                                          (string-append
+                                                            "cpfx|" pchain "|" (number->string lvl) "|"
+                                                            (string-join (reverse digs) "|")))
+                                                        16))
+                                               (pwire (%env-encode-turns-wire
+                                                        (append pre-turns
+                                                                (list (cons org-role (%env-utf8-slice-prefix org-body bend)))))))
+                                          (values cdig (cons (list lvl cdig pwire) out)))))
+                                    (if (null? xs)
+                                      (let-values (((_pc fin) (flush-level cur-lvl cur-digs cur-bend prev-chain acc)))
+                                        (reverse fin))
+                                      (let* ((s    (car xs))
+                                             (pl-s (%env-extract-drawer-prop
+                                                     (ics-org-element-section-spec-raw-text s)
+                                                     "EMUU_PREFIX_LEVEL"))
+                                             (pl-n (and (string? pl-s) (string->number pl-s)))
+                                             (lvl  (if (and (fixnum? pl-n) (fx>= pl-n 1)) pl-n 0)))
+                                        (cond
+                                          ((or (fx<= lvl 0) (fx< lvl cur-lvl))
+                                           ;; Ephemeral delta section reached: flush active prefix level and stop!
+                                           (let-values (((_pc fin) (flush-level cur-lvl cur-digs cur-bend prev-chain acc)))
+                                             (reverse fin)))
+                                          ((fx= lvl cur-lvl)
+                                           (lp (cdr xs) cur-lvl
+                                               (cons (ics-org-element-section-spec-content-digest s) cur-digs)
+                                               (fxmax cur-bend (ics-org-element-section-spec-byte-end s))
+                                               prev-chain acc))
+                                          (else
+                                           (let-values (((next-chain next-acc)
+                                                         (flush-level cur-lvl cur-digs cur-bend prev-chain acc)))
+                                             (lp (cdr xs) lvl
+                                                 (list (ics-org-element-section-spec-content-digest s))
+                                                 (fxmax cur-bend (ics-org-element-section-spec-byte-end s))
+                                                 next-chain next-acc))))))))
+                                 (deep-b     (and (pair? cpfx-bounds) (car (reverse cpfx-bounds))))
+                                 (deep-wire  (if deep-b (caddr deep-b) anc-wire))
+                                 (deep-dig   (if deep-b (cadr deep-b) ""))
+                                 (anc-est    (fxmax 32 (fxquotient (string-length deep-wire) 3)))
                                  (spine-sps  (list (cons 0 anc-est)))
-                                 ;; Sibling-branch isolation key: per-operator Stratum-1 Spec `:ID:`
-                                 ;; so switching `Op A <-> Op B` under shared `L_0` NEVER evicts sibling branches!
-                                 (dkey       (if (pair? siblings)
-                                               (ics-org-element-section-spec-id (car siblings))
-                                               anc-dig)))
+                                 (dkey       (cond
+                                               ((fx> (string-length deep-dig) 0) deep-dig)
+                                               ((pair? siblings) (ics-org-element-section-spec-id (car siblings)))
+                                               (else anc-dig))))
                             (make-ics-resolved-turn-envelope
                               #t has-c4? single? turns-str anchor anc-dig specs siblings canon reord?
-                              edges pic-ids vtrack dom-str2 dtag2 anc-wire end-wire spine-sps top-layer dkey)))))))))))))))
+                              edges pic-ids vtrack dom-str2 dtag2 anc-wire end-wire spine-sps top-layer dkey cpfx-bounds)))))))))))))))

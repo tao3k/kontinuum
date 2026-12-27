@@ -211,11 +211,17 @@
                               (set! leaks (cons (string-append "FFI_BOUNDARY_VIOLATION: " rel) leaks))))
                           (lp))))))))))
         '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "server")))
-    ;; 5. Memory-Bench Architectural Boundary Guard (`Theorem 112`):
-    ;;    forbids benchmark-layer site/widget/workflow micro-hacks and `> 800`-LOC
-    ;;    files under `runtime/inference-context/features/memory-bench/`, and
-    ;;    requires `kontinuum-memory-system.ss` to delegate to `org-gql-context`.
+    ;; 5. Anti-Hardcoding Checklist & Core Ownership Guard (`Theorems 112, 117`):
+    ;;    mechanically audits BOTH `memory-bench/` AND core `org-gql-context`
+    ;;    epistemic/projector modules against:
+    ;;      (a) site/widget/workflow micro-hacks,
+    ;;      (b) dataset topic-group partition maps,
+    ;;      (c) domain-noun normalization dictionaries,
+    ;;      (d) benchmark sentence templates,
+    ;;      (e) cognitive parser/DReD files inside `memory-bench/`,
+    ;;      (f) `> 800`-LOC file bloat.
     (let ((mb-dir (string-append srcdir "/runtime/inference-context/features/memory-bench"))
+          (core-org-dir (string-append srcdir "/runtime/inference-context/features/org-gql-context"))
           (mb-forbidden '("lmev2-workflow-compressor"
                           "set ascending direction"
                           "set descending direction"
@@ -224,9 +230,77 @@
                           "site_servicenow"
                           "site_shopping_admin"
                           "site_reddit_forum"
-                          "site_shopping_storefront"))
-          (saw-star-proj? #f))
+                          "site_shopping_storefront"
+                          "team & coordination"
+                          "code quality & engineering standards"
+                          "release & branching process"
+                          "infrastructure, deployment & operations"
+                          "health, diet & appointments"
+                          "personal, home & lifestyle"
+                          "food allergy"
+                          "health condition"
+                          "workout facility"
+                          "incident runbook"
+                          "dockerfile"
+                          "team lead"
+                          "standup format"
+                          "sleep schedule"
+                          "lactose"
+                          "favorite restaurant"
+                          "got married"
+                          "left my job"
+                          "recently diagnosed"
+                          "treated and resolved"
+                          "just moved to "
+                          "moved our deployment"
+                          "just migrated to"
+                          "just accepted a new position"
+                          "i have a food allergy"
+                          "i take a medication"
+                          "logs drain to "
+                          "for escalations, contact"
+                          "this is for my "
+                          "assigned it; if "))
+          (mb-forbidden-cog '("blind-epistemic-clause-parser.ss"
+                              "blind-epistemic-dred-ingestor.ss"
+                              "epistemic-clause-parser.ss"))
+          (core-nl-forbidden '(" changed to "
+                               " switched to "
+                               " updated to "
+                               " replaced with "
+                               " is now "
+                               " are now "
+                               "depends on "
+                               "determined by "
+                               "caused by "
+                               "from your memory"
+                               "forget that"
+                               " usually "
+                               " typically "
+                               " generally "
+                               "word for word"
+                               " will switch to "
+                               " will change to "))
+          (core-org-display-forbidden '("(display \"* "
+                                        "(display \"** "
+                                        "(display \"*** "
+                                        "(display \":properties:"
+                                        "(display \"#+"
+                                        "(display \"\\n* "
+                                        "(display \"\\n** "))
+          (core-epistemic-files '("epistemic-dred-ledger.ss"
+                                  "org-gql-delta-ast-parser.ss"
+                                  "star-causal-org-kv-projector.ss"))
+          (saw-star-proj? #f)
+          (saw-core-dred? #f))
       (when (and (file-exists? mb-dir) (eq? (file-type mb-dir) 'directory))
+        (for-each
+          (lambda (cname)
+            (when (file-exists? (string-append mb-dir "/" cname))
+              (set! leaks (cons (string-append "MEMORY_BENCH_COGNITIVE_MODULE_VIOLATION: runtime/inference-context/features/memory-bench/" cname) leaks))))
+          mb-forbidden-cog)
+        (when (file-exists? (string-append core-org-dir "/epistemic-clause-parser.ss"))
+          (set! leaks (cons "CORE_FORBIDDEN_NL_PARSER_MODULE: runtime/inference-context/features/org-gql-context/epistemic-clause-parser.ss" leaks)))
         (%for-each-ss mb-dir "runtime/inference-context/features/memory-bench"
           (lambda (full rel)
             (call-with-input-file full
@@ -237,17 +311,46 @@
                       (when (fx> (fx- lno 1) 800)
                         (set! leaks (cons (string-append "MEMORY_BENCH_LOC_EXCEEDED: " rel " (" (number->string (fx- lno 1)) " > 800)") leaks)))
                       (let ((low (string-downcase ln)))
-                        (when (and (string-suffix? "/kontinuum-memory-system.ss" rel)
-                                   (%sub-contains? low "star-causal-org-kv-projector"))
-                          (set! saw-star-proj? #t))
+                        (when (string-suffix? "/kontinuum-memory-system.ss" rel)
+                          (when (%sub-contains? low "star-causal-org-kv-projector")
+                            (set! saw-star-proj? #t))
+                          (when (%sub-contains? low "epistemic-dred-ledger")
+                            (set! saw-core-dred? #t))
+                          (for-each
+                            (lambda (pat)
+                              (when (%sub-contains? low pat)
+                                (set! leaks (cons (string-append "CORE_NL_HARDCODE_VIOLATION(" pat "): " rel ":" (number->string lno)) leaks))))
+                            core-nl-forbidden))
                         (for-each
                           (lambda (pat)
                             (when (%sub-contains? low pat)
                               (set! leaks (cons (string-append "MEMORY_BENCH_HARDCODE_VIOLATION(" pat "): " rel ":" (number->string lno)) leaks))))
                           mb-forbidden)
                         (lp (fx+ lno 1))))))))))
+        (for-each
+          (lambda (cname)
+            (let ((full (string-append core-org-dir "/" cname))
+                  (rel  (string-append "runtime/inference-context/features/org-gql-context/" cname)))
+              (when (file-exists? full)
+                (call-with-input-file full
+                  (lambda (p)
+                    (let lp ((lno 1))
+                      (let ((ln (read-line p)))
+                        (if (eof-object? ln)
+                          (when (fx> (fx- lno 1) 800)
+                            (set! leaks (cons (string-append "CORE_EPISTEMIC_LOC_EXCEEDED: " rel " (" (number->string (fx- lno 1)) " > 800)") leaks)))
+                          (let ((low (string-downcase ln)))
+                            (for-each
+                              (lambda (pat)
+                                (when (%sub-contains? low pat)
+                                  (set! leaks (cons (string-append "CORE_EPISTEMIC_HARDCODE_VIOLATION(" pat "): " rel ":" (number->string lno)) leaks))))
+                              (append mb-forbidden core-nl-forbidden core-org-display-forbidden))
+                            (lp (fx+ lno 1)))))))))))
+          core-epistemic-files)
         (unless saw-star-proj?
-          (set! leaks (cons "MEMORY_BENCH_CORE_DELEGATION_MISSING: kontinuum-memory-system.ss must delegate to star-causal-org-kv-projector" leaks)))))
+          (set! leaks (cons "MEMORY_BENCH_CORE_DELEGATION_MISSING: kontinuum-memory-system.ss must delegate to star-causal-org-kv-projector" leaks)))
+        (unless saw-core-dred?
+          (set! leaks (cons "MEMORY_BENCH_CORE_EPISTEMIC_OWNERSHIP_MISSING: kontinuum-memory-system.ss must delegate to epistemic-dred-ledger" leaks)))))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: FFI/C-Actuator Boundary breached!"
              (reverse leaks))))

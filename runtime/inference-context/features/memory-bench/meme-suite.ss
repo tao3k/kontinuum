@@ -236,51 +236,80 @@
           epid dom root has2h? dep-es del-es bef-map aft-map hist-map
           ev-sids chg-sid bef-specs aft-specs)))))
 
-;;; Loads an entire official MEME dataset file (`meme_nofiller.json`,
-;;; `meme_filler32k.json`, or `meme_filler128k.json`), returning:
-;;;   `(values manifest blind-episodes oracles)`
+;;; Streaming top-level JSON array reader: reads ONE episode object at a time via
+;;; `read-json` and immediately drops each raw JSON hash after converting to
+;;; `(blind, oracle)`, stopping as soon as `max-episodes` or balanced
+;;; `max-per-domain` is satisfied (`~18x` lower Gambit heap RSS than loading all
+;;; 100 episodes of `meme_filler32k.json` / `meme_filler128k.json` at once!).
+(def (%skip-json-ws! port)
+  (let lp ()
+    (let ((b (peek-u8 port)))
+      (when (and (fixnum? b) (or (fx= b 32) (fx= b 9) (fx= b 10) (fx= b 13)))
+        (read-u8 port)
+        (lp)))))
+
+;;; Loads an official MEME dataset file (`meme_nofiller.json`,
+;;; `meme_filler32k.json`, or `meme_filler128k.json`) streaming episode-by-episode,
+;;; returning `(values manifest blind-episodes oracles)`.
 (def (meme-load-dataset-file
        (json-path : :string)
-       variant:       (variant : :string := "filler32k")
-       max-episodes:  (max-eps : :t := #f)
-       domain-filter: (dom-flt : :t := #f)
-       tenant:        (tenant : :string := "tenant_primary")
-       window-id:     (win-id : :string := "win_main"))
-  (let* ((raw  (call-with-input-file json-path
-                 (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t)))))
-         (eps0 (if (list? raw) raw '()))
-         (eps1 (if (string? dom-flt)
-                 (filter (lambda (e) (string-ci=? (%str-or-empty (hash-ref e "domain" "")) dom-flt))
-                         eps0)
-                 eps0))
-         (eps  (if (and (fixnum? max-eps) (fx> max-eps 0) (fx< max-eps (length eps1)))
-                 (let lp ((xs eps1) (k 0) (acc '()))
-                   (if (or (null? xs) (fx>= k max-eps)) (reverse acc)
-                       (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))
-                 eps1))
-         (cat-ht (make-hash-table))
-         (dom-ht (make-hash-table))
-         (blinds '())
-         (oracs  '())
-         (bef-n  0)
-         (aft-n  0))
-    (for-each
-      (lambda (ep)
-        (let-values (((b o) (meme-episode-hash->blind-and-oracle ep tenant: tenant window-id: win-id)))
-          (%alist-inc! dom-ht (ics-meme-blind-episode-domain b))
-          (set! bef-n (fx+ bef-n (length (ics-meme-episode-oracle-before-specs o))))
-          (for-each
-            (lambda (qs)
-              (set! aft-n (fx+ aft-n 1))
-              (%alist-inc! cat-ht (ics-meme-question-spec-task-type qs)))
-            (ics-meme-episode-oracle-after-specs o))
-          (set! blinds (cons b blinds))
-          (set! oracs (cons o oracs))))
-      eps)
+       variant:        (variant : :string := "filler32k")
+       max-episodes:   (max-eps : :t := #f)
+       max-per-domain: (max-per-dom : :t := #f)
+       domain-filter:  (dom-flt : :t := #f)
+       tenant:         (tenant : :string := "tenant_primary")
+       window-id:      (win-id : :string := "win_main"))
+  (let ((cat-ht (make-hash-table))
+        (dom-ht (make-hash-table))
+        (blinds '())
+        (oracs  '())
+        (n-eps  0)
+        (bef-n  0)
+        (aft-n  0)
+        (jopts  (JSONReadOptions object-as-hash: #t)))
+    (def (done?)
+      (or (and (fixnum? max-eps) (fx> max-eps 0) (fx>= n-eps max-eps))
+          (and (fixnum? max-per-dom) (fx> max-per-dom 0)
+               (if (string? dom-flt)
+                 (fx>= (hash-ref dom-ht dom-flt 0) max-per-dom)
+                 (and (fx>= (hash-ref dom-ht "personal_life" 0) max-per-dom)
+                      (fx>= (hash-ref dom-ht "software_project" 0) max-per-dom))))))
+    (call-with-input-file json-path
+      (lambda (p)
+        (%skip-json-ws! p)
+        (when (eqv? (peek-u8 p) 91) ;; '['
+          (read-u8 p)
+          (let lp ()
+            (%skip-json-ws! p)
+            (let ((b (peek-u8 p)))
+              (unless (or (eof-object? b) (eqv? b 93) (done?)) ;; ']'
+                (let ((ep (read-json p jopts)))
+                  (when (hash-table? ep)
+                    (let* ((dom (%str-or-empty (hash-ref ep "domain" "")))
+                           (dom-ok? (or (not (string? dom-flt)) (string-ci=? dom dom-flt)))
+                           (bal-ok? (or (not (and (fixnum? max-per-dom) (fx> max-per-dom 0)))
+                                        (fx< (hash-ref dom-ht dom 0) max-per-dom))))
+                      (when (and dom-ok? bal-ok?)
+                        (let-values (((b o) (meme-episode-hash->blind-and-oracle ep tenant: tenant window-id: win-id)))
+                          (%alist-inc! dom-ht (ics-meme-blind-episode-domain b))
+                          (set! n-eps (fx+ n-eps 1))
+                          (set! bef-n (fx+ bef-n (length (ics-meme-episode-oracle-before-specs o))))
+                          (for-each
+                            (lambda (qs)
+                              (set! aft-n (fx+ aft-n 1))
+                              (%alist-inc! cat-ht (ics-meme-question-spec-task-type qs)))
+                            (ics-meme-episode-oracle-after-specs o))
+                          (set! blinds (cons b blinds))
+                          (set! oracs (cons o oracs)))))))
+                (%skip-json-ws! p)
+                (when (eqv? (peek-u8 p) 44) ;; ','
+                  (read-u8 p))
+                (lp)))))))
+    (##gc)
     (values
       (make-ics-bench-dataset-manifest
         'meme "arXiv:2605.12477v3" variant json-path
-        (length eps) aft-n bef-n (%hash->alist cat-ht) (%hash->alist dom-ht))
+        n-eps aft-n bef-n (%hash->alist cat-ht) (%hash->alist dom-ht))
       (reverse blinds)
       (reverse oracs))))
 

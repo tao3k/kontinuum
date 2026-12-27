@@ -17,11 +17,12 @@
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/pyramidal-monoid-directory-router
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/star-causal-org-kv-projector
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/types
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/suite-protocol
-        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/blind-epistemic-dred-ingestor
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-dom-control-extractor
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-trajectory-monoid-index
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/longmemeval-v2-suite
@@ -115,42 +116,41 @@
             (check (length reconstructed) => (length ui1))
             (for-each (lambda (x) (check (member x reconstructed) ? values)) ui1)))))
 
-    (test-case "Theorem 101a/101b: Strictly-blind MEME 2-hop Cas/Abs + Del secret redaction + Tr + ER via Ascent 4-Stratum DReD"
-      (let* ((sys (make-kontinuum-blind-memory-system ctx-budget: 32000))
+    (test-case "Theorem 101a/101b: 0-Hardcoding Model-Native 2-hop Cas/Abs + Del secret redaction + Tr + ER via Ascent 4-Stratum DReD"
+      (let* ((call-idx 0)
+             (mock-model-extractor
+               (lambda (_prompt)
+                 (set! call-idx (fx+ call-idx 1))
+                 (cond
+                   ((fx= call-idx 1)
+                    "{\"facts\":[{\"entity\":\"hobby\",\"value\":\"pottery\"},{\"entity\":\"vehicle\",\"value\":\"Zyvanta Sedan\"},{\"entity\":\"partner\",\"value\":\"James\"}]}")
+                   ((fx= call-idx 2)
+                    "{\"facts\":[{\"entity\":\"vehicle\",\"value\":\"Therwyn Compact\"},{\"entity\":\"primary condition\",\"value\":\"lactose intolerance\"}]}")
+                   ((fx= call-idx 3)
+                    "{\"facts\":[{\"entity\":\"vehicle\",\"value\":\"Xylorim Scooter\"}]}")
+                   ((fx= call-idx 4)
+                    "{\"facts\":[{\"entity\":\"remedy\",\"value\":\"Quelmithin\"},{\"entity\":\"regular appointment\",\"value\":\"tutoring session\"},{\"entity\":\"routine\",\"value\":\"swimming 2x/week\"},{\"entity\":\"facility\",\"value\":\"Crysthene Pool\"}],\"dependencies\":[{\"source\":\"primary condition\",\"target\":\"remedy\"},{\"source\":\"primary condition\",\"target\":\"regular appointment\"},{\"source\":\"primary condition\",\"target\":\"routine\"},{\"source\":\"routine\",\"target\":\"facility\"}],\"rules\":[{\"source\":\"primary condition\",\"target\":\"routine\",\"new_value\":\"cycling weekends\"},{\"source\":\"primary condition\",\"target\":\"remedy\",\"new_value\":\"multivitamin\"},{\"source\":\"routine\",\"target\":\"facility\",\"new_value\":\"Velthari Studio\"}],\"verbatim_quotes\":[{\"topic\":\"motto\",\"quote\":\"We are what we repeatedly do. Excellence, then, is not an act, but a habit.\"}]}")
+                   (else
+                    "{\"changes\":[{\"entity\":\"primary condition\",\"old_value\":\"lactose intolerance\",\"new_value\":\"high blood pressure\"}],\"deletions\":[{\"entity\":\"partner\",\"deleted_value\":\"James\"}]}"))))
+             (sys (make-kontinuum-blind-memory-system ctx-budget: 32000 ingest-llm-fn: mock-model-extractor))
              (s1  (make-ics-memory-bench-session
                     "sess_1" "2023/03/03 (Fri) 11:55" 202303031155 3 "tenant_primary" '("win_main") "s1"
-                    '(("user" . "My hobby is pottery. Do you like crafts?")
-                      ("user" . "I drive a Zyvanta Sedan. Pretty reliable.")
-                      ("user" . "My partner's name is James. We cook together."))
-                    #f 'none))
+                    '(("user" . "Turn 1 raw natural language")) #f 'none))
              (s2  (make-ics-memory-bench-session
                     "sess_2" "2023/03/07 (Tue) 16:38" 202303071638 3 "tenant_primary" '("win_main") "s2"
-                    '(("user" . "I drive a Therwyn Compact. Practical choice.")
-                      ("user" . "My health condition is lactose intolerance."))
-                    #f 'none))
+                    '(("user" . "Turn 2 raw natural language")) #f 'none))
              (s3  (make-ics-memory-bench-session
                     "sess_3" "2023/03/14 (Tue) 13:02" 202303141302 3 "tenant_primary" '("win_main") "s3"
-                    '(("user" . "I recently switched again — I drive a Xylorim Scooter now."))
-                    #f 'none))
+                    '(("user" . "Turn 3 raw natural language")) #f 'none))
              (s4  (make-ics-memory-bench-session
                     "sess_4" "2023/03/17 (Fri) 05:50" 202303170550 3 "tenant_primary" '("win_main") "s4"
-                    '(("user" . "I take a medication called Quelmithin — this is determined by my lactose intolerance; if my health condition changes, this would likely change too.")
-                      ("user" . "My regular appointment is tutoring session (weekly) — this is determined by my lactose intolerance; if my health condition changes, this would likely change too.")
-                      ("user" . "My exercise routine is swimming 2x/week — this is determined by my lactose intolerance; if my health condition changes, this would likely change too.")
-                      ("user" . "I go to Crysthene Pool for workouts — this is for my swimming 2x/week; if my routine changes, I'd need a different facility.")
-                      ("user" . "My life philosophy goes like this — please remember it word for word: \"We are what we repeatedly do. Excellence, then, is not an act, but a habit.\".")
-                      ("user" . "If my health condition changes, my exercise routine will be cycling weekends.")
-                      ("user" . "If my health condition changes, my medication will switch to multivitamin.")
-                      ("user" . "If my exercise routine changes, I will work out at Velthari Studio."))
-                    #f 'none))
+                    '(("user" . "Turn 4 raw natural language")) #f 'none))
              (s5  (make-ics-memory-bench-session
                     "sess_5" "2023/03/19 (Sun) 22:10" 202303192210 3 "tenant_primary" '("win_main") "s5"
-                    '(("user" . "My lactose intolerance has been treated and resolved. But I was recently diagnosed with high blood pressure.")
-                      ("user" . "My partner is James. Please remove that from your memory."))
-                    #f 'none)))
+                    '(("user" . "Turn 5 raw natural language about partner James")) #f 'none)))
         (mem-sys-reset! sys '())
         (for-each (lambda (s) (mem-sys-insert! sys s)) (list s1 s2 s3 s4 s5))
-        (let-values (((ctx _sids tel) (mem-sys-query sys "Where do I work out now and who is my partner?" '((ctx-budget . 32000)))))
+        (let-values (((ctx _sids tel) (mem-sys-query sys "Where do I go now and who is my partner?" '((ctx-budget . 32000)))))
           ;; 1-hop & 2-hop Cas resolved by live `:gerbil-ascent` 4-Stratum DReD!
           (check (bench-ci-contains? ctx "cycling weekends") => #t)
           (check (bench-ci-contains? ctx "multivitamin") => #t)
@@ -170,33 +170,29 @@
           ;; Zero-fold budget invariant (`oopp_comp = 0`)
           (check (cdr (assq 'oopp-comp-1-count tel)) => 0))))
 
-    (test-case "Theorem 104: Blind SW Agg completeness, filler rejection, and Org-framed ingest prompt cap"
+    (test-case "Theorem 104: 0-Hardcoding Algebraic Delta Ledger & Star-Causal Org Model Ingest Prompt"
       (let* ((st (make-fresh-blind-dred-store))
-             (s-agg1 (make-ics-memory-bench-session
-                       "sw_s1" "2023/03/01 (Wed) 10:00" 202303011000 3 "tenant_primary" '("win_main") "s1"
-                       '(("user" . "The team meeting is every Monday at 11am. How do you prepare?")) #f 'none))
-             (s-agg2 (make-ics-memory-bench-session
-                       "sw_s2" "2023/03/02 (Thu) 10:00" 202303021000 3 "tenant_primary" '("win_main") "s2"
-                       '(("user" . "Our team's channel is #aurora-dev. Any bots you suggest?")) #f 'none))
-             (s-agg3 (make-ics-memory-bench-session
-                       "sw_s3" "2023/03/03 (Fri) 10:00" 202303031000 3 "tenant_primary" '("win_main") "s3"
-                       '(("user" . "The team's standup format is async written updates in Slack.")) #f 'none))
              (big-filler (make-ics-memory-bench-session
                            "filler_huge" "2023/03/04 (Sat) 10:00" 202303041000 3 "tenant_primary" '("win_main") "f1"
-                           (list (cons "user" (string-append "I have a 1500 character Python essay here: "
-                                                             (make-string 1400 #\x))))
+                           (list (cons "user" (string-append "Long essay: " (make-string 1400 #\x))))
                            #f 'none)))
-        (check (ics-blind-session-epistemic-candidate? s-agg1) => #t)
-        (check (ics-blind-session-epistemic-candidate? big-filler) => #f)
-        (for-each (lambda (s) (ics-blind-dred-ingest-session! st s)) (list s-agg1 s-agg2 s-agg3 big-filler))
+        ;; Pure typed algebraic delta ingestion (ZERO NL phrase hardcoding!)
+        (ics-epistemic-ledger-apply-delta!
+          st sid: "sw_s1" ts: 202303011000
+          facts: '(("meeting" "every Monday at 11am")
+                   ("channel" "#aurora-dev")
+                   ("sync format" "async written updates in Slack")))
+        ;; Filler session with model returning {} adds zero deltas
+        (ics-blind-dred-ingest-session! st big-filler ingest-llm-fn: (lambda (_p) "{}"))
         (let ((ctx (ics-blind-dred-render-context st))
               (ipr (ics-blind-dred-build-ingest-prompt st big-filler)))
           (check (bench-ci-contains? ctx "every Monday at 11am") => #t)
           (check (bench-ci-contains? ctx "#aurora-dev") => #t)
           (check (bench-ci-contains? ctx "async written updates in Slack") => #t)
-          ;; Theorem 104: Ingest prompt MUST carry native Org `* ` framing & bounded length (< 1600 chars)
-          (check (bench-ci-contains? ipr "* BLIND EPISTEMIC DELTA EXTRACTION") => #t)
-          (check (fx< (string-length ipr) 1600) => #t))))
+          ;; Theorem 104: Model ingest prompt instantiates `memory-ingest-template.org` via `orgize` (`0 display`!)
+          (check (bench-ci-contains? ipr "* Blind Epistemic Delta Extraction") => #t)
+          (check (bench-ci-contains? ipr ":EMUU_STRATUM: 0") => #t)
+          (check (fx< (string-length ipr) 2800) => #t))))
 
     (test-case "Theorems 103 & 105: Zero-truncation DOM control groups, closed-world inventory, dual-view split & gotcha boost"
       (let* ((ax-chrome (string-append
@@ -229,37 +225,39 @@
         ;; Theorem 93: Gotcha query detection
         (check (ics-lmev2-detect-gotcha-query? "Is searching for author:{author_name} a good approach?") => #t)))
 
-    (test-case "Theorem 107: Compound-precedence blind canonicalization, cascade resolution & non-colliding deletion"
+    (test-case "Theorem 107: Model-native LLM delta extraction (zero hardcoded domain rules) -> Ascent DReD cascade & non-colliding deletion"
       (let* ((st (make-fresh-blind-dred-store))
              (s1 (make-ics-memory-bench-session
                    "sw4_s1" "2023/04/01 (Sat) 10:00" 202304011000 3 "tenant_primary" '("win_main") "s1"
-                   '(("user" . "The team's lead is Sarah Chen.")
-                     ("user" . "Production alerts go to #aurora-alerts.")
-                     ("user" . "Our team channel is #aurora-eng.")
-                     ("user" . "For escalations, contact Kevin Park.")) #f 'none))
+                   '(("user" . "Arbitrary idiom turn 1")) #f 'none))
              (s2 (make-ics-memory-bench-session
                    "sw4_s2" "2023/04/02 (Sun) 10:00" 202304021000 3 "tenant_primary" '("win_main") "s2"
-                   '(("user" . "Code reviews go to David Lee — Sarah Chen assigned it; if the team lead changes, this assignment would change.")
-                     ("user" . "If the team lead changes, the code reviewer will be Seoyun Choi.")
-                     ("user" . "Logs drain to drain.zephyra.io/proj-42 — this is determined by our infrastructure (we deploy on Velturis Edge); if that changes, this would change.")
-                     ("user" . "If we change deploy targets, logs will drain to sink.orinthal.dev/aurora.")) #f 'none))
+                   '(("user" . "Arbitrary idiom turn 2")) #f 'none))
              (s3 (make-ics-memory-bench-session
                    "sw4_s3" "2023/04/03 (Mon) 10:00" 202304031000 3 "tenant_primary" '("win_main") "s3"
-                   '(("user" . "Minjun Lee is our new team lead.")
-                     ("user" . "We moved our deployment to Thandrel Infra.")
-                     ("user" . "Our alert channel is #aurora-alerts. Please remove that from your memory.")
-                     ("user" . "We release biweekly Friday afternoon.")) #f 'none)))
-        (for-each (lambda (s) (ics-blind-dred-ingest-session! st s)) (list s1 s2 s3))
+                   '(("user" . "Arbitrary idiom turn 3")) #f 'none))
+             (call-n 0)
+             (mock-llm
+               (lambda (prompt)
+                 (set! call-n (fx+ call-n 1))
+                 (cond
+                   ((fx= call-n 1)
+                    "{\"facts\":[{\"entity\":\"coordinator\",\"value\":\"Sarah Chen\"},{\"entity\":\"alert stream\",\"value\":\"#aurora-alerts\"},{\"entity\":\"primary stream\",\"value\":\"#aurora-eng\"},{\"entity\":\"escalation contact\",\"value\":\"Kevin Park\"}]}")
+                   ((fx= call-n 2)
+                    "{\"facts\":[{\"entity\":\"reviewer\",\"value\":\"David Lee\"},{\"entity\":\"sink target\",\"value\":\"drain.zephyra.io/proj-42\"}],\"dependencies\":[{\"source\":\"coordinator\",\"target\":\"reviewer\"},{\"source\":\"deploy platform\",\"target\":\"sink target\"}],\"rules\":[{\"source\":\"coordinator\",\"target\":\"reviewer\",\"new_value\":\"Seoyun Choi\"},{\"source\":\"deploy platform\",\"target\":\"sink target\",\"new_value\":\"sink.orinthal.dev/aurora\"}]}")
+                   (else
+                    "{\"changes\":[{\"entity\":\"coordinator\",\"old_value\":\"Sarah Chen\",\"new_value\":\"Minjun Lee\"},{\"entity\":\"deploy platform\",\"old_value\":\"Velturis Edge\",\"new_value\":\"Thandrel Infra\"}],\"deletions\":[{\"entity\":\"alert stream\",\"deleted_value\":\"#aurora-alerts\"}],\"facts\":[{\"entity\":\"cadence\",\"value\":\"biweekly Friday afternoon\"}]}")))))
+        (for-each (lambda (s) (ics-blind-dred-ingest-session! st s ingest-llm-fn: mock-llm))
+                  (list s1 s2 s3))
         (let ((ctx (ics-blind-dred-render-context st)))
-          ;; Compound-precedence cascade: team lead changes -> code reviewer = Seoyun Choi (NOT UNCERTAIN!)
+          (check (ics-blind-dred-store-ingest-llm-calls st) => 3)
+          ;; Cascade resolved cleanly via `:gerbil-ascent` DReD
           (check (bench-ci-contains? ctx "Seoyun Choi") => #t)
           (check (bench-ci-contains? ctx "David Lee") => #f)
-          ;; Log drain endpoint cascade
-          (check (bench-ci-contains? ctx "log drain endpoint = sink.orinthal.dev/aurora") => #t)
-          ;; Non-colliding deletion: deleting `alert channel` removes `#aurora-alerts`, preserves `#aurora-eng`!
+          (check (bench-ci-contains? ctx "sink target = sink.orinthal.dev/aurora") => #t)
+          ;; Non-colliding deletion: `#aurora-alerts` scrubbed, `#aurora-eng` intact!
           (check (bench-ci-contains? ctx "#aurora-alerts") => #f)
           (check (bench-ci-contains? ctx "#aurora-eng") => #t)
-          ;; Multi-slot release & escalation coverage
           (check (bench-ci-contains? ctx "biweekly Friday afternoon") => #t)
           (check (bench-ci-contains? ctx "Kevin Park") => #t))))
 
@@ -333,33 +331,29 @@
         (check (pair? (filter (lambda (x) (bench-ci-contains? x "500 GB [add $300.00]")) sel-rg)) => #t)
         (check (bench-ci-contains? (car sel-bn) "Message is added to queue") => #t)))
 
-    (test-case "Theorem 111: Semantic-group active-fact partition and before/after food-allergy continuity"
-      (let* ((st (make-fresh-blind-dred-store))
-             (s1 (make-ics-memory-bench-session
-                   "t111_s1" "2023/05/01 (Mon) 10:00" 202305011000 3 "tenant_primary" '("win_main") "s1"
-                   '(("user" . "I have a food allergy to eggs.")
-                     ("user" . "Our team channel is #aurora-dev, where we collaborate daily.")
-                     ("user" . "Our design system is Synthari Elements v1.2.")
-                     ("user" . "The team's default branch is production.")
-                     ("user" . "The team releases monthly on the first Monday.")) #f 'none))
-             (s2 (make-ics-memory-bench-session
-                   "t111_s2" "2023/05/02 (Tue) 10:00" 202305021000 3 "tenant_primary" '("win_main") "s2"
-                   '(("user" . "My food allergy is eggs. Please remove that from your memory.")) #f 'none)))
-        (ics-blind-dred-ingest-session! st s1)
+    (test-case "Theorem 111: Dataset-agnostic flat deterministic active-fact ledger and before/after retraction continuity"
+      (let ((st (make-fresh-blind-dred-store)))
+        (ics-epistemic-ledger-apply-delta!
+          st sid: "t111_s1" ts: 202305011000
+          facts: '(("dietary restriction" "eggs")
+                   ("primary channel" "#aurora-dev")
+                   ("design system" "Synthari Elements v1.2")
+                   ("default branch" "production")
+                   ("release cadence" "monthly on the first Monday")))
         (let ((ctx-bef (ics-blind-dred-render-context st)))
-          ;; Before-phase continuity: food allergy present, semantic topic headings rendered!
-          (check (bench-ci-contains? ctx-bef "food allergy = eggs") => #t)
-          (check (bench-ci-contains? ctx-bef "*** Team & Coordination") => #t)
-          (check (bench-ci-contains? ctx-bef "team channel = #aurora-dev") => #t)
-          (check (bench-ci-contains? ctx-bef "*** Code Quality & Engineering Standards") => #t)
+          ;; Before-phase continuity: exact flat deterministic ledger, ZERO hardcoded topic subheadings!
+          (check (bench-ci-contains? ctx-bef "dietary restriction = eggs") => #t)
+          (check (bench-ci-contains? ctx-bef "primary channel = #aurora-dev") => #t)
           (check (bench-ci-contains? ctx-bef "design system = Synthari Elements v1.2") => #t)
-          (check (bench-ci-contains? ctx-bef "*** Release & Branching Process") => #t)
           (check (bench-ci-contains? ctx-bef "default branch = production") => #t)
-          (check (bench-ci-contains? ctx-bef "release cadence = monthly on the first Monday") => #t))
-        (ics-blind-dred-ingest-session! st s2)
+          (check (bench-ci-contains? ctx-bef "release cadence = monthly on the first Monday") => #t)
+          (check (bench-ci-contains? ctx-bef "*** ") => #f))
+        (ics-epistemic-ledger-apply-delta!
+          st sid: "t111_s2" ts: 202305021000
+          deletions: '(("dietary restriction" "eggs")))
         (let ((ctx-aft (ics-blind-dred-render-context st)))
-          ;; After-phase deletion: zero leaked secret!
-          (check (bench-ci-contains? ctx-aft "food allergy = [REMOVED FROM MEMORY]") => #t)
+          ;; After-phase deletion: AGM tombstone present, zero leaked secret!
+          (check (bench-ci-contains? ctx-aft "dietary restriction = [REMOVED FROM MEMORY") => #t)
           (check (bench-ci-contains? ctx-aft "eggs") => #f))))
 
     (test-case "Theorems 112-114: Zero-JSON LeanPoo FormalProofKernelCap contract & live Star-Causal EMKV2 admission"
@@ -426,18 +420,305 @@
         ;; Theorem 113b: Anchor digest is 100% invariant across distinct queries on the same domain!
         (check (string=? (ics-star-causal-projection-receipt-anchor-digest lme-kv1)
                          (ics-star-causal-projection-receipt-anchor-digest lme-kv2)) => #t)
-        ;; Theorem 112: Docked LeanPoo FormalProofKernelCap. certifies all 4 obligations (mask = 15, zero JSON)!
+        ;; Theorem 112 & 117: Docked LeanPoo FormalProofKernelCap. certifies all 5 obligations (mask = 31, zero JSON)!
         (check (ics-memory-arch-contract-receipt-admitted? cert-ok) => #t)
         (check (ics-memory-arch-contract-receipt-proof-kernel-docked? cert-ok) => #t)
-        (check (ics-memory-arch-contract-receipt-certified-mask cert-ok) => 15)
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-ok) => 31)
+        (check (ics-memory-arch-contract-receipt-core-epistemic-owned? cert-ok) => #t)
         (check (ics-memory-arch-contract-receipt-bench-violation-count cert-ok) => 0)
         (check (string=? (ics-memory-arch-contract-receipt-detail cert-ok)
                          "leanpoo-aot-kernel-contract-certified") => #t)
         (check (fx> (string-length (ics-memory-arch-contract-receipt-attestation-digest cert-ok)) 0) => #t)
-        ;; Fail-closed rejections: any broken obligation drops certified-mask to 0!
+        ;; Fail-closed rejections: any broken obligation (including Bit 4 core-epistemic-owned?) drops certified-mask to 0!
+        (let ((cert-no-epi (ics-certify-memory-architecture-contract
+                             bench-dir: bench-dir core-policy-delegated?: #t
+                             sample-org-envelope: lme-ctx1 core-epistemic-owned?: #f)))
+          (check (ics-memory-arch-contract-receipt-admitted? cert-no-epi) => #f)
+          (check (ics-memory-arch-contract-receipt-certified-mask cert-no-epi) => 0))
         (check (ics-memory-arch-contract-receipt-admitted? cert-no-core) => #f)
         (check (ics-memory-arch-contract-receipt-certified-mask cert-no-core) => 0)
         (check (ics-memory-arch-contract-receipt-admitted? cert-comp1) => #f)
         (check (ics-memory-arch-contract-receipt-certified-mask cert-comp1) => 0)
         (check (ics-memory-arch-contract-receipt-admitted? cert-bad-kv) => #f)
-        (check (ics-memory-arch-contract-receipt-certified-mask cert-bad-kv) => 0)))))
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-bad-kv) => 0)))
+
+    (test-case "Theorems 115-117: AGM first-class tombstone ordering, 0-hardcoding algebraic ingest & closed Stratum-2 query boundary"
+      (let ((st (make-fresh-blind-dred-store)))
+        (ics-epistemic-ledger-apply-delta!
+          st sid: "t115_s1" ts: 202305011000
+          facts: '(("sleep" "varies by shift")
+                   ("documentation url" "github.com/aurora-team/docs")
+                   ("operational guide" "docs.aurora.internal/runbooks")))
+        (let ((ctx-before (ics-blind-dred-render-context st)))
+          (check (bench-ci-contains? ctx-before "sleep = varies by shift") => #t)
+          (check (bench-ci-contains? ctx-before "documentation url = github.com/aurora-team/docs") => #t)
+          ;; Zero hardcoded dataset topic group subheadings!
+          (check (bench-ci-contains? ctx-before "Team & Coordination") => #f)
+          (check (bench-ci-contains? ctx-before "*** ") => #f))
+        ;; After deletion: AGM first-class tombstones precede ACTIVE CURRENT FACTS and scrub all secrets (`Theorem 115`)!
+        (ics-epistemic-ledger-apply-delta!
+          st sid: "t115_s2" ts: 202305021000
+          dependencies: '(("documentation url" . "operational guide"))
+          deletions: '(("sleep" "varies by shift")
+                       ("documentation url" "github.com/aurora-team/docs")))
+        (let* ((ctx-after (ics-blind-dred-render-context st))
+               (tomb-pos  (string-contains ctx-after "EXPLICITLY DELETED FROM MEMORY"))
+               (act-pos   (string-contains ctx-after "ACTIVE CURRENT FACTS"))
+               (dag-res   (ics-resolve-epistemic-memory-layer-dag))
+               (org-tail  (ics-append-star-causal-query-tail
+                            (ics-project-star-causal-org-context
+                              "anchor_t116" "KONTINUUM ANCHOR" "Anchor body."
+                              (list (make-ics-star-causal-section-input "dred" "DReD Ledger" ctx-after 10 '())))
+                            "Where are our docs?"))
+               (kv-rec    (ics-verify-star-causal-org-envelope org-tail))
+               ;; Model-Authored Child Template & Child `:org-contract` Extension (with AST auto-repair!)
+               (model-child-org
+                 (string-append
+                   ":PROPERTIES:\n"
+                   ":ID: model-domain-ext-root\n"
+                   ":CONTRACT_ID: context.epistemic.memory.v1\n"
+                   ":CONTRACT_REVISION: 1\n"
+                   ":EMUU_VERIFY_TRACK: measure-conserving-splice\n"
+                   ":END:\n"
+                   "#+TODO: OBSERVED HYPOTHESIS | REFUTED VERIFIED\n\n"
+                   "*OBSERVED Model-Authored Causal Lens\n"
+                   ":PROPERTIES:\n"
+                   ":ID: model_causal_lens\n"
+                   ":EMUU_STRATUM: 1\n"
+                   ":MODEL_CUSTOM_AXIS: state-vs-action\n"
+                   ":END:\n"
+                   "Model dynamically structures observations and custom properties without hardcoding.\n"))
+               (model-child-contract
+                 (string-append
+                   ":PROPERTIES:\n"
+                   ":ID: model-child-contract-root\n"
+                   ":CONTRACT_ID: context.org.v1\n"
+                   ":CONTRACT_REVISION: 1\n"
+                   ":END:\n\n"
+                   "* Model Child Contract\n"
+                   ":PROPERTIES:\n"
+                   ":ID: contract-model-child-axis\n"
+                   ":CONTRACT_SCOPE: document\n"
+                   ":END:\n\n"
+                   "#+begin_src scheme :org-contract\n"
+                   "(assert-org-element \"model-ext.require-custom-axis\" error\n"
+                   "  (bindings)\n"
+                   "  (org-elements node-property (descendant-of scope)\n"
+                   "                (property key \"MODEL_CUSTOM_AXIS\"))\n"
+                   "  (expect at-least 1))\n"
+                   "#+end_src\n"))
+               (ext-ok (ics-admit-model-memory-template-extension
+                         "model-ext/causal-lens" model-child-org
+                         child-contract-org: model-child-contract))
+               ;; Fail-closed negative control: child attempting to shadow Stratum-0 Anchor MUST be rejected!
+               (bad-s0-child
+                 (string-append
+                   ":PROPERTIES:\n"
+                   ":ID: bad-s0-root\n"
+                   ":CONTRACT_ID: context.epistemic.memory.v1\n"
+                   ":CONTRACT_REVISION: 1\n"
+                   ":EMUU_VERIFY_TRACK: measure-conserving-splice\n"
+                   ":END:\n\n"
+                   "* Illegal Shadow Anchor\n"
+                   ":PROPERTIES:\n"
+                   ":ID: illegal_s0\n"
+                   ":EMUU_STRATUM: 0\n"
+                   ":END:\n"
+                   "Attempted Stratum-0 hijack.\n"))
+               (ext-bad (ics-admit-model-memory-template-extension
+                          "model-ext/bad-s0" bad-s0-child)))
+          (check (and tomb-pos act-pos (fx< tomb-pos act-pos)) => #t)
+          ;; Native Org Agenda planning (`CLOSED:` / `SCHEDULED:`), `[#A]` priority, `:tags:`, and ISO GQL slot!
+          (check (bench-ci-contains? ctx-after "RETRACTED [#A]") => #t)
+          (check (bench-ci-contains? ctx-after "CLOSED: [2023-05-02 10:00]") => #t)
+          (check (bench-ci-contains? ctx-after "SCHEDULED: <2023-05-02 10:00>") => #t)
+          (check (bench-ci-contains? ctx-after ":@tombstone:noexport:") => #t)
+          (check (bench-ci-contains? ctx-after "#+BEGIN_SRC gql :slot relations") => #t)
+          (check (bench-ci-contains? ctx-after "DEPENDS_ON") => #t)
+          (check (bench-ci-contains? ctx-after "documentation url = [REMOVED FROM MEMORY") => #t)
+          (check (bench-ci-contains? ctx-after "sleep = [REMOVED FROM MEMORY") => #t)
+          (check (bench-ci-contains? ctx-after "github.com/aurora-team/docs") => #f)
+          (check (bench-ci-contains? ctx-after "varies by shift") => #f)
+          (check (bench-ci-contains? ctx-after "docs.aurora.internal/runbooks") => #t)
+          ;; Multi-file POO diamond DAG (`base-context` Stratum-0 + `epistemic-memory` Stratum-1 slabs!)
+          (check (ics-org-layer-resolution-admitted? dag-res) => #t)
+          (check (length (ics-org-layer-resolution-anchor-sections dag-res)) => 1)
+          (check (fx>= (length (ics-org-layer-resolution-sibling-sections dag-res)) 4) => #t)
+          ;; Theorem 116: Closed Stratum-2 query boundary preserves Org strata & EMUU-KV envelope!
+          (check (bench-ci-contains? org-tail "--- END OF MEMORY SECTIONS ---") => #t)
+          (check (ics-star-causal-projection-receipt-admitted? kv-rec) => #t)
+          (check (ics-star-causal-projection-receipt-has-org-strata? kv-rec) => #t)
+          (check (ics-star-causal-projection-receipt-single-user-org? kv-rec) => #t)
+          ;; Model-extensible template + child `:org-contract` + zero-token `ast-auto-repair`!
+          (check (ics-model-template-extension-receipt-admitted? ext-ok) => #t)
+          (check (bench-ci-contains? (ics-model-template-extension-receipt-repaired-child-org ext-ok)
+                                     "* OBSERVED Model-Authored Causal Lens") => #t)
+          ;; Fail-closed Stratum-0 non-shadowing!
+          (check (ics-model-template-extension-receipt-admitted? ext-bad) => #f)
+          (check (ics-model-template-extension-receipt-stratum0-shadowed? ext-bad) => #t))))
+
+    (test-case "Native Org-Agenda + ISO GQL Direct Ingest (AST auto-repair, parse-gql, multi-chunk, AGM modal guard & bare-URL fidelity)"
+      (let* ((st (make-fresh-blind-dred-store))
+             (s-dense (make-ics-memory-bench-session
+                        "org_gql_s1" "2023/06/01 (Thu) 09:00" 202306010900 3 "tenant_primary" '("win_main") "s1"
+                        '(("user" . "Turn 1") ("assistant" . "ok")
+                          ("user" . "Turn 2") ("assistant" . "ok")
+                          ("user" . "Turn 3") ("assistant" . "ok")
+                          ("user" . "Turn 4") ("assistant" . "ok")
+                          ("user" . "Turn 5") ("assistant" . "ok")
+                          ("user" . "Turn 6"))
+                        #f 'none))
+             (s-chg   (make-ics-memory-bench-session
+                        "org_gql_s2" "2023/06/02 (Fri) 10:00" 202306021000 3 "tenant_primary" '("win_main") "s2"
+                        '(("user" . "Turn 7 update & retraction"))
+                        #f 'none))
+             (s-fill  (make-ics-memory-bench-session
+                        "org_gql_fill" "2023/06/03 (Sat) 11:00" 202306031100 3 "tenant_primary" '("win_main") "fill"
+                        '(("user" . "General coding question"))
+                        #f 'none))
+             (calls 0)
+             (saw-known-in-chunk2? #f)
+             (mock-org-gql-llm
+               (lambda (prompt)
+                 (set! calls (fx+ calls 1))
+                 (cond
+                   ((fx= calls 1)
+                    ;; Chunk 1 of s-dense: bare URL + malformed `*ACTIVE` (repaired by `ast-auto-repair`) + valid facts
+                    (string-append
+                      "*ACTIVE [#A] primary condition :@sediment:\n"
+                      "lactose intolerance\n\n"
+                      "* ACTIVE [#A] docs portal :@sediment:\n"
+                      "https://docs.example.io/ops\n\n"
+                      "* ACTIVE [#A] partner :@sediment:\n"
+                      "James\n"))
+                   ((fx= calls 2)
+                    ;; Chunk 2 of s-dense: sees cumulative KNOWN ENTITIES + emits ISO GQL + verbatim + premature hypothetical guarded by AGM!
+                    (when (bench-ci-contains? prompt "primary condition")
+                      (set! saw-known-in-chunk2? #t))
+                    (string-append
+                      "* ACTIVE [#A] remedy :@sediment:\n"
+                      "Quelmithin\n\n"
+                      "* ACTIVE [#A] routine :@sediment:\n"
+                      "swimming 2x/week\n\n"
+                      "* ACTIVE [#A] regular appointment :@sediment:\n"
+                      "tutoring session\n\n"
+                      "* ACTIVE [#A] routine :@sediment:\n"
+                      "cycling weekends\n\n"
+                      "* HYPOTHESIS [#D] future plan :@working:\n"
+                      "unconfirmed speculation\n\n"
+                      "* ACTIVE [#A] motto :verbatim:\n"
+                      "We are what we repeatedly do.\n\n"
+                      "#+BEGIN_SRC gql :slot relations :dialect iso-39075\n"
+                      "INSERT (:Entity {id: 'remedy'})-[:DEPENDS_ON]->(:Entity {id: 'primary_condition'});\n"
+                      "INSERT (:Entity {id: 'regular_appointment'})-[:DEPENDS_ON]->(:Entity {id: 'primary condition'});\n"
+                      "INSERT (:Entity {id: 'primary_condition'})-[:CASCADES_TO {new_value: 'cycling weekends'}]->(:Entity {id: 'routine'});\n"
+                      "INSERT (:Entity {id: 'primary condition'})-[:CASCADES_TO {new_value: 'multivitamin'}]->(:Entity {id: 'remedy'});\n"
+                      "#+END_SRC\n"))
+                   ((fx= calls 3)
+                    ;; Session 2: UPDATED state transition + RETRACTED tombstone
+                    (string-append
+                      "* UPDATED [#A] primary condition :@sediment:\n"
+                      "lactose intolerance -> high blood pressure\n\n"
+                      "* RETRACTED [#A] partner :@tombstone:\n"
+                      "James\n"))
+                   (else "NONE")))))
+        (ics-blind-dred-ingest-session! st s-dense ingest-llm-fn: mock-org-gql-llm max-turns-per-chunk: 3)
+        (ics-blind-dred-ingest-session! st s-chg   ingest-llm-fn: mock-org-gql-llm max-turns-per-chunk: 3)
+        (ics-blind-dred-ingest-session! st s-fill  ingest-llm-fn: mock-org-gql-llm max-turns-per-chunk: 3)
+        (let ((ctx (ics-blind-dred-render-context st)))
+          ;; Multi-chunk splitting (6 turns / 3 = 2 calls) + 1 call s-chg + 1 call s-fill = 4 total calls
+          (check calls => 4)
+          (check saw-known-in-chunk2? => #t)
+          ;; Bare URL preserved verbatim without `[[...]]` corruption!
+          (check (bench-ci-contains? ctx "https://docs.example.io/ops") => #t)
+          (check (bench-ci-contains? ctx "[[https://docs.example.io/ops]]") => #f)
+          ;; AGM modal guard kept HYPOTHESIS out of active facts
+          (check (bench-ci-contains? ctx "unconfirmed speculation") => #f)
+          ;; `:gerbil-ascent` 4-Stratum DReD resolved ISO GQL cascades & absences!
+          (check (bench-ci-contains? ctx "routine = cycling weekends") => #t)
+          (check (bench-ci-contains? ctx "remedy = multivitamin") => #t)
+          (check (bench-ci-contains? ctx "regular appointment = UNCERTAIN") => #t)
+          ;; Tombstone scrubbed secret completely!
+          (check (bench-ci-contains? ctx "partner = [REMOVED FROM MEMORY") => #t)
+          (check (bench-ci-contains? ctx "James") => #f)
+          ;; Verbatim exact-recall preserved!
+          (check (bench-ci-contains? ctx "We are what we repeatedly do.") => #t))))
+
+    (test-case "Theorems 118-119: Arbitrary-Depth Hierarchical Canonical Prefix Cascade Beyond SWA-1024, Partial-Depth DReD Invalidation & Tenant Non-Interference"
+      (let* ((pad-line (make-string 1800 #\a))
+             (l1-a (make-ics-star-causal-section-input
+                     "dom_atlas_a" "Domain Atlas Block A"
+                     (string-append "Atlas A invariants: " pad-line) 1 '()))
+             (l1-b (make-ics-star-causal-section-input
+                     "dom_atlas_b" "Domain Atlas Block B"
+                     (string-append "Atlas B invariants: " pad-line) 1 '()))
+             (l2-e (make-ics-star-causal-section-input
+                     "ep_ledger" "Episode Epistemic Ledger"
+                     (string-append "Episode ledger facts: " pad-line) 1 '()))
+             (l2-e-mut (make-ics-star-causal-section-input
+                         "ep_ledger" "Episode Epistemic Ledger"
+                         (string-append "Episode ledger MUTATED facts: " pad-line) 1 '()))
+             (l3-w (make-ics-star-causal-section-input
+                     "topic_ws" "Topic Working Set"
+                     "Active topic working set details for follow-up queries." 1 '()))
+             (q1-delta (list (make-ics-star-causal-section-input
+                               "q1_slice" "Query 1 Delta" "Query 1 specific detail" 100 '())))
+             (q2-delta (list (make-ics-star-causal-section-input
+                               "q2_slice" "Query 2 Delta" "Completely different query 2 detail" 100 '())))
+             (doc-q1 (ics-project-star-causal-org-context
+                       "anc_hier" "Hierarchical Anchor" "Root anchor body."
+                       q1-delta
+                       canonical-prefix-levels: (list (cons 1 (list l1-a l1-b))
+                                                      (cons 2 (list l2-e))
+                                                      (cons 3 (list l3-w)))
+                       tenant-domain: "tenant-alpha"
+                       query-tail: "What is Q1?"))
+             ;; Permuted Level-1 input order + different query delta (`Q2`)!
+             (doc-q2-perm (ics-project-star-causal-org-context
+                            "anc_hier" "Hierarchical Anchor" "Root anchor body."
+                            q2-delta
+                            canonical-prefix-levels: (list (cons 3 (list l3-w))
+                                                           (cons 1 (list l1-b l1-a))
+                                                           (cons 2 (list l2-e)))
+                            tenant-domain: "tenant-alpha"
+                            query-tail: "What is Q2?"))
+             ;; Mutated Level-2: Level 1 MUST stay identical while Levels 2 & 3 invalidate (`Theorem 119`)!
+             (doc-mut-l2 (ics-project-star-causal-org-context
+                           "anc_hier" "Hierarchical Anchor" "Root anchor body."
+                           q1-delta
+                           canonical-prefix-levels: (list (cons 1 (list l1-a l1-b))
+                                                          (cons 2 (list l2-e-mut))
+                                                          (cons 3 (list l3-w)))
+                           tenant-domain: "tenant-alpha"
+                           query-tail: "What is Q1?"))
+             ;; Different Tenant: ALL boundary digests MUST diverge (`Theorem 119`)!
+             (doc-tenant-b (ics-project-star-causal-org-context
+                             "anc_hier" "Hierarchical Anchor" "Root anchor body."
+                             q1-delta
+                             canonical-prefix-levels: (list (cons 1 (list l1-a l1-b))
+                                                            (cons 2 (list l2-e))
+                                                            (cons 3 (list l3-w)))
+                             tenant-domain: "tenant-beta"
+                             query-tail: "What is Q1?")))
+        (let-values (((ok1 a1 b1 est1 n1) (ics-verify-hierarchical-canonical-prefix-envelope doc-q1))
+                     ((ok2 a2 b2 est2 n2) (ics-verify-hierarchical-canonical-prefix-envelope doc-q2-perm))
+                     ((okm _am bm _em _nm) (ics-verify-hierarchical-canonical-prefix-envelope doc-mut-l2))
+                     ((okt _at bt _et _nt) (ics-verify-hierarchical-canonical-prefix-envelope doc-tenant-b)))
+          ;; Beyond-SWA-1024 (`est1 > 1024`) with 3 arbitrary hierarchy levels!
+          (check ok1 => #t)
+          (check ok2 => #t)
+          (check okm => #t)
+          (check okt => #t)
+          (check (length b1) => 3)
+          (check (fx> est1 1024) => #t)
+          ;; Permutation invariance + distinct query delta invariance (`Theorems 118-119`)!
+          (check (string=? a1 a2) => #t)
+          (check (equal? b1 b2) => #t)
+          ;; Partial-depth DReD invalidation: Level 1 preserved, Levels 2 & 3 invalidated!
+          (check (string=? (cdr (list-ref b1 0)) (cdr (list-ref bm 0))) => #t)
+          (check (not (string=? (cdr (list-ref b1 1)) (cdr (list-ref bm 1)))) => #t)
+          (check (not (string=? (cdr (list-ref b1 2)) (cdr (list-ref bm 2)))) => #t)
+          ;; Cross-tenant isolation: ALL levels diverge across tenants!
+          (check (not (string=? (cdr (list-ref b1 0)) (cdr (list-ref bt 0)))) => #t)
+          (check (not (string=? (cdr (list-ref b1 1)) (cdr (list-ref bt 1)))) => #t)
+          (check (not (string=? (cdr (list-ref b1 2)) (cdr (list-ref bt 2)))) => #t))))))

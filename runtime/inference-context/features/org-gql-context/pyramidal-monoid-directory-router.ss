@@ -71,12 +71,23 @@
          (msk (fxarithmetic-shift-left 1 off)))
     (vector-set! bs w (fxior (vector-ref bs w) msk))))
 
-;;; Hashes a structural identifier with 2 independent FNV-1a salts into 240 bits.
+;;; Pure 60-bit fixnum double-hash (ZERO bignum & ZERO string allocation! `Theorem 120`):
+;;; Maps a structural identifier uniformly to 2 independent bits in `[0, 240)`.
+(def (%fx-hash-string (s : :string)) => :fixnum
+  (let ((n (string-length s)))
+    (let lp ((i 0) (h 2166136261))
+      (if (fx>= i n)
+        h
+        (lp (fx+ i 1)
+            (fxand (fx* (fxxor h (char->integer (string-ref s i))) 16777619)
+                   #x0FFFFFFFFFFFFFFF))))))
+
 (def (ics-monoid-bitset-add-token! (bs : :t) (tok : :string))
-  (let* ((h1 (c4-fnv1a-64-string tok))
-         (h2 (c4-fnv1a-64-string (string-append "m2:" tok)))
-         (p1 (modulo (abs h1) 240))
-         (p2 (modulo (abs h2) 240)))
+  (let* ((h1 (%fx-hash-string tok))
+         (h2 (fxand (fx* (fxxor h1 (fxarithmetic-shift-right h1 17)) 2654435761)
+                    #x0FFFFFFFFFFFFFFF))
+         (p1 (fxmodulo h1 240))
+         (p2 (fxmodulo h2 240)))
     (%set-bit! bs p1)
     (%set-bit! bs p2)
     bs))
@@ -119,38 +130,40 @@
 ;;; Extracts deduplicated lowercase structural tokens of length >= 3 (including
 ;;; numbers like `300`, `100`, UI labels, URLs, and code identifiers) + pure
 ;;; alphanumeric sub-parts when separated by `/` or `.` or `-` or `_`.
+;;; Single-pass index-sliced implementation (`Theorem 120`): ZERO port allocations!
 (def (ics-monoid-extract-identifiers (txt : :string) min-len: (mlen : :fixnum := 3)) => :list
   (let* ((low  (string-downcase txt))
          (n    (string-length low))
          (seen (make-hash-table))
          (out  '())
-         (cur  (open-output-string))
-         (sub  (open-output-string)))
-    (def (emit! w)
-      (when (and (fx>= (string-length w) mlen) (not (hash-key? seen w)))
-        (hash-put! seen w #t)
-        (set! out (cons w out))))
-    (def (flush-sub!)
-      (let ((w (get-output-string sub)))
-        (emit! w)
-        (set! sub (open-output-string))))
-    (def (flush-cur!)
-      (flush-sub!)
-      (let ((w (get-output-string cur)))
-        (emit! w)
-        (set! cur (open-output-string))))
+         (cur-st -1)
+         (sub-st -1))
+    (def (emit-slice! s e)
+      (when (and (fx>= s 0) (fx>= (fx- e s) mlen))
+        (let ((w (substring low s e)))
+          (unless (hash-key? seen w)
+            (hash-put! seen w #t)
+            (set! out (cons w out))))))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (let ((c (string-ref low i)))
         (cond
           ((or (char-alphabetic? c) (char-numeric? c))
-           (write-char c cur)
-           (write-char c sub))
+           (when (fx< cur-st 0) (set! cur-st i))
+           (when (fx< sub-st 0) (set! sub-st i)))
           ((%struct-id-char? c)
-           (write-char c cur)
-           (flush-sub!))
+           (when (fx< cur-st 0) (set! cur-st i))
+           (when (fx>= sub-st 0)
+             (emit-slice! sub-st i)
+             (set! sub-st -1)))
           (else
-           (flush-cur!)))))
-    (flush-cur!)
+           (when (fx>= sub-st 0)
+             (emit-slice! sub-st i)
+             (set! sub-st -1))
+           (when (fx>= cur-st 0)
+             (emit-slice! cur-st i)
+             (set! cur-st -1))))))
+    (when (fx>= sub-st 0) (emit-slice! sub-st n))
+    (when (fx>= cur-st 0) (emit-slice! cur-st n))
     (reverse out)))
 
 ;; ============================================================================

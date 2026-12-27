@@ -776,7 +776,9 @@
         (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 16384 10922 9000 2000 0 0) => #t)
         ;; Live pressure CBF guard fails closed when pressure >= 1 and ws > avail + wired
         (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 8000 2000 1 0) => #t)
-        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 18000 2000 1 0) => #f))
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 18000 2000 1 0) => #f)
+        ;; Proactive low-avail desktop CBF guard: enters Over-RAM BEFORE swap/pressure starts when ws > avail + wired!
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 9000 2000 0 0) => #t))
       ;; 2. Fisher 5:4 cross-layer waterfilling wired into pre-wired-pool-state conserves slots & certifies Law 32/36
       (let* ((fc   (wavefront-fisher-layer-caps 40 256 8 4080 4))
              (pool (create-pre-wired-pool-state 40 256 8

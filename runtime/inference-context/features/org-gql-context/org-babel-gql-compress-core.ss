@@ -381,18 +381,29 @@
            (let ((p (str-find-sub text "\n* "))) (and (fixnum? p) (fx>= p 0))))
        (let ((d (str-find-sub text ":PROPERTIES:"))) (and (fixnum? d) (fx>= d 0)))))
 
-;; Authoritative ICS folding admission (`RED-NEG-SB-67`):
+;; O(1) structural predicate: does this Org turn already carry explicit
+;; `:EMUU_PREFIX_LEVEL:` hierarchical canonical prefix boundaries (`Theorems 118-119`)?
+;; Such turns are already projected by `Runtime.InferenceContext` and MUST NOT be
+;; destructively re-folded while `total-est <= focal-budget`.
+(def (ics-has-hierarchical-canonical-prefix? (text : :string)) => :boolean
+  (let ((p (str-find-sub text ":EMUU_PREFIX_LEVEL:")))
+    (and (fixnum? p) (fx>= p 0))))
+
+;; Authoritative ICS folding admission (`RED-NEG-SB-67` + `Theorems 118-119`):
 ;;   - Never slice or mutate `assistant` turns into synthetic stubs;
 ;;   - Plain-text turns inside physical KV `focal-budget` pass through 100% verbatim;
+;;   - Pre-projected `:EMUU_PREFIX_LEVEL:` Star-Causal Org turns inside `focal-budget`
+;;     pass through verbatim so Beyond-SWA canonical prefix boundaries stay intact;
 ;;   - Fold strictly on physical overflow (`total-est > focal-budget`) or explicit
-;;     oversized Org `:PROPERTIES:` documents (`turn-est > fold-thresh`).
+;;     oversized raw Org `:PROPERTIES:` documents (`turn-est > fold-thresh`).
 (def (ics-turn-needs-folding?
        (role : :string) (body : :string) (turn-est : :fixnum)
        (total-est : :fixnum) (focal-budget : :fixnum) (fold-thresh : :fixnum)) => :boolean
   (and (fx> turn-est fold-thresh)
        (not (string=? role "assistant"))
        (or (fx> total-est focal-budget)
-           (ics-explicit-org-properties-doc? body))))
+           (and (ics-explicit-org-properties-doc? body)
+                (not (ics-has-hierarchical-canonical-prefix? body))))))
 
 ;; Format coalesced folded range without leaking noisy internal IDs (`L1`/`t0-s29`)
 ;; into plain-text LLM prose (`RED-NEG-SB-67`).

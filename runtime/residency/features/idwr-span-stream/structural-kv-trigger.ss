@@ -26,6 +26,10 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-effective-avail-mib
+                 host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
@@ -59,6 +63,7 @@
                  +structural-kv-max-host-anchor-bytes+
                  +structural-kv-min-anchor-tokens+
                  +org-c4-max-checkpoints-per-doc+
+                 structural-kv-adaptive-host-anchor-cap-bytes
                  structural-kv-select-cascade-mode
                  structural-kv-admit-section-hit?
                  structural-kv-mount-geometry-admissible?
@@ -291,11 +296,13 @@
 (def (structural-kv-pool-clear! pool prog) => :void
   (when (structural-kv-pool? pool)
     (using (p pool :- structural-kv-pool)
-      (for-each (lambda (e) (%free-section-entry-gpu! prog e)) p.section-slabs)
-      (set! p.section-slabs '())
-      (set! p.gpu-slab-bytes 0)
-      (set! p.anchor-emkv2s '())
-      (set! p.host-anchor-bytes 0)))
+      (let ((had-host? (> p.host-anchor-bytes 0)))
+        (for-each (lambda (e) (%free-section-entry-gpu! prog e)) p.section-slabs)
+        (set! p.section-slabs '())
+        (set! p.gpu-slab-bytes 0)
+        (set! p.anchor-emkv2s '())
+        (set! p.host-anchor-bytes 0)
+        (when had-host? (##gc)))))
   (void))
 
 (def (structural-kv-pool-close! pool prog) => :void
@@ -513,27 +520,33 @@
               (let ((topo (ics-discover-gpu-topology prog)))
                 (if (not (ics-emmu-kv-checkpoint-admissible? topo anc-len))
                   #f
-                  (let ((est-b (ics-physical-emmu-kv-bundle-byte-size prog topo anc-len)))
-                    (if (> est-b p.max-host-bytes)
+                  (let* ((tel (host-os-detailed-memory-telemetry))
+                         (eff-cap (structural-kv-adaptive-host-anchor-cap-bytes
+                                    (host-memory-telemetry-effective-avail-mib tel)
+                                    (host-memory-telemetry-kernel-pressure-level tel)
+                                    p.max-host-bytes))
+                         (est-b (ics-physical-emmu-kv-bundle-byte-size prog topo anc-len)))
+                    (let trim ((g 0))
+                      (when (and (fx< g 64) (> p.host-anchor-bytes eff-cap)
+                                 (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
+                        (trim (fx+ g 1))))
+                    (if (or (<= eff-cap 0) (> est-b eff-cap))
                       #f
                       (let ((bnd #f) (raw #f))
-                        (dynamic-wind
-                          void
+                        (dynamic-wind void
                           (lambda ()
                             (set! bnd (ics-capture-physical-emmu-kv-bundle! prog topo 0 anc-len))
                             (set! raw (ics-encode-physical-emmu-kv-bundle prog topo bnd anc-toks)))
-                          (lambda ()
-                            (when bnd (ics-free-physical-emmu-kv-bundle! prog bnd))))
+                          (lambda () (when bnd (ics-free-physical-emmu-kv-bundle! prog bnd))))
                         (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
-                          (if (or (<= rlen 0) (> rlen p.max-host-bytes))
+                          (if (or (<= rlen 0) (> rlen eff-cap))
                             #f
                             (begin
                               (let ev ((g 0))
-                                (when (and (fx< g 64)
-                                           (> (+ p.host-anchor-bytes rlen) p.max-host-bytes)
+                                (when (and (fx< g 64) (> (+ p.host-anchor-bytes rlen) eff-cap)
                                            (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
                                   (ev (fx+ g 1))))
-                              (if (> (+ p.host-anchor-bytes rlen) p.max-host-bytes)
+                              (if (> (+ p.host-anchor-bytes rlen) eff-cap)
                                 #f
                                 (begin
                                   (set! p.seq (fx+ p.seq 1))

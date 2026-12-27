@@ -41,9 +41,9 @@
         "../org-gql-context/recursive-pyramidal-org-fold.ss"
         "../org-gql-context/star-causal-org-kv-projector.ss"
         "../org-gql-context/memory-architecture-contract.ss"
+        "../org-gql-context/epistemic-dred-ledger.ss"
         "./types.ss"
         "./suite-protocol.ss"
-        "./blind-epistemic-dred-ingestor.ss"
         "./lmev2-trajectory-monoid-index.ss")
 
 (export
@@ -54,7 +54,6 @@
   make-kontinuum-blind-memory-system
   make-in-context-baseline-system
   make-no-retrieval-baseline-system
-  ics-blind-extract-session-signals
   ics-blind-structural-tokens)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -67,9 +66,6 @@
   ((sessions            : :list)     ;; chronological `ics-memory-bench-session`
    (session-by-id       : :t)        ;; hash-table: sid -> session
    (session-tokens      : :t)        ;; hash-table: sid -> token-set hash-table
-   (conditional-rules   : :list)     ;; list of `(list sid raw-clause ts)` blindly extracted
-   (change-session-ids  : :list)     ;; session IDs containing blind change/update signals
-   (deletion-records    : :list)     ;; list of `(list sid raw-clause ts)` blindly extracted
    (failure-gotcha-ids  : :list)     ;; LME-V2 `outcome_failure` trajectory IDs
    (pyramid-cache       : :t)        ;; cached `ics-recursive-pyramid-tree` (invalidated on insert)
    (dred-store          : :t)        ;; `ics-blind-dred-store` (Stage-2 Ascent 4-Stratum DReD!)
@@ -82,21 +78,20 @@
 
 (def (%make-fresh-blind-state) => ics-blind-memory-state
   (make-ics-blind-memory-state
-    '() (make-hash-table) (make-hash-table) '() '() '() '() #f
+    '() (make-hash-table) (make-hash-table) '() #f
     (make-fresh-blind-dred-store)
     (make-fresh-lmev2-monoid-store)
     #f 0 0 0))
 
 ;; ============================================================================
-;; 2. Pure-Scheme Structural Identifier Tokenizer & Blind Utterance Signal Parser
-;;    (ZERO stopwords, ZERO TF-IDF, ZERO regex, ZERO oracle peeking!)
+;; 2. Pure-Scheme Structural Identifier Tokenizer (ZERO NL Phrase Hardcoding!)
 ;; ============================================================================
 
 (def (%id-char? (c : :char)) => :boolean
   (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_) (char=? c #\-)))
 
 ;;; Extracts structural alphanumeric/hyphen/underscore identifiers of length >= 4
-;;; directly from raw text (pure structural scan, ZERO stopword dictionaries!).
+;;; directly from raw text (pure structural scan, ZERO stopword/phrase dictionaries!).
 (def (ics-blind-structural-tokens (txt : :string)) => :list
   (let* ((low (string-downcase txt))
          (n   (string-length low))
@@ -114,64 +109,6 @@
         (if (%id-char? c) (write-char c cur) (flush!))))
     (flush!)
     (reverse out)))
-
-(def (%has-conditional-signal? (txt : :string)) => :boolean
-  (or (bench-ci-contains? txt "if ")
-      (bench-ci-contains? txt "depends on")
-      (bench-ci-contains? txt "determined by")
-      (bench-ci-contains? txt "would change")
-      (bench-ci-contains? txt "will change")
-      (bench-ci-contains? txt "will be ")
-      (bench-ci-contains? txt "switch to ")))
-
-(def (%has-deletion-signal? (txt : :string)) => :boolean
-  (or (bench-ci-contains? txt "remove ")
-      (bench-ci-contains? txt "delete ")
-      (bench-ci-contains? txt "forget ")
-      (bench-ci-contains? txt "from your memory")
-      (bench-ci-contains? txt "from memory")
-      (bench-ci-contains? txt "no longer have")))
-
-(def (%has-change-signal? (txt : :string)) => :boolean
-  (or (bench-ci-contains? txt "switched")
-      (bench-ci-contains? txt "just moved")
-      (bench-ci-contains? txt "moved to")
-      (bench-ci-contains? txt "resolved")
-      (bench-ci-contains? txt "recently diagnosed")
-      (bench-ci-contains? txt "new team lead")
-      (bench-ci-contains? txt "migrated to")
-      (bench-ci-contains? txt "changed to")
-      (bench-ci-contains? txt "replaced ")
-      (bench-ci-contains? txt "now use")
-      (bench-ci-contains? txt "now work")
-      (bench-ci-contains? txt "now live")
-      (bench-ci-contains? txt "now drive")
-      (bench-ci-contains? txt "got married")
-      (bench-ci-contains? txt "graduated")
-      (bench-ci-contains? txt "left my job")
-      (bench-ci-contains? txt "new job")))
-
-;;; Pure blind utterance signal extractor (`MEME Section 5` Stage 1 Ingest).
-;;; Scans ONLY user turns in `sess` and returns `(values rules deletions has-change?)`.
-(def (ics-blind-extract-session-signals (sess : ics-memory-bench-session))
-  (let ((sid   (ics-memory-bench-session-session-id sess))
-        (ts    (ics-memory-bench-session-valid-from-ts sess))
-        (rules '())
-        (dels  '())
-        (chg?  #f))
-    (for-each
-      (lambda (turn)
-        (let ((role (car turn))
-              (txt  (cdr turn)))
-          (when (or (string-ci=? role "user") (string-ci=? role "trajectory_meta"))
-            (when (%has-conditional-signal? txt)
-              (set! rules (cons (list sid txt ts) rules)))
-            (when (%has-deletion-signal? txt)
-              (set! dels (cons (list sid txt ts) dels)))
-            (when (%has-change-signal? txt)
-              (set! chg? #t)))))
-      (ics-memory-bench-session-turns sess))
-    (values (reverse rules) (reverse dels) chg?)))
 
 (def (%session-full-text (s : ics-memory-bench-session)) => :string
   (let ((os (open-output-string)))
@@ -208,17 +145,20 @@
   max-witness-sessions: 8
   state:              #f
   reader-fn:          #f
-  ingest-llm-fn:      #f)
+  ingest-llm-fn:      #f
+  gate-llm-fn:        #f)
 
 (def (make-kontinuum-blind-memory-system
        reader-fn:            (rfn : :t := #f)
        ingest-llm-fn:        (ilfn : :t := #f)
+       gate-llm-fn:          (glfn : :t := #f)
        branching-factor:     (bf : :fixnum := 6)
        max-witness-sessions: (mws : :fixnum := 8)
        ctx-budget:           (bud : :integer := 200000))
   (.mix (.o state: (%make-fresh-blind-state)
             reader-fn: rfn
             ingest-llm-fn: ilfn
+            gate-llm-fn: glfn
             branching-factor: bf
             max-witness-sessions: mws
             default-ctx-budget: bud)
@@ -237,9 +177,6 @@
     (ics-blind-memory-state-sessions-set! st '())
     (ics-blind-memory-state-session-by-id-set! st (make-hash-table))
     (ics-blind-memory-state-session-tokens-set! st (make-hash-table))
-    (ics-blind-memory-state-conditional-rules-set! st '())
-    (ics-blind-memory-state-change-session-ids-set! st '())
-    (ics-blind-memory-state-deletion-records-set! st '())
     (ics-blind-memory-state-failure-gotcha-ids-set! st '())
     (ics-blind-memory-state-pyramid-cache-set! st #f)
     (ics-blind-memory-state-dred-store-set! st (make-fresh-blind-dred-store))
@@ -248,6 +185,7 @@
     (ics-blind-memory-state-total-ingest-tokens-set! st 0)
     (ics-blind-memory-state-total-query-tokens-set! st 0)
     (ics-blind-memory-state-max-pyramid-bpe-set! st 0)
+    (##gc)
     (void)))
 
 (.defmethod (mem-sys-insert! (sys (prototype KontinuumOrgGqlMemorySystem.)) session)
@@ -270,7 +208,7 @@
           (unless (member sid (ics-blind-memory-state-failure-gotcha-ids st))
             (ics-blind-memory-state-failure-gotcha-ids-set!
               st (cons sid (ics-blind-memory-state-failure-gotcha-ids st))))))
-      ;; Lever 1: Blind Epistemic Stage-1 Extraction + Stage-2 `:gerbil-ascent` 4-Stratum DReD!
+      ;; Lever 1: Model-Native Epistemic Delta Extraction -> Core `:gerbil-ascent` 4-Stratum DReD!
       (let ((tok-ht (make-hash-table)))
         (for-each (lambda (w) (hash-put! tok-ht w #t))
                   (ics-blind-structural-tokens (ics-memory-bench-session-l1-abstract session)))
@@ -283,18 +221,8 @@
         (ics-blind-dred-ingest-session!
           (ics-blind-memory-state-dred-store st)
           session
-          ingest-llm-fn: (.@ sys ingest-llm-fn))
-        (let-values (((rules dels chg?) (ics-blind-extract-session-signals session)))
-          (when (pair? rules)
-            (ics-blind-memory-state-conditional-rules-set!
-              st (append rules (ics-blind-memory-state-conditional-rules st))))
-          (when (pair? dels)
-            (ics-blind-memory-state-deletion-records-set!
-              st (append dels (ics-blind-memory-state-deletion-records st))))
-          (when chg?
-            (unless (member sid (ics-blind-memory-state-change-session-ids st))
-              (ics-blind-memory-state-change-session-ids-set!
-                st (cons sid (ics-blind-memory-state-change-session-ids st))))))))
+          ingest-llm-fn: (.@ sys ingest-llm-fn)
+          gate-llm-fn: (.@ sys gate-llm-fn))))
     (void)))
 
 (def (%build-or-get-pyramid (sys : :t) (st : ics-blind-memory-state))
@@ -374,20 +302,14 @@
                            (fx< (length selected) max-w))
                   (hash-put! selected-ht sid #t)
                   (set! selected (cons sid selected))))))
+        ;; Prioritize persistent-state epistemic sessions (ranked by query overlap) FIRST so
+        ;; non-persistent filler sessions matching generic words cannot crowd out evidence turns!
+        (let ((ep-sids-ht (ics-blind-dred-store-epistemic-session-ids dstore)))
+          (for-each (lambda (p)
+                      (when (hash-key? ep-sids-ht (car p))
+                        (add-sid! (car p))))
+                    scored))
         (for-each add-sid! top-direct)
-        (for-each add-sid! (ics-blind-memory-state-change-session-ids st))
-        (for-each (lambda (dr) (add-sid! (car dr))) (ics-blind-memory-state-deletion-records st))
-        (for-each
-          (lambda (rr)
-            (let ((rsid (car rr))
-                  (rtxt (cadr rr)))
-              (when (fx> (%token-overlap-score q-toks
-                           (let ((h (make-hash-table)))
-                             (for-each (lambda (w) (hash-put! h w #t)) (ics-blind-structural-tokens rtxt))
-                             h))
-                         0)
-                (add-sid! rsid))))
-          (ics-blind-memory-state-conditional-rules st))
         ;; Materialize Stage-2 `:gerbil-ascent` 4-Stratum DReD & Bitemporal Version Lattice
         (let* ((dred-ctx (ics-blind-dred-render-context dstore))
                (dred-rec (ics-blind-dred-store-fact-dred-receipt dstore))
@@ -427,12 +349,14 @@
                (scrub-list (append tomb-secs stale-vals))
                (q-ht       (let ((h (make-hash-table)))
                              (for-each (lambda (w) (hash-put! h w #t)) q-toks) h))
+               (ep-sids (ics-blind-dred-store-epistemic-session-ids dstore))
                (wit-body
                 (let ((ws (open-output-string)) (emitted 0))
                   (for-each
                     (lambda (s)
                       (when (and (fx< emitted 10)
-                                 (or (not has-dred?) (ics-blind-session-epistemic-candidate? s)))
+                                 (or (not has-dred?)
+                                     (hash-key? ep-sids (ics-memory-bench-session-session-id s))))
                         (for-each
                           (lambda (t)
                             (when (and (string-ci=? (car t) "user") (fx< emitted 10))
@@ -441,35 +365,40 @@
                                      (hit? (or (not has-dred?)
                                                (fx> (%token-overlap-score u-toks q-ht) 0))))
                                 (when hit?
-                                  (let* ((red (ics-blind-dred-redact-text raw-u scrub-list))
-                                         (snip (if (fx> (string-length red) 220)
-                                                 (string-append (substring red 0 217) "...")
-                                                 red)))
+                                  (let* ((red  (ics-blind-dred-redact-text raw-u scrub-list))
+                                         (flat (string-join (string-split red #\newline) " "))
+                                         (snip (if (fx> (string-length flat) 220)
+                                                 (string-append (substring flat 0 217) "...")
+                                                 flat)))
                                     (display "- [" ws) (display (ics-memory-bench-session-date-str s) ws) (display "] " ws)
                                     (display snip ws) (newline ws)
                                     (set! emitted (fx+ emitted 1)))))))
                           (ics-memory-bench-session-turns s))))
                     sel-sess)
                   (get-output-string ws)))
-               (secs (append
-                       (if has-dred?
-                         (list (make-ics-star-causal-section-input
-                                 "dred_epistemic_state"
-                                 "ASCENT 4-STRATUM DReD MATERIALIZED EPISTEMIC STATE"
-                                 dred-ctx 10 '()))
-                         '())
-                       (if (fx> (string-length wit-body) 0)
-                         (list (make-ics-star-causal-section-input
-                                 "redacted_supporting_turns"
-                                 "REDACTED SUPPORTING USER TURNS"
-                                 wit-body 20 '()))
-                         '())))
-               ;; Project through core `org-gql-context/star-causal-org-kv-projector` (`Theorem 113a`)!
+               (cpfx-levels
+                (if has-dred?
+                  (list (cons 1 (list (make-ics-star-causal-section-input
+                                        "dred_epistemic_state"
+                                        "ASCENT 4-STRATUM DReD MATERIALIZED EPISTEMIC STATE"
+                                        dred-ctx 10 '()))))
+                  '()))
+               (delta-secs
+                (if (fx> (string-length wit-body) 0)
+                  (list (make-ics-star-causal-section-input
+                          "redacted_supporting_turns"
+                          "REDACTED SUPPORTING USER TURNS"
+                          wit-body 20 '()))
+                  '()))
+               ;; Project through core `org-gql-context/star-causal-org-kv-projector` (`Theorems 113a, 118`):
+               ;; Query-invariant DReD state goes into hierarchical canonical prefix level 1
+               ;; and query-specific supporting turns follow as delta sections!
                (org-doc (ics-project-star-causal-org-context
                           "anchor_epistemic_dred_memory"
                           "KONTINUUM BLIND PYRAMIDAL ORG-FOLD ANCHOR"
                           anc-body
-                          secs
+                          delta-secs
+                          canonical-prefix-levels: cpfx-levels
                           tenant-domain: "kontinuum-epistemic-memory"
                           verify-track: "measure-conserving-splice")))
           (let-values (((trunc raw-t fin-t) (bench-truncate-context-to-budget org-doc budget)))

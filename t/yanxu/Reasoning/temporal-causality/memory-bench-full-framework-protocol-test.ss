@@ -147,8 +147,9 @@
       (check (lme-v2-evaluate-spec "llm_abstention_checker" "No such button" "\\boxed{There is no such button on the change request form.}" #t) => #t)
       ;; Blind-Ingest Non-Interference (`Theorem 98a`): KontinuumOrgGqlMemorySystem ignores oracle!
       (let-values (((blind1 _o1) (meme-episode-hash->blind-and-oracle (%sample-meme-ep))))
-        (let ((sys1 (make-kontinuum-blind-memory-system))
-              (sys2 (make-kontinuum-blind-memory-system)))
+        (let* ((mock-ingest (lambda (_p) "{\"facts\":[{\"entity\":\"medication\",\"value\":\"Quelmithin\"}]}"))
+               (sys1 (make-kontinuum-blind-memory-system ingest-llm-fn: mock-ingest))
+               (sys2 (make-kontinuum-blind-memory-system ingest-llm-fn: mock-ingest)))
           (mem-sys-reset! sys1 '()) (mem-sys-reset! sys2 '())
           (for-each (lambda (s) (mem-sys-insert! sys1 s) (mem-sys-insert! sys2 s))
                     (ics-meme-blind-episode-sessions blind1))
