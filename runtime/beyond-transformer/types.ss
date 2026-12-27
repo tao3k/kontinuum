@@ -110,6 +110,9 @@
 (define-type (BeyondTransformerVerdictType @ Type.)
   .element?: beyond-transformer-verdict?)
 
+(define-type (BeyondTransformerProcedureType @ Type.)
+  .element?: procedure?)
+
 (define-type BeyondTransformerScopeType
   (.cc (Record bt-think-fold-admissible?:
                  [(.cc Function.
@@ -172,6 +175,28 @@
                beyond-transformer-metrics:
                  [(.cc Function. inputs: [] outputs: [List])]
                beyond-transformer-component-sealed?:
-                 [(.cc Function. inputs: [] outputs: [Bool])])
+                 [(.cc Function. inputs: [] outputs: [Bool])]
+               create-latent-loop-controller:          [BeyondTransformerProcedureType]
+               latent-loop-controller-step!:           [BeyondTransformerProcedureType]
+               latent-loop-handoff-to-dflash!:         [BeyondTransformerProcedureType]
+               latent-loop-metrics:                    [BeyondTransformerProcedureType]
+               reset-latent-loop-metrics!:             [BeyondTransformerProcedureType]
+               oestm-orthogonal-admissible?:           [BeyondTransformerProcedureType]
+               oestm-bank-create:                      [BeyondTransformerProcedureType]
+               oestm-make-tx:                          [BeyondTransformerProcedureType]
+               oestm-commit-tx!:                       [BeyondTransformerProcedureType]
+               promise-key-coherent?:                  [BeyondTransformerProcedureType]
+               linear-dma-pool-create:                 [BeyondTransformerProcedureType]
+               single-flight-run-batch-srfi226!:       [BeyondTransformerProcedureType]
+               oestm-single-flight-metrics:            [BeyondTransformerProcedureType]
+               reset-oestm-single-flight-metrics!:     [BeyondTransformerProcedureType]
+               run-preemptive-micro-quantum-schedule!: [BeyondTransformerProcedureType]
+               evolution-vector-admissible?:           [BeyondTransformerProcedureType]
+               pareto-strictly-better?:                [BeyondTransformerProcedureType]
+               next-step-toward-shannon-floor:         [BeyondTransformerProcedureType]
+               pareto-governor-create:                 [BeyondTransformerProcedureType]
+               pareto-governor-propose-evolution!:     [BeyondTransformerProcedureType]
+               micro-quantum-pareto-metrics:           [BeyondTransformerProcedureType]
+               reset-micro-quantum-pareto-metrics!:    [BeyondTransformerProcedureType])
        identity: 'beyond-transformer/scope
        sealed: #t))

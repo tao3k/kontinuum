@@ -6,7 +6,9 @@
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.)
-        (prefix-in "latent-loop-controller.ss" ll.))
+        (prefix-in "latent-loop-controller.ss" ll.)
+        (prefix-in "oestm-single-flight.ss" osf.)
+        (prefix-in "micro-quantum-pareto-governor.ss" mqp.))
 
 (export BeyondTransformer)
 
@@ -17,6 +19,8 @@
           kontinuum.cap.beyond-transformer
           kontinuum.cap.epistemic-wy-fold
           kontinuum.cap.margin-certified-depth-exit
+          kontinuum.cap.oestm-single-flight
+          kontinuum.cap.micro-quantum-pareto-governor
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
@@ -45,5 +49,24 @@
           latent-loop-controller-step!
           latent-loop-handoff-to-dflash!
           latent-loop-metrics
-          reset-latent-loop-metrics!)))
+          reset-latent-loop-metrics!)
+        (export-impl-slots osf.
+          oestm-orthogonal-admissible?
+          oestm-bank-create
+          oestm-make-tx
+          oestm-commit-tx!
+          promise-key-coherent?
+          linear-dma-pool-create
+          single-flight-run-batch-srfi226!
+          oestm-single-flight-metrics
+          reset-oestm-single-flight-metrics!)
+        (export-impl-slots mqp.
+          run-preemptive-micro-quantum-schedule!
+          evolution-vector-admissible?
+          pareto-strictly-better?
+          next-step-toward-shannon-floor
+          pareto-governor-create
+          pareto-governor-propose-evolution!
+          micro-quantum-pareto-metrics
+          reset-micro-quantum-pareto-metrics!)))
   features: (.o))

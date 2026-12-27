@@ -261,9 +261,11 @@
           "positiveBeyondTransformerHolographicAdmissionLifecycleTest"))
       (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
       "65" #f
-      ["runtime/beyond-transformer/objects.ss"
+      ["runtime/beyond-transformer/micro-quantum-pareto-governor.ss"
+       "runtime/beyond-transformer/oestm-single-flight.ss"
+       "runtime/emmu-kv/features/holographic-evolution/objects.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
-      ["MICRO_QUANTUM_0COPY" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
+      ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
     (edvm-study
       'edvm-byzantine-federation-and-staging-roofline

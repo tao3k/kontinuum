@@ -12,9 +12,13 @@
         :tao3k/kontinuum/std/algorithms/vocab-quotient-index
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
         :tao3k/kontinuum/std/algorithms/epistemic-federation
+        :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/emmu-kv/features/holographic-evolution/objects
         :tao3k/kontinuum/runtime/beyond-transformer/objects
         :tao3k/kontinuum/runtime/beyond-transformer/latent-loop-controller
+        :tao3k/kontinuum/runtime/beyond-transformer/oestm-single-flight
+        :tao3k/kontinuum/runtime/beyond-transformer/micro-quantum-pareto-governor
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-crucible-runner!)
         (only-in "./crucible-neural.ss"
@@ -144,43 +148,147 @@
                         ("ThermodynamicContinuumMixin" "ContractProtocolMixin")
                         ("EpistemicEnvelopeContractMixin" "ContractProtocolMixin")
                         ("ProofCarryingSiliconEvolutionMixin" "ContractProtocolMixin")
+                        ("SpeculativeCausalStmMixin" "ContractProtocolMixin")
                         ("EpistemicDynamicalVirtualMachineProto"
-                         "QuaternaryStateManifoldMixin"
-                         "ThermodynamicContinuumMixin"
-                         "EpistemicEnvelopeContractMixin"
-                         "ProofCarryingSiliconEvolutionMixin"))))
-         (q-wait    (+ (.@ cfg quantum-cap-us) (.@ cfg srfi226-switch-us)))
-         (slo-ok?   (<= q-wait (.@ cfg interactive-slo-cap-us)))
-         (t-comp    (.@ cfg corouted-compute-us))
-         (t-pref    (.@ cfg corouted-prefetch-us))
-         (t-res     (.@ cfg corouted-residual-us))
-         (holo-us   (+ (max t-comp t-pref) t-res))
-         (div-us    (+ t-comp t-pref t-res))
-         (preempt-copied-bytes 0)
-         (proof-marshaled-bytes 0)
-         (c3-ok?    #f)
-         (cert-out  0))
+                         "QuaternaryStateManifoldMixin" "ThermodynamicContinuumMixin"
+                         "EpistemicEnvelopeContractMixin" "ProofCarryingSiliconEvolutionMixin"
+                         "SpeculativeCausalStmMixin"))))
+         ;; 1. Live Zero-GC SRFI-226 One-Shot Micro-Quantum Preemption (`PMQE-1`)
+         (hlen      (.@ cfg hydration-vector-len))
+         (hsrc      (make-f32vector hlen 0.0))
+         (hdst      (make-f32vector hlen -1.0))
+         (_fill     (let lp ((i 0))
+                      (when (fx< i hlen)
+                        (f32vector-set! hsrc i (fl* 0.125 (exact->inexact (fx+ i 1)))) (lp (fx+ i 1)))))
+         (decode-ran 0)
+         (mq-cfg    (make-micro-quantum-config (.@ cfg quantum-cap-us) (.@ cfg srfi226-switch-us)
+                                               (.@ cfg heavy-copy-switch-us) (.@ cfg interactive-slo-cap-us)))
+         (mq-rcpt   (run-preemptive-micro-quantum-schedule!
+                      mq-cfg hsrc hdst (.@ cfg total-hydration-us) 40
+                      (lambda () (set! decode-ran (fx+ decode-ran 1)))))
+         ;; 2. Live Wait-Free `OESTM` & Epoch-Fenced SRFI-226 Single-Flight (`SECC-1..2`)
+         (obank     (oestm-bank-create 32 8))
+         (tx-a      (oestm-make-tx obank '(1 2) '(10) '(0 1) 5))
+         (tx-b      (oestm-make-tx obank '(3 4) '(20) '(2 3) 7))
+         (va        (oestm-commit-tx! obank tx-a))
+         (vb        (oestm-commit-tx! obank tx-b))
+         (v-conf    (oestm-commit-tx! obank (make-oestm-tx 0 '(10) '(25) '(4) 3)))
+         (osnap     (oestm-bank-snapshot obank))
+         (oestm-ok? (and (oestm-commit-verdict-committed? va) (oestm-commit-verdict-committed? vb)
+                         (fx= (oestm-commit-verdict-concurrent-merged vb) 1)
+                         (not (oestm-commit-verdict-committed? v-conf))
+                         (oestm-vertex-defeated? osnap 10) (oestm-vertex-defeated? osnap 20)
+                         (not (oestm-vertex-defeated? osnap 25))
+                         (= (oestm-rank-weight-ref osnap 0) 5) (= (oestm-rank-weight-ref osnap 2) 7)))
+         (dma-pool  (linear-dma-pool-create 8))
+         (k-agents  (.@ cfg single-flight-agents))
+         (w-bytes   (.@ cfg per-wave-compute-bytes))
+         (pkey      (make-epistemic-promise-key #xABCD 2 5 #x7788))
+         (sf-reqs   (let lp ((i 0) (acc '()))
+                      (if (fx>= i k-agents) (reverse acc)
+                        (lp (fx+ i 1) (cons (make-single-flight-request
+                                              (string->symbol (string-append "agent-" (number->string i)))
+                                              pkey w-bytes (lambda () 42)) acc)))))
+         (sf-rcpt   (single-flight-run-batch-srfi226! dma-pool sf-reqs))
+         (sf-ok?    (and (fx= (single-flight-batch-receipt-leader-waves sf-rcpt) 1)
+                         (fx= (single-flight-batch-receipt-coalesced-followers sf-rcpt) (fx- k-agents 1))
+                         (fx> (single-flight-batch-receipt-saved-compute-bytes sf-rcpt) 0)
+                         (fx= (single-flight-batch-receipt-linear-dma-releases sf-rcpt) 1)))
+         (holo-us 0) (div-us 0) (holo-ok? #f) (pareto-ok? #f) (cert-out 0)
+         (marshaled-bytes 0) (toctou-admits 0) (midwave-admits 0) (zombie-stages 0) (basecore-evicts 0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
-        (let ((lin (formal-proof-kernel-linearize-inheritance
-                     "EpistemicDynamicalVirtualMachineProto" c3-h)))
-          (set! c3-ok? (and (pair? lin) (eq? (car lin) 'ok))))
-        ;; Selective O(|Delta deps|) single-obligation patch & quiescent closePending
-        (let ((pend (formal-proof-kernel-pending-mask obl-h #b1000)))
-          (when (= pend #b1000)
-            (set! cert-out
-              (formal-proof-kernel-close-pending-mask req-mask req-mask pend #b1000))))))
-    (.o id:                      'edvm-micro-quantum-and-holographic-evolution
-        zero-ulp-parity?:        (and adm? c3-ok?)
-        strict-dominance?:       (and slo-ok? (< holo-us div-us))
-        zero-counter-violations: (+ preempt-copied-bytes proof-marshaled-bytes)
-        conformal-risk-mnats:    (.@ cfg admitted-risk-mnats)
-        tau-cert-mnats:          (.@ cfg tau-cert-mnats)
-        proof-cert-mask:         cert-out
-        required-cert-mask:      req-mask
-        primary-metric-label:    "holographic_vs_divorced_wall_us"
-        primary-metric-value:    (string-append (number->string holo-us) "us<" (number->string div-us) "us")
-        summary:                 "MICRO_QUANTUM_0COPY HOLO_OVERLAP_DOMINANT LEANPOO_C3_SELECTIVE_RECERT")))
+        ;; 3. Live Plane-0 Holographic MoE Co-Routing & Quiescent Super-Wave Swap (`HCPA-1..3`)
+        (let* ((hrt (holographic-evolution-runtime-create
+                      1 0 (.@ cfg holo-base-core-cap) (.@ cfg holo-total-s2-slots)
+                      'baseline-fused-layer (.@ cfg holo-initial-waves) (.@ cfg holo-sram-cap-bytes))))
+          (holographic-evolution-register-clause-hologram! hrt 101 '(17 29) 64 262144 -1)
+          (holographic-evolution-register-clause-hologram! hrt 102 '(31 44) 64 262144 -1)
+          (holographic-evolution-dred-defeat-sync! hrt 102)
+          (holographic-evolution-register-clause-hologram! hrt 103 '(2 5) 64 262144 3)
+          (let-values (((_mode _cids plan)
+                        (holographic-evolution-resolve-and-coroute!
+                          hrt '(101 102 103)
+                          (.@ cfg corouted-compute-us)
+                          (.@ cfg corouted-prefetch-us)
+                          (.@ cfg corouted-residual-us))))
+            (set! holo-us (holo-corouting-plan-corouted-wall-us plan))
+            (set! div-us  (holo-corouting-plan-divorced-wall-us plan))
+            (when (fx= (holo-corouting-plan-rejected-zombies plan) 0)
+              (set! zombie-stages 1))
+            (when (fx= (holo-corouting-plan-rejected-base-core plan) 0)
+              (set! basecore-evicts 1))
+            (let* ((canon "superwave:corouted-fused-layer:w=8:sram=98304")
+                   (dig   (superwave-compute-canonical-digest canon))
+                   (prop  (make-superwave-candidate-proposal
+                            1 'corouted-fused-layer #t
+                            (.@ cfg holo-candidate-waves) (.@ cfg holo-initial-waves)
+                            98304 (.@ cfg holo-sram-cap-bytes)
+                            (.@ cfg admitted-risk-mnats) (.@ cfg tau-cert-mnats)
+                            +holo-obl-bit-quiescent-swap+ 0 dig canon))
+                   (sw-v  (holographic-evolution-propose-superwave-swap! hrt prop)))
+              (set! holo-ok?
+                (and (fx= (length (holo-corouting-plan-admitted-descriptors plan)) 1)
+                     (fx< holo-us div-us)
+                     (superwave-swap-verdict-admitted? sw-v))))))
+        ;; 4. Live Open-Ended 4D Strict Pareto Quiescent `LeanPoo.FFI` Governor (`PMQE-2..3`)
+        (let* ((env     (make-evolution-envelope
+                          (.@ cfg interactive-slo-cap-us) (.@ cfg pareto-dram-cap-bytes)
+                          (.@ cfg pareto-energy-cap-uj) (.@ cfg tau-cert-mnats)))
+               (v0      (make-evolution-cost-vector
+                          #t (micro-quantum-receipt-max-interactive-wait-us mq-rcpt)
+                          33554432 24000 (.@ cfg admitted-risk-mnats)))
+               (floor-v (make-evolution-cost-vector #t 60 8388608 6000 10))
+               (v1      (make-evolution-cost-vector
+                          #t (fx- (micro-quantum-receipt-max-interactive-wait-us mq-rcpt) 20)
+                          25165824 19000 (.@ cfg admitted-risk-mnats)))
+               (v2      (next-step-toward-shannon-floor floor-v v1))
+               (gov     (pareto-governor-create env 'edvm-base-gen v0 req-mask))
+               (canon1  "edvm-pareto:gen1:corouted-micro-quantum")
+               (dig1    (leanpoo-ffi-hash128-hex canon1))
+               (v-toctou (pareto-governor-propose-evolution!
+                           gov 'tampered v1 canon1 "0000deadbeef" c3-h
+                           "EpistemicDynamicalVirtualMachineProto" obl-h #b1000 #b1000 0)))
+          (when (pareto-evolution-verdict-admitted? v-toctou)
+            (set! toctou-admits (fx+ toctou-admits 1)))
+          (pareto-governor-enter-wave! gov)
+          (let ((v-mid (pareto-governor-propose-evolution!
+                         gov 'midwave v1 canon1 dig1 c3-h
+                         "EpistemicDynamicalVirtualMachineProto" obl-h #b1000 #b1000 0)))
+            (when (pareto-evolution-verdict-admitted? v-mid)
+              (set! midwave-admits (fx+ midwave-admits 1))))
+          (pareto-governor-exit-wave! gov)
+          (let ((v-ok (pareto-governor-propose-evolution!
+                        gov 'corouted-micro-quantum v1 canon1 dig1 c3-h
+                        "EpistemicDynamicalVirtualMachineProto" obl-h #b1000 #b1000 0)))
+            (set! cert-out (pareto-evolution-verdict-cert-mask v-ok))
+            (set! marshaled-bytes (pareto-evolution-verdict-proof-marshaled-bytes v-ok))
+            (set! pareto-ok?
+              (and (pareto-evolution-verdict-admitted? v-ok)
+                   (fx= (pareto-evolution-verdict-pending-mask v-ok) #b1000)
+                   (pareto-strictly-better? v2 v1)
+                   (evolution-vector-admissible? env v2)))))))
+    (let ((mq-ok? (and (micro-quantum-receipt-hydration-exact-0ulp? mq-rcpt)
+                       (micro-quantum-receipt-dst-pinned-eq? mq-rcpt)
+                       (fx> (micro-quantum-receipt-continuation-yields mq-rcpt) 0)
+                       (fx= decode-ran 1)
+                       (micro-quantum-receipt-meets-interactive-slo? mq-rcpt)
+                       (micro-quantum-receipt-dominates-monolithic-and-copy? mq-rcpt))))
+      (.o id:                      'edvm-micro-quantum-and-holographic-evolution
+          zero-ulp-parity?:        (and adm? mq-ok? oestm-ok? sf-ok? pareto-ok?)
+          strict-dominance?:       (and holo-ok? (< holo-us div-us))
+          zero-counter-violations: (+ (micro-quantum-receipt-preempt-copied-bytes mq-rcpt)
+                                      (single-flight-batch-receipt-double-free-faults sf-rcpt)
+                                      (single-flight-batch-receipt-cross-epoch-alias-faults sf-rcpt)
+                                      marshaled-bytes toctou-admits midwave-admits
+                                      zombie-stages basecore-evicts)
+          conformal-risk-mnats:    (.@ cfg admitted-risk-mnats)
+          tau-cert-mnats:          (.@ cfg tau-cert-mnats)
+          proof-cert-mask:         cert-out
+          required-cert-mask:      req-mask
+          primary-metric-label:    "holographic_vs_divorced_wall_us"
+          primary-metric-value:    (string-append (number->string holo-us) "us<" (number->string div-us) "us")
+          summary:                 "MICRO_QUANTUM_0COPY OESTM_SINGLE_FLIGHT HOLO_OVERLAP_DOMINANT LEANPOO_C3_SELECTIVE_RECERT"))))
 
 (def (run-byzantine-federation-crucible cfg)
   (let* ((cap       (make-native-leanpoo-proof-kernel-capability))

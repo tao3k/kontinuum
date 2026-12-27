@@ -11,4 +11,6 @@
       '("types"
         "objects"
         "latent-loop-controller"
+        "oestm-single-flight"
+        "micro-quantum-pareto-governor"
         "interface")))

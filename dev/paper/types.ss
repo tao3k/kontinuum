@@ -75,10 +75,22 @@
          tlb-capacity:               [Integer]
          quantum-cap-us:             [Integer]
          srfi226-switch-us:          [Integer]
+         heavy-copy-switch-us:       [Integer]
+         total-hydration-us:         [Integer]
+         hydration-vector-len:       [Integer]
          interactive-slo-cap-us:     [Integer]
+         single-flight-agents:       [Integer]
+         per-wave-compute-bytes:     [Integer]
          corouted-compute-us:        [Integer]
          corouted-prefetch-us:       [Integer]
          corouted-residual-us:       [Integer]
+         holo-base-core-cap:         [Integer]
+         holo-total-s2-slots:        [Integer]
+         holo-initial-waves:         [Integer]
+         holo-candidate-waves:       [Integer]
+         holo-sram-cap-bytes:        [Integer]
+         pareto-dram-cap-bytes:      [Integer]
+         pareto-energy-cap-uj:       [Integer]
          federation-family-count:    [Integer]
          federation-stake-bond:      [Integer]
          federation-tie-diff-milli:  [Integer]
@@ -142,10 +154,22 @@
   tlb-capacity:               32
   quantum-cap-us:             250
   srfi226-switch-us:          5
+  heavy-copy-switch-us:       42000
+  total-hydration-us:         1500
+  hydration-vector-len:       256
   interactive-slo-cap-us:     500
+  single-flight-agents:       6
+  per-wave-compute-bytes:     65536
   corouted-compute-us:        400
   corouted-prefetch-us:       320
   corouted-residual-us:       60
+  holo-base-core-cap:         16
+  holo-total-s2-slots:        64
+  holo-initial-waves:         12
+  holo-candidate-waves:       8
+  holo-sram-cap-bytes:        131072
+  pareto-dram-cap-bytes:      67108864
+  pareto-energy-cap-uj:       50000
   federation-family-count:    6
   federation-stake-bond:      200
   federation-tie-diff-milli:  12
