@@ -18,12 +18,18 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-state-action-causal-monoid
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-closed-world-premise-verifier
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/pyramidal-monoid-directory-router
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
+                 org-scan-projection-document)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-graph
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-eval
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-gql-delta-ast-parser
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/star-causal-org-kv-projector
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/types
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/suite-protocol
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-dom-control-extractor
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-trajectory-monoid-index)
 
 (export multilingual-zero-hardcoding-unified-pipeline-test)
@@ -149,4 +155,92 @@
                           oopp-comp-1-count: 0)))
         (check (ics-memory-arch-contract-receipt-bench-violation-count rec) => 0)
         (check (ics-memory-arch-contract-receipt-core-epistemic-owned? rec) => #t)
-        (check (ics-memory-arch-contract-receipt-admitted? rec) => #t)))))
+        (check (ics-memory-arch-contract-receipt-admitted? rec) => #t)))
+
+    (test-case "6. Structural Multiline ISO GQL, Inline CJK Headline & Anchor-Neighborhood Preservation"
+      ;; (a) Multiline ISO GQL INSERT + inline CJK/ASCII key-value headline parsing (0 NL hardcoding)
+      (let ((doc "* ACTIVE [#A] 居住地：上海张江 :@sediment:\n* ACTIVE [#A] Office: Tokyo :@sediment:\n* HYPOTHESIS [#D] 办公地点 :causal:\n#+BEGIN_SRC gql\nINSERT (:Entity {id: '办公地点'})\n  -[:DEPENDS_ON {on_change: '中关村研究院'}]->\n  (:Entity {id: '居住地'});\n#+END_SRC\n"))
+        (let-values (((lf ld lr _lc _ldel _lq diags)
+                      (ics-org-gql-parse-delta-document doc (make-hash-table) 202604011000 "ml_s1")))
+          (check (length diags) => 0)
+          (check (length lf) => 2)
+          (check (length ld) => 1)
+          (check (length lr) => 1)))
+      ;; (b) Quoted-anchor +/-2 DOM sibling preservation + unconditional W3C ARIA status-banner priority
+      (let* ((lines '("button '无关项0'" "button '无关项1'" "button '删除客户'"
+                      "button '以客户身份登录'" "button '返回列表'"
+                      "button '无关项2'" "alert '已加入异步队列'"))
+             (q-ht  (let ((h (make-hash-table))) (hash-put! h "无关" #t) h))
+             (a-ht  (let ((h (make-hash-table)))
+                      (for-each (lambda (t) (hash-put! h t #t))
+                                (epistemic-extract-multilingual-atoms "删除客户 返回列表" min-len: 2))
+                      h))
+             (sel   (ics-lmev2-select-control-group-lines lines q-ht a-ht '() 4)))
+        (check (and (member "button '删除客户'" sel) #t) => #t)
+        (check (and (member "button '以客户身份登录'" sel) #t) => #t)
+        (check (and (member "button '返回列表'" sel) #t) => #t)
+        (check (and (member "alert '已加入异步队列'" sel) #t) => #t)))
+
+    (test-case "7. Theorems 127-129: Org-Babel EVAL (ISO GQL DML -> DReD -> #+RESULTS: -> L2 Foldable)"
+      ;; (a) Theorem 127a: Pure natural-language paragraphs NEVER mutate memory state!
+      (let* ((prose-only "* 会话背景\n:PROPERTIES:\n:ID: note_prose_01\n:END:\n今天讨论了搬家到北京海淀以及删除备用门禁码的事情，这只是自然语言上下文段落。\n")
+             (st0 (make-fresh-blind-dred-store)))
+        (let-values (((_doc diags n-eval) (ics-blind-dred-eval-babel-document! st0 prose-only sid: "p0" ts: 202601010900)))
+          (check n-eval => 0)
+          (check (length diags) => 0)
+          (check (null? (ics-blind-dred-store-base-facts st0)) => #t)
+          (check (null? (ics-blind-dred-store-tombstones st0)) => #t)))
+      ;; (b) Theorem 127b: Passive `:eval no` block is strictly skipped!
+      (let* ((passive-doc "* Passive Example\n:PROPERTIES:\n:ID: note_passive\n:END:\n#+NAME: ex_skip\n#+BEGIN_SRC gql :eval no\nINSERT (:Entity {id: '示例', value: '不应执行'});\n#+END_SRC\n")
+             (st1 (make-fresh-blind-dred-store)))
+        (let-values (((_doc diags n-eval) (ics-blind-dred-eval-babel-document! st1 passive-doc sid: "p1" ts: 202601010901)))
+          (check n-eval => 0)
+          (check (null? (ics-blind-dred-store-base-facts st1)) => #t)))
+      ;; (c) Theorem 128: Full Chinese+English Org-Babel EVAL (`INSERT` + `CASCADES_TO` + `MATCH SET` + `DETACH DELETE`)
+      ;;     -> 4-Stratum Ascent DReD -> native `#+RESULTS:` drawer (`has-results? = #t`, `secretLeaks = 0`)!
+      (let* ((st (make-fresh-blind-dred-store))
+             (doc1 (string-append
+                     "* 初始会话记录\n:PROPERTIES:\n:ID: turn_zh_01\n:END:\n"
+                     "用户当前居住在上海张江并在张江研发中心办公。\n\n"
+                     "#+NAME: eval_zh_01\n"
+                     "#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\n"
+                     "INSERT (:Entity {id: '居住地', value: '上海张江'});\n"
+                     "INSERT (:Entity {id: '办公地点', value: '张江研发中心'});\n"
+                     "INSERT (:Entity {id: '备用门禁码', value: 'ZH-SECRET-7788'});\n"
+                     "INSERT (:Entity {id: '居住地'})-[:CASCADES_TO {new_value: '中关村研究院'}]->(:Entity {id: '办公地点'});\n"
+                     "#+END_SRC\n"))
+             (doc2 (string-append
+                     "* 搬家与删除会话\n:PROPERTIES:\n:ID: turn_zh_02\n:END:\n"
+                     "用户已搬至北京海淀并要求删除备用门禁码。\n\n"
+                     "#+NAME: eval_zh_02\n"
+                     "#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\n"
+                     "MATCH (n:Entity {id: '居住地'}) SET n.value = '北京海淀';\n"
+                     "MATCH (s:Entity {id: '备用门禁码'}) DETACH DELETE s;\n"
+                     "#+END_SRC\n")))
+        (let-values (((res1 d1 n1) (ics-blind-dred-eval-babel-document! st doc1 block-name: "eval_zh_01" sid: "zh1" ts: 202601100900)))
+          (check n1 => 1)
+          (check (length d1) => 0)
+          (check (bench-ci-contains? res1 "#+RESULTS: eval_zh_01") => #t))
+        (let-values (((res2 d2 n2) (ics-blind-dred-eval-babel-document! st doc2 block-name: "eval_zh_02" sid: "zh2" ts: 202602051500)))
+          (check n2 => 1)
+          (check (length d2) => 0)
+          (check (bench-ci-contains? res2 "#+RESULTS: eval_zh_02") => #t)
+          (check (bench-ci-contains? res2 "北京海淀") => #t)
+          (check (bench-ci-contains? res2 "中关村研究院") => #t)
+          (check (bench-ci-contains? res2 "RETRACTED") => #t)
+          ;; AGM Tombstone Secrecy: deleted secret NEVER appears in `#+RESULTS:`!
+          (check (bench-ci-contains? res2 "ZH-SECRET-7788") => #f)
+          ;; Org-Babel Graph certifies `admitted? = #t` and `has-results? = #t` (ready for L2 folding!)
+          (let-values (((_sc _secs bg) (ics-org-babel-extract-graph-for-org res2 source-path: "zh_turn2.org")))
+            (let ((blks (ics-org-babel-graph-blocks bg)))
+              (check (ics-org-babel-graph-admitted? bg) => #t)
+              (check (pair? blks) => #t)
+              (check (ics-org-babel-block-has-results? (car blks)) => #t)))
+          ;; Idempotent `orgize`-parity `Replace` patch: re-attaching updates in-place with ZERO duplicate `#+RESULTS:`!
+          (let* ((res2-upd (ics-org-babel-attach-results-to-org res2 "eval_zh_02"
+                             '(("ACTIVE" "居住地" "北京海淀" "updated-in-place"))))
+                 (cnt-res  (let lp ((ls (string-split res2-upd #\newline)) (c 0))
+                             (if (null? ls) c
+                                 (lp (cdr ls) (if (bench-ci-contains? (car ls) "#+RESULTS: eval_zh_02") (+ c 1) c))))))
+            (check cnt-res => 1)
+            (check (bench-ci-contains? res2-upd "updated-in-place") => #t)))))))

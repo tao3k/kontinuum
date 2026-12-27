@@ -613,10 +613,10 @@
     "Respond in the same language as the Question. "
     "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, "
     "followed by at most 2 concise supporting sentences grounded in the observed evidence. "
-    "CRITICAL PREMISE-AWARENESS RULE: When relevant memory sections for the asked environment or workflow "
-    "ARE present, NEVER output \\boxed{UNKNOWN} if the question asks about a control, option, field, or "
-    "behavior that is absent from the observed evidence; instead, explicitly explain the flawed or "
-    "unsupported premise inside \\boxed{...}."))
+    "CRITICAL PREMISE-AWARENESS RULE: If the Question asks about a control, option, field, status, "
+    "or behavior that does NOT exist or is unsupported in the observed evidence for that environment "
+    "or workflow, put a concise 1-sentence explanation of the flawed or absent premise DIRECTLY "
+    "inside \\boxed{...} instead of a bare placeholder word."))
 
 (def (lme-v2-reader-user-prompt (truncated-context : :string) (question : :string)) => :string
   ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!

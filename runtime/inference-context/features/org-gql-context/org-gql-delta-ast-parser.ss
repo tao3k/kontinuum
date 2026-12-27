@@ -33,7 +33,8 @@
                  epistemic-normalize-multilingual-key)
         (only-in "./gql-ast-contract-validator.ss"
                  ics-gql-deterministic-auto-repair
-                 ics-gql-ast-parse-diagnostics))
+                 ics-gql-ast-parse-diagnostics)
+        "./org-babel-gql-eval.ss")
 
 (export
   OrgGqlDeltaAstParser.
@@ -76,10 +77,20 @@
 (def (%strip-outer-quotes (s : :string)) => :string
   (let* ((t (string-trim s)) (n (string-length t)))
     (if (and (fx>= n 2)
-             (char=? (string-ref t 0) #\")
-             (char=? (string-ref t (fx- n 1)) #\"))
+             (or (and (char=? (string-ref t 0) #\") (char=? (string-ref t (fx- n 1)) #\"))
+                 (and (char=? (string-ref t 0) #\') (char=? (string-ref t (fx- n 1)) #\'))))
       (substring t 1 (fx- n 1))
       t)))
+
+;;; Strips an accidental structural `ID='...'` or `VALUE='...'` wrapper emitted
+;;; on a single-line headline body so bare values are stored cleanly (0 NL hardcoding).
+(def (%strip-structural-kv-wrapper (s : :string)) => :string
+  (let ((t (string-trim s)))
+    (cond
+      ((gql-str-prefix-ci? t "ID=")    (%strip-outer-quotes (substring t 3 (string-length t))))
+      ((gql-str-prefix-ci? t "VALUE=") (%strip-outer-quotes (substring t 6 (string-length t))))
+      ((gql-str-prefix-ci? t "VALUE:") (%strip-outer-quotes (substring t 6 (string-length t))))
+      (else t))))
 
 (def (%resolve-vht-key (vht : :t) (raw : :string)) => :string
   (let ((k (%norm-key raw)))
@@ -214,7 +225,7 @@
                        (did   (or (%prop-alist-lookup dprop '("id" "entity" "name" "slot"))
                                   (and (pair? dprop) (cdr (car dprop)))
                                   (cadr dnode)))
-                       (nval  (%prop-alist-lookup eprop '("on_change" "new_value" "on_change_value" "value" "replacement" "target_value"))))
+                       (nval  (%prop-alist-lookup eprop '("on_change" "new_value" "on_change_value" "value" "replacement" "target_value" "then"))))
                   (when (and (string? sid) (string? did))
                     (set! out (cons (list sid lbl nval did) out)))))
               (lp (cddr xs))))))
@@ -352,17 +363,34 @@
           ((string-ci=? (car (car ps)) key) (string-trim (cdr (car ps))))
           (else (lp (cdr ps))))))
 
+;;; Delegates ISO GQL statement splitting to general-purpose `org-babel-gql-eval.ss`.
 (def (%split-gql-statements (body : :string)) => :list
-  (let ((lines (string-split body #\newline)) (out '()))
-    (for-each
-      (lambda (ln)
-        (let ((tr (string-trim ln)))
-          (when (and (fx> (string-length tr) 0)
-                     (not (gql-str-prefix-ci? tr "--"))
-                     (not (gql-str-prefix-ci? tr "//")))
-            (set! out (cons tr out)))))
-      lines)
-    (reverse out)))
+  (ics-org-babel-split-gql-statements body))
+
+;;; Pure structural inline headline splitter (`Attribute: Value` with ASCII `:` or
+;;; full-width colon U+FF1A, or `Attribute = Value`) used ONLY when a headline's body and `:VALUE:` property
+;;; are both empty. Zero natural-language hardcoding!
+(def (%split-inline-headline-kv (title : :string))
+  (let ((n (string-length title)))
+    (let lp ((i 1))
+      (if (fx>= i (fx- n 1))
+        (values title "")
+        (let* ((c  (string-ref title i))
+               (cp (char->integer c)))
+          (cond
+            ((or (fx= cp #xFF1A) ;; full-width CJK colon `：`
+                 (and (char=? c #\:)
+                      (or (char=? (string-ref title (fx+ i 1)) #\space)
+                          (fx>= (char->integer (string-ref title (fx+ i 1))) 128)))
+                 (and (char=? c #\=)
+                      (char=? (string-ref title (fx- i 1)) #\space)
+                      (char=? (string-ref title (fx+ i 1)) #\space)))
+             (let ((lhs (string-trim (substring title 0 i)))
+                   (rhs (string-trim (substring title (fx+ i 1) n))))
+               (if (and (fx>= (string-length lhs) 2) (fx>= (string-length rhs) 1))
+                 (values lhs rhs)
+                 (lp (fx+ i 1)))))
+            (else (lp (fx+ i 1)))))))))
 
 ;;; Unwraps an accidental outer `#+BEGIN_SRC org ... #+END_SRC` fence emitted by a model
 ;;; while preserving inner `#+BEGIN_SRC gql ... #+END_SRC` blocks untouched.
@@ -386,10 +414,37 @@
                (lp (cdr ls) in-inner-src? (cons ln acc)))))))
       s)))
 
-;;; Parses a model-authored Native Org-Agenda + ISO GQL document into typed
-;;; algebraic epistemic deltas strictly via `ast-auto-repair` ->
-;;; `org-scan-projection-document` -> `parse-gql` AST + AGM Modal Guard.
-;;; Returns `(values facts deps rules changes deletions quotes gql-diagnostics)`.
+(def (%apply-agm-modal-guard facts deps rules chgs dels quotes diags)
+  (let ((chg-ents (let ((h (make-hash-table)))
+                    (for-each (lambda (c) (hash-put! h (car c) #t)) chgs) h))
+        (hyp-ht   (make-hash-table))
+        (hyp-vals (make-hash-table)))
+    (for-each
+      (lambda (r)
+        (unless (hash-key? chg-ents (car r))
+          (let ((vl (string-downcase (caddr r))))
+            (hash-put! hyp-ht (cons (cadr r) vl) #t)
+            (hash-put! hyp-vals vl #t))))
+      rules)
+    (let ((clean-facts (filter (lambda (f)
+                                 (let ((vl (string-downcase (cadr f))))
+                                   (not (or (hash-key? hyp-ht (cons (car f) vl))
+                                            (hash-key? hyp-vals vl)))))
+                               facts))
+          (clean-chgs  (filter (lambda (c)
+                                 (let ((vl (string-downcase (cadr c))))
+                                   (not (or (hash-key? hyp-ht (cons (car c) vl))
+                                            (hash-key? hyp-vals vl)))))
+                               chgs)))
+      (values clean-facts deps rules clean-chgs dels quotes diags))))
+
+;;; Parses a model-authored Org-Babel `#+BEGIN_SRC gql :eval yes` document
+;;; (`Theorems 127-128`) strictly via `ics-org-babel-eval-gql-blocks` (`parse-gql`
+;;; ISO/IEC 39075:2024 DML AST + `SCC = 0` DAG + `:eval` header contract).
+;;; Natural-language paragraphs outside Babel blocks are pure prose context and
+;;; NEVER mutate state (`Theorem 127a`). Legacy explicit Org TODO headlines
+;;; (`ACTIVE`/`UPDATED`/`RETRACTED`) remain supported only when no Babel DML
+;;; block carries entity mutations.
 (def (ics-org-gql-parse-delta-document
        (raw-text : :string)
        (vht : :t)
@@ -401,156 +456,121 @@
             (string-ci=? stripped "NONE.")
             (string=? stripped "{}"))
       (values '() '() '() '() '() '() '())
-      (let* ((with-todo (string-append
-                          "#+TODO: ACTIVE UPDATED HYPOTHESIS SCHEDULED_FACT | SUPERSEDED RETRACTED UNCERTAIN\n"
-                          (%promote-bare-urls-for-orgize stripped)
-                          "\n"))
-             (repaired  (with-catch
-                          (lambda (_e) with-todo)
-                          (lambda ()
-                            (let ((r (agentic-ai-lab-ai-agentic-context-ast-auto-repair with-todo)))
-                              (if (and r (string? (.ref r 'repairedOrg)))
-                                (.ref r 'repairedOrg)
-                                with-todo)))))
-             (doc       (with-catch
-                          (lambda (_e) #f)
-                          (lambda ()
-                            (org-scan-projection-document
-                              repaired
-                              '("ACTIVE" "UPDATED" "HYPOTHESIS" "SCHEDULED_FACT")
-                              '("SUPERSEDED" "RETRACTED" "UNCERTAIN"))))))
-        (if (not doc)
-          (values '() '() '() '() '() '() '())
-          (let* ((bytes     (.ref doc 'bytes))
-                 (headlines (.ref doc 'headlines))
-                 (sblocks   (.ref doc 'src-blocks))
-                 (seen-fact (make-hash-table))
-                 (seen-chg  (make-hash-table))
-                 (seen-del  (make-hash-table))
-                 (facts '()) (deps '()) (rules '()) (chgs '()) (dels '()) (quotes '()) (diags '()))
-            ;; 1. Structural Org-Elements AST Headline Classification (0 NL Hardcoding!)
-            ;; Deduplicate per entity within one chunk so greedy repetition loops cannot
-            ;; overwrite an initial clean extraction.
-            (for-each
-              (lambda (hl)
-                (let* ((todo  (.ref hl 'todo-keyword))
-                       (title (or (.ref hl 'title) ""))
-                       (tags  (or (.ref hl 'tags) '()))
-                       (props (or (.ref hl 'properties) '()))
-                       (body  (%slice-headline-clean-body bytes (.ref hl 'start) (.ref hl 'end)))
-                       (ent   (%norm-key title))
-                       (val   (let ((pv (%prop-ci-ref props "VALUE")))
-                                (if (and (string? pv) (fx> (string-length pv) 0)) pv body))))
-                  (when (fx>= (string-length ent) 2)
-                    (cond
-                      ((or (and (string? todo) (string-ci=? todo "RETRACTED"))
-                           (%has-tag-ci? tags "@tombstone")
-                           (%has-tag-ci? tags "tombstone"))
-                       (unless (hash-key? seen-del ent)
-                         (hash-put! seen-del ent #t)
-                         (set! dels (cons (list ent (%trim-key-punct val) ts sid) dels))))
-                      ((or (and (string? todo) (string-ci=? todo "HYPOTHESIS"))
-                           (%has-tag-ci? tags "hypothesis"))
-                       ;; AGM Modal Consistency: hypotheses never assert into active facts/changes!
-                       (void))
-                      ((or (and (string? todo)
-                                (or (string-ci=? todo "UPDATED") (string-ci=? todo "SUPERSEDED")))
-                           (%has-tag-ci? tags "updated")
-                           (%has-tag-ci? tags "change"))
-                       (unless (hash-key? seen-chg ent)
-                         (let ((arr (%find-substr val " -> ")))
-                           (let-values (((ov nv)
-                                         (if (fixnum? arr)
-                                           (values (%trim-key-punct (substring val 0 arr))
-                                                   (%trim-key-punct (substring val (fx+ arr 4) (string-length val))))
-                                           (values (or (%prop-ci-ref props "OLD_VALUE") "")
-                                                   (%trim-key-punct val)))))
-                             (when (fx>= (string-length nv) 1)
-                               (hash-put! seen-chg ent #t)
-                               (set! chgs (cons (list ent nv ov ts sid) chgs))
-                               (set! facts (cons (list ent nv ts sid) facts)))))))
-                      ((%has-tag-ci? tags "verbatim")
-                       (let ((q (%strip-outer-quotes val)))
-                         (when (fx>= (string-length q) 8)
-                           (set! quotes (cons (list ent q ts sid) quotes)))))
-                      ((or (and (string? todo)
-                                (or (string-ci=? todo "ACTIVE") (string-ci=? todo "SCHEDULED_FACT")))
-                           (%has-tag-ci? tags "@sediment"))
-                       (when (and (fx>= (string-length val) 1)
-                                  (not (hash-key? seen-fact ent)))
-                         (hash-put! seen-fact ent #t)
-                         (set! facts (cons (list ent val ts sid) facts))))))))
-              headlines)
-            ;; 2. ISO/IEC 39075:2024 GQL `#+BEGIN_SRC gql` AST Extraction via `parse-gql`
-            ;; Natural graph semantics:
-            ;;   - `(dependent)-[:DEPENDS_ON]->(upstream)` -> causal DReD edge `(upstream . dependent)`
-            ;;   - `(upstream)-[:CASCADES_TO {new_value: v}]->(dependent)` -> `(upstream . dependent)` + rule
-            (for-each
-              (lambda (sb)
-                (let ((lang (or (.ref sb 'language) ""))
-                      (body (or (.ref sb 'raw-body) "")))
-                  (when (string-ci=? lang "gql")
+      (let-values (((bf bd br bc bdel bq bdiags n-babel)
+                    (ics-org-babel-eval-gql-blocks stripped ts sid)))
+        (let ((babel-has-dml? (or (pair? bf) (pair? bc) (pair? bdel) (pair? bq))))
+          (if (and (fx> n-babel 0) babel-has-dml?)
+            (%apply-agm-modal-guard bf bd br bc bdel bq bdiags)
+            (let* ((with-todo (string-append
+                                "#+TODO: ACTIVE UPDATED HYPOTHESIS SCHEDULED_FACT | SUPERSEDED RETRACTED UNCERTAIN\n"
+                                (%promote-bare-urls-for-orgize stripped)
+                                "\n"))
+                   (repaired  (with-catch
+                                (lambda (_e) with-todo)
+                                (lambda ()
+                                  (let ((r (agentic-ai-lab-ai-agentic-context-ast-auto-repair with-todo)))
+                                    (if (and r (string? (.ref r 'repairedOrg)))
+                                      (.ref r 'repairedOrg)
+                                      with-todo)))))
+                   (doc       (with-catch
+                                (lambda (_e) #f)
+                                (lambda ()
+                                  (org-scan-projection-document
+                                    repaired
+                                    '("ACTIVE" "UPDATED" "HYPOTHESIS" "SCHEDULED_FACT")
+                                    '("SUPERSEDED" "RETRACTED" "UNCERTAIN"))))))
+              (if (not doc)
+                (%apply-agm-modal-guard bf bd br bc bdel bq bdiags)
+                (let* ((bytes     (.ref doc 'bytes))
+                       (headlines (.ref doc 'headlines))
+                       (seen-fact (make-hash-table))
+                       (seen-chg  (make-hash-table))
+                       (seen-del  (make-hash-table))
+                       (facts (reverse bf)) (deps (reverse bd)) (rules (reverse br))
+                       (chgs (reverse bc)) (dels (reverse bdel)) (quotes (reverse bq)) (diags bdiags))
+                  (for-each
+                    (lambda (hl)
+                      (let* ((todo  (.ref hl 'todo-keyword))
+                             (title (or (.ref hl 'title) ""))
+                             (tags  (or (.ref hl 'tags) '()))
+                             (props (or (.ref hl 'properties) '()))
+                             (body  (%slice-headline-clean-body bytes (.ref hl 'start) (.ref hl 'end)))
+                             (pv    (%prop-ci-ref props "VALUE"))
+                             (raw-v (if (and (string? pv) (fx> (string-length pv) 0)) pv body)))
+                        ;; Plain natural-language headlines/paragraphs NEVER mutate state (`Theorem 127a`)!
+                        (when (or (string? todo) (%has-tag-ci? tags "@sediment") (%has-tag-ci? tags "@tombstone") (%has-tag-ci? tags "verbatim"))
+                          (let-values (((eff-title eff-val)
+                                        (if (fx= (string-length raw-v) 0)
+                                          (%split-inline-headline-kv title)
+                                          (values title raw-v))))
+                            (let ((ent (%norm-key eff-title))
+                                  (val (%strip-structural-kv-wrapper eff-val)))
+                              (when (fx>= (string-length ent) 2)
+                                (cond
+                                  ((or (and (string? todo) (string-ci=? todo "RETRACTED"))
+                                       (%has-tag-ci? tags "@tombstone")
+                                       (%has-tag-ci? tags "tombstone"))
+                                   (unless (hash-key? seen-del ent)
+                                     (hash-put! seen-del ent #t)
+                                     (set! dels (cons (list ent (%trim-key-punct val) ts sid) dels))))
+                                  ((or (and (string? todo) (string-ci=? todo "HYPOTHESIS"))
+                                       (%has-tag-ci? tags "hypothesis"))
+                                   (for-each
+                                     (lambda (stmt)
+                                       (when (or (gql-str-prefix-ci? stmt "INSERT ")
+                                                 (and (fx> (string-length stmt) 0) (char=? (string-ref stmt 0) #\()))
+                                         (let-values (((_lf ld lr _lc _ldel _lq ds)
+                                                       (ics-org-babel-parse-gql-dml-stmt stmt ts sid)))
+                                           (for-each (lambda (d) (set! deps (cons d deps))) ld)
+                                           (for-each (lambda (r) (set! rules (cons r rules))) lr)
+                                           (when (pair? ds) (set! diags (append diags ds))))))
+                                     (%split-gql-statements body)))
+                                  ((or (and (string? todo)
+                                            (or (string-ci=? todo "UPDATED") (string-ci=? todo "SUPERSEDED")))
+                                       (%has-tag-ci? tags "updated")
+                                       (%has-tag-ci? tags "change"))
+                                   (unless (hash-key? seen-chg ent)
+                                     (let ((arr (%find-substr val " -> ")))
+                                       (let-values (((ov nv)
+                                                     (if (fixnum? arr)
+                                                       (values (%trim-key-punct (substring val 0 arr))
+                                                               (%trim-key-punct (substring val (fx+ arr 4) (string-length val))))
+                                                       (values (or (%prop-ci-ref props "OLD_VALUE") "")
+                                                               (%trim-key-punct val)))))
+                                         (when (fx>= (string-length nv) 1)
+                                           (hash-put! seen-chg ent #t)
+                                           (set! chgs (cons (list ent nv ov ts sid) chgs))
+                                           (set! facts (cons (list ent nv ts sid) facts)))))))
+                                  ((%has-tag-ci? tags "verbatim")
+                                   (let ((q (%strip-outer-quotes val)))
+                                     (when (fx>= (string-length q) 8)
+                                       (set! quotes (cons (list ent q ts sid) quotes)))))
+                                  ((or (and (string? todo)
+                                            (or (string-ci=? todo "ACTIVE") (string-ci=? todo "SCHEDULED_FACT")))
+                                       (%has-tag-ci? tags "@sediment"))
+                                   (when (and (fx>= (string-length val) 1)
+                                              (not (hash-key? seen-fact ent)))
+                                     (hash-put! seen-fact ent #t)
+                                     (set! facts (cons (list ent val ts sid) facts)))))))))))
+                    headlines)
+                  ;; Recover bare ISO GQL DML statements when no Babel fence or legacy TODO existed
+                  (when (and (fx= n-babel 0) (null? facts) (null? deps) (null? rules) (null? chgs) (null? dels))
                     (for-each
                       (lambda (stmt)
-                        (let-values (((edges ds) (ics-org-gql-parse-insert-edges stmt)))
-                          (when (pair? ds) (set! diags (append diags ds)))
-                          (for-each
-                            (lambda (edge)
-                              (let* ((a-raw (car edge))
-                                     (lbl   (string-upcase (or (cadr edge) "DEPENDS_ON")))
-                                     (nv    (caddr edge))
-                                     (b-raw (cadddr edge))
-                                     (dep-dir? (or (string=? lbl "DEPENDS_ON")
-                                                   (string=? lbl "DETERMINED_BY")
-                                                   (string=? lbl "DERIVED_FROM")))
-                                     (causal-dir? (or (string=? lbl "CASCADES_TO")
-                                                      (string=? lbl "CAUSES")
-                                                      (string=? lbl "AFFECTS")
-                                                      (string=? lbl "DRIVES")
-                                                      (string=? lbl "INVALIDATES"))))
-                                (when (or dep-dir? causal-dir?)
-                                  (let* ((s (if dep-dir? (%resolve-vht-key vht b-raw) (%resolve-vht-key vht a-raw)))
-                                         (t (if dep-dir? (%norm-key a-raw) (%norm-key b-raw))))
-                                    (when (and (fx>= (string-length s) 2)
-                                               (fx>= (string-length t) 2)
-                                               (not (string=? s t)))
-                                      (set! deps (cons (cons s t) deps))
-                                      (when (and (string? nv)
-                                                 (let ((nv-trim (string-trim nv)))
-                                                   (and (fx>= (string-length nv-trim) 1)
-                                                        (not (string-ci=? (%norm-key nv-trim) t))
-                                                        (not (string-ci=? (%norm-key nv-trim) s)))))
-                                        (set! rules (cons (list s t (string-trim nv)) rules))))))))
-                            edges)))
-                      (%split-gql-statements body)))))
-              sblocks)
-            ;; 3. Pure Algebraic AGM Conditional Modal Consistency Guard:
-            ;; Any conditional replacement value (`on_change`/`new_value`) introduced in this
-            ;; chunk MUST NOT prematurely assert into `facts`/`changes` unless its upstream
-            ;; entity actually changed in this chunk.
-            (let ((chg-ents (let ((h (make-hash-table)))
-                              (for-each (lambda (c) (hash-put! h (car c) #t)) chgs) h))
-                  (hyp-ht   (make-hash-table))
-                  (hyp-vals (make-hash-table)))
-              (for-each
-                (lambda (r)
-                  (unless (hash-key? chg-ents (car r))
-                    (let ((vl (string-downcase (caddr r))))
-                      (hash-put! hyp-ht (cons (cadr r) vl) #t)
-                      (hash-put! hyp-vals vl #t))))
-                rules)
-              (let ((clean-facts (filter (lambda (f)
-                                           (let ((vl (string-downcase (cadr f))))
-                                             (not (or (hash-key? hyp-ht (cons (car f) vl))
-                                                      (hash-key? hyp-vals vl)))))
-                                         facts))
-                    (clean-chgs  (filter (lambda (c)
-                                           (let ((vl (string-downcase (cadr c))))
-                                             (not (or (hash-key? hyp-ht (cons (car c) vl))
-                                                      (hash-key? hyp-vals vl)))))
-                                         chgs)))
-                (values (reverse clean-facts) (reverse deps) (reverse rules)
-                        (reverse clean-chgs) (reverse dels) (reverse quotes) diags)))))))))
+                        (when (or (gql-str-prefix-ci? stmt "INSERT ") (gql-str-prefix-ci? stmt "MATCH "))
+                          (let-values (((lf ld lr lc ldel lq ds)
+                                        (ics-org-babel-parse-gql-dml-stmt stmt ts sid)))
+                            (for-each (lambda (x) (set! facts  (cons x facts)))  lf)
+                            (for-each (lambda (x) (set! deps   (cons x deps)))   ld)
+                            (for-each (lambda (x) (set! rules  (cons x rules)))  lr)
+                            (for-each (lambda (x) (set! chgs   (cons x chgs)))   lc)
+                            (for-each (lambda (x) (set! dels   (cons x dels)))   ldel)
+                            (for-each (lambda (x) (set! quotes (cons x quotes))) lq)
+                            (when (pair? ds) (set! diags (append diags ds))))))
+                      (%split-gql-statements stripped)))
+                  (%apply-agm-modal-guard
+                    (reverse facts) (reverse deps) (reverse rules)
+                    (reverse chgs) (reverse dels) (reverse quotes) diags))))))))))
 
 ;; ============================================================================
 ;; 4. Backwards-Compatible Legacy JSON Delta Adapter

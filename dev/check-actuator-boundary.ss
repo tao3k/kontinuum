@@ -289,6 +289,7 @@
                                         "(display \"\\n* "
                                         "(display \"\\n** "))
           (core-epistemic-files '("epistemic-dred-ledger.ss"
+                                  "org-babel-gql-eval.ss"
                                   "org-gql-delta-ast-parser.ss"
                                   "star-causal-org-kv-projector.ss"))
           (saw-star-proj? #f)

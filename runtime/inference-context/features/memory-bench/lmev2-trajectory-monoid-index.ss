@@ -303,9 +303,10 @@
       (string-append (substring s 0 (max 0 (fx- cap 4))) "...")))
 
 ;;; Builds canonical prefix atlas sections bounded strictly in **calibrated BPE
-;;; tokens** (`Theorem 125`), NEVER naive char counts!
+;;; tokens** (`Theorem 125`) INCLUDING per-section Org `:PROPERTIES:` drawer
+;;; overhead (`~85` BPE/section), NEVER naive char counts!
 (def (%build-atlas-sections-bpe (wfs : :list) (prefix-tag : :string) (max-bpe : :fixnum) (skip-ht : :t))
-  (let ((cov-ht (make-hash-table)) (chunk-bpe 380) (secs '())
+  (let ((cov-ht (make-hash-table)) (chunk-bpe 540) (hdr-bpe 85) (secs '())
         (cur-lines '()) (cur-bpe 0) (tot-bpe 0) (blk-idx 1))
     (def (flush-blk!)
       (when (pair? cur-lines)
@@ -315,13 +316,15 @@
                              (string-append "CANONICAL WORKFLOW ATLAS " prefix-tag " PART " (number->string blk-idx))
                              txt blk-idx '())
                            secs))
+          (set! tot-bpe (fx+ tot-bpe hdr-bpe))
           (set! blk-idx (fx+ blk-idx 1))
           (set! cur-lines '())
           (set! cur-bpe 0))))
     (for-each
       (lambda (wf)
         (let ((tid (ics-lmev2-workflow-summary-traj-id wf)))
-          (when (and (fx< tot-bpe max-bpe) (not (and (hash-table? skip-ht) (hash-key? skip-ht tid))))
+          (when (and (fx< (fx+ tot-bpe hdr-bpe) max-bpe)
+                     (not (and (hash-table? skip-ht) (hash-key? skip-ht tid))))
             (let* ((fns  (ics-lmev2-workflow-summary-failure-notes wf))
                    (acts (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 140))
                    (line (string-append "- [" tid "/" (ics-lmev2-workflow-summary-environment wf) "/"
@@ -331,7 +334,7 @@
                                         (if (pair? fns) (string-append " | OUTCOME_NOTE: " (%clip-str-budget (car fns) 96)) "")))
                    (lbpe (epistemic-estimate-calibrated-bpe-tokens line)))
               (when (and (fx> cur-bpe 0) (fx> (fx+ cur-bpe lbpe) chunk-bpe)) (flush-blk!))
-              (when (fx<= (fx+ tot-bpe lbpe) max-bpe)
+              (when (fx<= (fx+ tot-bpe hdr-bpe lbpe) max-bpe)
                 (set! cur-lines (cons line cur-lines))
                 (set! cur-bpe (fx+ cur-bpe lbpe))
                 (set! tot-bpe (fx+ tot-bpe lbpe))
@@ -363,8 +366,9 @@
                                                                            (ics-lmev2-workflow-summary-traj-id b)))))
                (multi-env? (fx> (hash-length env-set) 1))
                (corpus-tag (if multi-env? (string-append "corpus_" (number->string (hash-length env-set)) "envs") env0))
-               ;; Reserve ~180 BPE overhead for Stratum-0 Anchor + Org property headers
-               (usable-bpe (max 400 (fx- prefix-cap-bpe 180)))
+               ;; Reserve ~120 BPE overhead for Stratum-0 Anchor (per-section drawers are
+               ;; already accounted for inside `%build-atlas-sections-bpe`!).
+               (usable-bpe (max 400 (fx- prefix-cap-bpe 120)))
                (lvl1-bpe   (if multi-env? (fxquotient (fx* usable-bpe 82) 100) usable-bpe))
                (lvl2-bpe   (max 0 (fx- usable-bpe lvl1-bpe))))
           (let-values (((lvl1-secs cov1 bpe1) (%build-atlas-sections-bpe sorted-all corpus-tag lvl1-bpe #f)))
@@ -392,7 +396,7 @@
        (st : ics-lmev2-monoid-store)
        (question : :string)
        ctx-budget: (budget : :integer := 2400)
-       top-slices: (top-k : :fixnum := 4))
+       top-slices: (top-k : :fixnum := 3))
   (let* ((pyr        (%get-or-build-monoid-pyramid st))
          (q-toks     (epistemic-extract-multilingual-atoms question min-len: 3))
          (eff-budget (min (:- budget :fixnum) 2400))
@@ -458,99 +462,34 @@
                                    "Multilingual Trajectory Pyramid Anchor (" corpus-tag "). "
                                    "Each Stratum-1 section is an independent, content-addressed Org-Fold "
                                    "workflow or state-transition diff slab eligible for O(1) EMKV2 mounting."))
+                     ;; Consolidate non-atlas workflow summaries into ONE compact Org section
+                     ;; (avoiding 4 redundant ~85-BPE `:PROPERTIES:` drawers!).
                      (wf-secs
-                      (let ((acc '()) (rk 50))
+                      (let ((lines '()))
                         (for-each
                           (lambda (tid)
                             (unless (hash-key? atlas-cov tid)
                               (let ((wf (hash-ref wht tid #f)))
                                 (when (ics-lmev2-workflow-summary? wf)
-                                  (let ((lines
-                                         (append
-                                           (list (string-append "OUTCOME: " (ics-lmev2-workflow-summary-outcome wf))
-                                                 (string-append "GOAL: " (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 140)))
-                                           (if (fx> (string-length (ics-lmev2-workflow-summary-actions-brief wf)) 0)
-                                             (list (string-append "WORKFLOW: " (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 320)))
-                                             '())
-                                           (map (lambda (fn) (string-append "OUTCOME_NOTE: " (%clip-str-budget fn 180)))
-                                                (let ((fns (ics-lmev2-workflow-summary-failure-notes wf)))
-                                                  (if (fx> (length fns) 2) (list (car fns) (cadr fns)) fns))))))
-                                    (set! acc (cons (make-ics-star-causal-section-input
-                                                      (string-append "wf_" tid)
-                                                      (string-append "WORKFLOW SUMMARY " tid)
-                                                      (string-join lines "\n")
-                                                      rk '())
-                                                    acc))
-                                    (set! rk (fx+ rk 10)))))))
+                                  (let ((fns  (ics-lmev2-workflow-summary-failure-notes wf))
+                                        (acts (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 110)))
+                                    (set! lines
+                                      (cons (string-append
+                                              "- [" tid "/" (ics-lmev2-workflow-summary-outcome wf) "] "
+                                              (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 90)
+                                              (if (fx> (string-length acts) 0) (string-append " => " acts) "")
+                                              (if (pair? fns) (string-append " | NOTE: " (%clip-str-budget (car fns) 90)) ""))
+                                            lines)))))))
                           ret-tids)
-                        (reverse acc)))
-                     (wf-bpe     (apply + 0 (map (lambda (s) (epistemic-estimate-calibrated-bpe-tokens
-                                                               (ics-star-causal-section-input-body s))) wf-secs)))
-                     ;; Theorem 125: Witness slices receive GUARANTEED unstarved calibrated BPE headroom!
-                     (rem-bpe    (max (fxquotient (fx* wit-floor 75) 100)
-                                      (fx- eff-budget (fx+ atlas-bpe wf-bpe 240))))
-                     (n-chosen   (max 1 (length chosen)))
-                     (per-sl-bpe (max 180 (fxquotient rem-bpe n-chosen)))
-                     (pri-terms  (append phrases ancs))
-                     (sl-secs
-                      (let ((acc '()) (rk 100))
-                        (for-each
-                          (lambda (pr)
-                            (let* ((lf     (car pr))
-                                   (sl     (ics-monoid-leaf-payload lf))
-                                   (tid    (ics-lmev2-state-slice-traj-id sl))
-                                   (idx    (ics-lmev2-state-slice-state-index sl))
-                                   (nxt    (hash-ref sht (%slice-key tid (fx+ idx 1)) #f))
-                                   (all-ui (ics-lmev2-state-slice-ui-lines sl))
-                                   (inv    (ics-lmev2-extract-observed-inventory
-                                             all-ui '() max-per-role: 20 priority-terms: pri-terms))
-                                   (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 14))
-                                   (parts  '())
-                                   (emitted (make-hash-table)))
-                              (set! parts (cons (string-append "GOAL: " (%clip-str-budget (ics-lmev2-state-slice-goal sl) 160)) parts))
-                              (when (fx> (string-length (ics-lmev2-state-slice-action sl)) 0)
-                                (set! parts (cons (string-append "ACTION: " (%clip-str-budget (ics-lmev2-state-slice-action sl) 120)) parts)))
-                              (when (fx> (string-length (ics-lmev2-state-slice-thought sl)) 0)
-                                (set! parts (cons (string-append "THOUGHT: " (%clip-str-budget (ics-lmev2-state-slice-thought sl) 220)) parts)))
-                              (when (pair? inv)
-                                (set! parts (cons (string-trim (ics-lmev2-render-observed-inventory inv)) parts)))
-                              (when (ics-lmev2-state-slice? nxt)
-                                (let ((napp (ics-lmev2-select-control-group-lines
-                                              (ics-lmev2-state-slice-appeared nxt) q-ht anc-ht '() 6)))
-                                  (when (pair? napp)
-                                    (set! parts (cons (string-append
-                                                        "NEXT_STATE (s" (number->string (fx+ idx 1)) ") APPEARED:\n"
-                                                        (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 110))) napp) "\n"))
-                                                      parts)))))
-                              (let ((app-sel (ics-lmev2-select-control-group-lines
-                                               (ics-lmev2-state-slice-appeared sl) q-ht anc-ht '() 8)))
-                                (when (pair? app-sel)
-                                  (for-each (lambda (x) (hash-put! emitted x #t)) app-sel)
-                                  (set! parts (cons (string-append
-                                                      "APPEARED_CONTROLS (s" (number->string idx) "):\n"
-                                                      (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 110))) app-sel) "\n"))
-                                                    parts))))
-                              (let ((ui-dedup (filter (lambda (x) (not (hash-key? emitted x))) ui)))
-                                (when (pair? ui-dedup)
-                                  (set! parts (cons (string-append
-                                                      "UI_CONTROLS_SNAPSHOT (DOM ORDER):\n"
-                                                      (string-join (map (lambda (x) (string-append "| " (%clip-str-budget x 110))) ui-dedup) "\n"))
-                                                    parts))))
-                              (let-values (((clipped _rb _fb)
-                                            (epistemic-truncate-to-calibrated-bpe
-                                              (string-join (reverse parts) "\n") per-sl-bpe)))
-                                (set! acc (cons (make-ics-star-causal-section-input
-                                                  (string-append "slice_" tid "_s" (number->string idx))
-                                                  (string-append "TRAJECTORY " tid " ("
-                                                                 (ics-lmev2-state-slice-environment sl) "/"
-                                                                 (ics-lmev2-state-slice-outcome sl)
-                                                                 ", state " (number->string idx) "/"
-                                                                 (number->string (ics-lmev2-state-slice-total-states sl)) ")")
-                                                  clipped rk '())
-                                                acc)))
-                              (set! rk (fx+ rk 10))))
-                          chosen)
-                        (reverse acc)))
+                        (if (null? lines)
+                          '()
+                          (let-values (((wf-txt _rb _fb)
+                                        (epistemic-truncate-to-calibrated-bpe
+                                          (string-join (reverse lines) "\n") 140)))
+                            (list (make-ics-star-causal-section-input
+                                    "wf_summaries_compact"
+                                    "RETRIEVED WORKFLOW SUMMARIES"
+                                    wf-txt 50 '()))))))
                      ;; Core Reasoning Closed-World Premise-Refutation Verifier (`Theorem 122`)
                      (obs-toks
                       (let ((acc '()))
@@ -578,11 +517,100 @@
                                                          (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
                                           900 '()))
                                   '()))
+                     ;; Exact Theorem 125 BPE Conservation including EVERY Org section drawer (~58 BPE/sec)
+                     ;; so ALL witness slices fit cleanly inside `eff-budget` with ZERO tail truncation!
+                     (sec-hdr-bpe 58)
+                     (n-chosen    (max 1 (length chosen)))
+                     (wf-tot-bpe  (if (pair? wf-secs)
+                                    (fx+ sec-hdr-bpe (epistemic-estimate-calibrated-bpe-tokens
+                                                       (ics-star-causal-section-input-body (car wf-secs))))
+                                    0))
+                     (cw-tot-bpe  (if (pair? cw-secs)
+                                    (fx+ sec-hdr-bpe (epistemic-estimate-calibrated-bpe-tokens
+                                                       (ics-star-causal-section-input-body (car cw-secs))))
+                                    0))
+                     (anc-tot-bpe (fx+ 90 (epistemic-estimate-calibrated-bpe-tokens anc-body)))
+                     (fixed-bpe   (fx+ anc-tot-bpe atlas-bpe wf-tot-bpe cw-tot-bpe (fx* n-chosen sec-hdr-bpe) 30))
+                     (rem-bpe     (max (fx* n-chosen 160) (fx- eff-budget fixed-bpe)))
+                     (per-sl-bpe  (max 160 (fxquotient rem-bpe n-chosen)))
+                     (pri-terms   (append phrases ancs))
+                     (sl-secs
+                      (let ((acc '()) (rk 100))
+                        (for-each
+                          (lambda (pr)
+                            (let* ((lf     (car pr))
+                                   (sl     (ics-monoid-leaf-payload lf))
+                                   (tid    (ics-lmev2-state-slice-traj-id sl))
+                                   (idx    (ics-lmev2-state-slice-state-index sl))
+                                   ;; Bounded Causal Post-Action Diff Horizon `[idx+1 .. idx+3]`
+                                   ;; (`CausalStateActionMonoid.`): captures both immediate (+1) and
+                                   ;; multi-step (+2/+3) state transitions (0 NL/domain hardcoding!).
+                                   (horizon-appeared
+                                    (let lp-h ((step 1) (ha '()))
+                                      (if (fx> step 3)
+                                        (reverse ha)
+                                        (let ((ns (hash-ref sht (%slice-key tid (fx+ idx step)) #f)))
+                                          (if (ics-lmev2-state-slice? ns)
+                                            (let ((a (ics-lmev2-state-slice-appeared ns)))
+                                              (lp-h (fx+ step 1) (if (pair? a) (append (reverse a) ha) ha)))
+                                            (lp-h (fx+ step 1) ha))))))
+                                   (all-ui (ics-lmev2-state-slice-ui-lines sl))
+                                   (inv    (ics-lmev2-extract-observed-inventory
+                                             all-ui '() max-per-role: 12 priority-terms: pri-terms))
+                                   (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 16))
+                                   (parts  '())
+                                   (emitted (make-hash-table)))
+                              (set! parts (cons (string-append "GOAL: " (%clip-str-budget (ics-lmev2-state-slice-goal sl) 110)) parts))
+                              (when (fx> (string-length (ics-lmev2-state-slice-action sl)) 0)
+                                (set! parts (cons (string-append "ACTION: " (%clip-str-budget (ics-lmev2-state-slice-action sl) 90)) parts)))
+                              ;; Causal Post-Action Diff Horizon `[s+1..s+3]` FIRST
+                              (when (pair? horizon-appeared)
+                                (let ((napp (ics-lmev2-select-control-group-lines
+                                              horizon-appeared q-ht anc-ht '() 8)))
+                                  (when (pair? napp)
+                                    (set! parts (cons (string-append
+                                                        "POST_ACTION_DIFF (s" (number->string (fx+ idx 1)) "..s" (number->string (fx+ idx 3)) ") APPEARED:\n"
+                                                        (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 110))) napp) "\n"))
+                                                      parts)))))
+                              ;; DOM-Ordered High-Signal Control Snapshot SECOND (quoted anchors +/-1 siblings + radiogroups)
+                              (let ((app-sel (ics-lmev2-select-control-group-lines
+                                               (ics-lmev2-state-slice-appeared sl) q-ht anc-ht '() 6)))
+                                (when (pair? app-sel)
+                                  (for-each (lambda (x) (hash-put! emitted x #t)) app-sel)
+                                  (set! parts (cons (string-append
+                                                      "APPEARED_CONTROLS (s" (number->string idx) "):\n"
+                                                      (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 100))) app-sel) "\n"))
+                                                    parts))))
+                              (let ((ui-dedup (filter (lambda (x) (not (hash-key? emitted x))) ui)))
+                                (when (pair? ui-dedup)
+                                  (set! parts (cons (string-append
+                                                      "UI_CONTROLS_SNAPSHOT (DOM ORDER):\n"
+                                                      (string-join (map (lambda (x) (string-append "| " (%clip-str-budget x 100))) ui-dedup) "\n"))
+                                                    parts))))
+                              (when (pair? inv)
+                                (set! parts (cons (string-trim (ics-lmev2-render-observed-inventory inv)) parts)))
+                              (when (fx> (string-length (ics-lmev2-state-slice-thought sl)) 0)
+                                (set! parts (cons (string-append "THOUGHT: " (%clip-str-budget (ics-lmev2-state-slice-thought sl) 140)) parts)))
+                              (let-values (((clipped _rb _fb)
+                                            (epistemic-truncate-to-calibrated-bpe
+                                              (string-join (reverse parts) "\n") per-sl-bpe)))
+                                (set! acc (cons (make-ics-star-causal-section-input
+                                                  (string-append "slice_" tid "_s" (number->string idx))
+                                                  (string-append "TRAJECTORY " tid " ("
+                                                                 (ics-lmev2-state-slice-environment sl) "/"
+                                                                 (ics-lmev2-state-slice-outcome sl)
+                                                                 ", state " (number->string idx) "/"
+                                                                 (number->string (ics-lmev2-state-slice-total-states sl)) ")")
+                                                  clipped rk '())
+                                                acc)))
+                              (set! rk (fx+ rk 10))))
+                          chosen)
+                        (reverse acc)))
                      (org-doc   (ics-project-star-causal-org-context
                                   anc-id
                                   "KONTINUUM 240-BIT MONOID PYRAMID STATE-SLICE ANCHOR"
                                   anc-body
-                                  (append wf-secs sl-secs cw-secs)
+                                  (append sl-secs wf-secs cw-secs)
                                   canonical-prefix-levels: atlas-lvls
                                   tenant-domain: (string-append "lmev2-" corpus-tag)
                                   verify-track: "measure-conserving-splice")))

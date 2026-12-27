@@ -53,6 +53,7 @@
         (only-in "./gql-ast-contract-validator.ss"
                  ics-gql-ast-diagnostic-message
                  ics-gql-ast-diagnostic-caret-snippet)
+        "./org-babel-gql-eval.ss"
         "./org-gql-delta-ast-parser.ss"
         "./memory-bench-adapter.ss"
         "./memory-reasoning-policy.ss")
@@ -66,6 +67,7 @@
   ics-epistemic-ledger-apply-delta!
   ics-epistemic-ledger-apply-json!
   ics-epistemic-ledger-apply-org-gql!
+  ics-blind-dred-eval-babel-document!
   ics-blind-dred-ingest-session!
   ics-blind-dred-materialize!
   ics-blind-dred-redact-text
@@ -132,6 +134,7 @@
    (epistemic-session-ids : :t)      ;; hash-table: sid -> #t (sessions producing >= 1 delta)
    (fact-dred-receipt     : :t)      ;; cached `ics-ascent-fact-dred-receipt`
    (version-receipt       : :t)      ;; cached `ics-ascent-bitemporal-version-receipt`
+   (babel-eval-docs       : :list)   ;; chronological `(list sid block-name org-with-results)`
    (max-valid-ts          : :integer)
    (ingest-llm-calls      : :fixnum))
   transparent: #t)
@@ -139,7 +142,7 @@
 (def (make-fresh-blind-dred-store) => ics-blind-dred-store
   (make-ics-blind-dred-store
     '() '() '() '() '() '()
-    (make-hash-table) (make-hash-table) (make-hash-table) #f #f 0 0))
+    (make-hash-table) (make-hash-table) (make-hash-table) #f #f '() 0 0))
 
 ;; ============================================================================
 ;; 3. Declarative Org-Template Ingest Prompt via `orgize` (`0` `display` Org!)
@@ -335,6 +338,50 @@
     (%record-deltas! st sid lf ld lr lc ldel lq)
     diags))
 
+;;; Pure Org-Babel `EVAL` entrypoint (`Theorems 127-128`):
+;;; Evaluates contract-admitted `#+BEGIN_SRC gql :eval yes` blocks via ISO GQL DML
+;;; AST -> 4-Stratum Ascent DReD + AGM Tombstones and attaches a canonical native
+;;; `#+RESULTS: <block-name>` drawer (`has-results? = #t` -> L2 lossless folding!).
+;;; Returns `(values org-with-results diags eval-blocks-count)`.
+(def (ics-blind-dred-eval-babel-document!
+       (st : ics-blind-dred-store)
+       (org-doc : :string)
+       block-name: (bname : :string := "mem_eval_delta")
+       sid:        (sid : :string := "")
+       ts:         (ts : :integer := 0))
+  (ics-blind-dred-store-max-valid-ts-set! st (max (ics-blind-dred-store-max-valid-ts st) ts))
+  (let-values (((lf ld lr lc ldel lq diags n-eval)
+                (ics-org-babel-eval-gql-blocks org-doc ts sid)))
+    (when (fx> n-eval 0)
+      (%record-deltas! st sid lf ld lr lc ldel lq))
+    (let-values (((dred _ver) (ics-blind-dred-materialize! st)))
+      (let* ((secrets (%collect-all-deleted-secrets st))
+             (tomb    (c4-stable-sort (ics-ascent-fact-dred-receipt-tombstoned-entities dred) string<?))
+             (cas     (c4-stable-sort (ics-ascent-fact-dred-receipt-cascaded-atoms dred)
+                                      (lambda (a b) (string<? (car a) (car b)))))
+             (act     (c4-stable-sort (ics-ascent-fact-dred-receipt-active-atoms dred)
+                                      (lambda (a b) (string<? (car a) (car b)))))
+             (tomb-ht (let ((h (make-hash-table))) (for-each (lambda (e) (hash-put! h e #t)) tomb) h))
+             (cas-ht  (let ((h (make-hash-table))) (for-each (lambda (p) (hash-put! h (car p) #t)) cas) h))
+             (rows
+              (append
+                (map (lambda (e) (list "RETRACTED" e "[REMOVED FROM MEMORY]" "agm-tombstone")) tomb)
+                (filter (lambda (x) x)
+                        (map (lambda (p) (if (hash-key? tomb-ht (car p)) #f
+                                             (list "CASCADED" (car p) (cdr p) "ascent-dred"))) cas))
+                (filter (lambda (x) x)
+                        (map (lambda (p) (if (or (hash-key? tomb-ht (car p)) (hash-key? cas-ht (car p))) #f
+                                             (list "ACTIVE" (car p) (cdr p) "sediment"))) act))))
+             (out-doc (if (fx> n-eval 0)
+                        (ics-blind-dred-redact-text
+                          (ics-org-babel-attach-results-to-org org-doc bname rows)
+                          secrets)
+                        org-doc)))
+        (when (fx> n-eval 0)
+          (ics-blind-dred-store-babel-eval-docs-set!
+            st (cons (list sid bname out-doc) (ics-blind-dred-store-babel-eval-docs st))))
+        (values out-doc diags n-eval)))))
+
 (def (%looks-like-json-reply? (raw : :string)) => :boolean
   (let ((t (string-trim raw)))
     (and (fx> (string-length t) 0) (char=? (string-ref t 0) #\{))))
@@ -413,23 +460,47 @@
                                 (if (string? raw1) raw1 s0))
                               s0)))
                       (ics-epistemic-ledger-apply-json! st final sid: sid ts: ts))
-                    ;; Native Org-Agenda + ISO GQL AST path with bounded 1-step Tier-3 GQL repair (`Theorem 76`)
-                    (let ((gql-diags (ics-epistemic-ledger-apply-org-gql! st s0 sid: sid ts: ts)))
-                      (when (pair? gql-diags)
-                        (let* ((diag-prompt
-                                 (string-append
-                                   prompt
-                                   "\nORG-CONTRACT ISO GQL AST REPAIR DIAGNOSTIC:\n"
-                                   (%format-gql-repair-diagnostics gql-diags)
-                                   "\nRe-emit ONLY the repaired `#+BEGIN_SRC gql` block using valid ISO/IEC 39075:2024 syntax:\n"
-                                   "INSERT (:Entity {id: '<dep>'})-[:DEPENDS_ON]->(:Entity {id: '<up>'});\n"
-                                   "INSERT (:Entity {id: '<dep>'})-[:DEPENDS_ON {on_change: '<val>'}]->(:Entity {id: '<up>'});\n"
-                                   "Prior output:\n" s0 "\nRepaired ORG_GQL:\n"))
-                               (raw1 (llm-fn diag-prompt)))
-                          (ics-blind-dred-store-ingest-llm-calls-set!
-                            st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
-                          (when (and (string? raw1) (not (%looks-like-json-reply? raw1)))
-                            (ics-epistemic-ledger-apply-org-gql! st raw1 sid: sid ts: ts))))))))
+                    ;; Org-Babel EVAL path (`Theorems 127-128`): evaluate `#+BEGIN_SRC gql :eval yes`
+                    ;; directly via `ics-blind-dred-eval-babel-document!` -> `#+RESULTS:`, with
+                    ;; bounded 1-step Tier-3 GQL AST repair (`Theorem 76`).
+                    (let* ((pre-n (fx+ (length (ics-blind-dred-store-base-facts st))
+                                       (length (ics-blind-dred-store-changed-entities st))
+                                       (length (ics-blind-dred-store-tombstones st))
+                                       (length (ics-blind-dred-store-verbatim-quotes st)))))
+                      (let-values (((_doc0 gql-diags n-ev0)
+                                    (ics-blind-dred-eval-babel-document!
+                                      st s0 block-name: (string-append "mem_eval_" sid) sid: sid ts: ts)))
+                        (let ((post-n (fx+ (length (ics-blind-dred-store-base-facts st))
+                                           (length (ics-blind-dred-store-changed-entities st))
+                                           (length (ics-blind-dred-store-tombstones st))
+                                           (length (ics-blind-dred-store-verbatim-quotes st)))))
+                          ;; Only fall back to legacy explicit-TODO parser when the Babel block had 0 DML mutations
+                          (when (and (fx= post-n pre-n) (null? gql-diags))
+                            (set! gql-diags (ics-epistemic-ledger-apply-org-gql! st s0 sid: sid ts: ts))))
+                        (when (pair? gql-diags)
+                          (let* ((diag-prompt
+                                   (string-append
+                                     prompt
+                                     "\nORG-CONTRACT ISO GQL AST REPAIR DIAGNOSTIC:\n"
+                                     (%format-gql-repair-diagnostics gql-diags)
+                                     "\nRe-emit ONLY the repaired Org-Babel block using valid ISO/IEC 39075:2024 GQL DML:\n"
+                                     "#+NAME: mem_eval_delta\n"
+                                     "#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\n"
+                                     "INSERT (:Entity {id: '<attr>', value: '<val>'});\n"
+                                     "INSERT (:Entity {id: '<up>'})-[:CASCADES_TO {new_value: '<val>'}]->(:Entity {id: '<dep>'});\n"
+                                     "MATCH (n:Entity {id: '<attr>'}) SET n.value = '<new_val>';\n"
+                                     "MATCH (s:Entity {id: '<attr>'}) DETACH DELETE s;\n"
+                                     "#+END_SRC\n"
+                                     "Prior output:\n" s0 "\nRepaired ORG_BABEL_GQL:\n"))
+                                 (raw1 (llm-fn diag-prompt)))
+                            (ics-blind-dred-store-ingest-llm-calls-set!
+                              st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
+                            (when (and (string? raw1) (not (%looks-like-json-reply? raw1)))
+                              (let-values (((_doc1 _d1 n-ev1)
+                                            (ics-blind-dred-eval-babel-document!
+                                              st raw1 block-name: (string-append "mem_eval_" sid "_repair") sid: sid ts: ts)))
+                                (when (fx= n-ev1 0)
+                                  (ics-epistemic-ledger-apply-org-gql! st raw1 sid: sid ts: ts)))))))))))
               chunks)))))))
 
 (def (ics-blind-dred-materialize! (st : ics-blind-dred-store))
@@ -517,10 +588,10 @@
           (write-char c os))))
     (get-output-string os)))
 
-(def (%render-gql-relations-block (deps : :list) (rules : :list)) => :string
-  (let ((lines (list "#+NAME: epistemic-relations-gql"
-                     "#+BEGIN_SRC gql :slot relations :dialect iso-39075"
-                     "-- Causal graph & conditional future rules (apply ONLY after upstream changes; active values are above):")))
+(def (%render-gql-relations-block (deps : :list) (rules : :list) (eval-rows : :list)) => :string
+  (let ((lines (list "#+NAME: epistemic_babel_eval"
+                     "#+BEGIN_SRC gql :slot relations :dialect iso-39075 :eval yes :results drawer"
+                     "-- Evaluated ISO GQL causal graph & state evolution (4-Stratum Ascent DReD):")))
     (for-each
       (lambda (d)
         (set! lines
@@ -538,7 +609,10 @@
                           "'})-[:CASCADES_TO {new_value: '" (%sanitize-gql-str (caddr r))
                           "'}]->(:Entity {id: '" (%sanitize-gql-str (cadr r)) "'});")))))
       rules)
-    (string-join (append lines (list "#+END_SRC")) "\n")))
+    (string-append
+      (string-join (append lines (list "#+END_SRC")) "\n")
+      "\n\n"
+      (ics-org-babel-render-results-drawer "epistemic_babel_eval" eval-rows))))
 
 ;;; Materializes the 4-Stratum Ascent DReD state directly into Org-mode native
 ;;; Agenda planning (`SCHEDULED:` / `CLOSED:`), `[#A/#B/#C]` authority cookies,
@@ -666,13 +740,33 @@
                                 (string-append "- " e ": " (string-join (reverse (hash-ref groups e '())) " -> ")))
                               multi)
                          (list ":END:"))))))
-      ;; First-Class ISO GQL Relational & Causal Graph Slot (`#+BEGIN_SRC gql`)!
-      (when (or (pair? deps) (pair? rules))
-        (push-sec! "ACTIVE" 2 '("causal")
-                   "dred_gql_relations"
-                   "RELATIONAL & CAUSAL GRAPH (ISO GQL)"
-                   '()
-                   (list (%render-gql-relations-block deps rules))))
+      ;; First-Class Org-Babel EVAL Block + Materialized `#+RESULTS: epistemic_babel_eval` Drawer!
+      ;; (`Theorems 127-128`: `has-results? = #t` -> L2 lossless folding via `org-babel-gql-compress-core.ss`)
+      (let* ((eval-rows
+              (append
+                (map (lambda (e) (list "RETRACTED" e "[REMOVED FROM MEMORY]" "agm-tombstone")) tomb)
+                (map (lambda (e) (list "UNCERTAIN" e "UNCERTAIN" "dred-invalidated")) absn)
+                (filter (lambda (x) x)
+                        (map (lambda (p) (if (hash-key? tomb-ht (car p)) #f
+                                             (list "CASCADED" (car p) (cdr p) "ascent-dred"))) cas))
+                (filter (lambda (x) x)
+                        (map (lambda (e) (if (hash-key? tomb-ht e) #f
+                                             (list "UPDATED" e (hash-ref chg-ht e "") "root-update")))
+                             (c4-stable-sort (hash-keys chg-ht) string<?)))
+                (filter (lambda (x) x)
+                        (map (lambda (p)
+                               (let ((e (car p)))
+                                 (if (or (hash-key? cas-ht e) (hash-key? chg-ht e)
+                                         (hash-key? tomb-ht e) (hash-key? abs-ht e))
+                                   #f
+                                   (list "ACTIVE" e (hash-ref lat-ht e (cdr p)) "sediment"))))
+                             (c4-stable-sort act (lambda (a b) (string<? (car a) (car b)))))))))
+        (when (or (pair? deps) (pair? rules) (pair? eval-rows))
+          (push-sec! "ACTIVE" 2 '("causal")
+                     "dred_gql_relations"
+                     "ORG-BABEL ISO GQL EVALUATION & RESULTS"
+                     '()
+                     (list (%render-gql-relations-block deps rules eval-rows)))))
       (let ((qs (reverse (ics-blind-dred-store-verbatim-quotes st))))
         (push-sec! "ACTIVE" 3 '("@sediment" "verbatim")
                    "dred_verbatim_quotes"

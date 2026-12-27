@@ -25,6 +25,7 @@
         "./org-layer-envelope.ss"
         "./star-causal-org-kv-projector.ss"
         "./memory-architecture-contract.ss"
+        "./org-babel-gql-eval.ss"
         "./org-gql-delta-ast-parser.ss"
         "./epistemic-dred-ledger.ss"
         "./org-babel-gql-compressor.ss"
@@ -83,6 +84,7 @@
   (import: "./org-layer-envelope.ss")
   (import: "./star-causal-org-kv-projector.ss")
   (import: "./memory-architecture-contract.ss")
+  (import: "./org-babel-gql-eval.ss")
   (import: "./org-gql-delta-ast-parser.ss")
   (import: "./epistemic-dred-ledger.ss"))
 

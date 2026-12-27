@@ -189,7 +189,8 @@
           (check (bench-ci-contains? ctx "#aurora-dev") => #t)
           (check (bench-ci-contains? ctx "async written updates in Slack") => #t)
           ;; Theorem 104: Model ingest prompt instantiates `memory-ingest-template.org` via `orgize` (`0 display`!)
-          (check (bench-ci-contains? ipr "* Blind Epistemic Delta Extraction") => #t)
+          (check (bench-ci-contains? ipr "* Blind Epistemic Org-Babel Evaluation") => #t)
+        (check (bench-ci-contains? ipr ":eval yes :results drawer") => #t)
           (check (bench-ci-contains? ipr ":EMUU_STRATUM: 0") => #t)
           (check (fx< (string-length ipr) 3200) => #t))))
 
