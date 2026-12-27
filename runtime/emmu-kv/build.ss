@@ -354,4 +354,7 @@
         "features/prompt-prefix-cache/interface"
         "features/sgpt-plasticity/types"
         "features/sgpt-plasticity/objects"
-        "features/sgpt-plasticity/interface")))
+        "features/sgpt-plasticity/interface"
+        "features/epistemic-federation/types"
+        "features/epistemic-federation/objects"
+        "features/epistemic-federation/interface")))
