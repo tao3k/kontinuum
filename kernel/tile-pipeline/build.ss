@@ -25,6 +25,7 @@
         "features/graph-ast/vocab-quotient-lmhead-tiles"
         "features/graph-ast/latent-loop-bellman-tiles"
         "features/graph-ast/sgpt-plasticity-tiles"
+        "features/graph-ast/holographic-superwave-tiles"
         "features/graph-ast/hc-ssm-gdn-ser"
         "features/graph-ast/hc-ssm-gdn-wy"
         "features/graph-ast/moe-lookahead-confinement-tiles"

@@ -357,4 +357,7 @@
         "features/sgpt-plasticity/interface"
         "features/epistemic-federation/types"
         "features/epistemic-federation/objects"
-        "features/epistemic-federation/interface")))
+        "features/epistemic-federation/interface"
+        "features/holographic-evolution/types"
+        "features/holographic-evolution/objects"
+        "features/holographic-evolution/interface")))
