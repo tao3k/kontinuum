@@ -24,6 +24,7 @@
                chunked-wy-gdn: [Object]
                spectral-gdn: [Object]
                actuator-port: [Object]
+               live-edvm-actuator: [Object]
                boundary-contract: [Object]
                six-law-attention: [Object]
                information-certificate: [Object]
@@ -62,6 +63,8 @@
                  [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
                make-chunked-gdn-stage:
                  [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
+               bind-edvm-epistemic-session!: [ProcedureType]
+               dispatch-live-edvm-attention-spec!: [ProcedureType]
                prototypes: [EpistemicAttentionPrototypesType]
                contracts: [EpistemicAttentionContractsType])
        identity: 'epistemic-attention/scope

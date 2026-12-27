@@ -12,5 +12,6 @@
         "information-certificate"
         "interface"
         "objects"
+        "sgpt-cegar-actuator"
         "six-law-routing"
         "types")))

@@ -27,6 +27,8 @@
         "model-objects"
         "plan-policy"
         "execution-engine-protos"
+        "edvm-manifold-state"
+        "edvm-forward-manifold"
         "forward-kernels"
         "model-formats"
         "execution-engine-batch"

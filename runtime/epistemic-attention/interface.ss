@@ -9,6 +9,7 @@
         "types.ss"
         (prefix-in "information-certificate.ss" ic.)
         (prefix-in "objects.ss" impl.)
+        (prefix-in "sgpt-cegar-actuator.ss" act.)
         (prefix-in "six-law-routing.ss" slr.))
 
 (export EpistemicAttention)
@@ -39,6 +40,8 @@
           cert-effective-super32-cutoff: ic.cert-effective-super32-cutoff
           make-super32-attention-stage: impl.make-super32-attention-stage
           make-chunked-gdn-stage: impl.make-chunked-gdn-stage
+          bind-edvm-epistemic-session!: act.bind-edvm-epistemic-session!
+          dispatch-live-edvm-attention-spec!: act.dispatch-live-edvm-attention-spec!
           prototypes: (.o base-layer: impl.SequenceMixingLayer.
                           super32-attn: impl.SuperWarpSparseAttention.
                           anchor-first-super32: impl.AnchorFirstSuperWarpAttention.
@@ -48,6 +51,7 @@
                           chunked-wy-gdn: impl.ChunkedWyGdnRecurrence.
                           spectral-gdn: impl.SpectralChunkedGdnRecurrence.
                           actuator-port: impl.EpistemicAttentionActuatorPort.
+                          live-edvm-actuator: act.LiveEdvmEpistemicAttentionActuator.
                           boundary-contract: impl.EpistemicAttentionBoundaryContract.
                           six-law-attention: slr.SixLawAttentionPolicy.
                           information-certificate: ic.InformationCertificate.

@@ -18,7 +18,8 @@
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
-        :tao3k/kontinuum/runtime/inference-engine/model-objects)
+        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/inference-engine/edvm-forward-manifold)
 
 (export forward-row-step!
         commit-ssm-state-to-seq!)
@@ -118,25 +119,33 @@
     (if k-eq-v
       (let lp ((i 0)) (when (fx< i kvdim) (f32vector-set! v i (f32vector-ref k i)) (lp (fx+ i 1))))
       (matvec-f32! wv xb v kvdim hdim))
-    ;; Optional per-head QK-Norm & V-RMSNorm + RoPE (via `std/ops/tensor-ops`)
-    (let ((qn (layer-weights-q-norm lw))
+    ;; Optional per-head QK-Norm & V-RMSNorm + RoPE (canonical pre-RoPE delegated when EDVM manifold attached)
+    (let ((edvm-mf (seq-edvm-manifold seq))
+          (qn (layer-weights-q-norm lw))
           (kn (layer-weights-k-norm lw))
           (vn (layer-weights-v-norm lw)))
       (let hlp ((h 0))
         (when (fx< h nh)
           (let ((off (fx* h hd)))
             (when (and qn (>= (f32vector-length qn) hd)) (rmsnorm-f32! q off qn 0 q off hd 1e-5))
-            (rope-neox-f32! q off q off hd pos rtheta))
+            (unless edvm-mf
+              (rope-neox-f32! q off q off hd pos rtheta)))
           (hlp (fx+ h 1))))
       (let klp ((h 0))
         (when (fx< h nkv)
           (let ((off (fx* h hd)))
             (when (and kn (>= (f32vector-length kn) hd)) (rmsnorm-f32! k off kn 0 k off hd 1e-5))
             (when (and vn (>= (f32vector-length vn) hd)) (rmsnorm-f32! v off vn 0 v off hd 1e-5))
-            (rope-neox-f32! k off k off hd pos rtheta))
-          (klp (fx+ h 1)))))
-    ;; Store K, V into COW KV block in `emmu-slab-arena`
-    (let* ((arena  (and (emmu-seq? seq) (emmu-seq-arena seq)))
+            (unless edvm-mf
+              (rope-neox-f32! k off k off hd pos rtheta)))
+          (klp (fx+ h 1))))
+      (if edvm-mf
+        (exec-edvm-gqa-attention!
+          edvm-mf m lw lslot seq pos q k v attn-o
+          nh nkv hd kvdim grp tpb kvdt sw acap rtheta (%layer-kv-offset m lslot)
+          %read-block-u8 %write-block-u8! %encode-vec-into! %decode-vec-from %ensure-seq-blocks!)
+        ;; Store K, V into COW KV block in `emmu-slab-arena`
+        (let* ((arena  (and (emmu-seq? seq) (emmu-seq-arena seq)))
            (sb     (kv-slot-bytes kvdim kvdt))
            (half-b (quotient sb 2))
            (lbase  (%layer-kv-offset m lslot))
@@ -202,7 +211,7 @@
                   (let ((vt (vector-ref v-hist i)))
                     (when vt (axpy-f32! (f32vector-ref probs i) vt koff attn-o qoff hd)))
                   (tlp (fx+ i 1)))))
-            (hlp (fx+ h 1))))))
+            (hlp (fx+ h 1))))))))
     (matvec-f32! (layer-weights-wo lw) attn-o out-buf hdim qdim)))
 
 (def (lp-next _i) (void))
