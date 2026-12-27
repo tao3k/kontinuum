@@ -252,18 +252,24 @@
           elastic-slab-backend-tile-width
           elastic-slab-plan-gpu-dispatch
           elastic-slab-pack-gpu-dispatch-256b!
+          elastic-slab-pack-layer-moe-tape-256b!
           create-physical-elastic-moe-store
           physical-elastic-moe-store-close!
           physical-elastic-moe-bind-model-weights!
           physical-elastic-moe-slab-ref
           physical-elastic-moe-slab-live-bytes
           physical-elastic-moe-store-live-bytes
+          physical-elastic-moe-exact-window-live-bytes
+          physical-elastic-moe-exact-window-invalidate!
           physical-elastic-moe-transition-slot!
+          physical-elastic-moe-prewave-refinement-budget
           physical-elastic-moe-pending-refinements
           physical-elastic-moe-step-refinement!
+          physical-elastic-moe-step-prewave-refinements!
           physical-elastic-moe-drain-refinements!
           physical-elastic-moe-plan-gpu-dispatch
           physical-elastic-moe-pack-gpu-dispatch-256b!
+          physical-elastic-moe-pack-layer-tape-256b!
           physical-elastic-moe-exec-expert!
           physical-elastic-moe-store-stats)
         (export-impl-slots ms.

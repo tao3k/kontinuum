@@ -33,6 +33,7 @@
   (import: "elastic-slab-kernels.ss")
   PhysicalElasticMoeSlabProto.
   (struct-out elastic-refinement-job)
+  (struct-out exact-window-slot)
   (struct-out physical-expert-slab)
   (struct-out physical-elastic-moe-store)
   default-physical-elastic-slab-telemetry-sink
@@ -40,12 +41,17 @@
   create-physical-elastic-moe-store physical-elastic-moe-store-close!
   physical-elastic-moe-bind-model-weights!
   physical-elastic-moe-slab-ref physical-elastic-moe-slab-live-bytes
-  physical-elastic-moe-store-live-bytes physical-elastic-moe-transition-slot!
+  physical-elastic-moe-store-live-bytes physical-elastic-moe-exact-window-live-bytes
+  physical-elastic-moe-exact-window-invalidate!
+  physical-elastic-moe-transition-slot!
+  physical-elastic-moe-prewave-refinement-budget
   physical-elastic-moe-pending-refinements
   physical-elastic-moe-step-refinement!
+  physical-elastic-moe-step-prewave-refinements!
   physical-elastic-moe-drain-refinements!
   physical-elastic-moe-plan-gpu-dispatch
   physical-elastic-moe-pack-gpu-dispatch-256b!
+  physical-elastic-moe-pack-layer-tape-256b!
   physical-elastic-moe-exec-expert! physical-elastic-moe-store-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -57,9 +63,10 @@
   feature-name:           'edvm-physical-elastic-moe-slab
   implementation-name:    'physical-elastic-lowbit-eora-direct-ring-moe-slab
   zero-ulp-exact?:        #t
-  default-eora-rank:      2
-  default-power-iters:    3
-  default-ring-cap-bytes: 16777216)
+  default-eora-rank:        2
+  default-power-iters:      3
+  default-ring-cap-bytes:   16777216
+  default-exact-window-cap: 4)
 
 (without-observation
   (lambda ()
@@ -76,6 +83,8 @@
         zero-alloc-fused-q2-eora-matvec
         vectorized-quad-lut-row-aligned-matvec
         two-phase-nonblocking-eora-refinement
+        bounded-exact-window-cold-ring-cache
+        atomic-coalesced-tri-backend-layer-tape-256b
         tri-backend-indirect-gpu-dispatch-256b
         host-block-device-bounded-direct-ring))))
 
@@ -115,11 +124,20 @@
    (req-rank : :fixnum) (iters : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#elastic-refinement-job)
 
+;; Strictly bounded ABA-safe scan-resistant exact-window cache entry
+;; (lazy-allocated only on strict/grammar cold reads).
+(defstruct exact-window-slot
+  ((valid? : :boolean) (layer : :fixnum) (eid : :fixnum)
+   (generation : :fixnum) (seal-u64 : :integer) (lru-tick : :fixnum)
+   (access-count : :fixnum) (gate : :t) (up : :t) (down : :t))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#exact-window-slot)
+
 (defstruct physical-expert-slab
   ((layer : :fixnum) (eid : :fixnum) (tier : :symbol) (generation : :fixnum)
    (hot-gate : :t) (hot-up : :t) (hot-down : :t)
    (q2-gate : :t) (q2-up : :t) (q2-down : :t)
-   (cold-offset : :integer) (cold-bytes : :fixnum) (cold-seal-u64 : :integer) (seal-valid? : :boolean))
+   (cold-offset : :integer) (cold-bytes : :fixnum) (cold-seal-u64 : :integer)
+   (seal-valid? : :boolean) (exact-access-count : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#physical-expert-slab)
 
 (defstruct physical-elastic-moe-store
@@ -128,6 +146,8 @@
    (backing-path : :string) (backing-dev : :t) (backing-size : :integer) (backing-open? : :boolean)
    (slabs : :vector) (scratch-vx : :f32vector)
    (scratch-exact-gate : :f32vector) (scratch-exact-up : :f32vector) (scratch-exact-down : :f32vector)
+   (exact-window-cap : :fixnum) (exact-window-slots : :vector) (exact-window-tick : :fixnum)
+   (exact-window-hits : :fixnum) (exact-window-misses : :fixnum) (exact-window-invalidations : :fixnum)
    (async-eora-demote? : :boolean) (refinement-queue : :list)
    (refinements-enqueued : :fixnum) (refinements-installed : :fixnum) (refinements-stale-rejected : :fixnum)
    (q2-packs : :fixnum) (eora-fits : :fixnum) (hot-drops : :fixnum) (eora-drops : :fixnum)
@@ -159,17 +179,108 @@
     (and (fx>= layer 0) (fx< layer st.n-layers) (fx>= eid 0) (fx< eid st.n-experts)
          (vector-ref (vector-ref st.slabs layer) eid))))
 
+(def (physical-elastic-moe-exact-window-live-bytes (store : physical-elastic-moe-store)) => :integer
+  (using (st store :- physical-elastic-moe-store)
+    (let ((wvec st.exact-window-slots) (wcap st.exact-window-cap))
+      (let lp ((i 0) (acc 0))
+        (if (fx>= i wcap) acc
+          (let ((ws (vector-ref wvec i)))
+            (if (exact-window-slot? ws)
+              (using (w ws :- exact-window-slot)
+                (lp (fx+ i 1)
+                    (+ acc
+                       (if (f32vector? w.gate) (fx* (f32vector-length w.gate) 4) 0)
+                       (if (f32vector? w.up)   (fx* (f32vector-length w.up) 4) 0)
+                       (if (f32vector? w.down) (fx* (f32vector-length w.down) 4) 0))))
+              (lp (fx+ i 1) acc))))))))
+
+(def (physical-elastic-moe-exact-window-invalidate! (store : physical-elastic-moe-store)
+                                                    (layer : :fixnum) (eid : :fixnum)) => :fixnum
+  (using (st store :- physical-elastic-moe-store)
+    (let ((wvec st.exact-window-slots) (wcap st.exact-window-cap))
+      (let lp ((i 0) (n 0))
+        (if (fx>= i wcap) n
+          (let ((ws (vector-ref wvec i)))
+            (if (and (exact-window-slot? ws)
+                     (exact-window-slot-valid? ws)
+                     (or (fx< layer 0)
+                         (and (fx= (exact-window-slot-layer ws) layer)
+                              (fx= (exact-window-slot-eid ws) eid))))
+              (begin
+                (set! (exact-window-slot-valid? ws) #f)
+                (set! st.exact-window-invalidations (fx+ st.exact-window-invalidations 1))
+                (lp (fx+ i 1) (fx+ n 1)))
+              (lp (fx+ i 1) n))))))))
+
+(def (%exact-window-lookup (store : physical-elastic-moe-store) (sl : physical-expert-slab))
+  (using (st store :- physical-elastic-moe-store)
+    (using (s sl :- physical-expert-slab)
+      (if (or (fx<= st.exact-window-cap 0) (not s.seal-valid?))
+        #f
+        (let ((wvec st.exact-window-slots) (wcap st.exact-window-cap))
+          (let lp ((i 0))
+            (if (fx>= i wcap)
+              #f
+              (let ((ws (vector-ref wvec i)))
+                (if (and (exact-window-slot? ws)
+                         (exact-window-slot-valid? ws)
+                         (fx= (exact-window-slot-layer ws) s.layer)
+                         (fx= (exact-window-slot-eid ws) s.eid)
+                         (fx= (exact-window-slot-generation ws) s.generation)
+                         (= (exact-window-slot-seal-u64 ws) s.cold-seal-u64))
+                  (begin
+                    (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+                    (set! s.exact-access-count (fx+ s.exact-access-count 1))
+                    (set! (exact-window-slot-lru-tick ws) st.exact-window-tick)
+                    (set! (exact-window-slot-access-count ws) s.exact-access-count)
+                    (set! st.exact-window-hits (fx+ st.exact-window-hits 1))
+                    ws)
+                  (lp (fx+ i 1)))))))))))
+
+;; Scan-resistant frequency-guarded victim selection: fills empty/invalid slots
+;; first, and once full only replaces the coldest `(access-count, lru-tick)` slot
+;; when the candidate slab is strictly hotter (prevents Belady cross-layer thrash).
+(def (%exact-window-select-victim (store : physical-elastic-moe-store) (cand-freq : :fixnum))
+  (using (st store :- physical-elastic-moe-store)
+    (let ((wvec st.exact-window-slots) (wcap st.exact-window-cap))
+      (let lp ((i 0) (best-i -1) (best-freq 2147483647) (best-tick 2147483647))
+        (if (fx>= i wcap)
+          (if (and (fx>= best-i 0) (fx> cand-freq best-freq))
+            (vector-ref wvec best-i)
+            #f)
+          (let ((ws (vector-ref wvec i)))
+            (cond
+              ((not (exact-window-slot? ws))
+               (let* ((n1 (fxmax 1 (fx* st.moed st.hdim)))
+                      (n3 (fxmax 1 (fx* st.hdim st.moed)))
+                      (nw (make-exact-window-slot #f -1 -1 0 0 0 0
+                                                  (make-f32vector n1 0.0)
+                                                  (make-f32vector n1 0.0)
+                                                  (make-f32vector n3 0.0))))
+                 (vector-set! wvec i nw)
+                 nw))
+              ((not (exact-window-slot-valid? ws)) ws)
+              (else
+               (let ((wf (exact-window-slot-access-count ws))
+                     (wt (exact-window-slot-lru-tick ws)))
+                 (if (or (fx< wf best-freq)
+                         (and (fx= wf best-freq) (fx< wt best-tick)))
+                   (lp (fx+ i 1) i wf wt)
+                   (lp (fx+ i 1) best-i best-freq best-tick)))))))))))
+
 (def (create-physical-elastic-moe-store (n-layers : :fixnum) (n-experts : :fixnum)
                                         (hdim : :fixnum) (moed : :fixnum)
                                         eora-rank: (rk-opt #f) power-iters: (it-opt #f)
                                         ring-cap-bytes: (rcap-opt #f) backing-path: (bpath "")
                                         async-eora-demote?: (async-eora? #f)
+                                        exact-window-cap: (wcap-opt #f)
                                         proto: (proto PhysicalElasticMoeSlabProto.))
   => physical-elastic-moe-store
   (let* ((nl   (fxmax 1 n-layers)) (ne (fxmax 1 n-experts))
          (rk   (fxmax 0 (or rk-opt (:- (.@ proto default-eora-rank) :fixnum))))
          (its  (fxmax 1 (or it-opt (:- (.@ proto default-power-iters) :fixnum))))
          (rcap (fxmax 1024 (or rcap-opt (:- (.@ proto default-ring-cap-bytes) :fixnum))))
+         (wcap (fxmax 0 (or wcap-opt (:- (.@ proto default-exact-window-cap) :fixnum))))
          (ring (make-u8vector rcap 0))
          (dev  (if (and (string? bpath) (fx> (string-length bpath) 0)) (host-block-device-open bpath #t) #f))
          (n1   (fxmax 1 (fx* moed hdim)))
@@ -180,7 +291,7 @@
         (let ((svec (make-vector ne #f)))
           (let elp ((e 0))
             (when (fx< e ne)
-              (vector-set! svec e (make-physical-expert-slab l e 'cold-unloaded 0 #f #f #f #f #f #f 0 0 0 #t))
+              (vector-set! svec e (make-physical-expert-slab l e 'cold-unloaded 0 #f #f #f #f #f #f 0 0 0 #t 0))
               (elp (fx+ e 1))))
           (vector-set! lvec l svec))
         (llp (fx+ l 1))))
@@ -188,12 +299,18 @@
       proto nl ne hdim moed rk its rcap ring bpath dev 0 (and dev #t)
       lvec (make-f32vector (fxmax 1 rk) 0.0)
       (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0)
+      wcap (make-vector wcap #f) 0 0 0 0
       (and async-eora? #t) '() 0 0 0
       0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (physical-elastic-moe-store-close! (store : physical-elastic-moe-store)) => :void
   (using (st store :- physical-elastic-moe-store)
     (set! st.refinement-queue '())
+    (physical-elastic-moe-exact-window-invalidate! store -1 -1)
+    (let lp ((i 0))
+      (when (fx< i st.exact-window-cap)
+        (vector-set! st.exact-window-slots i #f)
+        (lp (fx+ i 1))))
     (when (and st.backing-open? st.backing-dev)
       (host-block-device-close! st.backing-dev)
       (set! st.backing-open? #f) (set! st.backing-dev #f)))
@@ -299,6 +416,7 @@
                   (%write-expert-cold-backing! store sl eg eu ed)
                   (set! (physical-expert-slab-tier sl) ti)
                   (set! (physical-expert-slab-generation sl) (fx+ (physical-expert-slab-generation sl) 1))
+                  (set! (physical-expert-slab-exact-access-count sl) 0)
                   (if (or (eq? ti 'base-core) (eq? ti 'hot-resident))
                     (begin (set! (physical-expert-slab-hot-gate sl) eg)
                            (set! (physical-expert-slab-hot-up sl)   eu)
@@ -308,13 +426,23 @@
                            (set! (physical-expert-slab-hot-down sl) #f))))
                 (elp (fx+ e 1)))))
           (llp (fx+ l 1))))
+      (physical-elastic-moe-exact-window-invalidate! store -1 -1)
       (set! (intent-moe-bank-physical-slab-store bank) store)
       (set! (intent-moe-bank-slab-transition-fn bank)
             (lambda (layer eid old-tier new-tier)
-              (physical-elastic-moe-transition-slot! store layer eid old-tier new-tier)))))
+              (physical-elastic-moe-transition-slot! store layer eid old-tier new-tier)))
+      (set! (intent-moe-bank-slab-prewave-refine-fn bank)
+            (lambda (regime)
+              (physical-elastic-moe-step-prewave-refinements! store regime)))))
   store)
 
-;; ── Two-Phase Non-Blocking Demotion & Generation-Guarded ABA Refinement ──────
+;; ── Two-Phase Non-Blocking Demotion & Autonomous Prewave Refinement ──────────
+
+(def (physical-elastic-moe-prewave-refinement-budget (regime : :symbol)) => :fixnum
+  (cond
+    ((eq? regime 'nominal)      2)
+    ((eq? regime 'coexist-trim) 1)
+    (else                       0)))
 
 (def (physical-elastic-moe-pending-refinements (store : physical-elastic-moe-store)) => :fixnum
   (length (physical-elastic-moe-store-refinement-queue store)))
@@ -353,6 +481,17 @@
                   (set! st.refinements-installed (fx+ st.refinements-installed 1))
                   'installed)))))))))
 
+(def (physical-elastic-moe-step-prewave-refinements! (store : physical-elastic-moe-store)
+                                                     (regime : :symbol)) => :fixnum
+  (let ((budget (physical-elastic-moe-prewave-refinement-budget regime)))
+    (let lp ((k 0) (ran 0))
+      (if (fx>= k budget)
+        ran
+        (let ((st (physical-elastic-moe-step-refinement! store)))
+          (if (eq? st 'empty)
+            ran
+            (lp (fx+ k 1) (fx+ ran 1))))))))
+
 (def (physical-elastic-moe-drain-refinements! (store : physical-elastic-moe-store)) => :fixnum
   (let lp ((n 0))
     (if (eq? (physical-elastic-moe-step-refinement! store) 'empty) n (lp (fx+ n 1)))))
@@ -367,6 +506,8 @@
         (using (s sl :- physical-expert-slab)
           (let ((before (physical-elastic-moe-slab-live-bytes sl)))
             (set! s.generation (fx+ s.generation 1))
+            (set! s.exact-access-count 0)
+            (physical-elastic-moe-exact-window-invalidate! store layer eid)
             (cond
               ((eq? new-tier 'q2-eora)
                (when (and (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))
@@ -451,7 +592,24 @@
        (buf-eora-u : :fixnum) (buf-eora-v : :fixnum)) => :fixnum
   (let ((plan (physical-elastic-moe-plan-gpu-dispatch store bank layer eid backend grammar-constrained?)))
     (elastic-slab-pack-gpu-dispatch-256b!
-      plan tape rec-idx pso-main pso-eora buf-weights buf-x buf-out buf-eora-u buf-eora-v)))
+      plan tape rec-idx pso-main pso-eora buf-weights buf-x buf-out buf-eora-u buf-eora-v
+      layer: layer eid: eid)))
+
+(def (physical-elastic-moe-pack-layer-tape-256b!
+       (store : physical-elastic-moe-store) (bank : intent-moe-bank)
+       (layer : :fixnum) (chosen-eids : :list) (backend : :symbol) (grammar-constrained? : :boolean)
+       (tape : :u8vector) (base-rec-idx : :fixnum) (max-records : :fixnum)
+       (pso-main : :fixnum) (pso-eora : :fixnum)
+       (buf-weights-fn : :procedure) (buf-x : :fixnum) (buf-out : :fixnum)
+       (buf-eora-u-fn : :procedure) (buf-eora-v-fn : :procedure))
+  => elastic-layer-moe-tape-receipt
+  (let ((plans (map (lambda (eid)
+                      (physical-elastic-moe-plan-gpu-dispatch
+                        store bank layer eid backend grammar-constrained?))
+                    chosen-eids)))
+    (elastic-slab-pack-layer-moe-tape-256b!
+      backend layer chosen-eids plans tape base-rec-idx max-records
+      pso-main pso-eora buf-weights-fn buf-x buf-out buf-eora-u-fn buf-eora-v-fn)))
 
 (def (%exec-exact-f32-expert! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
                               (xb : :f32vector) (gate-b : :f32vector) (up-b : :f32vector)
@@ -507,16 +665,49 @@
                (if (and (f32vector? s.hot-gate) (f32vector? s.hot-up) (f32vector? s.hot-down))
                  (%exec-exact-f32-expert! s.hot-gate s.hot-up s.hot-down
                                           xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn)
-                 (if (not (%read-expert-cold-into! store sl
-                                                   st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down))
-                   (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid)
-                   (%exec-exact-f32-expert! st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down
-                                            xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn)))
+                 (let ((hit (%exact-window-lookup store sl)))
+                   (if hit
+                     (using (w hit :- exact-window-slot)
+                       (%exec-exact-f32-expert! w.gate w.up w.down
+                                                xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))
+                     (begin
+                       (set! st.exact-window-misses (fx+ st.exact-window-misses 1))
+                       (set! s.exact-access-count (fx+ s.exact-access-count 1))
+                       (let ((vic (and (fx> st.exact-window-cap 0)
+                                       (%exact-window-select-victim store s.exact-access-count))))
+                         (if vic
+                           (using (v vic :- exact-window-slot)
+                             (set! v.valid? #f)
+                             (if (not (%read-expert-cold-into! store sl v.gate v.up v.down))
+                               (begin
+                                 (physical-elastic-moe-exact-window-invalidate! store layer eid)
+                                 (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid))
+                               (begin
+                                 (set! st.exact-window-tick (fx+ st.exact-window-tick 1))
+                                 (set! v.layer s.layer)
+                                 (set! v.eid s.eid)
+                                 (set! v.generation s.generation)
+                                 (set! v.seal-u64 s.cold-seal-u64)
+                                 (set! v.lru-tick st.exact-window-tick)
+                                 (set! v.access-count s.exact-access-count)
+                                 (set! v.valid? #t)
+                                 (%exec-exact-f32-expert! v.gate v.up v.down
+                                                          xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))))
+                           (if (not (%read-expert-cold-into! store sl
+                                                             st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down))
+                             (error "physical-elastic-moe-exec-expert!: cold direct-ring seal failure" layer eid)
+                             (%exec-exact-f32-expert! st.scratch-exact-gate st.scratch-exact-up st.scratch-exact-down
+                                                      xb gate-b up-b act-b tmp-o st.hdim st.moed act-fn))))))))
                'exact-fp32))))))))
 
 (def (physical-elastic-moe-store-stats (store : physical-elastic-moe-store)) => :list
   (using (st store :- physical-elastic-moe-store)
     (list (cons 'live-physical-bytes       (physical-elastic-moe-store-live-bytes store))
+          (cons 'exact-window-live-bytes   (physical-elastic-moe-exact-window-live-bytes store))
+          (cons 'exact-window-cap          st.exact-window-cap)
+          (cons 'exact-window-hits         st.exact-window-hits)
+          (cons 'exact-window-misses       st.exact-window-misses)
+          (cons 'exact-window-invalidations st.exact-window-invalidations)
           (cons 'ring-cap-bytes            st.ring-cap-bytes)
           (cons 'backing-size              st.backing-size)
           (cons 'q2-packs                  st.q2-packs)

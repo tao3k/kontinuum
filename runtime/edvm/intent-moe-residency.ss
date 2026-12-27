@@ -174,6 +174,7 @@
    (coexist-stream-fn     : :t)        ;; #f or `(lambda (chunk-bytes) ...)`
    (physical-slab-store   : :t)        ;; #f or physical-elastic-moe-store
    (slab-transition-fn    : :t)        ;; #f or `(lambda (layer eid old-tier new-tier) ...)`
+   (slab-prewave-refine-fn : :t)       ;; #f or `(lambda (regime) ...)`
    (epoch                 : :fixnum)
    (layers                : :vector)   ;; vector(n-layers) of vector(n-experts) of intent-moe-slot
    (predicted-by-layer    : :vector)   ;; vector(n-layers) of list of predicted expert IDs
@@ -275,7 +276,7 @@
         (llp (fx+ l 1))))
     (make-intent-moe-bank
       proto nl ne bc cap eb q2b eorb tb pt exact?
-      0 'read-only-status-audit 0 'idle 'nominal 3 #f #f #f #f 0
+      0 'read-only-status-audit 0 'idle 'nominal 3 #f #f #f #f #f 0
       lvec pvec
       0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 

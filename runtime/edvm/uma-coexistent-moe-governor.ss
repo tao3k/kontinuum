@@ -295,6 +295,7 @@
    (current-regime        : :symbol)
    (last-fg-floor-mib     : :fixnum)
    (last-target-mib       : :fixnum)
+   (last-target-bytes     : :integer)
    (active-ring-bytes     : :fixnum)
    (file-backed-delta     : :integer)
    (total-streamed-bytes  : :integer)
@@ -331,7 +332,7 @@
     (or rcap  (:- (.@ proto direct-io-ring-cap-bytes) :fixnum))
     nocache
     (or nhor  (:- (.@ proto nominal-lookahead-horizon) :fixnum))
-    'nominal 0 0 0 0 0 0 0 0 0 0 0 0 0))
+    'nominal 0 0 0 0 0 0 0 0 0 0 0 0 0 0))
 
 ;; `OCM-3`: Page-cache-neutral bounded direct I/O streaming accounting.
 (def (uma-coexist-stream-cold-direct! (gov : uma-coexist-governor) (chunk-bytes : :fixnum)) => :fixnum
@@ -437,19 +438,25 @@
              (cur-m   (:- (quotient (+ cur-b 1048575) 1048576) :fixnum))
              (base-m  (:- (quotient (+ base-b 1048575) 1048576) :fixnum))
              (max-m   (:- (quotient (+ max-b 1048575) 1048576) :fixnum))
+             (prev-reg g.current-regime)
              (tgt-m   (uma-coexist-target-budget-mib base-m cur-m max-m fg-fl avail regime))
              (tgt-b   (cond
                         ((and (integer? target-ovr) (>= target-ovr base-b)) target-ovr)
                         ((eq? regime 'coexist-trim)
-                         (max base-b (min (* tgt-m 1048576) (quotient (* cur-b 3) 4))))
+                         (if (and (eq? prev-reg 'coexist-trim) (> g.last-target-bytes 0))
+                           (max base-b (min (* tgt-m 1048576) g.last-target-bytes))
+                           (max base-b (min (* tgt-m 1048576) (quotient (* cur-b 3) 4)))))
                         ((eq? regime 'pressure-contract)
-                         (max base-b (min (* tgt-m 1048576) (quotient cur-b 2))))
+                         (if (and (eq? prev-reg 'pressure-contract) (> g.last-target-bytes 0))
+                           (max base-b (min (* tgt-m 1048576) g.last-target-bytes))
+                           (max base-b (min (* tgt-m 1048576) (quotient cur-b 2)))))
                         ((eq? regime 'critical-survival) base-b)
                         (else (max base-b (* tgt-m 1048576))))))
         (set! g.sync-calls (fx+ g.sync-calls 1))
         (set! g.current-regime regime)
         (set! g.last-fg-floor-mib fg-fl)
         (set! g.last-target-mib tgt-m)
+        (set! g.last-target-bytes (if (eq? regime 'nominal) 0 tgt-b))
         (set! b.coexist-regime regime)
         (set! b.lookahead-horizon (if (eq? regime 'nominal) g.nominal-horizon 0))
         (%ocm-tel! 0 1)
@@ -471,6 +478,10 @@
                    (%ocm-tel! 3 1)
                    ;; Critical survival: contract all non-Base-Core unpinned slots down to minimal floor
                    (%contract-bank-to-budget! gov bank tgt-b 2 #t)))))
+          ;; Autonomous opportunistic EoRA refinement when foreground is not actively yielding.
+          ;; Runs strictly bounded steps in `'nominal` / `'coexist-trim` and 0 under pressure/critical.
+          (when (and (= reclaimed 0) (procedure? b.slab-prewave-refine-fn))
+            (b.slab-prewave-refine-fn regime))
           (values regime tgt-m reclaimed))))))
 
 ;; Bind `gov` directly to `bank` so pre-wave inference and cold direct streams
