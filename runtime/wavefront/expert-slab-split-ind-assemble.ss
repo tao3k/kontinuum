@@ -25,6 +25,8 @@
                  single-cb-mode-b-block-outcome current-fused-lmhead-tail-tape)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state? pre-wired-pool-lookup-slot)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+                 coalesce-res-1cb-mode-bits)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-single-cb-mode-a-cert-admissible?
                  live-recurrent-split-single-cb-admissible?
@@ -240,9 +242,9 @@
                           (cmpk  (fxior (fxarithmetic-shift-left li 16)
                                         (fxior (fxarithmetic-shift-left (fxand kmin 255) 8)
                                                (fxior (fxarithmetic-shift-left (fxand root-b 63) 2)
-                                                      (if (and (fx> (graph-tape-encoder-shortlist-len enc) 0)
-                                                               (fx< fl-root-q16 52429))
-                                                        1 0))))))
+                                                      (coalesce-res-1cb-mode-bits
+                                                        (graph-tape-encoder-shortlist-len enc)
+                                                        fl-root-q16))))))
                       (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (expert-slab-split-ind-table-pso-coal-1cb tbl) 1 1 1 128 1 1
                         (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-ids) (list 3 h-tw)
                               (list 4 h-bkt) (list 5 h-bkv) (list 6 h-mf))
@@ -526,7 +528,7 @@
   (let ((n    (u32vector-length fl-v))
         (kmin (fxmax 1 (fxmin K kmin-root))))
     (if use-gg?
-      (let ((sl-bit (if (and (fx> sl-len 0) (fx< fl-root-q16 52429)) 1 0)))
+      (let ((sl-bit (coalesce-res-1cb-mode-bits sl-len fl-root-q16)))
         (do ((j 0 (fx+ j 1))) ((fx>= j n))
           (let* ((boff (u32vector-ref fl-v j))
                  (old  (u8-ref-u32-le u (fx+ boff 200)))

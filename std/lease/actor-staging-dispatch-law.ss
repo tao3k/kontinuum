@@ -48,7 +48,10 @@
   split-ind-prefill-harvest-admissible?
   handoff-free-slot-safe?
   graded-corouter-la-admissible?
-  direct-us-sample-admissible?)
+  direct-us-sample-admissible?
+  quiescent-post-turn-promote-cap
+  coalesce-res-1cb-mode-bits
+  persistent-shortlist-buf-reusable?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -390,3 +393,28 @@
 (def (direct-us-sample-admissible?
        (cold-tape? : :boolean) (w-us : :fixnum) (max-wave-us : :fixnum := 180000)) => :boolean
   (and (not cold-tape?) (fx>= w-us 1) (fx<= w-us max-wave-us)))
+
+;; Preemptible post-turn quiescent replacement cap (`PreemptibleQuiescentAndAdaptiveGrammarLaw.lean`):
+;; yields immediately (`0`) whenever any active turn is present, and bounds Over-RAM
+;; turn-boundary replacement fanout to `<= 2` per layer so incoming turns preempt cleanly.
+(def (quiescent-post-turn-promote-cap
+       (active-turns : :fixnum) (over-ram? : :boolean) (raw-cap : :fixnum)) => :fixnum
+  (cond
+    ((fx> active-turns 0) 0)
+    (over-ram?            (fxmax 0 (fxmin raw-cap 2)))
+    (else                 (fxmax 0 raw-cap))))
+
+;; Mode flag for `mg_moe_coalesce_res_1cb` `meta_pack`
+;; (`PreemptibleQuiescentAndAdaptiveGrammarLaw.lean`):
+;;   - `1` (`sl_c4`): closed-set shortlist under `BoundedKl` (`fl < 52429`, `sl-len > 0`)
+;;   - `0`:           short prompts (preserves 50%-mass prompt KV fidelity & Tier-2 topic
+;;                    pre-warming), `ArgmaxInvariant` (`>= 52429`), and `ZeroUlpExact` (`>= 65536`).
+(def (coalesce-res-1cb-mode-bits
+       (shortlist-len : :fixnum) (fl-root-q16 : :fixnum)) => :fixnum
+  (if (and (fx> shortlist-len 0) (fx< fl-root-q16 52429)) 1 0))
+
+;; Monotonic persistent shortlist buffer reuse guard (`PreemptibleQuiescentAndAdaptiveGrammarLaw.lean`):
+;; preserves stable `shortlist-buf-id` across hops/turns so `sb-cache` keys never thrash.
+(def (persistent-shortlist-buf-reusable?
+       (buf-id : :fixnum) (cur-cap : :fixnum) (need-len : :fixnum)) => :boolean
+  (and (fx>= buf-id 0) (fx> need-len 0) (fx>= cur-cap need-len)))

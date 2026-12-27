@@ -25,10 +25,12 @@
 (export
   streaming-ast-draft-admissible?
   streaming-ast-grafted-total-nodes
+  ast-cross-phase-spine-tip-admissible?
   (struct-out streaming-ast-drafter)
   create-streaming-ast-drafter
   streaming-ast-drafter-reset!
   streaming-ast-drafter-begin-turn!
+  streaming-ast-drafter-seed-prompt!
   streaming-ast-drafter-in-code?
   streaming-ast-drafter-delim-depth
   streaming-ast-drafter-observe-token!
@@ -49,6 +51,13 @@
 (def (streaming-ast-grafted-total-nodes
        (df-nodes : :fixnum) (ast-cand-len : :fixnum) (df-cap : :fixnum)) => :fixnum
   (fxmin df-cap (fx+ df-nodes (if (fx> ast-cand-len 0) (fx- ast-cand-len 1) 0))))
+
+;; Cross-phase linear spine-tip extension guard (`PreemptibleQuiescentAndAdaptiveGrammarLaw.lean`):
+;; permits `>= 2`-token pair continuations from prompt/think/code tables strictly on linear
+;; spines (`branches = 0`, `gdn-ro = 1`) bounded by `budget >= 2`.
+(def (ast-cross-phase-spine-tip-admissible?
+       (prev-tok : :fixnum) (tip-tok : :fixnum) (chain-len : :fixnum) (budget : :fixnum)) => :boolean
+  (and (fx>= prev-tok 0) (fx>= tip-tok 0) (fx>= chain-len 2) (fx>= budget 2)))
 
 ;; ============================================================================
 ;; 2. Multi-Scope Incremental Code-AST, Indentation & Delimiter-Stack Drafter
@@ -134,6 +143,35 @@
     (set! s.last-line-col? #f)
     (set! s.indent-tok -1))
   (void))
+
+;; Bounded prompt-token seeding (`PreemptibleQuiescentAndAdaptiveGrammarLaw.lean`):
+;; indexes up to `min(max-toks, 256)` trailing prompt tokens into `think-table` and
+;; `sym-table` for zero-GPU spine-tip continuations across code and open JSON spans,
+;; then resets transient lexical ring/fence/delimiter state so turn entry starts clean.
+(def (streaming-ast-drafter-seed-prompt!
+       (d : streaming-ast-drafter) (toks : :list) (max-toks : :fixnum := 256)) => :fixnum
+  (using (s d :- streaming-ast-drafter)
+    (let* ((cap   (fxmax 0 (fxmin max-toks 256)))
+           (n     (length toks))
+           (dropn (fxmax 0 (fx- n cap)))
+           (tail  (let dlp ((xs toks) (k dropn))
+                    (if (or (fx<= k 0) (null? xs)) xs (dlp (cdr xs) (fx- k 1)))))
+           (seeded 0))
+      (set! s.ring-len 0)
+      (set! s.prev-tok -1)
+      (let lp ((xs tail))
+        (when (pair? xs)
+          (let ((tid (car xs)))
+            (when (and (fixnum? tid) (fx>= tid 0))
+              (%ast-record-into-table! s.think-table s.tok-ring s.ring-len tid)
+              (%ast-record-sym-chain! s.sym-table s.tok-ring s.ring-len tid)
+              (%ast-push-ring! s tid)
+              (set! seeded (fx+ seeded 1))))
+          (lp (cdr xs))))
+      ;; Preserve strict turn lexical isolation (`in-fence? = #f`, `direct-code? = #f`, `delim-stack = '()`).
+      (set! s.ring-len 0)
+      (set! s.prev-tok -1)
+      seeded)))
 
 (def (streaming-ast-drafter-in-code? (d : streaming-ast-drafter)) => :boolean
   (using (s d :- streaming-ast-drafter)
@@ -297,7 +335,8 @@
 ;; (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean` Section 3).
 (def (%ast-collect-multihop (s : streaming-ast-drafter)
                             (p0 : :fixnum) (c0 : :fixnum)
-                            (budget : :fixnum) (in-code? : :boolean))
+                            (budget : :fixnum) (in-code? : :boolean)
+                            (allow-think2? : :boolean := #f))
   (if (or (fx< budget 2) (fx< c0 0))
     (values #f 0 #f)
     (let* ((out    (make-s32vector budget 0))
@@ -311,10 +350,11 @@
                  (c2    (and pk (not (s32vector? c1)) (hash-get s.think-table pk)))
                  (c3    (and in-code? (not (s32vector? c1)) (not (s32vector? c2))
                              (hash-get s.sym-table c)))
+                 (min-t (if allow-think2? 2 3))
                  (chain (cond
                           ((s32vector? c1) (set! exact? #t) c1)
                           ((and in-code? (s32vector? c2)) (set! exact? #t) c2)
-                          ((and (s32vector? c2) (fx>= (s32vector-length (:- c2 :s32vector)) 3)) c2)
+                          ((and (s32vector? c2) (fx>= (s32vector-length (:- c2 :s32vector)) min-t)) c2)
                           ((s32vector? c3) c3)
                           (else #f))))
             (if (not (s32vector? chain))
@@ -376,8 +416,8 @@
                        (fxmin +ast-max-chain+ max-add))))
       (if (or (fx< prev-tok 0) (fx< tip-tok 0) (fx< bud 2))
         (values #f 0 0 in-code?)
-        (let-values (((ov olen _ex?) (%ast-collect-multihop s prev-tok tip-tok bud in-code?)))
-          (if (and (s32vector? ov) (fx>= olen 2))
+        (let-values (((ov olen _ex?) (%ast-collect-multihop s prev-tok tip-tok bud in-code? #t)))
+          (if (and (s32vector? ov) (ast-cross-phase-spine-tip-admissible? prev-tok tip-tok olen bud))
             (let ((out (make-s32vector olen 0)))
               (do ((i 0 (fx+ i 1))) ((fx>= i olen))
                 (s32vector-set! out i (s32vector-ref ov i)))
@@ -492,6 +532,7 @@
   create:              create-streaming-ast-drafter
   reset!:              streaming-ast-drafter-reset!
   begin-turn!:         streaming-ast-drafter-begin-turn!
+  seed-prompt!:        streaming-ast-drafter-seed-prompt!
   observe-token!:      streaming-ast-drafter-observe-token!
   propose!:            streaming-ast-drafter-propose!
   propose-from-pair!:  streaming-ast-drafter-propose-from-pair!

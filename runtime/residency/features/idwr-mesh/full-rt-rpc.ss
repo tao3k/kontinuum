@@ -688,7 +688,8 @@
                                                  (%feat idwr-nodecode-collapse run-stream!
                                                    rt prog bk strat-nm first-in-tok max-toks temp seed
                                                    emit-text-str! emit-token! flush-wave!
-                                                   (full-rt-wave-session-make-open-span-runner rt prog temp)))
+                                                   (full-rt-wave-session-make-open-span-runner
+                                                     rt prog temp (full-rt-worker-ctx-c4-stack st))))
                                                 (use-span?
                                                  (let-values (((tsum sp-brk?) (%feat idwr-span-stream run-span-first-stream! st bk conn seq +op-idwr-full-stream+ +stream-status-token+ %enc-frame %write-frame+payload! wave-buf-a out-u8 rss0 (.@ host step-cnt-box) max-toks temp seed)))
                                                    (when sp-brk? (atomic-box-set! broken? #t)) tsum))

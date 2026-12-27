@@ -20,8 +20,10 @@
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state? pre-wired-pool-state-cap-per-layer)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-set-live-entropy-mbits!
                  pre-wired-expert-slab-driver-dense-bytes
                  pre-wired-expert-slab-driver-layers
                  pre-wired-expert-slab-driver-pool
@@ -504,7 +506,7 @@
 ;; Greedy Open-Span Speculative Runner:
 ;; returns a typed `OpenSpanRunnerIface` backed by the warm persistent `EpistemicWaveSession`
 ;; for BOTH pure-attention + DFlash AND recurrent GDN + native MTP.
-(def (full-rt-wave-session-make-open-span-runner rt prog (temp : :flonum))
+(def (full-rt-wave-session-make-open-span-runner rt prog (temp : :flonum) (c4-opt #f))
   (let* ((temp-milli (inexact->exact (round (fl* (flmax 0.0 temp) 1000.0))))
          (has-rec?   (and (gpu-prog-has-recurrent? prog) #t))
          (has-df?    (and (full-rt-wave-session-dflash-active? prog) #t))
@@ -515,6 +517,12 @@
       (let* ((jl     (.@ FullRtWorkerFeatures. jacobi-lookahead))
              (sir    (.@ FullRtWorkerFeatures. structured-ir-core))
              (ast-d  ((.@ sir create-streaming-ast-drafter)))
+             (ast-seed! (.@ sir streaming-ast-seed-prompt!))
+             (ast-obs!  (.@ sir streaming-ast-observe-token!))
+             (tok-piece-fn (%make-rt-tok-piece-str-fn rt))
+             (sens   (and (c4-rewriter-stack? c4-opt)
+                          (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
+             (pdrv   (pre-wired-expert-slab-driver-for-prog prog))
              (tenc   (and (vector? rt) (fx> (vector-length rt) 14) (vector-ref rt 14)))
              (ws     (and tenc (full-rt-wave-session-ensure! prog tenc #f (model-session-eos-ids rt) rt)))
              (df     (and has-df? (full-rt-dflash-cache-ref prog)))
@@ -535,10 +543,13 @@
                    (last-w-pos0 0))
                (make-closure-open-span-runner-iface
                  ;; `init-prompt!`: eager turn-entry grounding BEFORE structural prefix overwrites `tap_mh_f16`.
+                 ;; Resets stale preceding-turn entropy (`-1`) and seeds `StreamingAstDrafter` with prompt tokens!
                  (lambda ()
                    (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
                      (set! inited? #t)
                      (set! last-w-pos0 p0)
+                     (when (pre-wired-expert-slab-driver? pdrv)
+                       (pre-wired-expert-slab-driver-set-live-entropy-mbits! pdrv -1))
                      ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)
                      ((.@ jl pb-set-post-close-ban-toks!) ws '())
                      ((.@ jl pb-set-eos-exclude-toks!) ws (model-session-eos-ids rt))
@@ -549,6 +560,7 @@
                      (beg! ws)
                      (let ((pids (model-session-last-prompt-ids rt)))
                        (when (pair? pids)
+                         (ast-seed! ast-d pids 256)
                          ((.@ jl pb-seed-tokens-async!) ws pids)
                          (when df-ok? ((.@ jl dflash-refresh-frspec!) df pids))))
                      (when df-ok? (rb! df p0) (sync! df))
@@ -642,6 +654,15 @@
                              (let ((rem (fxmax 1 (fxmin 16 (fx- max-n em)))))
                                (set! last-w-pos0 (:- (gpu-prog-pos prog) :fixnum))
                                (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
+                                 (when (and (fx> n-acc 0) (logit-entropy-sensor? sens))
+                                   (let-values (((fresh? _mx sh _mm) (logit-entropy-sensor-poll-wave! sens n-acc)))
+                                     (when fresh?
+                                       (let ((hm (silicon-entropy-sanitize-mbits
+                                                   (flfinite? sh)
+                                                   (inexact->exact (round (fl* sh 1000.0))))))
+                                         (when egov (entropy-governor-observe-silicon-entropy! egov sh))
+                                         (when (pre-wired-expert-slab-driver? pdrv)
+                                           (pre-wired-expert-slab-driver-set-live-entropy-mbits! pdrv hm))))))
                                  (if (or (fx<= n-acc 0) (fx> nanf 0))
                                    (begin
                                      (fls! ws)
@@ -650,10 +671,16 @@
                                    (begin
                                      (let feed ((i 0))
                                        (when (fx< i n-acc)
-                                         (if (stop?-fn)
-                                           (when (procedure? on-extra-tok!-opt)
-                                             (on-extra-tok!-opt (s32vector-ref acc i)))
-                                           (on-tok! (s32vector-ref acc i)))
+                                         (let ((tid (s32vector-ref acc i)))
+                                           (if (stop?-fn)
+                                             (when (procedure? on-extra-tok!-opt)
+                                               (on-extra-tok!-opt tid))
+                                             (begin
+                                               (on-tok! tid)
+                                               (when tok-piece-fn
+                                                 (let ((pc (tok-piece-fn tid)))
+                                                   (when (and (string? pc) (fx> (string-length pc) 0))
+                                                     (ast-obs! ast-d tid pc)))))))
                                          (feed (fx+ i 1))))
                                      (flush-wave!)
                                      (if (stop?-fn)

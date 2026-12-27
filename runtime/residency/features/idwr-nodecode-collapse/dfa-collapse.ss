@@ -165,11 +165,11 @@
     (let lp ((i 0) (st -1) (acc '())) => :list
       (cond
         ((fx>= i n)
-         (reverse (if (and (fx>= st 0) (fx>= (fx- n st) 4)) (cons (substring s st n) acc) acc)))
+         (reverse (if (and (fx>= st 0) (fx>= (fx- n st) 3)) (cons (substring s st n) acc) acc)))
         ((let ((c (string-ref s i))) (or (char-alphabetic? c) (char-numeric? c)))
          (lp (fx+ i 1) (if (fx< st 0) i st) acc))
         (else
-         (lp (fx+ i 1) -1 (if (and (fx>= st 0) (fx>= (fx- i st) 4)) (cons (substring s st i) acc) acc)))))))
+         (lp (fx+ i 1) -1 (if (and (fx>= st 0) (fx>= (fx- i st) 3)) (cons (substring s st i) acc) acc)))))))
 
 ;; Zero-GPU prompt-grounded & prefix-prior enum guesser (`SG-6a` + `SG-8b`):
 ;;   1. Normalized phrase containment (`_` / `-` -> space, e.g. `binary_search` <-> `binary search`).
@@ -190,18 +190,19 @@
               (:- (car xs) :string))
              (else (lp (cdr xs))))))
     (and (fx> (string-length prompt-compact) 0)
-         (let ((hits
-                 (let lp ((xs lits) (acc '()))
-                   (if (null? xs)
-                     acc
-                     (let* ((core  (%strip-quotes (:- (car xs) :string)))
-                            (stems (%split-stems (%str-downcase core)))
-                            (m?    (let chk ((ss stems))
-                                     (and (pair? ss)
-                                          (or (%str-contains-ci? prompt-compact (car ss))
-                                              (chk (cdr ss)))))))
-                       (lp (cdr xs) (if m? (cons (:- (car xs) :string) acc) acc)))))))
-           (and (pair? hits) (null? (cdr hits)) (car hits))))
+         (let lp ((xs lits) (best #f) (best-sc 0) (tied? #f))
+           (if (null? xs)
+             (and (not tied?) (fx> best-sc 0) best)
+             (let* ((lit   (:- (car xs) :string))
+                    (stems (%split-stems (%str-downcase (%strip-quotes lit))))
+                    (sc    (let chk ((ss stems) (s 0))
+                             (if (null? ss) s
+                               (let ((st (:- (car ss) :string)))
+                                 (chk (cdr ss) (if (%str-contains-ci? prompt-compact st) (fx+ s (string-length st)) s)))))))
+               (cond
+                 ((fx> sc best-sc) (lp (cdr xs) lit sc #f))
+                 ((and (fx> sc 0) (fx= sc best-sc)) (lp (cdr xs) best best-sc #t))
+                 (else (lp (cdr xs) best best-sc tied?)))))))
     (%dfa-lookup-field-prior prior-pfx sid lits)))
 
 ;; `SG-6a` + `SG-8b`: Shortlist-Fused Multi-Field Speculative Verification in ONE `B <= fused-cap`

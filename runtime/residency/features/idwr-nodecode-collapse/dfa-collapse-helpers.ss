@@ -6,6 +6,7 @@
 (import :std/sync/atomic
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-try-set-once!)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law persistent-shortlist-buf-reusable?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
                  ecc-prob-bp->risk-lcb-mnats ecc-shortlist-stride-padded-len)
@@ -199,26 +200,26 @@
   (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
     (if (or (not (graph-tape-encoder? tenc))
             (not (pre-wired-expert-slab-driver? pdrv))
-            (not (pre-wired-expert-slab-driver-inram-strided? pdrv))
             (fx< vocab 64))
       0
       (let* ((sl-cap (fxmin vocab (fx* +nvpr-max-shortlist-branch+ 16)))
              (sl-buf (%dfa-ensure-shortlist-buf! prog sl-cap)))
-        (if (fx< sl-buf 0)
-          0
-          (let ((tot 0))
-            (dynamic-wind
-              (lambda () (graph-tape-set-shortlist! tenc sl-buf 64))
-              (lambda ()
-                ;; Lean `SG-8e`: prewarm `lm-off = B - 1` fused forced-prefix shortlist tapes (`B = 4, 8, 16`)
-                (for-each
-                  (lambda (bw)
-                    (parameterize ((current-fused-prefill-spine-row (fx- bw 1)))
-                      (set! tot (fx+ tot (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                                           pdrv tenc (list bw) '(64))))))
-                  '(4 8 16)))
-              (lambda () (graph-tape-clear-shortlist! tenc)))
-            tot))))))
+        (cond
+          ((fx< sl-buf 0) 0)
+          ((not (pre-wired-expert-slab-driver-inram-strided? pdrv)) 1)
+          (else
+           (let ((tot 0))
+             (dynamic-wind
+               (lambda () (graph-tape-set-shortlist! tenc sl-buf 64))
+               (lambda ()
+                 (for-each
+                   (lambda (bw)
+                     (parameterize ((current-fused-prefill-spine-row (fx- bw 1)))
+                       (set! tot (fx+ tot (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                            pdrv tenc (list bw) '(64))))))
+                   '(4 8 16)))
+               (lambda () (graph-tape-clear-shortlist! tenc)))
+             tot)))))))
 
 ;; Lock-free POO/concurrent memoization of BPE literal encodings per runtime `rt`
 ;; (`SG-1`: eliminates repeated per-request `model-session-encode-text` on forced keys & enums).
@@ -236,12 +237,15 @@
         (if (list? toks) toks '())))))
 
 (def (%dfa-ensure-shortlist-buf! prog (sl-cap : :fixnum)) => :fixnum
-  (let ((cur (concurrent-table-ref +dfa-shortlist-buf-cache+ prog #f)))
-    (if (and (pair? cur) (fx>= (car cur) 0) (fx>= (cdr cur) sl-cap))
-      (car cur)
+  (let* ((cur  (concurrent-table-ref +dfa-shortlist-buf-cache+ prog #f))
+         (bid0 (if (pair? cur) (:- (car cur) :fixnum) -1))
+         (cap0 (if (pair? cur) (:- (cdr cur) :fixnum) 0)))
+    (if (persistent-shortlist-buf-reusable? bid0 cap0 sl-cap)
+      bid0
       (let ((bid (gpu-prog-alloc-raw-buf! prog (fx* (fxmax 16 sl-cap) 4) 0)))
         (when (fx>= bid 0)
-          (concurrent-table-set! +dfa-shortlist-buf-cache+ prog (cons bid sl-cap)))
+          (concurrent-table-set! +dfa-shortlist-buf-cache+ prog (cons bid sl-cap))
+          (when (fx>= bid0 0) (gpu-prog-free-buf! prog bid0)))
         bid))))
 
 (def (slot-dfa-collapse-stats)

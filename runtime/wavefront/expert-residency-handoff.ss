@@ -257,6 +257,7 @@
                              (set! (pre-wired-transient-staging-handoff-fills stg)
                                (fx+ (pre-wired-transient-staging-handoff-fills stg) 1))))
                           ((and (or allow-sw? armed?)
+                                (fx>= live-n lcap)
                                 (fx< swaps eff-max-sw)
                                 (overram-handoff-swap-admissible? over? shortlist-len live-n lcap tot-phv hits min-hits))
                            (let-values (((vic vf vhalo?)

@@ -41,6 +41,10 @@
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-quiescent-promote!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/layer-residency-pipeline
+                 current-silence-warm-yield?-fn)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+                 quiescent-post-turn-promote-cap)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
@@ -280,13 +284,18 @@
                   (let-values (((swp prs) (full-rt-live-swap-pressure)))
                     (let ((af (full-rt-live-arena-floor-mb)))
                       (%qfeat idwr-span-stream upgrade-arena-locked! st 0 (full-rt-live-avail-ram-mb) af swp prs (full-rt-slot-skip-certified-super32? prog))
-                      (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog))
-                            (ap     (active-idwr-runtime-module-plan)))
+                      (let* ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog))
+                             (ap     (active-idwr-runtime-module-plan))
+                             (qcap   (quiescent-post-turn-promote-cap
+                                       (atomic-fxbox-ref active-turns-box (memory-order acquire))
+                                       #t 4)))
                         (when (and pdrv-q
+                                   (fx> qcap 0)
                                    (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
                                    (and ap (idwr-plan-overram-quiescent-residency? ap))
                                    (wave-gov-quiescent-promote-admissible? #t 0 prs))
-                          (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
+                          (parameterize ((current-silence-warm-yield?-fn yielded?))
+                            (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q qcap))))
                       (unless (or (pre-wired-expert-slab-driver-for-prog prog)
                                   (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
                         (%qfeat idwr-span-stream resume-weight-wiring-locked! st

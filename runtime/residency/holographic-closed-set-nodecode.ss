@@ -15,7 +15,9 @@
 ;;;
 ;;; Strict boundaries: ZERO C/FFI imports, ZERO raw mutexes, `unwind-protect` GPU buffer cleanup.
 
-(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law persistent-shortlist-buf-reusable?)
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
@@ -47,6 +49,23 @@
   nd3-execute-coalesced-closed-set-batch!)
 
 (def +mg-op-lm-head-argmax+ 20)
+(def +nd-shortlist-buf-cache+ (make-concurrent-table 8 eq? eq?-hash))
+
+;; Reuse a monotonic persistent shortlist buffer per `prog` so `shortlist-buf-id` stays
+;; constant across hops and `sb-cache` keys never churn on per-hop alloc/free.
+(def (%nd-ensure-shortlist-buf! prog (need-len : :fixnum)) => :fixnum
+  (let* ((cur  (concurrent-table-ref +nd-shortlist-buf-cache+ prog #f))
+         (bid0 (if (pair? cur) (:- (car cur) :fixnum) -1))
+         (cap0 (if (pair? cur) (:- (cdr cur) :fixnum) 0)))
+    (if (persistent-shortlist-buf-reusable? bid0 cap0 need-len)
+      bid0
+      (let* ((alloc-len (fxmax 1024 need-len))
+             (nbid      (gpu-prog-alloc-raw-buf! prog (fx* alloc-len 4) 0)))
+        (when (fx>= nbid 0)
+          (concurrent-table-set! +nd-shortlist-buf-cache+ prog (cons nbid alloc-len))
+          (when (fx>= bid0 0)
+            (gpu-prog-free-buf! prog bid0)))
+        nbid))))
 
 (defstruct nd-closed-set-result
   ((collapsed?       : :boolean)
@@ -171,7 +190,7 @@
              (out-v  (make-s32vector B -1))
              (st4    (make-u32vector 4 0))
              (logits (make-f32vector cnt 0.0))
-             (sl-buf (gpu-prog-alloc-raw-buf! prog (fx* v-sh 4) 0)))
+             (sl-buf (%nd-ensure-shortlist-buf! prog v-sh)))
         (if (fx< sl-buf 0)
           (values #f -1 0 0)
           (begin
@@ -186,33 +205,31 @@
             (let ((old-b (graph-tape-encoder-shortlist-buf-id tenc))
                   (old-l (graph-tape-encoder-shortlist-len tenc))
                   (fpl   (fx- B 1)))
-              (unwind-protect
-                (dynamic-wind
-                  (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
-                  (lambda ()
-                    (let* ((run-fn
-                             (lambda ()
-                               (parameterize ((current-fused-prefill-spine-row (if (fx> fpl 0) fpl -1)))
-                                 (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
-                                        (r0   (gpu-prog-begin-wave! prog tok-v B 0 #f))
-                                        (tk   (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops B pos0 1 0) -1))
-                                        (r1   (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
-                                   (gpu-prog-release-tickets! prog)
-                                   (if (fx= r1 0) (gpu-prog-end-wave! prog B 1 0 out-v st4) -1)))))
-                           (rc (if (eq? cert ZeroUlpExactCert.)
-                                 (with-six-law-oopp-context
-                                   run-fn
-                                   verify-track: +six-law-track-flat-strict-zero-ulp+
-                                   capturing-emmu-slab?: #t)
-                                 (run-fn))))
-                      (if (or (not (fx= rc 0)) (fx> (u32vector-ref st4 0) 0))
-                        (values #f -1 0 0)
-                        (begin
-                          (gpu-prog-read-f32! prog b2 0 logits cnt)
-                          (let-values (((wi wb rb) (%logits->winner-bp logits cnt)))
-                            (values #t (:- (list-ref tok-list wi) :fixnum) wb (fxmax 0 (fx- wb rb))))))))
-                  (lambda () (graph-tape-set-shortlist! tenc old-b old-l)))
-                (gpu-prog-free-buf! prog sl-buf)))))))))
+              (dynamic-wind
+                (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
+                (lambda ()
+                  (let* ((run-fn
+                           (lambda ()
+                             (parameterize ((current-fused-prefill-spine-row (if (fx> fpl 0) fpl -1)))
+                               (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
+                                      (r0   (gpu-prog-begin-wave! prog tok-v B 0 #f))
+                                      (tk   (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops B pos0 1 0) -1))
+                                      (r1   (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                                 (gpu-prog-release-tickets! prog)
+                                 (if (fx= r1 0) (gpu-prog-end-wave! prog B 1 0 out-v st4) -1)))))
+                         (rc (if (eq? cert ZeroUlpExactCert.)
+                               (with-six-law-oopp-context
+                                 run-fn
+                                 verify-track: +six-law-track-flat-strict-zero-ulp+
+                                 capturing-emmu-slab?: #t)
+                               (run-fn))))
+                    (if (or (not (fx= rc 0)) (fx> (u32vector-ref st4 0) 0))
+                      (values #f -1 0 0)
+                      (begin
+                        (gpu-prog-read-f32! prog b2 0 logits cnt)
+                        (let-values (((wi wb rb) (%logits->winner-bp logits cnt)))
+                          (values #t (:- (list-ref tok-list wi) :fixnum) wb (fxmax 0 (fx- wb rb))))))))
+                (lambda () (graph-tape-set-shortlist! tenc old-b old-l))))))))))
 
 ;; Execute `ND-1c` Closed-Set `K = 0` No-Decode over a mounted `KONTGAR1` focal causal cut.
 (def (nd-execute-closed-set-collapse!
@@ -416,7 +433,7 @@
                          (out-v    (make-s32vector b-tot -1))
                          (st4      (make-u32vector 4 0))
                          (all-lg   (make-f32vector (fx* lmB cnt-u) 0.0))
-                         (sl-buf   (gpu-prog-alloc-raw-buf! prog (fx* v-sh 4) 0)))
+                         (sl-buf   (%nd-ensure-shortlist-buf! prog v-sh)))
                     (if (fx< sl-buf 0)
                       (values #f '())
                       (begin
@@ -430,100 +447,98 @@
                         (gpu-prog-ensure-batch-capacity! prog b-tot)
                         (let ((old-b (graph-tape-encoder-shortlist-buf-id tenc))
                               (old-l (graph-tape-encoder-shortlist-len tenc)))
-                          (unwind-protect
-                            (dynamic-wind
-                              (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
-                              (lambda ()
-                                (let* ((run-fn
-                                         (lambda ()
-                                           (when preadv?
-                                             (let ((head-toks (%take-n shared-pfx (fx- p-len 1))))
-                                               (model-session-prefill-delta! sess (%list->s32 head-toks) eff-pos0)))
-                                           (parameterize ((current-fused-prefill-spine-row min-sp)
-                                                          (current-nd3-spine-mask smask))
-                                             (let* ((r0 (gpu-prog-begin-wave!
-                                                          prog (emmu-kv-tree-state-eff-tokens st)
-                                                          b-tot 0 (emmu-kv-tree-state-plan-u8 st)))
-                                                    (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops b-tot eff-pos0 1 0) -1))
-                                                    (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
-                                               (gpu-prog-release-tickets! prog)
-                                               (if (fx= r1 0) (gpu-prog-end-wave! prog b-tot 1 0 out-v st4) -1)))))
-                                       (rc (if (eq? cert ZeroUlpExactCert.)
-                                             (with-six-law-oopp-context
-                                               run-fn
-                                               verify-track: +six-law-track-flat-strict-zero-ulp+
-                                               capturing-emmu-slab?: #t)
-                                             (run-fn))))
-                                  (gpu-prog-set-pos! prog pos0)
-                                  (if (or (not (fx= rc 0)) (fx> (u32vector-ref st4 0) 0))
-                                    (values #f '())
-                                    (begin
-                                      (gpu-prog-read-f32! prog b2 0 all-lg (fx* lmB cnt-u))
-                                      (let* ((wave-ms (flmax 0.001 (fl- (%now-ms) t0)))
-                                             (per-ms  (fl/ wave-ms (exact->inexact n-holes)))
-                                             (eff-mr  (fxmin +nd-max-risk-lcb-mnats+ (fxmax 0 max-risk-mnats))))
-                                        (let res-lp ((ps prepared) (hi2 0) (acc-r 0) (out-acc '()))
-                                          (if (null? ps)
-                                            (values #t (reverse out-acc))
-                                            (let* ((pv    (car ps))
-                                                   (hid   (:- (vector-ref pv 0) :symbol))
-                                                   (qtoks (:- (vector-ref pv 1) :list))
-                                                   (cstrs (:- (vector-ref pv 2) :list))
-                                                   (al1   (:- (vector-ref pv 6) :list))
-                                                   (fts   (:- (vector-ref pv 7) :list))
-                                                   (n-f   (length fts))
-                                                   (sp-h  (s32vector-ref spines hi2))
-                                                   (rbase (fx* (fx- sp-h min-sp) cnt-u))
-                                                   (h-lg  (make-f32vector n-f 0.0)))
-                                              (let cp ((j 0) (fs fts))
-                                                (when (pair? fs)
-                                                  (let ((ui (%index-of-fixnum union-toks (:- (car fs) :fixnum))))
-                                                    (f32vector-set! h-lg j (if (fx>= ui 0) (f32vector-ref all-lg (fx+ rbase ui)) -1.0e30)))
-                                                  (cp (fx+ j 1) (cdr fs))))
-                                              (let-values (((wi wb rb) (%logits->winner-bp h-lg n-f)))
-                                                (let* ((win-tid (:- (list-ref fts wi) :fixnum))
-                                                       (mb      (fxmax 0 (fx- wb rb)))
-                                                       (r-h     (nd-prob-bp->risk-lcb-mnats wb))
-                                                       (w-tag   (if (fx= hi2 0) (if preadv? 2 1) 0))
-                                                       (next-al
-                                                         (let filt ((cs al1) (fa '()))
-                                                           (if (null? cs) (reverse fa)
-                                                             (let* ((c (car cs)) (rem (cdr c))
-                                                                    (ft (if (pair? rem) (car rem) eos)))
-                                                               (filt (cdr cs)
-                                                                     (if (fx= ft win-tid)
-                                                                       (cons (cons (car c) (if (pair? rem) (cdr rem) '())) fa)
-                                                                       fa)))))))
-                                                  (cond
-                                                    ((fx> (fx+ acc-r r-h) eff-mr)
-                                                     (res-lp (cdr ps) (fx+ hi2 1) acc-r
+                          (dynamic-wind
+                            (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
+                            (lambda ()
+                              (let* ((run-fn
+                                       (lambda ()
+                                         (when preadv?
+                                           (let ((head-toks (%take-n shared-pfx (fx- p-len 1))))
+                                             (model-session-prefill-delta! sess (%list->s32 head-toks) eff-pos0)))
+                                         (parameterize ((current-fused-prefill-spine-row min-sp)
+                                                        (current-nd3-spine-mask smask))
+                                           (let* ((r0 (gpu-prog-begin-wave!
+                                                        prog (emmu-kv-tree-state-eff-tokens st)
+                                                        b-tot 0 (emmu-kv-tree-state-plan-u8 st)))
+                                                  (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops b-tot eff-pos0 1 0) -1))
+                                                  (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                                             (gpu-prog-release-tickets! prog)
+                                             (if (fx= r1 0) (gpu-prog-end-wave! prog b-tot 1 0 out-v st4) -1)))))
+                                     (rc (if (eq? cert ZeroUlpExactCert.)
+                                           (with-six-law-oopp-context
+                                             run-fn
+                                             verify-track: +six-law-track-flat-strict-zero-ulp+
+                                             capturing-emmu-slab?: #t)
+                                           (run-fn))))
+                                (gpu-prog-set-pos! prog pos0)
+                                (if (or (not (fx= rc 0)) (fx> (u32vector-ref st4 0) 0))
+                                  (values #f '())
+                                  (begin
+                                    (gpu-prog-read-f32! prog b2 0 all-lg (fx* lmB cnt-u))
+                                    (let* ((wave-ms (flmax 0.001 (fl- (%now-ms) t0)))
+                                           (per-ms  (fl/ wave-ms (exact->inexact n-holes)))
+                                           (eff-mr  (fxmin +nd-max-risk-lcb-mnats+ (fxmax 0 max-risk-mnats))))
+                                      (let res-lp ((ps prepared) (hi2 0) (acc-r 0) (out-acc '()))
+                                        (if (null? ps)
+                                          (values #t (reverse out-acc))
+                                          (let* ((pv    (car ps))
+                                                 (hid   (:- (vector-ref pv 0) :symbol))
+                                                 (qtoks (:- (vector-ref pv 1) :list))
+                                                 (cstrs (:- (vector-ref pv 2) :list))
+                                                 (al1   (:- (vector-ref pv 6) :list))
+                                                 (fts   (:- (vector-ref pv 7) :list))
+                                                 (n-f   (length fts))
+                                                 (sp-h  (s32vector-ref spines hi2))
+                                                 (rbase (fx* (fx- sp-h min-sp) cnt-u))
+                                                 (h-lg  (make-f32vector n-f 0.0)))
+                                            (let cp ((j 0) (fs fts))
+                                              (when (pair? fs)
+                                                (let ((ui (%index-of-fixnum union-toks (:- (car fs) :fixnum))))
+                                                  (f32vector-set! h-lg j (if (fx>= ui 0) (f32vector-ref all-lg (fx+ rbase ui)) -1.0e30)))
+                                                (cp (fx+ j 1) (cdr fs))))
+                                            (let-values (((wi wb rb) (%logits->winner-bp h-lg n-f)))
+                                              (let* ((win-tid (:- (list-ref fts wi) :fixnum))
+                                                     (mb      (fxmax 0 (fx- wb rb)))
+                                                     (r-h     (nd-prob-bp->risk-lcb-mnats wb))
+                                                     (w-tag   (if (fx= hi2 0) (if preadv? 2 1) 0))
+                                                     (next-al
+                                                       (let filt ((cs al1) (fa '()))
+                                                         (if (null? cs) (reverse fa)
+                                                           (let* ((c (car cs)) (rem (cdr c))
+                                                                  (ft (if (pair? rem) (car rem) eos)))
+                                                             (filt (cdr cs)
+                                                                   (if (fx= ft win-tid)
+                                                                     (cons (cons (car c) (if (pair? rem) (cdr rem) '())) fa)
+                                                                     fa)))))))
+                                                (cond
+                                                  ((fx> (fx+ acc-r r-h) eff-mr)
+                                                   (res-lp (cdr ps) (fx+ hi2 1) acc-r
+                                                           (cons (cons hid
+                                                                   (make-nd-closed-set-result
+                                                                     #f +nd-action-fano-escape+ 'fano-risk-exceeded
+                                                                     "" '() 1 w-tag r-h wb mb per-ms))
+                                                                 out-acc)))
+                                                  ((and (pair? next-al) (null? (cdr next-al)))
+                                                   (let ((w (car next-al)))
+                                                     (res-lp (cdr ps) (fx+ hi2 1) (fx+ acc-r r-h)
                                                              (cons (cons hid
                                                                      (make-nd-closed-set-result
-                                                                       #f +nd-action-fano-escape+ 'fano-risk-exceeded
-                                                                       "" '() 1 w-tag r-h wb mb per-ms))
-                                                                   out-acc)))
-                                                    ((and (pair? next-al) (null? (cdr next-al)))
-                                                     (let ((w (car next-al)))
-                                                       (res-lp (cdr ps) (fx+ hi2 1) (fx+ acc-r r-h)
-                                                               (cons (cons hid
-                                                                       (make-nd-closed-set-result
-                                                                         #t +nd-action-shortlist-collapse+
-                                                                         (if preadv? 'nd12-preadvance-coalesced-shortlist 'nd3-coalesced-tree-shortlist)
-                                                                         (car w) (model-session-encode-text sess (car w))
-                                                                         1 w-tag r-h wb mb per-ms))
-                                                                     out-acc))))
-                                                    (else
-                                                     ;; Multi-hop trie fallback for this individual hole only!
-                                                     (let* ((rem-r (fxmax 0 (fx- eff-mr acc-r)))
-                                                            (solo  (nd-execute-closed-set-collapse!
-                                                                     drv qtoks cstrs stale-in-cut #t cert max-risk-mnats: rem-r))
-                                                            (nr    (if (nd-closed-set-result-collapsed? solo)
-                                                                     (fx+ acc-r (nd-closed-set-result-sum-risk-mnats solo))
-                                                                     acc-r)))
-                                                       (gpu-prog-set-pos! prog pos0)
-                                                       (res-lp (cdr ps) (fx+ hi2 1) nr (cons (cons hid solo) out-acc)))))))))))))))
-                              (lambda () (gpu-prog-set-pos! prog pos0) (graph-tape-set-shortlist! tenc old-b old-l)))
-                            (gpu-prog-free-buf! prog sl-buf)))))))
+                                                                       #t +nd-action-shortlist-collapse+
+                                                                       (if preadv? 'nd12-preadvance-coalesced-shortlist 'nd3-coalesced-tree-shortlist)
+                                                                       (car w) (model-session-encode-text sess (car w))
+                                                                       1 w-tag r-h wb mb per-ms))
+                                                                   out-acc))))
+                                                  (else
+                                                   ;; Multi-hop trie fallback for this individual hole only!
+                                                   (let* ((rem-r (fxmax 0 (fx- eff-mr acc-r)))
+                                                          (solo  (nd-execute-closed-set-collapse!
+                                                                   drv qtoks cstrs stale-in-cut #t cert max-risk-mnats: rem-r))
+                                                          (nr    (if (nd-closed-set-result-collapsed? solo)
+                                                                   (fx+ acc-r (nd-closed-set-result-sum-risk-mnats solo))
+                                                                   acc-r)))
+                                                     (gpu-prog-set-pos! prog pos0)
+                                                     (res-lp (cdr ps) (fx+ hi2 1) nr (cons (cons hid solo) out-acc)))))))))))))))
+                            (lambda () (gpu-prog-set-pos! prog pos0) (graph-tape-set-shortlist! tenc old-b old-l))))))))
                 (let* ((pv (car xs))
                        (br (:- (vector-ref pv 8) :list))
                        (bl (length br))

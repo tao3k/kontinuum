@@ -206,6 +206,7 @@
          (uma-geom (and bslv (%full-rt-capture-host-uma-geom)))
          (sir   (.@ FullRtWorkerFeatures. structured-ir-core))
          (ast-d (full-rt-wave-session-ensure-streaming-ast! prog hist-ids))
+         (_seed-ast (when (pair? hist-ids) ((.@ sir streaming-ast-seed-prompt!) ast-d hist-ids 256)))
          (ast-obs! (.@ sir streaming-ast-observe-token!))
          (kv-obs!  (.@ sir kv-observe-turn!))
          (kv-plen  (.@ sir kv-shared-prefix-len))
