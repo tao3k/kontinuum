@@ -9,14 +9,14 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 Beyond-Transformer EDVM Deep-Dive Topic H (`RFC-0016`, Calibration Deltas `Δ5` & `Δ6`):
 CEGAR Progressive MSB-First Bitplane Paging (`TMBP-1`, refuting static `INT2/INT4` needle flip
-`TMBP-F2a`), Grand 4-Axis Multiplicative Compound EDVM Roofline Law (`TMBP-2a`), and Global
-Conformal Risk Ledger Conservation (`TMBP-2b`, refuting unbudgeted per-stage drift `TMBP-F2b`)
+`TMBP-F2a`), Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain Law (`TMBP-2a`), and
+Global Conformal Risk Ledger Conservation (`TMBP-2b`, refuting unbudgeted per-stage drift `TMBP-F2b`)
 with `O(1)` (`1/5`) `LeanPoo.Proof.closePending` selective recertification (`TMBP-3`).
 
 Strictly zero `sorry`, zero custom axioms, zero hardcoded magic constants, `-DwarningAsError=true`.
 -/
 
-namespace Kontinuum.BeyondTransformerEdvm.ProgressiveBitplaneAndCompoundRoofline
+namespace Kontinuum.BeyondTransformerEdvm.ProgressiveBitplaneAndCompoundShannonGain
 
 open LeanPoo.Proof
 open LeanPoo.Verification
@@ -126,7 +126,7 @@ theorem static_low_bit_kv_quantization_flips_narrow_margin_winner_refuted :
     (fun _ a b => decide (a = b)) tmbpF2aWitness ?_
   decide
 
-/-! ## 2. The Grand 4-Axis Multiplicative Compound EDVM Roofline Law (`TMBP-2a`) -/
+/-! ## 2. The Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain Law (`TMBP-2a`) -/
 
 /-- Four-axis compound workload geometry across `RFC-0013..0016`:
     - `coalescedAgents` (`RFC-0015` SRFI-226 single-flight continuation coalescing)
@@ -382,4 +382,4 @@ theorem progressive_bitplane_envelope_patch_selective_recertification
   intro hLt
   exact Nat.sub_pos_of_lt hLt
 
-end Kontinuum.BeyondTransformerEdvm.ProgressiveBitplaneAndCompoundRoofline
+end Kontinuum.BeyondTransformerEdvm.ProgressiveBitplaneAndCompoundShannonGain

@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: 01.12 RFC-0012: Cross-Silicon Dimensionless Roofline Algebra & Tie-Safe Byzantine Mechanism Design
+#+TITLE: 01.12 RFC-0012: Cross-Silicon Shannon Source-Channel Algebra & Tie-Safe Byzantine Mechanism Design
 #+PROPERTY: header-args :eval never-export
 #+startup: overview
 #+PROPERTY: ARTIFACT_CLASS rfc
 
-* 01.12 RFC-0012: Cross-Silicon Dimensionless Roofline Algebra & Tie-Safe Byzantine Mechanism Design :rfc:sdd:
+* 01.12 RFC-0012: Cross-Silicon Shannon Source-Channel Algebra & Tie-Safe Byzantine Mechanism Design :rfc:sdd:
 :PROPERTIES:
 :ID: kont-rfc-0012
 :CUSTOM_ID: jd-01-12
@@ -22,7 +22,7 @@
 :SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 :SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
 :FORMAL_SCOPE: hybrid-disjoint
-:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean
 :QUINT_SPEC: dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt
 :END:
 
@@ -33,11 +33,12 @@
 - SUPERWAVE_ARCH :: [[file:../30-39-architecture/31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09][31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution]]
 - STAGING_RING_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02][48.02 Layer-4 Universal Staging Ring & Thin C ABI]]
 - SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
-- LEAN_ROOFLINE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean::asymmetric_vector_vs_matrix_phase_transition_optimal][asymmetric_vector_vs_matrix_phase_transition_optimal]]
+- LEAN_SHANNON_CHANNEL_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::shannon_source_channel_subsumes_degenerate_roofline][shannon_source_channel_subsumes_degenerate_roofline]]
+- LEAN_PHASE_TRANSITION_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::asymmetric_vector_vs_matrix_phase_transition_optimal][asymmetric_vector_vs_matrix_phase_transition_optimal]]
 - LEAN_BYZANTINE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::honest_cross_silicon_peer_never_falsely_slashed][honest_cross_silicon_peer_never_falsely_slashed]]
 :END:
 
-Completes Priorities 3 and 4 of Kontinuum's Beyond-Transformer EDVM deep-dive roadmap: unifying Apple Silicon UMA (`AMX / Metal4 simdgroup_matrix`), NVIDIA Hopper/Blackwell (`TMA / WGMMA`), and Huawei Ascend DaVinci (`1 AIC : 2 AIV / Ping-Pong UB-Cube`) under one zero-hardcoding *Dimensionless Silicon Roofline-Thermodynamic Algebra*, and establishing *Tie-Safe Cross-Silicon Byzantine Mechanism Design* over the `32 MiB` Universal Staging Ring.
+Establishes Shannon Rate-Distortion & Joint Source-Channel Coding as Kontinuum's governing physical law across Apple Silicon UMA (`AMX / Metal4 simdgroup_matrix` + TB5 `librdma`), NVIDIA Hopper/Blackwell (`TMA / WGMMA` + RoCEv2 `libibverbs`), and Huawei Ascend DaVinci (`1 AIC : 2 AIV / Ping-Pong UB-Cube` + `HIXL`)—proving classical Williams-Waterman-Patterson Roofline is strictly the information-blind `G_Shannon = 1` degenerate limit (`SIL-0a`, `SIL-F0`)—and establishes *Tie-Safe Cross-Silicon Byzantine Mechanism Design* over the `32 MiB` Universal Staging Ring.
 
 ** 01.12.10 Core Thesis: Zero-Heuristic Cross-Silicon Phase Laws and Zero-False-Slash Byzantine Economics
 :PROPERTIES:
@@ -62,8 +63,8 @@ Vendor-fragmented inference stacks (`vLLM`, `SGLang`, `TensorRT-LLM`, `MindIE`) 
 
 *** 2.1 Priority 3: Unified =DimensionlessSiliconEnvelope= & 2-Bank Interval-Colored Super-Waves
 
-1. *Exact Wakeup-Aware Compute Phase Transition (`SIL-1`)*: Parameterizing any accelerator purely by `(sramBudgetBytes, tileRowGranularity, matrixWakeupOverhead, vectorCostPerRow, matrixCostPerTile, spillPenaltyMultiplier)` proves that `routeDimensionlessComputePath` achieves the exact Pareto minimum across all $M_{\text{eff}}$, selecting Vector/AMX below the wakeup knee and Matrix/Cube above the tile-amortization knee ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean::asymmetric_vector_vs_matrix_phase_transition_optimal][asymmetric_vector_vs_matrix_phase_transition_optimal]], refuting unconditional Cube/Tensor dispatch in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean::unconditional_cube_tensor_dispatch_below_knee_refuted][unconditional_cube_tensor_dispatch_below_knee_refuted]]).
-2. *2-Bank Interval-Colored Ping-Pong Super-Wave Dominance (`SIL-2`)*: Reusing disjoint stage lifetimes across 2 Ping-Pong SRAM banks bounds $n$-stage ($n \ge 3$) peak scratchpad to $\text{base} + 2 \max_i S_i < \text{base} + n \max_i S_i$, fitting `176 KiB` Ascend UB / GPU SMEM at **0 inter-stage HBM bytes** vs $2(n-1)A$ unfused traffic ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean::interval_colored_pingpong_superwave_zero_interstage_hbm][interval_colored_pingpong_superwave_zero_interstage_hbm]], refuting uncolored over-fusion spill in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean::overfused_uncolored_superwave_sram_spill_cliff_refuted][overfused_uncolored_superwave_sram_spill_cliff_refuted]]).
+1. *Exact Wakeup-Aware Compute Phase Transition (`SIL-1`)*: Parameterizing any accelerator purely by `(sramBudgetBytes, tileRowGranularity, matrixWakeupOverhead, vectorCostPerRow, matrixCostPerTile, spillPenaltyMultiplier)` proves that `routeDimensionlessComputePath` achieves the exact Pareto minimum across all $M_{\text{eff}}$, selecting Vector/AMX below the wakeup knee and Matrix/Cube above the tile-amortization knee ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::asymmetric_vector_vs_matrix_phase_transition_optimal][asymmetric_vector_vs_matrix_phase_transition_optimal]], refuting unconditional Cube/Tensor dispatch in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::unconditional_cube_tensor_dispatch_below_knee_refuted][unconditional_cube_tensor_dispatch_below_knee_refuted]]).
+2. *2-Bank Interval-Colored Ping-Pong Super-Wave Dominance (`SIL-2`)*: Reusing disjoint stage lifetimes across 2 Ping-Pong SRAM banks bounds $n$-stage ($n \ge 3$) peak scratchpad to $\text{base} + 2 \max_i S_i < \text{base} + n \max_i S_i$, fitting `176 KiB` Ascend UB / GPU SMEM at **0 inter-stage HBM bytes** vs $2(n-1)A$ unfused traffic ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::interval_colored_pingpong_superwave_zero_interstage_hbm][interval_colored_pingpong_superwave_zero_interstage_hbm]], refuting uncolored over-fusion spill in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::overfused_uncolored_superwave_sram_spill_cliff_refuted][overfused_uncolored_superwave_sram_spill_cliff_refuted]]).
 
 *** 2.2 Priority 4: Three-Zone =Tier-C= Byzantine Adjudication, Truthfulness & =O(1)= Selective Recertification
 
@@ -103,6 +104,6 @@ Federated cartridge verification over the `32 MiB` Universal Staging Ring SHALL 
 :CUSTOM_ID: jd-01-12-40
 :END:
 
-- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-9`).
-- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconDimensionlessRooflineLaw.lean][CrossSiliconDimensionlessRooflineLaw.lean]], [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean][ByzantineEpistemicMechanismDesign.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `SIL-1..2`, `BYZ-1..3`, and constructive disproofs `SIL-F3a`, `SIL-F3b`, `BYZ-F4a`, `BYZ-F4b`.
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-9`, `REQ-EDVM-23`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean][CrossSiliconShannonChannelLaw.lean]], [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean][ByzantineEpistemicMechanismDesign.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `SIL-0a`, `SIL-1..2`, `BYZ-1..3`, and constructive disproofs `SIL-F0`, `SIL-F3a`, `SIL-F3b`, `BYZ-F4a`, `BYZ-F4b`.
 - *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerDeepDiveSpec.lean][BeyondTransformerDeepDiveSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt][beyond_transformer_deep_dive_spec.qnt]]): verifies `invCrossSiliconRoofline` and `invByzantineMechanism`, killing `neg_unconditional_cube_below_wakeup_knee`, `neg_uncolored_superwave_sram_spill`, and `neg_bit_exact_slashes_honest_cross_silicon_tie`.

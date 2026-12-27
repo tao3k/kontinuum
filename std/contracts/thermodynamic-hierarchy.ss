@@ -13,7 +13,7 @@
 ;;;      5-tier thermodynamic residency (`L0 | S0 | S1 | S2 | S3`).
 ;;;   2. `S1` Zero-VRAM `Engram` speculative tree-edge union prefetch law (`100%`
 ;;;      branch hit coverage across `M-Cone`/`DFlash` forks).
-;;;   3. Hardware-blind `S2` Minimax Host-SIMD vs Device Roofline offload law
+;;;   3. Hardware-blind `S2` Minimax Host-SIMD vs Device Physical-Channel offload law
 ;;;      (unifying discrete PCIe DMA and unified-memory UMA without platform tags).
 ;;;
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`,

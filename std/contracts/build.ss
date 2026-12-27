@@ -11,6 +11,7 @@
       '("types"
         "protocols"
         "rate-distortion"
+        "shannon-channel"
         "roofline"
         "tail-stability"
         "resource-envelope"

@@ -7,8 +7,8 @@
 ;;;
 ;;; Encodes Tail-Latency Stability SLA physics ONCE in `Std.Contracts` as a
 ;;; composable POO mixin (`TailStabilityContractMixin.`) extending
-;;; `ContractProtocolMixin.`, alongside `RooflineContractMixin.` and
-;;; `RateDistortionContractMixin.`. Any domain prototype (`OperatorVerificationSpec.`,
+;;; `ContractProtocolMixin.`, alongside `RateDistortionContractMixin.` and
+;;; `PhysicalChannelBoundaryMixin.`. Any domain prototype (`OperatorVerificationSpec.`,
 ;;; serving schedulers, or operator benches) composes it via standard POO C4
 ;;; inheritance — demonstrating open N-theory composition with zero hardcoded
 ;;; pairs and zero procedural duplication.

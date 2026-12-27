@@ -5,12 +5,12 @@
  * CBMC Bounded Model-Checking Harness:
  * EMUU-KV x S2 Holographic Lookahead Co-Routing, Zero-Serialization In-Process
  * Proof-Carrying Online Super-Wave Self-Evolution, Selective closePending
- * Recertification, and CEGAR Bitplane Compound Roofline.
+ * Recertification, and CEGAR Bitplane Compound Shannon Coding Gain.
  *
  * Formally mirrors:
  *   - dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean
  *   - dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean
- *   - dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundRoofline.lean
+ *   - dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean
  *
  * Red-Team Mutants (each MUST fail CBMC with exit code 10):
  *   1. MUTANT_HCPA1A_SERIALIZED_REACTIVE_DMA

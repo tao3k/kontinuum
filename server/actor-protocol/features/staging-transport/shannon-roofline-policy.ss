@@ -2,20 +2,23 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Shannon-Roofline Adaptive Framing & 120Hz VSync Harvest Policy for
+;;; Shannon Source-Channel Adaptive Framing & 120Hz VSync Harvest Policy for
 ;;; `(actor-protocol +staging-transport)` (`48.02`, `48.05`, `48.06`, `48.07`).
 ;;;
-;;; Inherits BOTH `RateDistortionContractMixin.` (Shannon First Law) AND
-;;; `RooflineContractMixin.` (Williams-Waterman-Patterson 3-Tier Roofline) via
-;;; POO C4 linearization — ZERO duplicated physics formulas, ZERO C/FFI.
+;;; Inherits `ShannonSourceChannelContractMixin.` (`RateDistortionContractMixin.`,
+;;; Shannon First Law) as primary governing physics and `PhysicalChannelBoundaryMixin.`
+;;; as the subordinate raw wire/ALU capacity denominator (`G_Shannon = 1` limit)
+;;; via POO C4 linearization — ZERO duplicated physics formulas, ZERO C/FFI.
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import (only-in :clan/poo/object .def .@ .call force-object)
         (only-in :tao3k/kontinuum/std/contracts/rate-distortion
                  RateDistortionContractMixin. rate-distortion-contract-valid?)
+        (only-in :tao3k/kontinuum/std/contracts/shannon-channel
+                 ShannonSourceChannelContractMixin. shannon-source-channel-contract-valid?)
         (only-in :tao3k/kontinuum/std/contracts/roofline
-                 RooflineContractMixin. roofline-contract-valid?)
+                 PhysicalChannelBoundaryMixin. RooflineContractMixin. roofline-contract-valid?)
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-max-uc-qps+
                  +interconnect-max-harvest-budget+)
@@ -65,8 +68,8 @@
   id: tao3k/kontinuum#staging-roofline-decision
   final: #t)
 
-;; Unified POO prototype fusing Shannon Rate-Distortion + Hierarchical Roofline.
-(.def (StagingShannonRooflinePolicy. self [RateDistortionContractMixin. RooflineContractMixin.])
+;; Unified POO prototype governed by Shannon Source-Channel First Law over subordinate wire capacity.
+(.def (StagingShannonRooflinePolicy. self [ShannonSourceChannelContractMixin. PhysicalChannelBoundaryMixin.])
   backend-profile:           'local-shm-loopback
   qp-limit:                  +interconnect-max-uc-qps+
   min-align-bytes:           64

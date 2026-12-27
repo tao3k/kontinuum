@@ -161,7 +161,7 @@
         (lean-proof "BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging"
           "sgpt_ball_pruning_zero_false_negatives"
           "dred_fenced_sgpt_zero_zombie_mounts")
-        (lean-proof "BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundRoofline"
+        (lean-proof "BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain"
           "cegar_msb_bitplane_margin_preserves_exact_winner"
           "grand_compound_edvm_four_axis_strict_dominance"
           "sequential_conformal_risk_ledger_conservation")
@@ -268,12 +268,12 @@
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
     (edvm-study
-      'edvm-byzantine-federation-and-staging-roofline
-      "Open-Extensible Two-Sort Byzantine Federation Over the 32 MiB Universal Staging Ring"
+      'edvm-byzantine-federation-and-shannon-channel
+      "Open-Extensible Two-Sort Byzantine Federation and Cross-Silicon Shannon Source-Channel Law"
       "https://arxiv.org/abs/2611.12062"
-      "dev/paper/edvm-byzantine-federation-and-staging-roofline.org"
-      "How can heterogeneous SSM, GQA, and MLA-MoE models across Apple TB5, Linux RoCEv2, and Ascend HIXL collaborate in linear 2M codecs without O(M^2) KV translation drift, risk laundering, or honest cross-silicon slashing?"
-      "See dev/paper/edvm-byzantine-federation-and-staging-roofline.org. The 64-byte MAC-authenticated Two-Sort wire protocol over the 32 MiB 4-bucket staging ring scales linearly (2M < M(M-1) for M >= 4), mounts Tier-0 ASCENT + LeanPoo-attested E_univ Lemma Cartridges at 0 GPU waves, quarantines honest [-2*eps_hw, 2*eps_hw] cross-silicon ties at 0 false slashes, and deflects TB5 >10-QP UC overflow idempotently."
+      "dev/paper/edvm-byzantine-federation-and-shannon-channel.org"
+      "How can heterogeneous SSM, GQA, and MLA-MoE models across Apple TB5, Linux RoCEv2, and Ascend HIXL collaborate in linear 2M codecs and break below degenerate G_Shannon=1 Roofline energy/cost without O(M^2) KV translation drift, risk laundering, or honest cross-silicon slashing?"
+      "See dev/paper/edvm-byzantine-federation-and-shannon-channel.org. Shannon source-channel coding (G_Shannon > 1) strictly breaks below 100%-utilized degenerate Roofline channel cost across Apple UMA/TB5, NVIDIA SM/RoCEv2, and Ascend UB/HIXL while the 64-byte MAC-authenticated Two-Sort wire protocol over the 32 MiB 4-bucket staging ring scales linearly (2M < M(M-1) for M >= 4), mounts Tier-0 ASCENT + LeanPoo-attested E_univ Lemma Cartridges at 0 GPU waves, quarantines honest [-2*eps_hw, 2*eps_hw] cross-silicon ties at 0 false slashes, and deflects TB5 >10-QP UC overflow idempotently."
       "Benchmark multi-host TB5 librdma and RoCEv2 libibverbs hardware transport latency over Bucket-1 Lemma Cartridges and Bucket-3 Ping-Pong cut failover."
       (sysml-contract
         "compiler/structural-context/heterogeneous-epistemic-federation-and-cartridge-protocol"
@@ -282,6 +282,11 @@
         "calc def FederationEnvelopeAdmitted")
       "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
       (list
+        (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
+          "shannon_source_channel_subsumes_degenerate_roofline"
+          "roofline_optimal_dense_engine_energy_per_info_bit_refuted"
+          "asymmetric_vector_vs_matrix_phase_transition_optimal"
+          "interval_colored_pingpong_superwave_zero_interstage_hbm")
         (lean-proof "BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution"
           "cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe"
           "multihop_tropical_risk_monotone_and_non_laundering")
@@ -295,6 +300,9 @@
         "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
       (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
       "8" #t
-      ["std/algorithms/epistemic-federation.ss"
+      ["std/contracts/shannon-channel.ss"
+       "runtime/edvm/silicon-channel.ss"
+       "runtime/edvm/shannon-channel-ablation.ss"
+       "std/algorithms/epistemic-federation.ss"
        "runtime/edvm/federation.ss"]
-      ["TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))
+      ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

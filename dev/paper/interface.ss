@@ -15,10 +15,11 @@
   tags: '(kontinuum kontinuum.layer.dev)
   core: (.o admissions: (.o)
             scope-contract: PaperScopeType
-            exports: (.o ideas:             impl.ideas
-                         crucible-config:   impl.default-crucible-config
-                         run-crucible:      impl.run-crucible
-                         run-all-crucibles: impl.run-all-crucibles
-                         verify-idea:       impl.verify-idea
-                         report:            impl.paper-report))
+            exports: (.o ideas:                impl.ideas
+                         crucible-config:      impl.default-crucible-config
+                         run-crucible:         impl.run-crucible
+                         run-all-crucibles:    impl.run-all-crucibles
+                         run-shannon-ablation: impl.run-shannon-ablation
+                         verify-idea:          impl.verify-idea
+                         report:               impl.paper-report))
   features: (.o))

@@ -11,11 +11,16 @@
 (export
   paper-crucible-runner-registered?
   register-paper-crucible-runner!
-  invoke-paper-crucible-runner)
+  invoke-paper-crucible-runner
+  register-paper-ablation-runner!
+  invoke-paper-ablation-runner)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def *paper-crucible-runner-box*
+  (make-atomic-box #f))
+
+(def *paper-ablation-runner-box*
   (make-atomic-box #f))
 
 (def (paper-crucible-runner-registered?) => :boolean
@@ -33,3 +38,16 @@
     (if (procedure? fn)
       (fn study-id cfg)
       (error "Dev.paper empirical crucible runner failed to register" study-id))))
+
+(def (register-paper-ablation-runner! (fn : :procedure))
+  (atomic-box-set! *paper-ablation-runner-box* fn (memory-order release))
+  (void))
+
+(def (invoke-paper-ablation-runner cfg)
+  (let ((fn (atomic-box-ref *paper-ablation-runner-box* (memory-order acquire))))
+    (unless (procedure? fn)
+      (load-module "tao3k/kontinuum/dev/paper/shannon-ablation-matrix")
+      (set! fn (atomic-box-ref *paper-ablation-runner-box* (memory-order acquire))))
+    (if (procedure? fn)
+      (fn cfg)
+      (error "Dev.paper Shannon ablation runner failed to register"))))

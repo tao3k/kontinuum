@@ -7,8 +7,8 @@
 ;;;
 ;;; Encodes on-chip working-set memory & pipeline bubble envelope physics ONCE
 ;;; in `Std.Contracts` as a composable POO mixin (`ResourceEnvelopeContractMixin.`)
-;;; extending `ContractProtocolMixin.`, alongside `RooflineContractMixin.`,
-;;; `RateDistortionContractMixin.`, and `TailStabilityContractMixin.`.
+;;; extending `ContractProtocolMixin.`, alongside `RateDistortionContractMixin.`,
+;;; `PhysicalChannelBoundaryMixin.`, and `TailStabilityContractMixin.`.
 ;;; Any domain prototype (`OperatorVerificationSpec.`, kernel crucibles, or
 ;;; serving schedulers) composes it via standard POO C4 inheritance — proving
 ;;; open N>=4 bound composition with zero architectural changes to downstream

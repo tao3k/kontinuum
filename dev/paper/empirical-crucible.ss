@@ -19,6 +19,7 @@
         :tao3k/kontinuum/runtime/edvm/latent-loop-controller
         :tao3k/kontinuum/runtime/edvm/oestm-single-flight
         :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor
+        :tao3k/kontinuum/runtime/edvm/shannon-channel-ablation
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-crucible-runner!)
         (only-in "./crucible-neural.ss"
@@ -354,11 +355,21 @@
                              (= (fed-ingress-verdict-slashed-bond v-tie) 0)))
           (set! byz-ok? (and (eq? (fed-ingress-verdict-verdict v-byz) 'slash-byzantine)
                              (= (fed-ingress-verdict-slashed-bond v-byz) bond))))))
-    (let ((two-m (* 2 m-fam))
-          (pair-m (* m-fam (- m-fam 1))))
-      (.o id:                      'edvm-byzantine-federation-and-staging-roofline
-          zero-ulp-parity?:        (and tier0-ok? uc-guard?)
-          strict-dominance?:       (and scale-ok? tie-ok? byz-ok?)
+    (let* ((two-m    (* 2 m-fam))
+           (pair-m   (* m-fam (- m-fam 1)))
+           (ch-rcpt  (shannon-evaluate-prototype-channel-law
+                       AsymmetricCubeVectorShannonChannelMixin.
+                       262144 16384 512 1 32 4 49152 65536 16384))
+           (shan-ok? (and (shannon-source-channel-receipt-contract-admissible? ch-rcpt)
+                          (shannon-source-channel-receipt-breaks-roofline-ceiling? ch-rcpt)
+                          (eq? (shannon-source-channel-receipt-narrow-wave-path ch-rcpt)
+                               'asymmetric-vector-or-amx)
+                          (eq? (shannon-source-channel-receipt-wide-wave-path ch-rcpt)
+                               'ping-pong-matrix-or-cube)
+                          (shannon-source-channel-receipt-pingpong-zero-hbm? ch-rcpt))))
+      (.o id:                      'edvm-byzantine-federation-and-shannon-channel
+          zero-ulp-parity?:        (and tier0-ok? uc-guard? shan-ok?)
+          strict-dominance?:       (and shan-ok? scale-ok? tie-ok? byz-ok?)
           zero-counter-violations: honest-slashes
           conformal-risk-mnats:    adm-risk
           tau-cert-mnats:          tau
@@ -366,7 +377,7 @@
           required-cert-mask:      (.@ cfg full-obligation-mask)
           primary-metric-label:    "two_sort_codecs_vs_pairwise_adapters"
           primary-metric-value:    (string-append (number->string two-m) "<" (number->string pair-m))
-          summary:                 "TWO_SORT_2M_SCALING TIER0_ZERO_GPU_MOUNT TIERC_ZERO_HONEST_SLASH"))))
+          summary:                 "SHANNON_SUBSUMES_ROOFLINE TWO_SORT_2M_SCALING TIER0_ZERO_GPU_MOUNT TIERC_ZERO_HONEST_SLASH"))))
 
 (def (execute-edvm-empirical-crucible (study-id : :symbol) (cfg DefaultEdvmPaperCrucibleConfig.))
   (case study-id
@@ -378,7 +389,7 @@
      (run-concept-quotient-and-bellman-crucible cfg))
     ((edvm-micro-quantum-and-holographic-evolution)
      (run-micro-quantum-and-holographic-crucible cfg))
-    ((edvm-byzantine-federation-and-staging-roofline)
+    ((edvm-byzantine-federation-and-shannon-channel)
      (run-byzantine-federation-crucible cfg))
     (else
      (error "Unknown EDVM empirical crucible study" study-id))))

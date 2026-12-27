@@ -15,6 +15,7 @@
         "oestm-single-flight"
         "micro-quantum-pareto-governor"
         "silicon-channel"
+        "shannon-channel-ablation"
         "sgpt-plasticity"
         "federation"
         "holographic-evolution"

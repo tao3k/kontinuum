@@ -2,21 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Foundational Hierarchical Roofline POO Base Contract
+;;; Subordinate Physical Channel Capacity Boundary POO Contract
 ;;; (`std/contracts/roofline.ss`).
 ;;;
-;;; Encodes Williams-Waterman-Patterson 3-Tier Hierarchical Roofline physics
-;;; ONCE in `Std.Contracts` as a composable POO mixin (`RooflineContractMixin.`)
-;;; extending `ContractProtocolMixin.`, alongside `RateDistortionContractMixin.`.
-;;; Any domain prototype (`OperatorVerificationSpec.`, scheduling engines, or
-;;; custom hardware profiles) inherits and extends it via standard POO C4
-;;; linearization — zero hardcoded theory pairs and zero procedural duplication.
+;;; Models the raw physical wire/cache/ALU capacity denominator beneath
+;;; Kontinuum's governing Shannon Rate-Distortion First Law (`RateDistortionContractMixin.`).
+;;; Classical Williams-Waterman-Patterson Roofline is information-blind (it treats
+;;; `I(X; Y | C) = 0` redundant tokens/KV/vocab rows identically to causal bits)
+;;; and represents strictly the degenerate `G_Shannon = 1` uncompressed limit
+;;; (`CrossSiliconShannonChannelLaw.lean` `SIL-0a` / `SIL-F0`).
 ;;;
-;;; Bound 1-to-1 with `EfficiencyCeilingHaltingSafety.lean` (Theorem 3):
-;;;   - Hardware DRAM Ridge Point `I* = peak-tflops * 1000 / peak-bandwidth-gb-s`
-;;;   - Exact 3-tier partition: `'compute-ridge` vs `'cache-super-dram` vs
-;;;     `'dram-memory-bound`
-;;;   - Normalized hierarchical utilization `[0, 100]` & headroom `[0, 1]`.
+;;; Exports `PhysicalChannelBoundaryMixin.` and `physical-channel-boundary-valid?`
+;;; alongside `RooflineContractMixin.` / `roofline-contract-valid?` for downstream
+;;; operator-bench and transport-channel ABI compatibility.
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `Any`, ZERO ASCII digits in
 ;;; exported `Std.*` symbols.
@@ -25,6 +23,8 @@
         "protocols.ss")
 
 (export
+  PhysicalChannelBoundaryMixin.
+  physical-channel-boundary-valid?
   RooflineContractMixin.
   roofline-contract-valid?)
 
@@ -119,3 +119,6 @@
 
 (force-object RooflineContractMixin.)
 (.call RooflineContractMixin. assert-roofline-contract!)
+
+(def PhysicalChannelBoundaryMixin. RooflineContractMixin.)
+(def physical-channel-boundary-valid? roofline-contract-valid?)

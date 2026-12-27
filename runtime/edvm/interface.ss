@@ -25,6 +25,7 @@
         (prefix-in "oestm-single-flight.ss" osf.)
         (prefix-in "micro-quantum-pareto-governor.ss" mqp.)
         (prefix-in "silicon-channel.ss" sil.)
+        (prefix-in "shannon-channel-ablation.ss" sca.)
         (prefix-in "sgpt-plasticity.ss" sp.)
         (prefix-in "federation.ss" fed.)
         (prefix-in "holographic-evolution.ss" he.)
@@ -45,6 +46,7 @@
           kontinuum.cap.oestm-single-flight
           kontinuum.cap.micro-quantum-pareto-governor
           kontinuum.cap.silicon-channel
+          kontinuum.cap.shannon-source-channel-ablation
           kontinuum.cap.sgpt-plasticity
           kontinuum.cap.epistemic-federation
           kontinuum.cap.holographic-evolution
@@ -104,6 +106,15 @@
           AscendDavinciChannelProto.
           silicon-route-compute-channel
           silicon-plan-pingpong-superwave)
+        (export-impl-slots sca.
+          EdvmShannonChannelRuntimeProto.
+          shannon-evaluate-prototype-channel-law
+          shannon-conformal-risk-ledger
+          shannon-evaluate-ablation-ladder
+          shannon-ablation-strict-pareto-chain?
+          shannon-verify-dynamic-envelope-isolation!
+          shannon-channel-metrics
+          reset-shannon-channel-metrics!)
         (export-impl-slots sp.
           sgpt-plasticity-runtime-create
           sgpt-plasticity-runtime-install-morphism!

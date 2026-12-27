@@ -36,7 +36,7 @@
 - CAPABILITY_RFC_0009 :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Thermodynamic Tiers]]
 - CAPABILITY_RFC_0010 :: [[id:kont-rfc-0010][01.10 RFC-0010 Cross-Architecture Epistemic Federation & Self-Evolving Silicon]]
 - CAPABILITY_RFC_0011 :: [[id:kont-rfc-0011][01.11 RFC-0011 Spectral Page-Fault Attention & Two-Sided Bellman Control]]
-- CAPABILITY_RFC_0012 :: [[id:kont-rfc-0012][01.12 RFC-0012 Cross-Silicon Dimensionless Roofline & Tie-Safe Byzantine Mechanism]]
+- CAPABILITY_RFC_0012 :: [[id:kont-rfc-0012][01.12 RFC-0012 Cross-Silicon Shannon Source-Channel Law & Tie-Safe Byzantine Mechanism]]
 - CAPABILITY_RFC_0013 :: [[id:kont-rfc-0013][01.13 RFC-0013 Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
 - CAPABILITY_RFC_0014 :: [[id:kont-rfc-0014][01.14 RFC-0014 Multi-Rate Concept Manifold, Vocab Quotient & Six-Layer POO Blueprint]]
 - CAPABILITY_RFC_0015 :: [[id:kont-rfc-0015][01.15 RFC-0015 Speculative Epistemic Concurrency & Wait-Free Causal STM]]
@@ -59,7 +59,7 @@
 - LEAN_FRONTIER_SUBSUMPTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption.lean::srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint][srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint]]
 :END:
 
-Converged Johnny.Decimal =30-39= architectural blueprint synthesizing capability RFCs =01.08..01.23= into Kontinuum's **Epistemic Dynamical Virtual Machine (EDVM)**—replacing static dense-attention "Everything-is-Transformer" pipelines with an **open-ended, falsifiable, strictly Pareto-advancing pure-Scheme cognitive virtual machine** unified under **`EMUU-KV`** (separating foundational algebraic & Roofline dominance axioms `01.08..01.10` cleanly from executable Tier-1 POO mixin & IEEE-754 C11 CBMC closures `01.17..01.19`, and open capability & frontier-subsumption mixins `01.11..01.16`, `01.20..01.23`).
+Converged Johnny.Decimal =30-39= architectural blueprint synthesizing capability RFCs =01.08..01.23= into Kontinuum's **Epistemic Dynamical Virtual Machine (EDVM)**—replacing static dense-attention "Everything-is-Transformer" pipelines and information-blind $G_{\text{Shannon}} \equiv 1$ Roofline worship with an **open-ended, falsifiable, Shannon Rate-Distortion & Source-Channel governed pure-Scheme cognitive virtual machine** unified under **`EMUU-KV`** (separating foundational algebraic & Shannon source-channel dominance axioms `01.08..01.10` cleanly from executable Tier-1 POO mixin & IEEE-754 C11 CBMC closures `01.17..01.19`, and open capability & frontier-subsumption mixins `01.11..01.16`, `01.20..01.23`).
 
 ** 31.10.10 Constitutional Premise: Open-Ended Evolution & Six-Layer Pure-Scheme Ownership
 :PROPERTIES:
@@ -74,9 +74,9 @@ Where mainstream Python/C++ engines (`vLLM`, `SGLang`, `TensorRT-LLM`, `Triton`)
 
 | Rank & Plane | Pure-Scheme Domain | EDVM Architectural Responsibility | Forbidden Coupling |
 |--------------+--------------------+-----------------------------------+--------------------|
-| Layer 1 (`std/`) | `:clan/poo`, `std/ops/control-ops.ss`, `std/cache/lazy-dep-graph.ss`, `std/lease/` | C3/C4 mixin MOP, Zero-GC SRFI-226 one-shot metacontinuations (`3-6 us`, `0` STW GC), SRFI-230 atomics, immortal `##still-copy` ring slabs, wait-free lazy DAG invalidation | Zero hardware, model, HTTP, or domain policy imports |
-| Layer 2 (`profiles/`) | `profiles/config/`, `profiles/platforms/` | Declarative 4-layer `DynamicConfig` envelopes (`tauCertMilliNats`, `quantumCapUs`, `rhoMin..rhoMax`, `maxLemmaCapsuleBytes`, silicon Roofline descriptors) | Zero mutable runtime execution or thread spawning |
-| Layer 3 (`kernel/`) | `kernel/s-tile-lang/`, `kernel/tile-crucible/` | Homoiconic S-expression Tile-IR, Ordered-Spine `0-ULP` Persistent Super-Waves, 2-bank interval-colored SRAM arenas, dimensionless cross-silicon Roofline lowering | Zero imports from `runtime/`, `reasoning/`, `server/`, or C policy shims |
+| Layer 1 (`std/`) | `:clan/poo`, `std/contracts/rate-distortion.ss`, `std/contracts/shannon-channel.ss`, `std/ops/control-ops.ss` | C3/C4 mixin MOP, `ShannonSourceChannelContractMixin.`, Zero-GC SRFI-226 one-shot metacontinuations (`3-6 us`, `0` STW GC), SRFI-230 atomics, immortal `##still-copy` ring slabs | Zero hardware, model, HTTP, or domain policy imports |
+| Layer 2 (`profiles/`) | `profiles/config/`, `profiles/platforms/` | Declarative 4-layer `DynamicConfig` envelopes (`tauCertMilliNats`, `quantumCapUs`, `rhoMin..rhoMax`, `maxLemmaCapsuleBytes`, silicon Shannon-channel descriptors) | Zero mutable runtime execution or thread spawning |
+| Layer 3 (`kernel/`) | `kernel/s-tile-lang/`, `kernel/tile-crucible/` | Homoiconic S-expression Tile-IR, Ordered-Spine `0-ULP` Persistent Super-Waves, 2-bank interval-colored SRAM arenas, post-Shannon-pruning cross-silicon channel lowering | Zero imports from `runtime/`, `reasoning/`, `server/`, or C policy shims |
 | Layer 4 (`reasoning/`) | `reasoning/ascent/`, `reasoning/evolution/` | `:gerbil-ascent` `DRed` monotonic/non-monotonic causal maintenance, open-world completeness gates, 4D Pareto counterfactual evolutionmixins | Zero imports from `runtime/` or `server/`; zero OS thread/DMA mutations |
 | Layer 5 (`runtime/`) | `runtime/emmu-kv/`, `runtime/residency/`, `runtime/concurrency/` | Quaternary state cuts $\Sigma_t$, `SGPT` logarithmic `EMUU-KV` page-fault mounts, progressive `MSB->LSB` CEGAR bitplanes, wait-free `OESTM`, epoch-fenced single-flight, `32 MiB` staging harvest | Zero HTTP wire logic; zero movable-heap DMA pointers |
 | Layer 6 (`server/`) | `server/actor-protocol/`, `server/scheduler-plane/`, `server/http-plane/` | Bucket-0..3 federated capsule transport (`SHM` / `macOS TB5 librdma` / `Linux RoCEv2 libibverbs` / `Ascend P2P HIXL`), tie-safe Byzantine adjudication, OpenAI/Continuation wire API | Zero bypass of Layer-5 linear DMA or conformal risk firewalls |
@@ -93,7 +93,7 @@ Mainstream research and serving engines remain trapped in "Everything is Transfo
 |-----------------------+-----------------------------------------------------------+----------------------------------------------------|
 | 1. Operator-Centric Fallacy | Polarizes between $O(N)$ full-KV sweeps (`Transformer`) and RAM-less fixed tensors (`SSM / RAM-Net 2610.11214`) that hit Shannon's pigeonhole wall (`FLFS-F1b, F2a`) | Demotes Attention into an $O(\log N)$ outward-interval `SGPT` **virtual-memory page fault** over `Zone-0`-pinned, tier-demoted `EMUU-KV` bitplanes (`FLFS-1a/1b, 2a`) |
 | 2. 1D Imperative Tensor Tape | `Python + PyTorch Autograd` lacks delimited continuations and snapshot MVCC; branching/rollback copies GBs or leaves `2612.29462` Hessian taint (`FLFS-F3a`) | Zero-GC `SRFI-226` one-shot metacontinuations (`3-6 us`, `0` copies), `SI-Plasticity` cone MVCC (`FLFS-3a`), and wait-free orthogonal `OESTM` (`01.15, 01.20`) |
-| 3. Pretraining Roofline & Weight Lock-In | Training `GEMM` saturation hides dynamic inference stalls (`HCPA-F1a`, `FLFS-F4a`); checkpoint sunk costs force minor patches or $O(M^2)$ KV adapters (`2611.12062`, `FLFS-F2b`) | Homoiconic `S-Tile-Lang` Ordered-Spine `0-ULP` Super-Waves + Plane-0 Holographic Co-Routing (`01.22`) + $2M$ Two-Sort $\mathcal{E}_{\text{univ}}$ Cartridges (`FLFS-2b`) over existing weights |
+| 3. Information-Blind Roofline & Weight Lock-In | Worships `G_Shannon = 1` hardware Roofline (`SIL-F0`) where training `GEMM` saturation hides zero-information KV/vocab scans; checkpoint sunk costs force $O(M^2)$ KV adapters (`2611.12062`, `FLFS-F2b`) | `Std.Contracts` `ShannonSourceChannelContractMixin.` (`G_Shannon >> 1`, `SIL-0a`) + Ordered-Spine `0-ULP` Super-Waves + Plane-0 Holographic Co-Routing (`01.22`) + $2M$ Two-Sort $\mathcal{E}_{\text{univ}}$ Cartridges (`FLFS-2b`) |
 | 4. 1D Read-Only Benchmark Myopia | `Perplexity / 1D NIAH` omit premise retraction (`DELETE/ROLLBACK`), non-prefix `JOIN`, worst-case conformal risk, and `HoL` tail SLOs | Four-layer falsification gates (`SysML v2` + `Lean 4` `refuteOptimization_disproves` + `LeanPoo.Quint` mutants + `105 mnat` Fail-Closed risk conservation, `31.05`) |
 | 5. ML–PL–DB–Formal Silo Chasm | Forces lossy neural weights to imitate GC (`SSA 2611.33625`, `ReSink 2612.32186`), transactions (`uTTT 2610.05484`), and indexing (`MemoraX W1`) | Six-Layer Pure-Scheme Co-Design (`:clan/poo` $\times$ `SRFI-226/230` $\times$ `:gerbil-ascent` `DRed` $\times$ `EMUU-KV` $\times$ `S-Tile-Lang` $\times$ in-process `LeanPoo.FFI`) |
 
@@ -109,7 +109,7 @@ flowchart TD
     P1["Plane I: Quaternary Semigroup & SI-Plasticity (RFC-0008, 0017)"] --> P2["Plane II: EMUU-KV Zero-Pointer Subsumption, SGPT, Bitplanes & Holographic Co-Routing (RFC-0011, 0013, 0016, 0021, 0022)"]
     P2 --> P3["Plane III: 3D Adaptive Spacetime, Bellman Spine & 5-Tier Continuum L0|S0..S3 (RFC-0009, 0011, 0014, 0018)"]
     P3 --> P4["Plane IV: Wait-Free OESTM, Single-Flight & Preemptive SRFI-226 Quanta (RFC-0015, 0020)"]
-    P4 --> P5["Plane V: Cross-Silicon Roofline, 32 MiB Staging Ring & Tie-Safe Byzantine Mesh (RFC-0010, 0012, 0019)"]
+    P4 --> P5["Plane V: Cross-Silicon Shannon Source-Channel, 32 MiB Staging Ring & Tie-Safe Byzantine Mesh (RFC-0010, 0012, 0019)"]
     P5 --> EV["Open-Ended 4D Pareto & Zero-Ser Proof-Carrying Quiescent Admission (RFC-0020, 0022)"]
     EV -. "O(|Delta deps|) LeanPoo.Proof.closePending" .-> P1
 #+end_src
@@ -127,8 +127,8 @@ flowchart TD
 4. *Plane IV — Wait-Free Orthogonal Causal STM, Epoch-Fenced Single-Flight & Preemptive Micro-Quanta (`RFC-0015`, `01.20`, `46.01`, `48.03`)*:
    - Concurrent multi-agent continuations over read-write-disjoint `DRed` cones and orthogonal low-rank $\Delta\Theta^{\text{TTT}}$ subspaces commit wait-free (`0` aborts, `0` LWW clobber).
    - Identical `(spineDigest, plasticityEpoch, dredEpoch, subgoalHash)` faults coalesce onto one SRFI-226 single-flight DMA wave with linear (`clone-fn = #f`) exact-once buffer custody, while multi-millisecond hydrations yield at delimited Zero-GC SRFI-226 micro-quanta (`3-6 us`, `0` tensor copies) to cap interactive decode `HoL` wait within `interactiveSloCapUs`.
-5. *Plane V — Cross-Silicon Dimensionless Roofline, `32 MiB` Universal Staging Ring & Tie-Safe Byzantine Mesh (`RFC-0010`, `01.12`, `01.19`, `48.02..48.07`)*:
-   - Prices compute transitions via the dimensionless operational-intensity knee $\rho_{\text{op}} / \kappa_{\text{mach}}$ across Apple M-Series (`AMX/Metal/SLC`), NVIDIA (`SM/TMA`), and Huawei Ascend (`1 AIC : 2 AIV` Cube/Vector + 2-bank interval SRAM coloring).
+5. *Plane V — Cross-Silicon Shannon Source-Channel Realization, `32 MiB` Universal Staging Ring & Tie-Safe Byzantine Mesh (`RFC-0010`, `01.12`, `01.19`, `48.02..48.07`)*:
+   - Subordinates classical hardware Roofline to the $G_{\text{Shannon}} = 1$ degenerate boundary (`SIL-0a`, `SIL-F0`) via `ShannonSourceChannelContractMixin.` and routes post-Shannon-pruning narrow vs wide waves across Apple M-Series (`AMX/Metal/SLC`), NVIDIA (`SM/TMA`), and Huawei Ascend (`1 AIC : 2 AIV` Cube/Vector + 2-bank interval SRAM coloring).
    - Exchanges hidden-dimension-free `Bucket-0` (`4 KiB`) token grafts or `Bucket-1` (`64 KiB`) AST/ASCENT Lemma Cartridges across the `32 MiB` fixed-bucket staging ring (`10-QP` TB5 guard + idempotent UC IP-bypass escape), adjudicated under tropical risk saturation and `[0, 2\varepsilon_{\text{hw}}]` `Tier-C` cross-silicon tie quarantine (`0` honest node slashing).
 
 ** 31.10.30 Compound Physical Laws & Thermodynamic Conservation Ledger

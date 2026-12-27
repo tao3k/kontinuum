@@ -12,8 +12,8 @@
 ;;; assumptions, zero C/FFI, zero mutexes.
 
 (import (only-in :clan/poo/object .def .@ .call force-object)
-        (only-in :tao3k/kontinuum/std/contracts/rate-distortion
-                 RateDistortionContractMixin.)
+        (only-in :tao3k/kontinuum/std/contracts/shannon-channel
+                 ShannonSourceChannelContractMixin.)
         (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy
                  ThermodynamicContinuumMixin.))
 
@@ -108,9 +108,9 @@
       h-saved
       gain)))
 
-;; Open POO extension contract inheriting Shannon First Law (`RateDistortionContractMixin.`)
-;; and 5-Tier Thermodynamic Hierarchy (`ThermodynamicContinuumMixin.`).
-(.def (SiliconChannelMixin. self [ThermodynamicContinuumMixin. RateDistortionContractMixin.])
+;; Open POO extension contract inheriting Shannon First Law (`ShannonSourceChannelContractMixin.`
+;; -> `RateDistortionContractMixin.`) and 5-Tier Thermodynamic Hierarchy (`ThermodynamicContinuumMixin.`).
+(.def (SiliconChannelMixin. self [ThermodynamicContinuumMixin. ShannonSourceChannelContractMixin.])
   feature-name:           'edvm-silicon-shannon-channel
   implementation-name:    'shannon-channel-asymmetric-dispatch-and-pingpong-sram
   profile-tag:            'generic-shannon-silicon-channel

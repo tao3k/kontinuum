@@ -5,8 +5,8 @@
 ;;; Portable `S-Tile-Lang` GPU/NPU Kernels for:
 ;;;   1. Zero-Copy Micro-Quantum Preemption Checkpoint Gate
 ;;;      (`mg_micro_quantum_preempt_gate`, `PMQE-1a / 1b`);
-;;;   2. Cross-Silicon Dimensionless Wakeup-Knee Phase-Transition &
-;;;      2-Bank Interval-Colored Ping-Pong SRAM Guard
+;;;   2. Post-Shannon-Pruning Cross-Silicon Wakeup-Knee Phase-Transition &
+;;;      2-Bank Interval-Colored Ping-Pong SRAM Channel Guard
 ;;;      (`mg_cross_silicon_pingpong_dispatch_gate`, `SIL-1 / SIL-2`).
 ;;;
 ;;; Compiles across Metal / CUDA / HIP / Ascend / Vulkan with ZERO new C11 primitives.
@@ -16,7 +16,7 @@
 
 (export
   +pingpong-sram-bank-count-ast+
-  emit-epistemic-quantum-roofline-tiles-ast)
+  emit-epistemic-quantum-shannon-channel-tiles-ast)
 
 (def +pingpong-sram-bank-count-ast+ 2)
 
@@ -85,7 +85,7 @@
          (set! (ref indir_wave_args (int 1)) (u 1))
          (set! (ref indir_wave_args (int 2)) (u 1)))))))
 
-(def (emit-epistemic-quantum-roofline-tiles-ast (lowering MetalTileLowering.))
+(def (emit-epistemic-quantum-shannon-channel-tiles-ast (lowering MetalTileLowering.))
   (list
     (%emit-micro-quantum-preempt-gate lowering)
     (%emit-cross-silicon-pingpong-dispatch-gate lowering)))

@@ -189,6 +189,14 @@ package KontinuumBeyondTransformerEdvm {
              * overcoming static seed-query read plans in `RISA` `arXiv:2611.22191`). */
     }
 
+    requirement <'REQ-EDVM-23'> ShannonSourceChannelFirstLawAndDegenerateRooflineSubsumptionReq {
+        doc /* Kontinuum EDVM SHALL govern cross-silicon compute, memory, and fabric transfers by
+             * Shannon's Rate-Distortion & Joint Source-Channel First Law (`G_Shannon = B_logical / B_phys`),
+             * subordinating classical Williams-Waterman-Patterson Roofline strictly to the information-blind
+             * `G_Shannon == 1` degenerate limit so `G_Shannon > 1` strictly breaks below `100%`-Roofline-
+             * saturated dense `Everything-is-Transformer` physical cost and energy per epistemic transition. */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================

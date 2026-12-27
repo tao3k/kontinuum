@@ -48,7 +48,7 @@
           edvm-virtual-memory-and-progressive-bitplanes
           edvm-concept-quotient-and-bellman-spacetime
           edvm-micro-quantum-and-holographic-evolution
-          edvm-byzantine-federation-and-staging-roofline))
+          edvm-byzantine-federation-and-shannon-channel))
       (check ids => expected-studies)
       (for-each
         (lambda (id)
@@ -80,4 +80,14 @@
               (map (lambda (r) (.@ r path)) (as-list (.@ item quint)))
               (map (lambda (r) (.@ r path)) (as-list (.@ item cbmc)))))
           (check (and (string-contains empirical-out (symbol->string (.@ item id))) #t) => #t))
-        (.@ paper ideas)))))
+        (.@ paper ideas))
+      (def ablation ((.@ paper run-shannon-ablation)))
+      (check (.@ ablation strict-pareto-chain?) => #t)
+      (check (.@ ablation roofline-subsumed-all-3?) => #t)
+      (check (.@ ablation envelope-selective-recert-ok?) => #t)
+      (check (.@ ablation zero-ulp-spine-all-tiers?) => #t)
+      (check (> (.@ ablation peak-shannon-coding-gain) 1.0) => #t)
+      (check (<= (.@ ablation conformal-risk-mnats) (.@ ablation tau-cert-mnats)) => #t)
+      (def ablation-out ((.@ paper report) "--shannon-ablation"))
+      (check (and (string-contains ablation-out "SHANNON_FIRST_LAW_PARETO_CHAIN") #t) => #t)
+      (check (and (string-contains ablation-out "DEGENERATE_ROOFLINE_REFUTED") #t) => #t))))

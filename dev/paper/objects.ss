@@ -9,7 +9,9 @@
         (only-in :std/string/misc string-trim)
         (only-in :std/list/list find)
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
-        (only-in "./crucible-hook.ss" invoke-paper-crucible-runner)
+        (only-in "./crucible-hook.ss"
+                 invoke-paper-crucible-runner
+                 invoke-paper-ablation-runner)
         (only-in "./studies.ss" ideas))
 
 (export
@@ -18,6 +20,7 @@
   lookup-idea
   run-crucible
   run-all-crucibles
+  run-shannon-ablation
   verify-idea
   paper-report)
 
@@ -56,6 +59,9 @@
 
 (def (run-all-crucibles)
   (map (lambda (item) (run-crucible (.@ item id))) ideas))
+
+(def (run-shannon-ablation)
+  (invoke-paper-ablation-runner default-crucible-config))
 
 (def (verify-empirical-receipt! id rcpt markers)
   (unless (.@ rcpt zero-ulp-parity?)
@@ -156,6 +162,36 @@
   (display "\n  Evidence scope  " out) (display (.@ item coverage) out)
   (display "\n  Next  " out) (display (.@ item next) out) (newline out))
 
+(def (show-shannon-ablation out ab)
+  (display "Beyond-Transformer EDVM Cumulative Shannon Rate-Distortion & Source-Channel Ablation" out)
+  (display "\n  Strict Pareto chain  " out) (write (.@ ab strict-pareto-chain?) out)
+  (display " | Degenerate Roofline subsumed  " out) (write (.@ ab roofline-subsumed-all-3?) out)
+  (display " | Dynamic envelope 1/4 recert  " out) (write (.@ ab envelope-selective-recert-ok?) out)
+  (display " | Peak G_Shannon=" out) (display (.@ ab peak-shannon-coding-gain) out)
+  (display "\n  Cumulative Shannon Ablation Ladder:" out)
+  (for-each
+    (lambda (r)
+      (display "\n    - " out) (display (.@ r tier-id) out)
+      (display " | dram=" out) (display (.@ r physical-dram-bytes) out) (display "B" out)
+      (display " | G_Shannon=" out) (display (.@ r shannon-coding-gain) out)
+      (display " | wait=" out) (display (.@ r tail-wait-us) out) (display "us" out)
+      (display " | energy=" out) (display (.@ r energy-uj) out) (display "uJ" out)
+      (display " | risk=" out) (display (.@ r conformal-risk-mnats) out) (display "mnats" out)
+      (display " | codecs=" out) (display (.@ r federation-codecs) out))
+    (.@ ab ablation-rows))
+  (display "\n  Tri-Substrate Physical Shannon Channels (vs G_Shannon=1 Degenerate Roofline):" out)
+  (for-each
+    (lambda (c)
+      (display "\n    - " out) (display (.@ c substrate-id) out)
+      (display " (" out) (display (.@ c interconnect-driver) out) (display ")" out)
+      (display " | cost=" out) (display (.@ c shannon-channel-cost) out)
+      (display "<" out) (display (.@ c degenerate-roofline-cost) out)
+      (display " | narrow=" out) (display (.@ c narrow-wave-path) out)
+      (display " | wide=" out) (display (.@ c wide-wave-path) out)
+      (display " | pingpong-0hbm=" out) (write (.@ c pingpong-zero-hbm?) out))
+    (.@ ab silicon-channel-rows))
+  (display "\n  Summary  " out) (display (.@ ab summary) out) (newline out))
+
 (def (paper-report selection)
   (call-with-output-string
     (lambda (out)
@@ -168,6 +204,8 @@
              (display (.@ rcpt id) out) (newline out)
              (show-receipt out rcpt))
            (run-all-crucibles)))
+        ((equal? selection "--shannon-ablation")
+         (show-shannon-ablation out (run-shannon-ablation)))
         (else
          (let* ((key    (string->symbol selection))
                 (status (verify-idea key))

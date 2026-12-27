@@ -26,7 +26,7 @@
         "features/graph-ast/latent-loop-bellman-tiles"
         "features/graph-ast/sgpt-plasticity-tiles"
         "features/graph-ast/holographic-superwave-tiles"
-        "features/graph-ast/epistemic-quantum-roofline-tiles"
+        "features/graph-ast/epistemic-quantum-shannon-channel-tiles"
         "features/graph-ast/hc-ssm-gdn-ser"
         "features/graph-ast/hc-ssm-gdn-wy"
         "features/graph-ast/moe-lookahead-confinement-tiles"

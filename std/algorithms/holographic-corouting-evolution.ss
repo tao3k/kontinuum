@@ -4,13 +4,13 @@
 ;;;
 ;;; `EMUU-KV` x `S2` Holographic Lookahead Co-Routing, Zero-Serialization
 ;;; In-Process Proof-Carrying Online Super-Wave Self-Evolution & CEGAR
-;;; Progressive Bitplane Compound Roofline Engine
+;;; Progressive Bitplane Compound Shannon Coding-Gain Engine
 ;;; (`std/algorithms/holographic-corouting-evolution.ss`).
 ;;;
 ;;; Directly implements the machine-verified laws of:
 ;;;   - `BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean` (`HCPA-1..3`)
 ;;;   - `BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean` (`Dim V`)
-;;;   - `BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundRoofline.lean` (`TMBP-1..2`)
+;;;   - `BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean` (`TMBP-1..2`)
 ;;;
 ;;; Key Algebraic Guarantees:
 ;;;   1. `HCPA-1a / 1b` Holographic Co-Routing: Plane-0 `<= 128 B` clause

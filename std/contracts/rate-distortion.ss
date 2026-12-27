@@ -182,14 +182,16 @@
     (lambda ((has-rec? : :boolean) (eff-vn : :fixnum))
       (and has-rec? (fx>= eff-vn 2)))
 
-  ;; Source-Channel Compression & Super-Roofline Efficiency Extensions
-  ;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1, 2 & 5):
-  ;; Composes seamlessly with `RooflineContractMixin.` and any future POO
-  ;; `ContractProtocolMixin.` via standard C4 inheritance.
-  logical-unfused-bytes: 0
-  entropy-floor-bytes:   0
-  logical-bits-per-elem: 32.0
-  shannon-headroom-eps:  0.10
+  ;; Shannon Joint Source-Channel Gain & Degenerate-Roofline Subsumption
+  ;; (`EfficiencyCeilingHaltingSafety.lean` Theorems 1, 2 & 5; `CrossSiliconShannonChannelLaw.lean` `SIL-0a`):
+  ;; Classical Roofline corresponds strictly to `shannon-compression-gain == 1.0` (information-blind
+  ;; dense transfers). Whenever Shannon rate-distortion pruning achieves `G_Shannon > 1.0`, effective
+  ;; epistemic throughput breaks directly through uncompressed physical channel capacity.
+  logical-unfused-bytes:           0
+  entropy-floor-bytes:             0
+  logical-bits-per-elem:           32.0
+  shannon-headroom-eps:            0.10
+  degenerate-roofline-coding-gain: 1.0
 
   shannon-coding-gain:
     (lambda (bits-per-elem)
@@ -210,10 +212,15 @@
       (fl* (.call self shannon-compression-gain logical-unfused-bytes physical-bytes)
            (exact->inexact achieved-gb-s)))
 
-  shannon-super-roofline-multiplier:
+  shannon-source-channel-gain-multiplier:
     (lambda (logical-unfused-bytes physical-bytes achieved-gb-s peak-dram-bw-gb-s)
       (fl/ (.call self shannon-effective-bandwidth-gb-s logical-unfused-bytes physical-bytes achieved-gb-s)
            (flmax 1e-6 (exact->inexact peak-dram-bw-gb-s))))
+
+  shannon-super-roofline-multiplier:
+    (lambda (logical-unfused-bytes physical-bytes achieved-gb-s peak-dram-bw-gb-s)
+      (.call self shannon-source-channel-gain-multiplier
+             logical-unfused-bytes physical-bytes achieved-gb-s peak-dram-bw-gb-s))
 
   shannon-channel-efficiency-pct:
     (lambda (entropy-floor-bytes physical-bytes)

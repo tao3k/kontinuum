@@ -29,7 +29,7 @@ the `32 MiB` Universal Staging Ring:
      emission strictly dominates Byzantine fabrication and Sybil spam has strictly negative
      expected payoff; constructively refutes unstaked (`stakeBond = 0`) open gossip (`BYZ-F4b`).
   4. **Selective `LeanPoo` Recertification Across the Deep-Dive Horizon (`BYZ-3`)**:
-     Unifies Topics A–D (`APF`, `TwoSidedBellman`, `CrossSiliconRoofline`, `ByzantineMechanism`)
+     Unifies Topics A–D (`APF`, `TwoSidedBellman`, `CrossSiliconShannonChannel`, `ByzantineMechanism`)
      into a `LeanPoo` `ProofObject` and proves `O(1)` `closePending` recertification on live
      hardware envelope tuning (`1/4` obligation re-checked, `3/4` framed untouched).
 

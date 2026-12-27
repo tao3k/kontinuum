@@ -13,6 +13,9 @@
   EdvmPaperCrucibleConfigType
   DefaultEdvmPaperCrucibleConfig.
   EmpiricalReceiptType
+  ShannonChannelRowType
+  ShannonAblationStageRowType
+  ShannonAblationReceiptType
   CheckType
   MilestoneType
   ReferenceType
@@ -96,7 +99,23 @@
          federation-tie-diff-milli:  [Integer]
          federation-eps-hw-milli:    [Integer]
          federation-byz-diff-milli:  [Integer]
-         federation-uc-qps-overflow: [Integer])
+         federation-uc-qps-overflow: [Integer]
+         ablation-concept-span:      [Integer]
+         ablation-total-pages:       [Integer]
+         ablation-dred-live-pages:   [Integer]
+         ablation-sgpt-mount-pages:  [Integer]
+         ablation-full-bitplane-b:   [Integer]
+         ablation-cegar-bitplane-b:  [Integer]
+         ablation-framing-bytes:     [Integer]
+         ablation-narrow-m-eff:      [Integer]
+         ablation-wide-m-eff:        [Integer]
+         ablation-superwave-stages:  [Integer]
+         ablation-base-sram-bytes:   [Integer]
+         ablation-stage-sram-bytes:  [Integer]
+         ablation-act-bytes:         [Integer]
+         ablation-codec-state-bytes: [Integer]
+         envelope-tuned-capsule-b:    [Integer]
+         envelope-overflow-capsule-b: [Integer])
        sealed: #t))
 
 (.def DefaultEdvmPaperCrucibleConfig.
@@ -175,7 +194,64 @@
   federation-tie-diff-milli:  12
   federation-eps-hw-milli:    10
   federation-byz-diff-milli:  45
-  federation-uc-qps-overflow: 10)
+  federation-uc-qps-overflow: 10
+  ablation-concept-span:      3
+  ablation-total-pages:       64
+  ablation-dred-live-pages:   36
+  ablation-sgpt-mount-pages:  12
+  ablation-full-bitplane-b:   4096
+  ablation-cegar-bitplane-b:  2048
+  ablation-framing-bytes:     512
+  ablation-narrow-m-eff:      1
+  ablation-wide-m-eff:        32
+  ablation-superwave-stages:  4
+  ablation-base-sram-bytes:   49152
+  ablation-stage-sram-bytes:  65536
+  ablation-act-bytes:         16384
+  ablation-codec-state-bytes: 16384
+  envelope-tuned-capsule-b:    8192
+  envelope-overflow-capsule-b: 90000)
+
+(define-type ShannonChannelRowType
+  (.cc (Record
+         substrate-id:             [Symbol]
+         interconnect-driver:      [Symbol]
+         logical-bytes:            [Integer]
+         shannon-physical-bytes:   [Integer]
+         shannon-coding-gain:      [Real]
+         degenerate-roofline-cost: [Integer]
+         shannon-channel-cost:     [Integer]
+         breaks-roofline-ceiling?: [Bool]
+         narrow-wave-path:         [Symbol]
+         wide-wave-path:           [Symbol]
+         pingpong-zero-hbm?:       [Bool])
+       sealed: #t))
+
+(define-type ShannonAblationStageRowType
+  (.cc (Record
+         tier-id:              [Symbol]
+         ordered-spine-0ulp?:  [Bool]
+         physical-dram-bytes:  [Integer]
+         shannon-coding-gain:  [Real]
+         tail-wait-us:         [Integer]
+         energy-uj:            [Integer]
+         conformal-risk-mnats: [Integer]
+         federation-codecs:    [Integer])
+       sealed: #t))
+
+(define-type ShannonAblationReceiptType
+  (.cc (Record
+         strict-pareto-chain?:          [Bool]
+         roofline-subsumed-all-3?:      [Bool]
+         envelope-selective-recert-ok?: [Bool]
+         zero-ulp-spine-all-tiers?:     [Bool]
+         peak-shannon-coding-gain:      [Real]
+         conformal-risk-mnats:          [Integer]
+         tau-cert-mnats:                [Integer]
+         ablation-rows:                 [(List ShannonAblationStageRowType)]
+         silicon-channel-rows:          [(List ShannonChannelRowType)]
+         summary:                       [String])
+       sealed: #t))
 
 (define-type EmpiricalReceiptType
   (.cc (Record
@@ -231,11 +307,12 @@
 
 (define-type PaperScopeType
   (.cc (Record
-         ideas:             [(List IdeaType)]
-         crucible-config:   [EdvmPaperCrucibleConfigType]
-         run-crucible:      [(.cc Function. inputs: [Symbol] outputs: [EmpiricalReceiptType])]
-         run-all-crucibles: [(.cc Function. inputs: [] outputs: [(List EmpiricalReceiptType)])]
-         report:            [(.cc Function. inputs: [String] outputs: [String])]
-         verify-idea:       [(.cc Function. inputs: [Symbol] outputs: [Symbol])])
+         ideas:                [(List IdeaType)]
+         crucible-config:      [EdvmPaperCrucibleConfigType]
+         run-crucible:         [(.cc Function. inputs: [Symbol] outputs: [EmpiricalReceiptType])]
+         run-all-crucibles:    [(.cc Function. inputs: [] outputs: [(List EmpiricalReceiptType)])]
+         run-shannon-ablation: [(.cc Function. inputs: [] outputs: [ShannonAblationReceiptType])]
+         report:               [(.cc Function. inputs: [String] outputs: [String])]
+         verify-idea:          [(.cc Function. inputs: [Symbol] outputs: [Symbol])])
        identity: 'paper/scope
        sealed: #t))
