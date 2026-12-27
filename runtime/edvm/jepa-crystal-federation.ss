@@ -31,7 +31,7 @@
                  ShannonSourceChannelContractMixin. shannon-source-channel-contract-valid?)
         (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy ThermodynamicContinuumMixin.)
         (only-in :tao3k/kontinuum/std/contracts/epistemic-federation-envelope EpistemicEnvelopeContractMixin.)
-        :tao3k/kontinuum/std/contracts/jepa-speculative-federation
+        :tao3k/kontinuum/runtime/jepa/speculative-causal-contracts
         (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
                  formal-proof-kernel-attest-digest
                  formal-proof-kernel-pending-mask formal-proof-kernel-close-pending-mask)

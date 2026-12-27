@@ -21,13 +21,17 @@
 (import (only-in :clan/poo/object .def .o .mix)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        (prefix-in "world-contracts.ss" wc.)
+        (prefix-in "speculative-causal-contracts.ss" scc.)
         (prefix-in "quotient-manifold.ss" qm.)
         (prefix-in "selective-discharge.ss" sd.)
         (prefix-in "duplex-provenance.ss" dp.)
         (prefix-in "action-rollout-planner.ss" arp.)
         (prefix-in "duplex-session.ss" ds.)
         (prefix-in "hierarchical-plastic-world.ss" hpw.)
-        (prefix-in "speculative-draft-quotient.ss" sdq.))
+        (prefix-in "speculative-draft-quotient.ss" sdq.)
+        (prefix-in "causal-premise-rollout.ss" cpr.)
+        (prefix-in "pyramidal-landmark-tree.ss" plt.))
 
 (export Jepa)
 
@@ -42,12 +46,19 @@
           kontinuum.cap.jepa-multi-horizon-action-planner
           kontinuum.cap.jepa-hierarchical-plastic-world
           kontinuum.cap.jepa-speculative-draft-quotient
+          kontinuum.cap.jepa-causal-pyramidal-world-memory
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
       scope-contract: JepaScopeType
       exports:
       (.mix
+        (export-impl-slots wc.
+          TrainedJepaCartridgeProto.
+          JointEmbeddingWorldContractMixin.)
+        (export-impl-slots scc.
+          JepaSpeculativeCascadeContractMixin.
+          JepaCausalPyramidalMemoryContractMixin.)
         (export-impl-slots qm.
           JepaWorldFrameworkProto.
           JepaTelemetryCollector.
@@ -116,5 +127,18 @@
           jepa-speculative-metrics
           reset-jepa-speculative-metrics!
           jepa-score-speculative-draft-trajectory
-          jepa-coalesce-speculative-draft-branches!)))
+          jepa-coalesce-speculative-draft-branches!)
+        (export-impl-slots cpr.
+          JepaCausalPyramidalMemoryProto.
+          jepa-causal-pyramidal-metrics
+          reset-jepa-causal-pyramidal-metrics!
+          jepa-plan-causal-premise-gated-actions!
+          jepa-adapt-contrastive-causal-cone!)
+        (export-impl-slots plt.
+          jepa-world-compute-fwht-box-coords
+          jepa-make-subgoal-landmark
+          jepa-landmark-pyramid-build
+          jepa-landmark-pyramid-append
+          jepa-landmark-pyramid-tombstone
+          jepa-landmark-pyramid-route)))
   features: (.o))

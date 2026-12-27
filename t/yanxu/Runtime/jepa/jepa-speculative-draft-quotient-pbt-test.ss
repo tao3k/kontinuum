@@ -11,8 +11,8 @@
         (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/protocols
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
-        :tao3k/kontinuum/std/contracts/jepa-speculative-federation
+        :tao3k/kontinuum/runtime/jepa/world-contracts
+        :tao3k/kontinuum/runtime/jepa/speculative-causal-contracts
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
         :tao3k/kontinuum/runtime/jepa/duplex-provenance

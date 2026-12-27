@@ -22,7 +22,7 @@
                  with-completion-fifo-gate)
         :tao3k/kontinuum/std/contracts/shannon-channel
         :tao3k/kontinuum/std/contracts/vocab-quotient-manifold
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
+        "./world-contracts.ss"
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-abort-cone!)
         (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table

@@ -15,6 +15,7 @@
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/runtime/jepa/world-contracts
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism

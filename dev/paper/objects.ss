@@ -202,6 +202,9 @@
   (display " (G_Weave=" out) (display (.@ ab live-weave-router-gain) out) (display ")" out)
   (display "\n  Live Online JEPA Epistemic Plasticity  " out) (write (.@ ab live-online-jepa-plasticity-ok?) out)
   (display " (OOD_MSE_Drop%=" out) (display (.@ ab live-online-jepa-mse-drop-pct) out) (display ")" out)
+  (display "\n  Live JEPA Causal-Monoid Rollout  " out) (write (.@ ab live-jepa-causal-rollout-ok?) out)
+  (display " (G_JCausal=" out) (display (.@ ab live-jepa-causal-rollout-gain) out) (display ")" out)
+  (display " | Dual Pyramidal AGM DRed Memory  " out) (write (.@ ab live-jepa-pyramidal-dred-ok?) out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

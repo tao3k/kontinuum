@@ -48,6 +48,10 @@ def continuationQuotientAndDemandEliminationMixin : QntSpec.Mixin :=
           { name := "jepaSpeculativeVerifyRows", ty := .int, init := .int 5 },
           { name := "blindMtpTokenTreeVerifyRows", ty := .int, init := .int 24 },
           { name := "speculativeCliffAcceptanceDrift", ty := .int, init := .int 0 },
+          { name := "causalMonoidRefutedRolloutEscapes", ty := .int, init := .int 0 },
+          { name := "pyramidalJepaVisitedNodes", ty := .int, init := .int 9 },
+          { name := "linearScanEpisodicLeaves", ty := .int, init := .int 64 },
+          { name := "paraphrasedSubgoalRecallMisses", ty := .int, init := .int 0 },
           { name := "uncertifiedMultiStepDriftErrors", ty := .int, init := .int 0 },
           { name := "verifiedQuotientSteps", ty := .int, init := .int 0 } ],
       QntSpec.addActions
@@ -70,6 +74,11 @@ def continuationQuotientAndDemandEliminationMixin : QntSpec.Mixin :=
                   QntExpr.ite (v "nearLogicalCliff") (.int 8) (.int 5)),
                 ("blindMtpTokenTreeVerifyRows", .int 24),
                 ("speculativeCliffAcceptanceDrift", .int 0),
+                ("causalMonoidRefutedRolloutEscapes", .int 0),
+                ("pyramidalJepaVisitedNodes",
+                  QntExpr.ite (v "nearLogicalCliff") (.int 11) (.int 9)),
+                ("linearScanEpisodicLeaves", .int 64),
+                ("paraphrasedSubgoalRecallMisses", .int 0),
                 ("uncertifiedMultiStepDriftErrors", .int 0),
                 ("verifiedQuotientSteps",
                   QntExpr.add (v "verifiedQuotientSteps") (.int 1)) ] } ],
@@ -80,9 +89,12 @@ def continuationQuotientAndDemandEliminationMixin : QntSpec.Mixin :=
                 QntExpr.lt (v "jepaCemDarkRowWaves") (v "multiHorizonTokenTreeWaves"),
                 QntExpr.lt (v "hjepaTwoScaleEvalSteps") (v "flatSingleScaleRolloutSteps"),
                 QntExpr.lt (v "jepaSpeculativeVerifyRows") (v "blindMtpTokenTreeVerifyRows"),
+                QntExpr.lt (v "pyramidalJepaVisitedNodes") (v "linearScanEpisodicLeaves"),
                 QntExpr.eq (v "invariantConeGpuWakes") (.int 0),
                 QntExpr.eq (v "phaseDiscontinuityFlipErrors") (.int 0),
                 QntExpr.eq (v "speculativeCliffAcceptanceDrift") (.int 0),
+                QntExpr.eq (v "causalMonoidRefutedRolloutEscapes") (.int 0),
+                QntExpr.eq (v "paraphrasedSubgoalRecallMisses") (.int 0),
                 QntExpr.eq (v "uncertifiedMultiStepDriftErrors") (.int 0),
                 QntExpr.ge (v "verifiedQuotientSteps") (.int 0) ] } ] ]
 
@@ -100,6 +112,7 @@ def duplexPreemptionAndProvenanceFirewallMixin : QntSpec.Mixin :=
           { name := "multiHopIndirectTaintEscapes", ty := .int, init := .int 0 },
           { name := "poisonedWorldConsolidations", ty := .int, init := .int 0 },
           { name := "poisonedPeerCrystalMounts", ty := .int, init := .int 0 },
+          { name := "agmDredZombieLandmarkHits", ty := .int, init := .int 0 },
           { name := "immortalRingMovableAllocBytes", ty := .int, init := .int 0 },
           { name := "suspendedApprovalContinuations", ty := .int, init := .int 0 },
           { name := "verifiedDuplexCycles", ty := .int, init := .int 0 } ],
@@ -118,6 +131,7 @@ def duplexPreemptionAndProvenanceFirewallMixin : QntSpec.Mixin :=
                 ("multiHopIndirectTaintEscapes", .int 0),
                 ("poisonedWorldConsolidations", .int 0),
                 ("poisonedPeerCrystalMounts", .int 0),
+                ("agmDredZombieLandmarkHits", .int 0),
                 ("immortalRingMovableAllocBytes", .int 0),
                 ("suspendedApprovalContinuations",
                   QntExpr.ite (v "untrustedPayloadEscalation")
@@ -135,6 +149,7 @@ def duplexPreemptionAndProvenanceFirewallMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "multiHopIndirectTaintEscapes") (.int 0),
                 QntExpr.eq (v "poisonedWorldConsolidations") (.int 0),
                 QntExpr.eq (v "poisonedPeerCrystalMounts") (.int 0),
+                QntExpr.eq (v "agmDredZombieLandmarkHits") (.int 0),
                 QntExpr.eq (v "immortalRingMovableAllocBytes") (.int 0),
                 QntExpr.ge (v "suspendedApprovalContinuations") (.int 0),
                 QntExpr.ge (v "verifiedDuplexCycles") (.int 0) ] } ] ]
@@ -162,6 +177,10 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "jepaSpeculativeVerifyRows") (.int 8),
               QntExpr.eq (v "blindMtpTokenTreeVerifyRows") (.int 24),
               QntExpr.eq (v "speculativeCliffAcceptanceDrift") (.int 0),
+              QntExpr.eq (v "causalMonoidRefutedRolloutEscapes") (.int 0),
+              QntExpr.eq (v "pyramidalJepaVisitedNodes") (.int 11),
+              QntExpr.eq (v "linearScanEpisodicLeaves") (.int 64),
+              QntExpr.eq (v "paraphrasedSubgoalRecallMisses") (.int 0),
               QntExpr.eq (v "uncertifiedMultiStepDriftErrors") (.int 0),
               QntExpr.eq (v "verifiedDuplexCycles") (.int 2),
               QntExpr.eq (v "ingestedDirtyTiles") (.int 12),
@@ -171,6 +190,7 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "multiHopIndirectTaintEscapes") (.int 0),
               QntExpr.eq (v "poisonedWorldConsolidations") (.int 0),
               QntExpr.eq (v "poisonedPeerCrystalMounts") (.int 0),
+              QntExpr.eq (v "agmDredZombieLandmarkHits") (.int 0),
               QntExpr.eq (v "immortalRingMovableAllocBytes") (.int 0),
               QntExpr.eq (v "suspendedApprovalContinuations") (.int 1) ]) ] } ]
 
@@ -243,6 +263,16 @@ def mutantByzantineOrTaintedPeerCrystalMount : QntSpec :=
     (QntSpec.replaceActionUpdate "stepDuplexPreemptAndProvenanceFirewall"
       "poisonedPeerCrystalMounts" (.int 1))
 
+def mutantOpenLoopJepaIgnoresClosedWorldPremiseRefutation : QntSpec :=
+  mkOracleMutant positiveSpec "neg_open_loop_jepa_ignores_closed_world_premise_refutation"
+    (QntSpec.replaceActionUpdate "stepContinuationQuotientAndDiscontinuityGate"
+      "causalMonoidRefutedRolloutEscapes" (.int 1))
+
+def mutantAgmDredRetractionLeavesZombiePyramidalLandmark : QntSpec :=
+  mkOracleMutant positiveSpec "neg_agm_dred_retraction_leaves_zombie_pyramidal_landmark"
+    (QntSpec.replaceActionUpdate "stepDuplexPreemptAndProvenanceFirewall"
+      "agmDredZombieLandmarkHits" (.int 1))
+
 theorem mutantRadixPrefixUncoalescedExplosion_preserves_oracle :
     mutantRadixPrefixUncoalescedExplosion.vars = positiveSpec.vars ∧
     mutantRadixPrefixUncoalescedExplosion.invariants = positiveSpec.invariants :=
@@ -303,6 +333,16 @@ theorem mutantByzantineOrTaintedPeerCrystalMount_preserves_oracle :
     mutantByzantineOrTaintedPeerCrystalMount.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantOpenLoopJepaIgnoresClosedWorldPremiseRefutation_preserves_oracle :
+    mutantOpenLoopJepaIgnoresClosedWorldPremiseRefutation.vars = positiveSpec.vars ∧
+    mutantOpenLoopJepaIgnoresClosedWorldPremiseRefutation.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantAgmDredRetractionLeavesZombiePyramidalLandmark_preserves_oracle :
+    mutantAgmDredRetractionLeavesZombiePyramidalLandmark.vars = positiveSpec.vars ∧
+    mutantAgmDredRetractionLeavesZombiePyramidalLandmark.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/beyond_transformer_jepa_duplex_spec.qnt"
   header :=
@@ -311,7 +351,7 @@ def artifact : QntArtifact where
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerJepaDuplexSpec.lean`.\n" ++
     "// POO-unified Joint-Embedding Continuation-Quotient Collapse, Two-Timescale H-JEPA,\n" ++
-    "// Speculative Draft Quotient Cascade & Crystal Federation Firewall + 12 mutants."
+    "// Speculative Draft Quotient, Causal-Monoid Pyramidal Memory & Crystal Firewall + 14 mutants."
   positive := positiveSpec
   mutants :=
     [ mutantRadixPrefixUncoalescedExplosion,
@@ -325,7 +365,9 @@ def artifact : QntArtifact where
       mutantFlatLongHorizonRolloutExplosion,
       mutantTaintedOnlineJepaPredictorPoisoning,
       mutantBlindMtpTokenTreeUnprunedVerifyExplosion,
-      mutantByzantineOrTaintedPeerCrystalMount ]
+      mutantByzantineOrTaintedPeerCrystalMount,
+      mutantOpenLoopJepaIgnoresClosedWorldPremiseRefutation,
+      mutantAgmDredRetractionLeavesZombiePyramidalLandmark ]
   deltaBase := some "beyond_transformer_jepa_duplex_base"
 
 end Kontinuum.QuintProjection.BeyondTransformerJepaDuplex

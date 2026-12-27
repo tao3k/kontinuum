@@ -27,8 +27,8 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defmethod prototype)
         :tao3k/kontinuum/std/contracts/protocols
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
-        :tao3k/kontinuum/std/contracts/jepa-speculative-federation
+        "./world-contracts.ss"
+        "./speculative-causal-contracts.ss"
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-bank-epoch)
         (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table

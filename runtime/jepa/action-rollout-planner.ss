@@ -17,7 +17,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call object?)
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
+        "./world-contracts.ss"
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-cone?
                  si-plasticity-cone-active?

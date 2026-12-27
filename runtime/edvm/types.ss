@@ -337,7 +337,15 @@
                edvm-online-jepa-adapter-digest-u64: [BeyondTransformerProcedureType]
                edvm-online-jepa-observe-transition!: [BeyondTransformerProcedureType]
                edvm-online-jepa-retract-clause-dred!: [BeyondTransformerProcedureType]
-               edvm-recertify-online-jepa-plasticity-policy!: [BeyondTransformerProcedureType])
+               edvm-recertify-online-jepa-plasticity-policy!: [BeyondTransformerProcedureType]
+               EdvmJepaCausalLandmarkProto.:                [EdvmProtoObjectType]
+               jepa-causal-landmark-metrics:                [BeyondTransformerProcedureType]
+               reset-jepa-causal-landmark-metrics!:         [BeyondTransformerProcedureType]
+               edvm-build-causal-plan-from-transitions:     [BeyondTransformerProcedureType]
+               edvm-step-causal-premise-hjepa-session!:     [BeyondTransformerProcedureType]
+               edvm-recall-pyramidal-landmark-and-hydrate-kv!: [BeyondTransformerProcedureType]
+               edvm-retract-agm-dred-across-landmarks-and-crystals!: [BeyondTransformerProcedureType]
+               edvm-recertify-jepa-causal-landmark-policy!: [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

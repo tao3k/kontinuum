@@ -12,6 +12,7 @@
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/runtime/jepa/world-contracts
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/quotient-manifold

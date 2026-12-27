@@ -16,7 +16,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call .mix force-object)
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
+        "./world-contracts.ss"
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-cone?
                  si-plasticity-cone-active?

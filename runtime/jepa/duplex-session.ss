@@ -16,7 +16,7 @@
 (import :std/sync/atomic
         :std/sync/concurrent
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
+        "./world-contracts.ss"
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-bank-epoch
                  l0-morphism-tlb-lookup-and-run)

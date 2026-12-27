@@ -31,6 +31,11 @@
   (struct-out jepa-universal-subgoal-capsule) (struct-out jepa-draft-step-probe)
   (struct-out jepa-draft-branch-spec) (struct-out jepa-draft-trajectory-verdict)
   (struct-out jepa-speculative-cascade-receipt)
+  (struct-out jepa-causal-step-spec) (struct-out jepa-causal-plan-spec)
+  (struct-out jepa-causal-plan-verdict) (struct-out jepa-causal-rollout-receipt)
+  (struct-out jepa-contrastive-plasticity-receipt) (struct-out jepa-subgoal-landmark)
+  (struct-out jepa-landmark-pyramid-node) (struct-out jepa-landmark-pyramid)
+  (struct-out jepa-landmark-route-receipt)
   JepaProtoObjectType JepaProcedureType JepaScopeType)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -209,15 +214,78 @@
    (taint-pruned-branches : :fixnum) (shannon-verify-row-gain : :flonum))
   transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-speculative-cascade-receipt)
 
+(defstruct jepa-causal-step-spec
+  ((action-code : :fixnum) (action-proto : :t) (driver-provenance : :symbol)
+   (explicit-user-grant? : :boolean) (clause-id : :fixnum) (step-risk-mnats : :fixnum)
+   (scope-covered? : :boolean) (missing-witnesses : :list)
+   (delta-sig-lo : :fixnum) (delta-sig-hi : :fixnum) (predicted-clause-ids : :list))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-causal-step-spec)
+
+(defstruct jepa-causal-plan-spec
+  ((plan-id : :symbol) (plasticity-cone : :t) (causal-support-mask : :integer) (causal-steps : :list))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-causal-plan-spec)
+
+(defstruct jepa-causal-plan-verdict
+  ((plan-id : :symbol) (rollout-verdict : :symbol) (allows-unknown? : :boolean)
+   (executed-steps : :fixnum) (missing-witnesses : :list)
+   (net-sig-lo : :fixnum) (net-sig-hi : :fixnum)
+   (final-goal-dist-milli : :fixnum) (cum-risk-mnats : :fixnum) (terminal-latent : :f32vector))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-causal-plan-verdict)
+
+(defstruct jepa-causal-rollout-receipt
+  ((winning-plan-id : :t) (winning-verdict : :t) (plan-verdicts : :list)
+   (raw-plans : :fixnum) (quotient-leader-plans : :fixnum)
+   (refuted-pruned-plans : :fixnum) (insufficient-scope-plans : :fixnum)
+   (taint-blocked-plans : :fixnum) (open-loop-step-evals : :fixnum)
+   (executed-step-evals : :fixnum) (shannon-rollout-gain : :flonum))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-causal-rollout-receipt)
+
+(defstruct jepa-contrastive-plasticity-receipt
+  ((adapted? : :boolean) (status : :symbol) (cone-id : :fixnum)
+   (pre-success-err-milli : :fixnum) (post-success-err-milli : :fixnum)
+   (pre-failure-margin-milli : :fixnum) (post-failure-margin-milli : :fixnum)
+   (accumulated-q : :fixnum) (taint-blocked? : :boolean))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-contrastive-plasticity-receipt)
+
+(defstruct jepa-subgoal-landmark
+  ((landmark-id : :string) (clause-id : :fixnum) (dred-epoch : :fixnum)
+   (fwht-box-coords : :vector) (universal-fwht-lanes : :vector)
+   (latent-fvec : :f32vector) (sig-lo : :fixnum) (sig-hi : :fixnum) (payload : :t))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-subgoal-landmark)
+
+(defstruct jepa-landmark-pyramid-node
+  ((node-id : :string) (level : :fixnum) (leaf? : :boolean) (leaf-count : :fixnum)
+   (min-box-coords : :vector) (max-box-coords : :vector)
+   (sig-lo : :fixnum) (sig-hi : :fixnum) (menu-bpe-tokens : :fixnum)
+   (children : :list) (landmark : :t))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-landmark-pyramid-node)
+
+(defstruct jepa-landmark-pyramid
+  ((branching-factor : :fixnum) (fold-limit-bpe : :fixnum) (depth : :fixnum)
+   (total-landmarks : :fixnum) (max-internal-bpe : :fixnum)
+   (all-levels-zero-fold? : :boolean) (last-path-copy-cloned : :fixnum)
+   (active-dred-epoch : :fixnum) (tombstoned-ids : :list) (root : :t))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-landmark-pyramid)
+
+(defstruct jepa-landmark-route-receipt
+  ((matched-landmarks : :list) (nodes-visited : :fixnum) (subtrees-pruned : :fixnum)
+   (zombie-dred-filtered : :fixnum) (max-hop-bpe : :fixnum) (all-hops-zero-fold? : :boolean))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/jepa#jepa-landmark-route-receipt)
+
 (define-type (JepaProtoObjectType @ Type.) .element?: object?)
 (define-type (JepaProcedureType @ Type.) .element?: procedure?)
 
 (define-type JepaScopeType
-  (.cc (Record JepaWorldFrameworkProto.:                   [JepaProtoObjectType]
+  (.cc (Record TrainedJepaCartridgeProto.:                 [JepaProtoObjectType]
+               JointEmbeddingWorldContractMixin.:          [JepaProtoObjectType]
+               JepaSpeculativeCascadeContractMixin.:       [JepaProtoObjectType]
+               JepaCausalPyramidalMemoryContractMixin.:    [JepaProtoObjectType]
+               JepaWorldFrameworkProto.:                   [JepaProtoObjectType]
                JepaTelemetryCollector.:                    [JepaProtoObjectType]
                JepaGrammarSynthesizerPort.:                [JepaProtoObjectType]
                JepaSpeculativeCascadeProto.:               [JepaProtoObjectType]
                JepaSpeculativeTelemetryCollector.:         [JepaProtoObjectType]
+               JepaCausalPyramidalMemoryProto.:            [JepaProtoObjectType]
                ClickDesktopTargetAction.:                  [JepaProtoObjectType]
                TypeStructuredTextAction.:                  [JepaProtoObjectType]
                EditWorkspaceAstAction.:                    [JepaProtoObjectType]
@@ -274,6 +342,16 @@
                jepa-import-universal-subgoal-capsule!:     [JepaProcedureType]
                jepa-lookup-universal-subgoal-capsule:      [JepaProcedureType]
                jepa-score-speculative-draft-trajectory:    [JepaProcedureType]
-               jepa-coalesce-speculative-draft-branches!:  [JepaProcedureType])
+               jepa-coalesce-speculative-draft-branches!:  [JepaProcedureType]
+               jepa-causal-pyramidal-metrics:              [JepaProcedureType]
+               reset-jepa-causal-pyramidal-metrics!:       [JepaProcedureType]
+               jepa-world-compute-fwht-box-coords:         [JepaProcedureType]
+               jepa-plan-causal-premise-gated-actions!:    [JepaProcedureType]
+               jepa-adapt-contrastive-causal-cone!:        [JepaProcedureType]
+               jepa-make-subgoal-landmark:                 [JepaProcedureType]
+               jepa-landmark-pyramid-build:                [JepaProcedureType]
+               jepa-landmark-pyramid-append:               [JepaProcedureType]
+               jepa-landmark-pyramid-tombstone:            [JepaProcedureType]
+               jepa-landmark-pyramid-route:                [JepaProcedureType])
        identity: 'jepa/scope
        sealed: #t))

@@ -12,6 +12,7 @@
         (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/runtime/jepa/world-contracts
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution

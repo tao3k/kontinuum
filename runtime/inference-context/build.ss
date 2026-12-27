@@ -61,6 +61,7 @@
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
         "features/org-gql-context/recursive-pyramidal-org-fold"
         "features/org-gql-context/pyramidal-monoid-directory-router"
+        "features/org-gql-context/jepa-pyramidal-dred-memory"
         "features/org-gql-context/uncompressed-kv-precision-search"
         "features/org-gql-context/org-symbiotic-enrich-persistence"
         "features/org-gql-context/org-homoiconic-dsl-ssot"

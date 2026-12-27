@@ -16,7 +16,7 @@
 ;;; (`JEPA_SIBLING_RUNTIME_IMPORTS = 0`, ZERO C/FFI, ZERO raw OS mutexes).
 
 (import (only-in :clan/poo/object .o .@ .call .mix force-object)
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
+        "./world-contracts.ss"
         (only-in :tao3k/kontinuum/std/contracts/right-affine-state-manifold
                  quaternary-project-plasticity-trust-ball)
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism

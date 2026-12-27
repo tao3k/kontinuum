@@ -21,7 +21,7 @@
                  formal-proof-kernel-pending-mask formal-proof-kernel-close-pending-mask)
         (only-in :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
                  kv-slot-bytes mla-slot-bytes)
-        (only-in :tao3k/kontinuum/std/contracts/joint-embedding-world
+        (only-in :tao3k/kontinuum/runtime/jepa/world-contracts
                  jepa-variational-step-free-energy-milli)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32)

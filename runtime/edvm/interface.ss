@@ -36,7 +36,8 @@
         (prefix-in "jepa-actor-lookahead-mesh.ss" jam.)
         (prefix-in "jepa-crystal-federation.ss" jcf.)
         (prefix-in "speculative-epistemic-tree.ss" set.)
-        (prefix-in "online-jepa-epistemic-plasticity.ss" ojp.))
+        (prefix-in "online-jepa-epistemic-plasticity.ss" ojp.)
+        (prefix-in "jepa-causal-landmark-session.ss" jcl.))
 
 (export Edvm)
 
@@ -216,8 +217,7 @@
         (export-impl-slots frm.
           EdvmFederatedAsyncRefinementMeshProto. federated-refinement-mesh-metrics
           reset-federated-refinement-mesh-metrics! edvm-matrix-frobenius-sq-err
-          edvm-run-concurrent-async-eora-refinement!
-          edvm-run-federated-split-merkle-and-byzantine-handoff!
+          edvm-run-concurrent-async-eora-refinement! edvm-run-federated-split-merkle-and-byzantine-handoff!
           edvm-recertify-federated-refinement-policy!)
         (export-impl-slots jam.
           EdvmJepaActorLookaheadMeshProto. jepa-actor-mesh-metrics reset-jepa-actor-mesh-metrics!
@@ -238,5 +238,11 @@
           edvm-online-jepa-predict-next-latent edvm-online-jepa-prediction-mse
           edvm-online-jepa-bucket-frobenius-norm edvm-online-jepa-adapter-digest-u64
           edvm-online-jepa-observe-transition! edvm-online-jepa-retract-clause-dred!
-          edvm-recertify-online-jepa-plasticity-policy!)))
+          edvm-recertify-online-jepa-plasticity-policy!)
+        (export-impl-slots jcl.
+          EdvmJepaCausalLandmarkProto. jepa-causal-landmark-metrics reset-jepa-causal-landmark-metrics!
+          edvm-build-causal-plan-from-transitions edvm-step-causal-premise-hjepa-session!
+          edvm-recall-pyramidal-landmark-and-hydrate-kv!
+          edvm-retract-agm-dred-across-landmarks-and-crystals!
+          edvm-recertify-jepa-causal-landmark-policy!)))
   features: (.o))

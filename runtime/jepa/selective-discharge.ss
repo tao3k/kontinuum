@@ -17,7 +17,7 @@
         (only-in :clan/poo/object .def .o .@ .call force-object)
         :tao3k/kontinuum/std/contracts/shannon-channel
         :tao3k/kontinuum/std/contracts/vocab-quotient-manifold
-        :tao3k/kontinuum/std/contracts/joint-embedding-world
+        "./world-contracts.ss"
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-bank-epoch
