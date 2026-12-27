@@ -29,6 +29,7 @@
         (prefix-in "sgpt-plasticity.ss" sp.)
         (prefix-in "federation.ss" fed.)
         (prefix-in "holographic-evolution.ss" he.)
+        (prefix-in "intent-moe-residency.ss" imr.)
         (prefix-in "manifold-state.ss" ms.)
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.))
@@ -50,6 +51,7 @@
           kontinuum.cap.sgpt-plasticity
           kontinuum.cap.epistemic-federation
           kontinuum.cap.holographic-evolution
+          kontinuum.cap.intent-reasoning-moe-residency
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.assurance.conformal-risk-semiring)
   core:
@@ -148,6 +150,24 @@
           holographic-evolution-active-entry
           holographic-evolution-stats
           holographic-evolution-metrics)
+        (export-impl-slots imr.
+          IntentMoeResidencyProto.
+          intent-moe-residency-metrics
+          reset-intent-moe-residency-metrics!
+          intent-moe-admit-tail-prune?
+          intent-moe-can-evict-or-unload?
+          intent-moe-admit-demand-hot-reload?
+          create-intent-moe-bank
+          intent-moe-layer-live-count
+          intent-moe-layer-hot-experts
+          intent-moe-pin-expert!
+          intent-moe-unpin-expert!
+          intent-moe-hot-reload-expert!
+          intent-moe-bind-user-intent!
+          intent-moe-enter-reasoning-phase!
+          intent-moe-unload-reasoning-clause!
+          intent-moe-route-adaptive!
+          intent-moe-bank-stats)
         (export-impl-slots ms.
           create-edvm-seq-manifold
           attach-edvm-manifold!
@@ -158,6 +178,10 @@
           edvm-manifold-bump-plasticity-epoch!
           edvm-manifold-set-l0-tlb!
           edvm-manifold-set-moe-coroute-observer!
+          edvm-manifold-set-moe-residency-bank!
+          edvm-manifold-bind-intent!
+          edvm-manifold-enter-reasoning-phase!
+          edvm-manifold-fold-think-unload!
           edvm-manifold-dred-retract-clause!
           edvm-manifold-sync-oestm-dred!
           edvm-manifold-stats)

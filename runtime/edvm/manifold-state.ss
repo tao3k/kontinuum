@@ -27,7 +27,12 @@
         (only-in "./oestm-single-flight.ss"
                  oestm-bank oestm-tx oestm-commit-verdict
                  oestm-commit-verdict-committed?
-                 oestm-make-tx oestm-commit-tx!))
+                 oestm-make-tx oestm-commit-tx!)
+        (only-in "./intent-moe-residency.ss"
+                 intent-moe-bank?
+                 intent-moe-bind-user-intent!
+                 intent-moe-enter-reasoning-phase!
+                 intent-moe-unload-reasoning-clause!))
 
 (export EdvmManifoldPolicyProto.
         (struct-out edvm-manifold-policy) (struct-out sgpt-head-block-env) (struct-out edvm-seq-manifold)
@@ -36,6 +41,8 @@
         edvm-manifold-set-active-clause! edvm-stamp-token-clause!
         edvm-manifold-set-plasticity-cone! edvm-manifold-bump-plasticity-epoch!
         edvm-manifold-set-l0-tlb! edvm-manifold-set-moe-coroute-observer!
+        edvm-manifold-set-moe-residency-bank! edvm-manifold-bind-intent!
+        edvm-manifold-enter-reasoning-phase! edvm-manifold-fold-think-unload!
         edvm-manifold-observe-moe-experts!
         edvm-apply-plasticity-cone-epilogue!
         edvm-manifold-dred-retract-clause! edvm-manifold-sync-oestm-dred!
@@ -149,6 +156,9 @@
    (plasticity-epoch       : :fixnum)
    (l0-tlb                 : :t)
    (moe-coroute-observer   : :t)
+   (moe-residency-bank     : :t)
+   (active-intent-id       : :fixnum)
+   (reasoning-phase        : :symbol)
    (proof-cert-mask        : :integer)
    (proof-obl-table        : :t)
    (layer-envs             : :vector)
@@ -187,7 +197,7 @@
       (make-s64vector nt 1)
       (make-s32vector nt 0)
       0 1 0
-      0 0 #f #f
+      0 0 #f #f #f 0 'idle
       (edvm-manifold-policy-proof-full-mask pol)
       obl-tbl le ls pcone
       0 0 0 0 0 0 0 0 0 0)))
@@ -239,6 +249,7 @@
         (s32vector-copy p.ingest-log-pos)
         p.active-clause-id p.active-ancestor-mask p.retracted-clause-mask
         p.dred-epoch p.plasticity-epoch p.l0-tlb p.moe-coroute-observer
+        p.moe-residency-bank p.active-intent-id p.reasoning-phase
         p.proof-cert-mask p.proof-obl-table le ls p.plasticity-cone
         p.dense-kv-bytes p.actual-kv-bytes
         p.sgpt-blocks-skipped p.sgpt-page-faults
@@ -296,6 +307,46 @@
     (error "edvm-manifold-set-moe-coroute-observer!: expected procedure or #f" obs))
   (set! (edvm-seq-manifold-moe-coroute-observer mf) obs)
   (void))
+
+(def (edvm-manifold-set-moe-residency-bank! (mf : edvm-seq-manifold) (bank : :t)) => :void
+  (when (and bank (not (intent-moe-bank? bank)))
+    (error "edvm-manifold-set-moe-residency-bank!: expected intent-moe-bank or #f" bank))
+  (set! (edvm-seq-manifold-moe-residency-bank mf) bank)
+  (void))
+
+(def (edvm-manifold-bind-intent! (mf : edvm-seq-manifold)
+                                 (intent-id : :fixnum)
+                                 (speech-act : :symbol)
+                                 expert-hints
+                                 unload-superseded?: (unload-old? #t)) => :fixnum
+  (using (m mf :- edvm-seq-manifold)
+    (set! m.active-intent-id intent-id)
+    (let ((bank m.moe-residency-bank))
+      (if (intent-moe-bank? bank)
+        (intent-moe-bind-user-intent! bank intent-id speech-act expert-hints
+                                      unload-superseded?: unload-old?)
+        0))))
+
+(def (edvm-manifold-enter-reasoning-phase! (mf : edvm-seq-manifold)
+                                           (clause-id : :fixnum)
+                                           (ancestor-clause-mask : :integer)
+                                           (phase-sym : :symbol)
+                                           predicted-experts) => :fixnum
+  (edvm-manifold-set-active-clause! mf clause-id ancestor-clause-mask)
+  (using (m mf :- edvm-seq-manifold)
+    (set! m.reasoning-phase phase-sym)
+    (let ((bank m.moe-residency-bank))
+      (if (intent-moe-bank? bank)
+        (intent-moe-enter-reasoning-phase! bank clause-id phase-sym predicted-experts)
+        0))))
+
+(def (edvm-manifold-fold-think-unload! (mf : edvm-seq-manifold) (clause-id : :fixnum)) => :fixnum
+  (using (m mf :- edvm-seq-manifold)
+    (set! m.reasoning-phase 'folded)
+    (let ((bank m.moe-residency-bank))
+      (if (intent-moe-bank? bank)
+        (intent-moe-unload-reasoning-clause! bank clause-id)
+        0))))
 
 ;; Strict `DRed`-fenced MoE Top-K expert telemetry / Plane-0 hologram observer:
 ;; NEVER invokes the co-routing observer for a retracted clause (`0` zombie stagings).
@@ -355,6 +406,8 @@
                   (bitwise-ior m.retracted-clause-mask (arithmetic-shift 1 clause-id)))
             (set! m.dred-epoch (fx+ m.dred-epoch 1))
             (set! m.proof-admissions (fx+ m.proof-admissions 1))
+            (when (intent-moe-bank? m.moe-residency-bank)
+              (intent-moe-unload-reasoning-clause! m.moe-residency-bank clause-id))
             (%edvm-tel! 7 1)
             #t))))))
 

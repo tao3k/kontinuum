@@ -24,7 +24,13 @@
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/edvm/forward-manifold
-        :tao3k/kontinuum/runtime/edvm/ssm-manifold)
+        :tao3k/kontinuum/runtime/edvm/ssm-manifold
+        (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
+                 edvm-seq-manifold-moe-residency-bank)
+        (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
+                 intent-moe-bank?
+                 intent-moe-route-adaptive!
+                 intent-moe-unpin-experts!))
 
 (export forward-row-step!
         commit-ssm-state-to-seq!
@@ -495,7 +501,7 @@
 
 ;; ── Dense / Sparse MoE FFN (SwiGLU or GeGLU-tanh, Softmax or Sigmoid+Bias) ───
 
-(def (%exec-ffn-or-moe! m lw xb out-buf (seq #f) (lslot 0))
+(def (%exec-ffn-or-moe! m lw xb out-buf (seq #f) (lslot 0) (grammar-constrained? #f))
   (let* ((hdim  (model-hidden-dim m))
          (nexp  (model-n-routed-experts m))
          (topk  (model-n-experts-per-tok m))
@@ -516,49 +522,61 @@
                                              (if rbias (f32vector-ref rbias e) 0.0)))
               (lp (fx+ e 1))))
           (softmax-f32! rlogits 0 rscores 0 nexp))
-        ;; Deterministic Top-K expert selection (ties broken by lowest expert index)
-        (let* ((chosen (let lp ((k 0) (picked '()))
-                         (if (fx>= k topk)
-                           (reverse picked)
-                           (let find-best ((e 0) (bi -1) (bv -inf.0))
-                             (if (fx>= e nexp)
-                               (lp (fx+ k 1) (cons bi picked))
-                               (let ((sc (f32vector-ref rscores e)))
-                                 (if (and (not (memv e picked)) (or (fx< bi 0) (fl> sc bv)))
-                                   (find-best (fx+ e 1) e sc)
-                                   (find-best (fx+ e 1) bi bv))))))))
-               (wsum   (let lp ((es chosen) (s 0.0))
-                         (if (null? es) (if (fl> s 0.0) s 1.0)
-                           (lp (cdr es) (fl+ s (f32vector-ref rscores (car es)))))))
-               (gate-b (make-f32vector moed 0.0))
-               (up-b   (make-f32vector moed 0.0))
-               (act-b  (make-f32vector moed 0.0))
-               (tmp-o  (make-f32vector hdim 0.0))
-               (wg     (layer-weights-moe-w-gate lw))
-               (wu     (layer-weights-moe-w-up lw))
-               (wd     (layer-weights-moe-w-down lw)))
-          (let ((edvm-mf (and seq (seq-edvm-manifold seq))))
-            (when edvm-mf
-              (edvm-manifold-observe-moe-experts! edvm-mf lslot chosen)))
-          (for-each
-            (lambda (e)
-              (let ((wt (fl/ (f32vector-ref rscores e) wsum))
-                    (go (fx* e moed hdim))
-                    (do (fx* e hdim moed)))
-                (let rlp ((r 0))
-                  (when (fx< r moed)
-                    (f32vector-set! gate-b r (dot-f32 wg (fx+ go (fx* r hdim)) xb 0 hdim))
-                    (f32vector-set! up-b   r (dot-f32 wu (fx+ go (fx* r hdim)) xb 0 hdim))
-                    (rlp (fx+ r 1))))
-                (if geglu?
-                  (%geglu-f32! gate-b up-b act-b moed)
-                  (swiglu-f32! gate-b 0 up-b 0 act-b 0 moed))
-                (let rlp ((r 0))
-                  (when (fx< r hdim)
-                    (f32vector-set! tmp-o r (dot-f32 wd (fx+ do (fx* r moed)) act-b 0 moed))
-                    (rlp (fx+ r 1))))
-                (axpy-f32! wt tmp-o 0 out-buf 0 hdim)))
-            chosen))
+        ;; Intent- & Reasoning-Driven Shannon Adaptive-K hot-reload routing when
+        ;; `moe-residency-bank` is attached; falls back to canonical fixed Top-K otherwise.
+        (let* ((edvm-mf  (and seq (seq-edvm-manifold seq)))
+               (moe-bank (and edvm-mf (edvm-seq-manifold-moe-residency-bank edvm-mf))))
+          (let-values (((chosen pinned)
+                        (if (intent-moe-bank? moe-bank)
+                          (intent-moe-route-adaptive! moe-bank lslot rscores nexp topk
+                                                      grammar-constrained?)
+                          (values
+                            (let lp ((k 0) (picked '()))
+                              (if (fx>= k topk)
+                                (reverse picked)
+                                (let find-best ((e 0) (bi -1) (bv -inf.0))
+                                  (if (fx>= e nexp)
+                                    (lp (fx+ k 1) (cons bi picked))
+                                    (let ((sc (f32vector-ref rscores e)))
+                                      (if (and (not (memv e picked)) (or (fx< bi 0) (fl> sc bv)))
+                                        (find-best (fx+ e 1) e sc)
+                                        (find-best (fx+ e 1) bi bv)))))))
+                            '()))))
+            (let* ((wsum   (let lp ((es chosen) (s 0.0))
+                             (if (null? es) (if (fl> s 0.0) s 1.0)
+                               (lp (cdr es) (fl+ s (f32vector-ref rscores (car es)))))))
+                   (gate-b (make-f32vector moed 0.0))
+                   (up-b   (make-f32vector moed 0.0))
+                   (act-b  (make-f32vector moed 0.0))
+                   (tmp-o  (make-f32vector hdim 0.0))
+                   (wg     (layer-weights-moe-w-gate lw))
+                   (wu     (layer-weights-moe-w-up lw))
+                   (wd     (layer-weights-moe-w-down lw)))
+              (when edvm-mf
+                (edvm-manifold-observe-moe-experts! edvm-mf lslot chosen))
+              (try
+                (for-each
+                  (lambda (e)
+                    (let ((wt (fl/ (f32vector-ref rscores e) wsum))
+                          (go (fx* e moed hdim))
+                          (do (fx* e hdim moed)))
+                      (let rlp ((r 0))
+                        (when (fx< r moed)
+                          (f32vector-set! gate-b r (dot-f32 wg (fx+ go (fx* r hdim)) xb 0 hdim))
+                          (f32vector-set! up-b   r (dot-f32 wu (fx+ go (fx* r hdim)) xb 0 hdim))
+                          (rlp (fx+ r 1))))
+                      (if geglu?
+                        (%geglu-f32! gate-b up-b act-b moed)
+                        (swiglu-f32! gate-b 0 up-b 0 act-b 0 moed))
+                      (let rlp ((r 0))
+                        (when (fx< r hdim)
+                          (f32vector-set! tmp-o r (dot-f32 wd (fx+ do (fx* r moed)) act-b 0 moed))
+                          (rlp (fx+ r 1))))
+                      (axpy-f32! wt tmp-o 0 out-buf 0 hdim)))
+                  chosen)
+                (finally
+                  (when (and (intent-moe-bank? moe-bank) (not (null? pinned)))
+                    (intent-moe-unpin-experts! moe-bank lslot pinned)))))))
         ;; Optional shared expert
         (when (and (> shd 0) (layer-weights-moe-sh-gate lw))
           (let ((sg (make-f32vector shd 0.0))
@@ -626,7 +644,9 @@
             (rmsnorm-f32! xb2 0 (layer-weights-post-attn-norm lw) 0 xb2 0 hdim 1e-5))
           (axpy-f32! 1.0 xb2 0 x 0 hdim)
           (rmsnorm-f32! x 0 (layer-weights-rms-ffn lw) 0 xb 0 hdim 1e-5)
-          (%exec-ffn-or-moe! m lw xb xb2 seq lslot)
+          (%exec-ffn-or-moe! m lw xb xb2 seq lslot
+                             (not (or (not mask-or-u64)
+                                      (and (integer? mask-or-u64) (<= mask-or-u64 0)))))
           (let ((edvm-mf (seq-edvm-manifold seq)))
             (when edvm-mf
               (edvm-apply-plasticity-cone-epilogue! edvm-mf xb2 xb)))

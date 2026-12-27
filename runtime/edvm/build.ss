@@ -19,6 +19,7 @@
         "sgpt-plasticity"
         "federation"
         "holographic-evolution"
+        "intent-moe-residency"
         "manifold-state"
         "forward-manifold"
         "ssm-algebra"
