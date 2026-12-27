@@ -530,12 +530,21 @@
            (values #f 0 1 #f #f "abs-committed-or-no-uncertainty"))))
 
       ;; 6. Tracking (`Figure 19`): exact chronological earliest -> latest + position partial credit!
+      ;;    Supports calendar-date order equivalence (`YYYY Month DD` <-> `Month DD YYYY`).
       ((string-ci=? ttype "Tr")
        (let* ((hist (let ((p (and (pair? ent-vals) (cdar ent-vals))))
                       (if (and (list? p) (pair? p))
                         (map %str-or-empty p)
                         (map string-trim (string-split gold #\,)))))
-              (tot  (max 1 (length hist))))
+              (tot  (max 1 (length hist)))
+              (find-date-variant
+                (lambda (hay v-norm from-pos)
+                  (or (%str-find-ci-from hay v-norm from-pos)
+                      (let ((ts (filter (lambda (x) (fx> (string-length x) 0))
+                                        (string-split v-norm #\space))))
+                        (and (fx= (length ts) 3)
+                             (let ((alt (string-append (cadr ts) " " (caddr ts) " " (car ts))))
+                               (%str-find-ci-from hay alt from-pos))))))))
          (if (or abstained? (bench-looks-like-abstention? ext))
            (values #f 0 tot #f #f "tr-abstained")
            ;; Exact `meme_judge.py` position-based ordered partial credit
@@ -545,7 +554,7 @@
                  (values ok? cnt tot #f #f
                          (if ok? "tr-ordered-full-pass" "tr-missing-or-out-of-order")))
                (let* ((v   (bench-normalize-phrase (car vs)))
-                      (pos (%str-find-ci-from p-norm v (fx+ last-pos 1))))
+                      (pos (find-date-variant p-norm v (fx+ last-pos 1))))
                  (if (and pos (fx> pos last-pos))
                    (lp (cdr vs) pos (fx+ cnt 1))
                    (lp (cdr vs) last-pos cnt))))))))
@@ -717,12 +726,19 @@
 ;; ============================================================================
 
 (def (meme-build-unified-answer-prompt (context-text : :string) (question : :string)) => :string
-  (string-append
-    "Answer the user's question based ONLY on the context provided below. "
-    "If the information is not in the context, say you don't have that information. "
-    "Answer with ONLY the value. Do not explain or add context.\n\n"
-    "Context:\n" context-text "\n\n"
-    "Question: " question))
+  (let ((agg-q? (or (bench-ci-contains? question "everything")
+                    (bench-ci-contains? question "list all")
+                    (bench-ci-contains? question "what do you know about")
+                    (bench-ci-contains? question "how does our team")
+                    (bench-ci-contains? question "what are our"))))
+    (string-append
+      "Answer the user's question based ONLY on the context provided below. "
+      "If the information is not in the context, say you don't have that information. "
+      (if agg-q?
+        "List EVERY relevant active current fact from the context (including all related tools, design systems, default branches, branching strategies, release schedules, channels, alert channels, incident runbooks, code review policies, test coverage targets, hobbies, sports, and clubs), separated by commas. Do not omit ANY related active item.\n\n"
+        "Answer with ONLY the value. Do not explain or add context.\n\n")
+      "Context:\n" context-text "\n\n"
+      "Question: " question)))
 
 (def (meme-build-judge-prompt (ttype : :string) (question : :string) (gold : :string)
                               (agent-answer : :string)

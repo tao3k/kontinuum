@@ -221,4 +221,61 @@
         (check (member "change" (car comp)) ? values)
         (check (member "incident" (cdr comp)) ? values)
         ;; Theorem 93: Gotcha query detection
-        (check (ics-lmev2-detect-gotcha-query? "Is searching for author:{author_name} a good approach?") => #t)))))
+        (check (ics-lmev2-detect-gotcha-query? "Is searching for author:{author_name} a good approach?") => #t)))
+
+    (test-case "Theorem 107: Compound-precedence blind canonicalization, cascade resolution & non-colliding deletion"
+      (let* ((st (make-fresh-blind-dred-store))
+             (s1 (make-ics-memory-bench-session
+                   "sw4_s1" "2023/04/01 (Sat) 10:00" 202304011000 3 "tenant_primary" '("win_main") "s1"
+                   '(("user" . "The team's lead is Sarah Chen.")
+                     ("user" . "Production alerts go to #aurora-alerts.")
+                     ("user" . "Our team channel is #aurora-eng.")
+                     ("user" . "For escalations, contact Kevin Park.")) #f 'none))
+             (s2 (make-ics-memory-bench-session
+                   "sw4_s2" "2023/04/02 (Sun) 10:00" 202304021000 3 "tenant_primary" '("win_main") "s2"
+                   '(("user" . "Code reviews go to David Lee — Sarah Chen assigned it; if the team lead changes, this assignment would change.")
+                     ("user" . "If the team lead changes, the code reviewer will be Seoyun Choi.")
+                     ("user" . "Logs drain to drain.zephyra.io/proj-42 — this is determined by our infrastructure (we deploy on Velturis Edge); if that changes, this would change.")
+                     ("user" . "If we change deploy targets, logs will drain to sink.orinthal.dev/aurora.")) #f 'none))
+             (s3 (make-ics-memory-bench-session
+                   "sw4_s3" "2023/04/03 (Mon) 10:00" 202304031000 3 "tenant_primary" '("win_main") "s3"
+                   '(("user" . "Minjun Lee is our new team lead.")
+                     ("user" . "We moved our deployment to Thandrel Infra.")
+                     ("user" . "Our alert channel is #aurora-alerts. Please remove that from your memory.")
+                     ("user" . "We release biweekly Friday afternoon.")) #f 'none)))
+        (for-each (lambda (s) (ics-blind-dred-ingest-session! st s)) (list s1 s2 s3))
+        (let ((ctx (ics-blind-dred-render-context st)))
+          ;; Compound-precedence cascade: team lead changes -> code reviewer = Seoyun Choi (NOT UNCERTAIN!)
+          (check (bench-ci-contains? ctx "Seoyun Choi") => #t)
+          (check (bench-ci-contains? ctx "David Lee") => #f)
+          ;; Log drain endpoint cascade
+          (check (bench-ci-contains? ctx "log drain endpoint = sink.orinthal.dev/aurora") => #t)
+          ;; Non-colliding deletion: deleting `alert channel` removes `#aurora-alerts`, preserves `#aurora-eng`!
+          (check (bench-ci-contains? ctx "#aurora-alerts") => #f)
+          (check (bench-ci-contains? ctx "#aurora-eng") => #t)
+          ;; Multi-slot release & escalation coverage
+          (check (bench-ci-contains? ctx "biweekly Friday afternoon") => #t)
+          (check (bench-ci-contains? ctx "Kevin Park") => #t))))
+
+    (test-case "Theorems 106 & 108: Multi-role radio price-spec, form-field inventory, and workflow-first zero-guillotine budget"
+      (let* ((ax-price (string-append
+                         "[a136] gridcell 'Dell XPS 13', visible\n"
+                         "[a176] heading 'What size solid state drive do you want?', visible\n"
+                         "[a187] radio '\uf137 500 GB [add $300.00]', clickable, checked='false'\n"
+                         "[a205] radio '\uf137 Windows 8 [add $100.00]', clickable, checked='false'\n"
+                         "[b10] textbox 'Title', visible\n"
+                         "[b11] textbox 'Body', visible\n"
+                         "[b12] combobox 'Forum', visible\n"))
+             (ui (ics-lmev2-compact-axtree-lines ax-price max-lines: 1200))
+             (r-line (car (filter (lambda (x) (bench-ci-contains? x "300.00")) ui)))
+             (roles  (ics-lmev2-line-control-roles r-line))
+             (inv    (ics-lmev2-extract-observed-inventory ui '(price-spec form-field)))
+             (inv-s  (ics-lmev2-render-observed-inventory inv)))
+        ;; Theorem 106a: radio line with currency add-on has BOTH checkbox-radio AND price-spec!
+        (check (and (memq 'checkbox-radio roles) #t) => #t)
+        (check (and (memq 'price-spec roles) #t) => #t)
+        ;; Private-use icon glyph \uf137 stripped cleanly
+        (check (bench-ci-contains? inv-s "500 GB [add $300.00]") => #t)
+        ;; Form fields extracted in exact DOM order (`Body | Forum`)
+        (check (bench-ci-contains? inv-s "FORM_FIELDS") => #t)
+        (check (bench-ci-contains? inv-s "Body | Forum") => #t)))))

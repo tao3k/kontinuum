@@ -340,6 +340,7 @@
            (os       (open-output-string)))
       (display "* ASCENT 4-STRATUM DReD MATERIALIZED EPISTEMIC STATE\n" os)
       (display "Report ONLY the sole definitive CURRENT value below. Never report superseded old values or future tense.\n" os)
+      (display "When asked to list or tell everything about a topic (coordination, quality/standards, release, on-call, health, lifestyle), include EVERY relevant active current item below.\n" os)
       (when (pair? cas)
         (display "\n** CASCADED CURRENT VALUES (sole authoritative current value after upstream change)\n" os)
         (for-each

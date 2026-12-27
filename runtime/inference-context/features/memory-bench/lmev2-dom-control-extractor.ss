@@ -19,6 +19,7 @@
 (export
   ics-lmev2-compact-axtree-lines
   ics-lmev2-line-control-role
+  ics-lmev2-line-control-roles
   ics-lmev2-detect-query-roles
   ics-lmev2-detect-gotcha-query?
   ics-lmev2-split-comparative-query
@@ -110,9 +111,22 @@
              (else (lp2 (fx+ j 1))))))
         (else (lp1 (fx+ i 1)))))))
 
-;;; Compacts raw AXTree losslessly: strips navigation boilerplate & redundant
-;;; immediate `StaticText 'X'` duplicates while preserving ALL DOM controls up
-;;; to `max-lines` (default `1200`, never truncating bottom-of-DOM menus/dialogs!).
+(def (%sanitize-axtree-line (s : :string)) => :string
+  (let ((n (string-length s))
+        (os (open-output-string)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let* ((c (string-ref s i))
+             (code (char->integer c)))
+        (cond
+          ;; Strip control chars (<32) and Private-Use icon font glyphs (0xE000-0xF8FF, e.g. \uf137)
+          ((or (fx< code 32) (and (fx>= code #xe000) (fx<= code #xf8ff)))
+           (write-char #\space os))
+          (else (write-char c os)))))
+    (string-trim (get-output-string os))))
+
+;;; Compacts raw AXTree losslessly: strips navigation boilerplate, private-use icon
+;;; glyphs, & redundant immediate `StaticText 'X'` duplicates while preserving ALL
+;;; DOM controls up to `max-lines` (default `1200`, never truncating bottom-of-DOM!).
 (def (ics-lmev2-compact-axtree-lines (ax : :string) max-lines: (ml : :fixnum := 1200)) => :list
   (if (fx= (string-length ax) 0)
     '()
@@ -124,7 +138,7 @@
       (for-each
         (lambda (raw)
           (when (fx< cnt ml)
-            (let ((ln (%strip-leading-bracket-id raw)))
+            (let ((ln (%sanitize-axtree-line (%strip-leading-bracket-id raw))))
               (when (and (not (%is-chrome-boilerplate? ln))
                          (%is-ui-control-line? ln))
                 (let* ((is-st? (and (fx>= (string-length ln) 11)
@@ -145,26 +159,41 @@
       (reverse out))))
 
 ;; ============================================================================
-;; 2. Control-Role Classification & Query Structural Analysis
+;; 2. Orthogonal Multi-Role Control Classification (`Theorem 106`) & Query Analysis
 ;; ============================================================================
 
+;;; Returns ALL orthogonal structural roles for a DOM line (`Theorem 106a`):
+;;; a `radio '500 GB [add $300.00]'` line carries BOTH `'checkbox-radio` AND
+;;; `'price-spec`, never shadowing price/spec deltas behind single-role dispatch!
+(def (ics-lmev2-line-control-roles (ln : :string)) => :list
+  (let ((rs '()))
+    (when (or (bench-ci-contains? ln "menuitem") (bench-ci-contains? ln "option ")
+              (bench-ci-contains? ln "combobox ") (bench-ci-contains? ln "listbox"))
+      (set! rs (cons 'dropdown-option rs)))
+    (when (or (bench-ci-contains? ln "checkbox ") (bench-ci-contains? ln "radio "))
+      (set! rs (cons 'checkbox-radio rs)))
+    (when (or (bench-ci-contains? ln "textbox ") (bench-ci-contains? ln "combobox ")
+              (bench-ci-contains? ln "textarea") (bench-ci-contains? ln "label ")
+              (bench-ci-contains? ln "spinbutton") (bench-ci-contains? ln "searchbox"))
+      (set! rs (cons 'form-field rs)))
+    (when (bench-ci-contains? ln "columnheader ")
+      (set! rs (cons 'column-header rs)))
+    (when (bench-ci-contains? ln "button ")
+      (set! rs (cons 'toolbar-button rs)))
+    (when (or (bench-ci-contains? ln "alert") (bench-ci-contains? ln "status ")
+              (bench-ci-contains? ln "message is ") (bench-ci-contains? ln "successfully")
+              (bench-ci-contains? ln "added to queue") (bench-ci-contains? ln "no results for")
+              (bench-ci-contains? ln "saved"))
+      (set! rs (cons 'status-banner rs)))
+    (when (or (bench-ci-contains? ln "$") (bench-ci-contains? ln "+$")
+              (bench-ci-contains? ln "add $") (bench-ci-contains? ln "gb ")
+              (bench-ci-contains? ln "gb'") (bench-ci-contains? ln "tb ")
+              (bench-ci-contains? ln "solid state") (bench-ci-contains? ln "ssd"))
+      (set! rs (cons 'price-spec rs)))
+    (if (null? rs) '(other) (reverse rs))))
+
 (def (ics-lmev2-line-control-role (ln : :string)) => :symbol
-  (cond
-    ((or (bench-ci-contains? ln "menuitem") (bench-ci-contains? ln "option ")
-         (bench-ci-contains? ln "combobox ") (bench-ci-contains? ln "listbox"))
-     'dropdown-option)
-    ((or (bench-ci-contains? ln "checkbox ") (bench-ci-contains? ln "radio "))
-     'checkbox-radio)
-    ((bench-ci-contains? ln "columnheader ") 'column-header)
-    ((bench-ci-contains? ln "button ") 'toolbar-button)
-    ((or (bench-ci-contains? ln "alert") (bench-ci-contains? ln "status ")
-         (bench-ci-contains? ln "message is ") (bench-ci-contains? ln "successfully")
-         (bench-ci-contains? ln "added to queue") (bench-ci-contains? ln "saved"))
-     'status-banner)
-    ((or (bench-ci-contains? ln "$") (bench-ci-contains? ln "+$")
-         (bench-ci-contains? ln "gb ") (bench-ci-contains? ln "tb "))
-     'price-spec)
-    (else 'other)))
+  (car (ics-lmev2-line-control-roles ln)))
 
 (def (ics-lmev2-detect-query-roles (question : :string)) => :list
   (let ((roles '()))
@@ -179,6 +208,13 @@
               (bench-ci-contains? question "personalize form")
               (bench-ci-contains? question "form fields"))
       (set! roles (cons 'checkbox-radio roles)))
+    (when (or (bench-ci-contains? question "field")
+              (bench-ci-contains? question "textbox")
+              (bench-ci-contains? question "text box")
+              (bench-ci-contains? question "placeholder")
+              (bench-ci-contains? question "submission form")
+              (bench-ci-contains? question "input"))
+      (set! roles (cons 'form-field roles)))
     (when (or (bench-ci-contains? question "button")
               (bench-ci-contains? question "toolbar")
               (bench-ci-contains? question "action between")
@@ -199,6 +235,9 @@
               (bench-ci-contains? question "price")
               (bench-ci-contains? question "extra")
               (bench-ci-contains? question "ssd")
+              (bench-ci-contains? question "solid state")
+              (bench-ci-contains? question "laptop")
+              (bench-ci-contains? question "amount")
               (bench-ci-contains? question "cost"))
       (set! roles (cons 'price-spec roles)))
     roles))
@@ -250,7 +289,12 @@
                                (substring post 0 i))
                               (else (lp (fx+ i 1))))))
                (ltoks (ics-monoid-extract-identifiers pre2 min-len: 3))
-               (rtoks (ics-monoid-extract-identifiers post2 min-len: 3)))
+               (rtoks0 (ics-monoid-extract-identifiers post2 min-len: 3))
+               ;; When comparative right-hand side is a single noun (`Create Change Request vs Incident`),
+               ;; inherit leading action/form context (`create`/`form`) so BOTH sides retrieve form views!
+               (rtoks (if (and (fx= (length rtoks0) 1) (pair? ltoks))
+                        (append (list (car ltoks)) rtoks0 '("form"))
+                        rtoks0)))
           (if (and (pair? ltoks) (pair? rtoks))
             (cons ltoks rtoks)
             #f))))))
@@ -275,30 +319,34 @@
          (roles (make-vector n 'other))
          (keep  (make-vector n #f)))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
-      (vector-set! roles i (ics-lmev2-line-control-role (vector-ref vec i))))
+      (vector-set! roles i (ics-lmev2-line-control-roles (vector-ref vec i))))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (let* ((ln   (vector-ref vec i))
-             (r    (vector-ref roles i))
+             (rs   (vector-ref roles i))
+             (r0   (car rs))
              (toks (ics-monoid-extract-identifiers ln min-len: 3))
              (hit? (let lp ((ts toks))
                      (cond ((null? ts) #f)
                            ((or (hash-key? anc-ht (car ts)) (hash-key? q-ht (car ts))) #t)
                            (else (lp (cdr ts))))))
-             (role-hit? (and (not (eq? r 'other)) (memq r q-roles))))
-        (when (or hit? (and role-hit? (or (eq? r 'status-banner) (eq? r 'price-spec))))
+             (role-hit? (let lp ((x rs))
+                          (and (pair? x) (or (and (not (eq? (car x) 'other)) (memq (car x) q-roles))
+                                             (lp (cdr x))))))
+             (pri-role? (or (memq 'status-banner rs) (memq 'price-spec rs))))
+        (when (or hit? (and role-hit? pri-role?))
           ;; Keep immediate context +/- 3 lines
           (let ((lo (max 0 (fx- i 3)))
                 (hi (min (fx- n 1) (fx+ i 4))))
             (do ((j lo (fx+ j 1))) ((fx> j hi))
               (vector-set! keep j #t)))
           ;; Expand across ENTIRE contiguous control group of same non-other role (`Theorem 103`)!
-          (when (and (not (eq? r 'other)) (or (memq r q-roles) hit?))
+          (when (and (not (eq? r0 'other)) (or role-hit? hit?))
             (let lp-back ((b (fx- i 1)) (steps 0))
-              (when (and (fx>= b 0) (fx< steps 28) (eq? (vector-ref roles b) r))
+              (when (and (fx>= b 0) (fx< steps 28) (memq r0 (vector-ref roles b)))
                 (vector-set! keep b #t)
                 (lp-back (fx- b 1) (fx+ steps 1))))
             (let lp-fwd ((f (fx+ i 1)) (steps 0))
-              (when (and (fx< f n) (fx< steps 28) (eq? (vector-ref roles f) r))
+              (when (and (fx< f n) (fx< steps 28) (memq r0 (vector-ref roles f)))
                 (vector-set! keep f #t)
                 (lp-fwd (fx+ f 1) (fx+ steps 1))))))))
     (let ((out '()) (cnt 0))
@@ -318,39 +366,67 @@
 ;; ============================================================================
 
 ;;; Extracts an ordered alist `((role . (label1 label2 ...)) ...)` of ALL observed
-;;; controls in `lines` matching `q-roles` (preserving exact DOM order, capped at
-;;; `max-per-role` to stay inside `oopp_comp = 0`!).
+;;; controls in `lines` matching `q-roles` (`Theorem 106a` multi-role orthogonal!).
+;;; Preserves exact DOM order; when `priority-terms` are given and total labels
+;;; exceed `cap`, keeps matching labels in DOM order plus surrounding context so
+;;; asked items (e.g. `"My Open Incidents"`, `"500 GB [add $300.00]"`) are never dropped!
 (def (ics-lmev2-extract-observed-inventory
        (lines : :list)
        (q-roles : :list)
-       max-per-role: (cap : :fixnum := 40)) => :list
-  (let ((target-roles (if (pair? q-roles) q-roles '(toolbar-button dropdown-option checkbox-radio column-header status-banner))))
+       max-per-role: (cap : :fixnum := 36)
+       priority-terms: (pterms : :list := '())) => :list
+  (let ((target-roles (if (pair? q-roles) q-roles '(toolbar-button dropdown-option checkbox-radio form-field column-header status-banner))))
     (let lp ((rs target-roles) (acc '()))
       (if (null? rs)
         (reverse acc)
         (let* ((r    (car rs))
                (seen (make-hash-table))
-               (lbls '())
-               (cnt  0))
+               (all-lbls '()))
           (for-each
             (lambda (ln)
-              (when (and (fx< cnt cap) (eq? (ics-lmev2-line-control-role ln) r))
-                (let ((lbl (or (%extract-single-quoted-label ln) ln)))
+              (when (memq r (ics-lmev2-line-control-roles ln))
+                (let* ((raw-l (or (%extract-single-quoted-label ln) ln))
+                       (lbl   (if (and (string? raw-l) (fx> (string-length raw-l) 64))
+                                (string-append (substring raw-l 0 61) "...")
+                                raw-l)))
                   (when (and (string? lbl) (fx>= (string-length lbl) 2)
                              (not (hash-key? seen lbl)))
                     (hash-put! seen lbl #t)
-                    (set! lbls (cons lbl lbls))
-                    (set! cnt (fx+ cnt 1))))))
+                    (set! all-lbls (cons lbl all-lbls))))))
             lines)
-          (lp (cdr rs)
-              (if (pair? lbls)
-                (cons (cons r (reverse lbls)) acc)
-                acc)))))))
+          (let* ((ordered (reverse all-lbls))
+                 (final
+                  (if (fx<= (length ordered) cap)
+                    ordered
+                    ;; Keep ALL labels matching priority-terms + first labels in exact DOM order!
+                    (let* ((pri? (lambda (lbl)
+                                   (let lp2 ((ts pterms))
+                                     (and (pair? ts)
+                                          (or (bench-ci-contains? lbl (car ts))
+                                              (lp2 (cdr ts)))))))
+                           (hits (filter pri? ordered))
+                           (rem  (max 0 (fx- cap (length hits))))
+                           (kept '())
+                           (used 0))
+                      (for-each
+                        (lambda (lbl)
+                          (cond
+                            ((pri? lbl) (set! kept (cons lbl kept)))
+                            ((fx< used rem)
+                             (set! kept (cons lbl kept))
+                             (set! used (fx+ used 1)))))
+                        ordered)
+                      (reverse kept)))))
+            (lp (cdr rs)
+                (if (pair? final)
+                  (cons (cons r final) acc)
+                  acc))))))))
 
 (def (%role->inventory-header (r : :symbol)) => :string
   (case r
     ((dropdown-option) "DROPDOWN_OPTIONS")
     ((checkbox-radio)  "FORM_CHECKBOXES_AND_RADIOS")
+    ((form-field)      "FORM_FIELDS")
     ((toolbar-button)  "TOOLBAR_BUTTONS")
     ((column-header)   "COLUMN_HEADERS")
     ((status-banner)   "STATUS_BANNERS")

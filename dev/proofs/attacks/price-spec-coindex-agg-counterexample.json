@@ -1,0 +1,52 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "id": "price-spec-coindex-multislot-agg-106-108",
+  "title": "Refutations 106-108: Single-Role Price-Spec Shadowing, Compound Entity Prefix-Strip Collision, and Tail-Guillotining Multi-Slice Overflow",
+  "lean_module": "Kontinuum.Reasoning.EfficiencyCeilingHalting.PriceSpecCoIndexAndMultiSlotAgg",
+  "lean_file": "dev/proofs/lean/Reasoning/EfficiencyCeilingHalting/PriceSpecCoIndexAndMultiSlotAggSoundness.lean",
+  "quint_spec": "dev/proofs/quint/price_spec_coindex_agg_spec.qnt",
+  "refutations": [
+    {
+      "id": "refutation_106_single_role_shadows_price_spec",
+      "claim_refuted": "Mutually exclusive single-role classification of DOM controls surfaces price-delta add-ons inside radio options.",
+      "witness": {
+        "control_line": "radio '500 GB [add $300.00]'",
+        "is_radio_or_checkbox": true,
+        "has_price_delta": true,
+        "legacy_price_spec_role": false
+      },
+      "remediation_theorems": [
+        "theorem_106a_multi_role_no_price_spec_shadowing",
+        "theorem_106b_price_delta_strictly_separates_catalog_option"
+      ]
+    },
+    {
+      "id": "refutation_107_prefix_strip_and_generic_shadow",
+      "claim_refuted": "Stripping 'team ' before compound matching and testing 'channel' before 'alert' preserves cascade rules and deletion scoping.",
+      "witness": {
+        "antecedent": "If the team lead changes, the code reviewer will be Seoyun Choi",
+        "stripped_antecedent": "lead changes",
+        "deleted_entity_phrase": "alert channel",
+        "misrouted_target": "team channel"
+      },
+      "remediation_theorems": [
+        "theorem_107a_compound_precedence_collision_free",
+        "theorem_107b_multislot_agg_completeness_zero_leak"
+      ]
+    },
+    {
+      "id": "refutation_108_unbounded_slices_guillotine_workflows",
+      "claim_refuted": "Concatenating unbounded per-slice UI dumps before workflow summaries and truncating at a global char budget preserves all retrieved slices and failure gotchas.",
+      "witness": {
+        "slices": 4,
+        "raw_chars_per_slice": 4500,
+        "global_char_budget": 10400,
+        "workflows_preserved": false
+      },
+      "remediation_theorems": [
+        "theorem_108a_budget_conserving_multislice_no_guillotine",
+        "theorem_108b_zero_oopp_comp_and_non_truncating_decode"
+      ]
+    }
+  ]
+}
