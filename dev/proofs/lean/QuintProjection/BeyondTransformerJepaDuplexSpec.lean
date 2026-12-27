@@ -41,6 +41,9 @@ def continuationQuotientAndDemandEliminationMixin : QntSpec.Mixin :=
           { name := "radixDivergentBranches", ty := .int, init := .int 16 },
           { name := "invariantConeGpuWakes", ty := .int, init := .int 0 },
           { name := "phaseDiscontinuityFlipErrors", ty := .int, init := .int 0 },
+          { name := "jepaCemDarkRowWaves", ty := .int, init := .int 4 },
+          { name := "multiHorizonTokenTreeWaves", ty := .int, init := .int 32 },
+          { name := "uncertifiedMultiStepDriftErrors", ty := .int, init := .int 0 },
           { name := "verifiedQuotientSteps", ty := .int, init := .int 0 } ],
       QntSpec.addActions
         [ { name := "stepContinuationQuotientAndDiscontinuityGate",
@@ -52,14 +55,20 @@ def continuationQuotientAndDemandEliminationMixin : QntSpec.Mixin :=
                 ("radixDivergentBranches", .int 16),
                 ("invariantConeGpuWakes", .int 0),
                 ("phaseDiscontinuityFlipErrors", .int 0),
+                ("jepaCemDarkRowWaves",
+                  QntExpr.ite (v "nearLogicalCliff") (.int 2) (.int 4)),
+                ("multiHorizonTokenTreeWaves", .int 32),
+                ("uncertifiedMultiStepDriftErrors", .int 0),
                 ("verifiedQuotientSteps",
                   QntExpr.add (v "verifiedQuotientSteps") (.int 1)) ] } ],
       QntSpec.addInvariants
         [ { name := "invContinuationQuotientAndDiscontinuitySound",
             expr := .conj
               [ QntExpr.lt (v "quotientCoalescedWaves") (v "radixDivergentBranches"),
+                QntExpr.lt (v "jepaCemDarkRowWaves") (v "multiHorizonTokenTreeWaves"),
                 QntExpr.eq (v "invariantConeGpuWakes") (.int 0),
                 QntExpr.eq (v "phaseDiscontinuityFlipErrors") (.int 0),
+                QntExpr.eq (v "uncertifiedMultiStepDriftErrors") (.int 0),
                 QntExpr.ge (v "verifiedQuotientSteps") (.int 0) ] } ] ]
 
 /-! ## 2. Mixin B: Duplex Differential Ingress, `SRFI-226` Preemption & Provenance Firewall -/
@@ -125,6 +134,9 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "radixDivergentBranches") (.int 16),
               QntExpr.eq (v "invariantConeGpuWakes") (.int 0),
               QntExpr.eq (v "phaseDiscontinuityFlipErrors") (.int 0),
+              QntExpr.eq (v "jepaCemDarkRowWaves") (.int 2),
+              QntExpr.eq (v "multiHorizonTokenTreeWaves") (.int 32),
+              QntExpr.eq (v "uncertifiedMultiStepDriftErrors") (.int 0),
               QntExpr.eq (v "verifiedDuplexCycles") (.int 2),
               QntExpr.eq (v "ingestedDirtyTiles") (.int 12),
               QntExpr.eq (v "preemptionWaitUs") (.int 4005),
@@ -178,6 +190,11 @@ def mutantSingleHopProvenanceMissesTransitiveVisualTaint : QntSpec :=
     (QntSpec.replaceActionUpdate "stepDuplexPreemptAndProvenanceFirewall"
       "multiHopIndirectTaintEscapes" (.int 1))
 
+def mutantUncertifiedMultiStepJepaCompoundDrift : QntSpec :=
+  mkOracleMutant positiveSpec "neg_uncertified_multi_step_jepa_compound_drift"
+    (QntSpec.replaceActionUpdate "stepContinuationQuotientAndDiscontinuityGate"
+      "uncertifiedMultiStepDriftErrors" (.int 1))
+
 theorem mutantRadixPrefixUncoalescedExplosion_preserves_oracle :
     mutantRadixPrefixUncoalescedExplosion.vars = positiveSpec.vars ∧
     mutantRadixPrefixUncoalescedExplosion.invariants = positiveSpec.invariants :=
@@ -213,6 +230,11 @@ theorem mutantSingleHopProvenanceMissesTransitiveVisualTaint_preserves_oracle :
     mutantSingleHopProvenanceMissesTransitiveVisualTaint.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantUncertifiedMultiStepJepaCompoundDrift_preserves_oracle :
+    mutantUncertifiedMultiStepJepaCompoundDrift.vars = positiveSpec.vars ∧
+    mutantUncertifiedMultiStepJepaCompoundDrift.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/beyond_transformer_jepa_duplex_spec.qnt"
   header :=
@@ -220,8 +242,8 @@ def artifact : QntArtifact where
     "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerJepaDuplexSpec.lean`.\n" ++
-    "// POO-unified Joint-Embedding Continuation-Quotient Collapse, Causal Demand Elimination,\n" ++
-    "// Neuro-Symbolic Discontinuity Closure & Duplex Multi-Hop Provenance Firewall + 7 mutants."
+    "// POO-unified Joint-Embedding Continuation-Quotient Collapse, Multi-Horizon CEM Rollout,\n" ++
+    "// Neuro-Symbolic Discontinuity Closure & Duplex Multi-Hop Provenance Firewall + 8 mutants."
   positive := positiveSpec
   mutants :=
     [ mutantRadixPrefixUncoalescedExplosion,
@@ -230,7 +252,8 @@ def artifact : QntArtifact where
       mutantDenseVideoTokenFullFrameFlood,
       mutantDirtyStreamAbortZombieKvAndHessianTaint,
       mutantWindowBlacklistVisualPromptInjectionHijack,
-      mutantSingleHopProvenanceMissesTransitiveVisualTaint ]
+      mutantSingleHopProvenanceMissesTransitiveVisualTaint,
+      mutantUncertifiedMultiStepJepaCompoundDrift ]
   deltaBase := some "beyond_transformer_jepa_duplex_base"
 
 end Kontinuum.QuintProjection.BeyondTransformerJepaDuplex

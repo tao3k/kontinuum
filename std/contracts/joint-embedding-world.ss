@@ -49,7 +49,11 @@
   neuro-symbolic-jepa-shortcut-admissible?
   neuro-symbolic-jepa-discharge-mode
   duplex-differential-tile-admit?
-  duplex-provenance-actuation-verdict)
+  duplex-provenance-actuation-verdict
+  multi-horizon-jepa-step-admissible?
+  multi-horizon-jepa-rollout-dram-bytes
+  token-tree-mcts-rollout-dram-bytes
+  jepa-variational-step-free-energy-milli)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -234,6 +238,46 @@
      'suspend-for-user-approval)
     (else
      'admit-zero-lmhead-dfa-actuation)))
+
+;; Multi-horizon action-conditioned JEPA step admissibility fence (bit-exact with
+;; Lean 4 `stepHorizonCertified` in `MultiHorizonJepaRolloutAndServingLaw.lean`).
+(def (multi-horizon-jepa-step-admissible?
+       (cum-lipschitz-err-milli : :fixnum)
+       (logit-margin-milli : :fixnum)
+       (cum-risk-mnats : :fixnum)
+       (tau-cert-mnats : :fixnum)
+       (ascent-causal-consistent? : :boolean)) => :boolean
+  (and ascent-causal-consistent?
+       (fx>= cum-risk-mnats 0)
+       (fx<= cum-risk-mnats tau-cert-mnats)
+       (fx>= cum-lipschitz-err-milli 0)
+       (fx<= (fx* 2 cum-lipschitz-err-milli) logit-margin-milli)))
+
+(def (multi-horizon-jepa-rollout-dram-bytes
+       (certified-steps : :fixnum)
+       (latent-predictor-bytes : :fixnum)) => :fixnum
+  (fx* (fxmax 0 certified-steps) (fxmax 0 latent-predictor-bytes)))
+
+(def (token-tree-mcts-rollout-dram-bytes
+       (candidate-plans : :fixnum)
+       (horizon-steps : :fixnum)
+       (tokens-per-action : :fixnum)
+       (backbone-body-bytes : :fixnum)
+       (lmhead-bytes : :fixnum)) => :fixnum
+  (fx* (fxmax 0 candidate-plans)
+       (fx* (fxmax 0 horizon-steps)
+            (fx* (fxmax 0 tokens-per-action)
+                 (fx+ (fxmax 0 backbone-body-bytes) (fxmax 0 lmhead-bytes))))))
+
+(def (jepa-variational-step-free-energy-milli
+       (goal-dist-milli : :fixnum)
+       (step-risk-mnats : :fixnum)
+       (info-gain-milli : :fixnum)
+       (risk-weight-milli : :fixnum)
+       (info-weight-milli : :fixnum)) => :fixnum
+  (fx- (fx+ (fxmax 0 goal-dist-milli)
+            (fxquotient (fx* (fxmax 0 step-risk-mnats) (fxmax 0 risk-weight-milli)) 1000))
+       (fxquotient (fx* (fxmax 0 info-gain-milli) (fxmax 0 info-weight-milli)) 1000)))
 
 ;; ── 2. Pluggable Trained JEPA Cartridge Prototype & Unified World Mixin ─────
 

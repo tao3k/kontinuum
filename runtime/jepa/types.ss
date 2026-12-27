@@ -37,6 +37,11 @@
   (struct-out jepa-preemption-receipt)
   (struct-out jepa-suspended-actuation)
   (struct-out jepa-actuation-receipt)
+  (struct-out jepa-action-step-spec)
+  (struct-out jepa-candidate-action-plan)
+  (struct-out jepa-plan-trajectory-score)
+  (struct-out jepa-multi-horizon-plan-receipt)
+  (struct-out jepa-duplex-session)
   JepaProtoObjectType
   JepaProcedureType
   JepaScopeType)
@@ -236,6 +241,73 @@
   final: #t
   id: tao3k/kontinuum/runtime/jepa#jepa-actuation-receipt)
 
+(defstruct jepa-action-step-spec
+  ((action-code          : :fixnum)
+   (action-proto         : :t)
+   (driver-provenance    : :symbol)
+   (explicit-user-grant? : :boolean)
+   (clause-id            : :fixnum)
+   (step-risk-mnats      : :fixnum)
+   (logit-margin-milli   : :fixnum)
+   (ascent-consistent?   : :boolean)
+   (predicted-clause-ids : :list))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-action-step-spec)
+
+(defstruct jepa-candidate-action-plan
+  ((plan-id             : :symbol)
+   (plasticity-cone     : :t)
+   (causal-support-mask : :integer)
+   (action-steps        : :list))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-candidate-action-plan)
+
+(defstruct jepa-plan-trajectory-score
+  ((plan-id                 : :symbol)
+   (admissible?             : :boolean)
+   (provenance-blocked?     : :boolean)
+   (drift-truncated?        : :boolean)
+   (requested-horizon       : :fixnum)
+   (certified-horizon       : :fixnum)
+   (final-goal-dist-milli   : :fixnum)
+   (total-free-energy-milli : :fixnum)
+   (cum-lipschitz-err-milli : :fixnum)
+   (cum-risk-mnats          : :fixnum)
+   (terminal-latent         : :f32vector))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-plan-trajectory-score)
+
+(defstruct jepa-multi-horizon-plan-receipt
+  ((winning-plan-id           : :t)
+   (winning-score             : :t)
+   (trajectory-scores         : :list)
+   (candidate-count           : :fixnum)
+   (max-requested-horizon     : :fixnum)
+   (winning-certified-horizon : :fixnum)
+   (coalesced-step-evals      : :fixnum)
+   (executed-step-evals       : :fixnum)
+   (surface-lmhead-sweeps     : :fixnum)
+   (jepa-cem-dram-bytes       : :fixnum)
+   (token-tree-dram-bytes     : :fixnum)
+   (shannon-planning-gain     : :flonum)
+   (corouting-plan            : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-multi-horizon-plan-receipt)
+
+(defstruct jepa-duplex-session
+  ((jepa-rt           : jepa-world-runtime)
+   (provenance-engine : :t)
+   (turn-graduator    : jepa-turn-graduator)
+   (pending-approvals : :t)
+   (approval-seq-af   : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-duplex-session)
+
 (define-type (JepaProtoObjectType @ Type.)
   .element?: object?)
 
@@ -279,6 +351,18 @@
                jepa-duplex-preempt-and-rollback!:          [JepaProcedureType]
                jepa-duplex-dispatch-action!:               [JepaProcedureType]
                jepa-duplex-resume-approved-action!:        [JepaProcedureType]
-               jepa-duplex-reject-suspended-action!:       [JepaProcedureType])
+               jepa-duplex-reject-suspended-action!:       [JepaProcedureType]
+               jepa-world-predict-next-latent:             [JepaProcedureType]
+               jepa-plan-multi-horizon-actions!:           [JepaProcedureType]
+               create-jepa-duplex-session:                 [JepaProcedureType]
+               create-jepa-duplex-session-registry:        [JepaProcedureType]
+               reset-jepa-duplex-session-registry!:        [JepaProcedureType]
+               resolve-jepa-duplex-session!:               [JepaProcedureType]
+               jepa-session-park-or-dispatch-action!:      [JepaProcedureType]
+               jepa-session-resume-approval!:              [JepaProcedureType]
+               jepa-session-reject-approval!:              [JepaProcedureType]
+               jepa-session-has-pending-approval?:         [JepaProcedureType]
+               jepa-session-stationary-frame?:             [JepaProcedureType]
+               jepa-session-l0-morphism-warm?:             [JepaProcedureType])
        identity: 'jepa/scope
        sealed: #t))

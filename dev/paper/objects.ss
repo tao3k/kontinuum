@@ -178,6 +178,11 @@
   (display " (G_Engine=" out) (display (.@ ab live-conformal-engine-gain) out) (display ")" out)
   (display " | Live Actor N:M Epistemic Mesh 0-ULP  " out) (write (.@ ab live-actor-nm-mesh-0ulp?) out)
   (display " (G_Canonical=" out) (display (.@ ab live-actor-canonical-gain) out) (display ")" out)
+  (display "\n  Live Runtime.Jepa Quotient 0-ULP  " out) (write (.@ ab live-jepa-neural-quotient-0ulp?) out)
+  (display " (G_Layer=" out) (display (.@ ab live-jepa-quotient-layer-gain) out) (display ")" out)
+  (display " | Multi-Horizon CEM  " out) (write (.@ ab live-jepa-multi-horizon-ok?) out)
+  (display " (G_CEM=" out) (display (.@ ab live-jepa-cem-dram-gain) out) (display ")" out)
+  (display " | CFMS-JEPA Batch  " out) (write (.@ ab live-jepa-cfms-quotient-ok?) out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

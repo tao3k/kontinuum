@@ -74,11 +74,13 @@
     (staged-saved-layer-executions    . 10)
     (synthesized-poo-grammars         . 11)
     (pareto-evolutions-committed      . 12)
-    (multi-hop-taint-interceptions    . 13)))
+    (multi-hop-taint-interceptions    . 13)
+    (multi-horizon-cem-rollout-steps  . 14)
+    (multi-horizon-drift-truncations  . 15)))
 
 (def default-jepa-telemetry-sink
   (make-still-telemetry-sink
-    14
+    16
     '(jepa-quotient-coalesced-followers
       jepa-demand-eliminated-waves
       jepa-graduated-l0-morphism-hits
@@ -92,7 +94,9 @@
       jepa-staged-saved-layer-executions
       jepa-synthesized-poo-grammars
       jepa-pareto-evolutions-committed
-      jepa-multi-hop-taint-interceptions)))
+      jepa-multi-hop-taint-interceptions
+      jepa-multi-horizon-cem-rollout-steps
+      jepa-multi-horizon-drift-truncations)))
 
 (.def (JepaTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'jepa-framework-telemetry
@@ -103,7 +107,7 @@
 (force-object JepaTelemetryCollector.)
 
 (def (jepa-record-telemetry! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 14) (fx> delta 0))
+  (when (and (fx>= slot 0) (fx< slot 16) (fx> delta 0))
     (telemetry-sink-record-slot! default-jepa-telemetry-sink slot delta))
   (void))
 

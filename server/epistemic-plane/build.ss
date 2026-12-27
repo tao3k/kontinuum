@@ -17,7 +17,6 @@
         "features/bucket-zero-gossip/plane-bridge"
         "features/bucket-zero-gossip/interface"
         "byzantine-gossip-plane"
-        "jepa-duplex-serving-bridge"
         "types"
         "objects"
         "interface")))

@@ -28,6 +28,9 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
         :tao3k/kontinuum/runtime/edvm/types
+        :tao3k/kontinuum/runtime/edvm/oestm-single-flight
+        :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor
+        :tao3k/kontinuum/runtime/edvm/compositional-serving
         :tao3k/kontinuum/runtime/edvm/intent-moe-residency
         :tao3k/kontinuum/runtime/edvm/manifold-state
         :tao3k/kontinuum/runtime/edvm/interface)
@@ -231,4 +234,93 @@
                           superseded-fact-id: 901)))
               (check (jepa-preemption-receipt-slo-satisfied? pr) => #t)
               (check (edvm-manifold-clause-retracted? mf 42) => #t)
-              (check (edvm-manifold-clause-retracted? mf 43) => #f))))))))
+              (check (edvm-manifold-clause-retracted? mf 43) => #f))))))
+
+    (test-case "Section 4: Runtime.Edvm (cfms-serve-jepa-quotient-neural-batch!) -> Runtime.Jepa Paraphrased Batch Coalescing"
+      (reset-compositional-serving-metrics!)
+      (let* ((hdim  16)
+             (vsz   64)
+             (nl    4)
+             (m     (model-create-hybrid-ssm
+                      nl hdim 4 2 1
+                      2 4 4 4 "SSSG"
+                      4 2 32 16 vsz 8 20261229))
+             (_vq   (model-attach-vocab-quotient! m '(0 1 2 3 4 5 6 7) 8))
+             (arena (emmu-arena-create 64 (max 1024 (model-kv-block-bytes m))))
+             (jrt   (create-jepa-world-runtime hdim 4))
+             (z-c1  (make-f32vector hdim 0.6))
+             (z-c2  (let ((v (make-f32vector hdim -0.6)))
+                      (f32vector-set! v 0 1.4)
+                      v))
+             ;; Reference neural evaluation for the two canonical clusters + L0 cached row
+             (run-ref
+               (lambda (tok want-lg?)
+                 (let ((sq (emmu-seq-create arena 8)))
+                   (forward-row-step! m sq 0 2 #f #f 0 nl #f)
+                   (let-values (((w lg _f) (forward-row-step! m sq 1 tok #f want-lg? 0 nl #f)))
+                     (values w lg)))))
+             (ref1  (let-values (((w _l) (run-ref 12 #f))) w))
+             (ref2  (let-values (((w _l) (run-ref 28 #t))) w))
+             (mk-step
+               (lambda (tok)
+                 (lambda (want-lg?)
+                   (let ((sq (emmu-seq-create arena 8)))
+                     (forward-row-step! m sq 0 2 #f #f 0 nl #f)
+                     (let-values (((w lg _f) (forward-row-step! m sq 1 tok #f want-lg? 0 nl #f)))
+                       (values w lg (if want-lg? 4096 512) 1024))))))
+             ;; Notice: 6 live paraphrased agents have 6 DISTINCT syntactic `spine-digest`s (101..106)
+             ;; plus 1 exact `L0` Morphism TLB hit (spine 999, dred-epoch 2).
+             ;; Stale L0 entry at dred-epoch 1 MUST NOT match live dred-epoch 2!
+             (stale-l0 (make-cfms-l0-entry (make-cfms-row-identity 101 1 1 0 77 0 #f) 9999))
+             (valid-l0 (make-cfms-l0-entry (make-cfms-row-identity 999 1 2 0 77 0 #f) 42))
+             (jepa-rows
+               (list
+                 (make-cfms-jepa-batch-row 'ag-l0 (make-cfms-row-identity 999 1 2 0 77 0 #f)
+                                           z-c1 #f (mk-step 12) nl 4096 1024)
+                 (make-cfms-jepa-batch-row 'ag-p1 (make-cfms-row-identity 101 1 2 0 77 0 #f)
+                                           z-c1 #f (mk-step 12) nl 4096 1024)
+                 (make-cfms-jepa-batch-row 'ag-p2 (make-cfms-row-identity 102 1 2 0 77 0 #f)
+                                           (%perturb-f32vec z-c1 0.004 11) #f (mk-step 12) nl 4096 1024)
+                 (make-cfms-jepa-batch-row 'ag-p3 (make-cfms-row-identity 103 1 2 0 77 0 #f)
+                                           (%perturb-f32vec z-c1 0.004 22) #f (mk-step 12) nl 4096 1024)
+                 (make-cfms-jepa-batch-row 'ag-q1 (make-cfms-row-identity 104 1 2 0 77 0 #f)
+                                           z-c2 #f (mk-step 28) nl 4096 1024)
+                 ;; Follower `ag-q2` requests `want-logits? = #t` -> leader is automatically promoted!
+                 (make-cfms-jepa-batch-row 'ag-q2 (make-cfms-row-identity 105 1 2 0 77 0 #t)
+                                           (%perturb-f32vec z-c2 0.004 33) #f (mk-step 28) nl 4096 1024)
+                 (make-cfms-jepa-batch-row 'ag-q3 (make-cfms-row-identity 106 1 2 0 77 0 #f)
+                                           (%perturb-f32vec z-c2 0.004 44) #f (mk-step 28) nl 4096 1024)))
+             (syn-rows
+               (map (lambda (jr)
+                      (make-cfms-batch-row
+                        (cfms-jepa-batch-row-agent-id jr)
+                        (cfms-jepa-batch-row-identity jr)
+                        (cfms-jepa-batch-row-step-thunk jr)
+                        (cfms-jepa-batch-row-num-layers jr)
+                        (cfms-jepa-batch-row-full-lm-bytes jr)
+                        (cfms-jepa-batch-row-dense-kv-bytes jr)))
+                    jepa-rows))
+             (mq-cfg   (make-micro-quantum-config 4000 5 1200 8000))
+             (hsrc     (make-f32vector 64 0.5))
+             (hdst     (make-f32vector 64 0.0))
+             (syn-rcpt (cfms-serve-neural-batch!
+                         syn-rows (list stale-l0 valid-l0) (linear-dma-pool-create 8)
+                         mq-cfg hsrc hdst 6000))
+             (jep-rcpt (cfms-serve-jepa-quotient-neural-batch!
+                         jrt jepa-rows (list stale-l0 valid-l0) (linear-dma-pool-create 8)
+                         mq-cfg hsrc hdst 6000))
+             (outs     (cfms-batch-receipt-outcomes jep-rcpt)))
+        ;; Syntactic `spine-digest` baseline cannot coalesce the 6 paraphrased requests (6 leader waves!),
+        ;; whereas `cfms-serve-jepa-quotient-neural-batch!` collapses them to 2 leader waves (3.0x)!
+        (check (cfms-batch-receipt-unique-leader-waves syn-rcpt) => 6)
+        (check (cfms-batch-receipt-l0-hits jep-rcpt) => 1)
+        (check (cfms-batch-receipt-unique-leader-waves jep-rcpt) => 2)
+        (check (cfms-batch-receipt-coalesced-followers jep-rcpt) => 4)
+        (check (cfms-batch-receipt-composed-layer-evals jep-rcpt) => 8)
+        (check (cfms-batch-receipt-composed-layer-evals syn-rcpt) => 24)
+        (check (cfms-batch-receipt-preempt-copied-bytes jep-rcpt) => 0)
+        (check (cfms-batch-receipt-linear-dma-double-frees jep-rcpt) => 0)
+        (check (map cfms-row-outcome-token outs)
+               => (list 42 ref1 ref1 ref1 ref2 ref2 ref2))
+        ;; Verify `ag-q2` (`want-logits? = #t`, index 5) received non-false logits via leader coverage promotion!
+        (check (and (cfms-row-outcome-logits (list-ref outs 5)) #t) => #t)))))

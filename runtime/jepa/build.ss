@@ -13,4 +13,6 @@
         "quotient-manifold"
         "selective-discharge"
         "duplex-provenance"
+        "action-rollout-planner"
+        "duplex-session"
         "interface")))

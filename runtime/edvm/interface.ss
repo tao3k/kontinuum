@@ -151,9 +151,11 @@
           EdvmCompositionalServingProto.
           cfms-l0-entry-admissible?
           cfms-single-flight-coalescable?
+          cfms-jepa-single-flight-coalescable?
           cfms-vocab-quotient-admissible?
           cfms-evaluate-shared-defeat-fence
           cfms-serve-neural-batch!
+          cfms-serve-jepa-quotient-neural-batch!
           cfms-recertify-compositional-policy!
           compositional-serving-metrics
           reset-compositional-serving-metrics!)

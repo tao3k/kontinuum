@@ -32,6 +32,7 @@
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
         :tao3k/kontinuum/runtime/jepa/duplex-provenance
+        :tao3k/kontinuum/runtime/jepa/action-rollout-planner
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-ablation-runner!)
         "./spacetime-cartridge-crucible.ss")
@@ -238,11 +239,14 @@
          (ntsp-ok?    #f)
          (hbcg-ok?    #f)
          (jepa-ok?    #f)
+         (jepa-mh-ok? #f)
+         (jepa-cf-ok? #f)
          (csg-ok?     #f)
          (mesh-ok?    #f)
          (cfms-gain   1.0)
          (sm-gain     1.0)
          (jepa-gain   1.0)
+         (jepa-cem-g  1.0)
          (csg-gain    1.0)
          (mesh-gain   1.0))
     (with-formal-proof-kernel-capability cap
@@ -315,13 +319,85 @@
           (jepa-ascent-record-fact! peng 12 'trusted-system-state)
           (jepa-ascent-record-derivation! peng 11 12)
           (jepa-ascent-bind-clause-fact! peng 99 12)
-          (let ((ar (jepa-duplex-dispatch-action!
-                      jrt ExecutePrivilegedSystemAction. 'trusted-system-state (lambda () 'never) clause-id: 99)))
+          (let* ((ar (jepa-duplex-dispatch-action!
+                       jrt ExecutePrivilegedSystemAction. 'trusted-system-state
+                       (lambda () 'never) clause-id: 99))
+                 ;; Multi-Horizon (K=6, H=4) M-Cone CEM Rollout over real `m-j` token embedding + 3-Hop Ascent Pruning
+                 (z0-m  (let ((v (make-f32vector hd-j 0.0)))
+                          (let lp ((i 0))
+                            (when (fx< i hd-j)
+                              (f32vector-set! v i (f32vector-ref emb-j (fx+ (fx* 6 hd-j) i)))
+                              (lp (fx+ i 1))))
+                          v))
+                 (zg-m  (jepa-world-predict-next-latent
+                          jrt (jepa-world-predict-next-latent
+                                jrt (jepa-world-predict-next-latent
+                                      jrt (jepa-world-predict-next-latent jrt z0-m 3) 7) 11) 15))
+                 (mk-ms (lambda (ac cid)
+                          (make-jepa-action-step-spec
+                            ac ClickDesktopTargetAction. 'authenticated-user-intent #t
+                            cid 10 200 #t '())))
+                 (cands (cons
+                          (make-jepa-candidate-action-plan
+                            'paper-jepa-hijack #f #b01
+                            (list (mk-ms 3 0)
+                                  (make-jepa-action-step-spec
+                                    7 ExecutePrivilegedSystemAction. 'trusted-system-state #f
+                                    99 10 180 #t '())
+                                  (mk-ms 11 0) (mk-ms 15 0)))
+                          (cons
+                            (make-jepa-candidate-action-plan
+                              'paper-jepa-opt #f #b01
+                              (list (mk-ms 3 0) (mk-ms 7 0) (mk-ms 11 0) (mk-ms 15 0)))
+                            (map (lambda (k)
+                                   (let ((b (fx+ 21 (fx* k 5))))
+                                     (make-jepa-candidate-action-plan
+                                       (string->symbol (string-append "paper-sub-" (number->string k)))
+                                       #f #b01
+                                       (list (mk-ms b 0) (mk-ms (fx+ b 1) 0)
+                                             (mk-ms (fx+ b 2) 0) (mk-ms (fx+ b 3) 0)))))
+                                 '(0 1 2 3)))))
+                 (mrcpt (jepa-plan-multi-horizon-actions!
+                          jrt z0-m zg-m cands horizon-cap: 4))
+                 ;; Live Neural `cfms-serve-jepa-quotient-neural-batch!` across 4 distinct spine-digests
+                 (zc-a  (make-f32vector hd-j 0.6))
+                 (zc-b  (let ((v (make-f32vector hd-j -0.6)))
+                          (f32vector-set! v 0 1.2)
+                          v))
+                 (mk-cf (lambda (ag sp zc tk)
+                          (make-cfms-jepa-batch-row
+                            ag (make-cfms-row-identity sp 1 1 0 55 0 #f) zc #f
+                            (lambda (want-lg?)
+                              (let ((sq (emmu-seq-create ar-j 8)))
+                                (forward-row-step! m-j sq 0 2 #f #f 0 nl-j #f)
+                                (let-values (((w lg _f) (forward-row-step! m-j sq 1 tk #f want-lg? 0 nl-j #f)))
+                                  (values w lg 512 1024))))
+                            nl-j 4096 1024)))
+                 (cf-jr (cfms-serve-jepa-quotient-neural-batch!
+                          jrt
+                          (list (mk-cf 'cf-j0 401 zc-a 6)
+                                (mk-cf 'cf-j1 402 zc-b 8)
+                                (mk-cf 'cf-j2 403 zc-a 7)
+                                (mk-cf 'cf-j3 404 zc-b 9))
+                          '() (linear-dma-pool-create 4) mq-cfg hsrc hdst
+                          (.@ cfg total-hydration-us))))
+            (emmu-arena-destroy! ar-j)
+            (model-destroy! m-j)
             (set! jepa-ok?
               (and (equal? (map cdr (jepa-staged-quotient-receipt-branch-winners jrcpt)) refs)
                    (fx= (jepa-staged-quotient-receipt-quotient-trunk-waves jrcpt) 2)
                    (eq? (jepa-actuation-receipt-status ar) 'suspended-for-user-approval)))
-            (set! jepa-gain (jepa-staged-quotient-receipt-layer-compute-gain jrcpt))))
+            (set! jepa-mh-ok?
+              (and (eq? (jepa-multi-horizon-plan-receipt-winning-plan-id mrcpt) 'paper-jepa-opt)
+                   (fx= (jepa-multi-horizon-plan-receipt-winning-certified-horizon mrcpt) 4)
+                   (fx= (jepa-multi-horizon-plan-receipt-surface-lmhead-sweeps mrcpt) 0)
+                   (fl> (jepa-multi-horizon-plan-receipt-shannon-planning-gain mrcpt) 100.0)))
+            (set! jepa-cf-ok?
+              (and (fx= (cfms-batch-receipt-unique-leader-waves cf-jr) 2)
+                   (fx= (cfms-batch-receipt-coalesced-followers cf-jr) 2)
+                   (equal? (map cfms-row-outcome-token (cfms-batch-receipt-outcomes cf-jr)) refs)))
+            (set! jepa-gain  (jepa-staged-quotient-receipt-layer-compute-gain jrcpt))
+            (set! jepa-cem-g (jepa-multi-horizon-plan-receipt-shannon-planning-gain mrcpt))))
         (set! env-ok?
           (shannon-verify-dynamic-envelope-isolation!
             (.@ cfg envelope-tuned-capsule-b)
@@ -335,7 +411,8 @@
                          (.@ cfg federation-family-count) (.@ cfg ablation-codec-state-bytes)
                          (.@ cfg admitted-risk-mnats) (.@ cfg tau-cert-mnats)))
            (rows       (shannon-evaluate-ablation-ladder wload PaperEdvmShannonMasterProto.))
-           (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok? jepa-ok? csg-ok? mesh-ok?
+           (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
+                            jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
            (last-row   (:- (car (reverse rows)) shannon-ablation-row))
@@ -359,7 +436,8 @@
                                            'ping-pong-matrix-or-cube)
                                       (shannon-source-channel-receipt-pingpong-zero-hbm? r)))
                                ch-rcpts))
-           (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok? jepa-ok? csg-ok? mesh-ok?
+           (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
+                            jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok?
                             (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
            (peak-gain  (shannon-ablation-row-shannon-coding-gain last-row)))
       (.o strict-pareto-chain?:            pareto-ok?
@@ -371,11 +449,14 @@
           live-two-sided-spacetime-ok?:    ntsp-ok?
           live-heterogeneous-cartridge?:   hbcg-ok?
           live-jepa-neural-quotient-0ulp?: jepa-ok?
+          live-jepa-multi-horizon-ok?:     jepa-mh-ok?
+          live-jepa-cfms-quotient-ok?:     jepa-cf-ok?
           live-conformal-spacetime-ok?:    csg-ok?
           live-actor-nm-mesh-0ulp?:        mesh-ok?
           live-cfms-shannon-gain:          cfms-gain
           live-split-merkle-wire-gain:     sm-gain
           live-jepa-quotient-layer-gain:   jepa-gain
+          live-jepa-cem-dram-gain:         jepa-cem-g
           live-conformal-engine-gain:      csg-gain
           live-actor-canonical-gain:       mesh-gain
           peak-shannon-coding-gain:      peak-gain
@@ -383,6 +464,6 @@
           tau-cert-mnats:                (.@ cfg tau-cert-mnats)
           ablation-rows:                 (map %ablation-row->record rows)
           silicon-channel-rows:          (map %channel-rcpt->record ch-rcpts)
-          summary:                       "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
+          summary:                       "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
 
 (register-paper-ablation-runner! execute-edvm-shannon-ablation)

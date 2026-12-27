@@ -39,6 +39,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
                  run-governed-think-loop!)
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "features/short-circuit/bridge.ss")
@@ -68,7 +69,9 @@
   epistemic-extract-think-trap-policy
   serve-openai-governed-think-turn!
   serve-openai-thought-graph-turn!
-  try-serve-openai-thought-graph-request!)
+  try-serve-openai-thought-graph-request!
+  serve-openai-jepa-duplex-turn!
+  try-serve-openai-jepa-duplex-request!)
 
 ;; ============================================================================
 ;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry
@@ -783,3 +786,70 @@
               begin-sse-fn: begin-sse-fn
               write-json-fn: write-json-fn)
             #t))))))
+
+;; Execute a live OpenAI/SSE `Runtime.Jepa` Duplex + Multi-Horizon Planner +
+;; `:gerbil-ascent` Multi-Hop Provenance + `:gerbil-parser` Graduation turn:
+(def (serve-openai-jepa-duplex-turn!
+       resp req-obj (is-chat? : :boolean) (stream? : :boolean)
+       (req-id : :string) (model-name : :string)
+       (make-sse-emitter-fn : :procedure) (watermark-fn : :procedure)
+       exact-seed-fn: (exact-seed-fn #f)
+       session-opt:   (session-opt #f)
+       begin-sse-fn:  (begin-sse-fn : :procedure := begin-sse-stream!)
+       write-json-fn: (write-json-fn : :procedure := write-json-response!))
+  (let-values (((out-txt fin-reason wakes dram-r dram-s meta-h)
+                (execute-http-jepa-duplex-request!
+                  req-obj exact-seed-fn: exact-seed-fn session-opt: session-opt)))
+    (let* ((tier-slot (cond
+                        ((fx= wakes 0) 0)
+                        ((equal? (hash-get meta-h "turn_mode") "coalesced-zero-lmhead") 3)
+                        (else 4)))
+           (payload   (if stream?
+                        #f
+                        (let ((base (make-openai-completion-json-payload
+                                      req-id model-name is-chat? out-txt fin-reason)))
+                          (hash-put! base "kontinuum_jepa_duplex" meta-h)
+                          base))))
+      (let-values (((toks wm)
+                    (if stream?
+                      (let ((writer (begin-sse-fn resp)))
+                        (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
+                          (using (e em-iface :- SpanEmitterIface)
+                            (when (fx> (string-length out-txt) 0)
+                              (e.emit-delta! req-id model-name is-chat? out-txt))
+                            (e.emit-final! req-id model-name is-chat? fin-reason #f #f)
+                            (e.emit-done!))
+                          (values (%estimate-tokens out-txt) (:- (watermark-fn raw-em) :fixnum))))
+                      (emit-openai-direct-response!
+                        resp is-chat? #f req-id model-name out-txt
+                        make-sse-emitter-fn watermark-fn payload begin-sse-fn write-json-fn))))
+        (when (fx= wakes 0)
+          (residency-wave-guard-record-zero-gpu-save!))
+        (record-http-five-tier-metrics!
+          tier-slot (fxmax 1 toks) wakes dram-r (fxmax dram-s (if (fx= wakes 0) 65536 0)) wm #f)
+        (values out-txt fin-reason payload meta-h)))))
+
+(def (try-serve-openai-jepa-duplex-request!
+       resp req-obj (is-chat? : :boolean) (stream? : :boolean)
+       (req-id : :string) (model-name : :string)
+       (make-sse-emitter-fn : :procedure) (watermark-fn : :procedure)
+       zero-gpu-only?: (zero-gpu-only? : :boolean := #f)
+       exact-seed-fn:  (exact-seed-fn  #f)
+       session-opt:    (session-opt    #f)
+       begin-sse-fn:   (begin-sse-fn   : :procedure := begin-sse-stream!)
+       write-json-fn:  (write-json-fn  : :procedure := write-json-response!))
+  => :boolean
+  (if (not (jepa-duplex-request-enabled? req-obj))
+    #f
+    (if (and zero-gpu-only?
+             (not (probe-http-jepa-zero-gpu-ready? req-obj session-opt)))
+      #f
+      (begin
+        (serve-openai-jepa-duplex-turn!
+          resp req-obj is-chat? stream? req-id model-name
+          make-sse-emitter-fn watermark-fn
+          exact-seed-fn: exact-seed-fn
+          session-opt: session-opt
+          begin-sse-fn: begin-sse-fn
+          write-json-fn: write-json-fn)
+        #t))))

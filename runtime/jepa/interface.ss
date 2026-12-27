@@ -23,7 +23,9 @@
         "types.ss"
         (prefix-in "quotient-manifold.ss" qm.)
         (prefix-in "selective-discharge.ss" sd.)
-        (prefix-in "duplex-provenance.ss" dp.))
+        (prefix-in "duplex-provenance.ss" dp.)
+        (prefix-in "action-rollout-planner.ss" arp.)
+        (prefix-in "duplex-session.ss" ds.))
 
 (export Jepa)
 
@@ -35,6 +37,7 @@
           kontinuum.cap.jepa-continuation-quotient-world
           kontinuum.cap.jepa-selective-epistemic-discharge
           kontinuum.cap.jepa-duplex-provenance-firewall
+          kontinuum.cap.jepa-multi-horizon-action-planner
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
@@ -80,5 +83,19 @@
           jepa-duplex-preempt-and-rollback!
           jepa-duplex-dispatch-action!
           jepa-duplex-resume-approved-action!
-          jepa-duplex-reject-suspended-action!)))
+          jepa-duplex-reject-suspended-action!)
+        (export-impl-slots arp.
+          jepa-world-predict-next-latent
+          jepa-plan-multi-horizon-actions!)
+        (export-impl-slots ds.
+          create-jepa-duplex-session
+          create-jepa-duplex-session-registry
+          reset-jepa-duplex-session-registry!
+          resolve-jepa-duplex-session!
+          jepa-session-park-or-dispatch-action!
+          jepa-session-resume-approval!
+          jepa-session-reject-approval!
+          jepa-session-has-pending-approval?
+          jepa-session-stationary-frame?
+          jepa-session-l0-morphism-warm?)))
   features: (.o))
