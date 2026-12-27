@@ -19,8 +19,8 @@
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        :tao3k/kontinuum/runtime/inference-engine/edvm-forward-manifold
-        :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-manifold)
+        :tao3k/kontinuum/runtime/edvm/forward-manifold
+        :tao3k/kontinuum/runtime/edvm/ssm-manifold)
 
 (export forward-row-step!
         commit-ssm-state-to-seq!)

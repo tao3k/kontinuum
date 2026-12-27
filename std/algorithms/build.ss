@@ -219,5 +219,4 @@
         "sgpt-page-table"
         "si-plasticity-morphism"
         "epistemic-federation"
-        "holographic-corouting-evolution"
-        "epistemic-concurrency-quantum")))
+        "holographic-corouting-evolution")))

@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Declarative Yuanxu Build role for `Runtime.BeyondTransformer`.
+;;; Declarative Yuanxu Build role for `Runtime.Edvm`
+;;; (Beyond-Transformer Epistemic Dynamical Virtual Machine).
 (import (only-in :clan/poo/object .def .o))
 
 (.def Build
@@ -13,4 +14,12 @@
         "latent-loop-controller"
         "oestm-single-flight"
         "micro-quantum-pareto-governor"
+        "silicon-channel"
+        "sgpt-plasticity"
+        "federation"
+        "holographic-evolution"
+        "manifold-state"
+        "forward-manifold"
+        "ssm-algebra"
+        "ssm-manifold"
         "interface")))

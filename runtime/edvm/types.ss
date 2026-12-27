@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/beyond-transformer/types
-;;; Module:    Runtime.BeyondTransformer
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/types
+;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
 ;;;
-;;; First-class independent top-level Runtime module for Beyond-Transformer
-;;; epistemic execution (peer to `Runtime.EmmuKv`, `Runtime.Wavefront`,
+;;; Single unified top-level Runtime module consolidating ALL Beyond-Transformer
+;;; EDVM runtime mechanisms (peer to `Runtime.EmmuKv`, `Runtime.Wavefront`,
 ;;; `Runtime.Continuation`, `Runtime.EpistemicCollapse`, `Runtime.Residency`):
 ;;;   1. Conformal Risk-Semiring `<think>` Convergence & Spin-Loop (`VCV = 0`) Folding (`WY-Fold`),
 ;;;   2. Compact `<= 2048 B` Condensed Lemma Capsules for `eMMU-KV` persistence,
@@ -14,7 +14,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, ZERO `Any`.
 
-(import (only-in :clan/poo/object .cc)
+(import (only-in :clan/poo/object .cc object?)
         (only-in :clan/poo/type define-type Type. Function. Record Bool List String Symbol)
         (only-in :clan/poo/number Integer))
 
@@ -30,6 +30,7 @@
   BeyondTransformerLemmaCapsuleType
   BeyondTransformerSessionType
   BeyondTransformerVerdictType
+  EdvmScopeType
   BeyondTransformerScopeType)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -50,7 +51,7 @@
    (json-strict-bypass?    : :boolean))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#policy)
+  id: tao3k/kontinuum/runtime/edvm#policy)
 
 (defstruct beyond-transformer-lemma-capsule
   ((cut-pos          : :fixnum)
@@ -61,7 +62,7 @@
    (capsule-bytes    : :fixnum))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#lemma-capsule)
+  id: tao3k/kontinuum/runtime/edvm#lemma-capsule)
 
 (defstruct beyond-transformer-session
   ((policy               : beyond-transformer-policy)
@@ -85,7 +86,7 @@
    (at-clause-boundary?  : :boolean))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#session)
+  id: tao3k/kontinuum/runtime/edvm#session)
 
 (defstruct beyond-transformer-verdict
   ((action            : :symbol)   ;; 'continue | 'bypass | 'fold-close-think
@@ -96,7 +97,7 @@
    (lemma-opt         : :t))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#verdict)
+  id: tao3k/kontinuum/runtime/edvm#verdict)
 
 (define-type (BeyondTransformerPolicyType @ Type.)
   .element?: beyond-transformer-policy?)
@@ -113,7 +114,10 @@
 (define-type (BeyondTransformerProcedureType @ Type.)
   .element?: procedure?)
 
-(define-type BeyondTransformerScopeType
+(define-type (EdvmProtoObjectType @ Type.)
+  .element?: object?)
+
+(define-type EdvmScopeType
   (.cc (Record bt-think-fold-admissible?:
                  [(.cc Function.
                        inputs: [Bool Bool Bool Bool Bool
@@ -197,6 +201,55 @@
                pareto-governor-create:                 [BeyondTransformerProcedureType]
                pareto-governor-propose-evolution!:     [BeyondTransformerProcedureType]
                micro-quantum-pareto-metrics:           [BeyondTransformerProcedureType]
-               reset-micro-quantum-pareto-metrics!:    [BeyondTransformerProcedureType])
-       identity: 'beyond-transformer/scope
+               reset-micro-quantum-pareto-metrics!:    [BeyondTransformerProcedureType]
+               SiliconChannelMixin.:                   [EdvmProtoObjectType]
+               AppleUmaChannelProto.:                  [EdvmProtoObjectType]
+               NvidiaHopperChannelProto.:              [EdvmProtoObjectType]
+               AscendDavinciChannelProto.:             [EdvmProtoObjectType]
+               silicon-route-compute-channel:          [BeyondTransformerProcedureType]
+               silicon-plan-pingpong-superwave:        [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-create:         [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-install-morphism!: [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-resolve-or-short-circuit!: [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-dred-defeat!:   [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-fork-cone!:     [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-stage-cone!:    [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-abort-cone!:    [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-apply-cone-lora-wy: [BeyondTransformerProcedureType]
+               sgpt-plasticity-runtime-consolidate-cone!: [BeyondTransformerProcedureType]
+               sgpt-plasticity-metrics:                [BeyondTransformerProcedureType]
+               epistemic-federation-runtime-create:    [BeyondTransformerProcedureType]
+               epistemic-federation-runtime-close!:    [BeyondTransformerProcedureType]
+               epistemic-federation-register-sort!:    [BeyondTransformerProcedureType]
+               epistemic-federation-send-envelope!:    [BeyondTransformerProcedureType]
+               epistemic-federation-receive-and-mount!: [BeyondTransformerProcedureType]
+               epistemic-federation-snapshot-sigma-cut!: [BeyondTransformerProcedureType]
+               epistemic-federation-sigkill-hot-takeover!: [BeyondTransformerProcedureType]
+               epistemic-federation-metrics:           [BeyondTransformerProcedureType]
+               holographic-evolution-runtime-create:   [BeyondTransformerProcedureType]
+               holographic-evolution-register-clause-hologram!: [BeyondTransformerProcedureType]
+               holographic-evolution-resolve-and-coroute!: [BeyondTransformerProcedureType]
+               holographic-evolution-dred-defeat-sync!: [BeyondTransformerProcedureType]
+               holographic-evolution-consolidate-and-bump!: [BeyondTransformerProcedureType]
+               holographic-evolution-enter-wave!:      [BeyondTransformerProcedureType]
+               holographic-evolution-exit-wave!:       [BeyondTransformerProcedureType]
+               holographic-evolution-propose-superwave-swap!: [BeyondTransformerProcedureType]
+               holographic-evolution-federated-evolve-superwave!: [BeyondTransformerProcedureType]
+               holographic-evolution-active-entry:     [BeyondTransformerProcedureType]
+               holographic-evolution-stats:            [BeyondTransformerProcedureType]
+               holographic-evolution-metrics:          [BeyondTransformerProcedureType]
+               create-edvm-seq-manifold:               [BeyondTransformerProcedureType]
+               attach-edvm-manifold!:                  [BeyondTransformerProcedureType]
+               seq-edvm-manifold:                      [BeyondTransformerProcedureType]
+               edvm-seq-fork-with-manifold:            [BeyondTransformerProcedureType]
+               edvm-manifold-set-active-clause!:       [BeyondTransformerProcedureType]
+               edvm-manifold-set-plasticity-cone!:     [BeyondTransformerProcedureType]
+               edvm-manifold-dred-retract-clause!:     [BeyondTransformerProcedureType]
+               edvm-manifold-stats:                    [BeyondTransformerProcedureType]
+               exec-edvm-gqa-attention!:               [BeyondTransformerProcedureType]
+               exec-edvm-ssm-layer!:                   [BeyondTransformerProcedureType]
+               edvm-ssm-restitch-excised-chain!:       [BeyondTransformerProcedureType])
+       identity: 'edvm/scope
        sealed: #t))
+
+(def BeyondTransformerScopeType EdvmScopeType)

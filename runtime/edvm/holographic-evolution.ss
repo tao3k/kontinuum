@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Runtime `EMUU-KV` x `S2` Holographic Lookahead Co-Routing & Zero-Serialization
-;;; Proof-Carrying Online Super-Wave Self-Evolution Feature
-;;; (`runtime/emmu-kv/features/holographic-evolution/objects.ss`).
+;;; Proof-Carrying Online Super-Wave Self-Evolution
+;;; (`runtime/edvm/holographic-evolution.ss` — Beyond-Transformer EDVM).
 ;;;
 ;;; Unifies across all EDVM dimensions with ZERO new C11 primitives:
 ;;;   1. `(emmu +sgpt-plasticity)`: `L0` Morphism TLB short-circuit (`0` GPU wakes)
@@ -23,20 +23,19 @@
 ;;; Strictly ZERO C/FFI, ZERO raw OS mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .o object?)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table
                  sgpt-page-entry-page-id)
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-bank-epoch)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/objects
+        (only-in "./sgpt-plasticity.ss"
                  sgpt-plasticity-runtime
                  sgpt-plasticity-runtime-plasticity-bank
                  sgpt-plasticity-runtime-resolve-or-short-circuit!
                  sgpt-plasticity-runtime-dred-defeat!
                  sgpt-plasticity-runtime-consolidate-cone!)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-federation/objects
+        (only-in "./federation.ss"
                  epistemic-federation-runtime
                  epistemic-federation-receive-and-mount!)
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-federation
@@ -57,9 +56,7 @@
   holographic-evolution-propose-superwave-swap!
   holographic-evolution-federated-evolve-superwave!
   holographic-evolution-active-entry
-  holographic-evolution-stats
-  EmmuHolographicEvolutionExports
-  EnableEmmuHolographicEvolution)
+  holographic-evolution-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -287,26 +284,3 @@
   (list (cons 'corouting (holo-index-stats (holographic-evolution-runtime-corouting-index rt)))
         (cons 'catalog   (superwave-catalog-stats (holographic-evolution-runtime-superwave-catalog rt)))
         (cons 'metrics   (holographic-evolution-metrics))))
-
-(def EmmuHolographicEvolutionExports
-  (.o feature: 'holographic-evolution
-      engine-proto: HolographicCoroutingEvolutionEngine.
-      create-runtime: holographic-evolution-runtime-create
-      register-clause-hologram!: holographic-evolution-register-clause-hologram!
-      resolve-and-coroute!: holographic-evolution-resolve-and-coroute!
-      dred-defeat-sync!: holographic-evolution-dred-defeat-sync!
-      consolidate-and-bump!: holographic-evolution-consolidate-and-bump!
-      enter-wave!: holographic-evolution-enter-wave!
-      exit-wave!: holographic-evolution-exit-wave!
-      propose-superwave-swap!: holographic-evolution-propose-superwave-swap!
-      federated-evolve-superwave!: holographic-evolution-federated-evolve-superwave!
-      active-entry: holographic-evolution-active-entry
-      stats: holographic-evolution-stats
-      metrics: holographic-evolution-metrics
-      reset-metrics!: reset-holographic-evolution-metrics!))
-
-(def (EnableEmmuHolographicEvolution super)
-  (if (object? super)
-    (.o (:: @ super)
-        holographic-evolution: EmmuHolographicEvolutionExports)
-    (.o holographic-evolution: EmmuHolographicEvolutionExports)))

@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-engine/edvm-forward-manifold
-;;; Feature:   EDVM Attention-as-Virtual-Memory Hotpath (`RFC-0013`, `RFC-0016`, `RFC-0021`, `RFC-0023`)
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/forward-manifold
+;;; Feature:   Beyond-Transformer EDVM Attention-as-Virtual-Memory Hotpath (`RFC-0013`, `RFC-0016`, `RFC-0021`, `RFC-0023`)
 ;;;
 ;;; Executes three-tier virtual-memory GQA attention (< 400 LOC):
 ;;;   - Causal DAG Filter: Non-prefix Diamond-DAG clause filtering & O(1) `DRed` logical-position compaction,
@@ -12,11 +12,12 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops
                  dot-f32 axpy-f32! softmax-f32! rope-neox-f32!)
+        (only-in :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
+                 kv-slot-bytes)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
-        :tao3k/kontinuum/runtime/inference-engine/edvm-manifold-state)
+        "./manifold-state.ss")
 
-(export (import: :tao3k/kontinuum/runtime/inference-engine/edvm-manifold-state)
+(export (import: "./manifold-state.ss")
         exec-edvm-gqa-attention!)
 
 (declare (block) (standard-bindings) (extended-bindings))

@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/beyond-transformer/objects
-;;; Module:    Runtime.BeyondTransformer
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/objects
+;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
 ;;;
 ;;; Authoritative First-Class Top-Level Runtime Module for Beyond-Transformer
 ;;; execution (independent peer to `Runtime.EmmuKv`, `Runtime.Wavefront`,
@@ -293,7 +293,7 @@
 
 (def (beyond-transformer-metrics-hash)
   (let ((al (beyond-transformer-metrics)))
-    (hash ("authority"      "runtime/beyond-transformer")
+    (hash ("authority"      "runtime/edvm")
           ("waves"          (cdr (assq 'waves-evaluated al)))
           ("folds"          (cdr (assq 'think-folds al)))
           ("spin"           (cdr (assq 'spin-folds al)))
@@ -544,7 +544,7 @@
   ((policy : beyond-transformer-policy))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#component)
+  id: tao3k/kontinuum/runtime/edvm#component)
 
 (defmethod {create-session runtime-beyond-transformer-component}
   (lambda (self (in-think? : :boolean) (json-constrained? : :boolean))

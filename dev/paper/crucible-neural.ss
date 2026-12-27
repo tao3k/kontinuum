@@ -12,8 +12,8 @@
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        :tao3k/kontinuum/runtime/inference-engine/edvm-forward-manifold
-        :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-manifold
+        :tao3k/kontinuum/runtime/edvm/forward-manifold
+        :tao3k/kontinuum/runtime/edvm/ssm-manifold
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/epistemic-attention/sgpt-cegar-actuator)
 

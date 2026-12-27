@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Runtime `SGPT` Attention-as-Page-Fault, `SRFI-226` `SI-Plasticity` Cone Store,
-;;; and `plasticityEpoch`-Fenced `L0` Epistemic Morphism TLB Orchestrator
-;;; (`runtime/emmu-kv/features/sgpt-plasticity/objects.ss`).
+;;; and `plasticityEpoch`-Fenced `L0` Epistemic Morphism TLB
+;;; (`runtime/edvm/sgpt-plasticity.ss` — Beyond-Transformer EDVM).
 ;;;
 ;;; Closes the live runtime loop over:
 ;;;   1. `L0` Epistemic Morphism TLB (`0` GPU wakes on certified hit, fail-closed on
@@ -17,8 +17,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
-(import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/std/telemetry/objects
+(import :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/sgpt-page-table
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism)
 
@@ -35,9 +34,7 @@
   sgpt-plasticity-runtime-stage-cone!
   sgpt-plasticity-runtime-abort-cone!
   sgpt-plasticity-runtime-apply-cone-lora-wy
-  sgpt-plasticity-runtime-consolidate-cone!
-  EmmuSgptPlasticityExports
-  EnableEmmuSgptPlasticity)
+  sgpt-plasticity-runtime-consolidate-cone!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -220,23 +217,3 @@
                   recertified-mask: recertified-mask)))
     (when ok? (%inc-sgpt-metric! 8 1))
     (values ok? new-ep cert-mask)))
-
-(def EmmuSgptPlasticityExports
-  (.o (feature := 'sgpt-plasticity)
-      (library := 'tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/interface)
-      (page-table-proto := SgptPageTable.)
-      (plasticity-proto := SiPlasticityMorphismEngine.)
-      (create-runtime := sgpt-plasticity-runtime-create)
-      (install-morphism! := sgpt-plasticity-runtime-install-morphism!)
-      (resolve-or-short-circuit! := sgpt-plasticity-runtime-resolve-or-short-circuit!)
-      (dred-defeat! := sgpt-plasticity-runtime-dred-defeat!)
-      (fork-cone! := sgpt-plasticity-runtime-fork-cone!)
-      (stage-cone! := sgpt-plasticity-runtime-stage-cone!)
-      (abort-cone! := sgpt-plasticity-runtime-abort-cone!)
-      (apply-cone-lora-wy := sgpt-plasticity-runtime-apply-cone-lora-wy)
-      (consolidate-cone! := sgpt-plasticity-runtime-consolidate-cone!)
-      (metrics := sgpt-plasticity-metrics)))
-
-(def (EnableEmmuSgptPlasticity (inherited :~ object?))
-  (.o (:: self inherited)
-      (sgpt-plasticity := EmmuSgptPlasticityExports)))

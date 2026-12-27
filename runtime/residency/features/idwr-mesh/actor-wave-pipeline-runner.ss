@@ -95,7 +95,7 @@
                  logit-entropy-sensor-fresh-polls
                  logit-entropy-sensor-last-wave-spine-h
                  logit-entropy-sensor-last-wave-min-margin)
-        (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
+        (only-in :tao3k/kontinuum/runtime/edvm/objects
                  create-beyond-transformer-session
                  beyond-transformer-observe-piece!
                  beyond-transformer-session-exit-think!

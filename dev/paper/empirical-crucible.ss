@@ -14,11 +14,11 @@
         :tao3k/kontinuum/std/algorithms/epistemic-federation
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
-        :tao3k/kontinuum/runtime/emmu-kv/features/holographic-evolution/objects
-        :tao3k/kontinuum/runtime/beyond-transformer/objects
-        :tao3k/kontinuum/runtime/beyond-transformer/latent-loop-controller
-        :tao3k/kontinuum/runtime/beyond-transformer/oestm-single-flight
-        :tao3k/kontinuum/runtime/beyond-transformer/micro-quantum-pareto-governor
+        :tao3k/kontinuum/runtime/edvm/holographic-evolution
+        :tao3k/kontinuum/runtime/edvm/objects
+        :tao3k/kontinuum/runtime/edvm/latent-loop-controller
+        :tao3k/kontinuum/runtime/edvm/oestm-single-flight
+        :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-crucible-runner!)
         (only-in "./crucible-neural.ss"

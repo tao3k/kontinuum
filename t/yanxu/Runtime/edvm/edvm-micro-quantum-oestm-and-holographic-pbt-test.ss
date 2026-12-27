@@ -14,11 +14,14 @@
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
-        :tao3k/kontinuum/runtime/emmu-kv/features/holographic-evolution/objects
-        :tao3k/kontinuum/runtime/beyond-transformer/types
-        :tao3k/kontinuum/runtime/beyond-transformer/oestm-single-flight
-        :tao3k/kontinuum/runtime/beyond-transformer/micro-quantum-pareto-governor
-        :tao3k/kontinuum/runtime/beyond-transformer/interface)
+        (only-in :clan/poo/object .@ .call)
+        :tao3k/kontinuum/std/contracts/protocols
+        :tao3k/kontinuum/runtime/edvm/holographic-evolution
+        :tao3k/kontinuum/runtime/edvm/types
+        :tao3k/kontinuum/runtime/edvm/oestm-single-flight
+        :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor
+        :tao3k/kontinuum/runtime/edvm/silicon-channel
+        :tao3k/kontinuum/runtime/edvm/interface)
 
 (export edvm-micro-quantum-oestm-and-holographic-pbt-test)
 
@@ -211,4 +214,21 @@
                 (check (pareto-evolution-verdict-pending-mask ok1) => #b01000)
                 (check (pareto-evolution-verdict-cert-mask ok1) => #b11111)
                 (check (pareto-evolution-verdict-admitted? ok2) => #t)
-                (check (pareto-evolution-verdict-generation ok2) => 2)))))))))
+                (check (pareto-evolution-verdict-generation ok2) => 2))))))
+
+    (test-case "SIL-1..2: Cross-Silicon Shannon Channel POO Mixin (Apple UMA, NVIDIA Hopper, Ascend DaVinci) & 2-Bank Ping-Pong SRAM"
+      (for-each
+        (lambda (chan-proto)
+          ;; Inherits Std.Contracts Shannon First Law + ThermodynamicContinuumMixin!
+          (check (engine-contract-admissible? chan-proto 'edvm-audit) => #t)
+          (check (.call chan-proto entropy-stratum 39322 #t 400) => 'ultra-calm)
+          ;; Decode narrow batch m=1 -> asymmetric vector/AMX; wide batch m=32 -> matrix/Cube
+          (let ((v-small (.call chan-proto route-compute-channel 1))
+                (v-wide  (.call chan-proto route-compute-channel 32))
+                (pp-ok   (.call chan-proto plan-pingpong-superwave 6 4096 8192 4096)))
+            (check (silicon-channel-verdict-compute-channel v-small) => 'asymmetric-vector-or-amx)
+            (check (silicon-channel-verdict-compute-channel v-wide) => 'ping-pong-matrix-or-cube)
+            (check (pingpong-sram-plan-admissible-zero-hbm? pp-ok) => #t)
+            (check (pingpong-sram-plan-superwave-hbm-bytes pp-ok) => 0)
+            (check (fl> (pingpong-sram-plan-shannon-channel-gain pp-ok) 1.0) => #t)))
+        (list AppleUmaChannelProto. NvidiaHopperChannelProto. AscendDavinciChannelProto.))))))

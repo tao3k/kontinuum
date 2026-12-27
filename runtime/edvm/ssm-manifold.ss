@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-manifold
-;;; Feature:   Quaternary Right-Affine Hybrid Gated-DeltaNet + Short-Conv1D Manifold (`RFC-0008`)
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/ssm-manifold
+;;; Feature:   Beyond-Transformer EDVM Quaternary Right-Affine Hybrid Gated-DeltaNet + Short-Conv1D Manifold (`RFC-0008`)
 ;;;
 ;;; Stateful Causal-DAG sequence manifold & surgical seam restitcher (< 400 LOC):
 ;;;   - Per-clause right-affine summaries `(M_full, D_full)` & `(M_interior, D_interior)`,
@@ -13,11 +13,11 @@
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops matvec-f32!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        :tao3k/kontinuum/runtime/inference-engine/edvm-manifold-state
-        :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-algebra)
+        "./manifold-state.ss"
+        "./ssm-algebra.ss")
 
 (export
-  (import: :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-algebra)
+  (import: "./ssm-algebra.ss")
   (struct-out edvm-ssm-seam-tap)
   (struct-out edvm-ssm-clause-record)
   (struct-out edvm-ssm-layer-manifold)

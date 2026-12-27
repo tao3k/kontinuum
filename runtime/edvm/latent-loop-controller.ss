@@ -5,7 +5,7 @@
 ;;; Live On-Chip Continuous Latent Loop (`gdnRoMode = 1`), Division-Free Bellman
 ;;; Optimal Stopping, Period-`p` (`p <= 3`) Residual-Tap Limit-Cycle `M-Cone`
 ;;; Bifurcation, and Atomic Tri-Epoch `Latent -> DFlash` Handoff Controller
-;;; (`runtime/beyond-transformer/latent-loop-controller.ss`).
+;;; (`runtime/edvm/latent-loop-controller.ss` — Beyond-Transformer EDVM).
 ;;;
 ;;; Unifies `RFC-0009` (`01.09`), `RFC-0011` (`01.11`), `RFC-0018` (`01.18`),
 ;;; and `RFC-0023` (`FLFS-4a`) with live `f32vector` residual hidden states,
@@ -101,7 +101,7 @@
    moe-bytes-saved)
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#latent-loop-controller)
+  id: tao3k/kontinuum/runtime/edvm#latent-loop-controller)
 
 (defstruct latent-step-outcome
   (verdict
@@ -115,7 +115,7 @@
    coordinates-frozen?)
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#latent-step-outcome)
+  id: tao3k/kontinuum/runtime/edvm#latent-step-outcome)
 
 (defstruct dflash-handoff-outcome
   (tri-epoch
@@ -130,7 +130,7 @@
    moe-bytes-saved)
   transparent: #t
   final: #t
-  id: tao3k/kontinuum/runtime/beyond-transformer#dflash-handoff-outcome)
+  id: tao3k/kontinuum/runtime/edvm#dflash-handoff-outcome)
 
 ;; ============================================================================
 ;; 3. IEEE-754 `f32vector` RMS-Norm & Residual-Tap Circular Ring

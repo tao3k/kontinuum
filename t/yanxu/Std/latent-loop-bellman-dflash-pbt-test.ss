@@ -17,8 +17,8 @@
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/latent-loop-bellman-tiles
-        :tao3k/kontinuum/runtime/beyond-transformer/latent-loop-controller
-        :tao3k/kontinuum/runtime/beyond-transformer/interface)
+        :tao3k/kontinuum/runtime/edvm/latent-loop-controller
+        :tao3k/kontinuum/runtime/edvm/interface)
 
 (export latent-loop-bellman-dflash-pbt-test)
 

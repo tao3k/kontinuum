@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Runtime Cross-Architecture Extensible Byzantine Epistemic Federation Feature
+;;; Runtime Cross-Architecture Extensible Byzantine Epistemic Federation
 ;;; over the `32 MiB` Universal Staging Ring
-;;; (`runtime/emmu-kv/features/epistemic-federation/objects.ss`).
+;;; (`runtime/edvm/federation.ss` — Beyond-Transformer EDVM).
 ;;;
 ;;; Closes the live runtime loop over:
 ;;;   1. `BlindInterconnectPortCap.` (`32 MiB` C11 `mmap`/loopback/verbs staging
@@ -22,7 +22,6 @@
 ;;; Strictly ZERO C/FFI, ZERO raw OS mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .o object?)
         :tao3k/kontinuum/std/telemetry/objects
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-prov-still-loopback+
@@ -40,7 +39,7 @@
                  interconnect-ep-read-slice!
                  interconnect-ep-close!)
         :tao3k/kontinuum/std/algorithms/epistemic-federation
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/objects
+        (only-in "./sgpt-plasticity.ss"
                  sgpt-plasticity-runtime
                  sgpt-plasticity-runtime-install-morphism!))
 
@@ -55,9 +54,7 @@
   epistemic-federation-send-envelope!
   epistemic-federation-receive-and-mount!
   epistemic-federation-snapshot-sigma-cut!
-  epistemic-federation-sigkill-hot-takeover!
-  EmmuEpistemicFederationExports
-  EnableEmmuEpistemicFederation)
+  epistemic-federation-sigkill-hot-takeover!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -341,20 +338,3 @@
               (fed-firewall-commit-pingpong-slot! fw next-slot (:- next-gen :fixnum))
               (%inc-fed-metric! 7 1)
               (values #t next-slot next-gen v out))))))))
-
-(def EmmuEpistemicFederationExports
-  (.o (feature := 'epistemic-federation)
-      (library := 'tao3k/kontinuum/runtime/emmu-kv/features/epistemic-federation/interface)
-      (engine-proto := EpistemicFederationEngine.)
-      (create-runtime := epistemic-federation-runtime-create)
-      (close-runtime! := epistemic-federation-runtime-close!)
-      (register-envelope-sort! := epistemic-federation-register-sort!)
-      (send-envelope! := epistemic-federation-send-envelope!)
-      (receive-and-mount! := epistemic-federation-receive-and-mount!)
-      (snapshot-sigma-cut! := epistemic-federation-snapshot-sigma-cut!)
-      (sigkill-hot-takeover! := epistemic-federation-sigkill-hot-takeover!)
-      (metrics := epistemic-federation-metrics)))
-
-(def (EnableEmmuEpistemicFederation (inherited :~ object?))
-  (.o (:: self inherited)
-      (epistemic-federation := EmmuEpistemicFederationExports)))

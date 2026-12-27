@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-engine/edvm-ssm-algebra
-;;; Feature:   Pure Right-Affine Gated-DeltaNet + Short-Conv1D Operator Algebra (`RFC-0008`)
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/ssm-algebra
+;;; Feature:   Beyond-Transformer EDVM Pure Right-Affine Gated-DeltaNet + Short-Conv1D Operator Algebra (`RFC-0008`)
 ;;;
 ;;; Stateless floating-point kernel & monoid algebra (< 400 LOC):
 ;;;   - Rank-1 WY left-extension of per-head `(M_acc, D_acc)` right-affine operators,

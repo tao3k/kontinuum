@@ -1,0 +1,157 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/interface
+;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
+;;;
+;;; Single unified Yuanxu top-level Runtime module consolidating ALL
+;;; Beyond-Transformer EDVM mechanisms with zero duplicate wrapper layers:
+;;;   - Conformal `<think>` WY-Fold, MCDE depth exit & dynamic envelopes (`objects`),
+;;;   - Coordinate-pinned Bellman latent loop & DFlash handoff (`latent-loop-controller`),
+;;;   - Wait-free OESTM & epoch-fenced SRFI-226 Single-Flight (`oestm-single-flight`),
+;;;   - Preemptive Zero-GC SRFI-226 micro-quanta & 4D Pareto evolution (`micro-quantum-pareto-governor`),
+;;;   - Cross-silicon Shannon channel dispatch & Ping-Pong SRAM (`silicon-channel`),
+;;;   - SGPT virtual-memory attention, SI-Plasticity cones & L0 TLB (`sgpt-plasticity`),
+;;;   - Cross-architecture Byzantine epistemic federation (`federation`),
+;;;   - Plane-0 holographic MoE co-routing & quiescent Super-Wave swaps (`holographic-evolution`),
+;;;   - Quaternary right-affine SSM + GQA forward manifold (`manifold-state`, `forward-manifold`, `ssm-algebra`, `ssm-manifold`).
+
+(import (only-in :clan/poo/object .def .o .mix)
+        :tao3k/kontinuum/compiler/abi/interface-macro
+        "types.ss"
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "latent-loop-controller.ss" ll.)
+        (prefix-in "oestm-single-flight.ss" osf.)
+        (prefix-in "micro-quantum-pareto-governor.ss" mqp.)
+        (prefix-in "silicon-channel.ss" sil.)
+        (prefix-in "sgpt-plasticity.ss" sp.)
+        (prefix-in "federation.ss" fed.)
+        (prefix-in "holographic-evolution.ss" he.)
+        (prefix-in "manifold-state.ss" ms.)
+        (prefix-in "forward-manifold.ss" fm.)
+        (prefix-in "ssm-manifold.ss" sm.))
+
+(export Edvm BeyondTransformer)
+
+(.def Edvm
+  identity: 'edvm
+  tags: '(kontinuum
+          kontinuum.layer.runtime
+          kontinuum.cap.edvm
+          kontinuum.cap.beyond-transformer
+          kontinuum.cap.epistemic-wy-fold
+          kontinuum.cap.margin-certified-depth-exit
+          kontinuum.cap.oestm-single-flight
+          kontinuum.cap.micro-quantum-pareto-governor
+          kontinuum.cap.silicon-channel
+          kontinuum.cap.sgpt-plasticity
+          kontinuum.cap.epistemic-federation
+          kontinuum.cap.holographic-evolution
+          kontinuum.cap.quaternary-causal-manifold
+          kontinuum.assurance.conformal-risk-semiring)
+  core:
+  (.o admissions: (.o)
+      scope-contract: EdvmScopeType
+      exports:
+      (.mix
+        (export-impl-slots impl.
+          bt-think-fold-admissible?
+          bt-boundary-safe-think-fold-admissible?
+          bt-lemma-capsule-bytes-bounded?
+          bt-depth-exit-admissible?
+          bt-mcde-moe-admissible?
+          bt-latent-loop-step-verdict
+          bt-dflash-tri-epoch-handoff
+          bt-minimax-cold-expert-offload?
+          create-beyond-transformer-session
+          beyond-transformer-observe-piece!
+          beyond-transformer-session-boundary-safe?
+          beyond-transformer-observe-wave!
+          beyond-transformer-certify-depth-exit!
+          beyond-transformer-evaluate-mcde-moe!
+          beyond-transformer-metrics
+          beyond-transformer-component-sealed?)
+        (export-impl-slots ll.
+          create-latent-loop-controller
+          latent-loop-controller-step!
+          latent-loop-handoff-to-dflash!
+          latent-loop-metrics
+          reset-latent-loop-metrics!)
+        (export-impl-slots osf.
+          oestm-orthogonal-admissible?
+          oestm-bank-create
+          oestm-make-tx
+          oestm-commit-tx!
+          promise-key-coherent?
+          linear-dma-pool-create
+          single-flight-run-batch-srfi226!
+          oestm-single-flight-metrics
+          reset-oestm-single-flight-metrics!)
+        (export-impl-slots mqp.
+          run-preemptive-micro-quantum-schedule!
+          evolution-vector-admissible?
+          pareto-strictly-better?
+          next-step-toward-shannon-floor
+          pareto-governor-create
+          pareto-governor-propose-evolution!
+          micro-quantum-pareto-metrics
+          reset-micro-quantum-pareto-metrics!)
+        (export-impl-slots sil.
+          SiliconChannelMixin.
+          AppleUmaChannelProto.
+          NvidiaHopperChannelProto.
+          AscendDavinciChannelProto.
+          silicon-route-compute-channel
+          silicon-plan-pingpong-superwave)
+        (export-impl-slots sp.
+          sgpt-plasticity-runtime-create
+          sgpt-plasticity-runtime-install-morphism!
+          sgpt-plasticity-runtime-resolve-or-short-circuit!
+          sgpt-plasticity-runtime-dred-defeat!
+          sgpt-plasticity-runtime-fork-cone!
+          sgpt-plasticity-runtime-stage-cone!
+          sgpt-plasticity-runtime-abort-cone!
+          sgpt-plasticity-runtime-apply-cone-lora-wy
+          sgpt-plasticity-runtime-consolidate-cone!
+          sgpt-plasticity-metrics)
+        (export-impl-slots fed.
+          epistemic-federation-runtime-create
+          epistemic-federation-runtime-close!
+          epistemic-federation-register-sort!
+          epistemic-federation-send-envelope!
+          epistemic-federation-receive-and-mount!
+          epistemic-federation-snapshot-sigma-cut!
+          epistemic-federation-sigkill-hot-takeover!
+          epistemic-federation-metrics)
+        (export-impl-slots he.
+          holographic-evolution-runtime-create
+          holographic-evolution-register-clause-hologram!
+          holographic-evolution-resolve-and-coroute!
+          holographic-evolution-dred-defeat-sync!
+          holographic-evolution-consolidate-and-bump!
+          holographic-evolution-enter-wave!
+          holographic-evolution-exit-wave!
+          holographic-evolution-propose-superwave-swap!
+          holographic-evolution-federated-evolve-superwave!
+          holographic-evolution-active-entry
+          holographic-evolution-stats
+          holographic-evolution-metrics)
+        (export-impl-slots ms.
+          create-edvm-seq-manifold
+          attach-edvm-manifold!
+          seq-edvm-manifold
+          edvm-seq-fork-with-manifold
+          edvm-manifold-set-active-clause!
+          edvm-manifold-set-plasticity-cone!
+          edvm-manifold-dred-retract-clause!
+          edvm-manifold-stats)
+        (export-impl-slots fm.
+          exec-edvm-gqa-attention!)
+        (export-impl-slots sm.
+          exec-edvm-ssm-layer!
+          edvm-ssm-restitch-excised-chain!)))
+  features: (.o))
+
+;; Compatibility alias keeping Beyond-Transformer identity explicit on `Runtime.Edvm`.
+(def BeyondTransformer Edvm)

@@ -134,9 +134,9 @@
         "positiveEdvmFiveDimLifecycleTest")
       (cbmc-harness "quaternary-state-surgery-c11" "int main")
       "8" #t
-      ["runtime/inference-engine/edvm-ssm-algebra.ss"
-       "runtime/inference-engine/edvm-ssm-manifold.ss"
-       "runtime/inference-engine/edvm-manifold-state.ss"
+      ["runtime/edvm/ssm-algebra.ss"
+       "runtime/edvm/ssm-manifold.ss"
+       "runtime/edvm/manifold-state.ss"
        "std/algorithms/si-plasticity-morphism.ss"]
       ["HYBRID_DAG_0ULP" "SEAM_SURGERY_OK" "CONE_PLASTICITY_0TAINT"])
 
@@ -178,7 +178,7 @@
           "positiveBeyondTransformerConcurrencyBitplaneLifecycleTest"))
       (cbmc-harness "sgpt-si-plasticity-morphism-c11" "int main")
       "8" #t
-      ["runtime/inference-engine/edvm-forward-manifold.ss"
+      ["runtime/edvm/forward-manifold.ss"
        "runtime/epistemic-attention/sgpt-cegar-actuator.ss"
        "std/algorithms/sgpt-page-table.ss"]
       ["GQAMOE_DRED_0ULP" "SGPT_NEEDLE_RECALL_OK" "CEGAR_ESCALATION_0FLIP"])
@@ -221,7 +221,7 @@
         (cbmc-harness "latent-loop-bellman-dflash-c11" "int main"))
       "8" #t
       ["std/algorithms/vocab-quotient-index.ss"
-       "runtime/beyond-transformer/latent-loop-controller.ss"
+       "runtime/edvm/latent-loop-controller.ss"
        "std/algorithms/si-plasticity-morphism.ss"]
       ["VOCAB_QUOTIENT_0ULP" "BELLMAN_DFLASH_ALIGNED" "L0_TLB_FENCED"])
 
@@ -261,9 +261,9 @@
           "positiveBeyondTransformerHolographicAdmissionLifecycleTest"))
       (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
       "65" #f
-      ["runtime/beyond-transformer/micro-quantum-pareto-governor.ss"
-       "runtime/beyond-transformer/oestm-single-flight.ss"
-       "runtime/emmu-kv/features/holographic-evolution/objects.ss"
+      ["runtime/edvm/micro-quantum-pareto-governor.ss"
+       "runtime/edvm/oestm-single-flight.ss"
+       "runtime/edvm/holographic-evolution.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
@@ -296,5 +296,5 @@
       (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
       "8" #t
       ["std/algorithms/epistemic-federation.ss"
-       "runtime/emmu-kv/features/epistemic-federation/objects.ss"]
+       "runtime/edvm/federation.ss"]
       ["TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

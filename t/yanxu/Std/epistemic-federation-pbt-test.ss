@@ -26,10 +26,10 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
                  install-native-leanpoo-proof-kernel-capability!)
         :tao3k/kontinuum/std/algorithms/epistemic-federation
-        :tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-federation/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-federation/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-federation/interface)
+        :tao3k/kontinuum/runtime/edvm/sgpt-plasticity
+        :tao3k/kontinuum/runtime/edvm/federation
+        :tao3k/kontinuum/runtime/edvm/types
+        :tao3k/kontinuum/runtime/edvm/interface)
 
 (export epistemic-federation-pbt-test)
 
@@ -268,6 +268,5 @@
             (check (equal? rec-slab slab) => #t)))
         (epistemic-federation-runtime-close! rt))
 
-      (let ((composed (EnableEmmuEpistemicFederation (.o))))
-        (check (element? EmmuEpistemicFederationFeatureContract composed) => #t)
-        (check (eq? (.ref Feature 'contract) EmmuEpistemicFederationFeatureContract) => #t)))))
+      (check (eq? (.ref Edvm 'identity) 'edvm) => #t)
+      (check (eq? (.ref (.ref Edvm 'core) 'scope-contract) EdvmScopeType) => #t))))

@@ -89,7 +89,7 @@
                  epistemic-session-mtp-roi-admissible?)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
-        (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
+        (only-in :tao3k/kontinuum/runtime/edvm/objects
                  create-beyond-transformer-session
                  beyond-transformer-observe-piece!
                  beyond-transformer-session-exit-think!

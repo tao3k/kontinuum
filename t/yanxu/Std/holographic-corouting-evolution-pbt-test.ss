@@ -36,19 +36,19 @@
                  +fed-sort-universal+
                  +fed-kind-utf8-ast-lemma+
                  make-fed-envelope-hdr)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/objects
+        (only-in :tao3k/kontinuum/runtime/edvm/sgpt-plasticity
                  sgpt-plasticity-runtime-create
                  sgpt-plasticity-runtime-page-table
                  sgpt-plasticity-runtime-install-morphism!
                  sgpt-plasticity-runtime-fork-cone!
                  sgpt-plasticity-runtime-stage-cone!)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-federation/objects
+        (only-in :tao3k/kontinuum/runtime/edvm/federation
                  epistemic-federation-runtime-create
                  epistemic-federation-runtime-close!
                  epistemic-federation-send-envelope!)
-        :tao3k/kontinuum/runtime/emmu-kv/features/holographic-evolution/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/holographic-evolution/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/holographic-evolution/interface
+        :tao3k/kontinuum/runtime/edvm/types
+        :tao3k/kontinuum/runtime/edvm/holographic-evolution
+        :tao3k/kontinuum/runtime/edvm/interface
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/holographic-superwave-tiles
                  emit-holographic-superwave-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
@@ -320,9 +320,8 @@
           (finally
             (epistemic-federation-runtime-close! fed-rt)))))
 
-    (test-case "6. Yuanxu POO feature contract & 128B still-telemetry-sink audit"
-      (let ((inst (EnableEmmuHolographicEvolution (.o base: #t))))
-        (check (element? EmmuHolographicEvolutionFeatureContract inst) => #t)
-        (check (procedure? (.ref Feature 'refine)) => #t)
-        (check (list? (holographic-evolution-metrics)) => #t)
-        (check (> (cdr (assq 'superwave-swaps-committed (holographic-evolution-metrics))) 0) => #t)))))
+    (test-case "6. Unified Runtime.Edvm contract & 128B still-telemetry-sink audit"
+      (check (eq? (.ref Edvm 'identity) 'edvm) => #t)
+      (check (eq? (.ref (.ref Edvm 'core) 'scope-contract) EdvmScopeType) => #t)
+      (check (list? (holographic-evolution-metrics)) => #t)
+      (check (> (cdr (assq 'superwave-swaps-committed (holographic-evolution-metrics))) 0) => #t))))

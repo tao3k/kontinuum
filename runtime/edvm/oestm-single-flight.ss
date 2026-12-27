@@ -4,7 +4,7 @@
 ;;;
 ;;; Speculative Epistemic Concurrency Control: Wait-Free Orthogonal Causal STM
 ;;; (`OESTM`) & Epoch-Fenced Zero-GC `SRFI-226` Single-Flight Coalescer with
-;;; Linear Exact-Once DMA Custody (`runtime/beyond-transformer/oestm-single-flight.ss`).
+;;; Linear Exact-Once DMA Custody (`runtime/edvm/oestm-single-flight.ss` — Beyond-Transformer EDVM).
 ;;; Direct pure-Scheme realization of `BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean`
 ;;; (`SECC-1a`, `SECC-1b`, `SECC-F1a`, `SECC-2a`, `SECC-2b`). Zero C/FFI, zero mutexes, zero `Any`.
 
@@ -51,20 +51,20 @@
 (defstruct oestm-tx
   ((base-epoch : :fixnum) (read-vertices : :list) (defeat-vertices : :list)
    (ttt-rank-indices : :list) (ttt-rank-delta : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#oestm-tx)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#oestm-tx)
 
 (defstruct oestm-snapshot
   ((epoch : :fixnum) (vertex-cap : :fixnum) (rank-cap : :fixnum)
    (defeated-u8 : :u8vector) (rank-weights-s64 : :s64vector) (history : :list))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#oestm-snapshot)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#oestm-snapshot)
 
 (defstruct oestm-commit-verdict
   ((committed? : :boolean) (reason : :symbol) (new-epoch : :fixnum) (concurrent-merged : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#oestm-commit-verdict)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#oestm-commit-verdict)
 
 (defstruct oestm-bank
   ((vertex-cap : :fixnum) (rank-cap : :fixnum) (snapshot-box : :t))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#oestm-bank)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#oestm-bank)
 
 (def (oestm-lists-disjoint? (xs : :list) (ys : :list)) => :boolean
   (let lp ((rest xs))
@@ -180,7 +180,7 @@
 
 (defstruct epistemic-promise-key
   ((spine-digest : :fixnum) (plasticity-epoch : :fixnum) (dred-epoch : :fixnum) (subgoal-hash : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#epistemic-promise-key)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#epistemic-promise-key)
 
 (def (promise-key-coherent? (k1 : epistemic-promise-key) (k2 : epistemic-promise-key)) => :boolean
   (using ((a k1 :- epistemic-promise-key) (b k2 :- epistemic-promise-key))
@@ -192,7 +192,7 @@
 (defstruct linear-dma-staging-pool
   ((slot-count : :fixnum) (slot-states : :vector)
    (leases-af : AtomicFxBox) (releases-af : AtomicFxBox) (double-frees-af : AtomicFxBox))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#linear-dma-staging-pool)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#linear-dma-staging-pool)
 
 (def (linear-dma-pool-create (slot-count : :fixnum)) => linear-dma-staging-pool
   (let* ((n (fxmax 1 slot-count)) (sv (make-vector n #f)))
@@ -223,14 +223,14 @@
 
 (defstruct single-flight-request
   ((agent-id : :symbol) (key : epistemic-promise-key) (wave-bytes : :fixnum) (compute-thunk : :procedure))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#single-flight-request)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#single-flight-request)
 
 (defstruct single-flight-batch-receipt
   ((agent-results : :list) (leader-waves : :fixnum) (coalesced-followers : :fixnum)
    (executed-compute-bytes : :fixnum) (uncoalesced-herd-bytes : :fixnum) (saved-compute-bytes : :fixnum)
    (linear-dma-leases : :fixnum) (linear-dma-releases : :fixnum)
    (double-free-faults : :fixnum) (cross-epoch-alias-faults : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#single-flight-batch-receipt)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#single-flight-batch-receipt)
 
 (defstruct %sf-flight
   ((key : epistemic-promise-key) (dma-slot : :fixnum) (wave-bytes : :fixnum)

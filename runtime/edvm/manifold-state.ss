@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-engine/edvm-manifold-state
-;;; Feature:   EDVM Sequence Manifold State, Outward SGPT/MSB Envelope & Proof-Gated DRed
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/manifold-state
+;;; Feature:   Beyond-Transformer EDVM Sequence Manifold State, Outward SGPT/MSB Envelope & Proof-Gated DRed
 ;;;
 ;;; Pure typed state & index plane (< 400 LOC) for `edvm-forward-manifold.ss`:
 ;;;   - `EdvmManifoldPolicyProto.` (`DynamicConfig` POO envelope, zero hardcoding),

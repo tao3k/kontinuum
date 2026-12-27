@@ -51,9 +51,7 @@
                  l0-morphism-tlb-create
                  l0-morphism-tlb-install!
                  l0-morphism-tlb-lookup-and-run)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/types
-                 EmmuSgptPlasticityFeatureContract)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/sgpt-plasticity/objects
+        (only-in :tao3k/kontinuum/runtime/edvm/sgpt-plasticity
                  reset-sgpt-plasticity-metrics!
                  sgpt-plasticity-metrics
                  sgpt-plasticity-runtime-create
@@ -66,8 +64,9 @@
                  sgpt-plasticity-runtime-stage-cone!
                  sgpt-plasticity-runtime-abort-cone!
                  sgpt-plasticity-runtime-apply-cone-lora-wy
-                 sgpt-plasticity-runtime-consolidate-cone!
-                 EnableEmmuSgptPlasticity)
+                 sgpt-plasticity-runtime-consolidate-cone!)
+        (only-in :tao3k/kontinuum/runtime/edvm/types EdvmScopeType)
+        (only-in :tao3k/kontinuum/runtime/edvm/interface Edvm)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
                  install-native-leanpoo-proof-kernel-capability!)
         (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
@@ -248,11 +247,10 @@
             (check cert-mask => +si-plasticity-full-obl-mask+)
             (check (si-plasticity-bank-epoch bank) => 2)))))
 
-    (test-case "4. Runtime (emmu +sgpt-plasticity) L0 Morphism TLB epoch fence & 0 GPU wakes"
+    (test-case "4. Runtime.Edvm SGPT/SI-Plasticity L0 Morphism TLB epoch fence & 0 GPU wakes"
       (reset-sgpt-plasticity-metrics!)
-      ;; Check POO Feature Contract compliance
-      (let ((emmu-obj (EnableEmmuSgptPlasticity (.o))))
-        (check (element? EmmuSgptPlasticityFeatureContract emmu-obj) => #t))
+      ;; Check unified Runtime.Edvm scope contract compliance
+      (check (eq? (.@ Edvm core scope-contract) EdvmScopeType) => #t)
 
       (let* ((rt (sgpt-plasticity-runtime-create 4 2 spine-digest: 55))
              (lanes-base (vector #x1111 #x2222 #x3333 #x4444 #x0055))

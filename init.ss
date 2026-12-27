@@ -206,7 +206,7 @@
       +kv-scope
       +graph-kv-session
       +prompt-prefix-cache)
-    (beyond-transformer)
+    (edvm)
     (recurrent-state)
     (inference-engine
       +execution-policy)

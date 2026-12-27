@@ -31,10 +31,10 @@
                  pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-set-bt-mcde-active!)
-        (only-in :tao3k/kontinuum/runtime/beyond-transformer/types
+        (only-in :tao3k/kontinuum/runtime/edvm/types
                  beyond-transformer-session?
                  beyond-transformer-verdict-should-close?)
-        (only-in :tao3k/kontinuum/runtime/beyond-transformer/objects
+        (only-in :tao3k/kontinuum/runtime/edvm/objects
                  beyond-transformer-observe-wave!
                  beyond-transformer-evaluate-mcde-moe!
                  beyond-transformer-session-boundary-safe?

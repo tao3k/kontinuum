@@ -7,9 +7,9 @@
 
 (import :std/test
         (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/runtime/beyond-transformer/types
-        :tao3k/kontinuum/runtime/beyond-transformer/objects
-        :tao3k/kontinuum/runtime/beyond-transformer/interface)
+        :tao3k/kontinuum/runtime/edvm/types
+        :tao3k/kontinuum/runtime/edvm/objects
+        :tao3k/kontinuum/runtime/edvm/interface)
 
 (export beyond-transformer-component-pbt-test)
 
@@ -17,7 +17,8 @@
   (test-suite "Runtime.BeyondTransformer First-Class Top-Level Module Laws (BT-1..BT-4)"
     (test-case "Yuanxu top-level Runtime module & POO prototype sealed, composes RateDistortionContractMixin"
       (check (beyond-transformer-component-sealed?) => #t)
-      (check (.@ BeyondTransformer identity) => 'beyond-transformer)
+      (check (.@ Edvm identity) => 'edvm)
+      (check (.@ BeyondTransformer identity) => 'edvm)
       (check (.@ BeyondTransformerComponent. feature-name) => 'runtime-beyond-transformer)
       (check (.call BeyondTransformerComponent. entropy-stratum 39322 #t 400) => 'ultra-calm)
       (check (.call BeyondTransformerComponent. entropy-stratum 39322 #t 1200) => 'calm))

@@ -4,7 +4,7 @@
 ;;;
 ;;; Preemptive Zero-GC `SRFI-226` One-Shot Micro-Quantum Scheduler &
 ;;; Open-Ended Four-Dimensional Pareto Quiescent Proof-Carrying Evolution Governor
-;;; (`runtime/beyond-transformer/micro-quantum-pareto-governor.ss`).
+;;; (`runtime/edvm/micro-quantum-pareto-governor.ss` — Beyond-Transformer EDVM).
 ;;; Direct pure-Scheme realization of `BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean`
 ;;; (`PMQE-1a`, `PMQE-1b`, `PMQE-F1a`, `PMQE-F1b`, `PMQE-2a`, `PMQE-2b`, `PMQE-3`).
 
@@ -58,7 +58,7 @@
 (defstruct micro-quantum-config
   ((quantum-cap-us : :fixnum) (srfi226-switch-us : :fixnum)
    (heavy-copy-switch-us : :fixnum) (interactive-slo-cap-us : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#micro-quantum-config)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#micro-quantum-config)
 
 (defstruct micro-quantum-receipt
   ((hydration-exact-0ulp? : :boolean) (dst-pinned-eq? : :boolean)
@@ -66,7 +66,7 @@
    (max-interactive-wait-us : :fixnum) (monolithic-wait-us : :fixnum) (heavy-copy-wait-us : :fixnum)
    (meets-interactive-slo? : :boolean) (dominates-monolithic-and-copy? : :boolean)
    (preempt-copied-bytes : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#micro-quantum-receipt)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#micro-quantum-receipt)
 
 (def (mq-srfi226-interactive-wait-us (cfg : micro-quantum-config) (arrival-offset-us : :fixnum)) => :fixnum
   (using (c cfg :- micro-quantum-config)
@@ -156,22 +156,22 @@
 (defstruct evolution-cost-vector
   ((ordered-spine-0ulp? : :boolean) (tail-wait-us : :fixnum)
    (dram-bytes : :fixnum) (energy-uj : :fixnum) (risk-mnats : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#evolution-cost-vector)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#evolution-cost-vector)
 
 (defstruct evolution-envelope
   ((slo-cap-us : :fixnum) (dram-cap-bytes : :fixnum) (energy-cap-uj : :fixnum) (tau-cert-mnats : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#evolution-envelope)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#evolution-envelope)
 
 (defstruct pareto-evolution-verdict
   ((admitted? : :boolean) (reason : :symbol) (generation : :fixnum) (pending-mask : :fixnum)
    (cert-mask : :fixnum) (verified-digest : :string) (proof-marshaled-bytes : :fixnum))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#pareto-evolution-verdict)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#pareto-evolution-verdict)
 
 (defstruct open-pareto-governor
   ((envelope : evolution-envelope) (seqlock-af : AtomicFxBox) (in-flight-waves-af : AtomicFxBox)
    (active-state-box : :t) (cert-mask-af : AtomicFxBox) (full-mask : :fixnum)
    (commits-af : AtomicFxBox) (regressions-af : AtomicFxBox) (toctou-af : AtomicFxBox) (midwave-af : AtomicFxBox))
-  transparent: #t final: #t id: tao3k/kontinuum/runtime/beyond-transformer#open-pareto-governor)
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#open-pareto-governor)
 
 (def (evolution-vector-admissible? (env : evolution-envelope) (v : evolution-cost-vector)) => :boolean
   (using ((e env :- evolution-envelope) (x v :- evolution-cost-vector))
