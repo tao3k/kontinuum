@@ -196,6 +196,12 @@
   (display "\n  Live JEPA Speculative Cascade  " out) (write (.@ ab live-jepa-spec-cascade-ok?) out)
   (display " (G_JSpec=" out) (display (.@ ab live-jepa-spec-verify-gain) out) (display ")" out)
   (display " | Heterogeneous 0-Wave Crystal Fed  " out) (write (.@ ab live-jepa-crystal-federation-ok?) out)
+  (display "\n  Live Zero-Copy Speculative Tree 0-ULP  " out) (write (.@ ab live-speculative-tree-0ulp?) out)
+  (display " (G_SpecTree=" out) (display (.@ ab live-speculative-tree-gain) out) (display ")" out)
+  (display " | WEAVE & Endogenous Router  " out) (write (.@ ab live-weave-router-ok?) out)
+  (display " (G_Weave=" out) (display (.@ ab live-weave-router-gain) out) (display ")" out)
+  (display "\n  Live Online JEPA Epistemic Plasticity  " out) (write (.@ ab live-online-jepa-plasticity-ok?) out)
+  (display " (OOD_MSE_Drop%=" out) (display (.@ ab live-online-jepa-mse-drop-pct) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

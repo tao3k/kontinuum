@@ -14,9 +14,9 @@
 ;;;   3. Zero hardcoded `kernel void` shaders in `csrc/backends/metal/` (`<= 1` file)
 ;;;      and zero protocol/mutex/gossip logic in `kont_interconnect_actuator.h` /
 ;;;      `kont_proof_kernel_actuator.h`.
-;;;   4. Tri-blind-edge FFI confinement: across ALL 8 pure-Scheme planes (`std/`,
+;;;   4. Tri-blind-edge FFI confinement: across ALL 9 pure-Scheme planes (`std/`,
 ;;;      `profiles/`, `compiler/`, `kernel/`, `models/`, `reasoning/`,
-;;;      `runtime/`, `server/`), ZERO `csrc/ffi` imports are permitted except
+;;;      `runtime/`, `router/`, `server/`), ZERO `csrc/ffi` imports are permitted except
 ;;;      the three symmetric blind substrate adapters:
 ;;;        - `runtime/substrate-bridge/blind-gpu-device-adapter.ss`
 ;;;        - `runtime/substrate-bridge/blind-interconnect-adapter.ss`
@@ -210,7 +210,7 @@
                                        (not (%sub-contains? cl "\"")))
                               (set! leaks (cons (string-append "FFI_BOUNDARY_VIOLATION: " rel) leaks))))
                           (lp))))))))))
-        '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "server")))
+        '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "router" "server")))
     ;; 5. Anti-Hardcoding Checklist & Core Ownership Guard (`Theorems 112, 117`):
     ;;    mechanically audits BOTH `memory-bench/` AND core `org-gql-context`
     ;;    epistemic/projector modules against:

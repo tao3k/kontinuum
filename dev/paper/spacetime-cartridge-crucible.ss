@@ -30,7 +30,9 @@
         :tao3k/kontinuum/runtime/edvm/two-sided-spacetime
         :tao3k/kontinuum/runtime/edvm/cartridge-graduation
         :tao3k/kontinuum/runtime/edvm/conformal-spacetime-governor
-        :tao3k/kontinuum/runtime/edvm/actor-epistemic-mesh)
+        :tao3k/kontinuum/runtime/edvm/actor-epistemic-mesh
+        :tao3k/kontinuum/router/endogenous-substrate/objects
+        :tao3k/kontinuum/router/reasoning-lifecycle/objects)
 
 (export run-live-spacetime-and-heterogeneous-cartridge-crucible
         run-live-conformal-spacetime-and-actor-mesh-crucible)
@@ -163,12 +165,16 @@
           (physical-elastic-moe-bind-model-weights!
             pstore bank (model-prop m 'layers)
             layer-weights-moe-w-gate layer-weights-moe-w-up layer-weights-moe-w-down)
-          (intent-moe-bind-user-intent! bank 1 'coding '(2 3))
-          (intent-moe-enter-reasoning-phase! bank 2 'deduce '(4))
           (edvm-manifold-set-moe-residency-bank! mf-t bank)
           (edvm-manifold-set-moe-residency-bank! mf-e bank)
           (attach-edvm-manifold! sq-t mf-t)
           (attach-edvm-manifold! sq-e mf-e)
+          (let ((rtr (create-endogenous-substrate-router bank seq-manifold: mf-t slab-store: pstore)))
+            (router-route-utterance-turn! rtr m sq-t 0 intent-id: 1 utterance-tokens: '(5)
+              proposed-act: 'binding-state-update endorsed?: #t)
+            (router-plan-and-prestage-think-subgoal!
+              rtr m "csg-0" '(("csg-0" . "csg-2")) '() '() '(("csg-2" . 16384))
+              2 (make-f32vector hdim 0.35)))
           (let* ((tel-trim (make-host-memory-telemetry
                              24576 11000 11000 4000 1000 2000 6000 0 0
                              0 45 18432 0 0 100 640 12 8 4 #t))

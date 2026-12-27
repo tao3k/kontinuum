@@ -9,7 +9,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("types"
+      '("policy-types"
+        "types"
         "component-laws-and-telemetry"
         "objects"
         "latent-loop-controller"
@@ -31,6 +32,8 @@
         "elastic-slab-batch-kernels"
         "elastic-slab-kernels"
         "physical-elastic-moe-backing"
+        "physical-elastic-moe-exact-window"
+        "physical-elastic-moe-prepack-refine"
         "physical-elastic-moe-slab"
         "manifold-block-envelope"
         "manifold-state"
@@ -46,4 +49,7 @@
         "federated-async-refinement-mesh"
         "jepa-actor-lookahead-mesh"
         "jepa-crystal-federation"
+        "speculative-epistemic-tree-core"
+        "speculative-epistemic-tree"
+        "online-jepa-epistemic-plasticity"
         "interface")))

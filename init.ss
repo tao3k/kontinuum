@@ -369,6 +369,17 @@
       +csr-dag-analyzer)
     (tile-crucible)
 
+  ;; ── Substrate-Native Epistemic & WEAVE Cluster Router Plane (Beyond vllm-router) ──
+  :load-modules "./router"
+    mode: explicit
+    mount: Router
+    export: RouterSource
+    :profiles (exec.baseline-sim assurance.contract-verified)
+    :test-dir "./t"
+    (endogenous-substrate)
+    (reasoning-lifecycle)
+    (weave-fabric)
+
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"
     mode: auto

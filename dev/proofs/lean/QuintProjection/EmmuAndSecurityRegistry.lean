@@ -19,6 +19,7 @@ import QuintProjection.BeyondTransformerJepaDuplexSpec
 import QuintProjection.BeyondTransformerSpacetimeMeshSpec
 import QuintProjection.BeyondTransformerDuplexDirectorSlabSpec
 import QuintProjection.BeyondTransformerSelfAcceleratingFederationSpec
+import QuintProjection.BeyondTransformerWeaveRouterSpeculativePlasticitySpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -118,6 +119,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_self_accelerating_federation_spec.qnt"
       "beyond_transformer_self_accelerating_federation_positive"
-      (fun _ => BeyondTransformerSelfAcceleratingFederation.artifact) ]
+      (fun _ => BeyondTransformerSelfAcceleratingFederation.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_weave_router_speculative_plasticity_spec.qnt"
+      "beyond_transformer_weave_router_speculative_plasticity_positive"
+      (fun _ => BeyondTransformerWeaveRouterSpeculativePlasticity.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

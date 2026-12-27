@@ -28,7 +28,9 @@
         :tao3k/kontinuum/runtime/edvm/manifold-state
         :tao3k/kontinuum/runtime/edvm/conformal-spacetime-governor
         :tao3k/kontinuum/runtime/edvm/duplex-epistemic-director
-        :tao3k/kontinuum/runtime/edvm/jepa-actor-lookahead-mesh)
+        :tao3k/kontinuum/runtime/edvm/jepa-actor-lookahead-mesh
+        :tao3k/kontinuum/router/endogenous-substrate/objects
+        :tao3k/kontinuum/router/reasoning-lifecycle/objects)
 
 (export run-live-jepa-and-duplex-director-crucible)
 
@@ -194,12 +196,16 @@
             (physical-elastic-moe-bind-model-weights!
               pstore bank (model-prop m 'layers)
               layer-weights-moe-w-gate layer-weights-moe-w-up layer-weights-moe-w-down)
-            (intent-moe-bind-user-intent! bank 1 'coding '(2 3))
-            (intent-moe-enter-reasoning-phase! bank 5 'plan '(4 5))
             (edvm-manifold-set-moe-residency-bank! mf bank)
             (edvm-manifold-set-moe-residency-bank! mf-g bank)
             (attach-edvm-manifold! sq mf)
             (attach-edvm-manifold! sq-g mf-g)
+            (let ((rtr (create-endogenous-substrate-router bank seq-manifold: mf slab-store: pstore)))
+              (router-route-utterance-turn! rtr m sq 0 intent-id: 1 utterance-tokens: '(6)
+                proposed-act: 'binding-state-update endorsed?: #t)
+              (router-plan-and-prestage-think-subgoal!
+                rtr m "dup-0" '(("dup-0" . "dup-5")) '() '() '(("dup-5" . 16384))
+                5 (make-f32vector hdim -0.45)))
             (jepa-ascent-record-fact! peng2 301 'untrusted-screen-or-web-payload)
             (jepa-ascent-record-fact! peng2 302 'trusted-system-state)
             (jepa-ascent-record-fact! peng2 303 'trusted-system-state)

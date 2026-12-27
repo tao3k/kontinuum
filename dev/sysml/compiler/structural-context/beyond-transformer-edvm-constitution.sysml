@@ -248,6 +248,31 @@ package KontinuumBeyondTransformerEdvm {
              * `E_univ` cartridges with `honestTieFalseSlashes == 0` and `byzantineAcceptedMounts == 0`. */
     }
 
+    requirement <'REQ-EDVM-30'> ZeroCopyEmuuSpeculativeEpistemicTreeReq {
+        doc /* Multi-branch speculative epistemic trees SHALL pre-prune `:gerbil-ascent`-tainted, `DRed`-retracted, and
+             * high-free-energy branches prior to neural wake, fork surviving branches via zero-copy `EMUU-KV` COW handles
+             * (`specTreeCopiedPrefixKvBytes == 0`), coalesce shared MoE expert evaluations in a single layer-major superwave
+             * (`specTreeCoalescedMoeBytes <= specTreeNaiveBranchMoeBytes`), collapse to `0-ULP` greedy/grammar-equivalent
+             * longest verified prefix plus bonus token, and reclaim all losing COW forks (`specTreeLeakedCowSeqs == 0`). */
+    }
+
+    requirement <'REQ-EDVM-31'> StandaloneWeaveAndEndogenousReasoningRouterReq {
+        doc /* Kontinuum's standalone top-level `Router` plane (`Router.endogenous-substrate`, `Router.reasoning-lifecycle`,
+             * `Router.weave-fabric`) SHALL discover MoE experts endogenously from continuous shallow-spine multimodal/multilingual
+             * hidden projections and 256-bit centered spectral holograms (`0` hardcoded `expert-hints`), freeze active task hot
+             * residency on read-audit/noise/unendorsed speech acts (`routerSpeechActEvictedTaskExperts == 0`), pre-stage `<think>`
+             * causal successors at `routerThinkSpeculativeGpuBytes == 0`, enforce strict `WEAVE` tenant/domain/Two-Sort isolation
+             * (`weaveCrossTenantLeakRoutes == 0`, `weaveCrossArchIsoLeakRoutes == 0`), and outperform 1D prefix `vllm-router`
+             * under non-prefix `Split-Merkle` and expert-skewed workloads (`weaveSplitMerkleCostBytes <= vllmOneDimPrefixCostBytes`). */
+    }
+
+    requirement <'REQ-EDVM-32'> OnlineFrobeniusBoundedTaintImmuneJepaPlasticityReq {
+        doc /* Online `JEPA` world-model epistemic plasticity SHALL accept updates solely from deep-spine-verified, untainted
+             * transitions (`jepaTaintedWeightUpdates == 0`), project every low-rank action residual onto the certified Frobenius
+             * Lipschitz ball (`jepaFrobeniusNormBlowups == 0`), strictly contract realizable OOD prediction MSE
+             * (`jepaPostCalibrationMseMilli <= jepaPreCalibrationMseMilli`), and support exact non-LIFO `DRed` clause excision. */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -398,6 +423,23 @@ package KontinuumBeyondTransformerEdvm {
         attribute byzantineAcceptedMounts : Integer;
     }
 
+    part def EdvmWeaveRouterSpeculativeTreeAndOnlinePlasticityContract {
+        attribute specTreeCopiedPrefixKvBytes : Integer;
+        attribute specTreeLeakedCowSeqs : Integer;
+        attribute specTreeCoalescedMoeBytes : Integer;
+        attribute specTreeNaiveBranchMoeBytes : Integer;
+        attribute routerSpeechActEvictedTaskExperts : Integer;
+        attribute routerThinkSpeculativeGpuBytes : Integer;
+        attribute weaveCrossTenantLeakRoutes : Integer;
+        attribute weaveCrossArchIsoLeakRoutes : Integer;
+        attribute weaveSplitMerkleCostBytes : Integer;
+        attribute vllmOneDimPrefixCostBytes : Integer;
+        attribute jepaTaintedWeightUpdates : Integer;
+        attribute jepaFrobeniusNormBlowups : Integer;
+        attribute jepaPostCalibrationMseMilli : Integer;
+        attribute jepaPreCalibrationMseMilli : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -417,6 +459,7 @@ package KontinuumBeyondTransformerEdvm {
         in a : EdvmConformalSpacetimeAndActorMeshContract;
         in d : EdvmFullDuplexDirectorAndVectorSlabContract;
         in g : EdvmSelfAcceleratingAndFederatedRefinementContract;
+        in r : EdvmWeaveRouterSpeculativeTreeAndOnlinePlasticityContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -495,6 +538,17 @@ package KontinuumBeyondTransformerEdvm {
             (g.abaStaleOverwrites == 0) and
             (g.splitMerkleWireBytes <= g.monolithicWireBytes) and
             (g.honestTieFalseSlashes == 0) and
-            (g.byzantineAcceptedMounts == 0);
+            (g.byzantineAcceptedMounts == 0) and
+            (r.specTreeCopiedPrefixKvBytes == 0) and
+            (r.specTreeLeakedCowSeqs == 0) and
+            (r.specTreeCoalescedMoeBytes <= r.specTreeNaiveBranchMoeBytes) and
+            (r.routerSpeechActEvictedTaskExperts == 0) and
+            (r.routerThinkSpeculativeGpuBytes == 0) and
+            (r.weaveCrossTenantLeakRoutes == 0) and
+            (r.weaveCrossArchIsoLeakRoutes == 0) and
+            (r.weaveSplitMerkleCostBytes <= r.vllmOneDimPrefixCostBytes) and
+            (r.jepaTaintedWeightUpdates == 0) and
+            (r.jepaFrobeniusNormBlowups == 0) and
+            (r.jepaPostCalibrationMseMilli <= r.jepaPreCalibrationMseMilli);
     }
 }

@@ -35,6 +35,7 @@
         (struct-out edvm-seq-manifold)
         create-edvm-seq-manifold attach-edvm-manifold! seq-edvm-manifold
         edvm-register-ssm-cloner! edvm-manifold-fork edvm-seq-fork-with-manifold
+        edvm-manifold-sync-parent-layer!
         edvm-manifold-set-active-clause! edvm-stamp-token-clause!
         edvm-manifold-set-plasticity-cone! edvm-manifold-bump-plasticity-epoch!
         edvm-manifold-set-l0-tlb! edvm-manifold-set-moe-coroute-observer!
@@ -155,6 +156,33 @@
     (when (and child (seq-edvm-manifold parent-seq))
       (attach-edvm-manifold! child (edvm-manifold-fork (seq-edvm-manifold parent-seq))))
     child))
+
+(def (edvm-manifold-sync-parent-layer! (parent-mf : edvm-seq-manifold)
+                                       (child-mf : edvm-seq-manifold)
+                                       (lslot : :fixnum)
+                                       (base-pos : :fixnum)
+                                       (parent-pos : :fixnum)) => :void
+  (using (p parent-mf :- edvm-seq-manifold)
+    (using (c child-mf :- edvm-seq-manifold)
+      (let ((hi (fxmin parent-pos (fx- (fxmin p.max-tokens c.max-tokens) 1))))
+        (let tlp ((t (fxmax 0 base-pos)))
+          (when (fx<= t hi)
+            (s32vector-set! c.clause-ids t (s32vector-ref p.clause-ids t))
+            (s64vector-set! c.ancestor-masks t (s64vector-ref p.ancestor-masks t))
+            (s32vector-set! c.ingest-log-pos t (s32vector-ref p.ingest-log-pos t))
+            (tlp (fx+ t 1)))))
+      (when (and (fx>= lslot 0) (fx< lslot (vector-length p.layer-envs))
+                 (fx< lslot (vector-length c.layer-envs)))
+        (let ((ht (make-hash-table-eq)))
+          (hash-for-each (lambda (k v) (hash-put! ht k (%clone-sgpt-head-block-env v)))
+                         (vector-ref p.layer-envs lslot))
+          (vector-set! c.layer-envs lslot ht)))
+      (when (and (fx>= lslot 0) (fx< lslot (vector-length p.layer-ssm-manifolds))
+                 (fx< lslot (vector-length c.layer-ssm-manifolds)))
+        (let ((sv (vector-ref p.layer-ssm-manifolds lslot)))
+          (vector-set! c.layer-ssm-manifolds lslot
+                       (if (and sv %edvm-ssm-cloner) (%edvm-ssm-cloner sv) sv))))))
+  (void))
 
 (def (edvm-manifold-set-active-clause! (mf : edvm-seq-manifold)
                                        (clause-id : :fixnum)

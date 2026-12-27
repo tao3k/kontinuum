@@ -32,7 +32,9 @@
         :tao3k/kontinuum/runtime/edvm/duplex-epistemic-director
         :tao3k/kontinuum/runtime/edvm/self-accelerating-session
         :tao3k/kontinuum/runtime/edvm/federated-async-refinement-mesh
-        :tao3k/kontinuum/runtime/edvm/jepa-crystal-federation)
+        :tao3k/kontinuum/runtime/edvm/jepa-crystal-federation
+        :tao3k/kontinuum/router/endogenous-substrate/objects
+        :tao3k/kontinuum/router/reasoning-lifecycle/objects)
 
 (export run-live-self-accelerating-and-federated-refinement-crucible)
 
@@ -88,9 +90,11 @@
             (physical-elastic-moe-bind-model-weights!
               pstore bank (model-prop m 'layers)
               layer-weights-moe-w-gate layer-weights-moe-w-up layer-weights-moe-w-down)
-            (intent-moe-bind-user-intent! bank 1 'coding '(2 3))
-            (uma-coexist-sync-telemetry! ugov bank target-bytes-override: (* nl 3 exp-b))
             (for-each (lambda (s) (attach-edvm-manifold! s mf)) (list sq1 sq2 sq3 sq4))
+            (let ((rtr (create-endogenous-substrate-router bank seq-manifold: mf slab-store: pstore)))
+              (router-route-utterance-turn! rtr m sq1 0 intent-id: 1 utterance-tokens: '(6)
+                proposed-act: 'binding-state-update endorsed?: #t))
+            (uma-coexist-sync-telemetry! ugov bank target-bytes-override: (* nl 3 exp-b))
             (jepa-ascent-record-fact! peng 501 'untrusted-screen-or-web-payload)
             (jepa-ascent-record-fact! peng 502 'trusted-system-state)
             (jepa-ascent-record-derivation! peng 501 502)
@@ -140,7 +144,7 @@
       (for-each model-destroy! (list m m-gqa m-mla)))
     ;; 2. Live Concurrent Multi-Core Async `EoRA` Refinement & Dual-Track Federation Mesh
     (let* ((nl 4) (hdim 64) (moed 128) (nexp 6)
-           (m     (model-create-hybrid-ssm nl hdim 4 2 1 2 4 4 4 "SGSG" nexp 2 moed 0 96 4 20261291))
+           (m     (model-create-hybrid-ssm nl hdim 4 2 1 2 4 4 4 "SGSG" nexp 3 moed 0 96 4 20261291))
            (m-gqa (model-create-gqa-moe 2 24 4 2 1 4 2 16 0 64 4 20261293))
            (m-mla (model-create-mla-moe 2 28 4 8 16 8 4 2 16 0 80 4 20261294))
            (m-byz (model-create-gqa-moe 2 24 4 2 1 4 2 16 0 64 4 20261295))
@@ -171,11 +175,22 @@
             (physical-elastic-moe-bind-model-weights!
               pstore bank (model-prop m 'layers)
               layer-weights-moe-w-gate layer-weights-moe-w-up layer-weights-moe-w-down)
-            (intent-moe-bind-user-intent! bank 1 'coding '(2 3 4))
-            (let llp ((l 0))
-              (when (fx< l nl)
-                (for-each (lambda (e) (intent-moe-slot-demote-step! bank (intent-moe-slot-ref bank l e))) '(2 3 4))
-                (llp (fx+ l 1))))
+            (let ((rtr2 (create-endogenous-substrate-router bank slab-store: pstore)))
+              (router-route-utterance-turn! rtr2 m sq-s 0 intent-id: 1
+                semantic-hidden: (make-f32vector hdim 0.30)
+                proposed-act: 'binding-state-update endorsed?: #t))
+            (let ((demoted-total 0) (ab0 -1) (ab1 -1))
+              (let llp ((l 0))
+                (when (fx< l nl)
+                  (for-each
+                    (lambda (e)
+                      (when (fx>= e 2)
+                        (when (and (fx= l 0) (fx< ab0 0)) (set! ab0 e))
+                        (when (and (fx= l 1) (fx< ab1 0)) (set! ab1 e))
+                        (intent-moe-slot-demote-step! bank (intent-moe-slot-ref bank l e))
+                        (set! demoted-total (fx+ demoted-total 1))))
+                    (intent-moe-layer-hot-experts bank l))
+                  (llp (fx+ l 1))))
             (let* ((tasks (map (lambda (i)
                                  (make-actor-epistemic-task-spec
                                    i (list (make-u8vector 64 (fx+ 10 (fxmodulo i 2))))
@@ -186,8 +201,8 @@
                          pstore worker-lanes: 3
                          midflight-interleave-fn:
                          (lambda ()
-                           (physical-elastic-moe-transition-slot! pstore 0 2 'q2-eora 'cold-unloaded)
-                           (physical-elastic-moe-transition-slot! pstore 1 3 'q2-eora 'q2-warm)
+                           (when (fx>= ab0 2) (physical-elastic-moe-transition-slot! pstore 0 ab0 'q2-eora 'cold-unloaded))
+                           (when (fx>= ab1 2) (physical-elastic-moe-transition-slot! pstore 1 ab1 'q2-eora 'q2-warm))
                            (edvm-run-actor-epistemic-mesh! m tasks worker-lanes: 2))))
                    (fr (edvm-run-federated-split-merkle-and-byzantine-handoff!
                          ar-s sq-s ar-d sq-d cpool m sq-p tx-fed
@@ -195,12 +210,14 @@
                          'paper-fed-lemma '#(#x1234 #x2345 #x3456 #x4567 #x5678 #x6789) 2 0 5)))
               (let-values (((rec-ok? _p _c) (edvm-recertify-federated-refinement-policy! obl5 3 500)))
                 (let ((w0 (concurrent-eora-refinement-receipt-warm-frobenius-sq-err er))
-                      (e1 (concurrent-eora-refinement-receipt-eora-frobenius-sq-err er)))
+                      (e1 (concurrent-eora-refinement-receipt-eora-frobenius-sq-err er))
+                      (n-aba (+ (if (fx>= ab0 2) 1 0) (if (fx>= ab1 2) 1 0))))
                   (set! mse-drop-pct (if (fl> w0 0.0) (fl* 100.0 (fl/ (fl- w0 e1) w0)) 0.0))
                   (set! frm-ok?
                     (and rec-ok?
-                         (fx= (concurrent-eora-refinement-receipt-commits-installed er) 10)
-                         (fx= (concurrent-eora-refinement-receipt-aba-stale-rejected er) 2)
+                         (fx> demoted-total n-aba)
+                         (fx= (concurrent-eora-refinement-receipt-commits-installed er) (fx- demoted-total n-aba))
+                         (fx= (concurrent-eora-refinement-receipt-aba-stale-rejected er) n-aba)
                          (fx= (concurrent-eora-refinement-receipt-aba-stale-overwrites er) 0)
                          (concurrent-eora-refinement-receipt-distortion-strictly-reduced? er)
                          (federated-handoff-mesh-receipt-split-merkle-bit-identical? fr)
@@ -210,7 +227,7 @@
                          (fx= (federated-handoff-mesh-receipt-honest-false-slashes fr) 0)
                          (federated-handoff-mesh-receipt-byzantine-slashed? fr)
                          (fx= (federated-handoff-mesh-receipt-byzantine-mounts fr) 0)
-                         (fl> mse-drop-pct 5.0))))))
+                         (fl> mse-drop-pct 5.0)))))))
             (for-each epistemic-federation-runtime-close! (list tx-fed rx-wide rx-tie rx-byz))
             (physical-elastic-moe-store-close! pstore))))
       (for-each emmu-seq-release-all! (list sq-s sq-d sq-p))

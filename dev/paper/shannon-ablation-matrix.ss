@@ -27,7 +27,8 @@
         (only-in "./crucible-hook.ss" register-paper-ablation-runner!)
         "./spacetime-cartridge-crucible.ss"
         "./duplex-director-crucible.ss"
-        "./self-accelerating-federation-crucible.ss")
+        "./self-accelerating-federation-crucible.ss"
+        "./weave-router-speculative-plasticity-crucible.ss")
 
 (export
   PaperEdvmShannonMasterProto.
@@ -200,10 +201,11 @@
          (holo-us 0) (div-us 0) (env-ok? #f) (cfms-ok? #f) (sm-ok? #f)
          (ntsp-ok? #f) (hbcg-ok? #f) (jepa-ok? #f) (jepa-mh-ok? #f) (jepa-cf-ok? #f)
          (csg-ok? #f) (mesh-ok? #f) (ddir-ok? #f) (sas-ok? #f) (frm-ok? #f) (hjepa-ok? #f) (jmesh-ok? #f)
-         (jspec-ok? #f) (jcryst-ok? #f)
+         (jspec-ok? #f) (jcryst-ok? #f) (st-ok? #f) (rw-ok? #f) (ojp-ok? #f)
          (cfms-gain 1.0) (sm-gain 1.0) (jepa-gain 1.0) (jepa-cem-g 1.0)
          (csg-gain 1.0) (mesh-gain 1.0) (ddir-gain 1.0) (sas-gain 1.0) (eora-pct 0.0)
-         (hjepa-gain 1.0) (jmesh-gain 1.0) (jspec-gain 1.0))
+         (hjepa-gain 1.0) (jmesh-gain 1.0) (jspec-gain 1.0)
+         (st-gain 1.0) (wv-gain 1.0) (ojp-pct 0.0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
         (let ((hrt (holographic-evolution-runtime-create
@@ -227,7 +229,9 @@
                      ((j-ok? j-g j-mh? j-cg j-cf? d-ok? d-g hj-ok? hj-g jm-ok? jm-g)
                       (run-live-jepa-and-duplex-director-crucible cfg mq-cfg hsrc hdst))
                      ((sa-ok? sa-g fr-ok? eo-p jsp-ok? jsp-g jcr-ok?)
-                      (run-live-self-accelerating-and-federated-refinement-crucible)))
+                      (run-live-self-accelerating-and-federated-refinement-crucible))
+                     ((sp-ok? sp-g wr-ok? wr-g jp-ok? jp-p)
+                      (run-live-weave-router-speculative-tree-and-online-plasticity-crucible)))
           (set! ntsp-ok? n-ok?) (set! hbcg-ok? h-ok?)
           (set! csg-ok? c-sp-ok?) (set! csg-gain c-sp-g)
           (set! mesh-ok? a-m-ok?) (set! mesh-gain a-m-g)
@@ -238,7 +242,10 @@
           (set! frm-ok? fr-ok?) (set! eora-pct eo-p)
           (set! hjepa-ok? hj-ok?) (set! hjepa-gain hj-g)
           (set! jmesh-ok? jm-ok?) (set! jmesh-gain jm-g)
-          (set! jspec-ok? jsp-ok?) (set! jspec-gain jsp-g) (set! jcryst-ok? jcr-ok?))
+          (set! jspec-ok? jsp-ok?) (set! jspec-gain jsp-g) (set! jcryst-ok? jcr-ok?)
+          (set! st-ok? sp-ok?) (set! st-gain sp-g)
+          (set! rw-ok? wr-ok?) (set! wv-gain wr-g)
+          (set! ojp-ok? jp-ok?) (set! ojp-pct jp-p))
         (set! env-ok? (shannon-verify-dynamic-envelope-isolation!
                         (.@ cfg envelope-tuned-capsule-b) (.@ cfg envelope-overflow-capsule-b)))))
     (let* ((wload      (make-shannon-ablation-workload
@@ -251,7 +258,7 @@
            (rows       (shannon-evaluate-ablation-ladder wload PaperEdvmShannonMasterProto.))
            (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
                             jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok? ddir-ok? sas-ok? frm-ok?
-                            hjepa-ok? jmesh-ok? jspec-ok? jcryst-ok?
+                            hjepa-ok? jmesh-ok? jspec-ok? jcryst-ok? st-ok? rw-ok? ojp-ok?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
            (last-row   (:- (car (reverse rows)) shannon-ablation-row))
@@ -277,7 +284,7 @@
                                ch-rcpts))
            (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
                             jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok? ddir-ok? sas-ok? frm-ok?
-                            hjepa-ok? jmesh-ok? jspec-ok? jcryst-ok?
+                            hjepa-ok? jmesh-ok? jspec-ok? jcryst-ok? st-ok? rw-ok? ojp-ok?
                             (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
            (peak-gain  (shannon-ablation-row-shannon-coding-gain last-row)))
       (.o strict-pareto-chain?:            pareto-ok?
@@ -300,6 +307,9 @@
           live-jepa-actor-mesh-0ulp?:      jmesh-ok?
           live-jepa-spec-cascade-ok?:      jspec-ok?
           live-jepa-crystal-federation-ok?: jcryst-ok?
+          live-speculative-tree-0ulp?:     st-ok?
+          live-weave-router-ok?:           rw-ok?
+          live-online-jepa-plasticity-ok?: ojp-ok?
           live-cfms-shannon-gain:          cfms-gain
           live-split-merkle-wire-gain:     sm-gain
           live-jepa-quotient-layer-gain:   jepa-gain
@@ -312,11 +322,14 @@
           live-hjepa-hierarchy-gain:       hjepa-gain
           live-jepa-actor-layer-gain:      jmesh-gain
           live-jepa-spec-verify-gain:      jspec-gain
+          live-speculative-tree-gain:      st-gain
+          live-weave-router-gain:          wv-gain
+          live-online-jepa-mse-drop-pct:   ojp-pct
           peak-shannon-coding-gain:        peak-gain
           conformal-risk-mnats:            (shannon-ablation-row-conformal-risk-mnats last-row)
           tau-cert-mnats:                  (.@ cfg tau-cert-mnats)
           ablation-rows:                   (map %ablation-row->record rows)
           silicon-channel-rows:            (map %channel-rcpt->record ch-rcpts)
-          summary:                         "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP HJEPA_CONE_PLASTIC_WORLD_OK JEPA_ACTOR_NM_QUOTIENT_MESH_0ULP JEPA_SPECULATIVE_CASCADE_0ULP JEPA_CRYSTAL_FEDERATION_0WAVE FULL_DUPLEX_EPISTEMIC_DIRECTOR_0ULP SELF_ACCELERATING_0WAVE_OK FEDERATED_ASYNC_EORA_BYZANTINE_OK DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
+          summary:                         "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP HJEPA_CONE_PLASTIC_WORLD_OK JEPA_ACTOR_NM_QUOTIENT_MESH_0ULP JEPA_SPECULATIVE_CASCADE_0ULP JEPA_CRYSTAL_FEDERATION_0WAVE FULL_DUPLEX_EPISTEMIC_DIRECTOR_0ULP SELF_ACCELERATING_0WAVE_OK FEDERATED_ASYNC_EORA_BYZANTINE_OK ZERO_COPY_SPECULATIVE_TREE_0ULP STANDALONE_WEAVE_ENDOGENOUS_ROUTER_OK ONLINE_JEPA_EPISTEMIC_PLASTICITY_OK DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
 
 (register-paper-ablation-runner! execute-edvm-shannon-ablation)
