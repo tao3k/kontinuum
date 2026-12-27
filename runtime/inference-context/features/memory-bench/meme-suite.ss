@@ -36,6 +36,7 @@
                  make-iso-gql-edge-ast
                  iso-gql-edge-ast->insert-source)
         "../org-gql-context/memory-bench-adapter.ss"
+        "../org-gql-context/star-causal-org-kv-projector.ss"
         "./types.ss"
         "./suite-protocol.ss")
 
@@ -726,19 +727,25 @@
 ;; ============================================================================
 
 (def (meme-build-unified-answer-prompt (context-text : :string) (question : :string)) => :string
-  (let ((agg-q? (or (bench-ci-contains? question "everything")
-                    (bench-ci-contains? question "list all")
-                    (bench-ci-contains? question "what do you know about")
-                    (bench-ci-contains? question "how does our team")
-                    (bench-ci-contains? question "what are our"))))
-    (string-append
-      "Answer the user's question based ONLY on the context provided below. "
-      "If the information is not in the context, say you don't have that information. "
-      (if agg-q?
-        "List EVERY relevant active current fact from the context (including all related tools, design systems, default branches, branching strategies, release schedules, channels, alert channels, incident runbooks, code review policies, test coverage targets, hobbies, sports, and clubs), separated by commas. Do not omit ANY related active item.\n\n"
-        "Answer with ONLY the value. Do not explain or add context.\n\n")
-      "Context:\n" context-text "\n\n"
-      "Question: " question)))
+  (let* ((agg-q? (or (bench-ci-contains? question "everything")
+                     (bench-ci-contains? question "list all")
+                     (bench-ci-contains? question "what do you know about")
+                     (bench-ci-contains? question "how does our team")
+                     (bench-ci-contains? question "what are our")))
+         (instr  (if agg-q?
+                   "Answer based ONLY on the context above. List EVERY relevant active current fact from the context, separated by commas. Do not omit any related active item."
+                   "Answer based ONLY on the context above with ONLY the exact value. If not present, say you don't have that information. Do not explain or add context.")))
+    ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO wrapper prefix!
+    (if (bench-ci-contains? context-text ":EMUU_STRATUM:")
+      (ics-append-star-causal-query-tail context-text question instruction: instr)
+      (string-append
+        "Answer the user's question based ONLY on the context provided below. "
+        "If the information is not in the context, say you don't have that information. "
+        (if agg-q?
+          "List EVERY relevant active current fact from the context, separated by commas. Do not omit ANY related active item.\n\n"
+          "Answer with ONLY the value. Do not explain or add context.\n\n")
+        "Context:\n" context-text "\n\n"
+        "Question: " question))))
 
 (def (meme-build-judge-prompt (ttype : :string) (question : :string) (gold : :string)
                               (agent-answer : :string)

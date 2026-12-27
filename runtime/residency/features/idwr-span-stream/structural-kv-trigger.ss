@@ -88,6 +88,7 @@
                  ics-resolved-turn-envelope-sections-end-wire
                  ics-resolved-turn-envelope-org-spine-spans)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
+                 ics-emmu-kv-slab-freed?
                  ics-gpu-topology-swa-window
                  ics-gpu-topology-has-gdn-layers?
                  ics-emmu-kv-slab?
@@ -306,22 +307,19 @@
         (set! p.arena #f))))
   (void))
 
-(def (%evict-lru-section-slab! (p : structural-kv-pool) prog) => :boolean
-  (let ((slabs (structural-kv-pool-section-slabs p)))
-    (if (null? slabs)
-      #f
-      (let* ((victim (let lp ((r (cdr slabs)) (best (car slabs)))
+(def (%evict-lru-section-slab! (p : structural-kv-pool) prog (pinned : :list := '())) => :boolean
+  (let* ((slabs (structural-kv-pool-section-slabs p))
+         (cands (if (null? pinned) slabs (filter (lambda (x) (not (memq x pinned))) slabs))))
+    (if (null? cands) #f
+      (let* ((victim (let lp ((r (cdr cands)) (best (car cands)))
                        (if (null? r) best
-                         (lp (cdr r)
-                             (if (fx< (structural-section-slab-entry-last-use-seq (car r))
-                                      (structural-section-slab-entry-last-use-seq best))
-                               (car r) best)))))
+                         (lp (cdr r) (if (fx< (structural-section-slab-entry-last-use-seq (car r))
+                                              (structural-section-slab-entry-last-use-seq best))
+                                       (car r) best)))))
              (vbytes (structural-section-slab-entry-byte-size victim)))
         (%free-section-entry-gpu! prog victim)
-        (set! (structural-kv-pool-section-slabs p)
-              (filter (lambda (x) (not (eq? x victim))) slabs))
-        (set! (structural-kv-pool-gpu-slab-bytes p)
-              (max 0 (- (structural-kv-pool-gpu-slab-bytes p) vbytes)))
+        (set! (structural-kv-pool-section-slabs p) (filter (lambda (x) (not (eq? x victim))) slabs))
+        (set! (structural-kv-pool-gpu-slab-bytes p) (max 0 (- (structural-kv-pool-gpu-slab-bytes p) vbytes)))
         #t))))
 
 (def (%anchor-evict-tier (e : structural-anchor-emkv2-entry) (pt : :fixnum) (pdk : :string) (ps : :fixnum)) => :fixnum
@@ -434,7 +432,8 @@
        (p : structural-kv-pool) prog
        (tenant-tag : :fixnum) (anchor-dig : :string)
        (sec-id : :string) (cdig : :string) (rdig : :string)
-       (is-anchor? : :boolean) (toks : :list) (tlen : :fixnum) slab)
+       (is-anchor? : :boolean) (toks : :list) (tlen : :fixnum) slab
+       (pinned : :list := '()))
   (using (pl p :- structural-kv-pool)
     (let ((bsize (ics-emmu-kv-slab-total-bytes slab)))
       (if (> bsize pl.max-gpu-slab-bytes)
@@ -443,7 +442,7 @@
           (let ev ((g 0))
             (when (and (fx< g 64)
                        (> (+ pl.gpu-slab-bytes bsize) pl.max-gpu-slab-bytes)
-                       (%evict-lru-section-slab! pl prog))
+                       (%evict-lru-section-slab! pl prog pinned))
               (ev (fx+ g 1))))
           (if (> (+ pl.gpu-slab-bytes bsize) pl.max-gpu-slab-bytes)
             (begin (ics-free-emmu-kv-slab! prog slab) #f)
@@ -682,11 +681,15 @@
                       (let ((tb0      (%now-ms))
                             (anc-toks (%take-k pids anc-len))
                             (blit-ms  0.0))
-                        ;; 1. Ensure Stratum-0 Anchor slab is cached (under uniform Six-Law OOPP geometry!).
-                        (let ((anc-ent
-                                (or anc-hit
+                        ;; 1. Ensure Stratum-0 Anchor slab is cached (reset session cleanly on both hit and miss!).
+                        (let* ((valid-anc (and anc-hit
+                                               (not (ics-emmu-kv-slab-freed? (structural-section-slab-entry-slab anc-hit)))
+                                               (fx= (structural-section-slab-entry-token-len anc-hit) anc-len)
+                                               anc-hit))
+                               (_reset    (model-session-reset! rt))
+                               (anc-ent
+                                (or valid-anc
                                     (begin
-                                      (model-session-reset! rt)
                                       (with-structural-six-law-oopp
                                         (lambda () (model-session-prefill-delta! rt (%list->s32 anc-toks) anc-len))
                                         verify-track: track n-pids: anc-len force-uniform?: #t
@@ -694,104 +697,101 @@
                                       (let* ((gsb (ics-capture-emmu-kv-slab! prog topo 0 anc-len))
                                              (ent (%store-section-slab!
                                                     pool prog ttag anc-dig anc-id anc-dig anc-rdig
-                                                    #t anc-toks anc-len gsb)))
+                                                    #t anc-toks anc-len gsb '())))
                                         (structural-kv-capture-origin-anchor! pool prog ttag anc-dig anc-toks anc-len)
                                         ent)))))
                           (if (not anc-ent)
                             (values #f 0 0 'cold-prefill)
-                            ;; 2. Ensure every canonical sibling section slab is cached (Star-Causal pinned at `p_anc`!).
+                            ;; 2. Ensure every canonical sibling section slab is cached (pinning `anc-ent` + `acc`!).
                             (let* ((p-anc   (structural-section-slab-entry-token-len anc-ent))
                                    (anc-sb  (structural-section-slab-entry-slab anc-ent))
                                    (sib-ents
                                      (let lp ((ss canon) (ts sib-toks-list) (hs sib-hits) (acc '()))
-                                       (if (null? ss)
-                                         (reverse acc)
-                                         (let ((sec (car ss)) (stoks (car ts)) (hent (car hs)))
-                                           (if hent
-                                             (lp (cdr ss) (cdr ts) (cdr hs) (cons hent acc))
-                                             (let* ((slen (length stoks))
-                                                    (sid  (ics-org-element-section-spec-id sec))
+                                       (if (null? ss) (reverse acc)
+                                         (let* ((sec (car ss)) (stoks (car ts)) (hent (car hs))
+                                                (slen (length stoks))
+                                                (vh   (and hent
+                                                           (not (ics-emmu-kv-slab-freed? (structural-section-slab-entry-slab hent)))
+                                                           (fx= (structural-section-slab-entry-token-len hent) slen)
+                                                           hent)))
+                                           (if vh
+                                             (lp (cdr ss) (cdr ts) (cdr hs) (cons vh acc))
+                                             (let* ((sid  (ics-org-element-section-spec-id sec))
                                                     (cdig (ics-org-element-section-spec-content-digest sec))
                                                     (rdig (ics-org-element-section-spec-raw-content-digest sec)))
-                                               (ics-mount-emmu-kv-slab! prog topo anc-sb 0 (fx+ p-anc slen))
-                                               (gpu-prog-restore-oopp-cursors! prog p-anc #f #f)
-                                               (with-structural-six-law-oopp
-                                                 (lambda () (model-session-prefill-delta! rt (%list->s32 stoks) (fx+ p-anc slen)))
-                                                 verify-track: track n-pids: (fx+ p-anc slen) force-uniform?: #t
-                                                 org-spine-spans: (ics-resolved-turn-envelope-org-spine-spans env))
-                                               (let* ((gsb (ics-capture-emmu-kv-slab! prog topo p-anc slen))
-                                                      (ent (%store-section-slab!
-                                                             pool prog ttag anc-dig sid cdig rdig
-                                                             #f stoks slen gsb)))
-                                                 (if (not ent)
-                                                   #f
-                                                   (lp (cdr ss) (cdr ts) (cdr hs) (cons ent acc)))))))))))
+                                               (if (not (ics-mount-emmu-kv-slab! prog topo anc-sb 0 (fx+ p-anc slen)))
+                                                 #f
+                                                 (begin
+                                                   (gpu-prog-restore-oopp-cursors! prog p-anc #f #f)
+                                                   (with-structural-six-law-oopp
+                                                     (lambda () (model-session-prefill-delta! rt (%list->s32 stoks) (fx+ p-anc slen)))
+                                                     verify-track: track n-pids: (fx+ p-anc slen) force-uniform?: #t
+                                                     org-spine-spans: (ics-resolved-turn-envelope-org-spine-spans env))
+                                                   (let* ((gsb (ics-capture-emmu-kv-slab! prog topo p-anc slen))
+                                                          (ent (%store-section-slab!
+                                                                 pool prog ttag anc-dig sid cdig rdig
+                                                                 #f stoks slen gsb (cons anc-ent acc))))
+                                                     (if (not ent) #f
+                                                       (lp (cdr ss) (cdr ts) (cdr hs) (cons ent acc)))))))))))))
                               (if (not sib-ents)
                                 (values #f 0 0 'cold-prefill)
-                                ;; 3. Final 1-CB Assembly of `[Anchor, S_1, S_2, ...]` + tail query prefill!
-                                (let ((tm0 (%now-ms)))
-                                  (ics-mount-emmu-kv-slab! prog topo anc-sb 0 (fxmax 1 tot-all))
-                                  (let lp-m ((xs sib-ents) (cur p-anc))
-                                    (when (pair? xs)
-                                      (let* ((en  (:- (car xs) structural-section-slab-entry))
-                                             (ln  (structural-section-slab-entry-token-len en)))
-                                        (ics-mount-emmu-kv-slab! prog topo (structural-section-slab-entry-slab en) cur (fxmax 1 tot-all))
-                                        (lp-m (cdr xs) (fx+ cur ln)))))
-                                  (gpu-prog-restore-oopp-cursors! prog tot-ctx #f #f)
-                                  (set! blit-ms (flmax 0.0 (fl- (%now-ms) tm0)))
-                                  (let* ((assembled (append anc-toks
-                                                            (apply append (map structural-section-slab-entry-token-ids sib-ents))
-                                                            tail-toks))
-                                         (n-asm     (length assembled)))
-                                    (with-structural-six-law-oopp
-                                      (lambda ()
-                                        (let-values (((tot _st)
-                                                      (model-session-continue-encoded-with-anchor!
-                                                        rt assembled tot-ctx (fxmax tot-ctx (fx- n-asm 1)) #f)))
-                                          (set! p.last-hit-mode mode)
-                                          (set! p.last-blit-ms blit-ms)
-                                          (set! p.last-dred-inv dred-inv)
-                                          (when (fx> hit-toks 0)
-                                            (atomic-fxbox-fetch-add! p.structural-saved-toks-b hit-toks (memory-order acquire-release))
-                                            (cond
-                                              ((eq? mode 'mode-2-reorder)
-                                               (atomic-fxbox-fetch-add! p.mode2-hits-b 1 (memory-order acquire-release)))
-                                              ((eq? mode 'mode-3-diff)
-                                               (atomic-fxbox-fetch-add! p.mode3-hits-b 1 (memory-order acquire-release)))
-                                              ((eq? mode 'mode-1a-star)
-                                               (atomic-fxbox-fetch-add! p.mode1a-hits-b 1 (memory-order acquire-release)))))
-                                          (values #t (:- tot :fixnum) hit-toks mode)))
-                                      verify-track: track n-pids: n-asm force-uniform?: #t
-                                      org-spine-spans: (ics-resolved-turn-envelope-org-spine-spans env))))))))))))))))))))
+                                ;; 3. Final 1-CB Assembly of `[Anchor, S_1, S_2, ...]` with checked mounts!
+                                (let* ((tm0 (%now-ms))
+                                       (m-ok?
+                                        (and (ics-mount-emmu-kv-slab! prog topo anc-sb 0 (fxmax 1 tot-all))
+                                             (let lp-m ((xs sib-ents) (cur p-anc))
+                                               (if (null? xs) (fx= cur tot-ctx)
+                                                 (let* ((en (:- (car xs) structural-section-slab-entry))
+                                                        (ln (structural-section-slab-entry-token-len en)))
+                                                   (and (ics-mount-emmu-kv-slab! prog topo (structural-section-slab-entry-slab en) cur (fxmax 1 tot-all))
+                                                        (lp-m (cdr xs) (fx+ cur ln)))))))))
+                                  (if (not m-ok?)
+                                    (values #f 0 0 'cold-prefill)
+                                    (begin
+                                      (gpu-prog-restore-oopp-cursors! prog tot-ctx #f #f)
+                                      (set! blit-ms (flmax 0.0 (fl- (%now-ms) tm0)))
+                                      (let* ((assembled (append anc-toks
+                                                                (apply append (map structural-section-slab-entry-token-ids sib-ents))
+                                                                tail-toks))
+                                             (n-asm     (length assembled)))
+                                        (with-structural-six-law-oopp
+                                          (lambda ()
+                                            (let-values (((tot _st)
+                                                          (model-session-continue-encoded-with-anchor!
+                                                            rt assembled tot-ctx (fxmax tot-ctx (fx- n-asm 1)) #f)))
+                                              (set! p.last-hit-mode mode) (set! p.last-blit-ms blit-ms) (set! p.last-dred-inv dred-inv)
+                                              (when (fx> hit-toks 0)
+                                                (atomic-fxbox-fetch-add! p.structural-saved-toks-b hit-toks (memory-order acquire-release))
+                                                (cond
+                                                  ((eq? mode 'mode-2-reorder) (atomic-fxbox-fetch-add! p.mode2-hits-b 1 (memory-order acquire-release)))
+                                                  ((eq? mode 'mode-3-diff)    (atomic-fxbox-fetch-add! p.mode3-hits-b 1 (memory-order acquire-release)))
+                                                  ((eq? mode 'mode-1a-star)   (atomic-fxbox-fetch-add! p.mode1a-hits-b 1 (memory-order acquire-release)))))
+                                              (values #t (:- tot :fixnum) hit-toks mode)))
+                                          verify-track: track n-pids: n-asm force-uniform?: #t
+                                          org-spine-spans: (ics-resolved-turn-envelope-org-spine-spans env))))))))))))))))))))))
 
 (def (structural-kv-pool-record-hit-mode! pool (mode : :symbol) (blit-ms : :flonum := 0.0) (dred-inv : :fixnum := 0)) => :void
   (when (structural-kv-pool? pool)
     (using (p pool :- structural-kv-pool)
-      (set! p.last-hit-mode mode)
-      (set! p.last-blit-ms blit-ms)
-      (set! p.last-dred-inv dred-inv)
-      (when (eq? mode 'mode-0-prefix)
-        (atomic-fxbox-fetch-add! p.mode0-hits-b 1 (memory-order acquire-release)))))
+      (set! p.last-hit-mode mode) (set! p.last-blit-ms blit-ms) (set! p.last-dred-inv dred-inv)
+      (when (eq? mode 'mode-0-prefix) (atomic-fxbox-fetch-add! p.mode0-hits-b 1 (memory-order acquire-release)))))
   (void))
 
 (def (structural-kv-pool-stats pool) => :list
-  (if (not (structural-kv-pool? pool))
-    '()
+  (if (not (structural-kv-pool? pool)) '()
     (using (p pool :- structural-kv-pool)
-      `((last-hit-mode         . ,p.last-hit-mode)
-        (last-blit-ms          . ,p.last-blit-ms)
-        (last-dred-invalidated . ,p.last-dred-inv)
-        (section-slabs-active  . ,(length p.section-slabs))
-        (gpu-slab-mb           . ,(/ (exact->inexact p.gpu-slab-bytes) 1048576.0))
+      `((last-hit-mode . ,p.last-hit-mode) (last-blit-ms . ,p.last-blit-ms)
+        (last-dred-invalidated . ,p.last-dred-inv) (section-slabs-active . ,(length p.section-slabs))
+        (gpu-slab-mb . ,(/ (exact->inexact p.gpu-slab-bytes) 1048576.0))
         (origin-anchors-active . ,(length p.anchor-emkv2s))
-        (host-anchor-mb        . ,(/ (exact->inexact p.host-anchor-bytes) 1048576.0))
-        (mode0-hits            . ,(atomic-fxbox-ref p.mode0-hits-b (memory-order acquire)))
-        (mode1a-hits           . ,(atomic-fxbox-ref p.mode1a-hits-b (memory-order acquire)))
-        (mode2-hits            . ,(atomic-fxbox-ref p.mode2-hits-b (memory-order acquire)))
-        (mode3-hits            . ,(atomic-fxbox-ref p.mode3-hits-b (memory-order acquire)))
-        (emkv2-anchor-hits     . ,(atomic-fxbox-ref p.emkv2-anchor-hits-b (memory-order acquire)))
-        (dred-invalidations    . ,(atomic-fxbox-ref p.dred-invalidations-b (memory-order acquire)))
+        (host-anchor-mb . ,(/ (exact->inexact p.host-anchor-bytes) 1048576.0))
+        (mode0-hits . ,(atomic-fxbox-ref p.mode0-hits-b (memory-order acquire)))
+        (mode1a-hits . ,(atomic-fxbox-ref p.mode1a-hits-b (memory-order acquire)))
+        (mode2-hits . ,(atomic-fxbox-ref p.mode2-hits-b (memory-order acquire)))
+        (mode3-hits . ,(atomic-fxbox-ref p.mode3-hits-b (memory-order acquire)))
+        (emkv2-anchor-hits . ,(atomic-fxbox-ref p.emkv2-anchor-hits-b (memory-order acquire)))
+        (dred-invalidations . ,(atomic-fxbox-ref p.dred-invalidations-b (memory-order acquire)))
         (structural-saved-toks . ,(atomic-fxbox-ref p.structural-saved-toks-b (memory-order acquire)))
-        (cross-tenant-rejects  . ,(atomic-fxbox-ref p.cross-tenant-rejects-b (memory-order acquire)))
-        (gdn-reorder-rejects   . ,(atomic-fxbox-ref p.gdn-reorder-rejects-b (memory-order acquire)))
-        (faults                . ,(atomic-fxbox-ref p.faults-b (memory-order acquire)))))))
+        (cross-tenant-rejects . ,(atomic-fxbox-ref p.cross-tenant-rejects-b (memory-order acquire)))
+        (gdn-reorder-rejects . ,(atomic-fxbox-ref p.gdn-reorder-rejects-b (memory-order acquire)))
+        (faults . ,(atomic-fxbox-ref p.faults-b (memory-order acquire)))))))

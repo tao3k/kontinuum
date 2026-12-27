@@ -34,6 +34,7 @@
                  make-iso-gql-edge-ast
                  iso-gql-edge-ast->insert-source)
         "../org-gql-context/memory-bench-adapter.ss"
+        "../org-gql-context/star-causal-org-kv-projector.ss"
         "./types.ss"
         "./suite-protocol.ss"
         "./lmev2-dom-control-extractor.ss"
@@ -601,7 +602,13 @@
       "If the asked field, textbox, button, or status option does not exist in the observed UI, state clearly why the premise is flawed/impossible inside \\boxed{...} (e.g., \\boxed{There is no such field/textbox/option in the observed UI}).")))
 
 (def (lme-v2-reader-user-prompt (truncated-context : :string) (question : :string)) => :string
-  (string-append
-    "### Memory context:\n" truncated-context
-    "\n\n### Question to answer:\n" question
-    "\n\nRespond concisely (at most 3 short sentences) and ALWAYS include your final answer inside \\boxed{...}."))
+  ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!
+  (if (bench-ci-contains? truncated-context ":EMUU_STRATUM:")
+    (ics-append-star-causal-query-tail
+      truncated-context
+      question
+      instruction: "Respond concisely (at most 2 short sentences) and ALWAYS put your final answer FIRST inside \\boxed{...}.")
+    (string-append
+      "### Memory context:\n" truncated-context
+      "\n\n### Question to answer:\n" question
+      "\n\nRespond concisely (at most 3 short sentences) and ALWAYS include your final answer inside \\boxed{...}.")))

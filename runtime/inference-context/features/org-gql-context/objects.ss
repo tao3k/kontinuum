@@ -23,6 +23,8 @@
         "./org-gql-jump.ss"
         "./org-contract.ss"
         "./org-layer-envelope.ss"
+        "./star-causal-org-kv-projector.ss"
+        "./memory-architecture-contract.ss"
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
@@ -76,7 +78,9 @@
   HolographicCoRouting.
   org-gql-jump-materializer-feature
   EnableOrgGqlJumpMaterializer
-  (import: "./org-layer-envelope.ss"))
+  (import: "./org-layer-envelope.ss")
+  (import: "./star-causal-org-kv-projector.ss")
+  (import: "./memory-architecture-contract.ss"))
 
 (.def OrgGqlJumpMaterializer.
   reuses-native-iso-gql-parser?: #t

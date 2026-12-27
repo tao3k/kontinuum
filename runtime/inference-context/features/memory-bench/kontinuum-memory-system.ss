@@ -39,6 +39,8 @@
         "../org-gql-context/memory-bench-adapter.ss"
         "../org-gql-context/memory-reasoning-policy.ss"
         "../org-gql-context/recursive-pyramidal-org-fold.ss"
+        "../org-gql-context/star-causal-org-kv-projector.ss"
+        "../org-gql-context/memory-architecture-contract.ss"
         "./types.ss"
         "./suite-protocol.ss"
         "./blind-epistemic-dred-ingestor.ss"
@@ -336,10 +338,15 @@
                       question
                       ctx-budget: (min budget 2600)
                       top-slices: 4)))
-        (let ((ft (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0))))
+        (let ((ft (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
+              (kv-rec (ics-verify-star-causal-org-envelope ctx)))
           (ics-blind-memory-state-total-query-tokens-set!
-            st (+ (ics-blind-memory-state-total-query-tokens st) ft)))
-        (values ctx ret-tids tel))
+            st (+ (ics-blind-memory-state-total-query-tokens st) ft))
+          (values ctx ret-tids
+                  (append tel
+                          (list (cons 'core-policy-delegated? #t)
+                                (cons 'has-org-strata? (ics-star-causal-projection-receipt-has-org-strata? kv-rec))
+                                (cons 'stratum1-siblings (ics-star-causal-projection-receipt-stratum1-count kv-rec)))))))
       ;; Lever 1 Path: Stage-2 `:gerbil-ascent` 4-Stratum DReD + Tombstone Scrubbed Projection!
       (let* ((chron    (reverse (ics-blind-memory-state-sessions st)))
              (max-w    (.@ sys max-witness-sessions))
@@ -411,56 +418,75 @@
                               (pair? (ics-blind-dred-store-changed-entities dstore))
                               (pair? (ics-blind-dred-store-tombstones dstore))
                               (pair? (ics-blind-dred-store-verbatim-quotes dstore))))
-               (os (open-output-string)))
-          ;; Native Org `* ` headlines keep `emkv2-slab` KV prefix reuse high and `oopp_comp = 0`!
-          (display "* KONTINUUM BLIND PYRAMIDAL ORG-FOLD CONTEXT\n" os)
-          (display "PYRAMID: depth=" os) (display (ics-recursive-pyramid-tree-depth pyr) os)
-          (display " leaves=" os) (display (ics-recursive-pyramid-tree-total-leaves pyr) os)
-          (display " max_internal_bpe=" os) (display (ics-recursive-pyramid-tree-max-internal-bpe pyr) os)
-          (display " zero_fold=" os) (display (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) os)
-          (newline os)
-          (when has-dred?
-            (newline os)
-            (display dred-ctx os)
-            (newline os))
-          ;; Append ONLY compact query-relevant scrubbed user sentences (< 850 total tokens => `oopp_comp = 0`!)
-          (let ((scrub-list (append tomb-secs stale-vals))
-                (q-ht       (let ((h (make-hash-table)))
-                              (for-each (lambda (w) (hash-put! h w #t)) q-toks) h))
-                (emitted    0))
-            (display "\n* REDACTED SUPPORTING USER TURNS\n" os)
-            (for-each
-              (lambda (s)
-                (when (and (fx< emitted 10)
-                           (or (not has-dred?) (ics-blind-session-epistemic-candidate? s)))
+               (anc-body (string-append
+                           "PYRAMID: depth=" (number->string (ics-recursive-pyramid-tree-depth pyr))
+                           " leaves=" (number->string (ics-recursive-pyramid-tree-total-leaves pyr))
+                           " max_internal_bpe=" (number->string (ics-recursive-pyramid-tree-max-internal-bpe pyr))
+                           " zero_fold=" (if (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) "#t" "#f") "\n"
+                           "Kontinuum Blind Pyramidal Org-Fold Anchor (Ascent 4-Stratum DReD + Bitemporal Version Lattice)."))
+               (scrub-list (append tomb-secs stale-vals))
+               (q-ht       (let ((h (make-hash-table)))
+                             (for-each (lambda (w) (hash-put! h w #t)) q-toks) h))
+               (wit-body
+                (let ((ws (open-output-string)) (emitted 0))
                   (for-each
-                    (lambda (t)
-                      (when (and (string-ci=? (car t) "user") (fx< emitted 10))
-                        (let* ((raw-u (cdr t))
-                               (u-toks (ics-blind-structural-tokens raw-u))
-                               (hit? (or (not has-dred?)
-                                         (fx> (%token-overlap-score u-toks q-ht) 0))))
-                          (when hit?
-                            (let* ((red (ics-blind-dred-redact-text raw-u scrub-list))
-                                   (snip (if (fx> (string-length red) 220)
-                                           (string-append (substring red 0 217) "...")
-                                           red)))
-                              (display "- [" os) (display (ics-memory-bench-session-date-str s) os) (display "] " os)
-                              (display snip os) (newline os)
-                              (set! emitted (fx+ emitted 1)))))))
-                    (ics-memory-bench-session-turns s))))
-              sel-sess))
-          (let-values (((trunc raw-t fin-t) (bench-truncate-context-to-budget (get-output-string os) budget)))
-            (ics-blind-memory-state-total-query-tokens-set!
-              st (+ (ics-blind-memory-state-total-query-tokens st) fin-t))
-            (values trunc
-                    (map ics-memory-bench-session-session-id sel-sess)
-                    (list (cons 'context-tokens raw-t)
-                          (cons 'truncated-tokens fin-t)
-                          (cons 'pyramid-depth (ics-recursive-pyramid-tree-depth pyr))
-                          (cons 'max-internal-bpe (ics-recursive-pyramid-tree-max-internal-bpe pyr))
-                          (cons 'all-levels-zero-fold? (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr))
-                          (cons 'oopp-comp-1-count (if (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) 0 1))))))))))
+                    (lambda (s)
+                      (when (and (fx< emitted 10)
+                                 (or (not has-dred?) (ics-blind-session-epistemic-candidate? s)))
+                        (for-each
+                          (lambda (t)
+                            (when (and (string-ci=? (car t) "user") (fx< emitted 10))
+                              (let* ((raw-u (cdr t))
+                                     (u-toks (ics-blind-structural-tokens raw-u))
+                                     (hit? (or (not has-dred?)
+                                               (fx> (%token-overlap-score u-toks q-ht) 0))))
+                                (when hit?
+                                  (let* ((red (ics-blind-dred-redact-text raw-u scrub-list))
+                                         (snip (if (fx> (string-length red) 220)
+                                                 (string-append (substring red 0 217) "...")
+                                                 red)))
+                                    (display "- [" ws) (display (ics-memory-bench-session-date-str s) ws) (display "] " ws)
+                                    (display snip ws) (newline ws)
+                                    (set! emitted (fx+ emitted 1)))))))
+                          (ics-memory-bench-session-turns s))))
+                    sel-sess)
+                  (get-output-string ws)))
+               (secs (append
+                       (if has-dred?
+                         (list (make-ics-star-causal-section-input
+                                 "dred_epistemic_state"
+                                 "ASCENT 4-STRATUM DReD MATERIALIZED EPISTEMIC STATE"
+                                 dred-ctx 10 '()))
+                         '())
+                       (if (fx> (string-length wit-body) 0)
+                         (list (make-ics-star-causal-section-input
+                                 "redacted_supporting_turns"
+                                 "REDACTED SUPPORTING USER TURNS"
+                                 wit-body 20 '()))
+                         '())))
+               ;; Project through core `org-gql-context/star-causal-org-kv-projector` (`Theorem 113a`)!
+               (org-doc (ics-project-star-causal-org-context
+                          "anchor_epistemic_dred_memory"
+                          "KONTINUUM BLIND PYRAMIDAL ORG-FOLD ANCHOR"
+                          anc-body
+                          secs
+                          tenant-domain: "kontinuum-epistemic-memory"
+                          verify-track: "measure-conserving-splice")))
+          (let-values (((trunc raw-t fin-t) (bench-truncate-context-to-budget org-doc budget)))
+            (let ((kv-rec (ics-verify-star-causal-org-envelope trunc)))
+              (ics-blind-memory-state-total-query-tokens-set!
+                st (+ (ics-blind-memory-state-total-query-tokens st) fin-t))
+              (values trunc
+                      (map ics-memory-bench-session-session-id sel-sess)
+                      (list (cons 'context-tokens raw-t)
+                            (cons 'truncated-tokens fin-t)
+                            (cons 'pyramid-depth (ics-recursive-pyramid-tree-depth pyr))
+                            (cons 'max-internal-bpe (ics-recursive-pyramid-tree-max-internal-bpe pyr))
+                            (cons 'all-levels-zero-fold? (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr))
+                            (cons 'oopp-comp-1-count (if (ics-recursive-pyramid-tree-all-levels-zero-fold? pyr) 0 1))
+                            (cons 'core-policy-delegated? #t)
+                            (cons 'has-org-strata? (ics-star-causal-projection-receipt-has-org-strata? kv-rec))
+                            (cons 'stratum1-siblings (ics-star-causal-projection-receipt-stratum1-count kv-rec)))))))))))
 
 (.defmethod (mem-sys-answer (sys (prototype KontinuumOrgGqlMemorySystem.)) question context-text reader-opts)
   (let ((rfn (or (and (list? reader-opts)

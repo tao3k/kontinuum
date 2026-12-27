@@ -211,6 +211,43 @@
                               (set! leaks (cons (string-append "FFI_BOUNDARY_VIOLATION: " rel) leaks))))
                           (lp))))))))))
         '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "server")))
+    ;; 5. Memory-Bench Architectural Boundary Guard (`Theorem 112`):
+    ;;    forbids benchmark-layer site/widget/workflow micro-hacks and `> 800`-LOC
+    ;;    files under `runtime/inference-context/features/memory-bench/`, and
+    ;;    requires `kontinuum-memory-system.ss` to delegate to `org-gql-context`.
+    (let ((mb-dir (string-append srcdir "/runtime/inference-context/features/memory-bench"))
+          (mb-forbidden '("lmev2-workflow-compressor"
+                          "set ascending direction"
+                          "set descending direction"
+                          "combobox 'sort by'"
+                          "knowledge search"
+                          "site_servicenow"
+                          "site_shopping_admin"
+                          "site_reddit_forum"
+                          "site_shopping_storefront"))
+          (saw-star-proj? #f))
+      (when (and (file-exists? mb-dir) (eq? (file-type mb-dir) 'directory))
+        (%for-each-ss mb-dir "runtime/inference-context/features/memory-bench"
+          (lambda (full rel)
+            (call-with-input-file full
+              (lambda (p)
+                (let lp ((lno 1))
+                  (let ((ln (read-line p)))
+                    (if (eof-object? ln)
+                      (when (fx> (fx- lno 1) 800)
+                        (set! leaks (cons (string-append "MEMORY_BENCH_LOC_EXCEEDED: " rel " (" (number->string (fx- lno 1)) " > 800)") leaks)))
+                      (let ((low (string-downcase ln)))
+                        (when (and (string-suffix? "/kontinuum-memory-system.ss" rel)
+                                   (%sub-contains? low "star-causal-org-kv-projector"))
+                          (set! saw-star-proj? #t))
+                        (for-each
+                          (lambda (pat)
+                            (when (%sub-contains? low pat)
+                              (set! leaks (cons (string-append "MEMORY_BENCH_HARDCODE_VIOLATION(" pat "): " rel ":" (number->string lno)) leaks))))
+                          mb-forbidden)
+                        (lp (fx+ lno 1))))))))))
+        (unless saw-star-proj?
+          (set! leaks (cons "MEMORY_BENCH_CORE_DELEGATION_MISSING: kontinuum-memory-system.ss must delegate to star-causal-org-kv-projector" leaks)))))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: FFI/C-Actuator Boundary breached!"
              (reverse leaks))))

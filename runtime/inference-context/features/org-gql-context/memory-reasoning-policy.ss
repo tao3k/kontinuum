@@ -39,10 +39,14 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
-        "./org-multi-doc-epistemic-corpus.ss")
+        "./org-multi-doc-epistemic-corpus.ss"
+        "./star-causal-org-kv-projector.ss"
+        "./memory-architecture-contract.ss")
 
 (export
   (import: "../../ascent-bitemporal-dred.ss")
+  (import: "./star-causal-org-kv-projector.ss")
+  (import: "./memory-architecture-contract.ss")
   TemporalCausalityPolicy.
   AscentDatalogCausalPolicy.
   MultiWindowTenantIsolationPolicy.
@@ -608,5 +612,7 @@
 (.def (MemoryReasoningPolicy. @ [TemporalCausalityPolicy.
                                   AscentDatalogCausalPolicy.
                                   MultiWindowTenantIsolationPolicy.
-                                  LosslessOrgFold1000MPolicy.])
+                                  LosslessOrgFold1000MPolicy.
+                                  StarCausalOrgKvProjectionPolicy.
+                                  MemoryArchitectureContractPolicy.])
   policy-id: 'memory-reasoning-policy)

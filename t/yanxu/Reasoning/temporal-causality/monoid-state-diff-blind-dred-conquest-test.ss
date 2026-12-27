@@ -13,13 +13,19 @@
 
 (import :std/test
         (only-in :std/list/list filter)
+        (only-in :std/source this-source-path)
+        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/pyramidal-monoid-directory-router
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/star-causal-org-kv-projector
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/types
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/suite-protocol
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/blind-epistemic-dred-ingestor
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-dom-control-extractor
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-trajectory-monoid-index
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/longmemeval-v2-suite
+        :tao3k/kontinuum/runtime/inference-context/features/memory-bench/meme-suite
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/kontinuum-memory-system)
 
 (export monoid-state-diff-blind-dred-conquest-test)
@@ -354,4 +360,84 @@
         (let ((ctx-aft (ics-blind-dred-render-context st)))
           ;; After-phase deletion: zero leaked secret!
           (check (bench-ci-contains? ctx-aft "food allergy = [REMOVED FROM MEMORY]") => #t)
-          (check (bench-ci-contains? ctx-aft "eggs") => #f))))))
+          (check (bench-ci-contains? ctx-aft "eggs") => #f))))
+
+    (test-case "Theorems 112-114: Zero-JSON LeanPoo FormalProofKernelCap contract & live Star-Causal EMKV2 admission"
+      (dock-formal-proof-kernel-capability!)
+      (let* ((repo-root (path-normalize (this-source-path this-source-path "../../../..")))
+             (bench-dir (path-expand "runtime/inference-context/features/memory-bench" repo-root))
+             ;; Build a real LME-V2 context through KontinuumOrgGqlMemorySystem.
+             (lme-sys   (make-kontinuum-blind-memory-system))
+             (_r1       (mem-sys-reset! lme-sys '()))
+             (lme-sess  (make-ics-memory-bench-session
+                          "traj_alpha" "2023/05/01 (Mon) 10:00" 202305011000 3 "tenant_t113" '("win_t113") "traj_alpha"
+                          '(("user" . "Trajectory Goal: Compare storage upgrade options for workstation orders.")
+                            ("assistant" . "Step 1: Open hardware catalog. AXTree: [101] heading 'Workstation Catalog' [102] radio '250 GB' [103] radio '500 GB [add $300.00]'")
+                            ("assistant" . "Step 2: Click 500 GB upgrade option and confirm cart total."))
+                          #f 'none))
+             (_i1       (mem-sys-insert! lme-sys lme-sess))
+             (q1-str    "How much extra does the 500 GB upgrade cost?")
+             (q2-str    "What steps were taken to open the hardware catalog?")
+             (lme-raw1  (let-values (((c _r _t) (mem-sys-query lme-sys q1-str '()))) c))
+             (lme-raw2  (let-values (((c _r _t) (mem-sys-query lme-sys q2-str '()))) c))
+             (lme-ctx1  (lme-v2-reader-user-prompt lme-raw1 q1-str))
+             (lme-ctx2  (lme-v2-reader-user-prompt lme-raw2 q2-str))
+             (lme-kv1   (ics-verify-star-causal-org-envelope lme-ctx1 system-prompt: "Answer concisely."))
+             (lme-kv2   (ics-verify-star-causal-org-envelope lme-ctx2 system-prompt: "Answer concisely."))
+             ;; Build a real MEME context through KontinuumOrgGqlMemorySystem.
+             (mm-sys    (make-kontinuum-blind-memory-system))
+             (_r2       (mem-sys-reset! mm-sys '()))
+             (mm-sess   (make-ics-memory-bench-session
+                          "mm_s1" "2023/05/01 (Mon) 10:00" 202305011000 3 "tenant_t113" '("win_t113") "mm_s1"
+                          '(("user" . "Our team channel is #aurora-dev and our default branch is production."))
+                          #f 'none))
+             (_i2       (mem-sys-insert! mm-sys mm-sess))
+             (mq1-str   "What is our team channel?")
+             (mm-raw1   (let-values (((c _r _t) (mem-sys-query mm-sys mq1-str '()))) c))
+             (mm-ctx1   (meme-build-unified-answer-prompt mm-raw1 mq1-str))
+             (mm-kv1    (ics-verify-star-causal-org-envelope mm-ctx1 system-prompt: "Answer concisely."))
+             ;; Positive certification via docked LeanPoo FormalProofKernelCap. (zero JSON!)
+             (cert-ok   (ics-certify-memory-architecture-contract
+                          bench-dir: bench-dir
+                          core-policy-delegated?: #t
+                          sample-org-envelope: lme-ctx1
+                          system-prompt: "Answer concisely."
+                          strictly-blind?: #t
+                          oopp-comp-1-count: 0))
+             ;; Negative fail-closed certifications (Theorems 112 & 113a)
+             (cert-no-core (ics-certify-memory-architecture-contract
+                             bench-dir: bench-dir core-policy-delegated?: #f
+                             sample-org-envelope: lme-ctx1))
+             (cert-comp1   (ics-certify-memory-architecture-contract
+                             bench-dir: bench-dir core-policy-delegated?: #t
+                             sample-org-envelope: lme-ctx1 oopp-comp-1-count: 1))
+             (cert-bad-kv  (ics-certify-memory-architecture-contract
+                             bench-dir: bench-dir core-policy-delegated?: #t
+                             sample-org-envelope: "### Memory context:\nplain non-org markdown")))
+        ;; Theorem 113a: Both LME-V2 and MEME prompts pass live org-layer-envelope.ss admission!
+        (check (ics-star-causal-projection-receipt-admitted? lme-kv1) => #t)
+        (check (ics-star-causal-projection-receipt-has-org-strata? lme-kv1) => #t)
+        (check (ics-star-causal-projection-receipt-single-user-org? lme-kv1) => #t)
+        (check (fx>= (ics-star-causal-projection-receipt-anchor-est-tokens lme-kv1) 32) => #t)
+        (check (fx>= (ics-star-causal-projection-receipt-stratum1-count lme-kv1) 1) => #t)
+        (check (ics-star-causal-projection-receipt-admitted? mm-kv1) => #t)
+        (check (ics-star-causal-projection-receipt-has-org-strata? mm-kv1) => #t)
+        (check (fx>= (ics-star-causal-projection-receipt-stratum1-count mm-kv1) 1) => #t)
+        ;; Theorem 113b: Anchor digest is 100% invariant across distinct queries on the same domain!
+        (check (string=? (ics-star-causal-projection-receipt-anchor-digest lme-kv1)
+                         (ics-star-causal-projection-receipt-anchor-digest lme-kv2)) => #t)
+        ;; Theorem 112: Docked LeanPoo FormalProofKernelCap. certifies all 4 obligations (mask = 15, zero JSON)!
+        (check (ics-memory-arch-contract-receipt-admitted? cert-ok) => #t)
+        (check (ics-memory-arch-contract-receipt-proof-kernel-docked? cert-ok) => #t)
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-ok) => 15)
+        (check (ics-memory-arch-contract-receipt-bench-violation-count cert-ok) => 0)
+        (check (string=? (ics-memory-arch-contract-receipt-detail cert-ok)
+                         "leanpoo-aot-kernel-contract-certified") => #t)
+        (check (fx> (string-length (ics-memory-arch-contract-receipt-attestation-digest cert-ok)) 0) => #t)
+        ;; Fail-closed rejections: any broken obligation drops certified-mask to 0!
+        (check (ics-memory-arch-contract-receipt-admitted? cert-no-core) => #f)
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-no-core) => 0)
+        (check (ics-memory-arch-contract-receipt-admitted? cert-comp1) => #f)
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-comp1) => 0)
+        (check (ics-memory-arch-contract-receipt-admitted? cert-bad-kv) => #f)
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-bad-kv) => 0)))))

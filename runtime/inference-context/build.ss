@@ -40,6 +40,8 @@
         "features/org-gql-context/org-gql-jump"
         "features/org-gql-context/org-contract"
         "features/org-gql-context/org-layer-envelope"
+        "features/org-gql-context/star-causal-org-kv-projector"
+        "features/org-gql-context/memory-architecture-contract"
         "features/org-gql-context/org-babel-graph"
         "features/org-gql-context/org-babel-gql-compress-core"
         "features/org-gql-context/org-babel-gql-compressor"
