@@ -44,11 +44,11 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 
 | JD Area | Directory / Plane | S-Expression Contract & Schema | Settled Assets |
 |---------+-------------------+--------------------------------+----------------|
-| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 12 capability RFCs (=01.01..01.12=), 10 contracts, 5 templates |
+| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 14 capability RFCs (=01.01..01.14=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 9 consolidated architectural views (=31.01..31.09=) |
-| =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 20 settled subsystem specs (=41.01..48.07=, 279 SysML =REQ-*=s) |
+| =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 20 settled subsystem specs (=41.01..48.07=, 282 SysML =REQ-*=s) |
 | =50-59= | =docs/50-59-decisions/= | =kontinuum.adr-strict.v1= / =kontinuum.sdd.adr.v1= | 8 binding domain decision records (=51.01..58.01=) |
 
 ** 00.00.20 User Deployment & Topology Plane (10-19)
@@ -100,6 +100,8 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
   - [[file:00-09-rfcs/01.10-cross-architecture-epistemic-federation-and-self-evolving-silicon.org][01.10 RFC-0010: Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon]]
   - [[file:00-09-rfcs/01.11-spectral-page-fault-attention-and-two-sided-bellman-control.org][01.11 RFC-0011: Multi-Scale Spectral Page-Fault Attention & Two-Sided Bellman Spacetime Control]]
   - [[file:00-09-rfcs/01.12-cross-silicon-dimensionless-roofline-and-byzantine-mechanism-design.org][01.12 RFC-0012: Cross-Silicon Dimensionless Roofline Algebra & Tie-Safe Byzantine Mechanism Design]]
+  - [[file:00-09-rfcs/01.13-epistemic-virtual-memory-and-spectral-graph-page-table.org][01.13 RFC-0013: Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
+  - [[file:00-09-rfcs/01.14-multi-rate-concept-manifold-and-six-layer-poo-blueprint.org][01.14 RFC-0014: Multi-Rate Dynamic Concept Manifold, Exact Vocabulary Quotient & Six-Layer POO Blueprint]]
 
 ** 00.00.50 Settled Subsystem Specifications Plane (40-49)
 :PROPERTIES:

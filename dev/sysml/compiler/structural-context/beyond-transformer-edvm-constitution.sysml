@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Unified SysML v2 Structural, Thermodynamic & Adversarial Architecture Contract:
-//   RFC-0008..0012 — Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
+//   RFC-0008..0014 — Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
 //   Constitution & Deep-Dive Laws (`package KontinuumBeyondTransformerEdvm`).
 
 package KontinuumBeyondTransformerEdvm {
     private import ScalarValues::*;
 
     // =========================================================================
-    // 1. Constitutional & Deep-Dive Requirements (`REQ-EDVM-1..9`)
+    // 1. Constitutional & Deep-Dive Requirements (`REQ-EDVM-1..12`)
     // =========================================================================
 
     requirement <'REQ-EDVM-1'> QuaternarySemigroupAndSiPlasticityReq {
@@ -76,6 +76,31 @@ package KontinuumBeyondTransformerEdvm {
              * quarantine (`0` honest cross-silicon slash) plus negative-EV Sybil stake bonds. */
     }
 
+    requirement <'REQ-EDVM-10'> EpistemicVirtualMemoryAndSgptDredPagingReq {
+        doc /* Epistemic page faults SHALL resolve candidate `Super32` `EMUU-KV` blocks via
+             * sub-linear `SGPT` triangle-inequality centroid-ball pruning (`0` false
+             * negatives), intersect surviving leaves with `DRed` ground-truth liveness
+             * (`0` zombie page mounts, `0` `L1`-spine GDN replay on leaf edits), and keep
+             * spectral energy inside `0 < rhoMin <= rho <= rhoMax < scaleDenom` with
+             * permanent `Zone-0` structural prompt-anchor eviction immunity. */
+    }
+
+    requirement <'REQ-EDVM-11'> MultiRateConceptManifoldAndExactVocabQuotientReq {
+        doc /* Subword spans with grammar/AST DFA-certified zero conditional entropy
+             * (`spanTokens >= 2`, `conditionalEntropyMilliBits == 0`) SHALL coalesce into
+             * a single `1-CB` `M-Cone` body sweep with `0` LM-Head DRAM projections, and
+             * open-vocabulary steps SHALL preserve exact `0-ULP` argmax via Hierarchical
+             * Vocabulary Quotient plus Maxwell's Demon cold-tail upper-bound self-check. */
+    }
+
+    requirement <'REQ-EDVM-12'> SixLayerPooRankedContractAndFailClosedEnvelopeReq {
+        doc /* `Runtime.BeyondTransformerEdvm` SHALL obey strict 6-layer C4 topological rank
+             * acyclicity (`STD_IMPORTS_HIGHER == 0`, `REASONING_IMPORTS_RUNTIME == 0`),
+             * admit all capsule, grace, spectral, and shortlist bounds exclusively through
+             * fail-closed `BeyondTransformerDynamicEnvelope` leases (zero hardcoded magic
+             * constants), and selectively recertify touched mixins via `closePending`. */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -115,6 +140,24 @@ package KontinuumBeyondTransformerEdvm {
         attribute honestNodeSlashed : Boolean;
     }
 
+    part def EdvmEpistemicVirtualMemoryContract {
+        attribute sgptProbeBytes : Integer;
+        attribute flatScanProbeBytes : Integer;
+        attribute dredZombieMounts : Integer;
+        attribute zone0AnchorEvictions : Integer;
+        attribute rhoMin : Integer;
+        attribute rhoMax : Integer;
+        attribute scaleDenom : Integer;
+    }
+
+    part def EdvmConceptManifoldAndEnvelopeContract {
+        attribute maxLemmaCapsuleBytes : Integer;
+        attribute bucket1PayloadCapBytes : Integer;
+        attribute hotPlusEnvelopeBytes : Integer;
+        attribute fullLmHeadBytes : Integer;
+        attribute upwardTierViolations : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -124,6 +167,8 @@ package KontinuumBeyondTransformerEdvm {
         in s : EdvmSpectralPageFaultContract;
         in b : EdvmTwoSidedBellmanContract;
         in c : EdvmCrossSiliconByzantineContract;
+        in e : EdvmEpistemicVirtualMemoryContract;
+        in m : EdvmConceptManifoldAndEnvelopeContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -135,6 +180,16 @@ package KontinuumBeyondTransformerEdvm {
             (b.kvPos == b.ropePos) and
             (c.baseSramBytes + 2 * c.maxStageSramBytes <= c.sramBudgetBytes) and
             (not c.honestNodeSlashed) and
-            (c.stakeBond > 0);
+            (c.stakeBond > 0) and
+            (e.sgptProbeBytes <= e.flatScanProbeBytes) and
+            (e.dredZombieMounts == 0) and
+            (e.zone0AnchorEvictions == 0) and
+            (0 < e.rhoMin) and
+            (e.rhoMin <= e.rhoMax) and
+            (e.rhoMax < e.scaleDenom) and
+            (0 < m.maxLemmaCapsuleBytes) and
+            (m.maxLemmaCapsuleBytes <= m.bucket1PayloadCapBytes) and
+            (m.hotPlusEnvelopeBytes < m.fullLmHeadBytes) and
+            (m.upwardTierViolations == 0);
     }
 }

@@ -9,6 +9,7 @@ import QuintProjection.UniversalStagingRingFabricSpec
 import QuintProjection.FabricBackendsAndOneshotSpec
 import QuintProjection.BeyondTransformerEdvmSpec
 import QuintProjection.BeyondTransformerDeepDiveSpec
+import QuintProjection.BeyondTransformerEvmConceptSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -68,6 +69,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt"
       "beyond_transformer_deep_dive_positive"
-      (fun _ => BeyondTransformerDeepDive.artifact) ]
+      (fun _ => BeyondTransformerDeepDive.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_evm_concept_spec.qnt"
+      "beyond_transformer_evm_concept_positive"
+      (fun _ => BeyondTransformerEvmConcept.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
