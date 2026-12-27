@@ -26,8 +26,11 @@
 :RELATIONS:
 - UPSTREAM_AUTHORITY :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
 - PEER_SECTION :: [[file:../20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org::#jd-24-01-30][24.01.30 Mechanized Settlement Gates]]
+- PEER_EDVM_BLUEPRINT :: [[file:31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10-35][31.10.35 Post-October 2026 Frontier Falsification & Subsumption Matrix]]
+- FRONTIER_FALSIFICATION_RFC :: [[id:kont-rfc-0023][01.23 RFC-0023 Post-October 2026 Frontier Hybrid-Attention, Memory-Retention, Shared-TTT & Block-Diffusion Falsification]]
 - CODE_CONTRACT :: [[file:../../dev/verify-docs-contracts.ss::verify-docs-directory!][verify-docs-directory!]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean][ClockTurnBudgetAndMaskNotification.lean]]
+- LEAN_EDVM_UMBRELLA :: [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]]
 :END:
 
 Consolidates 6 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
@@ -99,3 +102,13 @@ No architectural law is accepted without four-layer mechanized falsification clo
 - [[file:../../dev/proofs/lean/SpeculativeTreePages.lean][SpeculativeTreePages.lean]]
 - [[file:../../dev/proofs/lean/SpeculativeWinnerPage.lean][SpeculativeWinnerPage.lean]]
 - [[file:../../dev/proofs/lean/SuperPhysicalCeilingBreakRedBlueSafety.lean][SuperPhysicalCeilingBreakRedBlueSafety.lean]]
+
+** 31.05.40 Open-Ended Beyond-Transformer Frontier Falsification Suite (RFC-0008..0023)
+:PROPERTIES:
+:CUSTOM_ID: jd-31-05-40
+:END:
+
+Every Beyond-Transformer EDVM capability increment (`01.08..01.23`, converged in [[file:31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10][31.10]]) enforces constructive `LeanPoo.Verification.refuteOptimization_disproves` counterexamples against mainstream "Everything-is-Transformer", weight-only SSM/TTT, and uncached diffusion assumptions, paired with 100%-killed `LeanPoo.Quint` `mkOracleMutant` delta suites:
+
+- Umbrella Suite (`16` modular `< 400 LOC` files, `0 sorry`, `-DwarningAsError=true`): [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]] & four-pillar `O(1)` selective recertification master proof [[file:../../dev/proofs/lean/EpistemicDynamicalVmClosureSafety.lean][EpistemicDynamicalVmClosureSafety.lean]].
+- Post-October 2026 (`2026.10–2026.12`) Frontier Literature Falsification & Subsumption (`RFC-0023`): [[file:../../dev/proofs/lean/BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption.lean][FrontierLiteratureFalsificationAndSubsumption.lean]] and [[file:../../dev/proofs/quint/beyond_transformer_frontier_falsification_spec.qnt][beyond_transformer_frontier_falsification_spec.qnt]] — refutes `ReSink` (`arXiv:2612.32186`) destructive middle-KV eviction (`FLFS-F1a`), `arXiv:2611.38968` & `RAM-Net` (`arXiv:2610.11214`) quantized recurrent horizon drift (`FLFS-F1b`), `State Space Attention` (`arXiv:2611.33625`) & NeurIPS Dec 2026 `Slow-Growing Memory` ingestion-time delayed-needle drops (`FLFS-F2a`), `arXiv:2611.12062` $O(M^2)$ pairwise hybrid KV translation (`FLFS-F2b`), `uTTT` (`arXiv:2610.05484`) / `Select-TTT` (`arXiv:2610.36794`) non-commutative Hessian retraction taint under `arXiv:2612.29462` (`FLFS-F3a`), and `RISA` (`arXiv:2611.22191`) static masked seed-query multi-hop unmask misses (`FLFS-F4a`), preserving open C3 Pareto extensibility (`no static best, only strictly better`).

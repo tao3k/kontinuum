@@ -29,6 +29,7 @@
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - PEER_FOUNDATION :: [[file:31.01-six-layer-pure-scheme-and-poo-mop-foundation.org::#jd-31-01][31.01 Six-Layer Pure-Scheme & POO/MOP Foundation]]
 - PEER_EMUU_RETRIEVAL :: [[file:31.04-shannon-entropy-emuu-kv-retrieval-and-placement.org::#jd-31-04][31.04 Shannon Predictive Entropy & EMUU-KV Retrieval]]
+- PEER_RED_BLUE_AUDIT :: [[file:31.05-red-blue-paradigm-audit-and-formal-verification.org::#jd-31-05][31.05 Red-Blue Paradigm Falsification Matrix]]
 - PEER_PARALLEL_PILLARS :: [[file:31.08-native-scheme-parallel-pillars-and-silicon-overlap.org::#jd-31-08][31.08 Three Native Scheme Parallel Pillars]]
 - PEER_SUPERWAVE_EVOLUTION :: [[file:31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09][31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution]]
 - CAPABILITY_RFC_0008 :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Test-Time Plasticity]]
@@ -46,6 +47,8 @@
 - CAPABILITY_RFC_0020 :: [[id:kont-rfc-0020][01.20 RFC-0020 Preemptive SRFI-226 Micro-Quantum SLO & Open-Ended Pareto Evolution]]
 - CAPABILITY_RFC_0021 :: [[id:kont-rfc-0021][01.21 RFC-0021 EMUU-KV Zero-Pointer Columnar Subsumption & Non-Prefix Canonical Equivalence]]
 - CAPABILITY_RFC_0022 :: [[id:kont-rfc-0022][01.22 RFC-0022 Holographic Context-MoE Lookahead Co-Routing & Proof-Carrying Online Mixin Admission]]
+- CAPABILITY_RFC_0023 :: [[id:kont-rfc-0023][01.23 RFC-0023 Post-October 2026 Frontier Hybrid-Attention, Memory-Retention, Shared-TTT & Block-Diffusion Falsification]]
+- BINDING_BT_DECISION :: [[file:../50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org::#jd-57-01][57.01 Beyond-Transformer Binding Architectural Decisions]]
 - STAGING_FABRIC_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 32 MiB Universal Staging Ring ABI]]
 - SYSML_CONSTITUTION :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
 - LEAN_UMBRELLA :: [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]]
@@ -53,9 +56,10 @@
 - LEAN_OPEN_EVOLUTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]]
 - LEAN_EMUU_SUBSUMPTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph][emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph]]
 - LEAN_HOLO_COROUTING :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe][holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe]]
+- LEAN_FRONTIER_SUBSUMPTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption.lean::srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint][srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint]]
 :END:
 
-Converged Johnny.Decimal =30-39= architectural blueprint synthesizing capability RFCs =01.08..01.22= into Kontinuum's **Epistemic Dynamical Virtual Machine (EDVM)**—replacing static dense-attention "Everything-is-Transformer" pipelines with an **open-ended, falsifiable, strictly Pareto-advancing pure-Scheme cognitive virtual machine** unified under **`EMUU-KV`** (separating foundational algebraic & Roofline dominance axioms `01.08..01.10` cleanly from executable Tier-1 POO mixin & IEEE-754 C11 CBMC closures `01.17..01.19`, and open capability mixins `01.11..01.16`, `01.20..01.22`).
+Converged Johnny.Decimal =30-39= architectural blueprint synthesizing capability RFCs =01.08..01.23= into Kontinuum's **Epistemic Dynamical Virtual Machine (EDVM)**—replacing static dense-attention "Everything-is-Transformer" pipelines with an **open-ended, falsifiable, strictly Pareto-advancing pure-Scheme cognitive virtual machine** unified under **`EMUU-KV`** (separating foundational algebraic & Roofline dominance axioms `01.08..01.10` cleanly from executable Tier-1 POO mixin & IEEE-754 C11 CBMC closures `01.17..01.19`, and open capability & frontier-subsumption mixins `01.11..01.16`, `01.20..01.23`).
 
 ** 31.10.10 Constitutional Premise: Open-Ended Evolution & Six-Layer Pure-Scheme Ownership
 :PROPERTIES:
@@ -77,6 +81,21 @@ Where mainstream Python/C++ engines (`vLLM`, `SGLang`, `TensorRT-LLM`, `Triton`)
 | Layer 5 (`runtime/`) | `runtime/emmu-kv/`, `runtime/residency/`, `runtime/concurrency/` | Quaternary state cuts $\Sigma_t$, `SGPT` logarithmic `EMUU-KV` page-fault mounts, progressive `MSB->LSB` CEGAR bitplanes, wait-free `OESTM`, epoch-fenced single-flight, `32 MiB` staging harvest | Zero HTTP wire logic; zero movable-heap DMA pointers |
 | Layer 6 (`server/`) | `server/actor-protocol/`, `server/scheduler-plane/`, `server/http-plane/` | Bucket-0..3 federated capsule transport (`SHM` / `macOS TB5 librdma` / `Linux RoCEv2 libibverbs` / `Ascend P2P HIXL`), tie-safe Byzantine adjudication, OpenAI/Continuation wire API | Zero bypass of Layer-5 linear DMA or conformal risk firewalls |
 | Blind Edge (`13` FFI) | Blind GPU / NIC / NPU actuators | Stateless command-tape submission and fixed-bucket doorbell posting (`4K / 64K / 1M / 8M`) | Zero control-flow branching, zero dynamic `malloc`, zero policy |
+
+** 31.10.15 Root-Cause Diagnosis: Crossing the Five Scientific Fault Lines Behind "Everything is Transformer"
+:PROPERTIES:
+:CUSTOM_ID: jd-31-10-15
+:END:
+
+Mainstream research and serving engines remain trapped in "Everything is Transformer" not because dense attention is optimal for reasoning, but because five cross-disciplinary fault lines (detailed and mechanized in [[file:../00-09-rfcs/01.23-frontier-transformer-and-ssm-falsification-and-edvm-subsumption.org::#jd-01-23-15][01.23.15]]) penalize any architecture that lacks a cognitive operating system:
+
+| Scientific Fault Line | Industry & Paper Trap (`PyTorch / vLLM / Q4-2026 Papers`) | Kontinuum Pure-Scheme EDVM Escape & Formal Closure |
+|-----------------------+-----------------------------------------------------------+----------------------------------------------------|
+| 1. Operator-Centric Fallacy | Polarizes between $O(N)$ full-KV sweeps (`Transformer`) and RAM-less fixed tensors (`SSM / RAM-Net 2610.11214`) that hit Shannon's pigeonhole wall (`FLFS-F1b, F2a`) | Demotes Attention into an $O(\log N)$ outward-interval `SGPT` **virtual-memory page fault** over `Zone-0`-pinned, tier-demoted `EMUU-KV` bitplanes (`FLFS-1a/1b, 2a`) |
+| 2. 1D Imperative Tensor Tape | `Python + PyTorch Autograd` lacks delimited continuations and snapshot MVCC; branching/rollback copies GBs or leaves `2612.29462` Hessian taint (`FLFS-F3a`) | Zero-GC `SRFI-226` one-shot metacontinuations (`3-6 us`, `0` copies), `SI-Plasticity` cone MVCC (`FLFS-3a`), and wait-free orthogonal `OESTM` (`01.15, 01.20`) |
+| 3. Pretraining Roofline & Weight Lock-In | Training `GEMM` saturation hides dynamic inference stalls (`HCPA-F1a`, `FLFS-F4a`); checkpoint sunk costs force minor patches or $O(M^2)$ KV adapters (`2611.12062`, `FLFS-F2b`) | Homoiconic `S-Tile-Lang` Ordered-Spine `0-ULP` Super-Waves + Plane-0 Holographic Co-Routing (`01.22`) + $2M$ Two-Sort $\mathcal{E}_{\text{univ}}$ Cartridges (`FLFS-2b`) over existing weights |
+| 4. 1D Read-Only Benchmark Myopia | `Perplexity / 1D NIAH` omit premise retraction (`DELETE/ROLLBACK`), non-prefix `JOIN`, worst-case conformal risk, and `HoL` tail SLOs | Four-layer falsification gates (`SysML v2` + `Lean 4` `refuteOptimization_disproves` + `LeanPoo.Quint` mutants + `105 mnat` Fail-Closed risk conservation, `31.05`) |
+| 5. ML–PL–DB–Formal Silo Chasm | Forces lossy neural weights to imitate GC (`SSA 2611.33625`, `ReSink 2612.32186`), transactions (`uTTT 2610.05484`), and indexing (`MemoraX W1`) | Six-Layer Pure-Scheme Co-Design (`:clan/poo` $\times$ `SRFI-226/230` $\times$ `:gerbil-ascent` `DRed` $\times$ `EMUU-KV` $\times$ `S-Tile-Lang` $\times$ in-process `LeanPoo.FFI`) |
 
 ** 31.10.20 Five Orthogonal Beyond-Transformer Planes
 :PROPERTIES:
@@ -135,12 +154,28 @@ Across a $K$-agent reasoning wave over a $P_{\text{total}}$-page `EMUU-KV` conte
    $$T_{\text{holo}} = \max(T_{\text{compute}}, T_{\text{prefetch}}) + T_{\text{res}} < T_{\text{compute}} + T_{\text{prefetch}} + T_{\text{res}}, \qquad \text{Bytes}_{\text{proof-ser}} = 0, \qquad W_{\text{inflight}}^{\text{swap}} = 0$$
    eliminating synchronous divorced reactive MoE stalls on topic shifts while sealing online mixin/Super-Wave evolution against IPC marshaling overhead, TOCTOU digest drift, and mid-wave tearing.
 
+** 31.10.35 Post-October 2026 (`2026.10–2026.12`) Frontier Literature Falsification & Subsumption Matrix (RFC-0023)
+:PROPERTIES:
+:CUSTOM_ID: jd-31-10-35
+:END:
+
+Rather than treating "Everything is Transformer" or late-2026 hybrid/memory/diffusion heuristics as fixed endpoints, EDVM subjects post-October 2026 (`arXiv:2610.*`–`2612.*`, NeurIPS Dec 2026) publications to constructive `LeanPoo.Verification.refuteOptimization_disproves` counterexamples while absorbing valid invariants as open POO mixins:
+
+| Q4-2026 Frontier Literature (`2026.10–2026.12`) | Mechanized Failure Boundary (`refuteOptimization_disproves`) | Open EDVM Subsumption & Strict Dominance Law |
+|-------------------------------------------------+--------------------------------------------------------------+----------------------------------------------|
+| Hybrid Eviction Seam Reset (`ReSink` `arXiv:2612.32186`, Dec 2026) | Zero-state boundary sink evaluation fixes repetition loops but still destructively deletes middle KV tokens (`FLFS-F1a`), losing later fault-back recall | Permanent `S0` `Zone-0` pinning + lossless `S0 -> S2/S3` `Super32` tier demotion across `Chunked-WY` seams preserves both sinks and `100%` fault-back recall (`FLFS-1a`) |
+| Joint Hybrid State/KV Quantization & Soft Slot Migration (`arXiv:2611.38968` Nov 2026, `RAM-Net` `arXiv:2610.11214` Oct 2026) | Quantizing recurrent state or soft-addressed fixed slots compounds step error $T \cdot \varepsilon_{\text{rec}}$ over horizon $T$ (`FLFS-F1b`) | Asymmetric Ordered-Spine `0`-quant-drift $O(1)$ SRAM recurrence + `CEGAR` progressive `MSB -> LSB` bitplanes on $O(N)$ `EMUU-KV` slabs (`FLFS-1b`) |
+| Ingestion-Scored Bounded Memory (`State Space Attention SSA` `arXiv:2611.33625` Nov 2026, NeurIPS Dec 2026 `Slow-Growing Memory`, `MemT-1.0` Oct 2026) | Prefix-time retention scorers irrevocably discard low-initial-salience facts before seeing future query $q_{t+\Delta}$ (`FLFS-F2a`) | Tier-demoted `EMUU-KV` slabs faulted back in $O(\log N)$ via outward `Super32` `[K_min, K_max]` bounds guarantee `0` delayed-query false negatives (`FLFS-2a`) |
+| Pairwise Hybrid KV Translation & Dedicated `9B` Memory Writers (`arXiv:2611.12062` Nov 2026, `MemoraX W1` Dec 2026) | Pairwise `MLA/GQA/GDN` translation requires $M(M-1)$ approximate adapters (`FLFS-F2b`) with L2 drift; `MemoraX W1` burns a `9B` writer pass per turn | Two-Sort $\mathcal{E}_{\text{univ}}$ `Bucket-1` AST/ASCENT Lemma Cartridges scale linearly ($2M < M(M-1)$ for $M \ge 4$) at `0` writer LLM tax and conformal risk $\le \tau_{\text{cert}}$ (`FLFS-2b`) |
+| Shared Cross-Layer & In-Place Fast-Weight TTT (`uTTT` `arXiv:2610.05484`, `Select-TTT` `arXiv:2610.36794`, `TTT Target Interactions` `arXiv:2612.29462` Dec 2026) | Non-commutative Hessian target coupling ($\eta \Delta_1 \Delta_2 \neq 0$, `2612.29462`) leaves residual fast-weight taint after subtracting retracted $\Delta_1$ (`FLFS-F3a`) | `SRFI-226` `SI-Plasticity` continuation-cone MVCC isolates uncommitted rank-$r$ deltas per causal branch (`0` cross-target Hessian retraction taint, `FLFS-3a`) |
+| Masked Seed-Query Block-Diffusion Sparse Plans (`RISA` `arXiv:2611.22191`, Nov 2026) | Freezing a sparse read plan from noisy step-0 `[MASK]` seed queries misses multi-hop clauses unmasked at step $k \ge 1$ (`stepQueryDrift > seedPlanRadius`, `FLFS-F4a`) | Certificate-gated `SGPT` $\times$ `DFlash` reuses the seed cut within `seedPlanRadius` and executes an $O(\log N)$ delta fault on drift breach (`0` misses, sub-linear blocks, `FLFS-4a`) |
+
 ** 31.10.40 Open-Ended Evolutionary Governance: No Static Best, Only Strictly Better
 :PROPERTIES:
 :CUSTOM_ID: jd-31-10-40
 :END:
 
-As proved in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]], **no certified configuration retaining headroom above physical Shannon or silicon minimums is terminal**. Every future capability generation (`RFC-0023+`) plugs into `edvmHierarchy` as an open POO/C3 mixin subject to four mechanized admission gates:
+As proved in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]], **no certified configuration retaining headroom above physical Shannon or silicon minimums is terminal**. Every future capability generation (`RFC-0024+`) plugs into `edvmHierarchy` as an open POO/C3 mixin subject to four mechanized admission gates:
 
 | Gate | Artifact Layer | Mandatory Falsifiable Closure |
 |------+----------------+-------------------------------|

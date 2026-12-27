@@ -168,6 +168,27 @@ package KontinuumBeyondTransformerEdvm {
              * wave boundaries (`midWaveMixinTearingFaults == 0`). */
     }
 
+    requirement <'REQ-EDVM-21'> Q4HybridSeamAndDelayedSalienceSgptSafetyReq {
+        doc /* `EMUU-KV` SHALL pin `Zone-0` anchors permanently and tier-demote (never destructively
+             * discard) middle `Super32` slabs across `Chunked-WY` seams (`sinkOrDemotedRecallFaults == 0`,
+             * overcoming `ReSink` `arXiv:2612.32186`), keep `O(1)` SRAM recurrent state at `0` step
+             * quantization drift while paging `O(N)` slabs via `CEGAR` bitplanes (`recurrentQuantHorizonDrift == 0`,
+             * overcoming `arXiv:2611.38968` & `RAM-Net` `arXiv:2610.11214`), fault back low-initial-salience
+             * slabs via outward intervals (`ssaDelayedNeedleDrops == 0`, overcoming `SSA` `arXiv:2611.33625`),
+             * and scale cross-model handoff linearly via Two-Sort `E_univ` cartridges
+             * (`twoSortCodecCount <= pairwiseKvTranslationAdapters`, overcoming `arXiv:2611.12062`). */
+    }
+
+    requirement <'REQ-EDVM-22'> SiPlasticityHessianIsolationAndCertifiedDflashReq {
+        doc /* `SRFI-226` `SI-Plasticity` continuation-cone isolation SHALL eliminate non-commutative
+             * second-order Hessian cross-target fast-weight taint upon speculative retraction
+             * (`hessianRetractionTaintFaults == 0`, overcoming `uTTT` `arXiv:2610.05484` & `Select-TTT`
+             * `arXiv:2610.36794` under `arXiv:2612.29462`), and certificate-gated incremental `SGPT` x
+             * `DFlash` block diffusion SHALL trigger `O(log N)` delta faults on mid-denoising query drift
+             * (`risaMidstepUnmaskMisses == 0`, `mountedPlusDeltaBlocks <= totalPrefixBlocks`,
+             * overcoming static seed-query read plans in `RISA` `arXiv:2611.22191`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -271,6 +292,18 @@ package KontinuumBeyondTransformerEdvm {
         attribute midWaveMixinTearingFaults : Integer;
     }
 
+    part def EdvmFrontierFalsificationContract {
+        attribute sinkOrDemotedRecallFaults : Integer;
+        attribute recurrentQuantHorizonDrift : Integer;
+        attribute ssaDelayedNeedleDrops : Integer;
+        attribute twoSortCodecCount : Integer;
+        attribute pairwiseKvTranslationAdapters : Integer;
+        attribute hessianRetractionTaintFaults : Integer;
+        attribute risaMidstepUnmaskMisses : Integer;
+        attribute mountedPlusDeltaBlocks : Integer;
+        attribute totalPrefixBlocks : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -286,6 +319,7 @@ package KontinuumBeyondTransformerEdvm {
         in p : EdvmMicroQuantumAndOpenEvolutionContract;
         in k : EdvmEmuuKvSubsumptionContract;
         in h : EdvmHolographicAndProofAdmissionContract;
+        in f : EdvmFrontierFalsificationContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -335,6 +369,13 @@ package KontinuumBeyondTransformerEdvm {
             (h.retractedZombieExpertStages == 0) and
             (h.proofMarshaledBytes == 0) and
             (h.toctouDigestMismatchAdmits == 0) and
-            (h.midWaveMixinTearingFaults == 0);
+            (h.midWaveMixinTearingFaults == 0) and
+            (f.sinkOrDemotedRecallFaults == 0) and
+            (f.recurrentQuantHorizonDrift == 0) and
+            (f.ssaDelayedNeedleDrops == 0) and
+            (f.twoSortCodecCount <= f.pairwiseKvTranslationAdapters) and
+            (f.hessianRetractionTaintFaults == 0) and
+            (f.risaMidstepUnmaskMisses == 0) and
+            (f.mountedPlusDeltaBlocks <= f.totalPrefixBlocks);
     }
 }

@@ -26,6 +26,8 @@
 
 :RELATIONS:
 - UPSTREAM_RFC :: [[id:kont-rfc-0004][RFC-0004 Beyond-Transformer Pure-Scheme Thinking Engine]]
+- CONVERGED_EDVM_BLUEPRINT :: [[file:../30-39-architecture/31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10-15][31.10.15 Five Scientific Fault Lines & EDVM Escape]]
+- FRONTIER_FAULTLINE_RFC :: [[id:kont-rfc-0023][01.23 RFC-0023 Post-October 2026 Frontier Falsification & Five-Fold Scientific Fault Line]]
 - SETTLED_SPEC_SECTION :: [[file:../40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org::#jd-47-01-10][47.01.10 ASCENT Monotonic Fixpoint]]
 - CODE_CONTRACT :: [[file:../../runtime/oopp-prefill/active-shared-ctx-governor.ss][runtime/oopp-prefill/active-shared-ctx-governor.ss]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuActiveSharedCtxGovernorSafety.lean][EmmuActiveSharedCtxGovernorSafety.lean]]
@@ -41,6 +43,8 @@ Deep reasoning runs natively inside the inference engine as zero-CST ThoughtGrap
 #+end_invariant
 
 Distills and settles 20 historical ADR records into a single binding domain decision record while excising chronological construction diaries and obsolete prototype links.
+
+Binding Disciplinary Separation Rationale (crossing the five scientific fault lines locking mainstream Python/C++ stacks into "Everything is Transformer", [[file:../00-09-rfcs/01.23-frontier-transformer-and-ssm-falsification-and-edvm-subsumption.org::#jd-01-23-15][01.23.15]]): Kontinuum strictly forbids forcing lossy floating-point neural weights or 1D imperative tensor tapes to imitate deterministic systems invariants. Neural operators own continuous semantic projection, whereas episodic virtual memory and tier demotion (`EMUU-KV` `SGPT`), non-monotonic causal retraction (`:gerbil-ascent` `DRed`), sub-microsecond branching and `SI-Plasticity` snapshot MVCC (`SRFI-226` / `OESTM`), multi-silicon `0-ULP` lowering (`S-Tile-Lang`), and online proof-carrying admission (`LeanPoo.FFI`) MUST execute in deterministic, formally verified pure-Scheme layers.
 
 ** 57.01.20 Binding Decision & Subsystem Protocol
 :PROPERTIES:
