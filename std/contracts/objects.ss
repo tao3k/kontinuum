@@ -27,7 +27,8 @@
         "right-affine-state-manifold.ss"
         "thermodynamic-hierarchy.ss"
         "epistemic-federation-envelope.ss"
-        "vocab-quotient-manifold.ss")
+        "vocab-quotient-manifold.ss"
+        "joint-embedding-world.ss")
 
 (export
   (import: "types.ss")
@@ -41,6 +42,7 @@
   (import: "thermodynamic-hierarchy.ss")
   (import: "epistemic-federation-envelope.ss")
   (import: "vocab-quotient-manifold.ss")
+  (import: "joint-embedding-world.ss")
   AlgorithmEngineBase.
   AlgorithmEngineClass
   engine-describe

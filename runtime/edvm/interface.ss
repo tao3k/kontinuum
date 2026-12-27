@@ -36,7 +36,8 @@
         (prefix-in "physical-elastic-moe-slab.ss" ems.)
         (prefix-in "manifold-state.ss" ms.)
         (prefix-in "forward-manifold.ss" fm.)
-        (prefix-in "ssm-manifold.ss" sm.))
+        (prefix-in "ssm-manifold.ss" sm.)
+        (prefix-in "jepa-duplex-world.ss" jdw.))
 
 (export Edvm)
 
@@ -61,6 +62,8 @@
           kontinuum.cap.os-coexistent-elastic-moe
           kontinuum.cap.physical-elastic-moe-slab
           kontinuum.cap.quaternary-causal-manifold
+          kontinuum.cap.jepa-continuation-quotient-world
+          kontinuum.cap.duplex-preemptive-provenance-firewall
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
@@ -270,5 +273,26 @@
           exec-edvm-gqa-attention!)
         (export-impl-slots sm.
           exec-edvm-ssm-layer!
-          edvm-ssm-restitch-excised-chain!)))
+          edvm-ssm-restitch-excised-chain!)
+        (export-impl-slots jdw.
+          JepaDuplexWorldRuntimeProto.
+          ClickDesktopTargetAction.
+          TypeStructuredTextAction.
+          EditWorkspaceAstAction.
+          ExecutePrivilegedSystemAction.
+          jepa-duplex-world-metrics
+          reset-jepa-duplex-world-metrics!
+          create-jepa-duplex-world-runtime
+          jepa-world-attach-cartridge!
+          jepa-world-project-latent
+          jepa-world-energy-distance-milli
+          jepa-world-compute-fwht-lanes
+          jepa-world-coalesce-continuations!
+          jepa-world-step-or-eliminate!
+          jepa-duplex-ingest-differential-frame!
+          jepa-duplex-preempt-and-rollback!
+          jepa-duplex-dispatch-action!
+          jepa-duplex-resume-approved-action!
+          jepa-duplex-reject-suspended-action!
+          jepa-world-evaluate-pareto-ladder)))
   features: (.o))

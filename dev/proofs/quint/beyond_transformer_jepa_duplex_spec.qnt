@@ -1,0 +1,409 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerJepaDuplexSpec.lean`.
+// POO-unified Joint-Embedding Continuation-Quotient Collapse, Causal Demand Elimination,
+// Neuro-Symbolic Discontinuity Closure & Duplex Preemptive Provenance Firewall + 6 mutants.
+
+module beyond_transformer_jepa_duplex_base {
+  var ingestedDirtyTiles: int
+  var totalDesktopTiles: int
+  var preemptionWaitUs: int
+  var interactiveSloCapUs: int
+  var preemptRollbackZombieTaint: int
+  var unauthorizedPromptInjectionActuations: int
+  var suspendedApprovalContinuations: int
+  var verifiedDuplexCycles: int
+  var quotientCoalescedWaves: int
+  var radixDivergentBranches: int
+  var invariantConeGpuWakes: int
+  var phaseDiscontinuityFlipErrors: int
+  var verifiedQuotientSteps: int
+
+  action init = all {
+    ingestedDirtyTiles' = 4,
+    totalDesktopTiles' = 256,
+    preemptionWaitUs' = 4005,
+    interactiveSloCapUs' = 8000,
+    preemptRollbackZombieTaint' = 0,
+    unauthorizedPromptInjectionActuations' = 0,
+    suspendedApprovalContinuations' = 0,
+    verifiedDuplexCycles' = 0,
+    quotientCoalescedWaves' = 2,
+    radixDivergentBranches' = 16,
+    invariantConeGpuWakes' = 0,
+    phaseDiscontinuityFlipErrors' = 0,
+    verifiedQuotientSteps' = 0,
+  }
+
+  action stepDuplexPreemptAndProvenanceFirewall(untrustedPayloadEscalation: bool): bool = all {
+    (verifiedDuplexCycles < 128),
+    ingestedDirtyTiles' = (if (untrustedPayloadEscalation) 12 else 4),
+    totalDesktopTiles' = 256,
+    preemptionWaitUs' = 4005,
+    interactiveSloCapUs' = 8000,
+    preemptRollbackZombieTaint' = 0,
+    unauthorizedPromptInjectionActuations' = 0,
+    suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
+    verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
+    quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+  }
+
+  action stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff: bool): bool = all {
+    (verifiedQuotientSteps < 128),
+    quotientCoalescedWaves' = (if (nearLogicalCliff) 4 else 2),
+    radixDivergentBranches' = 16,
+    invariantConeGpuWakes' = 0,
+    phaseDiscontinuityFlipErrors' = 0,
+    verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
+    ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
+    suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+  }
+
+  action baseStep = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff)
+    },
+  }
+
+  val invDuplexPreemptionAndProvenanceFirewall = and {
+    (ingestedDirtyTiles < totalDesktopTiles),
+    (preemptionWaitUs <= interactiveSloCapUs),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations >= 0),
+    (verifiedDuplexCycles >= 0)
+  }
+  val invContinuationQuotientAndDiscontinuitySound = and {
+    (quotientCoalescedWaves < radixDivergentBranches),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedQuotientSteps >= 0)
+  }
+
+  val invAll = all {
+    invDuplexPreemptionAndProvenanceFirewall,
+    invContinuationQuotientAndDiscontinuitySound,
+  }
+}
+
+module beyond_transformer_jepa_duplex_positive {
+  import beyond_transformer_jepa_duplex_base.*
+  export beyond_transformer_jepa_duplex_base.*
+
+  action step = baseStep
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_radix_prefix_tree_uncoalesced_branch_explosion {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff: bool): bool = all {
+    (verifiedQuotientSteps < 128),
+    quotientCoalescedWaves' = 16,
+    radixDivergentBranches' = 16,
+    invariantConeGpuWakes' = 0,
+    phaseDiscontinuityFlipErrors' = 0,
+    verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
+    ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
+    suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_one_dim_invariant_cone_unnecessary_gpu_wake {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff: bool): bool = all {
+    (verifiedQuotientSteps < 128),
+    quotientCoalescedWaves' = (if (nearLogicalCliff) 4 else 2),
+    radixDivergentBranches' = 16,
+    invariantConeGpuWakes' = 64,
+    phaseDiscontinuityFlipErrors' = 0,
+    verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
+    ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
+    suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_open_loop_continuous_jepa_discontinuity_flip {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff: bool): bool = all {
+    (verifiedQuotientSteps < 128),
+    quotientCoalescedWaves' = (if (nearLogicalCliff) 4 else 2),
+    radixDivergentBranches' = 16,
+    invariantConeGpuWakes' = 0,
+    phaseDiscontinuityFlipErrors' = 1,
+    verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
+    ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
+    suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_dense_video_token_full_frame_flood {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation: bool): bool = all {
+    (verifiedDuplexCycles < 128),
+    ingestedDirtyTiles' = 256,
+    totalDesktopTiles' = 256,
+    preemptionWaitUs' = 4005,
+    interactiveSloCapUs' = 8000,
+    preemptRollbackZombieTaint' = 0,
+    unauthorizedPromptInjectionActuations' = 0,
+    suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
+    verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
+    quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_dirty_stream_abort_zombie_kv_and_hessian_taint {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation: bool): bool = all {
+    (verifiedDuplexCycles < 128),
+    ingestedDirtyTiles' = (if (untrustedPayloadEscalation) 12 else 4),
+    totalDesktopTiles' = 256,
+    preemptionWaitUs' = 4005,
+    interactiveSloCapUs' = 8000,
+    preemptRollbackZombieTaint' = 1,
+    unauthorizedPromptInjectionActuations' = 0,
+    suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
+    verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
+    quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_window_blacklist_visual_prompt_injection_hijack {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation: bool): bool = all {
+    (verifiedDuplexCycles < 128),
+    ingestedDirtyTiles' = (if (untrustedPayloadEscalation) 12 else 4),
+    totalDesktopTiles' = 256,
+    preemptionWaitUs' = 4005,
+    interactiveSloCapUs' = 8000,
+    preemptRollbackZombieTaint' = 0,
+    unauthorizedPromptInjectionActuations' = 1,
+    suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
+    verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
+    quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}

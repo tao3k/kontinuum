@@ -28,4 +28,5 @@
         "forward-manifold"
         "ssm-algebra"
         "ssm-manifold"
+        "jepa-duplex-world"
         "interface")))

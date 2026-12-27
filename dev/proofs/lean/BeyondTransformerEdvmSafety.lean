@@ -15,6 +15,7 @@ import BeyondTransformerEdvm.EmuuKvSubsumptionAndNonPrefixEquivalence
 import BeyondTransformerEdvm.HolographicCoRoutingAndProofCarryingAdmission
 import BeyondTransformerEdvm.FrontierLiteratureFalsificationAndSubsumption
 import BeyondTransformerEdvm.CompositionalForwardManifoldAndServingLaw
+import BeyondTransformerEdvm.JointEmbeddingContinuationQuotientAndDuplexLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -19,6 +19,7 @@
         "thermodynamic-hierarchy"
         "epistemic-federation-envelope"
         "vocab-quotient-manifold"
+        "joint-embedding-world"
         "capability-mop"
         "blind-gpu-device-capability"
         "blind-interconnect-port-capability"

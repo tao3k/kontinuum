@@ -350,7 +350,27 @@
                edvm-manifold-stats:                         [BeyondTransformerProcedureType]
                exec-edvm-gqa-attention!:                    [BeyondTransformerProcedureType]
                exec-edvm-ssm-layer!:                        [BeyondTransformerProcedureType]
-               edvm-ssm-restitch-excised-chain!:            [BeyondTransformerProcedureType])
+               edvm-ssm-restitch-excised-chain!:            [BeyondTransformerProcedureType]
+               JepaDuplexWorldRuntimeProto.:                [EdvmProtoObjectType]
+               ClickDesktopTargetAction.:                   [EdvmProtoObjectType]
+               TypeStructuredTextAction.:                   [EdvmProtoObjectType]
+               EditWorkspaceAstAction.:                     [EdvmProtoObjectType]
+               ExecutePrivilegedSystemAction.:              [EdvmProtoObjectType]
+               jepa-duplex-world-metrics:                   [BeyondTransformerProcedureType]
+               reset-jepa-duplex-world-metrics!:            [BeyondTransformerProcedureType]
+               create-jepa-duplex-world-runtime:            [BeyondTransformerProcedureType]
+               jepa-world-attach-cartridge!:                [BeyondTransformerProcedureType]
+               jepa-world-project-latent:                   [BeyondTransformerProcedureType]
+               jepa-world-energy-distance-milli:            [BeyondTransformerProcedureType]
+               jepa-world-compute-fwht-lanes:               [BeyondTransformerProcedureType]
+               jepa-world-coalesce-continuations!:          [BeyondTransformerProcedureType]
+               jepa-world-step-or-eliminate!:               [BeyondTransformerProcedureType]
+               jepa-duplex-ingest-differential-frame!:      [BeyondTransformerProcedureType]
+               jepa-duplex-preempt-and-rollback!:           [BeyondTransformerProcedureType]
+               jepa-duplex-dispatch-action!:                [BeyondTransformerProcedureType]
+               jepa-duplex-resume-approved-action!:         [BeyondTransformerProcedureType]
+               jepa-duplex-reject-suspended-action!:        [BeyondTransformerProcedureType]
+               jepa-world-evaluate-pareto-ladder:           [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 
