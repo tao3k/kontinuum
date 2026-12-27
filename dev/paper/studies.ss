@@ -136,6 +136,7 @@
       "8" #t
       ["runtime/edvm/ssm-algebra.ss"
        "runtime/edvm/ssm-manifold.ss"
+       "runtime/edvm/manifold-block-envelope.ss"
        "runtime/edvm/manifold-state.ss"
        "std/algorithms/si-plasticity-morphism.ss"]
       ["HYBRID_DAG_0ULP" "SEAM_SURGERY_OK" "CONE_PLASTICITY_0TAINT"])
@@ -198,7 +199,8 @@
         "requirement <'REQ-EDVM-3'> CoordinatePinnedLatentLoopAndThreeRegimeSpacetimeReq"
         "requirement <'REQ-EDVM-4'> PlasticityFencedL0AndCompoundMemoryLendingReq"
         "requirement <'REQ-EDVM-8'> TypedUnitsTwoSidedSpineDepthAndBellmanDflashReq"
-        "requirement <'REQ-EDVM-11'> MultiRateConceptManifoldAndExactVocabQuotientReq")
+        "requirement <'REQ-EDVM-11'> MultiRateConceptManifoldAndExactVocabQuotientReq"
+        "requirement <'REQ-EDVM-24'> ConformalSpacetimeElasticMoeAndHeterogeneousCartridgeReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient"
@@ -231,13 +233,16 @@
       (list
         (cbmc-harness "vocab-quotient-maxwell-demon-c11" "int main")
         (cbmc-harness "latent-loop-bellman-dflash-c11" "int main")
-        (cbmc-harness "compositional-forward-manifold-c11" "int main"))
+        (cbmc-harness "compositional-forward-manifold-c11" "int main")
+        (cbmc-harness "spacetime-cartridge-and-actor-mesh-c11" "int main"))
       "8" #t
       ["std/algorithms/vocab-quotient-index.ss"
        "runtime/inference-engine/forward-kernels.ss"
        "runtime/edvm/compositional-serving.ss"
        "runtime/edvm/latent-loop-controller.ss"
        "runtime/edvm/two-sided-spacetime.ss"
+       "runtime/edvm/conformal-spacetime-governor.ss"
+       "runtime/edvm/physical-elastic-moe-slab.ss"
        "std/algorithms/si-plasticity-morphism.ss"]
       ["VOCAB_QUOTIENT_0ULP" "BELLMAN_DFLASH_ALIGNED" "L0_TLB_FENCED"])
 
@@ -256,7 +261,8 @@
         "requirement <'REQ-EDVM-15'> PreemptiveSrfi226MicroQuantumAndZeroCopyHolReq"
         "requirement <'REQ-EDVM-16'> OpenEndedParetoEvolutionAndNoTerminalCeilingReq"
         "requirement <'REQ-EDVM-19'> HolographicContextMoeLookaheadCoRoutingReq"
-        "requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq")
+        "requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq"
+        "requirement <'REQ-EDVM-25'> TwoPhaseLockFreeActorNmEpistemicWaveMeshReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
@@ -269,17 +275,28 @@
           "turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou")
         (lean-proof "BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm"
           "orthogonal_epistemic_stm_commutes_and_preserves_reads"
-          "epoch_fenced_single_flight_promise_sound_and_dominant"))
+          "epoch_fenced_single_flight_promise_sound_and_dominant")
+        (lean-proof "BeyondTransformerEdvm/ConformalSpacetimeAndActorMeshClosureLaw"
+          "runRiskSchedule_conserved"
+          "fail_closed_lossy_with_zero_budget_lossless_gain"
+          "two_phase_parallel_commutes_and_blocks_stale_l0"
+          "nonprefix_actor_mesh_canonical_dedup_strict"
+          "conformal_mesh_selective_recertification"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec"
           "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec"
-          "positiveBeyondTransformerHolographicAdmissionLifecycleTest"))
-      (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
+          "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
+        (quint-model "beyond_transformer_spacetime_mesh_spec"
+          "positiveBeyondTransformerSpacetimeMeshLifecycleTest"))
+      (list
+        (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
+        (cbmc-harness "physical-elastic-moe-slab-c11" "int main"))
       "65" #f
       ["runtime/edvm/micro-quantum-pareto-governor.ss"
        "runtime/edvm/oestm-single-flight.ss"
        "runtime/edvm/holographic-evolution.ss"
+       "runtime/edvm/actor-epistemic-mesh.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

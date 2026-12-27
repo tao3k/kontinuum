@@ -197,6 +197,23 @@ package KontinuumBeyondTransformerEdvm {
              * saturated dense `Everything-is-Transformer` physical cost and energy per epistemic transition. */
     }
 
+    requirement <'REQ-EDVM-24'> ConformalSpacetimeElasticMoeAndHeterogeneousCartridgeReq {
+        doc /* All lossy rate-distortion tiers (spine-preserving MoE sub-depth, Adaptive-K tail pruning,
+             * and OS-coexistent `Q4_Hot -> Q2_EoRA -> Q2_Warm` physical slabs) SHALL share one monotonically
+             * conserved Conformal Risk Ledger (`admitted + remaining == tau_cert`), failing closed to `0-ULP`
+             * exact execution upon budget exhaustion or grammar masks while preserving `0`-risk lossless
+             * `Vocab-Quotient` and rejecting cross-architecture raw KV `E_iso` envelopes in favor of
+             * `LeanPoo`-attested `64B` `E_univ` Lemma Cartridges. */
+    }
+
+    requirement <'REQ-EDVM-25'> TwoPhaseLockFreeActorNmEpistemicWaveMeshReq {
+        doc /* Multi-core `N:M` Actor worker lanes (`HostThreadCap.`, `0` hotpath OS mutexes) SHALL drain
+             * Phase-A wait-free `OESTM` premise transactions prior to Phase-B `L0` Morphism TLB, Single-Flight
+             * `SRFI-226` wave coalescing, and lock-free non-prefix `emuu-canonical-pool` interning so parallel
+             * `N`-lane execution preserves `0-ULP` parity with serial execution (`staleL0Hits == 0`,
+             * `linearDmaDoubleFrees == 0`, `canonicalSlabs < logicalClauseRefs`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -312,6 +329,15 @@ package KontinuumBeyondTransformerEdvm {
         attribute totalPrefixBlocks : Integer;
     }
 
+    part def EdvmConformalSpacetimeAndActorMeshContract {
+        attribute gdnRoCoordDriftFaults : Integer;
+        attribute crossArchIsoLeakFaults : Integer;
+        attribute conformalRiskOverrunFaults : Integer;
+        attribute staleL0HitsAfterDred : Integer;
+        attribute canonicalPhysicalSlabs : Integer;
+        attribute nonprefixLogicalClauseRefs : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -328,6 +354,7 @@ package KontinuumBeyondTransformerEdvm {
         in k : EdvmEmuuKvSubsumptionContract;
         in h : EdvmHolographicAndProofAdmissionContract;
         in f : EdvmFrontierFalsificationContract;
+        in a : EdvmConformalSpacetimeAndActorMeshContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -384,6 +411,11 @@ package KontinuumBeyondTransformerEdvm {
             (f.twoSortCodecCount <= f.pairwiseKvTranslationAdapters) and
             (f.hessianRetractionTaintFaults == 0) and
             (f.risaMidstepUnmaskMisses == 0) and
-            (f.mountedPlusDeltaBlocks <= f.totalPrefixBlocks);
+            (f.mountedPlusDeltaBlocks <= f.totalPrefixBlocks) and
+            (a.gdnRoCoordDriftFaults == 0) and
+            (a.crossArchIsoLeakFaults == 0) and
+            (a.conformalRiskOverrunFaults == 0) and
+            (a.staleL0HitsAfterDred == 0) and
+            (a.canonicalPhysicalSlabs <= a.nonprefixLogicalClauseRefs);
     }
 }

@@ -174,6 +174,10 @@
   (display " (G_Wire=" out) (display (.@ ab live-split-merkle-wire-gain) out) (display ")" out)
   (display "\n  Live Two-Sided Neural Spacetime  " out) (write (.@ ab live-two-sided-spacetime-ok?) out)
   (display " | Tri-Arch Byzantine Cartridge L0  " out) (write (.@ ab live-heterogeneous-cartridge?) out)
+  (display "\n  Live Conformal Elastic Spacetime  " out) (write (.@ ab live-conformal-spacetime-ok?) out)
+  (display " (G_Engine=" out) (display (.@ ab live-conformal-engine-gain) out) (display ")" out)
+  (display " | Live Actor N:M Epistemic Mesh 0-ULP  " out) (write (.@ ab live-actor-nm-mesh-0ulp?) out)
+  (display " (G_Canonical=" out) (display (.@ ab live-actor-canonical-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

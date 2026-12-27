@@ -16,6 +16,7 @@ import QuintProjection.BeyondTransformerEmuuSubsumptionSpec
 import QuintProjection.BeyondTransformerHolographicAdmissionSpec
 import QuintProjection.BeyondTransformerFrontierFalsificationSpec
 import QuintProjection.BeyondTransformerJepaDuplexSpec
+import QuintProjection.BeyondTransformerSpacetimeMeshSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -103,6 +104,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_jepa_duplex_spec.qnt"
       "beyond_transformer_jepa_duplex_positive"
-      (fun _ => BeyondTransformerJepaDuplex.artifact) ]
+      (fun _ => BeyondTransformerJepaDuplex.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_spacetime_mesh_spec.qnt"
+      "beyond_transformer_spacetime_mesh_positive"
+      (fun _ => BeyondTransformerSpacetimeMesh.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

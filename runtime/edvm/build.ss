@@ -26,10 +26,13 @@
         "uma-coexistent-moe-governor"
         "elastic-slab-kernels"
         "physical-elastic-moe-slab"
+        "manifold-block-envelope"
         "manifold-state"
         "forward-manifold"
         "ssm-algebra"
         "ssm-manifold"
         "two-sided-spacetime"
         "cartridge-graduation"
+        "conformal-spacetime-governor"
+        "actor-epistemic-mesh"
         "interface")))

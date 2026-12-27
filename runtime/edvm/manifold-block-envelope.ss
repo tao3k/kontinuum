@@ -1,0 +1,193 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/edvm/manifold-block-envelope
+;;; Feature:   EDVM Manifold Policy Envelope, 128B `still` Telemetry & Outward SGPT/MSB Block Indexer
+;;;
+;;; Extracted from `manifold-state.ss` to preserve strict `< 400 LOC` single-responsibility
+;;; modularity (`EdvmManifoldPolicyProto.`, `edvm-manifold-policy`, `sgpt-head-block-env`,
+;;; outward `[K_min, K_max]` + 4-bit symmetric MSB quantization indexer, and zero-counter telemetry).
+
+(import (only-in :clan/poo/object .def .@ force-object)
+        (only-in :tao3k/kontinuum/std/contracts/rate-distortion
+                 RateDistortionContractMixin.)
+        (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy
+                 ThermodynamicContinuumMixin.)
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32 rope-neox-f32!)
+        :tao3k/kontinuum/std/telemetry/objects)
+
+(export EdvmManifoldPolicyProto.
+        (struct-out edvm-manifold-policy)
+        (struct-out sgpt-head-block-env)
+        make-edvm-manifold-policy-from-proto
+        %clone-sgpt-head-block-env
+        default-edvm-manifold-telemetry-sink
+        %edvm-tel!
+        reset-edvm-manifold-telemetry!
+        edvm-manifold-global-metrics
+        %edvm-vec-l2-norm
+        edvm-encode-head-block-env!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; ── Declarative `DynamicConfig` POO Policy Envelope (Shannon Contract Mixin) ─
+
+(.def (EdvmManifoldPolicyProto. self [RateDistortionContractMixin. ThermodynamicContinuumMixin.])
+  feature-name:           'edvm-sequence-manifold-policy
+  implementation-name:    'shannon-contract-edvm-sequence-manifold
+  zero-ulp-exact?:        #t
+  sink-blocks:            2
+  local-blocks:           2
+  theta-ulp-cutoff:       18.0
+  cegar-enabled?:         #t
+  cegar-score-err-budget: 0.0
+  cegar-margin-factor:    2.25
+  cegar-dominance-floor:  5.0
+  outward-rel-pad:        1.0e-5
+  outward-abs-pad:        1.0e-6
+  canonical-pre-rope?:    #t
+  require-proof-gate?:    #t
+  proof-full-mask:        #b1111
+  proof-dred-touch:       #b0001)
+
+(force-object EdvmManifoldPolicyProto.)
+
+(defstruct edvm-manifold-policy
+  ((sink-blocks            : :fixnum)
+   (local-blocks           : :fixnum)
+   (theta-ulp-cutoff       : :flonum)
+   (cegar-enabled?         : :boolean)
+   (cegar-score-err-budget : :flonum)
+   (cegar-margin-factor    : :flonum)
+   (cegar-dominance-floor  : :flonum)
+   (outward-rel-pad        : :flonum)
+   (outward-abs-pad        : :flonum)
+   (canonical-pre-rope?    : :boolean)
+   (require-proof-gate?    : :boolean)
+   (proof-full-mask        : :integer)
+   (proof-dred-touch       : :integer))
+  transparent: #t
+  final: #t)
+
+(def (make-edvm-manifold-policy-from-proto (proto EdvmManifoldPolicyProto.)) => edvm-manifold-policy
+  (make-edvm-manifold-policy
+    (fxmax 1 (.@ proto sink-blocks)) (fxmax 1 (.@ proto local-blocks))
+    (exact->inexact (.@ proto theta-ulp-cutoff)) (and (.@ proto cegar-enabled?) #t)
+    (exact->inexact (.@ proto cegar-score-err-budget)) (exact->inexact (.@ proto cegar-margin-factor))
+    (exact->inexact (.@ proto cegar-dominance-floor))
+    (exact->inexact (.@ proto outward-rel-pad)) (exact->inexact (.@ proto outward-abs-pad))
+    (and (.@ proto canonical-pre-rope?) #t) (and (.@ proto require-proof-gate?) #t)
+    (.@ proto proof-full-mask) (.@ proto proof-dred-touch)))
+
+;; ── Lock-Free 128B `still` Telemetry Sink (Zero-Counter Invariants) ──────────
+
+(def default-edvm-manifold-telemetry-sink
+  (make-still-telemetry-sink
+    16 '(edvm-sgpt-blocks-skipped edvm-sgpt-page-faults edvm-cegar-msb-certified
+         edvm-cegar-lsb-escalations edvm-dred-excised-tokens edvm-dred-zombie-mounts
+         edvm-zone0-anchor-evictions edvm-proof-admissions edvm-dense-kv-bytes edvm-actual-kv-bytes)))
+
+(def (%edvm-tel! (slot : :fixnum) (delta : :fixnum := 1)) => :void
+  (when (fx> delta 0) (telemetry-sink-record-slot! default-edvm-manifold-telemetry-sink slot delta)) (void))
+
+(def (%edvm-tel-ref (slot : :fixnum)) => :fixnum
+  (let-values (((_c s _mx _lv) (telemetry-sink-read-slot default-edvm-manifold-telemetry-sink slot))) s))
+
+(def (reset-edvm-manifold-telemetry!) => :void
+  (telemetry-sink-reset! default-edvm-manifold-telemetry-sink) (void))
+
+(def (edvm-manifold-global-metrics) => :list
+  (list (cons 'sgpt-blocks-skipped (%edvm-tel-ref 0)) (cons 'sgpt-page-faults (%edvm-tel-ref 1))
+        (cons 'cegar-msb-certified (%edvm-tel-ref 2)) (cons 'cegar-lsb-escalations (%edvm-tel-ref 3))
+        (cons 'dred-excised-tokens (%edvm-tel-ref 4)) (cons 'dred-zombie-mounts (%edvm-tel-ref 5))
+        (cons 'zone0-anchor-evictions (%edvm-tel-ref 6)) (cons 'proof-admissions (%edvm-tel-ref 7))
+        (cons 'dense-kv-bytes (%edvm-tel-ref 8)) (cons 'actual-kv-bytes (%edvm-tel-ref 9))))
+
+;; ── Typed `SGPT + 4-Bit MSB` Block Envelope & Quantization Indexer ───────────
+
+(defstruct sgpt-head-block-env
+  ((populated-mask : :fixnum)
+   (k-min          : :f32vector)
+   (k-max          : :f32vector)
+   (max-k-norm     : :flonum)
+   (msb-k-q4       : :s8vector)
+   (msb-k-scales   : :f32vector)
+   (lsb-k-err-l2   : :f32vector)
+   (msb-v-q4       : :s8vector)
+   (msb-v-scales   : :f32vector))
+  transparent: #t
+  final: #t)
+
+(def (%clone-sgpt-head-block-env (e : sgpt-head-block-env)) => sgpt-head-block-env
+  (using (env e :- sgpt-head-block-env)
+    (make-sgpt-head-block-env
+      env.populated-mask (f32vector-copy env.k-min) (f32vector-copy env.k-max)
+      env.max-k-norm (s8vector-copy env.msb-k-q4) (f32vector-copy env.msb-k-scales)
+      (f32vector-copy env.lsb-k-err-l2) (s8vector-copy env.msb-v-q4) (f32vector-copy env.msb-v-scales))))
+
+(def (%edvm-vec-l2-norm (v : :f32vector) (off : :fixnum) (n : :fixnum)) => :flonum
+  (flsqrt (flmax 0.0 (dot-f32 v off v off n))))
+
+(def (%quantize-q4-into! (src : :f32vector) (soff : :fixnum)
+                         (dst-q4 : :s8vector) (doff : :fixnum) (hd : :fixnum))
+  (let lp-max ((d 0) (amax 0.0))
+    (if (fx>= d hd)
+      (let ((sc (if (fl> amax 1.0e-12) (fl/ amax 7.0) 0.0)))
+        (let lp-q ((i 0) (err-sq 0.0))
+          (if (fx>= i hd)
+            (values sc (flsqrt err-sq))
+            (let* ((v    (f32vector-ref src (fx+ soff i)))
+                   (qi   (if (fl> sc 0.0)
+                           (fxmin 7 (fxmax -7 (inexact->exact (flround (fl/ v sc))))) 0))
+                   (diff (fl- v (fl* (exact->inexact qi) sc))))
+              (s8vector-set! dst-q4 (fx+ doff i) qi)
+              (lp-q (fx+ i 1) (fl+ err-sq (fl* diff diff)))))))
+      (let ((av (flabs (f32vector-ref src (fx+ soff d)))))
+        (lp-max (fx+ d 1) (if (fl> av amax) av amax))))))
+
+(def (edvm-encode-head-block-env! (layer-envs : :vector) (pol : edvm-manifold-policy)
+                                  (lslot : :fixnum) (bi : :fixnum) (si : :fixnum)
+                                  (tpb : :fixnum) (nkv : :fixnum) (hd : :fixnum)
+                                  (k-canon : :f32vector) (v-vec : :f32vector)
+                                  (p-ingest : :fixnum) (rtheta : :flonum))
+  => :void
+  (using (p pol :- edvm-manifold-policy)
+    (let* ((ht    (vector-ref layer-envs lslot))
+           (k-rot (f32vector-copy k-canon))
+           (sbit  (fxarithmetic-shift-left 1 si)))
+      (let klp ((h 0))
+        (when (fx< h nkv)
+          (let ((off (fx* h hd)))
+            (when p.canonical-pre-rope?
+              (rope-neox-f32! k-rot off k-rot off hd p-ingest rtheta))
+            (let* ((key (fx+ (fx* bi nkv) h))
+                   (env (or (hash-ref ht key #f)
+                            (let ((ne (make-sgpt-head-block-env
+                                        0 (make-f32vector hd +inf.0) (make-f32vector hd -inf.0) 0.0
+                                        (make-s8vector (fx* tpb hd) 0) (make-f32vector tpb 0.0)
+                                        (make-f32vector tpb 0.0) (make-s8vector (fx* tpb hd) 0)
+                                        (make-f32vector tpb 0.0))))
+                              (hash-put! ht key ne) ne))))
+              (using (e env :- sgpt-head-block-env)
+                (set! e.populated-mask (fxior e.populated-mask sbit))
+                (let ((kn (fl+ (fl* (%edvm-vec-l2-norm k-canon off hd) (fl+ 1.0 p.outward-rel-pad))
+                               p.outward-abs-pad)))
+                  (when (fl> kn e.max-k-norm) (set! e.max-k-norm kn)))
+                (let dlp ((d 0))
+                  (when (fx< d hd)
+                    (let* ((kv  (f32vector-ref k-rot (fx+ off d)))
+                           (pad (fl+ (fl* (flabs kv) p.outward-rel-pad) p.outward-abs-pad))
+                           (lo  (fl- kv pad)) (hi  (fl+ kv pad)))
+                      (when (fl< lo (f32vector-ref e.k-min d)) (f32vector-set! e.k-min d lo))
+                      (when (fl> hi (f32vector-ref e.k-max d)) (f32vector-set! e.k-max d hi)))
+                    (dlp (fx+ d 1))))
+                (let ((qoff (fx* si hd)))
+                  (let-values (((ksc kerr) (%quantize-q4-into! k-rot off e.msb-k-q4 qoff hd))
+                               ((vsc _ver) (%quantize-q4-into! v-vec off e.msb-v-q4 qoff hd)))
+                    (f32vector-set! e.msb-k-scales si ksc)
+                    (f32vector-set! e.lsb-k-err-l2 si
+                                    (fl+ (fl* kerr (fl+ 1.0 p.outward-rel-pad)) p.outward-abs-pad))
+                    (f32vector-set! e.msb-v-scales si vsc))))))
+          (klp (fx+ h 1))))))
+  (void))

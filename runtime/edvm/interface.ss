@@ -38,7 +38,9 @@
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.)
         (prefix-in "two-sided-spacetime.ss" tsp.)
-        (prefix-in "cartridge-graduation.ss" cgr.))
+        (prefix-in "cartridge-graduation.ss" cgr.)
+        (prefix-in "conformal-spacetime-governor.ss" csg.)
+        (prefix-in "actor-epistemic-mesh.ss" aem.))
 
 (export Edvm)
 
@@ -64,6 +66,8 @@
           kontinuum.cap.physical-elastic-moe-slab
           kontinuum.cap.two-sided-neural-spacetime
           kontinuum.cap.heterogeneous-cartridge-graduation
+          kontinuum.cap.conformal-spacetime-elastic-governor
+          kontinuum.cap.actor-nm-epistemic-wave-mesh
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.assurance.conformal-risk-semiring)
   core:
@@ -302,5 +306,23 @@
           edvm-revoke-graduated-clause-dred!
           edvm-recertify-spacetime-cartridge-policy!
           cartridge-graduation-metrics
-          reset-cartridge-graduation-metrics!)))
+          reset-cartridge-graduation-metrics!)
+        (export-impl-slots csg.
+          EdvmConformalSpacetimeGovernorProto.
+          conformal-spacetime-metrics
+          reset-conformal-spacetime-metrics!
+          create-conformal-spacetime-governor
+          conformal-spacetime-reset-ledger!
+          conformal-spacetime-ledger-conserved?
+          conformal-spacetime-audit-base-core-invariance
+          conformal-spacetime-admit-lossy-stage!
+          conformal-spacetime-step-wave!
+          conformal-spacetime-recertify-policy!)
+        (export-impl-slots aem.
+          EdvmActorEpistemicMeshProto.
+          actor-epistemic-mesh-metrics
+          reset-actor-epistemic-mesh-metrics!
+          make-actor-epistemic-task-spec
+          edvm-run-actor-epistemic-mesh!
+          edvm-verify-actor-mesh-vs-serial-0ulp!)))
   features: (.o))
