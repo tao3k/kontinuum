@@ -45,4 +45,5 @@
         "self-accelerating-session"
         "federated-async-refinement-mesh"
         "jepa-actor-lookahead-mesh"
+        "jepa-crystal-federation"
         "interface")))

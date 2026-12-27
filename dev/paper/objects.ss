@@ -193,6 +193,9 @@
   (display " (G_HJEPA=" out) (display (.@ ab live-hjepa-hierarchy-gain) out) (display ")" out)
   (display " | Actor JEPA Mesh 0-ULP  " out) (write (.@ ab live-jepa-actor-mesh-0ulp?) out)
   (display " (G_JMesh=" out) (display (.@ ab live-jepa-actor-layer-gain) out) (display ")" out)
+  (display "\n  Live JEPA Speculative Cascade  " out) (write (.@ ab live-jepa-spec-cascade-ok?) out)
+  (display " (G_JSpec=" out) (display (.@ ab live-jepa-spec-verify-gain) out) (display ")" out)
+  (display " | Heterogeneous 0-Wave Crystal Fed  " out) (write (.@ ab live-jepa-crystal-federation-ok?) out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

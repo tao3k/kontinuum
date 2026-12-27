@@ -16,6 +16,8 @@
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
         :tao3k/kontinuum/runtime/jepa/duplex-provenance
+        :tao3k/kontinuum/runtime/jepa/action-rollout-planner
+        :tao3k/kontinuum/runtime/jepa/speculative-draft-quotient
         :tao3k/kontinuum/runtime/edvm/oestm-single-flight
         :tao3k/kontinuum/runtime/edvm/canonical-cut-migration
         :tao3k/kontinuum/runtime/edvm/sgpt-plasticity
@@ -29,7 +31,8 @@
         :tao3k/kontinuum/runtime/edvm/actor-epistemic-mesh
         :tao3k/kontinuum/runtime/edvm/duplex-epistemic-director
         :tao3k/kontinuum/runtime/edvm/self-accelerating-session
-        :tao3k/kontinuum/runtime/edvm/federated-async-refinement-mesh)
+        :tao3k/kontinuum/runtime/edvm/federated-async-refinement-mesh
+        :tao3k/kontinuum/runtime/edvm/jepa-crystal-federation)
 
 (export run-live-self-accelerating-and-federated-refinement-crucible)
 
@@ -39,7 +42,9 @@
   (let* ((dcap  (make-hermetic-host-block-device-capability))
          (obl5  (leanpoo-make-u64-table '(#b00001 #b00010 #b00100 #b01000 #b10000)))
          (sas-ok? #f) (sas-gain 1.0)
-         (frm-ok? #f) (mse-drop-pct 0.0))
+         (frm-ok? #f) (mse-drop-pct 0.0)
+         (jspec-ok? #f) (jspec-gain 1.0)
+         (jcryst-ok? #f))
     ;; 1. Live Self-Accelerating Multi-Turn Epistemic Session (`Explore -> Crystallize -> 0-Wave L0`)
     (let* ((nl 4) (hdim 32) (moed 16) (nexp 6) (vsz 128)
            (m     (model-create-hybrid-ssm nl hdim 4 2 1 2 4 4 4 "SGSG" nexp 2 moed 0 vsz 4 20261281))
@@ -211,4 +216,89 @@
       (for-each emmu-seq-release-all! (list sq-s sq-d sq-p))
       (emmu-arena-destroy! ar-s) (emmu-arena-destroy! ar-d)
       (for-each model-destroy! (list m m-gqa m-mla m-byz)))
-    (values sas-ok? sas-gain frm-ok? mse-drop-pct)))
+    ;; 3. Live JEPA Speculative Draft Quotient Cascade & Heterogeneous `0`-Warmup-Wave Crystal Federation
+    (let* ((nl 4) (hdim 32) (vsz 96)
+           (m-s   (model-create-hybrid-ssm nl hdim 4 2 1 2 4 4 4 "SGSG" 6 2 16 0 vsz 4 20261331))
+           (m-g   (model-create-gqa-moe 3 24 4 2 1 4 2 16 0 80 4 20261332))
+           (lmh   (model-prop m-s 'lm-head))
+           (_cal  (let lp ((i 0))
+                    (when (fx< i (fx* vsz hdim))
+                      (let ((row (fxquotient i hdim)))
+                        (f32vector-set! lmh i
+                          (cond ((fx= row 5) (fl* 4.0 (flabs (f32vector-ref lmh i))))
+                                ((fx< row 16) (fl* 0.5 (f32vector-ref lmh i)))
+                                (else (fl* 0.05 (f32vector-ref lmh i))))))
+                      (lp (fx+ i 1)))))
+           (_vq   (model-attach-vocab-quotient! m-s '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) 16))
+           (ar-s  (emmu-arena-create 24 (max 1024 (model-kv-block-bytes m-s))))
+           (ar-g  (emmu-arena-create 16 (max 1024 (model-kv-block-bytes m-g))))
+           (sq1   (emmu-seq-create ar-s 8)) (sq2 (emmu-seq-create ar-s 8)) (sqp (emmu-seq-create ar-s 8))
+           (sqg1  (emmu-seq-create ar-g 8)) (sqg2 (emmu-seq-create ar-g 8))
+           (mf-s  (create-edvm-seq-manifold 24 nl)) (mf-g (create-edvm-seq-manifold 24 3))
+           (sg-s  (sgpt-plasticity-runtime-create hdim 4)) (sg-g (sgpt-plasticity-runtime-create 24 4))
+           (peng  (create-jepa-ascent-provenance-engine))
+           (jrt-s (create-jepa-world-runtime hdim 4 provenance-engine: peng))
+           (jrt-g (create-jepa-world-runtime 24 4))
+           (za0   (jepa-world-project-latent jrt-s (make-f32vector hdim 0.35)))
+           (zb0   (jepa-world-project-latent jrt-s (let ((v (make-f32vector hdim -0.25))) (f32vector-set! v 0 0.8) v)))
+           (za1   (jepa-world-predict-next-latent jrt-s za0 7))
+           (zb1   (jepa-world-predict-next-latent jrt-s zb0 11))
+           (zoff  (let ((v (make-f32vector hdim 0.0)))
+                    (let lp ((i 0)) (when (fx< i hdim) (f32vector-set! v i (fl- 0.0 (f32vector-ref za1 i))) (lp (fx+ i 1)))) v))
+           (mkb   (lambda (id tk anc d1 cm)
+                    (make-jepa-draft-branch-spec
+                      id tk anc #f cm 0
+                      (list (make-jepa-draft-step-probe (fx+ tk 1) (if (fx= cm #b01) 7 11) d1 180 8 #f 0)
+                            (make-jepa-draft-step-probe (fx+ tk 2) 19 zoff 180 8 #f 0)
+                            (make-jepa-draft-step-probe (fx+ tk 3) 23 zoff 180 8 #f 0)))))
+           (qrcpt (jepa-coalesce-speculative-draft-branches!
+                    jrt-s (list (mkb 'sb0 10 za0 za1 #b01) (mkb 'sb1 11 za0 za1 #b01)
+                                (mkb 'sb2 12 za0 za1 #b01) (mkb 'sb3 13 za0 za1 #b01)
+                                (mkb 'sb4 20 zb0 zb1 #b10) (mkb 'sb5 21 zb0 zb1 #b10))
+                    (lambda (b v) (cons (jepa-draft-branch-spec-branch-id b)
+                                        (jepa-draft-trajectory-verdict-surviving-draft-len v))))))
+      (set! jspec-gain (jepa-speculative-cascade-receipt-shannon-verify-row-gain qrcpt))
+      (set! jspec-ok? (and (fx= (jepa-speculative-cascade-receipt-quotient-leader-waves qrcpt) 2)
+                           (fx= (jepa-speculative-cascade-receipt-jepa-verify-rows qrcpt) 4)
+                           (fl>= jspec-gain 6.0)))
+      (with-host-block-device-capability dcap
+        (lambda ()
+          (let* ((tx-f  (epistemic-federation-runtime-create 6101 1 vsz 3344 eps-hw-milli: 8))
+                 (rx-f  (epistemic-federation-runtime-create 6202 2 80 3344 sgpt-runtime: sg-g eps-hw-milli: 8))
+                 (dir-s (create-duplex-epistemic-director
+                          jrt-s (create-conformal-spacetime-governor tau-cert-mnats: 160) mf-s))
+                 (dir-g (create-duplex-epistemic-director
+                          jrt-g (create-conformal-spacetime-governor tau-cert-mnats: 160) mf-g))
+                 (ss-s  (create-self-accelerating-session dir-s sg-s))
+                 (ss-g  (create-self-accelerating-session dir-g sg-g))
+                 (mks   (lambda (ac) (make-jepa-action-step-spec ac ClickDesktopTargetAction. 'authenticated-user-intent #t 0 10 190 #t '())))
+                 (mc    (list (make-jepa-candidate-action-plan 'pm #f #b01 (list (mks 7) (mks 11)))))
+                 (nc    (list (make-jepa-candidate-action-plan 'pn #f #b01 (list (mks 7)))))
+                 (zg    (jepa-world-predict-next-latent jrt-s za1 11)))
+            (for-each (lambda (s) (attach-edvm-manifold! s mf-s)) (list sq1 sq2))
+            (for-each (lambda (s) (attach-edvm-manifold! s mf-g)) (list sqg1 sqg2))
+            (duplex-director-register-peer-revocation-hook!
+              dir-s (lambda (cid) (self-accelerating-session-retract-premise! ss-g cid)))
+            (let* ((_h1  (edvm-step-hjepa-self-accelerating-session! ss-s m-s sq1 0 4 'paper-cryst za0 zg mc nc premise-clause: 5))
+                   (h2   (edvm-step-hjepa-self-accelerating-session! ss-s m-s sq2 0 4 'paper-cryst za0 zg mc nc premise-clause: 5))
+                   (cap  (hjepa-self-accelerating-turn-receipt-exported-capsule h2))
+                   (lns  (hjepa-self-accelerating-turn-receipt-universal-fwht-lanes h2))
+                   (fw   (edvm-federate-jepa-subgoal-crystal-to-peer!
+                           m-s sqp jrt-s tx-f cap ss-g m-g sqg1 rx-f 'paper-gqa-peer
+                           pos: 0 tok: 4 observed-diff-milli: 6 certified-margin-milli: 40))
+                   (pt1  (self-accelerating-session-step! ss-g m-g sqg1 0 4 'paper-cryst lns premise-clause: 5))
+                   (_rv  (self-accelerating-session-retract-premise! ss-s 5))
+                   (pt2  (self-accelerating-session-step! ss-g m-g sqg2 0 4 'paper-cryst lns premise-clause: 5)))
+              (let-values (((rec-ok? _p _c) (edvm-recertify-jepa-crystal-federation-policy! obl5 140)))
+                (set! jcryst-ok?
+                  (and rec-ok?
+                       (jepa-peer-crystal-federation-receipt-mounted-zero-wave? fw)
+                       (eq? (self-accelerating-turn-receipt-phase pt1) 'zero-wave-l0-hit)
+                       (fx= (self-accelerating-turn-receipt-neural-layers-woken pt1) 0)
+                       (eq? (self-accelerating-turn-receipt-phase pt2) 'decrystallized-dred-fallback)
+                       (fx= (self-accelerating-turn-receipt-stale-l0-hits pt2) 0)))))
+            (for-each epistemic-federation-runtime-close! (list tx-f rx-f)))))
+      (for-each emmu-seq-release-all! (list sq1 sq2 sqp sqg1 sqg2))
+      (emmu-arena-destroy! ar-s) (emmu-arena-destroy! ar-g)
+      (model-destroy! m-s) (model-destroy! m-g))
+    (values sas-ok? sas-gain frm-ok? mse-drop-pct jspec-ok? jspec-gain jcryst-ok?)))

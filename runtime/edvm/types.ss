@@ -4,15 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/types
 ;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
-;;;
-;;; Single unified top-level Runtime module consolidating ALL Beyond-Transformer
-;;; EDVM runtime mechanisms (peer to `Runtime.EmmuKv`, `Runtime.Wavefront`,
-;;; `Runtime.Continuation`, `Runtime.EpistemicCollapse`, `Runtime.Residency`):
-;;;   1. Conformal Risk-Semiring `<think>` Convergence & Spin-Loop (`VCV = 0`) Folding (`WY-Fold`),
-;;;   2. Compact `<= 2048 B` Condensed Lemma Capsules for `eMMU-KV` persistence,
-;;;   3. Margin-Certified Adaptive Depth Exit (`REQ-MCDE-1..4`) admission contracts.
-;;;
-;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, strongly typed.
+;;; Strictly `< 400` LOC, ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes.
 
 (import (only-in :clan/poo/object .cc object?)
         (only-in :clan/poo/type define-type Type. Function. Record Bool List String Symbol)
@@ -66,23 +58,12 @@
   final: #t
   id: tao3k/kontinuum/runtime/edvm#verdict)
 
-(define-type (BeyondTransformerPolicyType @ Type.)
-  .element?: beyond-transformer-policy?)
-
-(define-type (BeyondTransformerLemmaCapsuleType @ Type.)
-  .element?: beyond-transformer-lemma-capsule?)
-
-(define-type (BeyondTransformerSessionType @ Type.)
-  .element?: beyond-transformer-session?)
-
-(define-type (BeyondTransformerVerdictType @ Type.)
-  .element?: beyond-transformer-verdict?)
-
-(define-type (BeyondTransformerProcedureType @ Type.)
-  .element?: procedure?)
-
-(define-type (EdvmProtoObjectType @ Type.)
-  .element?: object?)
+(define-type (BeyondTransformerPolicyType @ Type.) .element?: beyond-transformer-policy?)
+(define-type (BeyondTransformerLemmaCapsuleType @ Type.) .element?: beyond-transformer-lemma-capsule?)
+(define-type (BeyondTransformerSessionType @ Type.) .element?: beyond-transformer-session?)
+(define-type (BeyondTransformerVerdictType @ Type.) .element?: beyond-transformer-verdict?)
+(define-type (BeyondTransformerProcedureType @ Type.) .element?: procedure?)
+(define-type (EdvmProtoObjectType @ Type.) .element?: object?)
 
 (define-type EdvmScopeType
   (.cc (Record bt-think-fold-admissible?:
@@ -371,7 +352,13 @@
                make-jepa-actor-epistemic-task-spec:         [BeyondTransformerProcedureType]
                edvm-run-jepa-actor-quotient-mesh!:          [BeyondTransformerProcedureType]
                edvm-verify-jepa-actor-mesh-vs-serial-0ulp!: [BeyondTransformerProcedureType]
-               edvm-stage-hjepa-moe-lookahead-and-step!:    [BeyondTransformerProcedureType])
+               edvm-stage-hjepa-moe-lookahead-and-step!:    [BeyondTransformerProcedureType]
+               EdvmJepaCrystalFederationProto.:             [EdvmProtoObjectType]
+               jepa-crystal-federation-metrics:             [BeyondTransformerProcedureType]
+               reset-jepa-crystal-federation-metrics!:      [BeyondTransformerProcedureType]
+               edvm-step-hjepa-self-accelerating-session!:  [BeyondTransformerProcedureType]
+               edvm-federate-jepa-subgoal-crystal-to-peer!: [BeyondTransformerProcedureType]
+               edvm-recertify-jepa-crystal-federation-policy!: [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

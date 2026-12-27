@@ -15,6 +15,7 @@
         "self-spec-coalesced"
         "spec-wave-cascade"
         "spec-batch"
+        "jepa-speculative-cascade"
         "types"
         "objects"
         "interface")))

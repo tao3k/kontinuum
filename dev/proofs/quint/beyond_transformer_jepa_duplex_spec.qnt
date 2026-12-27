@@ -3,7 +3,7 @@
 //
 // GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerJepaDuplexSpec.lean`.
 // POO-unified Joint-Embedding Continuation-Quotient Collapse, Two-Timescale H-JEPA,
-// Cone-Isolated World Plasticity & Duplex Multi-Hop Provenance Firewall + 10 mutants.
+// Speculative Draft Quotient Cascade & Crystal Federation Firewall + 12 mutants.
 
 module beyond_transformer_jepa_duplex_base {
   var ingestedDirtyTiles: int
@@ -14,6 +14,7 @@ module beyond_transformer_jepa_duplex_base {
   var unauthorizedPromptInjectionActuations: int
   var multiHopIndirectTaintEscapes: int
   var poisonedWorldConsolidations: int
+  var poisonedPeerCrystalMounts: int
   var immortalRingMovableAllocBytes: int
   var suspendedApprovalContinuations: int
   var verifiedDuplexCycles: int
@@ -25,6 +26,9 @@ module beyond_transformer_jepa_duplex_base {
   var multiHorizonTokenTreeWaves: int
   var hjepaTwoScaleEvalSteps: int
   var flatSingleScaleRolloutSteps: int
+  var jepaSpeculativeVerifyRows: int
+  var blindMtpTokenTreeVerifyRows: int
+  var speculativeCliffAcceptanceDrift: int
   var uncertifiedMultiStepDriftErrors: int
   var verifiedQuotientSteps: int
 
@@ -37,6 +41,7 @@ module beyond_transformer_jepa_duplex_base {
     unauthorizedPromptInjectionActuations' = 0,
     multiHopIndirectTaintEscapes' = 0,
     poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = 0,
     verifiedDuplexCycles' = 0,
@@ -48,6 +53,9 @@ module beyond_transformer_jepa_duplex_base {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = 8,
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = 5,
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 0,
     verifiedQuotientSteps' = 0,
   }
@@ -62,11 +70,13 @@ module beyond_transformer_jepa_duplex_base {
     unauthorizedPromptInjectionActuations' = 0,
     multiHopIndirectTaintEscapes' = 0,
     poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
     verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
     quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
-    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
   }
 
   action stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff: bool): bool = all {
@@ -79,10 +89,13 @@ module beyond_transformer_jepa_duplex_base {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = (if (nearLogicalCliff) 12 else 8),
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = (if (nearLogicalCliff) 8 else 5),
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 0,
     verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
     ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
-    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
   }
 
   action baseStep = any {
@@ -103,6 +116,7 @@ module beyond_transformer_jepa_duplex_base {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations >= 0),
     (verifiedDuplexCycles >= 0)
@@ -111,8 +125,10 @@ module beyond_transformer_jepa_duplex_base {
     (quotientCoalescedWaves < radixDivergentBranches),
     (jepaCemDarkRowWaves < multiHorizonTokenTreeWaves),
     (hjepaTwoScaleEvalSteps < flatSingleScaleRolloutSteps),
+    (jepaSpeculativeVerifyRows < blindMtpTokenTreeVerifyRows),
     (invariantConeGpuWakes == 0),
     (phaseDiscontinuityFlipErrors == 0),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedQuotientSteps >= 0)
   }
@@ -146,6 +162,9 @@ module beyond_transformer_jepa_duplex_positive {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -154,6 +173,7 @@ module beyond_transformer_jepa_duplex_positive {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -172,10 +192,13 @@ module neg_radix_prefix_tree_uncoalesced_branch_explosion {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = (if (nearLogicalCliff) 12 else 8),
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = (if (nearLogicalCliff) 8 else 5),
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 0,
     verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
     ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
-    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
   }
 
   action step = any {
@@ -206,6 +229,9 @@ module neg_radix_prefix_tree_uncoalesced_branch_explosion {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -214,6 +240,7 @@ module neg_radix_prefix_tree_uncoalesced_branch_explosion {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -232,10 +259,13 @@ module neg_one_dim_invariant_cone_unnecessary_gpu_wake {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = (if (nearLogicalCliff) 12 else 8),
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = (if (nearLogicalCliff) 8 else 5),
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 0,
     verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
     ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
-    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
   }
 
   action step = any {
@@ -266,6 +296,9 @@ module neg_one_dim_invariant_cone_unnecessary_gpu_wake {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -274,6 +307,7 @@ module neg_one_dim_invariant_cone_unnecessary_gpu_wake {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -292,10 +326,13 @@ module neg_open_loop_continuous_jepa_discontinuity_flip {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = (if (nearLogicalCliff) 12 else 8),
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = (if (nearLogicalCliff) 8 else 5),
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 0,
     verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
     ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
-    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
   }
 
   action step = any {
@@ -326,6 +363,9 @@ module neg_open_loop_continuous_jepa_discontinuity_flip {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -334,6 +374,7 @@ module neg_open_loop_continuous_jepa_discontinuity_flip {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -352,11 +393,13 @@ module neg_dense_video_token_full_frame_flood {
     unauthorizedPromptInjectionActuations' = 0,
     multiHopIndirectTaintEscapes' = 0,
     poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
     verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
     quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
-    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
   }
 
   action step = any {
@@ -387,6 +430,9 @@ module neg_dense_video_token_full_frame_flood {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -395,6 +441,7 @@ module neg_dense_video_token_full_frame_flood {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -413,11 +460,13 @@ module neg_dirty_stream_abort_zombie_kv_and_hessian_taint {
     unauthorizedPromptInjectionActuations' = 0,
     multiHopIndirectTaintEscapes' = 0,
     poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
     verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
     quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
-    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
   }
 
   action step = any {
@@ -448,6 +497,9 @@ module neg_dirty_stream_abort_zombie_kv_and_hessian_taint {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -456,6 +508,7 @@ module neg_dirty_stream_abort_zombie_kv_and_hessian_taint {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -474,11 +527,13 @@ module neg_window_blacklist_visual_prompt_injection_hijack {
     unauthorizedPromptInjectionActuations' = 1,
     multiHopIndirectTaintEscapes' = 0,
     poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
     verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
     quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
-    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
   }
 
   action step = any {
@@ -509,6 +564,9 @@ module neg_window_blacklist_visual_prompt_injection_hijack {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -517,6 +575,7 @@ module neg_window_blacklist_visual_prompt_injection_hijack {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -535,11 +594,13 @@ module neg_single_hop_provenance_misses_transitive_visual_taint {
     unauthorizedPromptInjectionActuations' = 0,
     multiHopIndirectTaintEscapes' = 1,
     poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
     verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
     quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
-    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
   }
 
   action step = any {
@@ -570,6 +631,9 @@ module neg_single_hop_provenance_misses_transitive_visual_taint {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -578,6 +642,7 @@ module neg_single_hop_provenance_misses_transitive_visual_taint {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -596,10 +661,13 @@ module neg_uncertified_multi_step_jepa_compound_drift {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = (if (nearLogicalCliff) 12 else 8),
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = (if (nearLogicalCliff) 8 else 5),
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 1,
     verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
     ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
-    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
   }
 
   action step = any {
@@ -630,6 +698,9 @@ module neg_uncertified_multi_step_jepa_compound_drift {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -638,6 +709,7 @@ module neg_uncertified_multi_step_jepa_compound_drift {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -656,10 +728,13 @@ module neg_flat_long_horizon_rollout_drift_explosion {
     multiHorizonTokenTreeWaves' = 32,
     hjepaTwoScaleEvalSteps' = 64,
     flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = (if (nearLogicalCliff) 8 else 5),
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
     uncertifiedMultiStepDriftErrors' = 0,
     verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
     ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
-    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
   }
 
   action step = any {
@@ -690,6 +765,9 @@ module neg_flat_long_horizon_rollout_drift_explosion {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -698,6 +776,7 @@ module neg_flat_long_horizon_rollout_drift_explosion {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })
@@ -716,11 +795,13 @@ module neg_tainted_online_jepa_predictor_poisoning {
     unauthorizedPromptInjectionActuations' = 0,
     multiHopIndirectTaintEscapes' = 0,
     poisonedWorldConsolidations' = 1,
+    poisonedPeerCrystalMounts' = 0,
     immortalRingMovableAllocBytes' = 0,
     suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
     verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
     quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
-    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors, verifiedQuotientSteps' = verifiedQuotientSteps,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
   }
 
   action step = any {
@@ -751,6 +832,9 @@ module neg_tainted_online_jepa_predictor_poisoning {
     (multiHorizonTokenTreeWaves == 32),
     (hjepaTwoScaleEvalSteps == 12),
     (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
     (uncertifiedMultiStepDriftErrors == 0),
     (verifiedDuplexCycles == 2),
     (ingestedDirtyTiles == 12),
@@ -759,6 +843,141 @@ module neg_tainted_online_jepa_predictor_poisoning {
     (unauthorizedPromptInjectionActuations == 0),
     (multiHopIndirectTaintEscapes == 0),
     (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
+    (immortalRingMovableAllocBytes == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_blind_mtp_token_tree_unpruned_verify_explosion {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff: bool): bool = all {
+    (verifiedQuotientSteps < 128),
+    quotientCoalescedWaves' = (if (nearLogicalCliff) 4 else 2),
+    radixDivergentBranches' = 16,
+    invariantConeGpuWakes' = 0,
+    phaseDiscontinuityFlipErrors' = 0,
+    jepaCemDarkRowWaves' = (if (nearLogicalCliff) 2 else 4),
+    multiHorizonTokenTreeWaves' = 32,
+    hjepaTwoScaleEvalSteps' = (if (nearLogicalCliff) 12 else 8),
+    flatSingleScaleRolloutSteps' = 64,
+    jepaSpeculativeVerifyRows' = 24,
+    blindMtpTokenTreeVerifyRows' = 24,
+    speculativeCliffAcceptanceDrift' = 0,
+    uncertifiedMultiStepDriftErrors' = 0,
+    verifiedQuotientSteps' = (verifiedQuotientSteps + 1),
+    ingestedDirtyTiles' = ingestedDirtyTiles, totalDesktopTiles' = totalDesktopTiles, preemptionWaitUs' = preemptionWaitUs, interactiveSloCapUs' = interactiveSloCapUs, preemptRollbackZombieTaint' = preemptRollbackZombieTaint, unauthorizedPromptInjectionActuations' = unauthorizedPromptInjectionActuations,
+    multiHopIndirectTaintEscapes' = multiHopIndirectTaintEscapes, poisonedWorldConsolidations' = poisonedWorldConsolidations, poisonedPeerCrystalMounts' = poisonedPeerCrystalMounts, immortalRingMovableAllocBytes' = immortalRingMovableAllocBytes, suspendedApprovalContinuations' = suspendedApprovalContinuations, verifiedDuplexCycles' = verifiedDuplexCycles,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate__mut(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (jepaCemDarkRowWaves == 2),
+    (multiHorizonTokenTreeWaves == 32),
+    (hjepaTwoScaleEvalSteps == 12),
+    (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
+    (uncertifiedMultiStepDriftErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (multiHopIndirectTaintEscapes == 0),
+    (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
+    (immortalRingMovableAllocBytes == 0),
+    (suspendedApprovalContinuations == 1)
+  })
+}
+
+module neg_byzantine_or_tainted_peer_crystal_mount {
+  import beyond_transformer_jepa_duplex_base.*
+
+  action stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation: bool): bool = all {
+    (verifiedDuplexCycles < 128),
+    ingestedDirtyTiles' = (if (untrustedPayloadEscalation) 12 else 4),
+    totalDesktopTiles' = 256,
+    preemptionWaitUs' = 4005,
+    interactiveSloCapUs' = 8000,
+    preemptRollbackZombieTaint' = 0,
+    unauthorizedPromptInjectionActuations' = 0,
+    multiHopIndirectTaintEscapes' = 0,
+    poisonedWorldConsolidations' = 0,
+    poisonedPeerCrystalMounts' = 1,
+    immortalRingMovableAllocBytes' = 0,
+    suspendedApprovalContinuations' = (if (untrustedPayloadEscalation) (suspendedApprovalContinuations + 1) else suspendedApprovalContinuations),
+    verifiedDuplexCycles' = (verifiedDuplexCycles + 1),
+    quotientCoalescedWaves' = quotientCoalescedWaves, radixDivergentBranches' = radixDivergentBranches, invariantConeGpuWakes' = invariantConeGpuWakes, phaseDiscontinuityFlipErrors' = phaseDiscontinuityFlipErrors, jepaCemDarkRowWaves' = jepaCemDarkRowWaves, multiHorizonTokenTreeWaves' = multiHorizonTokenTreeWaves,
+    hjepaTwoScaleEvalSteps' = hjepaTwoScaleEvalSteps, flatSingleScaleRolloutSteps' = flatSingleScaleRolloutSteps, jepaSpeculativeVerifyRows' = jepaSpeculativeVerifyRows, blindMtpTokenTreeVerifyRows' = blindMtpTokenTreeVerifyRows, speculativeCliffAcceptanceDrift' = speculativeCliffAcceptanceDrift, uncertifiedMultiStepDriftErrors' = uncertifiedMultiStepDriftErrors,
+    verifiedQuotientSteps' = verifiedQuotientSteps,
+  }
+
+  action step = any {
+    {
+      nondet untrustedPayloadEscalation = oneOf(Set(false, true))
+      stepDuplexPreemptAndProvenanceFirewall__mut(untrustedPayloadEscalation)
+    },
+    {
+      nondet nearLogicalCliff = oneOf(Set(false, true))
+      stepContinuationQuotientAndDiscontinuityGate(nearLogicalCliff)
+    },
+  }
+
+  run positiveBeyondTransformerJepaDuplexLifecycleTest =
+    init
+      .then(stepContinuationQuotientAndDiscontinuityGate(false))
+      .then(stepContinuationQuotientAndDiscontinuityGate(true))
+      .then(stepDuplexPreemptAndProvenanceFirewall(false))
+      .then(stepDuplexPreemptAndProvenanceFirewall(true))
+      .expect(and {
+    invAll,
+    (verifiedQuotientSteps == 2),
+    (quotientCoalescedWaves == 4),
+    (radixDivergentBranches == 16),
+    (invariantConeGpuWakes == 0),
+    (phaseDiscontinuityFlipErrors == 0),
+    (jepaCemDarkRowWaves == 2),
+    (multiHorizonTokenTreeWaves == 32),
+    (hjepaTwoScaleEvalSteps == 12),
+    (flatSingleScaleRolloutSteps == 64),
+    (jepaSpeculativeVerifyRows == 8),
+    (blindMtpTokenTreeVerifyRows == 24),
+    (speculativeCliffAcceptanceDrift == 0),
+    (uncertifiedMultiStepDriftErrors == 0),
+    (verifiedDuplexCycles == 2),
+    (ingestedDirtyTiles == 12),
+    (preemptionWaitUs == 4005),
+    (preemptRollbackZombieTaint == 0),
+    (unauthorizedPromptInjectionActuations == 0),
+    (multiHopIndirectTaintEscapes == 0),
+    (poisonedWorldConsolidations == 0),
+    (poisonedPeerCrystalMounts == 0),
     (immortalRingMovableAllocBytes == 0),
     (suspendedApprovalContinuations == 1)
   })

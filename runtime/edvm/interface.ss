@@ -4,18 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/interface
 ;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
-;;;
-;;; Single unified Yuanxu top-level Runtime module consolidating ALL
-;;; Beyond-Transformer EDVM mechanisms with zero duplicate wrapper layers:
-;;;   - Conformal `<think>` WY-Fold, MCDE depth exit & dynamic envelopes (`objects`),
-;;;   - Coordinate-pinned Bellman latent loop & DFlash handoff (`latent-loop-controller`),
-;;;   - Wait-free OESTM & epoch-fenced SRFI-226 Single-Flight (`oestm-single-flight`),
-;;;   - Preemptive Zero-GC SRFI-226 micro-quanta & 4D Pareto evolution (`micro-quantum-pareto-governor`),
-;;;   - Cross-silicon Shannon channel dispatch & Ping-Pong SRAM (`silicon-channel`),
-;;;   - SGPT virtual-memory attention, SI-Plasticity cones & L0 TLB (`sgpt-plasticity`),
-;;;   - Cross-architecture Byzantine epistemic federation (`federation`),
-;;;   - Plane-0 holographic MoE co-routing & quiescent Super-Wave swaps (`holographic-evolution`),
-;;;   - Quaternary right-affine SSM + GQA forward manifold (`manifold-state`, `forward-manifold`, `ssm-algebra`, `ssm-manifold`).
+;;; Unified Yuanxu top-level Runtime module (`< 400` LOC, zero `bridge` wrappers).
 
 (import (only-in :clan/poo/object .def .o .mix)
         :tao3k/kontinuum/compiler/abi/interface-macro
@@ -44,7 +33,8 @@
         (prefix-in "duplex-epistemic-director.ss" ded.)
         (prefix-in "self-accelerating-session.ss" sas.)
         (prefix-in "federated-async-refinement-mesh.ss" frm.)
-        (prefix-in "jepa-actor-lookahead-mesh.ss" jam.))
+        (prefix-in "jepa-actor-lookahead-mesh.ss" jam.)
+        (prefix-in "jepa-crystal-federation.ss" jcf.))
 
 (export Edvm)
 
@@ -387,5 +377,12 @@
           make-jepa-actor-epistemic-task-spec
           edvm-run-jepa-actor-quotient-mesh!
           edvm-verify-jepa-actor-mesh-vs-serial-0ulp!
-          edvm-stage-hjepa-moe-lookahead-and-step!)))
+          edvm-stage-hjepa-moe-lookahead-and-step!)
+        (export-impl-slots jcf.
+          EdvmJepaCrystalFederationProto.
+          jepa-crystal-federation-metrics
+          reset-jepa-crystal-federation-metrics!
+          edvm-step-hjepa-self-accelerating-session!
+          edvm-federate-jepa-subgoal-crystal-to-peer!
+          edvm-recertify-jepa-crystal-federation-policy!)))
   features: (.o))

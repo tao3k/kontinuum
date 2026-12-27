@@ -16,4 +16,5 @@
         "action-rollout-planner"
         "duplex-session"
         "hierarchical-plastic-world"
+        "speculative-draft-quotient"
         "interface")))

@@ -26,7 +26,8 @@
         (prefix-in "duplex-provenance.ss" dp.)
         (prefix-in "action-rollout-planner.ss" arp.)
         (prefix-in "duplex-session.ss" ds.)
-        (prefix-in "hierarchical-plastic-world.ss" hpw.))
+        (prefix-in "hierarchical-plastic-world.ss" hpw.)
+        (prefix-in "speculative-draft-quotient.ss" sdq.))
 
 (export Jepa)
 
@@ -40,6 +41,7 @@
           kontinuum.cap.jepa-duplex-provenance-firewall
           kontinuum.cap.jepa-multi-horizon-action-planner
           kontinuum.cap.jepa-hierarchical-plastic-world
+          kontinuum.cap.jepa-speculative-draft-quotient
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
@@ -107,5 +109,12 @@
           jepa-plan-hierarchical-actions!
           jepa-export-universal-subgoal-capsule
           jepa-import-universal-subgoal-capsule!
-          jepa-lookup-universal-subgoal-capsule)))
+          jepa-lookup-universal-subgoal-capsule)
+        (export-impl-slots sdq.
+          JepaSpeculativeCascadeProto.
+          JepaSpeculativeTelemetryCollector.
+          jepa-speculative-metrics
+          reset-jepa-speculative-metrics!
+          jepa-score-speculative-draft-trajectory
+          jepa-coalesce-speculative-draft-branches!)))
   features: (.o))

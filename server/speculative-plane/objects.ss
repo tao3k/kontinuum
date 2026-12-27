@@ -12,4 +12,5 @@
     "spec-verify"
     "spec-batch"
     "self-spec"
-    "spec-wave-cascade"))
+    "spec-wave-cascade"
+    "jepa-speculative-cascade"))

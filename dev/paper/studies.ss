@@ -305,7 +305,11 @@
         (lean-proof "BeyondTransformerEdvm/HierarchicalPlasticJepaAndMeshLaw"
           "hjepa_two_timescale_rollout_dominates_flat_and_reanchors_drift"
           "cone_isolated_world_plasticity_contracts_error_with_zero_sibling_taint"
-          "jepa_actor_mesh_and_moe_lookahead_dominate_manual_digest_and_reactive_paging"))
+          "jepa_actor_mesh_and_moe_lookahead_dominate_manual_digest_and_reactive_paging")
+        (lean-proof "BeyondTransformerEdvm/JepaSpeculativeCascadeAndCrystalFederationLaw"
+          "jepa_speculative_cascade_dominates_blind_token_tree_and_preserves_0ulp"
+          "hjepa_capsule_seeds_heterogeneous_peer_zero_wave_crystal_with_byzantine_and_taint_immunity"
+          "jepa_speculative_and_crystal_federation_selective_recertification"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec"
           "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
@@ -334,7 +338,10 @@
        "runtime/edvm/self-accelerating-session.ss"
        "runtime/edvm/federated-async-refinement-mesh.ss"
        "runtime/edvm/jepa-actor-lookahead-mesh.ss"
+       "runtime/edvm/jepa-crystal-federation.ss"
        "runtime/jepa/hierarchical-plastic-world.ss"
+       "runtime/jepa/speculative-draft-quotient.ss"
+       "server/speculative-plane/jepa-speculative-cascade.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
