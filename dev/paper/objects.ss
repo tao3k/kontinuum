@@ -183,6 +183,8 @@
   (display " | Multi-Horizon CEM  " out) (write (.@ ab live-jepa-multi-horizon-ok?) out)
   (display " (G_CEM=" out) (display (.@ ab live-jepa-cem-dram-gain) out) (display ")" out)
   (display " | CFMS-JEPA Batch  " out) (write (.@ ab live-jepa-cfms-quotient-ok?) out)
+  (display "\n  Live Full-Duplex Epistemic Director  " out) (write (.@ ab live-duplex-director-ok?) out)
+  (display " (G_Director=" out) (display (.@ ab live-duplex-director-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

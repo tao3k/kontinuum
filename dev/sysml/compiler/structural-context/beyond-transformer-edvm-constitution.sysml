@@ -214,6 +214,23 @@ package KontinuumBeyondTransformerEdvm {
              * `linearDmaDoubleFrees == 0`, `canonicalSlabs < logicalClauseRefs`). */
     }
 
+    requirement <'REQ-EDVM-26'> FullDuplexEpistemicDirectorAndMultiHopAscentFirewallReq {
+        doc /* Kontinuum's Unified Full-Duplex Epistemic Director SHALL ingest differential `FWHT` tiles over
+             * an immortal `still-byte-ring` (`ringMovableHeapBytes == 0`), coalesce lexically divergent
+             * continuations (`quotientTrunkWaves <= rawCandidateBranches`), causally unload superseded dynamic
+             * reasoning MoE experts and heterogeneous peer `L0` lemmas on `< 8 ms` `SRFI-226` barge-in rollback
+             * (`bargeInZombieMoeSlots == 0`), and block multi-hop transitive `:gerbil-ascent` taint across
+             * both local privileged actions (`unauthorizedTaintedActuations == 0`) and cross-architecture
+             * `E_univ` cartridge graduations (`taintedCrossArchGraduations == 0`). */
+    }
+
+    requirement <'REQ-EDVM-27'> VectorizedQuadLutElasticSlabAndGenerationGuardedRefinementReq {
+        doc /* Physical elastic MoE slabs SHALL execute row-aligned Quad-LUT `Q2_0_EMMU + EoRA` matvecs with
+             * generation-guarded ABA-safe two-phase non-blocking EoRA refinement (`staleGenerationInstalls == 0`)
+             * and seal-verified tri-backend (`Metal`, `CUDA`, `Ascend`) `256B` indirect dispatch records
+             * (`unsealedGpuDispatchPacks == 0`, `elasticSlabLiveBytes <= denseFp32MoeBytes`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -338,6 +355,17 @@ package KontinuumBeyondTransformerEdvm {
         attribute nonprefixLogicalClauseRefs : Integer;
     }
 
+    part def EdvmFullDuplexDirectorAndVectorSlabContract {
+        attribute ringMovableHeapBytes : Integer;
+        attribute unauthorizedTaintedActuations : Integer;
+        attribute taintedCrossArchGraduations : Integer;
+        attribute bargeInZombieMoeSlots : Integer;
+        attribute staleGenerationInstalls : Integer;
+        attribute unsealedGpuDispatchPacks : Integer;
+        attribute elasticSlabLiveBytes : Integer;
+        attribute denseFp32MoeBytes : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -355,6 +383,7 @@ package KontinuumBeyondTransformerEdvm {
         in h : EdvmHolographicAndProofAdmissionContract;
         in f : EdvmFrontierFalsificationContract;
         in a : EdvmConformalSpacetimeAndActorMeshContract;
+        in d : EdvmFullDuplexDirectorAndVectorSlabContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -416,6 +445,13 @@ package KontinuumBeyondTransformerEdvm {
             (a.crossArchIsoLeakFaults == 0) and
             (a.conformalRiskOverrunFaults == 0) and
             (a.staleL0HitsAfterDred == 0) and
-            (a.canonicalPhysicalSlabs <= a.nonprefixLogicalClauseRefs);
+            (a.canonicalPhysicalSlabs <= a.nonprefixLogicalClauseRefs) and
+            (d.ringMovableHeapBytes == 0) and
+            (d.unauthorizedTaintedActuations == 0) and
+            (d.taintedCrossArchGraduations == 0) and
+            (d.bargeInZombieMoeSlots == 0) and
+            (d.staleGenerationInstalls == 0) and
+            (d.unsealedGpuDispatchPacks == 0) and
+            (d.elasticSlabLiveBytes <= d.denseFp32MoeBytes);
     }
 }

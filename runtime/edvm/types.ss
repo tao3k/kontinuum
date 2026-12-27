@@ -362,7 +362,16 @@
                reset-actor-epistemic-mesh-metrics!:         [BeyondTransformerProcedureType]
                make-actor-epistemic-task-spec:              [BeyondTransformerProcedureType]
                edvm-run-actor-epistemic-mesh!:              [BeyondTransformerProcedureType]
-               edvm-verify-actor-mesh-vs-serial-0ulp!:      [BeyondTransformerProcedureType])
+               edvm-verify-actor-mesh-vs-serial-0ulp!:      [BeyondTransformerProcedureType]
+               EdvmDuplexEpistemicDirectorProto.:           [EdvmProtoObjectType]
+               duplex-epistemic-director-metrics:           [BeyondTransformerProcedureType]
+               reset-duplex-epistemic-director-metrics!:    [BeyondTransformerProcedureType]
+               create-duplex-epistemic-director:            [BeyondTransformerProcedureType]
+               duplex-director-register-peer-revocation-hook!: [BeyondTransformerProcedureType]
+               duplex-director-step-turn!:                  [BeyondTransformerProcedureType]
+               duplex-director-preempt-barge-in!:           [BeyondTransformerProcedureType]
+               duplex-director-graduate-untainted-cartridge!: [BeyondTransformerProcedureType]
+               duplex-director-recertify-policy!:           [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

@@ -40,7 +40,8 @@
         (prefix-in "two-sided-spacetime.ss" tsp.)
         (prefix-in "cartridge-graduation.ss" cgr.)
         (prefix-in "conformal-spacetime-governor.ss" csg.)
-        (prefix-in "actor-epistemic-mesh.ss" aem.))
+        (prefix-in "actor-epistemic-mesh.ss" aem.)
+        (prefix-in "duplex-epistemic-director.ss" ded.))
 
 (export Edvm)
 
@@ -68,6 +69,7 @@
           kontinuum.cap.heterogeneous-cartridge-graduation
           kontinuum.cap.conformal-spacetime-elastic-governor
           kontinuum.cap.actor-nm-epistemic-wave-mesh
+          kontinuum.cap.full-duplex-epistemic-director
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.assurance.conformal-risk-semiring)
   core:
@@ -334,5 +336,15 @@
           reset-actor-epistemic-mesh-metrics!
           make-actor-epistemic-task-spec
           edvm-run-actor-epistemic-mesh!
-          edvm-verify-actor-mesh-vs-serial-0ulp!)))
+          edvm-verify-actor-mesh-vs-serial-0ulp!)
+        (export-impl-slots ded.
+          EdvmDuplexEpistemicDirectorProto.
+          duplex-epistemic-director-metrics
+          reset-duplex-epistemic-director-metrics!
+          create-duplex-epistemic-director
+          duplex-director-register-peer-revocation-hook!
+          duplex-director-step-turn!
+          duplex-director-preempt-barge-in!
+          duplex-director-graduate-untainted-cartridge!
+          duplex-director-recertify-policy!)))
   features: (.o))

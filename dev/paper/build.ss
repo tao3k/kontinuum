@@ -7,4 +7,4 @@
 
 (.def Build
   defbuild-script:
-  (.o spec: '("types" "crucible-hook" "studies" "crucible-neural" "empirical-crucible" "spacetime-cartridge-crucible" "shannon-ablation-matrix" "objects" "interface")))
+  (.o spec: '("types" "crucible-hook" "studies" "crucible-neural" "empirical-crucible" "spacetime-cartridge-crucible" "duplex-director-crucible" "shannon-ablation-matrix" "objects" "interface")))
