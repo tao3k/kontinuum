@@ -36,6 +36,8 @@
                  c4-pic-eligible-ids)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  str-find-sub)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-estimate-calibrated-bpe-tokens)
         "../kv-hit-lattice/structural-kv-policy.ss"
         "./org-contract.ss")
 
@@ -521,7 +523,7 @@
                   (let* ((l0      (and (pair? layers) (car layers)))
                          (adig    (if l0 (:- (.@ l0 layer-digest) :string) ""))
                          (awire   (if l0 (:- (.@ l0 prefix-wire) :string) ""))
-                         (anc-est (fxmax 32 (fxquotient (string-length awire) 3))))
+                         (anc-est (fxmax 32 (epistemic-estimate-calibrated-bpe-tokens awire))))
                     (make-ics-resolved-turn-envelope
                       #f has-c4? single? turns-str #f adig '() '() '() #f '() '()
                       'strict-bit-zero-ulp dom-str dtag awire "" (list (cons 0 anc-est)) top-layer adig '()))
@@ -615,7 +617,7 @@
                                  (deep-b     (and (pair? cpfx-bounds) (car (reverse cpfx-bounds))))
                                  (deep-wire  (if deep-b (caddr deep-b) anc-wire))
                                  (deep-dig   (if deep-b (cadr deep-b) ""))
-                                 (anc-est    (fxmax 32 (fxquotient (string-length deep-wire) 3)))
+                                 (anc-est    (fxmax 32 (epistemic-estimate-calibrated-bpe-tokens deep-wire)))
                                  (spine-sps  (list (cons 0 anc-est)))
                                  (dkey       (cond
                                                ((fx> (string-length deep-dig) 0) deep-dig)

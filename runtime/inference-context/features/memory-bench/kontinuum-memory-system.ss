@@ -36,6 +36,9 @@
                  ics-ascent-fact-dred-receipt-retracted-atoms)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-extract-multilingual-atoms
+                 epistemic-estimate-calibrated-bpe-tokens)
         "../org-gql-context/memory-bench-adapter.ss"
         "../org-gql-context/memory-reasoning-policy.ss"
         "../org-gql-context/recursive-pyramidal-org-fold.ss"
@@ -84,31 +87,14 @@
     #f 0 0 0))
 
 ;; ============================================================================
-;; 2. Pure-Scheme Structural Identifier Tokenizer (ZERO NL Phrase Hardcoding!)
+;; 2. Pure Multilingual Structural Tokenizer & BPE Estimator (`Theorems 124-125`)
 ;; ============================================================================
 
-(def (%id-char? (c : :char)) => :boolean
-  (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_) (char=? c #\-)))
-
-;;; Extracts structural alphanumeric/hyphen/underscore identifiers of length >= 4
-;;; directly from raw text (pure structural scan, ZERO stopword/phrase dictionaries!).
+;;; Delegates directly to Core Reasoning `epistemic-extract-multilingual-atoms`
+;;; (native Chinese/Japanese/Korean bigrams + Latin/Cyrillic/numeric identifiers,
+;;; ZERO stopwords, ZERO dictionaries, ZERO English-only assumptions!).
 (def (ics-blind-structural-tokens (txt : :string)) => :list
-  (let* ((low (string-downcase txt))
-         (n   (string-length low))
-         (seen (make-hash-table))
-         (out  '())
-         (cur  (open-output-string)))
-    (def (flush!)
-      (let ((w (get-output-string cur)))
-        (when (and (fx>= (string-length w) 4) (not (hash-key? seen w)))
-          (hash-put! seen w #t)
-          (set! out (cons w out)))
-        (set! cur (open-output-string))))
-    (do ((i 0 (fx+ i 1))) ((fx>= i n))
-      (let ((c (string-ref low i)))
-        (if (%id-char? c) (write-char c cur) (flush!))))
-    (flush!)
-    (reverse out)))
+  (epistemic-extract-multilingual-atoms txt min-len: 3))
 
 (def (%session-full-text (s : ics-memory-bench-session)) => :string
   (let ((os (open-output-string)))
@@ -122,10 +108,13 @@
     (get-output-string os)))
 
 (def (%session-est-tokens (s : ics-memory-bench-session)) => :integer
-  (let ((chars (let lp ((ts (ics-memory-bench-session-turns s)) (n 0))
-                 (if (null? ts) n
-                     (lp (cdr ts) (+ n (string-length (car (car ts))) (string-length (cdr (car ts))) 4))))))
-    (max 1 (quotient (+ chars 3) 4))))
+  (let lp ((ts (ics-memory-bench-session-turns s)) (tot 0))
+    (if (null? ts)
+      (max 1 tot)
+      (lp (cdr ts)
+          (+ tot 2
+             (epistemic-estimate-calibrated-bpe-tokens (car (car ts)))
+             (epistemic-estimate-calibrated-bpe-tokens (cdr (car ts))))))))
 
 (def (%token-overlap-score (q-toks : :list) (tok-ht : :t)) => :fixnum
   (let lp ((xs q-toks) (hits 0))

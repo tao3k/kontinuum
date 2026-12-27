@@ -14,6 +14,8 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :std/string/misc string-trim)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-truncate-to-calibrated-bpe)
         "../org-gql-context/memory-bench-adapter.ss"
         "../org-gql-context/memory-reasoning-policy.ss"
         "./types.ss")
@@ -153,16 +155,11 @@
       bc.benchmark bc.case-id bc.category bc.question bc.gold-answer
       bc.question-date '() bc.abstention? #f bc.sessions)))
 
-;;; Conservative `Trunc(c_i, budget)` enforcing `tokens(Trunc(c_i, B)) <= B`
-;;; (`LME-V2 Section 3.3` & `Theorem 99b`, 4 chars/tok conservative bound).
+;;; Calibrated `Trunc(c_i, budget)` enforcing `bpe_tokens(Trunc(c_i, B)) <= B`
+;;; across CJK, Org markup, and ASCII prose (`Theorem 99b` + `Theorem 125`).
 (def (bench-truncate-context-to-budget (ctx-text : :string)
                                        (budget-toks : :integer))
-  (let* ((max-chars (max 0 (* budget-toks 4)))
-         (raw-len   (string-length ctx-text))
-         (raw-toks  (if (fx= raw-len 0) 0 (quotient (+ raw-len 3) 4))))
-    (if (<= raw-len max-chars)
-      (values ctx-text raw-toks raw-toks)
-      (values (substring ctx-text 0 max-chars) raw-toks budget-toks))))
+  (epistemic-truncate-to-calibrated-bpe ctx-text (fxmax 0 (:- budget-toks :fixnum))))
 
 ;; ============================================================================
 ;; Pure Deterministic Answer Normalization Helpers (ZERO Regex!)

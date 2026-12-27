@@ -22,6 +22,9 @@
         (only-in :std/string/misc string-trim)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-stable-sort c4-fnv1a-64-string)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-estimate-calibrated-bpe-tokens
+                 epistemic-compute-bpe-budget-allocation)
         (only-in :orgize/languages/org/modules/org-edit/func
                  make-org-section-spec
                  org-edit-append-section
@@ -46,6 +49,7 @@
   (struct-out ics-star-causal-projection-receipt)
   (struct-out ics-model-template-extension-receipt)
   ics-sanitize-org-section-body
+  ics-project-bpe-calibrated-budget-plan
   ics-project-star-causal-org-context
   ics-append-star-causal-query-tail
   ics-verify-star-causal-org-envelope
@@ -176,11 +180,19 @@
            lines)
       "\n")))
 
-;;; Ensures the Stratum-0 Anchor carries >= 48 conservative BPE tokens (`>= 192` chars)
+;;; Exposes Theorem 125 (`BPE-Calibrated Prefix/Witness Budget Conservation Law`)
+;;; directly to context callers so `org-gql-context` and `EMUU-KV` share one exact
+;;; calibrated BPE budget truth across CJK, Org markup, and ASCII prose.
+(def (ics-project-bpe-calibrated-budget-plan
+       (focal-budget : :fixnum)
+       swa-win: (swa-win : :fixnum := 1024))
+  (epistemic-compute-bpe-budget-allocation focal-budget swa-win: swa-win))
+
+;;; Ensures the Stratum-0 Anchor carries >= 48 calibrated BPE tokens
 ;;; so `structural-kv-trigger.ss` NEVER rejects it under `+structural-kv-min-anchor-tokens+` (`32`).
 (def (%ensure-min-anchor-body (anchor-body : :string) (domain-label : :string)) => :string
   (let ((base (string-trim anchor-body)))
-    (if (fx>= (string-length base) 210)
+    (if (fx>= (epistemic-estimate-calibrated-bpe-tokens base) 48)
       base
       (string-append
         base
@@ -207,7 +219,7 @@
                       (list "--- END OF MEMORY SECTIONS ---"
                             (string-append "Question: " q-clean))
                       (if (fx> (string-length i-clean) 0) (list i-clean) '())
-                      (list "Answer in plain text (no Org headings; preserve exact active values; if the asked predicate is REMOVED FROM MEMORY, state it was deleted without substituting any other fact):"))
+                      (list "Respond in the same language as the Question in plain text (no Org headings; preserve exact active values; if the asked predicate is REMOVED FROM MEMORY, state it was deleted without substituting any other fact):"))
                     "\n")))
     (make-org-section-spec
       1 "Active Query"
@@ -359,7 +371,8 @@
          (aid  (if anc (ics-org-element-section-spec-id anc) ""))
          (adig (ics-resolved-turn-envelope-anchor-digest env))
          (aest (if anc
-                 (quotient (string-length (ics-org-element-section-spec-raw-text anc)) 4)
+                 (epistemic-estimate-calibrated-bpe-tokens
+                   (ics-org-element-section-spec-raw-text anc))
                  0))
          (nsib (length (ics-resolved-turn-envelope-canonical-sections env)))
          (nedg (length (ics-resolved-turn-envelope-after-edges env)))
@@ -387,7 +400,7 @@
          (bounds (ics-resolved-turn-envelope-canonical-prefix-boundaries env))
          (bdigs  (map (lambda (b) (cons (car b) (cadr b))) bounds))
          (deep-w (if (pair? bounds) (caddr (car (reverse bounds))) ""))
-         (deep-t (quotient (string-length deep-w) 4))
+         (deep-t (epistemic-estimate-calibrated-bpe-tokens deep-w))
          (nsib   (length (ics-resolved-turn-envelope-canonical-sections env)))
          (ok?    (and str? sng? (pair? bounds) (fx>= deep-t 32))))
     (values ok? adig bdigs deep-t nsib)))

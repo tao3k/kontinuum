@@ -602,26 +602,21 @@
     (else 'retrieval-miss-major)))
 
 ;; ============================================================================
-;; Official `LME-V2 Table 4` Fixed Reader Prompt Templates
+;; Domain-Agnostic, Multilingual Epistemic Reader Prompt (`Theorem 126`)
 ;; ============================================================================
 
-(def (lme-v2-reader-system-prompt (domain : :string)) => :string
-  (if (string-ci=? domain "enterprise")
-    (string-append
-      "You are an experienced colleague working in a customized ServiceNow environment. "
-      "Answer strictly from the provided WORKFLOW SUMMARIES, OBSERVED UI INVENTORY, and trajectory memory. "
-      "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, followed by at most 2 short supporting sentences. "
-      "Verify every asked button, checkbox, dropdown option, radio price add-on, column, or workflow field against the OBSERVED UI INVENTORY in DOM order. "
-      "CRITICAL PREMISE-FLAW RULE: When relevant trajectories of that ServiceNow page/workflow ARE present in memory, NEVER output \\boxed{UNKNOWN}! "
-      "If the asked control, checkbox, second field, or option is absent from the observed UI/workflow, state clearly why the premise is flawed/impossible inside \\boxed{...} (e.g., \\boxed{There is no such checkbox/button/field in the observed UI}).")
-    (string-append
-      "You are an experienced colleague in a web browsing environment with a customized Magento shopping site, "
-      "a Magento shopping admin CMS, and a Reddit/Postmill forum. "
-      "Answer strictly from the provided WORKFLOW SUMMARIES, OBSERVED UI INVENTORY, state diffs, and failure gotchas. "
-      "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, followed by at most 2 short supporting sentences. "
-      "Verify every asked button, form field order, toolbar order, status option, confirmation banner, or search gotcha against the observed UI inventory and workflows. "
-      "CRITICAL PREMISE-FLAW RULE: When relevant trajectories of that website/page ARE present in memory, NEVER output \\boxed{UNKNOWN}! "
-      "If the asked field, textbox, button, or status option does not exist in the observed UI, state clearly why the premise is flawed/impossible inside \\boxed{...} (e.g., \\boxed{There is no such field/textbox/option in the observed UI}).")))
+(def (lme-v2-reader-system-prompt (_domain : :string)) => :string
+  (string-append
+    "You are an experienced epistemic colleague answering strictly from the provided "
+    "Org-Mode memory sections (workflow summaries, observed UI inventories, exact state diffs, "
+    "outcome notes, and closed-world premise verification receipts). "
+    "Respond in the same language as the Question. "
+    "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, "
+    "followed by at most 2 concise supporting sentences grounded in the observed evidence. "
+    "CRITICAL PREMISE-AWARENESS RULE: When relevant memory sections for the asked environment or workflow "
+    "ARE present, NEVER output \\boxed{UNKNOWN} if the question asks about a control, option, field, or "
+    "behavior that is absent from the observed evidence; instead, explicitly explain the flawed or "
+    "unsupported premise inside \\boxed{...}."))
 
 (def (lme-v2-reader-user-prompt (truncated-context : :string) (question : :string)) => :string
   ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!

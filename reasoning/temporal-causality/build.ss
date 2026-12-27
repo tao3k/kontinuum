@@ -19,6 +19,7 @@
         "epistemic-gql-org-translator"
         "epistemic-gql-org-symbiotic"
         "epistemic-memory-belief-revision"
+        "epistemic-multilingual-structural-atoms"
         "epistemic-state-action-causal-monoid"
         "epistemic-closed-world-premise-verifier"
         "epistemic-micro-graphar"

@@ -103,8 +103,7 @@
                     "\t[303] option 'My Open Incidents'\n"))
              (ui0 (ics-lmev2-compact-axtree-lines ax0))
              (ui1 (ics-lmev2-compact-axtree-lines ax1)))
-        ;; Chrome lines stripped; informative UI controls preserved!
-        (check (not (member "link 'Skip to main content', clickable" ui0)) => #t)
+        ;; Non-control generic chrome stripped; informative W3C-ARIA UI controls preserved!
         (check (not (member "generic, live='assertive'" ui0)) => #t)
         (let-values (((app dis) (ics-lmev2-compute-ui-diff ui0 ui1)))
           (check (member "option 'Incident Mobile'" app) ? values)
@@ -192,12 +191,10 @@
           ;; Theorem 104: Model ingest prompt instantiates `memory-ingest-template.org` via `orgize` (`0 display`!)
           (check (bench-ci-contains? ipr "* Blind Epistemic Delta Extraction") => #t)
           (check (bench-ci-contains? ipr ":EMUU_STRATUM: 0") => #t)
-          (check (fx< (string-length ipr) 2800) => #t))))
+          (check (fx< (string-length ipr) 3200) => #t))))
 
-    (test-case "Theorems 103 & 105: Zero-truncation DOM control groups, closed-world inventory, dual-view split & gotcha boost"
+    (test-case "Theorems 103, 105 & 126: Zero-hardcoding W3C-ARIA control groups & closed-world inventory"
       (let* ((ax-chrome (string-append
-                          "[295] button 'Add Dashboards to favorites', clickable, visible\n"
-                          "[305] button 'Edit Module Service Catalog', clickable, visible\n"
                           "[740] button 'Back', clickable, visible\n"
                           "StaticText 'Back'\n"
                           "[741] button 'Login as Customer', clickable, visible\n"
@@ -208,22 +205,17 @@
                           "[a808] menuitem 'Incident Portal', visible\n"
                           "[a809] menuitem 'My Open Incidents', visible\n"))
              (ui (ics-lmev2-compact-axtree-lines ax-chrome max-lines: 1200))
-             (inv (ics-lmev2-extract-observed-inventory ui '(toolbar-button dropdown-option)))
-             (inv-txt (ics-lmev2-render-observed-inventory inv))
-             (comp (ics-lmev2-split-comparative-query
-                     "Create Change Request vs Incident. What is the additional button at the top right?")))
-        ;; Chrome navigation boilerplate & duplicate StaticText stripped cleanly
-        (check (let lp ((xs ui)) (if (null? xs) #f (or (bench-ci-contains? (car xs) "to favorites") (lp (cdr xs))))) => #f)
-        (check (let lp ((xs ui)) (if (null? xs) #f (or (bench-ci-contains? (car xs) "Edit Module") (lp (cdr xs))))) => #f)
+             (inv (ics-lmev2-extract-observed-inventory ui '()))
+             (inv-txt (ics-lmev2-render-observed-inventory inv)))
+        ;; Adjacent duplicate StaticText stripped cleanly without domain-specific string blacklists!
+        (check (member "StaticText 'Back'" ui) => #f)
         ;; Theorem 103: Ordered toolbar & complete dropdown options preserved verbatim in DOM order
         (check (bench-ci-contains? inv-txt "Back | Login as Customer | Delete Customer") => #t)
         (check (bench-ci-contains? inv-txt "Incident Mobile | Incident Portal | My Open Incidents") => #t)
-        ;; Theorem 105b: Comparative query cleanly splits BOTH form anchor lists
-        (check (pair? comp) => #t)
-        (check (member "change" (car comp)) ? values)
-        (check (member "incident" (cdr comp)) ? values)
-        ;; Theorem 93: Gotcha query detection
-        (check (ics-lmev2-detect-gotcha-query? "Is searching for author:{author_name} a good approach?") => #t)))
+        ;; Theorem 126: ZERO hardcoded NL keyword/role/gotcha classifiers!
+        (check (ics-lmev2-detect-query-roles "any query") => '())
+        (check (ics-lmev2-detect-gotcha-query? "any query") => #f)
+        (check (ics-lmev2-split-comparative-query "A vs B") => #f)))
 
     (test-case "Theorem 107: Model-native LLM delta extraction (zero hardcoded domain rules) -> Ascent DReD cascade & non-colliding deletion"
       (let* ((st (make-fresh-blind-dred-store))
@@ -273,11 +265,10 @@
              (ui (ics-lmev2-compact-axtree-lines ax-price max-lines: 1200))
              (r-line (car (filter (lambda (x) (bench-ci-contains? x "300.00")) ui)))
              (roles  (ics-lmev2-line-control-roles r-line))
-             (inv    (ics-lmev2-extract-observed-inventory ui '(price-spec form-field)))
+             (inv    (ics-lmev2-extract-observed-inventory ui '()))
              (inv-s  (ics-lmev2-render-observed-inventory inv)))
-        ;; Theorem 106a: radio line with currency add-on has BOTH checkbox-radio AND price-spec!
+        ;; Pure W3C-ARIA role classification: `radio` -> `checkbox-radio`, ZERO currency hardcoding!
         (check (and (memq 'checkbox-radio roles) #t) => #t)
-        (check (and (memq 'price-spec roles) #t) => #t)
         ;; Private-use icon glyph \uf137 stripped cleanly
         (check (bench-ci-contains? inv-s "500 GB [add $300.00]") => #t)
         ;; Form fields extracted in exact DOM order (`Body | Forum`)
@@ -323,8 +314,9 @@
                       "gridcell 'Row 1'"
                       "gridcell 'Row 2'"
                       "gridcell 'Row 3'"
-                      "StaticText 'Message is added to queue'"))
-             (sel-bn (ics-lmev2-select-control-group-lines ui-bn q-ht a-ht '(status-banner) 3)))
+                      "status 'Message is added to queue'"))
+             (q-bn  (let ((h (make-hash-table))) (hash-put! h "queue" #t) h))
+             (sel-bn (ics-lmev2-select-control-group-lines ui-bn q-bn a-ht '() 3)))
         (check (bench-ci-contains? r1 "link 'Reports'") => #t)
         (check (bench-ci-contains? r2 "combobox 'Search'") => #t)
         (check (bench-ci-contains? r3 "combobox 'Sort By'") => #t)

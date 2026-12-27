@@ -28,6 +28,9 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
                  gql-strip-code-fences
                  gql-str-prefix-ci?)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-cjk-punct-char?
+                 epistemic-normalize-multilingual-key)
         (only-in "./gql-ast-contract-validator.ss"
                  ics-gql-deterministic-auto-repair
                  ics-gql-ast-parse-diagnostics))
@@ -59,25 +62,16 @@
   (let* ((t (string-trim s)) (n (string-length t)))
     (let lp ((a 0) (b n))
       (cond ((fx>= a b) "")
-            ((memv (string-ref t a) '(#\" #\' #\. #\, #\; #\: #\- #\space)) (lp (fx+ a 1) b))
-            ((memv (string-ref t (fx- b 1)) '(#\" #\' #\. #\, #\; #\: #\! #\? #\space)) (lp a (fx- b 1)))
+            ((or (memv (string-ref t a) '(#\" #\' #\. #\, #\; #\: #\- #\space))
+                 (epistemic-cjk-punct-char? (string-ref t a)))
+             (lp (fx+ a 1) b))
+            ((or (memv (string-ref t (fx- b 1)) '(#\" #\' #\. #\, #\; #\: #\! #\? #\space))
+                 (epistemic-cjk-punct-char? (string-ref t (fx- b 1))))
+             (lp a (fx- b 1)))
             (else (substring t a b))))))
 
 (def (%norm-key (s : :string)) => :string
-  (let* ((t  (string-downcase (%trim-key-punct s)))
-         (n  (string-length t))
-         (os (open-output-string)))
-    (let lp ((i 0) (prev-sp? #t))
-      (if (fx>= i n)
-        (string-trim (get-output-string os))
-        (let ((c (string-ref t i)))
-          (if (or (char-whitespace? c) (char=? c #\_) (char=? c #\-))
-            (begin
-              (unless prev-sp? (write-char #\space os))
-              (lp (fx+ i 1) #t))
-            (begin
-              (write-char c os)
-              (lp (fx+ i 1) #f))))))))
+  (epistemic-normalize-multilingual-key s))
 
 (def (%strip-outer-quotes (s : :string)) => :string
   (let* ((t (string-trim s)) (n (string-length t)))

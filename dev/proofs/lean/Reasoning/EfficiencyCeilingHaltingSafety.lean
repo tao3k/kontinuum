@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into twenty-six cohesive submodules (< 800 LOC each):
+  Modularized into twenty-seven cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -31,6 +31,7 @@
     - `Reasoning.EfficiencyCeilingHalting.AgmTombstoneIsolationAndCoreOwnershipSafety` (Theorems 115-117)
     - `Reasoning.EfficiencyCeilingHalting.BeyondSwaHierarchicalCanonicalPrefixKvSafety` (Theorems 118-120)
     - `Reasoning.EfficiencyCeilingHalting.StateActionCausalMonoidAndPremiseRefutationSafety` (Theorems 121-123)
+    - `Reasoning.EfficiencyCeilingHalting.MultilingualBpeBudgetAndUnifiedPipelineSafety` (Theorems 124-126)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -58,3 +59,4 @@ import Reasoning.EfficiencyCeilingHalting.ArchitecturalBoundaryAndKvEnvelopeCont
 import Reasoning.EfficiencyCeilingHalting.AgmTombstoneIsolationAndCoreOwnershipSafety
 import Reasoning.EfficiencyCeilingHalting.BeyondSwaHierarchicalCanonicalPrefixKvSafety
 import Reasoning.EfficiencyCeilingHalting.StateActionCausalMonoidAndPremiseRefutationSafety
+import Reasoning.EfficiencyCeilingHalting.MultilingualBpeBudgetAndUnifiedPipelineSafety

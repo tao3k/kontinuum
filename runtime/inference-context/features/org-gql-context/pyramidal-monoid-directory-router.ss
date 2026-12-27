@@ -20,7 +20,9 @@
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
-                 c4-stable-sort c4-fnv1a-64-string))
+                 c4-stable-sort c4-fnv1a-64-string)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-extract-multilingual-atoms))
 
 (export
   PyramidalMonoidDirectoryRouter.
@@ -120,51 +122,13 @@
                  (fxbit-count (fxand (vector-ref m 3) (vector-ref q 3)))))))
 
 ;; ============================================================================
-;; 2. Pure Structural Identifier Scanner (ZERO Stopwords, ZERO Regex!)
+;; 2. Pure Script-Agnostic Multilingual Structural Scanner (`Theorem 124`)
+;;    Delegates directly to Core Reasoning `epistemic-multilingual-structural-atoms`:
+;;    ZERO stopwords, ZERO dictionaries, ZERO regex, native CJK bigram + ASCII!
 ;; ============================================================================
 
-(def (%struct-id-char? (c : :char)) => :boolean
-  (or (char-alphabetic? c) (char-numeric? c)
-      (char=? c #\_) (char=? c #\-) (char=? c #\/) (char=? c #\.)))
-
-;;; Extracts deduplicated lowercase structural tokens of length >= 3 (including
-;;; numbers like `300`, `100`, UI labels, URLs, and code identifiers) + pure
-;;; alphanumeric sub-parts when separated by `/` or `.` or `-` or `_`.
-;;; Single-pass index-sliced implementation (`Theorem 120`): ZERO port allocations!
 (def (ics-monoid-extract-identifiers (txt : :string) min-len: (mlen : :fixnum := 3)) => :list
-  (let* ((low  (string-downcase txt))
-         (n    (string-length low))
-         (seen (make-hash-table))
-         (out  '())
-         (cur-st -1)
-         (sub-st -1))
-    (def (emit-slice! s e)
-      (when (and (fx>= s 0) (fx>= (fx- e s) mlen))
-        (let ((w (substring low s e)))
-          (unless (hash-key? seen w)
-            (hash-put! seen w #t)
-            (set! out (cons w out))))))
-    (do ((i 0 (fx+ i 1))) ((fx>= i n))
-      (let ((c (string-ref low i)))
-        (cond
-          ((or (char-alphabetic? c) (char-numeric? c))
-           (when (fx< cur-st 0) (set! cur-st i))
-           (when (fx< sub-st 0) (set! sub-st i)))
-          ((%struct-id-char? c)
-           (when (fx< cur-st 0) (set! cur-st i))
-           (when (fx>= sub-st 0)
-             (emit-slice! sub-st i)
-             (set! sub-st -1)))
-          (else
-           (when (fx>= sub-st 0)
-             (emit-slice! sub-st i)
-             (set! sub-st -1))
-           (when (fx>= cur-st 0)
-             (emit-slice! cur-st i)
-             (set! cur-st -1))))))
-    (when (fx>= sub-st 0) (emit-slice! sub-st n))
-    (when (fx>= cur-st 0) (emit-slice! cur-st n))
-    (reverse out)))
+  (epistemic-extract-multilingual-atoms txt min-len: mlen))
 
 ;; ============================================================================
 ;; 3. Persistent O(log_B N) Path-Copy Monoid Pyramid (`Theorems 100a & 102`)

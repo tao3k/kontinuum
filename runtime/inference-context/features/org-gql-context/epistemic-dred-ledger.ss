@@ -37,6 +37,8 @@
                  epistemic-memory-seed-template-org
                  epistemic-memory-ingest-template-org)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-normalize-multilingual-key)
         (only-in "../../causal-mvcc-ascent.ss"
                  ics-ascent-fact-dred-receipt?
                  ics-ascent-fact-dred-receipt-cascaded-atoms
@@ -100,31 +102,10 @@
 
 (def (%str-or-empty x) (if (string? x) x ""))
 
-(def (%trim-punct (s : :string)) => :string
-  (let* ((t (string-trim s)) (n (string-length t)))
-    (let lp ((a 0) (b n))
-      (cond ((fx>= a b) "")
-            ((memv (string-ref t a) '(#\" #\' #\. #\, #\; #\: #\- #\space)) (lp (fx+ a 1) b))
-            ((memv (string-ref t (fx- b 1)) '(#\" #\' #\. #\, #\; #\: #\! #\? #\space)) (lp a (fx- b 1)))
-            (else (substring t a b))))))
-
-;;; Canonical ASCII identifier normalizer: lowercase, trim punctuation,
-;;; normalize `_`/`-` separators to single spaces (ZERO NL stopwords/aliases).
+;;; Canonical Unicode-preserving identifier normalizer delegated to Core Reasoning
+;;; `epistemic-multilingual-structural-atoms` (ZERO NL stopwords/aliases, full CJK/UTF-8!).
 (def (ics-epistemic-normalize-key (raw : :string)) => :string
-  (let* ((t  (string-downcase (%trim-punct raw)))
-         (n  (string-length t))
-         (os (open-output-string)))
-    (let lp ((i 0) (prev-sp? #t))
-      (if (fx>= i n)
-        (string-trim (get-output-string os))
-        (let ((c (string-ref t i)))
-          (if (or (char-whitespace? c) (char=? c #\_) (char=? c #\-))
-            (begin
-              (unless prev-sp? (write-char #\space os))
-              (lp (fx+ i 1) #t))
-            (begin
-              (write-char c os)
-              (lp (fx+ i 1) #f))))))))
+  (epistemic-normalize-multilingual-key raw))
 
 (def (%apply-org-appends (base-org : :string) (specs : :list)) => :string
   (if (null? specs)
