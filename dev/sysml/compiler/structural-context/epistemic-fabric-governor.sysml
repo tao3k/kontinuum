@@ -5,7 +5,7 @@
  * Epistemic Fabric Governor & Ensemble Channel Closure
  * (`dev/sysml/compiler/structural-context/epistemic-fabric-governor.sysml`).
  *
- * Bound Design Spec: docs/designs/epistemic-fabric-governor-architecture.org
+ * Bound Design Spec: docs/40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org
  */
 
 package KontinuumEpistemicFabricGovernor {

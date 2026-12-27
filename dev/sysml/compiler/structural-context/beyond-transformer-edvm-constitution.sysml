@@ -151,6 +151,23 @@ package KontinuumBeyondTransformerEdvm {
              * (`deltaMigrationBytes < fullShipMigrationBytes` whenever shared slabs exist). */
     }
 
+    requirement <'REQ-EDVM-19'> HolographicContextMoeLookaheadCoRoutingReq {
+        doc /* `EMUU-KV` Plane-0 `<= 128 B` clause expert-affinity holograms SHALL pre-stage
+             * demanded `S2` elastic cold MoE experts concurrently behind preceding compute
+             * (`coRoutedWallUs <= divorcedReactiveWallUs`, strictly `<` whenever overlap engages),
+             * strictly fenced on `DRed` liveness + `(modelEpoch, plasticityEpoch)` parity and
+             * confined to dynamic `S2` slots `[baseCoreCap .. totalS2Slots)`
+             * (`evictedBaseCoreSlots == 0`, `retractedZombieExpertStages == 0`). */
+    }
+
+    requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq {
+        doc /* Online POO/C3 mixin and `S-Tile-Lang` Super-Wave hot-swaps SHALL verify obligation
+             * closure in-process via zero-serialization `FormalProofKernelCap.` (`LeanPoo.FFI`
+             * `closePending`, `proofMarshaledBytes == 0`), bind candidate digests atomically
+             * (`toctouDigestMismatchAdmits == 0`), and install strictly at turn-quiescent
+             * wave boundaries (`midWaveMixinTearingFaults == 0`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -244,6 +261,16 @@ package KontinuumBeyondTransformerEdvm {
         attribute fullShipMigrationBytes : Integer;
     }
 
+    part def EdvmHolographicAndProofAdmissionContract {
+        attribute coRoutedWallUs : Integer;
+        attribute divorcedReactiveWallUs : Integer;
+        attribute evictedBaseCoreSlots : Integer;
+        attribute retractedZombieExpertStages : Integer;
+        attribute proofMarshaledBytes : Integer;
+        attribute toctouDigestMismatchAdmits : Integer;
+        attribute midWaveMixinTearingFaults : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -258,6 +285,7 @@ package KontinuumBeyondTransformerEdvm {
         in q : EdvmConcurrencyAndBitplaneContract;
         in p : EdvmMicroQuantumAndOpenEvolutionContract;
         in k : EdvmEmuuKvSubsumptionContract;
+        in h : EdvmHolographicAndProofAdmissionContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -301,6 +329,12 @@ package KontinuumBeyondTransformerEdvm {
             (k.relativePhaseDriftFaults == 0) and
             (k.crossEpochClauseAliasFaults == 0) and
             (k.emuuEquivSlabs <= k.radixDuplicatedSlabs) and
-            (k.deltaMigrationBytes <= k.fullShipMigrationBytes);
+            (k.deltaMigrationBytes <= k.fullShipMigrationBytes) and
+            (h.coRoutedWallUs <= h.divorcedReactiveWallUs) and
+            (h.evictedBaseCoreSlots == 0) and
+            (h.retractedZombieExpertStages == 0) and
+            (h.proofMarshaledBytes == 0) and
+            (h.toctouDigestMismatchAdmits == 0) and
+            (h.midWaveMixinTearingFaults == 0);
     }
 }

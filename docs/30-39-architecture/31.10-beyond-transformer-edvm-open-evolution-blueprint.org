@@ -45,14 +45,17 @@
 - CAPABILITY_RFC_0019 :: [[id:kont-rfc-0019][01.19 RFC-0019 Cross-Architecture Two-Sort Byzantine Epistemic Federation Over 32 MiB Staging Ring]]
 - CAPABILITY_RFC_0020 :: [[id:kont-rfc-0020][01.20 RFC-0020 Preemptive SRFI-226 Micro-Quantum SLO & Open-Ended Pareto Evolution]]
 - CAPABILITY_RFC_0021 :: [[id:kont-rfc-0021][01.21 RFC-0021 EMUU-KV Zero-Pointer Columnar Subsumption & Non-Prefix Canonical Equivalence]]
+- CAPABILITY_RFC_0022 :: [[id:kont-rfc-0022][01.22 RFC-0022 Holographic Context-MoE Lookahead Co-Routing & Proof-Carrying Online Mixin Admission]]
 - STAGING_FABRIC_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 32 MiB Universal Staging Ring ABI]]
 - SYSML_CONSTITUTION :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
 - LEAN_UMBRELLA :: [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]]
+- LEAN_CLOSURE_MASTER :: [[file:../../dev/proofs/lean/EpistemicDynamicalVmClosureSafety.lean::edvm_master_c3_linearization_exact][edvm_master_c3_linearization_exact]]
 - LEAN_OPEN_EVOLUTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]]
 - LEAN_EMUU_SUBSUMPTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph][emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph]]
+- LEAN_HOLO_COROUTING :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe][holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe]]
 :END:
 
-Converged Johnny.Decimal =30-39= architectural blueprint synthesizing capability RFCs =01.08..01.21= into Kontinuum's **Epistemic Dynamical Virtual Machine (EDVM)**—replacing static dense-attention "Everything-is-Transformer" pipelines with an **open-ended, falsifiable, strictly Pareto-advancing pure-Scheme cognitive virtual machine** unified under **`EMUU-KV`**.
+Converged Johnny.Decimal =30-39= architectural blueprint synthesizing capability RFCs =01.08..01.22= into Kontinuum's **Epistemic Dynamical Virtual Machine (EDVM)**—replacing static dense-attention "Everything-is-Transformer" pipelines with an **open-ended, falsifiable, strictly Pareto-advancing pure-Scheme cognitive virtual machine** unified under **`EMUU-KV`** (separating foundational algebraic & Roofline dominance axioms `01.08..01.10` cleanly from executable Tier-1 POO mixin & IEEE-754 C11 CBMC closures `01.17..01.19`, and open capability mixins `01.11..01.16`, `01.20..01.22`).
 
 ** 31.10.10 Constitutional Premise: Open-Ended Evolution & Six-Layer Pure-Scheme Ownership
 :PROPERTIES:
@@ -84,24 +87,24 @@ EDVM decouples *working state*, *episodic random access*, *test-time plasticity*
 
 #+begin_src mermaid
 flowchart TD
-    P1["Plane I: Quaternary Semigroup & SI-Plasticity (RFC-0008, 0017)"] --> P2["Plane II: EMUU-KV Zero-Pointer Subsumption, SGPT & CEGAR Bitplanes (RFC-0011, 0013, 0016, 0021)"]
-    P2 --> P3["Plane III: 3D Adaptive Spacetime, Bellman Spine & Concept/Vocab Quotient (RFC-0009, 0011, 0014)"]
+    P1["Plane I: Quaternary Semigroup & SI-Plasticity (RFC-0008, 0017)"] --> P2["Plane II: EMUU-KV Zero-Pointer Subsumption, SGPT, Bitplanes & Holographic Co-Routing (RFC-0011, 0013, 0016, 0021, 0022)"]
+    P2 --> P3["Plane III: 3D Adaptive Spacetime, Bellman Spine & 5-Tier Continuum L0|S0..S3 (RFC-0009, 0011, 0014, 0018)"]
     P3 --> P4["Plane IV: Wait-Free OESTM, Single-Flight & Preemptive SRFI-226 Quanta (RFC-0015, 0020)"]
     P4 --> P5["Plane V: Cross-Silicon Roofline, 32 MiB Staging Ring & Tie-Safe Byzantine Mesh (RFC-0010, 0012, 0019)"]
-    P5 --> EV["Open-Ended 4D Pareto Evolution Loop: Strictly Better Next Mixin Generation"]
+    P5 --> EV["Open-Ended 4D Pareto & Zero-Ser Proof-Carrying Quiescent Admission (RFC-0020, 0022)"]
     EV -. "O(|Delta deps|) LeanPoo.Proof.closePending" .-> P1
 #+end_src
 
-1. *Plane I — Quaternary State Semigroup & Snapshot-Isolated Test-Time Plasticity (`RFC-0008`, `01.17`)*:
-   - Replaces monolithic `O(N)` KV histories with the associative quaternary cut $\Sigma_t = (S_t^{\text{rec}}, \mathcal{G}_t^{\text{epi}}, \Delta\Theta_t^{\text{TTT}}, \Pi_t^{\text{cont}})$.
-   - Uncommitted fast-weight deltas $\Delta\Theta_t^{\text{TTT}}$ remain isolated per causal continuation cone (`SI-Plasticity`), execute as rank-$r$ ($4r < D$) post-projection epilogues over one shared base weight read, and consolidate to shared strata only under `:gerbil-ascent` consistency + conformal risk $R^{\text{LCB}} \le \tau_{\text{cert}}$.
-2. *Plane II — Unified `EMUU-KV` Zero-Pointer Subsumption, `SGPT` Page Faults & Progressive Bitplanes (`RFC-0009`, `01.11`, `01.13`, `01.16`, `01.21`)*:
+1. *Plane I — Quaternary Right-Affine State Manifold & Snapshot-Isolated Test-Time Plasticity (`RFC-0008`, `01.17`)*:
+   - Replaces monolithic `O(N)` KV histories with the associative right-affine quaternary cut $\Sigma_c^{(4)} = (S_c^{\text{fast}}, R_c^{\text{local}}, \mathcal{T}_c^{\text{emuu}}, \Delta\Theta_c^{\text{TTT}})$ indexed by delimited `SRFI-226` continuation cuts $c$, supporting `(w_conv - 1)`-tap `0-ULP` non-chronological causal surgery.
+   - Uncommitted fast-weight deltas $\Delta\Theta_c^{\text{TTT}}$ remain isolated per causal continuation cone (`SI-Plasticity`), enforce multi-turn Frobenius trust-region projection, execute as rank-$r$ ($4r < D$) post-projection epilogues over one shared base weight read, and consolidate to `SkillCartridge` strata only under `:gerbil-ascent` consistency + conformal risk $R^{\text{LCB}} \le \tau_{\text{cert}}$.
+2. *Plane II — Unified `EMUU-KV` Zero-Pointer Subsumption, `SGPT` Page Faults, Progressive Bitplanes & Holographic Co-Routing (`RFC-0011`, `01.13`, `01.16`, `01.21`, `01.22`)*:
    - Subsumes all relational DAG context dependencies and bitemporal retractions into zero-pointer `16B/128B`-aligned `Super32` columnar bitplane slabs (`0` interior heap pointers, `0` tombstone byte leaks) and deduplicates reordered multi-agent clauses via epoch-fenced `(modelEpoch, plasticityEpoch, canonicalClauseDigest)` pre-RoPE equivalence classes with lazy relative rotary + `Chunked-WY` transport (`U` shared slabs vs `M * U` in prefix-locked `RadixAttention`).
-   - Constant-size multi-scale spectral/recurrent SRAM state handles smooth steps at `0` `EMUU-KV` DRAM reads whenever Gramian Cauchy-Schwarz residual energy satisfies $E_{\text{res}} \cdot V_{\max} \le \delta_{\text{tol}}$.
-   - High-leverage novelty triggers **selective attention page faults** resolved in $O(\log N)$ via triangle-inequality `SGPT` ball-tree pruning (`0` false negatives) intersected with `DRed` ground-truth liveness (`0` zombie mounts, permanent `Zone-0` anchor immunity), mounting `MSB` bitplanes first and escalating fail-closed to `LSB` strata only on narrow margins ($2\varepsilon_{\text{rem}} \ge \Delta_{12}^{\text{MSB}}$).
-3. *Plane III — Three-Dimensional Adaptive Spacetime, Two-Sided Spine Control & Multi-Rate Concept Quotient (`RFC-0009`, `01.11`, `01.14`, `01.18`)*:
-   - Controls width (`M-Cone` dark MMA rows), depth (early MoE sub-depth exit $L_{\text{eff}} < L$ + `gdnRoMode=1` latent priming $L_{\text{eff}} > L$ halted at the division-free Bellman knee while preserving `kvPos == gdnSteps == ropePos`), and time (DFA-certified zero-entropy concept-span coalescing + `0-ULP` Maxwell's Demon vocabulary quotient).
-   - Five-tier Shannon thermodynamic lending (`S0..S4`) recycles `S1` Zero-VRAM Engram and `S3` `EMUU-KV` savings directly into context-invariant `S2` MoE Hot-Core residency.
+   - Constant-size multi-scale spectral/recurrent SRAM state handles smooth steps at `0` `EMUU-KV` DRAM reads whenever Gramian Cauchy-Schwarz residual energy satisfies $E_{\text{res}} \cdot V_{\max} \le \delta_{\text{tol}}$; high-leverage novelty triggers **selective attention page faults** resolved in $O(\log N)$ via triangle-inequality `SGPT` ball-tree pruning (`0` false negatives) intersected with `DRed` ground-truth liveness (`0` zombie mounts, permanent `Zone-0` anchor immunity), mounting `MSB` bitplanes first and escalating fail-closed to `LSB` strata only on narrow margins ($2\varepsilon_{\text{rem}} \ge \Delta_{12}^{\text{MSB}}$).
+   - Plane-0 `<= 128 B` clause expert-affinity holograms couple `EMUU-KV` lookup directly to `S2` sparse-MoE pre-staging, overlapping cold-expert DMA concurrently behind preceding compute into dynamic `S2` slots `[baseCoreCap .. totalS2Slots)` (`0` Base-Core evictions, `0` zombie DMA).
+3. *Plane III — Three-Dimensional Adaptive Spacetime, Two-Sided Spine Control & 5-Tier Thermodynamic Continuum (`RFC-0009`, `01.11`, `01.14`, `01.18`)*:
+   - Controls width (`M-Cone` dark MMA rows), depth (early MoE sub-depth exit $L_{\text{eff}} < L$ + Mode-A/B sphere-guarded `gdnRoMode=1` latent recurrence $L_{\text{eff}} > L$ with period-$p$ residual-tap `M-Cone` bifurcation and division-free Bellman knee while preserving `kvPos == gdnSteps == ropePos`), and time (tri-epoch `DFlash` block crystallization + DFA-certified zero-entropy concept-span coalescing + `0-ULP` Maxwell's Demon vocabulary quotient).
+   - Five-tier Shannon thermodynamic continuum (`L0 | S0 | S1 | S2 | S3`) decays recurring verified deductions into `~250 ns` `0`-GPU `L0` Morphism TLB hits and recycles `S1` Zero-VRAM tree-union `Engram` plus `S3` $O(1)$ `EMUU-KV` savings directly into context-invariant `S2` MoE Hot-Core + hardware-blind minimax Host-SIMD elastic experts.
 4. *Plane IV — Wait-Free Orthogonal Causal STM, Epoch-Fenced Single-Flight & Preemptive Micro-Quanta (`RFC-0015`, `01.20`, `46.01`, `48.03`)*:
    - Concurrent multi-agent continuations over read-write-disjoint `DRed` cones and orthogonal low-rank $\Delta\Theta^{\text{TTT}}$ subspaces commit wait-free (`0` aborts, `0` LWW clobber).
    - Identical `(spineDigest, plasticityEpoch, dredEpoch, subgoalHash)` faults coalesce onto one SRFI-226 single-flight DMA wave with linear (`clone-fn = #f`) exact-once buffer custody, while multi-millisecond hydrations yield at delimited Zero-GC SRFI-226 micro-quanta (`3-6 us`, `0` tensor copies) to cap interactive decode `HoL` wait within `interactiveSloCapUs`.
@@ -128,17 +131,20 @@ Across a $K$-agent reasoning wave over a $P_{\text{total}}$-page `EMUU-KV` conte
 4. *Non-Prefix `EMUU-KV` Canonical Equivalence & Split-Merkle Delta Cut (`EMSUB-1a..3a`)*:
    $$\text{Bytes}_{\text{EMUU-Equiv}} = U \cdot B_{\text{slab}} < M \cdot U \cdot B_{\text{slab}} = \text{Bytes}_{\text{Radix}} \;(M \ge 2), \qquad \text{Wire}_{\Delta} = S_{\text{shared}} B_{\text{digest}} + S_{\Delta} B_{\text{slab}} < (S_{\text{shared}} + S_{\Delta}) B_{\text{slab}}$$
    achieving `1` coalesced burst per live `Super32` slab (`0` interior pointer scatter, `0` tombstone residue) and delta-only cut migration over the `32 MiB` staging ring.
+5. *Holographic Context-MoE Overlap & Zero-Serialization Proof-Carrying Quiescent Admission (`HCPA-1a..2b`)*:
+   $$T_{\text{holo}} = \max(T_{\text{compute}}, T_{\text{prefetch}}) + T_{\text{res}} < T_{\text{compute}} + T_{\text{prefetch}} + T_{\text{res}}, \qquad \text{Bytes}_{\text{proof-ser}} = 0, \qquad W_{\text{inflight}}^{\text{swap}} = 0$$
+   eliminating synchronous divorced reactive MoE stalls on topic shifts while sealing online mixin/Super-Wave evolution against IPC marshaling overhead, TOCTOU digest drift, and mid-wave tearing.
 
 ** 31.10.40 Open-Ended Evolutionary Governance: No Static Best, Only Strictly Better
 :PROPERTIES:
 :CUSTOM_ID: jd-31-10-40
 :END:
 
-As proved in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]], **no certified configuration retaining headroom above physical Shannon or silicon minimums is terminal**. Every future capability generation (`RFC-0022+`) plugs into `edvmHierarchy` as an open POO/C3 mixin subject to four mechanized admission gates:
+As proved in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]], **no certified configuration retaining headroom above physical Shannon or silicon minimums is terminal**. Every future capability generation (`RFC-0023+`) plugs into `edvmHierarchy` as an open POO/C3 mixin subject to four mechanized admission gates:
 
 | Gate | Artifact Layer | Mandatory Falsifiable Closure |
 |------+----------------+-------------------------------|
 | Gate 1: Structural & Dimensional | `dev/sysml/.../beyond-transformer-edvm-constitution.sysml` | Explicit `REQ-EDVM-*` requirement, typed physical units (`milli-nats` vs `milli-bits`, `bytes`, `us`), executable `EdvmConstitutionAdmitted` conjunct |
-| Gate 2: Algebraic Dominance & Counterexample | `dev/proofs/lean/BeyondTransformerEdvm/*.lean` (`< 400L`) | `0 sorry`, `0` custom axioms, `-DwarningAsError=true`; constructive strict dominance theorem + `LeanPoo.Verification.refuteUniversal` counterexample refuting mainstream heuristics |
+| Gate 2: Algebraic Dominance & Counterexample | `dev/proofs/lean/BeyondTransformerEdvm/*.lean` (`< 400L`) | `0 sorry`, `0` custom axioms, `-DwarningAsError=true`; constructive strict dominance theorem + `LeanPoo.Verification.refuteOptimization_disproves` counterexample refuting mainstream heuristics |
 | Gate 3: Temporal Protocol & Red-Team Mutants | `dev/proofs/lean/QuintProjection/*.lean` -> `*.qnt` | Composable `QntSpec.Mixin`, `2000 x 25` positive simulation trace, and kernel-checked `mkOracleMutant` negative mutants all killed (`QUINT_SPEC_OK`) |
-| Gate 4: Zero-Hardcoding & `O(|\Delta\text{deps}|)` Proof Patch | `DynamicConfig` Envelope + `LeanPoo.Proof.closePending` | Every threshold exposed as a validated lease slot; live tuning re-verifies only touched obligations without global proof or engine invalidation |
+| Gate 4: Zero-Hardcoding & `O(|\Delta\text{deps}|)` Proof Patch | `DynamicConfig` Envelope + `FormalProofKernelCap.` (`closePending`) | Every threshold exposed as a validated lease slot; zero-serialization in-process live tuning re-verifies only touched obligations at quiescent boundaries |

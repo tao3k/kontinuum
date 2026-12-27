@@ -47,7 +47,7 @@ Resolves Cross-Stack Calibration Deltas `Δ5` and `Δ6` across `RFC-0008..0015`,
 :END:
 
 #+begin_invariant
-Columnar `EMUU-KV` `Super32` page faults and cold `S4` expert wakes MUST stream `MSB` bitplane strata first, returning `0-ULP` exact winners at `0` `LSB` DRAM reads whenever $2 \cdot \varepsilon_{\text{rem}} < \text{msbBest} - \text{msbRunnerUp}$ and escalating fail-closed to `LSB` refinement otherwise; across all composed EDVM acceleration stages, sequential risk admission MUST conserve $\text{admittedRisk} + \text{remainingBudget} = \tau_{\text{cert}}$ fail-closed via automatic exact `0`-risk fallback whenever remaining conformal budget is insufficient.
+Columnar `EMUU-KV` `Super32` page faults and cold `S2` elastic expert wakes MUST stream `MSB` bitplane strata first, returning `0-ULP` exact winners at `0` `LSB` DRAM reads whenever $2 \cdot \varepsilon_{\text{rem}} < \text{msbBest} - \text{msbRunnerUp}$ and escalating fail-closed to `LSB` refinement otherwise; across all composed EDVM acceleration stages, sequential risk admission MUST conserve $\text{admittedRisk} + \text{remainingBudget} = \tau_{\text{cert}}$ fail-closed via automatic exact `0`-risk fallback whenever remaining conformal budget is insufficient.
 #+end_invariant
 
 Mainstream quantization and multi-heuristic engines (`KIVI INT2`, `Quest INT4`, static `FP4/INT4` KV caches, stacked speculative/skip heuristics) fail on two fronts:

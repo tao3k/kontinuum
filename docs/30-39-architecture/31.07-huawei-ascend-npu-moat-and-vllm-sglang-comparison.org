@@ -142,7 +142,7 @@ Why this moat is *structurally hard for =vLLM= / =SGLang= to copy*:
   =NpuPhysicsBase.= law, or Lean 4 theorem—and *immediately upgrades every
   operator across every Ascend SKU*.
 
-** 31.07.25 Paradigm 4: Opening a True Generational Gap Over MindIE/ATB, vLLM, SGLang & Paradigm 3
+** 31.07.25 Constructive Session-Typed, Epistemic, Proof-Carrying Compilation Over MindIE/ATB, vLLM, SGLang & Empirical Harnesses
 :PROPERTIES:
 :CUSTOM_ID: jd-31-07-25
 :END:
@@ -152,12 +152,12 @@ Mainstream Huawei Ascend serving engines—including vendor-native *MindIE / ATB
 vendor operator graphs (slow to support novel architectures like hybrid
 =GQA+SWA=, linear =GDN=, or =Q2_LM64=), imperative manual synchronization,
 hardware-dependent brute-force autotuning, and compute-blind execution that has
-zero awareness of runtime epistemic state. Even *iKernel* (Paradigm 3:
-co-evolving empirical harness + knowledge ledger) still emits multi-thousand-line
-imperative C++/Bare-CCE per operator.
+zero awareness of runtime epistemic state. Even empirical harness-led compilers
+such as *iKernel* (co-evolving empirical harness + knowledge ledger) still emit
+multi-thousand-line imperative C++/Bare-CCE per operator.
 
-Kontinuum advances *Paradigm 4 (Constructive Session-Typed, Epistemic,
-Proof-Carrying Compiler)* via four landed mechanisms exposed under =STileLang.=:
+Kontinuum advances a *Constructive Session-Typed, Epistemic, Proof-Carrying
+Compiler* via four landed mechanisms exposed under =STileLang.=:
 
 1. *Constructive Linear Session Synthesizer* ([[file:../../kernel/s-tile-lang/pipe-session.ss::synthesize-pipe-session][pipe-session.ss]]):
    Eliminates handwritten =SetFlag=/=WaitFlag=/=CrossCoreSetFlag= and manual UB

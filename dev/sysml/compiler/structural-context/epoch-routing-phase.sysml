@@ -7,15 +7,15 @@ package GraphKvEpochAndRouter {
     private import GraphKvCachePolicy::NonPrefixKvAdmitted;
     private import KontinuumMetalEnginePhase13::Phase13FlashAndFenceBoundary;
     private import KontinuumLeverageGatedArchitecture::LeverageGatedArchitectureBoundary;
-    private import KontinuumGerbilActorFanoutPhase15::Phase15ActorFanoutBoundary;
-    private import KontinuumDistributedActorClusterPhase16::Phase16ClusterBoundary;
+    private import KontinuumGerbilActorFanoutEngine::ActorFanoutBoundary;
+    private import KontinuumDistributedActorCluster::ClusterBoundary;
 
     // -------------------------------------------------------------------------
     // Architectural Ownership & Verification Triad Requirements
     // -------------------------------------------------------------------------
 
     requirement <'REQ-SINGLE-SEARCH-OWNER'> singleSearchEngineOwnership : 'KontinuumInvariant' {
-        doc /* Marlin (`marlin-agent-core`) owns structural search, Org Elements / GQL / ASP AST projection, dual-digest evidence chains, DE01/ATMS/Dusa signals, and Tarjan SCC graphs. Kontinuum consumes ONLY a thin bound Graph-KV interface and MUST NOT duplicate a search engine or source-world domain layer. */
+        doc /* Agent-core structural search owns Org Elements / GQL / ASP AST projection, dual-digest evidence chains, DE01/ATMS/Dusa signals, and Tarjan SCC graphs. Kontinuum consumes ONLY a thin bound EMUU-KV interface and MUST NOT duplicate an external search engine or source-world domain layer. */
     }
 
     requirement <'REQ-FORMAL-TRIAD-SPLIT'> formalVerificationTriadSplit : 'KontinuumInvariant' {
@@ -71,7 +71,7 @@ package GraphKvEpochAndRouter {
     }
 
     requirement <'REQ-PHASE10-SCHEME-POLICY-PIPELINED-FALLBACK'> phase10SchemePolicyPipelinedAndFallback : 'KontinuumInvariant' {
-        doc /* Phase 10 Scheme-First Policy Consolidation, Pipelined Escalation & Bounded Global-Coupling Fallback Contract: (1) ALL Graph-KV routing, verbatim grounding, Open-EDB connected-component partitioning, bounded global-coupling fallback triggering, R* compaction policy, and Arm 2 break-even disposition logic MUST live in Marlin Gerbil Scheme (`scheme/policy/graph-kv-routing.ss`, zero JSON in Scheme, `StyleCostTuple = (0 0 0)`), while Rust `crates/marlin-agent-tooling` MUST remain strictly a thin zero-JSON `RootedSchemeObject` value projection and native Tokio/HTTP/gRPC effect boundary with zero duplicated policy engines; (2) raw-evidence escalations MAY overlap asynchronously behind subsequent local Metal waves ONLY when every in-flight escalation carries its exact `consult_epoch` and Anti-LWW fences stale pre-compaction writebacks (`rejected_stale_epoch`); (3) consecutive multi-delta chronological appends (`D1 < R*`, `D2 < R*`) MUST preserve inductive prefix stability (`c2.startswith(c1)`) and report honest raw 3B supersession probes alongside deterministic M1 citation coverage; and (4) unmodeled runtime edges absent from static EDB MUST be covered by Marlin Scheme's bounded global-coupling fallback (`Periodic` / `OnSuspectUnmodeledEdges`), with fallback API USD and per-request wall-ms charged honestly against BOTH `Arm 2-InPlace` and `Arm 2-Delta-Tail`. */
+        doc /* Pure-Scheme Policy Consolidation, Pipelined Escalation & Bounded Global-Coupling Fallback Contract: (1) ALL EMUU-KV routing, verbatim grounding, Open-EDB connected-component partitioning, bounded global-coupling fallback triggering, R* compaction policy, and Arm 2 break-even disposition logic MUST live in pure Gerbil Scheme (`zero JSON in Scheme`, `StyleCostTuple = (0 0 0)`), while thin foreign effect boundaries remain strictly stateless value projections with zero duplicated policy engines; (2) raw-evidence escalations MAY overlap asynchronously behind subsequent local Metal waves ONLY when every in-flight escalation carries its exact `consult_epoch` and Anti-LWW fences stale pre-compaction writebacks (`rejected_stale_epoch`); (3) consecutive multi-delta chronological appends (`D1 < R*`, `D2 < R*`) MUST preserve inductive prefix stability (`c2.startswith(c1)`) and report honest raw 3B supersession probes alongside deterministic M1 citation coverage; and (4) unmodeled runtime edges absent from static EDB MUST be covered by bounded global-coupling fallback (`Periodic` / `OnSuspectUnmodeledEdges`), with fallback API USD and per-request wall-ms charged honestly against BOTH `Arm 2-InPlace` and `Arm 2-Delta-Tail`. */
     }
 
     requirement <'REQ-PHASE11-PURE-ENGINE-AND-WEAVER-SEPARATION'> pureEngineFocusAndWeaverBoundary : 'KontinuumInvariant' {
@@ -430,11 +430,10 @@ package GraphKvEpochAndRouter {
     }
 
     calc def Phase10SchemePipelinedFallbackAdmitted {
-        doc /* Admits Phase 10 ONLY when Marlin Scheme owns all Graph-KV policy
-           logic, Rust tooling remains a thin zero-JSON projection + Tokio effect
-           boundary, pipelined escalations are epoch-fenced against compaction,
-           multi-delta appends preserve prefix induction, and bounded global
-           fallback rescues unmodeled runtime edges with honest cost accounting. */
+        doc /* Admits policy closure ONLY when pure Gerbil Scheme owns all EMUU-KV policy
+           logic, thin effect adapters carry zero policy duplication, pipelined escalations
+           are epoch-fenced against compaction, multi-delta appends preserve prefix induction,
+           and bounded global fallback rescues unmodeled runtime edges with honest cost accounting. */
         in item p : Phase10SchemePipelinedFallbackContract;
         return : Boolean;
         p.schemeSingleSourceOfTruthPolicy and p.rustThinProjectionAndEffectBoundaryOnly and
@@ -931,8 +930,8 @@ package GraphKvEpochAndRouter {
             not Phase12EngineKernelAdmitted(rejectedAliasedFusedEpilogue) and
             Phase13FlashAndFenceBoundary() and
             LeverageGatedArchitectureBoundary() and
-            Phase15ActorFanoutBoundary() and
-            Phase16ClusterBoundary() and
+            ActorFanoutBoundary() and
+            ClusterBoundary() and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

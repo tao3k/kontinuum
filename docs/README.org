@@ -44,7 +44,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 
 | JD Area | Directory / Plane | S-Expression Contract & Schema | Settled Assets |
 |---------+-------------------+--------------------------------+----------------|
-| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 21 capability RFCs (=01.01..01.21=), 10 contracts, 5 templates |
+| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 22 capability RFCs (=01.01..01.22=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 10 consolidated architectural views (=31.01..31.10=) |
@@ -110,6 +110,7 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
   - [[file:00-09-rfcs/01.19-heterogeneous-epistemic-federation-and-cartridge-protocol.org][01.19 RFC-0019: Cross-Architecture Two-Sort Byzantine Epistemic Federation Over 32 MiB Staging Ring]]
   - [[file:00-09-rfcs/01.20-preemptive-micro-quantum-slo-and-open-pareto-evolution.org][01.20 RFC-0020: Preemptive SRFI-226 Micro-Quantum SLO Calculus & Open-Ended Pareto Evolution]]
   - [[file:00-09-rfcs/01.21-emuu-kv-structural-subsumption-and-non-prefix-equivalence.org][01.21 RFC-0021: EMUU-KV Zero-Pointer Columnar Subsumption, Non-Prefix Canonical Equivalence & Split-Merkle Delta Cuts]]
+  - [[file:00-09-rfcs/01.22-holographic-context-moe-corouting-and-proof-carrying-admission.org][01.22 RFC-0022: Holographic Context-MoE Lookahead Co-Routing & Zero-Serialization Proof-Carrying Online Mixin Admission]]
 
 ** 00.00.50 Settled Subsystem Specifications Plane (40-49)
 :PROPERTIES:

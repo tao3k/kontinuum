@@ -29,6 +29,7 @@
 :RELATIONS:
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - PEER_MVCC_RFC :: [[id:kont-rfc-0004][01.04 RFC-0004 Beyond-Transformer Epistemic MVCC Axioms]]
+- PEER_CLOSURE_RFC :: [[id:kont-rfc-0017][01.17 RFC-0017 Quaternary Right-Affine State Manifold & Transactional Test-Time Plasticity]]
 - PEER_SPACETIME_RFC :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
 - PEER_FEDERATION_RFC :: [[id:kont-rfc-0010][01.10 RFC-0010 Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon]]
 - EMMU_SPEC_SECTION :: [[file:../40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org::#jd-41-05-10][41.05.10 Super32 & Chunked-WY GDN]]

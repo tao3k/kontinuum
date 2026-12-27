@@ -13,6 +13,7 @@ import QuintProjection.BeyondTransformerEvmConceptSpec
 import QuintProjection.BeyondTransformerConcurrencyBitplaneSpec
 import QuintProjection.BeyondTransformerQuantumEvolutionSpec
 import QuintProjection.BeyondTransformerEmuuSubsumptionSpec
+import QuintProjection.BeyondTransformerHolographicAdmissionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -88,6 +89,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_emuu_subsumption_spec.qnt"
       "beyond_transformer_emuu_subsumption_positive"
-      (fun _ => BeyondTransformerEmuuSubsumption.artifact) ]
+      (fun _ => BeyondTransformerEmuuSubsumption.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_holographic_admission_spec.qnt"
+      "beyond_transformer_holographic_admission_positive"
+      (fun _ => BeyondTransformerHolographicAdmission.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

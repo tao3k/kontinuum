@@ -29,6 +29,7 @@
 :RELATIONS:
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - PEER_PLASTICITY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
+- PEER_CLOSURE_RFC :: [[id:kont-rfc-0018][01.18 RFC-0018 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy]]
 - PEER_MIMO_RFC :: [[id:kont-rfc-0005][01.05 RFC-0005 Four-Dimensional MIMO Megakernel & Quotient Rate-Distortion Axioms]]
 - PEER_DFLASH_RFC :: [[id:kont-rfc-0007][01.07 RFC-0007 Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification]]
 - EMMU_DECISION :: [[file:../50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org::#jd-53-01-10][53.01.10 EMMU Ontology & Four-Tier Residency Decisions]]

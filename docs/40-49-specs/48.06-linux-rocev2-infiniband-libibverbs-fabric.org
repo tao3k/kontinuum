@@ -77,7 +77,7 @@ Mainstream disaggregated LLM serving stacks (Mooncake TransferEngine, NIXL, vLLM
 |------------------+-----------------------------------+-------------------------------+---------------------|
 | Data Bucket Opcode | =IBV_WR_SEND= over =IBV_QPT_UC= | =IBV_WR_RDMA_WRITE_WITH_IMM= (32-bit slot imm) | Identical 64B =k_capsule_hdr_t= & 32 MiB MR |
 | Bucket-0 Gossip | =IBV_QPT_UC= or =IBV_QPT_UD= (0 retransmit) | =IBV_QPT_UD= / multicast CRDT join | Associative/commutative/idempotent join |
-| Congestion / Loss | ECN/INT/RTT pricing + =:std/ensemble= IP escape | Credit-based IB link layer + Fast-NACK fallback | =pfcDeadlockCount == 0= |
+| Congestion / Loss | ECN/INT/RTT pricing + =server/actor-protocol= (=:std/ensemble=) IP escape | Credit-based IB link layer + Fast-NACK fallback | =pfcDeadlockCount == 0= |
 | Concurrency Binding | =ibv_alloc_td= + single-writer QP Actor | =ibv_alloc_td= + single-writer QP Actor | =qpMutexCount == 0=, =1-32= WR/doorbell |
 | Effective Roofline | 100-400 Gbps × 5-19x Shannon compression | 400 Gbps NDR × 5-19x Shannon compression | Semantic AI exceeds NIC ridge point |
 

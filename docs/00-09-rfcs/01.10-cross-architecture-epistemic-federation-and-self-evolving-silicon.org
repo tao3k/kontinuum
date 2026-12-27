@@ -30,6 +30,7 @@
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - PEER_PLASTICITY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
 - PEER_SPACETIME_RFC :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_CLOSURE_RFC :: [[id:kont-rfc-0019][01.19 RFC-0019 Cross-Architecture Two-Sort Byzantine Epistemic Federation Over 32 MiB Staging Ring]]
 - STAGING_RING_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02][48.02 Layer-4 Universal Staging Ring & Thin C ABI]]
 - SUPERWAVE_ARCH :: [[file:../30-39-architecture/31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09][31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution]]
 - LEAN_ROUTER_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution.lean::cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe][cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe]]

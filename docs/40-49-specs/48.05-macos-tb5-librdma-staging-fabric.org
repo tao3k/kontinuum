@@ -63,7 +63,7 @@ Apple Technical Note *TN3205* (macOS 26.2+ RDMA over Thunderbolt 5, enabled via 
 
 3. *Raw =rdma_enX= Binding vs. =bridge0= =EINVAL (errno 22)= RTR Trap*:
    - macOS automatically aggregates Thunderbolt ports into a logical Thunderbolt Bridge (=bridge0=). Passing a bridged interface to =ibv_modify_qp(INIT -> RTR)= fails with =errno 22 (EINVAL)=.
-   - *Kontinuum Solution*: =:std/ensemble= control-plane handshake enumerates raw =rdma_enX= verbs devices, verifies non-bridged GID indices before QP transition, and exchanges =(QPN, GID, bucket_offsets, UCAN_cap_slots)= over authenticated TLS/DID control streams without any external =librdmacm= daemon.
+   - *Kontinuum Solution*: Layer-6 =server/actor-protocol= (=:std/ensemble= transport) control-plane handshake enumerates raw =rdma_enX= verbs devices, verifies non-bridged GID indices before QP transition, and exchanges =(QPN, GID, bucket_offsets, UCAN_cap_slots)= over authenticated TLS/DID control streams without any external =librdmacm= daemon.
 
 4. *Strict =TX_len == RX_len= Matching & 16,773,120 B Message Cap*:
    - TB5 RDMA requires exact send/receive length agreement and rejects messages > 16,773,120 B (~16 MiB).

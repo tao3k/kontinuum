@@ -5,7 +5,7 @@
  * Backbone (Lock-Free Plane-A Seqlock Arena + Ten-Engine Still-Slab Closure +
  * Quadruple-Epoch Silicon & Residual Fencing).
  *
- * Bound Design Spec: docs/designs/epistemic-execution-backbone-architecture.org
+ * Bound Design Spec: docs/40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org
  */
 
 package KontinuumEpistemicExecutionBackbone {

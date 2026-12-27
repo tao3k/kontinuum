@@ -18,7 +18,7 @@
 //        Phase 4 Symbolic Escape with deterministic H_spine recall.
 //
 // Strictly `< 450L`. Authoritatively referenced by
-// `docs/designs/epistemic-mmu.org` and composes cleanly with
+// `docs/40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org` and composes cleanly with
 // `KontinuumInlineDecisionWaveRouter` (`REQ-IDWR-1..6`).
 package KontinuumEpistemicMmu {
     private import ScalarValues::*;

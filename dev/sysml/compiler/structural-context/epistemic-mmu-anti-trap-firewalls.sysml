@@ -13,7 +13,7 @@
 //     5. Amdahl Bottleneck Admission Gate (>= 15% flamegraph share or OOM/safety)
 //
 // Strictly `< 450L`. Authoritatively referenced by
-// `docs/designs/epistemic-mmu-anti-trap-firewalls.org` and composes with
+// `docs/40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org` and composes with
 // `KontinuumEpistemicMmu` (`REQ-EMMU-1..5`) and
 // `KontinuumInlineDecisionWaveRouter` (`REQ-IDWR-1..6`).
 package KontinuumEmmuAntiTrapFirewalls {

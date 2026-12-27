@@ -5,12 +5,12 @@
   Epistemic Dynamical Virtual Machine (`EDVM`) Four-Pillar Master Closure Proof
   (`dev/proofs/lean/EpistemicDynamicalVmClosureSafety.lean`).
 
-  Unifies all three Next-Generation Beyond-Transformer RFCs with Cross-Layer
-  Proof-Carrying Silicon Evolution (`31.09`) inside a single `LeanPoo`
+  Unifies the Beyond-Transformer EDVM capability strata with Cross-Layer
+  Proof-Carrying Silicon Evolution (`31.09`, `31.10`) inside a single `LeanPoo`
   `ProofObject`:
-    1. `01.08` Quaternary Right-Affine State Manifold & ACID Test-Time Plasticity
-    2. `01.09` 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Continuum
-    3. `01.10` Cross-Architecture Two-Sort Byzantine Epistemic Federation (`32 MiB` Ring)
+    1. `01.08` & `01.17` Quaternary Right-Affine State Manifold & ACID Test-Time Plasticity
+    2. `01.09` & `01.18` 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Continuum (`L0 | S0..S3`)
+    3. `01.10` & `01.19` Cross-Architecture Two-Sort Byzantine Epistemic Federation (`32 MiB` Ring)
     4. `31.09` Online `0-ULP` Ordered-Spine E-Graph Silicon Kernel Hot-Swap
 
   Proves 4-way pairwise `LeanPoo.Proof.closePending` non-interference (`O(1)`
@@ -30,9 +30,9 @@ open LeanPoo.FFI.BitmaskInvalidation
 /-! ## 1. Joint Four-Pillar `EDVM` `SlotSpec` & Certified `C3` Master Composition -/
 
 inductive EdvmPillarSlot where
-  | quaternaryStateManifold -- `01.08`: `Sigma_c^(4)` + `0-ULP` surgery + `TTT -> SkillCartridge`
-  | adaptiveSpacetimeThermo -- `01.09`: `Latent x DFlash x M-Cone` + `L0..S3` energy decay
-  | byzantineFederationMesh -- `01.10`: `E_univ / E_iso` `64B` wire envelope + `Tier-0/Tier-1` firewall
+  | quaternaryStateManifold -- `01.08` & `01.17`: `Sigma_c^(4)` + `0-ULP` surgery + `TTT -> SkillCartridge`
+  | adaptiveSpacetimeThermo -- `01.09` & `01.18`: `Latent x DFlash x M-Cone` + `L0 | S0..S3` energy decay
+  | byzantineFederationMesh -- `01.10` & `01.19`: `E_univ / E_iso` `64B` wire envelope + `Tier-0/Tier-1` firewall
   | siliconHotSwapEvolution -- `31.09`: `0-ULP` Ordered-Spine E-Graph quiescent kernel hot-swap
   deriving DecidableEq, Repr
 

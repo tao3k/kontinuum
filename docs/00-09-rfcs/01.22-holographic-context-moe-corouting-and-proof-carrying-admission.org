@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.22 RFC-0022: Holographic Context-MoE Lookahead Co-Routing & Zero-Serialization Proof-Carrying Online Mixin Admission
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.22 RFC-0022: Holographic Context-MoE Lookahead Co-Routing & Zero-Serialization Proof-Carrying Online Mixin Admission :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0022
+:CUSTOM_ID: jd-01-22
+:JD_AREA: 00-09
+:JD_ID: 01.22
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_holographic_admission_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CONVERGED_ARCH_BLUEPRINT :: [[file:../30-39-architecture/31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10][31.10 Beyond-Transformer EDVM Open-Ended Blueprint]]
+- PEER_EMUU_RETRIEVAL_ARCH :: [[file:../30-39-architecture/31.04-shannon-entropy-emuu-kv-retrieval-and-placement.org::#jd-31-04][31.04 Shannon Predictive Entropy & EMUU-KV Retrieval]]
+- PEER_SUPERWAVE_ARCH :: [[file:../30-39-architecture/31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09][31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution]]
+- PEER_THERMO_RFC :: [[id:kont-rfc-0018][01.18 RFC-0018 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_EMUU_SUBSUMPTION_RFC :: [[id:kont-rfc-0021][01.21 RFC-0021 EMUU-KV Zero-Pointer Columnar Subsumption & Non-Prefix Canonical Equivalence]]
+- PROOF_KERNEL_CAP :: [[file:../../std/contracts/formal-proof-kernel-capability.ss::FormalProofKernelCap.][FormalProofKernelCap.]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_HOLO_OVERLAP :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe][holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe]]
+- LEAN_HOLO_FENCING :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::dred_fenced_base_core_protected_corouting_zero_hot_eviction_and_zombie_staging][dred_fenced_base_core_protected_corouting_zero_hot_eviction_and_zombie_staging]]
+- LEAN_ZERO_SER_PROOF :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::zero_serialization_in_process_proof_admission_strictly_dominates_ipc_marshaling][zero_serialization_in_process_proof_admission_strictly_dominates_ipc_marshaling]]
+- LEAN_QUIESCENT_SWAP :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou][turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou]]
+- LEAN_SELECTIVE_RECERT :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_envelope_patch_selective_recertification][holographic_corouting_envelope_patch_selective_recertification]]
+:END:
+
+Resolves Cross-Stack Calibration Delta `Δ10` across `01.09/01.18`, `01.20`, `01.21`, `31.04`, `31.09`, and `31.10`, coupling **`EMUU-KV` Context Memory** directly to **`S2` Sparse-MoE Parameter Residency** via Plane-0 Holographic Lookahead Co-Routing, while sealing online POO/C3 mixin and `S-Tile-Lang` Super-Wave evolution behind **zero-serialization in-process `FormalProofKernelCap.` (`LeanPoo.FFI`) turn-quiescent admission**.
+
+** 01.22.10 Core Thesis: Abolishing Divorced Context/Parameter Caches and Serialized Proof TOCTOU
+:PROPERTIES:
+:CUSTOM_ID: jd-01-22-10
+:END:
+
+#+begin_invariant
+`EMUU-KV` context lookup and `S2` sparse-MoE parameter residency MUST co-route as a single coupled manifold: `<= 128 B` Plane-0 clause expert-affinity holograms resolved at `SGPT` cut-selection time MUST pre-stage demanded cold `S2` experts concurrently behind preceding attention/recurrent compute strictly when `DRed`-live, `(modelEpoch, plasticityEpoch)`-matched, and confined to dynamic slots `[baseCoreCap .. totalS2Slots)` (`0` Base-Core evictions, `0` retracted zombie expert transfers); and every online POO/C3 mixin or Super-Wave hot-swap MUST verify full obligation closure in-process via zero-serialization `FormalProofKernelCap.` (`0` marshaled bytes, `0` digest-mismatch TOCTOU window) and install strictly at turn-quiescent wave boundaries (`inFlightGpuWaves == 0`).
+#+end_invariant
+
+Mainstream serving and online-autotuning architectures (`vLLM`, `SGLang`, `ktransformers`, `TorchInductor`, `Triton`) suffer four mechanized structural bottlenecks:
+
+1. *Divorced Context-vs-Expert Reactive Stall (=HCPA-F1a=)*: Managing KV blocks and sparse MoE experts as disjoint caches leaves cold-expert discovery until after Attention and the per-layer MoE router complete, serializing `T_compute + T_cold_dma` on every focal topic shift.
+2. *Unfenced Speculative Expert Prefetch Thrashing (=HCPA-F1b=)*: Prefetching experts without `:gerbil-ascent` `DRed` liveness or Base-Core `[0 .. baseCoreCap)` partitioning stages retracted zombie experts and evicts hot spine experts.
+3. *Serialized Text/JSON Proof Latency & TOCTOU Drift (=HCPA-F2a=)*: Exporting candidate operator graphs or policy patches over JSON/CLI IPC wastes `serializedBytes * nsPerByte + ipcRoundtripNs` and opens a TOCTOU window if the installed candidate digest diverges from the verified receipt.
+4. *Mid-Wave Dispatch Table Tearing (=HCPA-F2b=)*: Mutating active POO prototypes or GPU PSO/tape dispatch tables while `inFlightGpuWaves > 0` tears multi-stage command execution.
+
+** 01.22.20 Mechanized Laws of Holographic Co-Routing & Zero-Serialization Admission
+:PROPERTIES:
+:CUSTOM_ID: jd-01-22-20
+:END:
+
+*** 2.1 Law `HCPA-1`: `EMUU-KV` × `S2` Holographic Overlap & `DRed` / Base-Core Fencing
+
+1. *Strict Critical-Path Overlap Dominance*: Whenever `0 < computeWindowUs` and `0 < prefetchedColdDmaUs`, reading `<= 128 B` Plane-0 clause holograms at `SGPT` cut resolution overlaps `prefetchedColdDmaUs` behind `computeWindowUs`, guaranteeing
+   $$\max(T_{\text{compute}}, T_{\text{prefetch}}) + T_{\text{res}} \;<\; T_{\text{compute}} + T_{\text{prefetch}} + T_{\text{res}}$$
+   across all parameterized workloads ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe][holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe]], refuting `HCPA-F1a`).
+2. *Zero Hot-Core Eviction & Zero Zombie Expert DMA*: Intersecting Plane-0 hints with `dredLive`, `(activeModelEpoch, activePlasticityEpoch)`, and `baseCoreCap <= targetS2Slot < totalS2Slots` guarantees `0` Base-Core evictions and `0` retracted zombie DMA transfers ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::dred_fenced_base_core_protected_corouting_zero_hot_eviction_and_zombie_staging][dred_fenced_base_core_protected_corouting_zero_hot_eviction_and_zombie_staging]], refuting `HCPA-F1b`).
+
+*** 2.2 Law `HCPA-2..3`: Zero-Serialization `LeanPoo.FFI` Quiescent Swap & `O(1)` Recertification
+
+1. *In-Process Zero-Serialization Dominance & Quiescent Digest-Pinned Swap*: Verifying `closePendingMask64` in-process via [[file:../../std/contracts/formal-proof-kernel-capability.ss][formal-proof-kernel-capability.ss]] transfers `0` marshaled bytes (`inProcessZeroSerVerifyNs < externalSerializedProofVerifyNs`, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::zero_serialization_in_process_proof_admission_strictly_dominates_ipc_marshaling][zero_serialization_in_process_proof_admission_strictly_dominates_ipc_marshaling]]) and binds `verifiedDigest == candidateDigest` at `inFlightGpuWaves == 0` under `orderedSpine0Ulp` and `shadowRiskMnats <= tauCertMnats` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou][turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou]], refuting `HCPA-F2a` and `HCPA-F2b`).
+2. *Open C3 Extension & `O(1)` Selective Recertification*: `holographicProofAdmissionEdvmHierarchy` composes openly over `emuuSubsumptionEdvmHierarchy` (`#guard`), while tuning `.corouteLookaheadExperts` re-verifies strictly `1/5` obligation via `LeanPoo.Proof.closePending` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_envelope_patch_selective_recertification][holographic_corouting_envelope_patch_selective_recertification]]).
+
+** 01.22.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-22-30
+:END:
+
+*** Requirement: `DRed`-Fenced `EMUU-KV` × `S2` Sparse-MoE Holographic Lookahead Co-Routing
+:PROPERTIES:
+:ID: kont-rfc-0022-req-1
+:END:
+
+The runtime wavefront scheduler SHALL pre-stage `S2` cold MoE experts predicted by `DRed`-live, epoch-matching Plane-0 `EMUU-KV` clause holograms concurrently behind preceding compute strictly into dynamic `S2` slots `[baseCoreCap .. totalS2Slots)`.
+
+**** Scenario: Focal Topic Shift With `420 us` Compute Window and `360 us` Predicted Cold-Expert DMA
+- WHEN an `SGPT` focal cut mounts live clauses predicting `360 us` cold-expert DMA (`40 us` residual) alongside a retracted clause targeting protected Base-Core slot `4 < 16`
+- THEN holographic co-routing SHALL reject the retracted/Base-Core hint (`evictedBaseCoreSlots = 0`, `retractedZombieExpertStages = 0`) and complete the wave in `460 us` (`max(420, 360) + 40 < 820 us` divorced reactive baseline).
+
+*** Requirement: Zero-Serialization In-Process Proof-Carrying Quiescent Mixin Admission
+:PROPERTIES:
+:ID: kont-rfc-0022-req-2
+:END:
+
+Online POO/C3 mixin and Super-Wave hot-swaps SHALL verify `LeanPoo.Proof.closePending` in-process with `0` serialized proof bytes, enforce `verifiedDigest == candidateDigest`, and swap strictly when `inFlightGpuWaves == 0`.
+
+**** Scenario: Rejecting Mid-Wave or Digest-Mutated Mixin Proposals Before Quiescent Commit
+- WHEN a candidate Super-Wave mixin arrives while `inFlightGpuWaves = 2` or with mutated `candidateDigest = 9999 != 1001`
+- THEN `FormalProofKernelCap.` admission SHALL reject both fail-closed (`0` mid-wave tearing, `0` TOCTOU admits) and advance `admittedMixinEpoch` only at `inFlightGpuWaves = 0` with matching digest and `0` marshaled bytes.
+
+** 01.22.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-22-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-19`, `REQ-EDVM-20`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean][HolographicCoRoutingAndProofCarryingAdmission.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `HCPA-1a`, `HCPA-1b`, `HCPA-2a`, `HCPA-2b`, `HCPA-3a`, open C3 MRO `#guard`, and constructive disproofs `HCPA-F1a`, `HCPA-F1b`, `HCPA-F2a`, `HCPA-F2b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerHolographicAdmissionSpec.lean][BeyondTransformerHolographicAdmissionSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_holographic_admission_spec.qnt][beyond_transformer_holographic_admission_spec.qnt]]): verifies `invHolographicContextMoeCoRouting` and `invZeroSerializationProofAdmission`, killing all `6` delta mutants.

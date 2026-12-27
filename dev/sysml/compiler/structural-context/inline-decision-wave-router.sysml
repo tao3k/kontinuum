@@ -11,7 +11,7 @@
 //   Phase 2 multi-node Ensemble RPC).
 //
 // Strictly `< 450L`. Authoritatively referenced by
-// `docs/designs/idwr-openjev-inline-router.org` and composes cleanly with
+// `docs/40-49-specs/43.01-idwr-inline-router-and-decision-heads.org` and composes cleanly with
 // `PolicyPanel` (`dev/sysml/clause/policy-panel.sysml`) and
 // `KontinuumSingleHostSiliconConcurrencyProtocols` (H21/H22).
 package KontinuumInlineDecisionWaveRouter {

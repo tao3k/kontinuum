@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 package KontinuumFourDimBeyondBandwidth {
-    doc /* RFC-0005 (01.05): Four-Dimensional +1.5-Gen Beyond-Bandwidth Pure-Scheme
+    doc /* RFC-0005 (01.05): Four-Dimensional Beyond-Bandwidth Pure-Scheme
          * Inference Engine Axioms & Second-Order Red-Blue Formal Closures. */
 
     requirement <'REQ-FDBB-1'> TieAndFloorGuardedSuper32IeeeAnnihilation {
