@@ -27,6 +27,7 @@ import BeyondTransformerEdvm.LayerMajorBatchedElasticMoeSoundness
 import BeyondTransformerEdvm.TwoSidedNeuralSpacetimeAndHeterogeneousCartridgeLaw
 import BeyondTransformerEdvm.ConformalSpacetimeAndActorMeshClosureLaw
 import BeyondTransformerEdvm.FullDuplexEpistemicDirectorClosureLaw
+import BeyondTransformerEdvm.SelfAcceleratingSessionAndFederatedRefinementLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

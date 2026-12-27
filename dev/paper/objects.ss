@@ -185,6 +185,10 @@
   (display " | CFMS-JEPA Batch  " out) (write (.@ ab live-jepa-cfms-quotient-ok?) out)
   (display "\n  Live Full-Duplex Epistemic Director  " out) (write (.@ ab live-duplex-director-ok?) out)
   (display " (G_Director=" out) (display (.@ ab live-duplex-director-gain) out) (display ")" out)
+  (display " | Self-Accelerating 0-Wave Session  " out) (write (.@ ab live-self-accelerating-ok?) out)
+  (display " (G_SelfAccel=" out) (display (.@ ab live-self-accelerating-gain) out) (display ")" out)
+  (display "\n  Live Concurrent Async EoRA & Federation  " out) (write (.@ ab live-federated-refinement-ok?) out)
+  (display " (EoRA_MSE_Drop%=" out) (display (.@ ab live-eora-mse-reduction-pct) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

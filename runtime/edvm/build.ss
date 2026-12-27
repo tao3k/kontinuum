@@ -42,4 +42,6 @@
         "conformal-spacetime-governor"
         "actor-epistemic-mesh"
         "duplex-epistemic-director"
+        "self-accelerating-session"
+        "federated-async-refinement-mesh"
         "interface")))

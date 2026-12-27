@@ -26,7 +26,8 @@
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-ablation-runner!)
         "./spacetime-cartridge-crucible.ss"
-        "./duplex-director-crucible.ss")
+        "./duplex-director-crucible.ss"
+        "./self-accelerating-federation-crucible.ss")
 
 (export
   PaperEdvmShannonMasterProto.
@@ -198,9 +199,9 @@
          (quot-lmb    (vocab-quotient-step-result-dram-bytes-read vq-res))
          (holo-us 0) (div-us 0) (env-ok? #f) (cfms-ok? #f) (sm-ok? #f)
          (ntsp-ok? #f) (hbcg-ok? #f) (jepa-ok? #f) (jepa-mh-ok? #f) (jepa-cf-ok? #f)
-         (csg-ok? #f) (mesh-ok? #f) (ddir-ok? #f)
+         (csg-ok? #f) (mesh-ok? #f) (ddir-ok? #f) (sas-ok? #f) (frm-ok? #f)
          (cfms-gain 1.0) (sm-gain 1.0) (jepa-gain 1.0) (jepa-cem-g 1.0)
-         (csg-gain 1.0) (mesh-gain 1.0) (ddir-gain 1.0))
+         (csg-gain 1.0) (mesh-gain 1.0) (ddir-gain 1.0) (sas-gain 1.0) (eora-pct 0.0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
         (let ((hrt (holographic-evolution-runtime-create
@@ -222,13 +223,17 @@
         (let-values (((n-ok? h-ok?) (run-live-spacetime-and-heterogeneous-cartridge-crucible))
                      ((c-sp-ok? c-sp-g a-m-ok? a-m-g) (run-live-conformal-spacetime-and-actor-mesh-crucible))
                      ((j-ok? j-g j-mh? j-cg j-cf? d-ok? d-g)
-                      (run-live-jepa-and-duplex-director-crucible cfg mq-cfg hsrc hdst)))
+                      (run-live-jepa-and-duplex-director-crucible cfg mq-cfg hsrc hdst))
+                     ((sa-ok? sa-g fr-ok? eo-p)
+                      (run-live-self-accelerating-and-federated-refinement-crucible)))
           (set! ntsp-ok? n-ok?) (set! hbcg-ok? h-ok?)
           (set! csg-ok? c-sp-ok?) (set! csg-gain c-sp-g)
           (set! mesh-ok? a-m-ok?) (set! mesh-gain a-m-g)
           (set! jepa-ok? j-ok?) (set! jepa-gain j-g)
           (set! jepa-mh-ok? j-mh?) (set! jepa-cem-g j-cg) (set! jepa-cf-ok? j-cf?)
-          (set! ddir-ok? d-ok?) (set! ddir-gain d-g))
+          (set! ddir-ok? d-ok?) (set! ddir-gain d-g)
+          (set! sas-ok? sa-ok?) (set! sas-gain sa-g)
+          (set! frm-ok? fr-ok?) (set! eora-pct eo-p))
         (set! env-ok? (shannon-verify-dynamic-envelope-isolation!
                         (.@ cfg envelope-tuned-capsule-b) (.@ cfg envelope-overflow-capsule-b)))))
     (let* ((wload      (make-shannon-ablation-workload
@@ -240,7 +245,7 @@
                          (.@ cfg admitted-risk-mnats) (.@ cfg tau-cert-mnats)))
            (rows       (shannon-evaluate-ablation-ladder wload PaperEdvmShannonMasterProto.))
            (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
-                            jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok? ddir-ok?
+                            jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok? ddir-ok? sas-ok? frm-ok?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
            (last-row   (:- (car (reverse rows)) shannon-ablation-row))
@@ -265,7 +270,7 @@
                                       (shannon-source-channel-receipt-pingpong-zero-hbm? r)))
                                ch-rcpts))
            (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
-                            jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok? ddir-ok?
+                            jepa-ok? jepa-mh-ok? jepa-cf-ok? csg-ok? mesh-ok? ddir-ok? sas-ok? frm-ok?
                             (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
            (peak-gain  (shannon-ablation-row-shannon-coding-gain last-row)))
       (.o strict-pareto-chain?:            pareto-ok?
@@ -282,6 +287,8 @@
           live-conformal-spacetime-ok?:    csg-ok?
           live-actor-nm-mesh-0ulp?:        mesh-ok?
           live-duplex-director-ok?:        ddir-ok?
+          live-self-accelerating-ok?:      sas-ok?
+          live-federated-refinement-ok?:   frm-ok?
           live-cfms-shannon-gain:          cfms-gain
           live-split-merkle-wire-gain:     sm-gain
           live-jepa-quotient-layer-gain:   jepa-gain
@@ -289,11 +296,13 @@
           live-conformal-engine-gain:      csg-gain
           live-actor-canonical-gain:       mesh-gain
           live-duplex-director-gain:       ddir-gain
+          live-self-accelerating-gain:     sas-gain
+          live-eora-mse-reduction-pct:     eora-pct
           peak-shannon-coding-gain:        peak-gain
           conformal-risk-mnats:            (shannon-ablation-row-conformal-risk-mnats last-row)
           tau-cert-mnats:                  (.@ cfg tau-cert-mnats)
           ablation-rows:                   (map %ablation-row->record rows)
           silicon-channel-rows:            (map %channel-rcpt->record ch-rcpts)
-          summary:                         "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP FULL_DUPLEX_EPISTEMIC_DIRECTOR_0ULP DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
+          summary:                         "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP FULL_DUPLEX_EPISTEMIC_DIRECTOR_0ULP SELF_ACCELERATING_0WAVE_OK FEDERATED_ASYNC_EORA_BYZANTINE_OK DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
 
 (register-paper-ablation-runner! execute-edvm-shannon-ablation)

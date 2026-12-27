@@ -41,7 +41,9 @@
         (prefix-in "cartridge-graduation.ss" cgr.)
         (prefix-in "conformal-spacetime-governor.ss" csg.)
         (prefix-in "actor-epistemic-mesh.ss" aem.)
-        (prefix-in "duplex-epistemic-director.ss" ded.))
+        (prefix-in "duplex-epistemic-director.ss" ded.)
+        (prefix-in "self-accelerating-session.ss" sas.)
+        (prefix-in "federated-async-refinement-mesh.ss" frm.))
 
 (export Edvm)
 
@@ -70,6 +72,8 @@
           kontinuum.cap.conformal-spacetime-elastic-governor
           kontinuum.cap.actor-nm-epistemic-wave-mesh
           kontinuum.cap.full-duplex-epistemic-director
+          kontinuum.cap.self-accelerating-epistemic-session
+          kontinuum.cap.federated-async-refinement-mesh
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.assurance.conformal-risk-semiring)
   core:
@@ -354,5 +358,23 @@
           duplex-director-step-turn!
           duplex-director-preempt-barge-in!
           duplex-director-graduate-untainted-cartridge!
-          duplex-director-recertify-policy!)))
+          duplex-director-recertify-policy!)
+        (export-impl-slots sas.
+          EdvmSelfAcceleratingSessionProto.
+          self-accelerating-session-metrics
+          reset-self-accelerating-session-metrics!
+          create-self-accelerating-session
+          self-accelerating-session-lookup-crystal
+          self-accelerating-session-step!
+          self-accelerating-session-retract-premise!
+          self-accelerating-session-monotonic-staircase?
+          self-accelerating-session-recertify-policy!)
+        (export-impl-slots frm.
+          EdvmFederatedAsyncRefinementMeshProto.
+          federated-refinement-mesh-metrics
+          reset-federated-refinement-mesh-metrics!
+          edvm-matrix-frobenius-sq-err
+          edvm-run-concurrent-async-eora-refinement!
+          edvm-run-federated-split-merkle-and-byzantine-handoff!
+          edvm-recertify-federated-refinement-policy!)))
   features: (.o))

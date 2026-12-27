@@ -19,19 +19,12 @@
         (only-in :clan/poo/number Integer))
 
 (export
-  +bt-max-lemma-capsule-bytes+
-  +bt-hard-budget-grace+
-  +bt-spin-boundary-grace+
-  (struct-out beyond-transformer-policy)
-  (struct-out beyond-transformer-lemma-capsule)
-  (struct-out beyond-transformer-session)
-  (struct-out beyond-transformer-verdict)
-  BeyondTransformerPolicyType
-  BeyondTransformerLemmaCapsuleType
-  BeyondTransformerSessionType
-  BeyondTransformerVerdictType
-  EdvmScopeType
-  BeyondTransformerScopeType)
+  +bt-max-lemma-capsule-bytes+ +bt-hard-budget-grace+ +bt-spin-boundary-grace+
+  (struct-out beyond-transformer-policy) (struct-out beyond-transformer-lemma-capsule)
+  (struct-out beyond-transformer-session) (struct-out beyond-transformer-verdict)
+  BeyondTransformerPolicyType BeyondTransformerLemmaCapsuleType
+  BeyondTransformerSessionType BeyondTransformerVerdictType
+  EdvmScopeType BeyondTransformerScopeType)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -40,53 +33,27 @@
 (def +bt-spin-boundary-grace+     2)
 
 (defstruct beyond-transformer-policy
-  ((mode                   : :symbol)   ;; 'exact-lossless | 'certified-fold
-   (min-think-tokens       : :fixnum)
-   (max-think-budget       : :fixnum)
-   (spin-stall-threshold   : :fixnum)
-   (calm-entropy-mbits     : :fixnum)
-   (min-margin-milli       : :fixnum)
-   (tau-cert-milli         : :fixnum)
-   (depth-exit-enabled?    : :boolean)
-   (json-strict-bypass?    : :boolean))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum/runtime/edvm#policy)
+  ((mode : :symbol) (min-think-tokens : :fixnum) (max-think-budget : :fixnum)
+   (spin-stall-threshold : :fixnum) (calm-entropy-mbits : :fixnum)
+   (min-margin-milli : :fixnum) (tau-cert-milli : :fixnum)
+   (depth-exit-enabled? : :boolean) (json-strict-bypass? : :boolean))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#policy)
 
 (defstruct beyond-transformer-lemma-capsule
-  ((cut-pos          : :fixnum)
-   (raw-think-tokens : :fixnum)
-   (risk-milli       : :fixnum)
-   (reason           : :symbol)   ;; 'spin-loop | 'budget-bound | 'conformal-converged
-   (digest-u64       : :integer)
-   (capsule-bytes    : :fixnum))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum/runtime/edvm#lemma-capsule)
+  ((cut-pos : :fixnum) (raw-think-tokens : :fixnum) (risk-milli : :fixnum)
+   (reason : :symbol) (digest-u64 : :integer) (capsule-bytes : :fixnum))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#lemma-capsule)
 
 (defstruct beyond-transformer-session
-  ((policy               : beyond-transformer-policy)
-   (json-constrained?    : :boolean)
-   (in-think?            : :boolean)
-   (think-tokens         : :fixnum)
-   (waves-evaluated      : :fixnum)
-   (consec-calm-waves    : :fixnum)
-   (consec-spin-waves    : :fixnum)
-   (last-entropy-mbits   : :fixnum)
-   (last-margin-milli    : :fixnum)
-   (last-risk-milli      : :fixnum)
-   (folded-closed?       : :boolean)
-   (last-fold-cut-pos    : :fixnum)
-   (think-tokens-saved   : :fixnum)
-   (depth-exits-cert     : :fixnum)
-   (lemma-capsules       : :list)
-   (pieces-observed      : :fixnum)
-   (in-code-fence?       : :boolean)
-   (backtick-run         : :fixnum)
-   (at-clause-boundary?  : :boolean))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum/runtime/edvm#session)
+  ((policy : beyond-transformer-policy) (json-constrained? : :boolean) (in-think? : :boolean)
+   (think-tokens : :fixnum) (waves-evaluated : :fixnum)
+   (consec-calm-waves : :fixnum) (consec-spin-waves : :fixnum)
+   (last-entropy-mbits : :fixnum) (last-margin-milli : :fixnum) (last-risk-milli : :fixnum)
+   (folded-closed? : :boolean) (last-fold-cut-pos : :fixnum)
+   (think-tokens-saved : :fixnum) (depth-exits-cert : :fixnum) (lemma-capsules : :list)
+   (pieces-observed : :fixnum) (in-code-fence? : :boolean)
+   (backtick-run : :fixnum) (at-clause-boundary? : :boolean))
+  transparent: #t final: #t id: tao3k/kontinuum/runtime/edvm#session)
 
 (defstruct beyond-transformer-verdict
   ((action            : :symbol)   ;; 'continue | 'bypass | 'fold-close-think
@@ -379,7 +346,23 @@
                duplex-director-step-turn!:                  [BeyondTransformerProcedureType]
                duplex-director-preempt-barge-in!:           [BeyondTransformerProcedureType]
                duplex-director-graduate-untainted-cartridge!: [BeyondTransformerProcedureType]
-               duplex-director-recertify-policy!:           [BeyondTransformerProcedureType])
+               duplex-director-recertify-policy!:           [BeyondTransformerProcedureType]
+               EdvmSelfAcceleratingSessionProto.:           [EdvmProtoObjectType]
+               self-accelerating-session-metrics:           [BeyondTransformerProcedureType]
+               reset-self-accelerating-session-metrics!:    [BeyondTransformerProcedureType]
+               create-self-accelerating-session:            [BeyondTransformerProcedureType]
+               self-accelerating-session-lookup-crystal:    [BeyondTransformerProcedureType]
+               self-accelerating-session-step!:             [BeyondTransformerProcedureType]
+               self-accelerating-session-retract-premise!:  [BeyondTransformerProcedureType]
+               self-accelerating-session-monotonic-staircase?: [BeyondTransformerProcedureType]
+               self-accelerating-session-recertify-policy!: [BeyondTransformerProcedureType]
+               EdvmFederatedAsyncRefinementMeshProto.:      [EdvmProtoObjectType]
+               federated-refinement-mesh-metrics:           [BeyondTransformerProcedureType]
+               reset-federated-refinement-mesh-metrics!:    [BeyondTransformerProcedureType]
+               edvm-matrix-frobenius-sq-err:                [BeyondTransformerProcedureType]
+               edvm-run-concurrent-async-eora-refinement!:  [BeyondTransformerProcedureType]
+               edvm-run-federated-split-merkle-and-byzantine-handoff!: [BeyondTransformerProcedureType]
+               edvm-recertify-federated-refinement-policy!: [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

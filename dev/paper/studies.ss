@@ -264,7 +264,9 @@
         "requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq"
         "requirement <'REQ-EDVM-25'> TwoPhaseLockFreeActorNmEpistemicWaveMeshReq"
         "requirement <'REQ-EDVM-26'> FullDuplexEpistemicDirectorAndMultiHopAscentFirewallReq"
-        "requirement <'REQ-EDVM-27'> VectorizedQuadLutElasticSlabAndGenerationGuardedRefinementReq")
+        "requirement <'REQ-EDVM-27'> VectorizedQuadLutElasticSlabAndGenerationGuardedRefinementReq"
+        "requirement <'REQ-EDVM-28'> SelfAcceleratingMultiTurnEpistemicSessionReq"
+        "requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
@@ -292,7 +294,14 @@
           "fded_f1_laundered_four_hop_injection_refutes_single_hop"
           "fded2_any_tainted_ancestor_blocks_ungranted_privileged_and_graduation"
           "fded3_barge_in_preserves_base_core_and_clears_unpinned_dead_clause"
-          "fded4_selective_director_policy_recertification"))
+          "fded4_selective_director_policy_recertification")
+        (lean-proof "BeyondTransformerEdvm/SelfAcceleratingSessionAndFederatedRefinementLaw"
+          "sas1_multi_turn_monotonic_self_acceleration"
+          "sas_f1_shared_anchor_causes_cross_subgoal_false_drift"
+          "frm_f1a_shannon_q4_dimension_crossover"
+          "frm1_midflight_tier_transition_blocks_aba_stale_overwrite"
+          "frm2_honest_peer_never_slashed_and_byzantine_never_mounted"
+          "sas_frm3_selective_policy_recertification"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec"
           "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
@@ -301,18 +310,23 @@
         (quint-model "beyond_transformer_spacetime_mesh_spec"
           "positiveBeyondTransformerSpacetimeMeshLifecycleTest")
         (quint-model "beyond_transformer_duplex_director_slab_spec"
-          "positiveBeyondTransformerDuplexDirectorSlabLifecycleTest"))
+          "positiveBeyondTransformerDuplexDirectorSlabLifecycleTest")
+        (quint-model "beyond_transformer_self_accelerating_federation_spec"
+          "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
         (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main")
-        (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main"))
+        (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
+        (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main"))
       "65" #f
       ["runtime/edvm/micro-quantum-pareto-governor.ss"
        "runtime/edvm/oestm-single-flight.ss"
        "runtime/edvm/holographic-evolution.ss"
        "runtime/edvm/actor-epistemic-mesh.ss"
        "runtime/edvm/duplex-epistemic-director.ss"
+       "runtime/edvm/self-accelerating-session.ss"
+       "runtime/edvm/federated-async-refinement-mesh.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

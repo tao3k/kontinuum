@@ -231,6 +231,23 @@ package KontinuumBeyondTransformerEdvm {
              * (`unsealedGpuDispatchPacks == 0`, `elasticSlabLiveBytes <= denseFp32MoeBytes`). */
     }
 
+    requirement <'REQ-EDVM-28'> SelfAcceleratingMultiTurnEpistemicSessionReq {
+        doc /* Multi-turn epistemic sessions SHALL isolate per-subgoal `rmsAnchor` spheres (`crossSubgoalDriftFaults == 0`),
+             * monotonically reduce physical Shannon bytes and neural layer wakes from exploration through spine-preserving
+             * confirmation down to `0`-wave `L0` Morphism steady-state (`steadyStateNeuralWakes == 0`,
+             * `steadyStateBytes < crystallizeTurnBytes`, `crystallizeTurnBytes < exploreTurnBytes`), and instantaneously
+             * de-crystallize fail-closed (`staleDecrystallizedL0Hits == 0`, `taintedCrystallizations == 0`) upon
+             * `OESTM/Ascent DRed` retraction, multi-hop taint, RMS sphere drift, or grammar/exact-lossless constraints. */
+    }
+
+    requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq {
+        doc /* Multi-core background `EoRA` refinement lanes SHALL preflight Shannon `Q4`-dominance rank admissibility,
+             * fit shadow residuals without tearing foreground `N:M` waves, and commit under `(generation, tier, coldSeal)`
+             * ABA fences (`abaStaleOverwrites == 0`), while dual-track federation SHALL hydrate non-prefix `Split-Merkle`
+             * `EMUU-KV` cuts bit-identically (`splitMerkleWireBytes <= monolithicWireBytes`) and adjudicate cross-silicon
+             * `E_univ` cartridges with `honestTieFalseSlashes == 0` and `byzantineAcceptedMounts == 0`. */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -366,6 +383,21 @@ package KontinuumBeyondTransformerEdvm {
         attribute denseFp32MoeBytes : Integer;
     }
 
+    part def EdvmSelfAcceleratingAndFederatedRefinementContract {
+        attribute steadyStateNeuralWakes : Integer;
+        attribute steadyStateBytes : Integer;
+        attribute crystallizeTurnBytes : Integer;
+        attribute exploreTurnBytes : Integer;
+        attribute crossSubgoalDriftFaults : Integer;
+        attribute taintedCrystallizations : Integer;
+        attribute staleDecrystallizedL0Hits : Integer;
+        attribute abaStaleOverwrites : Integer;
+        attribute splitMerkleWireBytes : Integer;
+        attribute monolithicWireBytes : Integer;
+        attribute honestTieFalseSlashes : Integer;
+        attribute byzantineAcceptedMounts : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -384,6 +416,7 @@ package KontinuumBeyondTransformerEdvm {
         in f : EdvmFrontierFalsificationContract;
         in a : EdvmConformalSpacetimeAndActorMeshContract;
         in d : EdvmFullDuplexDirectorAndVectorSlabContract;
+        in g : EdvmSelfAcceleratingAndFederatedRefinementContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -452,6 +485,16 @@ package KontinuumBeyondTransformerEdvm {
             (d.bargeInZombieMoeSlots == 0) and
             (d.staleGenerationInstalls == 0) and
             (d.unsealedGpuDispatchPacks == 0) and
-            (d.elasticSlabLiveBytes <= d.denseFp32MoeBytes);
+            (d.elasticSlabLiveBytes <= d.denseFp32MoeBytes) and
+            (g.steadyStateNeuralWakes == 0) and
+            (g.steadyStateBytes < g.crystallizeTurnBytes) and
+            (g.crystallizeTurnBytes < g.exploreTurnBytes) and
+            (g.crossSubgoalDriftFaults == 0) and
+            (g.taintedCrystallizations == 0) and
+            (g.staleDecrystallizedL0Hits == 0) and
+            (g.abaStaleOverwrites == 0) and
+            (g.splitMerkleWireBytes <= g.monolithicWireBytes) and
+            (g.honestTieFalseSlashes == 0) and
+            (g.byzantineAcceptedMounts == 0);
     }
 }
