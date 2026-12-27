@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Unified SysML v2 Structural, Thermodynamic & Adversarial Architecture Contract:
-//   RFC-0008..0016 — Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
-//   Constitution & Deep-Dive Laws (`package KontinuumBeyondTransformerEdvm`).
+//   RFC-0008..0017 & 31.10 — Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
+//   Open-Ended Constitution & Deep-Dive Laws (`package KontinuumBeyondTransformerEdvm`).
 
 package KontinuumBeyondTransformerEdvm {
     private import ScalarValues::*;
 
     // =========================================================================
-    // 1. Constitutional & Deep-Dive Requirements (`REQ-EDVM-1..14`)
+    // 1. Constitutional & Deep-Dive Requirements (`REQ-EDVM-1..16`)
     // =========================================================================
 
     requirement <'REQ-EDVM-1'> QuaternarySemigroupAndSiPlasticityReq {
@@ -118,6 +118,22 @@ package KontinuumBeyondTransformerEdvm {
              * multi-stage conformal risk (`admittedRisk + remainingBudget == tauCertMilliNats`). */
     }
 
+    requirement <'REQ-EDVM-15'> PreemptiveSrfi226MicroQuantumAndZeroCopyHolReq {
+        doc /* Multi-millisecond `SGPT` page-fault cascades, `LSB` bitplane refinements, and
+             * `Bucket-2/3` staging hydrations SHALL execute inside delimited Zero-GC SRFI-226
+             * one-shot micro-quanta (`quantumCapUs + srfi226SwitchUs <= interactiveSloCapUs`)
+             * over pinned `##still-copy` / linear DMA slots (`preemptCopiedTensorBytes == 0`,
+             * `stwGcPauseFaults == 0`), eliminating interactive decode Head-of-Line stalls. */
+    }
+
+    requirement <'REQ-EDVM-16'> OpenEndedParetoEvolutionAndNoTerminalCeilingReq {
+        doc /* Architectural and online kernel/policy evolution SHALL operate as an open-ended
+             * POO/C3 mixin semilattice governed by 4D strict Pareto non-regression
+             * `(tailWaitUs, dramBytes, energyMicroJoules, riskMilliNats)` plus Ordered-Spine
+             * `0-ULP` parity, admitting any certified strictly dominating mixin without closed
+             * static capability lock-in or scalarized reward-hacking regressions. */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -188,6 +204,16 @@ package KontinuumBeyondTransformerEdvm {
         attribute tauCertMilliNats : Integer;
     }
 
+    part def EdvmMicroQuantumAndOpenEvolutionContract {
+        attribute quantumCapUs : Integer;
+        attribute srfi226SwitchUs : Integer;
+        attribute interactiveSloCapUs : Integer;
+        attribute preemptCopiedTensorBytes : Integer;
+        attribute stwGcPauseFaults : Integer;
+        attribute paretoRegressionFaults : Integer;
+        attribute closedCeilingRejectFaults : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -200,6 +226,7 @@ package KontinuumBeyondTransformerEdvm {
         in e : EdvmEpistemicVirtualMemoryContract;
         in m : EdvmConceptManifoldAndEnvelopeContract;
         in q : EdvmConcurrencyAndBitplaneContract;
+        in p : EdvmMicroQuantumAndOpenEvolutionContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -229,6 +256,13 @@ package KontinuumBeyondTransformerEdvm {
             (q.progressiveBitplaneBytes <= q.fullPrecisionBitplaneBytes) and
             (q.admittedStageRiskMilliNats >= 0) and
             (q.remainingRiskBudgetMilliNats >= 0) and
-            (q.admittedStageRiskMilliNats + q.remainingRiskBudgetMilliNats == q.tauCertMilliNats);
+            (q.admittedStageRiskMilliNats + q.remainingRiskBudgetMilliNats == q.tauCertMilliNats) and
+            (p.quantumCapUs > 0) and
+            (p.srfi226SwitchUs >= 0) and
+            (p.quantumCapUs + p.srfi226SwitchUs <= p.interactiveSloCapUs) and
+            (p.preemptCopiedTensorBytes == 0) and
+            (p.stwGcPauseFaults == 0) and
+            (p.paretoRegressionFaults == 0) and
+            (p.closedCeilingRejectFaults == 0);
     }
 }

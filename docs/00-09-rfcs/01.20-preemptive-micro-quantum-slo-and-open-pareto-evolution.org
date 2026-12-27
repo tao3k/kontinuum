@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.20 RFC-0020: Preemptive SRFI-226 Micro-Quantum SLO Calculus & Open-Ended Pareto Evolution
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.20 RFC-0020: Preemptive SRFI-226 Micro-Quantum SLO Calculus & Open-Ended Pareto Evolution :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0020
+:CUSTOM_ID: jd-01-20
+:JD_AREA: 00-09
+:JD_ID: 01.20
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_quantum_evolution_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CONVERGED_ARCH_BLUEPRINT :: [[file:../30-39-architecture/31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10][31.10 Beyond-Transformer EDVM Open-Ended Blueprint]]
+- PEER_CONCURRENCY_RFC :: [[id:kont-rfc-0015][01.15 RFC-0015 Speculative Epistemic Concurrency Control & Wait-Free Causal STM]]
+- PEER_BITPLANE_RFC :: [[id:kont-rfc-0016][01.16 RFC-0016 Progressive Bitplane Paging & Conformal Risk Conservation]]
+- VSYNC_SPEC :: [[file:../40-49-specs/46.01-single-host-silicon-overlap-and-vsync-serving.org::#jd-46-01-10][46.01.10 VSync Micro-Quanta & Silicon Overlap]]
+- ONESHOT_STAGING_SPEC :: [[file:../40-49-specs/48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03-10][48.03.10 Zero-GC SRFI-226 One-Shot Staging Theory]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_QUANTUM_HOL_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::srfi226_zero_copy_micro_quantum_hol_bound][srfi226_zero_copy_micro_quantum_hol_bound]]
+- LEAN_QUANTUM_DOMINANCE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::zero_gc_srfi226_preemption_strictly_dominates_monolithic_and_copy_preemption][zero_gc_srfi226_preemption_strictly_dominates_monolithic_and_copy_preemption]]
+- LEAN_PARETO_ORDER_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::pareto_strict_evolution_irreflexive_and_transitive][pareto_strict_evolution_irreflexive_and_transitive]]
+- LEAN_OPEN_EVOLUTION_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]]
+- LEAN_SELECTIVE_RECERT_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::micro_quantum_envelope_patch_selective_recertification][micro_quantum_envelope_patch_selective_recertification]]
+:END:
+
+Resolves Cross-Stack Calibration Deltas `Δ7` and `Δ8` across `46.01`, `48.03`, `31.09`, and `RFC-0008..0019`, formalizing **Preemptive Zero-GC SRFI-226 Micro-Quantum Tail-Latency Calculus** and **Open-Ended Multi-Objective Pareto Evolution Algebra** (proving that no certified configuration retaining slack above physical Shannon minimums is ever a terminal ceiling: *no static best, only strictly better*).
+
+** 01.20.10 Core Thesis: Bounded Tail Queueing & Open-Ended Evolutionary Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-20-10
+:END:
+
+#+begin_invariant
+Multi-millisecond `SGPT` page-fault cascades, narrow-margin `LSB` bitplane escalations, and `Bucket-2/3` staging hydrations MUST yield at delimited Zero-GC SRFI-226 one-shot micro-quantum boundaries (`quantumCapUs + srfi226SwitchUs <= interactiveSloCapUs`) with `0` tensor copies and `0` Stop-The-World GC cycles; across architectural and online evolution generations, Kontinuum MUST operate as an open POO/C3 mixin semilattice admitting strictly Pareto-dominating extensions over `(tailWaitUs, dramBytes, energyMicroJoules, riskMilliNats)` under `0-ULP` Ordered-Spine parity without closed capability lock-in.
+#+end_invariant
+
+Mainstream serving and auto-tuning stacks fail on four structural bottlenecks:
+
+1. *Monolithic Hydration Head-of-Line (`HoL`) Blocking (=PMQE-F1a=)*: Non-preemptive prefill, cold-expert DMA, or multi-block page-fault kernels stall newly arriving interactive decode waves for `6,000+ us`, breaching `<= 1,500 us` 120 Hz VSync/TPOT budgets.
+2. *STW-GC or Tensor-Swap Preemption Paradox (=PMQE-F1b=)*: Preemption implemented via host KV tensor eviction or heap-copied continuation frames (`~42,000 us` STW GC) incurs switch overhead larger than the micro-quantum budget itself.
+3. *Scalarized Throughput Reward Hacking (=PMQE-F2a=)*: Weighted-sum throughput objectives accept batch/kernel mutations that improve mean `tok/s` while regressing `P99` tail latency (`1,100 us -> 2,400 us > 1,500 us`).
+4. *Closed Static Architecture Lock-In (=PMQE-F2b=)*: Hardcoded terminal capability tables block valid Pareto-improving mixins without invasive core rewrites.
+
+** 01.20.20 Mechanized Laws of Preemptive Micro-Quanta & Open-Ended Pareto Evolution
+:PROPERTIES:
+:CUSTOM_ID: jd-01-20-20
+:END:
+
+*** 2.1 Law `PMQE-1`: Zero-GC SRFI-226 Micro-Quantum Preemption & `HoL` Elimination
+
+1. *Workload-Independent Tail Queueing Bound*: Slicing any background hydration wave `totalHydrationUs` at `quantumCapUs` over immortal `##still-copy` / linear DMA slots bounds interactive decode wait to `(quantumCapUs - arrivalOffset) + srfi226SwitchUs <= interactiveSloCapUs` with `0` copied tensor bytes ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::srfi226_zero_copy_micro_quantum_hol_bound][srfi226_zero_copy_micro_quantum_hol_bound]]).
+2. *Strict Dominance Over Monolithic & Heavy-Switch Preemption*: Whenever `quantumCapUs + srfi226SwitchUs < totalHydrationUs` and `srfi226SwitchUs < heavyCopyOrGcSwitchUs`, Zero-GC SRFI-226 micro-quantum yields strictly dominate both monolithic launches and copy/GC preemption ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::zero_gc_srfi226_preemption_strictly_dominates_monolithic_and_copy_preemption][zero_gc_srfi226_preemption_strictly_dominates_monolithic_and_copy_preemption]], constructively refuting `PMQE-F1a` and `PMQE-F1b`).
+
+*** 2.2 Law `PMQE-2..3`: Open-Ended Pareto Evolution ("No Static Best, Only Strictly Better")
+
+1. *Irreflexive Transitive Strict Pareto Semilattice & Envelope Preservation*: `paretoStrictlyBetter` over `(tailWaitUs, dramBytes, energyMicroJoules, riskMilliNats)` + `orderedSpine0Ulp = true` is irreflexive, transitive, and invariant-preserving across arbitrary multi-generation chains ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::pareto_strict_evolution_irreflexive_and_transitive][pareto_strict_evolution_irreflexive_and_transitive]]).
+2. *Constructive Non-Existence of Any Terminal Ceiling*: For **every** admissible engine state `curr` retaining positive slack above the physical Shannon/hardware floor `shannonFloor` on at least one axis, there constructively exists an admissible successor `next` satisfying `paretoStrictlyBetter next curr` while respecting `shannonFloor` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::open_ended_strictly_better_pareto_extensibility][open_ended_strictly_better_pareto_extensibility]], refuting scalarized reward hacking `PMQE-F2a` and closed capability tables `PMQE-F2b`), alongside open C3 mixin extension (`openExtendedEdvmHierarchy`) and `1/5` `LeanPoo.Proof.closePending` recertification ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::micro_quantum_envelope_patch_selective_recertification][micro_quantum_envelope_patch_selective_recertification]]).
+
+** 01.20.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-20-30
+:END:
+
+*** Requirement: Delimited Zero-GC SRFI-226 Micro-Quantum Preemption of Heavy Hydration Waves
+:PROPERTIES:
+:ID: kont-rfc-0020-req-1
+:END:
+
+Background `SGPT` page-fault, `LSB` bitplane, and `Bucket-2/3` hydration waves SHALL yield at parameterized `quantumCapUs` boundaries via Zero-GC SRFI-226 one-shot continuations so interactive decode wait never exceeds `interactiveSloCapUs`.
+
+**** Scenario: Interactive Decode Arriving During `6,000 us` `Bucket-3` Cut Hydration
+- WHEN a `6,000 us` background `Sigma_c` cut hydration runs under `quantumCapUs = 1,200 us`, `srfi226SwitchUs = 5 us`, and `interactiveSloCapUs = 1,500 us`
+- THEN an interactive decode wave arriving at `offset = 0` SHALL execute within `1,205 us <= 1,500 us` with `0` copied tensor bytes and `0` STW GC cycles.
+
+*** Requirement: Open-Ended 4D Pareto Admission Without Terminal Capability Ceilings
+:PROPERTIES:
+:ID: kont-rfc-0020-req-2
+:END:
+
+Evolutionary mixin and parameter updates SHALL be admitted only under 4D componentwise non-regression with strict gain on at least one axis and `0-ULP` Ordered-Spine parity, and the POO C3 registry SHALL remain open to arbitrary certified mixin extensions.
+
+**** Scenario: Rejecting Scalarized Throughput Gain That Regresses Tail Latency
+- WHEN a candidate schedule raises throughput from `500` to `650 tok/s` while shifting `tailWaitUs` from `1,100 us` to `2,400 us > 1,500 us`
+- THEN the 4D Pareto gate SHALL reject the candidate fail-closed, preventing scalar reward hacking of interactive tail SLOs.
+
+** 01.20.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-20-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-15`, `REQ-EDVM-16`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean][PreemptiveMicroQuantumAndOpenEvolution.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `PMQE-1a`, `PMQE-1b`, `PMQE-2a`, `PMQE-2b`, `PMQE-3`, open C3 MRO extension `#guard`, and constructive disproofs `PMQE-F1a`, `PMQE-F1b`, `PMQE-F2a`, `PMQE-F2b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerQuantumEvolutionSpec.lean][BeyondTransformerQuantumEvolutionSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_quantum_evolution_spec.qnt][beyond_transformer_quantum_evolution_spec.qnt]]): verifies `invPreemptiveMicroQuantumSlo` and `invOpenParetoEvolution`, killing all `6` delta mutants.

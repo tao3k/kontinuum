@@ -185,7 +185,8 @@ theorem ordered_spine_egraph_rewrite_preserves_0ulp_and_reduces_waves
       simp only [Bool.true_and, Bool.and_eq_true, decide_eq_true_eq] at hAdmit
       exact ⟨rfl, hAdmit.1.1, hAdmit.1.2, hAdmit.2⟩
 
-/-- 5-Dimension EDVM POO Hierarchy with conflict-free C3 MRO linearization. -/
+/-- Open 5-Dimension EDVM POO Mixin Snapshot with conflict-free C3 MRO linearization
+    (extensible via open C3 mixin composition; never a closed terminal ceiling). -/
 def edvmHierarchy : List (String × List String) :=
   [ ("pure-scheme-edvm-base",            [])
   , ("quaternary-acid-plasticity-mixin", ["pure-scheme-edvm-base"])
@@ -193,15 +194,15 @@ def edvmHierarchy : List (String × List String) :=
   , ("five-tier-thermodynamic-mixin",    ["pure-scheme-edvm-base"])
   , ("cross-arch-federation-mixin",      ["pure-scheme-edvm-base"])
   , ("self-evolving-superwave-mixin",    ["pure-scheme-edvm-base"])
-  , ("edvm-ultimate-engine",
+  , ("edvm-open-composed-engine",
       [ "self-evolving-superwave-mixin"
       , "cross-arch-federation-mixin"
       , "five-tier-thermodynamic-mixin"
       , "three-dim-spacetime-mixin"
       , "quaternary-acid-plasticity-mixin" ]) ]
 
-#guard (C3.linearize edvmHierarchy "edvm-ultimate-engine").toOption ==
-  some [ "edvm-ultimate-engine"
+#guard (C3.linearize edvmHierarchy "edvm-open-composed-engine").toOption ==
+  some [ "edvm-open-composed-engine"
        , "self-evolving-superwave-mixin"
        , "cross-arch-federation-mixin"
        , "five-tier-thermodynamic-mixin"

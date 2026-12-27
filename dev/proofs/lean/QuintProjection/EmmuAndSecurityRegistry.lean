@@ -11,6 +11,7 @@ import QuintProjection.BeyondTransformerEdvmSpec
 import QuintProjection.BeyondTransformerDeepDiveSpec
 import QuintProjection.BeyondTransformerEvmConceptSpec
 import QuintProjection.BeyondTransformerConcurrencyBitplaneSpec
+import QuintProjection.BeyondTransformerQuantumEvolutionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -78,6 +79,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_concurrency_bitplane_spec.qnt"
       "beyond_transformer_concurrency_bitplane_positive"
-      (fun _ => BeyondTransformerConcurrencyBitplane.artifact) ]
+      (fun _ => BeyondTransformerConcurrencyBitplane.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_quantum_evolution_spec.qnt"
+      "beyond_transformer_quantum_evolution_positive"
+      (fun _ => BeyondTransformerQuantumEvolution.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

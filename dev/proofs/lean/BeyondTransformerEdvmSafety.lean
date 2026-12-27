@@ -10,6 +10,7 @@ import BeyondTransformerEdvm.MultiRateConceptManifoldAndVocabQuotient
 import BeyondTransformerEdvm.SixLayerPooContractAndDynamicEnvelope
 import BeyondTransformerEdvm.SpeculativeEpistemicConcurrencyAndCausalStm
 import BeyondTransformerEdvm.ProgressiveBitplanePagingAndCompoundRoofline
+import BeyondTransformerEdvm.PreemptiveMicroQuantumAndOpenEvolution
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -17,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 Umbrella Entrypoint for the Beyond-Transformer Epistemic Dynamical Virtual Machine (EDVM)
 Formal Constitution, Deep-Dive Theorems & Adversarial Refutation Suite
-(`dev/proofs/lean/BeyondTransformerEdvmSafety.lean`, `RFC-0008..0016`):
+(`dev/proofs/lean/BeyondTransformerEdvmSafety.lean`, `RFC-0008..0016`, `RFC-0020`, `31.10`):
   1. `BeyondTransformerEdvm.QuaternaryStateAndAcidPlasticity` (`RFC-0008`)
   2. `BeyondTransformerEdvm.ThreeDimSpacetimeAndThermodynamicTiers` (`RFC-0009`)
   3. `BeyondTransformerEdvm.CrossArchFederationAndSelfEvolution` (`RFC-0010`)
@@ -30,4 +31,5 @@ Formal Constitution, Deep-Dive Theorems & Adversarial Refutation Suite
  10. `BeyondTransformerEdvm.SixLayerPooContractAndDynamicEnvelope` (`RFC-0014`, Priority 7)
  11. `BeyondTransformerEdvm.SpeculativeEpistemicConcurrencyAndCausalStm` (`RFC-0015`, Priority 8)
  12. `BeyondTransformerEdvm.ProgressiveBitplanePagingAndCompoundRoofline` (`RFC-0016`, Priority 9)
+ 13. `BeyondTransformerEdvm.PreemptiveMicroQuantumAndOpenEvolution` (`RFC-0020`, Priority 10)
 -/
