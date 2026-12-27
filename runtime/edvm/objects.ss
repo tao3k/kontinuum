@@ -5,10 +5,10 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/objects
 ;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
 ;;;
-;;; Authoritative First-Class Top-Level Runtime Module for Beyond-Transformer
-;;; execution (independent peer to `Runtime.EmmuKv`, `Runtime.Wavefront`,
-;;; `Runtime.Continuation`, `Runtime.EpistemicCollapse`, `Runtime.Residency`),
-;;; composing `RateDistortionContractMixin.` (Shannon First Law) with:
+;;; Authoritative First-Class Top-Level Runtime Component & POO Prototype
+;;; (< 400 LOC, composing `RateDistortionContractMixin.`, `ThermodynamicContinuumMixin.`,
+;;;  `ConceptManifoldContractMixin.`, and `BeyondTransformerEnvelopeMixin.` from
+;;;  `Std.Contracts` with `component-laws-and-telemetry.ss`):
 ;;;   1. Conformal Risk-Semiring `<think>` Convergence & Spin-Loop (`VCV = 0`) Folding (`WY-Fold`),
 ;;;   2. Compact `<= 2048 B` Condensed Lemma Capsule emission,
 ;;;   3. Margin-Certified Adaptive Depth Exit (`REQ-MCDE-1..4`) admission,
@@ -22,30 +22,16 @@
         (only-in :clan/poo/object .def .@ .call object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/rate-distortion RateDistortionContractMixin.)
         (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy
-                 ThermodynamicContinuumMixin.
-                 latent-loop-step-verdict
-                 dflash-tri-epoch-handoff
-                 minimax-cold-expert-offload-beneficial?)
+                 ThermodynamicContinuumMixin.)
         (only-in :tao3k/kontinuum/std/contracts/vocab-quotient-manifold
                  ConceptManifoldContractMixin.
-                 BeyondTransformerEnvelopeMixin.
-                 beyond-transformer-dynamic-envelope
-                 beyond-transformer-dynamic-envelope?
-                 beyond-transformer-dynamic-envelope-max-lemma-capsule-bytes
-                 default-beyond-transformer-dynamic-envelope
-                 dynamic-envelope-valid?
-                 make-live-dynamic-envelope-cell
-                 live-dynamic-envelope-ref
-                 live-dynamic-envelope-reload!
-                 make-concept-span-frame
-                 concept-span-dram-plan
-                 concept-span-dram-bytes-saved
-                 make-vocab-quotient-frame
-                 vocab-quotient-argmax-decide)
-        :tao3k/kontinuum/std/telemetry/objects
-        "./types.ss")
+                 BeyondTransformerEnvelopeMixin.)
+        "./types.ss"
+        "./component-laws-and-telemetry.ss")
 
 (export
+  (import: "./component-laws-and-telemetry.ss")
+
   ;; Interface
   BeyondTransformerComponentIface
   BeyondTransformerComponentIface?
@@ -53,23 +39,6 @@
   BeyondTransformerComponentIface-observe-wave!
   BeyondTransformerComponentIface-certify-depth-exit!
   BeyondTransformerComponentIface-metrics
-
-  ;; Pure Lean-bound laws (`BT-1..BT-9`)
-  bt-think-fold-admissible?
-  bt-boundary-safe-think-fold-admissible?
-  bt-lemma-capsule-bytes-bounded?
-  bt-depth-exit-admissible?
-  bt-mcde-moe-admissible?
-  bt-latent-loop-step-verdict
-  bt-dflash-tri-epoch-handoff
-  bt-minimax-cold-expert-offload?
-
-  ;; Multi-Rate Concept Manifold, Vocabulary Quotient & Zero-Hardcoding Dynamic Envelope
-  default-beyond-transformer-envelope-cell
-  beyond-transformer-active-envelope
-  beyond-transformer-reload-envelope!
-  beyond-transformer-eval-concept-span!
-  beyond-transformer-eval-vocab-quotient!
 
   ;; Policy & session constructors
   default-beyond-transformer-policy
@@ -84,12 +53,6 @@
   beyond-transformer-certify-depth-exit!
   beyond-transformer-evaluate-mcde-moe!
   beyond-transformer-session-stats
-
-  ;; Lock-free `still` telemetry
-  default-beyond-transformer-telemetry-sink
-  beyond-transformer-metrics
-  beyond-transformer-metrics-hash
-  reset-beyond-transformer-metrics!
 
   ;; Concrete `BeyondTransformerComponentIface` & POO Prototype
   (struct-out runtime-beyond-transformer-component)
@@ -119,198 +82,7 @@
   (metrics))
 
 ;; ============================================================================
-;; 1. Pure Lean-Bound Laws (`BeyondTransformerRuntimeComponentLaw.lean`, `BT-1..BT-4`)
-;; ============================================================================
-
-(def (bt-think-fold-admissible?
-       (exact-lossless? : :boolean)
-       (json-constrained? : :boolean)
-       (in-think? : :boolean)
-       (has-close-tok? : :boolean)
-       (already-folded? : :boolean)
-       (think-tokens : :fixnum)
-       (min-think-tokens : :fixnum)
-       (max-think-budget : :fixnum)
-       (consec-spin-waves : :fixnum)
-       (spin-stall-threshold : :fixnum)
-       (consec-calm-waves : :fixnum)
-       (live-entropy-mbits : :fixnum)
-       (calm-entropy-mbits : :fixnum)
-       (live-margin-milli : :fixnum)
-       (min-margin-milli : :fixnum)
-       (risk-milli : :fixnum)
-       (tau-cert-milli : :fixnum)) => :boolean
-  (cond
-    ((or exact-lossless? json-constrained? (not in-think?) (not has-close-tok?) already-folded?) #f)
-    ((fx< think-tokens min-think-tokens) #f)
-    ((fx>= consec-spin-waves spin-stall-threshold) #t)
-    ((and (fx>= max-think-budget min-think-tokens) (fx>= think-tokens max-think-budget)) #t)
-    ((and (fx>= consec-calm-waves 4)
-          (fx>= live-entropy-mbits 0)
-          (fx<= live-entropy-mbits calm-entropy-mbits)
-          (fx>= live-margin-milli min-margin-milli)
-          (fx<= risk-milli tau-cert-milli))
-     #t)
-    (else #f)))
-
-;; Boundary-safe, code-fence-safe, and innovation-exhausted `<think>` fold
-;; admission law (`BeyondTransformerRuntimeComponentLaw.lean`, `BT-6`).
-(def (bt-boundary-safe-think-fold-admissible?
-       (exact-lossless? : :boolean)
-       (json-constrained? : :boolean)
-       (in-think? : :boolean)
-       (has-close-tok? : :boolean)
-       (already-folded? : :boolean)
-       (boundary-safe? : :boolean)
-       (info-exhausted? : :boolean)
-       (think-tokens : :fixnum)
-       (min-think-tokens : :fixnum)
-       (max-think-budget : :fixnum)
-       (consec-spin-waves : :fixnum)
-       (spin-stall-threshold : :fixnum)
-       (consec-calm-waves : :fixnum)
-       (live-entropy-mbits : :fixnum)
-       (calm-entropy-mbits : :fixnum)
-       (live-margin-milli : :fixnum)
-       (min-margin-milli : :fixnum)
-       (risk-milli : :fixnum)
-       (tau-cert-milli : :fixnum)) => :boolean
-  (cond
-    ((or exact-lossless? json-constrained? (not in-think?) (not has-close-tok?) already-folded?) #f)
-    ((fx< think-tokens min-think-tokens) #f)
-    (else
-     (let* ((spin-soft?   (and boundary-safe? (fx>= consec-spin-waves spin-stall-threshold)))
-            (spin-hard?   (fx>= consec-spin-waves (fx+ spin-stall-threshold +bt-spin-boundary-grace+)))
-            (budget-ok?   (fx>= max-think-budget min-think-tokens))
-            (budget-soft? (and boundary-safe? budget-ok? (fx>= think-tokens max-think-budget)))
-            (budget-hard? (and budget-ok? (fx>= think-tokens (fx+ max-think-budget +bt-hard-budget-grace+))))
-            (min-conv     (fxmax min-think-tokens (fxquotient max-think-budget 2)))
-            (conf-ok?     (and boundary-safe?
-                               info-exhausted?
-                               (fx>= think-tokens min-conv)
-                               (fx>= consec-calm-waves 6)
-                               (fx>= live-entropy-mbits 0)
-                               (fx<= live-entropy-mbits calm-entropy-mbits)
-                               (fx>= live-margin-milli min-margin-milli)
-                               (fx<= risk-milli tau-cert-milli))))
-       (or spin-soft? spin-hard? budget-soft? budget-hard? conf-ok?)))))
-
-(def default-beyond-transformer-envelope-cell
-  (make-live-dynamic-envelope-cell default-beyond-transformer-dynamic-envelope))
-
-(def (beyond-transformer-active-envelope)
-  (live-dynamic-envelope-ref default-beyond-transformer-envelope-cell))
-
-(def (bt-lemma-capsule-bytes-bounded? (capsule-bytes : :fixnum)) => :boolean
-  (let ((cap (beyond-transformer-dynamic-envelope-max-lemma-capsule-bytes
-               (beyond-transformer-active-envelope))))
-    (and (fx>= capsule-bytes 0) (fx<= capsule-bytes cap))))
-
-(def (bt-depth-exit-admissible?
-       (exact-lossless? : :boolean)
-       (layer : :fixnum)
-       (total-layers : :fixnum)
-       (margin-milli : :fixnum)
-       (lipschitz-bound-milli : :fixnum)) => :boolean
-  (and (not exact-lossless?)
-       (fx> layer 0)
-       (fx< layer total-layers)
-       (fx> lipschitz-bound-milli 0)
-       (fx>= margin-milli lipschitz-bound-milli)))
-
-;; Pure Lean-bound `BT-5` Margin-Certified Upper-Layer Routed-MoE Compaction (`MCDE-MoE`):
-;; Strictly fail-closed on `exact-lossless?`, `json-constrained?`, disabled depth-exit,
-;; entropy > 400 mbits, or logit margin < 5000 milli (`5.0` logit gap).
-(def (bt-mcde-moe-admissible?
-       (exact-lossless? : :boolean)
-       (json-constrained? : :boolean)
-       (depth-exit-enabled? : :boolean)
-       (live-entropy-mbits : :fixnum)
-       (live-margin-milli : :fixnum)) => :boolean
-  (and (not exact-lossless?)
-       (not json-constrained?)
-       depth-exit-enabled?
-       (fx>= live-entropy-mbits 0)
-       (fx<= live-entropy-mbits 400)
-       (fx>= live-margin-milli 5000)))
-
-;; ============================================================================
-;; 2. Zero-Mutex 128B `still` Telemetry Sink
-;; ============================================================================
-;; Slots:
-;;   0 = waves-evaluated     1 = think-folds         2 = spin-folds
-;;   3 = budget-folds        4 = converged-folds     5 = think-tokens-saved
-;;   6 = lemma-capsules      7 = depth-exits-cert    8 = lossless-or-json-bypasses
-;;   9 = concept-span-skips 10 = vocab-quotient-hits 11 = vocab-quotient-escapes
-;;  12 = envelope-reloads   13 = envelope-proof-recerts
-(def default-beyond-transformer-telemetry-sink
-  (make-still-telemetry-sink
-    16
-    '(bt-waves-evaluated
-      bt-think-folds
-      bt-spin-folds
-      bt-budget-folds
-      bt-converged-folds
-      bt-think-tokens-saved
-      bt-lemma-capsules
-      bt-depth-exits-cert
-      bt-lossless-or-json-bypasses
-      bt-concept-span-skips
-      bt-vocab-quotient-hits
-      bt-vocab-quotient-escapes
-      bt-envelope-reloads
-      bt-envelope-proof-recerts)))
-
-(def (%bt-tel-add! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 14) (fx> delta 0))
-    (telemetry-sink-record-slot! default-beyond-transformer-telemetry-sink slot delta))
-  (void))
-
-(def (%bt-tel-ref (slot : :fixnum)) => :fixnum
-  (let-values (((_c s _mx _lv)
-                (telemetry-sink-read-slot default-beyond-transformer-telemetry-sink slot)))
-    s))
-
-(def (reset-beyond-transformer-metrics!) => :void
-  (telemetry-sink-reset! default-beyond-transformer-telemetry-sink)
-  (void))
-
-(def (beyond-transformer-metrics) => :list
-  (list (cons 'waves-evaluated            (%bt-tel-ref 0))
-        (cons 'think-folds                (%bt-tel-ref 1))
-        (cons 'spin-folds                 (%bt-tel-ref 2))
-        (cons 'budget-folds               (%bt-tel-ref 3))
-        (cons 'converged-folds            (%bt-tel-ref 4))
-        (cons 'think-tokens-saved         (%bt-tel-ref 5))
-        (cons 'lemma-capsules             (%bt-tel-ref 6))
-        (cons 'depth-exits-cert           (%bt-tel-ref 7))
-        (cons 'lossless-or-json-bypasses  (%bt-tel-ref 8))
-        (cons 'concept-span-skips         (%bt-tel-ref 9))
-        (cons 'vocab-quotient-hits        (%bt-tel-ref 10))
-        (cons 'vocab-quotient-escapes     (%bt-tel-ref 11))
-        (cons 'envelope-reloads           (%bt-tel-ref 12))
-        (cons 'envelope-proof-recerts     (%bt-tel-ref 13))))
-
-(def (beyond-transformer-metrics-hash)
-  (let ((al (beyond-transformer-metrics)))
-    (hash ("authority"      "runtime/edvm")
-          ("waves"          (cdr (assq 'waves-evaluated al)))
-          ("folds"          (cdr (assq 'think-folds al)))
-          ("spin"           (cdr (assq 'spin-folds al)))
-          ("budget"         (cdr (assq 'budget-folds al)))
-          ("conv"           (cdr (assq 'converged-folds al)))
-          ("saved"          (cdr (assq 'think-tokens-saved al)))
-          ("lemmas"         (cdr (assq 'lemma-capsules al)))
-          ("mcde"           (cdr (assq 'depth-exits-cert al)))
-          ("bypass"         (cdr (assq 'lossless-or-json-bypasses al)))
-          ("concept_skips"  (cdr (assq 'concept-span-skips al)))
-          ("vq_hits"        (cdr (assq 'vocab-quotient-hits al)))
-          ("vq_escapes"     (cdr (assq 'vocab-quotient-escapes al)))
-          ("env_reloads"    (cdr (assq 'envelope-reloads al)))
-          ("env_recerts"    (cdr (assq 'envelope-proof-recerts al))))))
-
-;; ============================================================================
-;; 3. Policy & Per-Turn Session Management
+;; 1. Policy & Per-Turn Session Management
 ;; ============================================================================
 
 (def (create-beyond-transformer-policy
@@ -344,9 +116,6 @@
   (make-beyond-transformer-session
     policy json-constrained? in-think? 0 0 0 0 -1 -1 0 #f -1 0 0 '() 0 #f 0 #f))
 
-;; Zero-allocation streaming syntactic tracker for code-fence parity (` ``` `)
-;; and trailing clause/line boundaries so forced `<think>` closure never cuts
-;; mid-statement or inside an open fenced code block.
 (def (%bt-char-clause-terminator? (c : :char)) => :boolean
   (or (char=? c #\newline)
       (char=? c #\.) (char=? c #\;) (char=? c #\!) (char=? c #\?)
@@ -402,7 +171,7 @@
     (bitwise-and (* (bitwise-xor h2 (fxmax 0 risk-m)) #x100000001b3) #xffffffffffffffff)))
 
 ;; ============================================================================
-;; 4. Live Wave Evaluation (`WY-Fold` Convergence / Spin-Loop Halting) & MCDE
+;; 2. Live Wave Evaluation (`WY-Fold` Convergence / Spin-Loop Halting) & MCDE
 ;; ============================================================================
 
 (def (beyond-transformer-observe-wave!
@@ -506,9 +275,6 @@
           (%bt-tel-add! 7 1))
         ok?))))
 
-;; Live `BT-5` Margin-Certified Upper-Layer Routed-MoE Compaction evaluator:
-;; Certifies upper-layer `k_keep_r0: 3 -> 2` compaction strictly on ultra-calm high-margin
-;; waves (`h <= 400 mbits`, `margin >= 5000 milli`), incrementing `mcde` telemetry on hit.
 (def (beyond-transformer-evaluate-mcde-moe!
        (sess : beyond-transformer-session)
        (live-entropy-mbits : :fixnum)
@@ -536,7 +302,7 @@
       (beyond-transformer-metrics))))
 
 ;; ============================================================================
-;; 5. Concrete `BeyondTransformerComponentIface` & POO Prototype Composing
+;; 3. Concrete `BeyondTransformerComponentIface` & POO Prototype Composing
 ;;    `RateDistortionContractMixin.` (Shannon First Law)
 ;; ============================================================================
 
@@ -572,81 +338,6 @@
 
 (def default-beyond-transformer-component
   (make-runtime-beyond-transformer-component-iface default-beyond-transformer-policy))
-
-(def (bt-latent-loop-step-verdict
-       (trained-adapter? : :boolean)
-       (sphere-drift-milli : :fixnum)
-       (max-drift-milli : :fixnum)
-       (step-idx : :fixnum)
-       (max-steps : :fixnum)
-       (tap-cur : :fixnum)
-       (tap-prev-one : :fixnum)
-       (tap-prev-two : :fixnum)
-       (tap-prev-three : :fixnum)
-       (cycle-eps : :fixnum)
-       (live-entropy-mbits : :fixnum)
-       (calm-floor-mbits : :fixnum)) => :symbol
-  (latent-loop-step-verdict
-    trained-adapter? sphere-drift-milli max-drift-milli
-    step-idx max-steps
-    tap-cur tap-prev-one tap-prev-two tap-prev-three
-    cycle-eps live-entropy-mbits calm-floor-mbits))
-
-(def (bt-dflash-tri-epoch-handoff (tri-epoch : :list) (accepted-block-toks : :fixnum)) => :list
-  (dflash-tri-epoch-handoff tri-epoch accepted-block-toks))
-
-(def (bt-minimax-cold-expert-offload?
-       (token-load : :fixnum)
-       (gpu-hot-wave-us : :fixnum)
-       (cold-expert-dma-us : :fixnum)
-       (cold-expert-gpu-us : :fixnum)
-       (host-simd-us : :fixnum)
-       (uma-shared-bus-penalty-us : :fixnum)) => :boolean
-  (minimax-cold-expert-offload-beneficial?
-    token-load gpu-hot-wave-us cold-expert-dma-us
-    cold-expert-gpu-us host-simd-us uma-shared-bus-penalty-us))
-
-(def (beyond-transformer-reload-envelope! cand (discharged-mask #b1111))
-  (let-values (((ok? active pend-mask recert?)
-                (live-dynamic-envelope-reload!
-                  default-beyond-transformer-envelope-cell cand discharged-mask)))
-    (when ok?
-      (%bt-tel-add! 12 1)
-      (when recert? (%bt-tel-add! 13 1)))
-    (values ok? active pend-mask recert?)))
-
-(def (beyond-transformer-eval-concept-span!
-       (span-tokens : :fixnum)
-       (dfa-unique? : :boolean)
-       (cond-entropy-mbits : :fixnum)
-       (body-bytes : :fixnum)
-       (lmhead-bytes : :fixnum))
-  (let ((frame (make-concept-span-frame
-                 span-tokens dfa-unique? cond-entropy-mbits body-bytes lmhead-bytes)))
-    (let-values (((mode dram-b skips) (concept-span-dram-plan frame)))
-      (when (fx> skips 0)
-        (%bt-tel-add! 9 skips))
-      (values mode dram-b skips (concept-span-dram-bytes-saved frame)))))
-
-(def (beyond-transformer-eval-vocab-quotient!
-       (best-hot-id : :fixnum)
-       (best-hot-logit : :real)
-       (best-cold-id : :fixnum)
-       (best-cold-actual : :real)
-       (cold-tail-upper : :real)
-       (hot-bytes : :fixnum)
-       (env-bytes : :fixnum)
-       (fallback-bytes : :fixnum)
-       (full-bytes : :fixnum))
-  (let ((frame (make-vocab-quotient-frame
-                 best-hot-id best-hot-logit best-cold-id
-                 best-cold-actual cold-tail-upper
-                 hot-bytes env-bytes fallback-bytes full-bytes)))
-    (let-values (((win dram-b mode) (vocab-quotient-argmax-decide frame)))
-      (if (eq? mode 'maxwell-demon-hot-hit)
-        (%bt-tel-add! 10 1)
-        (%bt-tel-add! 11 1))
-      (values win dram-b mode))))
 
 (.def (BeyondTransformerComponent. self [ConceptManifoldContractMixin. BeyondTransformerEnvelopeMixin. ThermodynamicContinuumMixin. RateDistortionContractMixin.])
   feature-name:        'runtime-beyond-transformer

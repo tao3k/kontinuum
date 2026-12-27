@@ -10,6 +10,7 @@
   defbuild-script:
   (.o spec:
       '("types"
+        "component-laws-and-telemetry"
         "objects"
         "latent-loop-controller"
         "oestm-single-flight"
@@ -29,4 +30,6 @@
         "ssm-algebra"
         "ssm-manifold"
         "jepa-duplex-world"
+        "two-sided-spacetime"
+        "cartridge-graduation"
         "interface")))

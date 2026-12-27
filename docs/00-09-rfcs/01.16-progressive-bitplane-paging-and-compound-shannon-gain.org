@@ -39,7 +39,7 @@
 - LEAN_SELECTIVE_RECERT_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::progressive_bitplane_envelope_patch_selective_recertification][progressive_bitplane_envelope_patch_selective_recertification]]
 :END:
 
-Resolves Cross-Stack Calibration Deltas `Δ5` and `Δ6` across `RFC-0008..0015`, `41.05`, and `43.01`, unifying **CEGAR Progressive `MSB`-First Bitplane Paging**, the **Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain Law**, and **Thermodynamic Multi-Stage Conformal Risk Conservation**.
+Unifies `RFC-0008..0015`, `41.05`, and `43.01` under **CEGAR Progressive `MSB`-First Bitplane Paging**, the **Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain Law**, and **Thermodynamic Multi-Stage Conformal Risk Conservation**.
 
 ** 01.16.10 Core Thesis: Multiplicative Bandwidth Collapse Under Exact Risk Conservation
 :PROPERTIES:

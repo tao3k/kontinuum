@@ -38,7 +38,7 @@
 - LEAN_SPECTRAL_LYAPUNOV_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::two_sided_spectral_contraction_and_zone0_anchor_sound][two_sided_spectral_contraction_and_zone0_anchor_sound]]
 :END:
 
-Resolves Cross-Stack Calibration Delta `Δ1` between `RFC-0011` (*Attention-as-Page-Fault*) and `RFC-0006` (*ICS Micro-GraphAR `DRed` & `L1`-Spine GDN Keyframes*), establishing **Epistemic Virtual Memory (`EVM`)** over `EMUU-KV` via a verified **Spectral-Graph Page Table (`SGPT`)**.
+Unifies `RFC-0011` (*Attention-as-Page-Fault*) with `RFC-0006` (*ICS Micro-GraphAR `DRed` & `L1`-Spine GDN Keyframes*), establishing **Epistemic Virtual Memory (`EVM`)** over `EMUU-KV` via a verified **Spectral-Graph Page Table (`SGPT`)**.
 
 ** 01.13.10 Core Thesis: Turning `EMUU-KV` + Spectral State into Hardware-Bounded Virtual Memory
 :PROPERTIES:

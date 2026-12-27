@@ -39,7 +39,7 @@
 - LEAN_POO_MRO_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::edvm_mixin_mro_unique_and_order_preserving][edvm_mixin_mro_unique_and_order_preserving]]
 :END:
 
-Resolves Cross-Stack Calibration Deltas `Δ2` (*Breaking the Rigid Subword Token Clock & `262K` LM-Head Bandwidth Wall Without Retraining*) and `Δ3` (*Six-Layer Pure-Scheme POO/C4 Architectural Blueprint & Zero-Hardcoding Dynamic Envelope* for `Runtime.BeyondTransformerEdvm`).
+Establishes the cross-stack synthesis of *Breaking the Rigid Subword Token Clock & `262K` LM-Head Bandwidth Wall Without Retraining* and the *Six-Layer Pure-Scheme POO/C4 Architectural Blueprint & Zero-Hardcoding Dynamic Envelope* for `Runtime.Edvm`.
 
 ** 01.14.10 Core Thesis: Multi-Rate Concept Clocks and Zero-Hardcoding POO/C4 Runtime Contracts
 :PROPERTIES:

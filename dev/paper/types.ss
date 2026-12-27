@@ -247,6 +247,8 @@
          zero-ulp-spine-all-tiers?:     [Bool]
          live-neural-cfms-0ulp?:        [Bool]
          live-split-merkle-0ulp?:       [Bool]
+         live-two-sided-spacetime-ok?:  [Bool]
+         live-heterogeneous-cartridge?: [Bool]
          live-cfms-shannon-gain:        [Real]
          live-split-merkle-wire-gain:   [Real]
          peak-shannon-coding-gain:      [Real]

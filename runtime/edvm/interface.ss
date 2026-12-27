@@ -37,7 +37,9 @@
         (prefix-in "manifold-state.ss" ms.)
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.)
-        (prefix-in "jepa-duplex-world.ss" jdw.))
+        (prefix-in "jepa-duplex-world.ss" jdw.)
+        (prefix-in "two-sided-spacetime.ss" tsp.)
+        (prefix-in "cartridge-graduation.ss" cgr.))
 
 (export Edvm)
 
@@ -61,6 +63,8 @@
           kontinuum.cap.intent-reasoning-moe-residency
           kontinuum.cap.os-coexistent-elastic-moe
           kontinuum.cap.physical-elastic-moe-slab
+          kontinuum.cap.two-sided-neural-spacetime
+          kontinuum.cap.heterogeneous-cartridge-graduation
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.cap.jepa-continuation-quotient-world
           kontinuum.cap.duplex-preemptive-provenance-firewall
@@ -294,5 +298,23 @@
           jepa-duplex-dispatch-action!
           jepa-duplex-resume-approved-action!
           jepa-duplex-reject-suspended-action!
-          jepa-world-evaluate-pareto-ladder)))
+          jepa-world-evaluate-pareto-ladder)
+        (export-impl-slots tsp.
+          EdvmTwoSidedSpacetimeProto.
+          edvm-estimate-logits-shannon-stats
+          edvm-spine-preserving-subdepth-admissible?
+          edvm-run-neural-latent-loop!
+          edvm-step-spine-preserving-subdepth!
+          edvm-compare-subdepth-vs-naive-layerskip!
+          two-sided-spacetime-metrics
+          reset-two-sided-spacetime-metrics!)
+        (export-impl-slots cgr.
+          EdvmHeterogeneousCartridgeProto.
+          edvm-emit-neural-lemma-cartridge!
+          edvm-attempt-cross-arch-isomorphic-cut!
+          edvm-graduate-cartridge-to-peer!
+          edvm-revoke-graduated-clause-dred!
+          edvm-recertify-spacetime-cartridge-policy!
+          cartridge-graduation-metrics
+          reset-cartridge-graduation-metrics!)))
   features: (.o))

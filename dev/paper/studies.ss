@@ -217,7 +217,12 @@
           "compositional_forward_zero_ulp_exact_winner"
           "oestm_dred_corouting_zero_zombie_composition"
           "compositional_serving_multiplicative_work_and_slo_dominance"
-          "compositional_forward_policy_selective_recertification"))
+          "compositional_forward_policy_selective_recertification")
+        (lean-proof "BeyondTransformerEdvm/TwoSidedNeuralSpacetimeAndHeterogeneousCartridgeLaw"
+          "gdn_ro_neural_latent_loop_preserves_causal_coordinates_and_commits_once"
+          "unfrozen_latent_loop_corrupts_causal_recurrent_coordinates_refuted"
+          "spine_preserving_moe_subdepth_preserves_spine_and_saves_moe_dram"
+          "naive_layerskip_desynchronizes_upper_recurrent_spine_refuted"))
       (list
         (quint-model "beyond_transformer_evm_concept_spec"
           "positiveBeyondTransformerEvmConceptLifecycleTest")
@@ -232,6 +237,7 @@
        "runtime/inference-engine/forward-kernels.ss"
        "runtime/edvm/compositional-serving.ss"
        "runtime/edvm/latent-loop-controller.ss"
+       "runtime/edvm/two-sided-spacetime.ss"
        "std/algorithms/si-plasticity-morphism.ss"]
       ["VOCAB_QUOTIENT_0ULP" "BELLMAN_DFLASH_ALIGNED" "L0_TLB_FENCED"])
 
@@ -305,7 +311,11 @@
           "staked_epistemic_mechanism_strictly_incentive_compatible")
         (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
           "two_sort_epistemic_hub_strictly_dominates_pairwise_kv_translation_adapters"
-          "pairwise_hybrid_kv_translation_linear_scaling_refuted"))
+          "pairwise_hybrid_kv_translation_linear_scaling_refuted")
+        (lean-proof "BeyondTransformerEdvm/TwoSidedNeuralSpacetimeAndHeterogeneousCartridgeLaw"
+          "e_univ_cartridge_cross_arch_admissible_where_e_iso_fails_closed"
+          "oestm_dred_premise_retraction_immediately_revokes_graduated_l0_cartridge"
+          "spacetime_cartridge_selective_recertification"))
       (quint-model "beyond_transformer_frontier_falsification_spec"
         "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
       (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
@@ -314,5 +324,6 @@
        "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss"
        "std/algorithms/epistemic-federation.ss"
-       "runtime/edvm/federation.ss"]
+       "runtime/edvm/federation.ss"
+       "runtime/edvm/cartridge-graduation.ss"]
       ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

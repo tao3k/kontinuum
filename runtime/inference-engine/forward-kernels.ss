@@ -617,7 +617,7 @@
 ;; ── Single-Row Deterministic Forward Pass (0-ULP B=1 == B=N!) ────────────────
 
 (def (forward-row-step! m seq pos tok mask-or-u64 want-logits? slice-start slice-end capture-ssm-vec
-                        (hidden-io #f))
+                        (hidden-io #f) (moe-exit-layer #f))
   (let* ((hdim   (model-hidden-dim m))
          (vsz    (model-vocab-size m))
          (nl     (model-n-layers m))
@@ -662,16 +662,17 @@
           (when (layer-weights-post-attn-norm lw)
             (rmsnorm-f32! xb2 0 (layer-weights-post-attn-norm lw) 0 xb2 0 hdim 1e-5))
           (axpy-f32! 1.0 xb2 0 x 0 hdim)
-          (rmsnorm-f32! x 0 (layer-weights-rms-ffn lw) 0 xb 0 hdim 1e-5)
-          (%exec-ffn-or-moe! m lw xb xb2 seq lslot
-                             (not (or (not mask-or-u64)
-                                      (and (integer? mask-or-u64) (<= mask-or-u64 0)))))
-          (let ((edvm-mf (seq-edvm-manifold seq)))
-            (when edvm-mf
-              (edvm-apply-plasticity-cone-epilogue! edvm-mf xb2 xb)))
-          (when (layer-weights-post-ffn-norm lw)
-            (rmsnorm-f32! xb2 0 (layer-weights-post-ffn-norm lw) 0 xb2 0 hdim 1e-5))
-          (axpy-f32! 1.0 xb2 0 x 0 hdim))))
+          (unless (and (fixnum? moe-exit-layer) (fx>= l moe-exit-layer))
+            (rmsnorm-f32! x 0 (layer-weights-rms-ffn lw) 0 xb 0 hdim 1e-5)
+            (%exec-ffn-or-moe! m lw xb xb2 seq lslot
+                               (not (or (not mask-or-u64)
+                                        (and (integer? mask-or-u64) (<= mask-or-u64 0)))))
+            (let ((edvm-mf (seq-edvm-manifold seq)))
+              (when edvm-mf
+                (edvm-apply-plasticity-cone-epilogue! edvm-mf xb2 xb)))
+            (when (layer-weights-post-ffn-norm lw)
+              (rmsnorm-f32! xb2 0 (layer-weights-post-ffn-norm lw) 0 xb2 0 hdim 1e-5))
+            (axpy-f32! 1.0 xb2 0 x 0 hdim)))))
     ;; 2. Prelude -> Looped Core (1..passes) -> Coda
     (if (and ad (> passes 1))
       (let ((ncore (- cend cstart))

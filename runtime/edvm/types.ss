@@ -370,7 +370,23 @@
                jepa-duplex-dispatch-action!:                [BeyondTransformerProcedureType]
                jepa-duplex-resume-approved-action!:         [BeyondTransformerProcedureType]
                jepa-duplex-reject-suspended-action!:        [BeyondTransformerProcedureType]
-               jepa-world-evaluate-pareto-ladder:           [BeyondTransformerProcedureType])
+               jepa-world-evaluate-pareto-ladder:           [BeyondTransformerProcedureType]
+               EdvmTwoSidedSpacetimeProto.:                 [EdvmProtoObjectType]
+               edvm-estimate-logits-shannon-stats:          [BeyondTransformerProcedureType]
+               edvm-spine-preserving-subdepth-admissible?:  [BeyondTransformerProcedureType]
+               edvm-run-neural-latent-loop!:                [BeyondTransformerProcedureType]
+               edvm-step-spine-preserving-subdepth!:        [BeyondTransformerProcedureType]
+               edvm-compare-subdepth-vs-naive-layerskip!:   [BeyondTransformerProcedureType]
+               two-sided-spacetime-metrics:                 [BeyondTransformerProcedureType]
+               reset-two-sided-spacetime-metrics!:          [BeyondTransformerProcedureType]
+               EdvmHeterogeneousCartridgeProto.:            [EdvmProtoObjectType]
+               edvm-emit-neural-lemma-cartridge!:           [BeyondTransformerProcedureType]
+               edvm-attempt-cross-arch-isomorphic-cut!:     [BeyondTransformerProcedureType]
+               edvm-graduate-cartridge-to-peer!:            [BeyondTransformerProcedureType]
+               edvm-revoke-graduated-clause-dred!:          [BeyondTransformerProcedureType]
+               edvm-recertify-spacetime-cartridge-policy!:  [BeyondTransformerProcedureType]
+               cartridge-graduation-metrics:                [BeyondTransformerProcedureType]
+               reset-cartridge-graduation-metrics!:         [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

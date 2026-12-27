@@ -172,6 +172,8 @@
   (display " (G_CFMS=" out) (display (.@ ab live-cfms-shannon-gain) out) (display ")" out)
   (display " | Live Split-Merkle EMUU-KV 0-ULP  " out) (write (.@ ab live-split-merkle-0ulp?) out)
   (display " (G_Wire=" out) (display (.@ ab live-split-merkle-wire-gain) out) (display ")" out)
+  (display "\n  Live Two-Sided Neural Spacetime  " out) (write (.@ ab live-two-sided-spacetime-ok?) out)
+  (display " | Tri-Arch Byzantine Cartridge L0  " out) (write (.@ ab live-heterogeneous-cartridge?) out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

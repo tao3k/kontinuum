@@ -42,7 +42,7 @@
 - LEAN_SELECTIVE_RECERT :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission.lean::holographic_corouting_envelope_patch_selective_recertification][holographic_corouting_envelope_patch_selective_recertification]]
 :END:
 
-Resolves Cross-Stack Calibration Delta `Δ10` across `01.09/01.18`, `01.20`, `01.21`, `31.04`, `31.09`, and `31.10`, coupling **`EMUU-KV` Context Memory** directly to **`S2` Sparse-MoE Parameter Residency** via Plane-0 Holographic Lookahead Co-Routing, while sealing online POO/C3 mixin and `S-Tile-Lang` Super-Wave evolution behind **zero-serialization in-process `FormalProofKernelCap.` (`LeanPoo.FFI`) turn-quiescent admission**.
+Unifies `01.09/01.18`, `01.20`, `01.21`, `31.04`, `31.09`, and `31.10`, coupling **`EMUU-KV` Context Memory** directly to **`S2` Sparse-MoE Parameter Residency** via Plane-0 Holographic Lookahead Co-Routing, while sealing online POO/C3 mixin and `S-Tile-Lang` Super-Wave evolution behind **zero-serialization in-process `FormalProofKernelCap.` (`LeanPoo.FFI`) turn-quiescent admission**.
 
 ** 01.22.10 Core Thesis: Abolishing Divorced Context/Parameter Caches and Serialized Proof TOCTOU
 :PROPERTIES:

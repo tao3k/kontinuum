@@ -41,7 +41,7 @@
 - LEAN_SELECTIVE_RECERT_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution.lean::micro_quantum_envelope_patch_selective_recertification][micro_quantum_envelope_patch_selective_recertification]]
 :END:
 
-Resolves Cross-Stack Calibration Deltas `Δ7` and `Δ8` across `46.01`, `48.03`, `31.09`, and `RFC-0008..0019`, formalizing **Preemptive Zero-GC SRFI-226 Micro-Quantum Tail-Latency Calculus** and **Open-Ended Multi-Objective Pareto Evolution Algebra** (proving that no certified configuration retaining slack above physical Shannon minimums is ever a terminal ceiling: *no static best, only strictly better*).
+Unifies `46.01`, `48.03`, `31.09`, and `RFC-0008..0019` under **Preemptive Zero-GC SRFI-226 Micro-Quantum Tail-Latency Calculus** and **Open-Ended Multi-Objective Pareto Evolution Algebra** (proving that no certified configuration retaining slack above physical Shannon minimums is ever a terminal ceiling: *no static best, only strictly better*).
 
 ** 01.20.10 Core Thesis: Bounded Tail Queueing & Open-Ended Evolutionary Closure
 :PROPERTIES:

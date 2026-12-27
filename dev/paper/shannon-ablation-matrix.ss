@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/edvm/compositional-serving
         :tao3k/kontinuum/runtime/edvm/shannon-channel-ablation
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
-        (only-in "./crucible-hook.ss" register-paper-ablation-runner!))
+        (only-in "./crucible-hook.ss" register-paper-ablation-runner!)
+        "./spacetime-cartridge-crucible.ss")
 
 (export
   PaperEdvmShannonMasterProto.
@@ -231,6 +232,8 @@
          (env-ok?     #f)
          (cfms-ok?    #f)
          (sm-ok?      #f)
+         (ntsp-ok?    #f)
+         (hbcg-ok?    #f)
          (cfms-gain   1.0)
          (sm-gain     1.0))
     (with-formal-proof-kernel-capability cap
@@ -256,6 +259,10 @@
               (set! sm-ok?    (and s-ok? em-rec?))
               (set! cfms-gain cg)
               (set! sm-gain   sg))))
+        (let-values (((n-ok? h-ok?)
+                      (run-live-spacetime-and-heterogeneous-cartridge-crucible)))
+          (set! ntsp-ok? n-ok?)
+          (set! hbcg-ok? h-ok?))
         (set! env-ok?
           (shannon-verify-dynamic-envelope-isolation!
             (.@ cfg envelope-tuned-capsule-b)
@@ -269,7 +276,7 @@
                          (.@ cfg federation-family-count) (.@ cfg ablation-codec-state-bytes)
                          (.@ cfg admitted-risk-mnats) (.@ cfg tau-cert-mnats)))
            (rows       (shannon-evaluate-ablation-ladder wload PaperEdvmShannonMasterProto.))
-           (pareto-ok? (and master-adm? cfms-ok? sm-ok?
+           (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
            (last-row   (:- (car (reverse rows)) shannon-ablation-row))
@@ -293,7 +300,8 @@
                                            'ping-pong-matrix-or-cube)
                                       (shannon-source-channel-receipt-pingpong-zero-hbm? r)))
                                ch-rcpts))
-           (all-0ulp?  (and cfms-ok? sm-ok? (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
+           (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
+                            (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
            (peak-gain  (shannon-ablation-row-shannon-coding-gain last-row)))
       (.o strict-pareto-chain?:          pareto-ok?
           roofline-subsumed-all-3?:      all-sub?
@@ -301,6 +309,8 @@
           zero-ulp-spine-all-tiers?:     all-0ulp?
           live-neural-cfms-0ulp?:        cfms-ok?
           live-split-merkle-0ulp?:       sm-ok?
+          live-two-sided-spacetime-ok?:  ntsp-ok?
+          live-heterogeneous-cartridge?: hbcg-ok?
           live-cfms-shannon-gain:        cfms-gain
           live-split-merkle-wire-gain:   sm-gain
           peak-shannon-coding-gain:      peak-gain
@@ -308,6 +318,6 @@
           tau-cert-mnats:                (.@ cfg tau-cert-mnats)
           ablation-rows:                 (map %ablation-row->record rows)
           silicon-channel-rows:          (map %channel-rcpt->record ch-rcpts)
-          summary:                       "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
+          summary:                       "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
 
 (register-paper-ablation-runner! execute-edvm-shannon-ablation)
