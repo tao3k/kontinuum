@@ -213,8 +213,8 @@
             (check (length ast) => 3)
             (check (pair? (car ast)) => #t)))
         (list MetalTileLowering. CudaTileLowering. AscendTileLowering.))
-      ;; Verify `Runtime.BeyondTransformer` facade exports live controller
-      (let ((bt-ex (.@ BeyondTransformer core exports)))
+      ;; Verify unified `Runtime.Edvm` facade exports live controller
+      (let ((bt-ex (.@ Edvm core exports)))
         (check (procedure? (.@ bt-ex create-latent-loop-controller)) => #t)
         (check (procedure? (.@ bt-ex latent-loop-controller-step!)) => #t)
         (check (procedure? (.@ bt-ex latent-loop-handoff-to-dflash!)) => #t))

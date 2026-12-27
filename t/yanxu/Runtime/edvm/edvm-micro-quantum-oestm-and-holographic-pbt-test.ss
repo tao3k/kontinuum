@@ -31,8 +31,8 @@
 (def edvm-micro-quantum-oestm-and-holographic-pbt-test
   (test-suite "EDVM Zero-GC SRFI-226 Micro-Quantum, Wait-Free OESTM, Single-Flight, and 4D Pareto Holographic Evolution"
 
-    (test-case "Sealed BeyondTransformerScopeType validates unified runtime exports"
-      (check (element? BeyondTransformerScopeType (.@ BeyondTransformer core exports)) => #t))
+    (test-case "Sealed EdvmScopeType validates unified runtime exports"
+      (check (element? EdvmScopeType (.@ Edvm core exports)) => #t))
 
     (test-case "PMQE-1 PBT: Randomized Zero-GC SRFI-226 one-shot micro-quantum schedules preserve 0-ULP hydration, 0 copied bytes, and strict HoL dominance"
       (reset-micro-quantum-pareto-metrics!)

@@ -18,7 +18,7 @@
     (test-case "Yuanxu top-level Runtime module & POO prototype sealed, composes RateDistortionContractMixin"
       (check (beyond-transformer-component-sealed?) => #t)
       (check (.@ Edvm identity) => 'edvm)
-      (check (.@ BeyondTransformer identity) => 'edvm)
+      (check (.@ Edvm identity) => 'edvm)
       (check (.@ BeyondTransformerComponent. feature-name) => 'runtime-beyond-transformer)
       (check (.call BeyondTransformerComponent. entropy-stratum 39322 #t 400) => 'ultra-calm)
       (check (.call BeyondTransformerComponent. entropy-stratum 39322 #t 1200) => 'calm))

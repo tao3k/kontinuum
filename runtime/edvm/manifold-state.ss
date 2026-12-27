@@ -12,29 +12,45 @@
 ;;;   - Sub-20ns `FormalProofKernelCap.`-gated `edvm-manifold-dred-retract-clause!` & 128B `still` telemetry.
 
 (import (only-in :clan/poo/object .def .@ force-object)
+        (only-in :tao3k/kontinuum/std/contracts/rate-distortion
+                 RateDistortionContractMixin.)
+        (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy
+                 ThermodynamicContinuumMixin.)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32 rope-neox-f32!)
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
                  si-plasticity-cone? si-plasticity-cone-active?
-                 si-plasticity-cone-dim si-plasticity-apply-lora-wy-fvec)
+                 si-plasticity-cone-dim si-plasticity-apply-lora-wy-fvec
+                 l0-morphism-tlb?)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/std/telemetry/objects)
+        :tao3k/kontinuum/std/telemetry/objects
+        (only-in "./oestm-single-flight.ss"
+                 oestm-bank oestm-tx oestm-commit-verdict
+                 oestm-commit-verdict-committed?
+                 oestm-make-tx oestm-commit-tx!))
 
 (export EdvmManifoldPolicyProto.
         (struct-out edvm-manifold-policy) (struct-out sgpt-head-block-env) (struct-out edvm-seq-manifold)
         make-edvm-manifold-policy-from-proto create-edvm-seq-manifold attach-edvm-manifold! seq-edvm-manifold
         edvm-register-ssm-cloner! edvm-manifold-fork edvm-seq-fork-with-manifold
         edvm-manifold-set-active-clause! edvm-stamp-token-clause!
-        edvm-manifold-set-plasticity-cone! edvm-apply-plasticity-cone-epilogue!
-        edvm-manifold-dred-retract-clause! edvm-manifold-clause-retracted? edvm-manifold-stats
+        edvm-manifold-set-plasticity-cone! edvm-manifold-bump-plasticity-epoch!
+        edvm-manifold-set-l0-tlb! edvm-manifold-set-moe-coroute-observer!
+        edvm-manifold-observe-moe-experts!
+        edvm-apply-plasticity-cone-epilogue!
+        edvm-manifold-dred-retract-clause! edvm-manifold-sync-oestm-dred!
+        edvm-manifold-clause-retracted? edvm-manifold-stats
         default-edvm-manifold-telemetry-sink %edvm-tel! reset-edvm-manifold-telemetry!
         edvm-manifold-global-metrics %edvm-vec-l2-norm edvm-update-block-env!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-;; ── Declarative `DynamicConfig` POO Policy Envelope (Zero Hardcoding) ────────
+;; ── Declarative `DynamicConfig` POO Policy Envelope (Shannon Contract Mixin) ─
 
-(.def EdvmManifoldPolicyProto.
+(.def (EdvmManifoldPolicyProto. self [RateDistortionContractMixin. ThermodynamicContinuumMixin.])
+  feature-name:           'edvm-sequence-manifold-policy
+  implementation-name:    'shannon-contract-edvm-sequence-manifold
+  zero-ulp-exact?:        #t
   sink-blocks:            2
   local-blocks:           2
   theta-ulp-cutoff:       18.0
@@ -129,6 +145,10 @@
    (active-clause-id       : :fixnum)
    (active-ancestor-mask   : :integer)
    (retracted-clause-mask  : :integer)
+   (dred-epoch             : :fixnum)
+   (plasticity-epoch       : :fixnum)
+   (l0-tlb                 : :t)
+   (moe-coroute-observer   : :t)
    (proof-cert-mask        : :integer)
    (proof-obl-table        : :t)
    (layer-envs             : :vector)
@@ -167,6 +187,7 @@
       (make-s64vector nt 1)
       (make-s32vector nt 0)
       0 1 0
+      0 0 #f #f
       (edvm-manifold-policy-proof-full-mask pol)
       obl-tbl le ls pcone
       0 0 0 0 0 0 0 0 0 0)))
@@ -217,6 +238,7 @@
         (s64vector-copy p.ancestor-masks)
         (s32vector-copy p.ingest-log-pos)
         p.active-clause-id p.active-ancestor-mask p.retracted-clause-mask
+        p.dred-epoch p.plasticity-epoch p.l0-tlb p.moe-coroute-observer
         p.proof-cert-mask p.proof-obl-table le ls p.plasticity-cone
         p.dense-kv-bytes p.actual-kv-bytes
         p.sgpt-blocks-skipped p.sgpt-page-faults
@@ -252,8 +274,41 @@
 (def (edvm-manifold-set-plasticity-cone! (mf : edvm-seq-manifold) (cone : :t)) => :void
   (when (and cone (not (si-plasticity-cone? cone)))
     (error "edvm-manifold-set-plasticity-cone!: expected si-plasticity-cone or #f" cone))
-  (set! (edvm-seq-manifold-plasticity-cone mf) cone)
+  (using (m mf :- edvm-seq-manifold)
+    (set! m.plasticity-cone cone)
+    (set! m.plasticity-epoch (fx+ m.plasticity-epoch 1)))
   (void))
+
+(def (edvm-manifold-bump-plasticity-epoch! (mf : edvm-seq-manifold)) => :fixnum
+  (using (m mf :- edvm-seq-manifold)
+    (let ((nxt (fx+ m.plasticity-epoch 1)))
+      (set! m.plasticity-epoch nxt)
+      nxt)))
+
+(def (edvm-manifold-set-l0-tlb! (mf : edvm-seq-manifold) (tlb : :t)) => :void
+  (when (and tlb (not (l0-morphism-tlb? tlb)))
+    (error "edvm-manifold-set-l0-tlb!: expected l0-morphism-tlb or #f" tlb))
+  (set! (edvm-seq-manifold-l0-tlb mf) tlb)
+  (void))
+
+(def (edvm-manifold-set-moe-coroute-observer! (mf : edvm-seq-manifold) (obs : :t)) => :void
+  (when (and obs (not (procedure? obs)))
+    (error "edvm-manifold-set-moe-coroute-observer!: expected procedure or #f" obs))
+  (set! (edvm-seq-manifold-moe-coroute-observer mf) obs)
+  (void))
+
+;; Strict `DRed`-fenced MoE Top-K expert telemetry / Plane-0 hologram observer:
+;; NEVER invokes the co-routing observer for a retracted clause (`0` zombie stagings).
+(def (edvm-manifold-observe-moe-experts! (mf : edvm-seq-manifold)
+                                         (lslot : :fixnum)
+                                         (chosen-experts : :list)) => :boolean
+  (using (m mf :- edvm-seq-manifold)
+    (let ((obs m.moe-coroute-observer)
+          (cid m.active-clause-id))
+      (if (and (procedure? obs)
+               (not (edvm-manifold-clause-retracted? mf cid)))
+        (begin (obs cid lslot chosen-experts m.dred-epoch m.plasticity-epoch) #t)
+        #f))))
 
 (def (edvm-apply-plasticity-cone-epilogue! (mf : edvm-seq-manifold)
                                            (y-buf : :f32vector)
@@ -298,9 +353,28 @@
             (set! m.proof-cert-mask nextc)
             (set! m.retracted-clause-mask
                   (bitwise-ior m.retracted-clause-mask (arithmetic-shift 1 clause-id)))
+            (set! m.dred-epoch (fx+ m.dred-epoch 1))
             (set! m.proof-admissions (fx+ m.proof-admissions 1))
             (%edvm-tel! 7 1)
             #t))))))
+
+;; Shared-fence `OESTM -> DRed` atomic synchronization:
+;; Commits an orthogonal defeat TX in `oestm-bank` AND synchronously retracts the
+;; defeated clause in `edvm-seq-manifold` (bumping `dred-epoch` under proof gate).
+(def (edvm-manifold-sync-oestm-dred! (mf : edvm-seq-manifold)
+                                     (bank : oestm-bank)
+                                     (read-clauses : :list)
+                                     (defeat-clause-id : :fixnum)
+                                     (ttt-rank-indices : :list := '())
+                                     (ttt-rank-delta : :fixnum := 0)
+                                     discharged-mask: (discharged #f))
+  => oestm-commit-verdict
+  (let* ((tx (oestm-make-tx bank read-clauses (list defeat-clause-id)
+                           ttt-rank-indices ttt-rank-delta))
+         (v  (oestm-commit-tx! bank tx)))
+    (when (oestm-commit-verdict-committed? v)
+      (edvm-manifold-dred-retract-clause! mf defeat-clause-id discharged-mask: discharged))
+    v))
 
 (def (edvm-manifold-stats (mf : edvm-seq-manifold)) => :list
   (using (m mf :- edvm-seq-manifold)
@@ -313,7 +387,9 @@
           (cons 'dred-excised-tokens    m.dred-excised-tokens)
           (cons 'dred-zombie-mounts     m.dred-zombie-mounts)
           (cons 'zone0-anchor-evictions m.zone0-anchor-evictions)
-          (cons 'proof-admissions       m.proof-admissions))))
+          (cons 'proof-admissions       m.proof-admissions)
+          (cons 'dred-epoch             m.dred-epoch)
+          (cons 'plasticity-epoch       m.plasticity-epoch))))
 
 ;; ── Outward Interval & 4-Bit Symmetric MSB Quantization Index Builder ────────
 

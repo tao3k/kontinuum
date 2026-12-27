@@ -33,7 +33,7 @@
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.))
 
-(export Edvm BeyondTransformer)
+(export Edvm)
 
 (.def Edvm
   identity: 'edvm
@@ -155,7 +155,11 @@
           edvm-seq-fork-with-manifold
           edvm-manifold-set-active-clause!
           edvm-manifold-set-plasticity-cone!
+          edvm-manifold-bump-plasticity-epoch!
+          edvm-manifold-set-l0-tlb!
+          edvm-manifold-set-moe-coroute-observer!
           edvm-manifold-dred-retract-clause!
+          edvm-manifold-sync-oestm-dred!
           edvm-manifold-stats)
         (export-impl-slots fm.
           exec-edvm-gqa-attention!)
@@ -163,6 +167,3 @@
           exec-edvm-ssm-layer!
           edvm-ssm-restitch-excised-chain!)))
   features: (.o))
-
-;; Compatibility alias keeping Beyond-Transformer identity explicit on `Runtime.Edvm`.
-(def BeyondTransformer Edvm)

@@ -122,10 +122,14 @@
         batch-push-unmasked!
         batch-push-ex!
         batch-push-unmasked-ex!
+        batch-push-probe-ex!
         batch-exec!
         batch-result-token
         batch-spec-op-dispatches
         batch-looped-prelude-skips
+        batch-l0-short-circuits
+        batch-sf-leader-waves
+        batch-sf-coalesced-followers
         batch-set-layer-slice-plan!
         batch-ensure-spec-ssm-ring!
         batch-advise-spec-ssm-ring-idle!

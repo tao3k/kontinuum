@@ -21,6 +21,11 @@
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
         (only-in :tao3k/kontinuum/std/protocols/objects clos-bump-epoch!)
         (only-in :tao3k/kontinuum/std/telemetry/objects TelemetryCollectorBase.)
+        (only-in :tao3k/kontinuum/runtime/edvm/silicon-channel
+                 SiliconChannelMixin.
+                 AppleUmaChannelProto.
+                 NvidiaHopperChannelProto.
+                 AscendDavinciChannelProto.)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator :std/sync/atomic)
 
 (export ExecutionEngineProto.
@@ -54,7 +59,7 @@
 (def (engine-backend-ready? proto)
   (and proto ((engine-backend-ready-fn proto))))
 
-(.def (ExecutionEngineProto. self [AlgorithmEngineBase.])
+(.def (ExecutionEngineProto. self [AlgorithmEngineBase. SiliconChannelMixin.])
   feature-name: 'execution-engine
   implementation-name: 'scheme-poo-execution-engine
   zero-ulp-exact?: #t
@@ -70,7 +75,7 @@
   .placeholder?: #f
   .actuator-dir: (.@ self actuator-dir))
 
-(.def (CpuExecutionEngineProto. self [ExecutionEngineProto.])
+(.def (CpuExecutionEngineProto. self [ExecutionEngineProto. AppleUmaChannelProto.])
   implementation-name: 'scheme-fanout-cpu-engine
   backend-name: "cpu"
   device-name: "Scheme-Fanout-CPU"
@@ -79,7 +84,7 @@
   zero-copy-arena: 1
   .ready-check: (lambda () #t))
 
-(.def (MetalExecutionEngineProto. self [ExecutionEngineProto.])
+(.def (MetalExecutionEngineProto. self [ExecutionEngineProto. AppleUmaChannelProto.])
   implementation-name: 'apple-silicon-metal-blind-engine
   backend-name: "metal"
   device-name: "Apple-Silicon-Metal-Blind-Actuator"
@@ -90,7 +95,7 @@
   .ready-check: %metal-hw-available?)
 
 ;; Reserved future blind-256B-tape hardware actuator slots (ADR-0204)
-(.def (CudaExecutionEngineProto. self [ExecutionEngineProto.])
+(.def (CudaExecutionEngineProto. self [ExecutionEngineProto. NvidiaHopperChannelProto.])
   implementation-name: 'nvidia-cuda-blind-actuator-slot
   backend-name: "cuda"
   device-name: "NVIDIA-CUDA-PTX-Slot"
@@ -100,7 +105,7 @@
   zero-copy-arena: 0
   .placeholder?: #t)
 
-(.def (AscendExecutionEngineProto. self [ExecutionEngineProto.])
+(.def (AscendExecutionEngineProto. self [ExecutionEngineProto. AscendDavinciChannelProto.])
   implementation-name: 'huawei-ascend-blind-actuator-slot
   backend-name: "ascend"
   device-name: "Huawei-Ascend-CANN-Slot"

@@ -45,9 +45,8 @@
 
     (test-case "EdvmScopeType & Std.Contracts ShannonSourceChannelContractMixin CLOS-MOP invariants"
       (def edvm-exports (.@ (.@ Edvm core) exports))
-      (def bt-exports (.@ (.@ BeyondTransformer core) exports))
       (check (element? EdvmScopeType edvm-exports) => #t)
-      (check (element? BeyondTransformerScopeType bt-exports) => #t)
+      (check (element? BeyondTransformerScopeType edvm-exports) => #t)
       (for-each
         (lambda (proto)
           (check (shannon-source-channel-contract-valid? proto) => #t)

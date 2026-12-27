@@ -17,8 +17,13 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import (only-in :clan/poo/object .def .@ object? force-object)
+(import (only-in :clan/poo/object .def .@ .call object? force-object)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
+                 active-formal-proof-kernel-capability
+                 formal-proof-kernel-attest-digest
+                 formal-proof-kernel-pending-mask
+                 formal-proof-kernel-close-pending-mask)
         :tao3k/kontinuum/std/protocols/objects
         "./execution-engine.ss"
         "./plan-policy.ss"
@@ -35,6 +40,8 @@
         inference-coordinator-submit-verified!
         inference-coordinator-await-verified!
         inference-coordinator-hotswap-verified!
+        inference-coordinator-hotswap-certified!
+        inference-coordinator-shannon-dispatch
         inference-coordinator-promote-pso!
         inference-coordinator-snapshot)
 
@@ -104,6 +111,55 @@
   (let ((req0 (inference-policy-require-zero-ulp regime-sym explicit-req0)))
     (engine-hotswap-plan! eng regime-code req0)))
 
+;; `SEEC-3`: Proof-carrying quiescent plan hot-swap gated by live `FormalProofKernelCap.`
+;; (`LeanPoo` `attestDigest` + `1/5` `closePending`) + `inflight == 0` + sticky destroy fence.
+(def (inference-coordinator-hotswap-certified! eng
+                                               (regime-sym : :symbol)
+                                               (regime-code : :fixnum)
+                                               (explicit-req0 : :fixnum)
+                                               (canonical-recipe : :string)
+                                               (claimed-digest : :string)
+                                               obl-table-or-masks
+                                               (touched-mask : :fixnum)
+                                               (discharged-mask : :fixnum)
+                                               (full-mask : :fixnum := #b11111))
+  => :list
+  (let* ((cap-ok?  (and (active-formal-proof-kernel-capability) #t))
+         (verified (if cap-ok? (formal-proof-kernel-attest-digest canonical-recipe) "")))
+    (cond
+      ((or (not (engine-instance? eng)) (engine-destroyed? eng))
+       (list (cons 'admitted? #f) (cons 'reason 'engine-destroyed-rejected)
+             (cons 'plan-id (engine-active-plan-id eng))))
+      ((not (fx= (engine-inflight-slots eng) 0))
+       (list (cons 'admitted? #f) (cons 'reason 'midwave-non-quiescent-rejected)
+             (cons 'inflight (engine-inflight-slots eng))
+             (cons 'plan-id (engine-active-plan-id eng))))
+      ((or (not cap-ok?) (fx= (string-length verified) 0)
+           (not (string=? verified claimed-digest)))
+       (list (cons 'admitted? #f) (cons 'reason 'toctou-digest-rejected)
+             (cons 'verified-digest verified)
+             (cons 'plan-id (engine-active-plan-id eng))))
+      (else
+       (let* ((pend   (formal-proof-kernel-pending-mask obl-table-or-masks touched-mask))
+              (recert (formal-proof-kernel-close-pending-mask
+                        full-mask full-mask pend discharged-mask)))
+         (if (not (fx= recert full-mask))
+           (list (cons 'admitted? #f) (cons 'reason 'obligation-closure-failed)
+                 (cons 'pending-mask pend) (cons 'cert-mask recert)
+                 (cons 'plan-id (engine-active-plan-id eng)))
+           (let ((ok (inference-coordinator-hotswap-verified!
+                       eng regime-sym regime-code explicit-req0)))
+             (list (cons 'admitted? (fx= ok 1))
+                   (cons 'reason (if (fx= ok 1) 'certified-quiescent-hotswap-committed 'plan-install-rejected))
+                   (cons 'pending-mask pend)
+                   (cons 'cert-mask recert)
+                   (cons 'verified-digest verified)
+                   (cons 'plan-id (engine-active-plan-id eng))))))))))
+
+;; `SEEC-4`: Direct POO Shannon Silicon Channel dispatch over `ExecutionEngineProto.`.
+(def (inference-coordinator-shannon-dispatch eng (m-eff : :fixnum))
+  (.call eng route-compute-channel (fxmax 1 m-eff)))
+
 ;; Rollback-epoch-fenced Metal PSO certification and promotion.
 (def (inference-coordinator-promote-pso! (op : :string)
                                          (msl-source : :string)
@@ -138,6 +194,8 @@
   submit-verified!:       inference-coordinator-submit-verified!
   await-verified!:        inference-coordinator-await-verified!
   hotswap-verified!:      inference-coordinator-hotswap-verified!
+  hotswap-certified!:     inference-coordinator-hotswap-certified!
+  shannon-dispatch:       inference-coordinator-shannon-dispatch
   promote-pso!:           inference-coordinator-promote-pso!
   snapshot:               inference-coordinator-snapshot
   (wbt-active-get :=         wbt-active-get)

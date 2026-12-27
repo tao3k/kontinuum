@@ -17,13 +17,19 @@
                  looped-cd-hidden-eval-f32!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
+        (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index
+                 vocab-quotient-index? vocab-quotient-build-index
+                 vocab-quotient-eval-exact-argmax!
+                 vocab-quotient-step-result-winner-id)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/edvm/forward-manifold
         :tao3k/kontinuum/runtime/edvm/ssm-manifold)
 
 (export forward-row-step!
-        commit-ssm-state-to-seq!)
+        commit-ssm-state-to-seq!
+        model-attach-vocab-quotient!
+        model-vocab-quotient-index)
 
 ;; ── Extra Activations & Softcap (beyond `std/ops/tensor-ops`) ────────────────
 
@@ -489,7 +495,7 @@
 
 ;; ── Dense / Sparse MoE FFN (SwiGLU or GeGLU-tanh, Softmax or Sigmoid+Bias) ───
 
-(def (%exec-ffn-or-moe! m lw xb out-buf)
+(def (%exec-ffn-or-moe! m lw xb out-buf (seq #f) (lslot 0))
   (let* ((hdim  (model-hidden-dim m))
          (nexp  (model-n-routed-experts m))
          (topk  (model-n-experts-per-tok m))
@@ -531,6 +537,9 @@
                (wg     (layer-weights-moe-w-gate lw))
                (wu     (layer-weights-moe-w-up lw))
                (wd     (layer-weights-moe-w-down lw)))
+          (let ((edvm-mf (and seq (seq-edvm-manifold seq))))
+            (when edvm-mf
+              (edvm-manifold-observe-moe-experts! edvm-mf lslot chosen)))
           (for-each
             (lambda (e)
               (let ((wt (fl/ (f32vector-ref rscores e) wsum))
@@ -617,7 +626,7 @@
             (rmsnorm-f32! xb2 0 (layer-weights-post-attn-norm lw) 0 xb2 0 hdim 1e-5))
           (axpy-f32! 1.0 xb2 0 x 0 hdim)
           (rmsnorm-f32! x 0 (layer-weights-rms-ffn lw) 0 xb 0 hdim 1e-5)
-          (%exec-ffn-or-moe! m lw xb xb2)
+          (%exec-ffn-or-moe! m lw xb xb2 seq lslot)
           (let ((edvm-mf (seq-edvm-manifold seq)))
             (when edvm-mf
               (edvm-apply-plasticity-cone-epilogue! edvm-mf xb2 xb)))
@@ -657,38 +666,63 @@
       (values 0 #f 0)
       (begin
         (rmsnorm-f32! x 0 (model-prop m 'rms-final) 0 xb 0 hdim 1e-5)
-        (let* ((logits (make-f32vector vsz 0.0))
-               (fcap   (model-final-logit-softcap m)))
-          (matvec-f32! (model-prop m 'lm-head) xb logits vsz hdim)
-          (when (fl> fcap 0.0)
-            (let lp ((i 0))
-              (when (fx< i vsz)
-                (f32vector-set! logits i (%softcap-f64 (f32vector-ref logits i) fcap))
-                (lp (fx+ i 1)))))
-          (let* ((fnv (fnv64-f32vector logits vsz))
-                 (tok-out
-                   (cond
-                     ((vocab-bitset? mask-or-u64)
-                      (let lp ((i 0) (best -1) (bv -inf.0))
-                        (if (fx>= i vsz)
-                          (if (fx>= best 0) best 0)
-                          (if (fx= (vocab-bitset-allows? mask-or-u64 i) 1)
-                            (let ((v (f32vector-ref logits i)))
-                              (if (and (finite? v) (or (fx< best 0) (fl> v bv)))
-                                (lp (fx+ i 1) i v)
-                                (lp (fx+ i 1) best bv)))
-                            (lp (fx+ i 1) best bv)))))
-                     ((and (integer? mask-or-u64) (> mask-or-u64 0))
-                      (let lp ((i 0) (best -1) (bv -inf.0))
-                        (if (fx>= i (min vsz 64))
-                          (if (fx>= best 0) best 0)
-                          (if (not (= (bitwise-and (arithmetic-shift mask-or-u64 (- i)) 1) 0))
-                            (let ((v (f32vector-ref logits i)))
-                              (if (and (finite? v) (or (fx< best 0) (fl> v bv)))
-                                (lp (fx+ i 1) i v)
-                                (lp (fx+ i 1) best bv)))
-                            (lp (fx+ i 1) best bv)))))
-                     (else
-                      (let ((a (argmax-f32 logits 0 vsz)))
-                        (if (fx>= a 0) a 0))))))
-            (values tok-out logits fnv)))))))
+        (let* ((vq-idx    (model-prop m 'vocab-quotient-index #f))
+               (unmasked? (or (not mask-or-u64)
+                              (and (integer? mask-or-u64) (<= mask-or-u64 0)))))
+          ;; `SEEC-2`: Under unmasked greedy decode (`!want-logits? ∧ unmasked?`),
+          ;; strictly increasing logit softcap preserves exact `0-ULP` argmax order,
+          ;; allowing `vocab-quotient-eval-exact-argmax!` to prune cold vocab rows.
+          ;; Strictly fail-closed to dense `matvec-f32!` on ANY grammar mask or `want-logits?`.
+          (if (and (vocab-quotient-index? vq-idx) (not want-logits?) unmasked?)
+            (let ((qr (vocab-quotient-eval-exact-argmax! vq-idx (model-prop m 'lm-head) xb)))
+              (values (vocab-quotient-step-result-winner-id qr) #f 0))
+            (let* ((logits (make-f32vector vsz 0.0))
+                   (fcap   (model-final-logit-softcap m)))
+              (matvec-f32! (model-prop m 'lm-head) xb logits vsz hdim)
+              (when (fl> fcap 0.0)
+                (let lp ((i 0))
+                  (when (fx< i vsz)
+                    (f32vector-set! logits i (%softcap-f64 (f32vector-ref logits i) fcap))
+                    (lp (fx+ i 1)))))
+              (let* ((fnv (fnv64-f32vector logits vsz))
+                     (tok-out
+                       (cond
+                         ((vocab-bitset? mask-or-u64)
+                          (let lp ((i 0) (best -1) (bv -inf.0))
+                            (if (fx>= i vsz)
+                              (if (fx>= best 0) best 0)
+                              (if (fx= (vocab-bitset-allows? mask-or-u64 i) 1)
+                                (let ((v (f32vector-ref logits i)))
+                                  (if (and (finite? v) (or (fx< best 0) (fl> v bv)))
+                                    (lp (fx+ i 1) i v)
+                                    (lp (fx+ i 1) best bv)))
+                                (lp (fx+ i 1) best bv)))))
+                         ((and (integer? mask-or-u64) (> mask-or-u64 0))
+                          (let lp ((i 0) (best -1) (bv -inf.0))
+                            (if (fx>= i (min vsz 64))
+                              (if (fx>= best 0) best 0)
+                              (if (not (= (bitwise-and (arithmetic-shift mask-or-u64 (- i)) 1) 0))
+                                (let ((v (f32vector-ref logits i)))
+                                  (if (and (finite? v) (or (fx< best 0) (fl> v bv)))
+                                    (lp (fx+ i 1) i v)
+                                    (lp (fx+ i 1) best bv)))
+                                (lp (fx+ i 1) best bv)))))
+                         (else
+                          (let ((a (argmax-f32 logits 0 vsz)))
+                            (if (fx>= a 0) a 0))))))
+                (values tok-out logits fnv)))))))))
+
+(def (model-vocab-quotient-index m)
+  (and (model-instance? m) (model-prop m 'vocab-quotient-index #f)))
+
+(def (model-attach-vocab-quotient! m hot-id-seq (num-cold-clusters 64))
+  (if (not (model-instance? m))
+    #f
+    (let* ((vsz  (model-vocab-size m))
+           (hdim (model-hidden-dim m))
+           (lmh  (model-prop m 'lm-head #f)))
+      (if (not (and (f32vector? lmh) (> vsz 0) (> hdim 0)))
+        #f
+        (let ((idx (vocab-quotient-build-index lmh vsz hdim hot-id-seq num-cold-clusters)))
+          (model-set-prop! m 'vocab-quotient-index idx)
+          idx)))))
