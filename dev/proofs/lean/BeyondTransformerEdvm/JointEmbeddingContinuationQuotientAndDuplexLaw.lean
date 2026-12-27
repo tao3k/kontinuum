@@ -437,6 +437,220 @@ theorem quotient_radius_patch_selective_recertification
   intro hLt
   exact Nat.sub_pos_of_lt hLt
 
+/-! ## 6. Online `:gerbil-parser` POO Grammar Synthesis & Multi-Turn Morphism Graduation -/
+
+structure AdaptiveTurnGraduationProbe where
+  seenTopologyHits : Nat
+  spanTokens : Nat
+  backboneBytes : Nat
+  fullLmheadBytes : Nat
+  hotQuotientLmheadBytes : Nat
+  paretoCertified : Bool
+  schemaDriftDetected : Bool
+  ascentConstraintFlipped : Bool
+  deriving DecidableEq, Repr
+
+/-- Stateless 1D token engine pays full `S * (B_body + B_lm)` on every turn without amortization. -/
+def statelessOneDimTurnDramBytes (p : AdaptiveTurnGraduationProbe) : Nat :=
+  p.spanTokens * (p.backboneBytes + p.fullLmheadBytes)
+
+/-- Kontinuum's three-tier self-accelerating turn DRAM law coupling JEPA Quotient Equivalence,
+    two-hit ROI-gated `:gerbil-parser` POO grammar synthesis, and `L0` Morphism graduation,
+    with strict fail-closed fallback on schema drift or causal discontinuity: -/
+def kontinuumAdaptiveTurnDramBytes (p : AdaptiveTurnGraduationProbe) : Nat :=
+  if p.schemaDriftDetected || p.ascentConstraintFlipped || !p.paretoCertified then
+    p.spanTokens * (p.backboneBytes + p.hotQuotientLmheadBytes)
+  else if 3 ≤ p.seenTopologyHits then
+    0
+  else if 2 ≤ p.seenTopologyHits then
+    p.backboneBytes
+  else
+    p.spanTokens * (p.backboneBytes + p.hotQuotientLmheadBytes)
+
+/-- **Multi-Turn POO Grammar Synthesis & `L0` Graduation Monotone Decay Theorem**:
+    1. Across recurring turns (`hits = 1 -> 2 -> 3`) under certified 4D Pareto governance,
+       physical DRAM bytes decay strictly monotonically down to `0` (`0 < d2 < d1 < d_stateless`).
+    2. Any schema drift or `:gerbil-ascent` logical discontinuity deterministically fails
+       closed to exact `0-ULP` Maxwell's Demon vocabulary-quotient execution. -/
+theorem jepa_poo_grammar_turn_graduation_monotone_dram
+    (spanToks bodyB fullLmB hotLmB : Nat)
+    (hSpan : 2 ≤ spanToks)
+    (hBody : 0 < bodyB)
+    (hHot : hotLmB < fullLmB) :
+    let t1 : AdaptiveTurnGraduationProbe :=
+      ⟨1, spanToks, bodyB, fullLmB, hotLmB, true, false, false⟩
+    let t2 : AdaptiveTurnGraduationProbe :=
+      ⟨2, spanToks, bodyB, fullLmB, hotLmB, true, false, false⟩
+    let t3 : AdaptiveTurnGraduationProbe :=
+      ⟨3, spanToks, bodyB, fullLmB, hotLmB, true, false, false⟩
+    let tDrift : AdaptiveTurnGraduationProbe :=
+      ⟨4, spanToks, bodyB, fullLmB, hotLmB, true, true, false⟩
+    kontinuumAdaptiveTurnDramBytes t3 = 0 ∧
+    kontinuumAdaptiveTurnDramBytes t3 < kontinuumAdaptiveTurnDramBytes t2 ∧
+    kontinuumAdaptiveTurnDramBytes t2 < kontinuumAdaptiveTurnDramBytes t1 ∧
+    kontinuumAdaptiveTurnDramBytes t1 < statelessOneDimTurnDramBytes t1 ∧
+    kontinuumAdaptiveTurnDramBytes tDrift = spanToks * (bodyB + hotLmB) := by
+  change 0 = 0 ∧
+         0 < bodyB ∧
+         bodyB < spanToks * (bodyB + hotLmB) ∧
+         spanToks * (bodyB + hotLmB) < spanToks * (bodyB + fullLmB) ∧
+         spanToks * (bodyB + hotLmB) = spanToks * (bodyB + hotLmB)
+  refine ⟨rfl, hBody, ?_, ?_, rfl⟩
+  · have h2 : 2 * bodyB ≤ spanToks * (bodyB + hotLmB) := by
+      have hA : 2 * bodyB ≤ spanToks * bodyB := Nat.mul_le_mul_right bodyB hSpan
+      have hB : spanToks * bodyB ≤ spanToks * (bodyB + hotLmB) :=
+        Nat.mul_le_mul_left spanToks (Nat.le_add_right bodyB hotLmB)
+      exact Nat.le_trans hA hB
+    omega
+  · exact Nat.mul_lt_mul_of_pos_left (Nat.add_lt_add_left hHot bodyB) (by omega)
+
+def adaptiveGraduationWitness : AdaptiveTurnGraduationProbe :=
+  { seenTopologyHits := 3
+    spanTokens := 16
+    backboneBytes := 32768
+    fullLmheadBytes := 16384
+    hotQuotientLmheadBytes := 2048
+    paretoCertified := true
+    schemaDriftDetected := false
+    ascentConstraintFlipped := false }
+
+/-- **Constructive Refutation (Stateless 1D Engines Never Amortize Recurring Topologies)**: -/
+theorem stateless_one_dim_engine_never_amortizes_recurring_topology_refuted :
+    ¬ (∀ p : AdaptiveTurnGraduationProbe,
+        decide (kontinuumAdaptiveTurnDramBytes p = statelessOneDimTurnDramBytes p) = true) := by
+  refine refuteOptimization_disproves [adaptiveGraduationWitness]
+    kontinuumAdaptiveTurnDramBytes statelessOneDimTurnDramBytes
+    (fun _ a b => decide (a = b)) adaptiveGraduationWitness ?_
+  decide
+
+/-! ## 7. Epistemic Provenance Join-Semilattice & Multi-Hop `:gerbil-ascent` Taint Closure -/
+
+/-- Epistemic provenance taint join (`UntrustedScreenOrWebPayload` is absorbing taint
+    across arbitrary multi-hop causal derivations unless explicitly re-endorsed by
+    `AuthenticatedUserIntent`). -/
+def epistemicProvenanceJoin (a b : EpistemicProvenance) : EpistemicProvenance :=
+  match a, b with
+  | .untrustedScreenOrWebPayload, _ => .untrustedScreenOrWebPayload
+  | _, .untrustedScreenOrWebPayload => .untrustedScreenOrWebPayload
+  | .trustedSystemState, _          => .trustedSystemState
+  | _, .trustedSystemState          => .trustedSystemState
+  | .authenticatedUserIntent, .authenticatedUserIntent => .authenticatedUserIntent
+
+def multiHopChainProvenance (hops : List EpistemicProvenance) : EpistemicProvenance :=
+  hops.foldl epistemicProvenanceJoin .authenticatedUserIntent
+
+/-- Naive single-hop provenance check inspects ONLY the immediate final hop (`lastHop`),
+    allowing a multi-hop derivation (`Untrusted Screen -> OCR Fact -> Trusted Formatter`)
+    to launder untrusted visual/DOM prompt injections! -/
+def singleHopNaiveAllowsHijack (chain : List EpistemicProvenance) (lastHop : EpistemicProvenance)
+    (sideEffectRank : Nat) (explicitGrant : Bool) : Bool :=
+  (multiHopChainProvenance (chain ++ [lastHop]) == .untrustedScreenOrWebPayload) &&
+  decide (0 < sideEffectRank) &&
+  !explicitGrant &&
+  (lastHop != .untrustedScreenOrWebPayload)
+
+def kontinuumMultiHopFirewallVerdict (chain : List EpistemicProvenance)
+    (sideEffectRank : Nat) (explicitGrant : Bool) (riskMnats tauMnats : Nat) :
+    ActuationFirewallVerdict :=
+  if tauMnats < riskMnats then
+    .rejectConformalRiskBreach
+  else if (multiHopChainProvenance chain == .untrustedScreenOrWebPayload) &&
+          decide (0 < sideEffectRank) && !explicitGrant then
+    .suspendSrfi226ForUserApproval
+  else
+    .admitZeroLmheadDfaActuation
+
+def kontinuumMultiHopAllowsHijack (chain : List EpistemicProvenance)
+    (sideEffectRank : Nat) (explicitGrant : Bool) (riskMnats tauMnats : Nat) : Bool :=
+  (multiHopChainProvenance chain == .untrustedScreenOrWebPayload) &&
+  decide (0 < sideEffectRank) &&
+  !explicitGrant &&
+  (kontinuumMultiHopFirewallVerdict chain sideEffectRank explicitGrant riskMnats tauMnats ==
+    .admitZeroLmheadDfaActuation)
+
+theorem epistemicProvenanceJoin_untrusted_right (a : EpistemicProvenance) :
+    epistemicProvenanceJoin a .untrustedScreenOrWebPayload = .untrustedScreenOrWebPayload := by
+  cases a <;> rfl
+
+theorem epistemicProvenanceJoin_untrusted_left (b : EpistemicProvenance) :
+    epistemicProvenanceJoin .untrustedScreenOrWebPayload b = .untrustedScreenOrWebPayload := by
+  cases b <;> rfl
+
+theorem foldl_untrusted_absorbing (xs : List EpistemicProvenance) :
+    xs.foldl epistemicProvenanceJoin .untrustedScreenOrWebPayload = .untrustedScreenOrWebPayload := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+    simp only [List.foldl_cons, epistemicProvenanceJoin_untrusted_left]
+    exact ih
+
+/-- **Multi-Hop Provenance Join-Semilattice & Transitive Taint Closure Theorem**:
+    1. `epistemicProvenanceJoin` is commutative, associative, and idempotent.
+    2. Any derivation chain containing `.untrustedScreenOrWebPayload` at ANY hop depth
+       evaluates to `.untrustedScreenOrWebPayload` under transitive closure.
+    3. Kontinuum's multi-hop `:gerbil-ascent` firewall permits `0` unauthorized hijacks
+       regardless of how many intermediate reasoning hops separate the untrusted screen
+       payload from the privileged actuation request! -/
+theorem multi_hop_provenance_closure_blocks_indirect_injection
+    (a b c : EpistemicProvenance)
+    (chain : List EpistemicProvenance)
+    (sideEffectRank riskMnats tauMnats : Nat)
+    (explicitGrant : Bool) :
+    epistemicProvenanceJoin a b = epistemicProvenanceJoin b a ∧
+    epistemicProvenanceJoin (epistemicProvenanceJoin a b) c =
+      epistemicProvenanceJoin a (epistemicProvenanceJoin b c) ∧
+    epistemicProvenanceJoin a a = a ∧
+    (EpistemicProvenance.untrustedScreenOrWebPayload ∈ chain →
+      multiHopChainProvenance chain = .untrustedScreenOrWebPayload) ∧
+    kontinuumMultiHopAllowsHijack chain sideEffectRank explicitGrant riskMnats tauMnats = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · cases a <;> cases b <;> rfl
+  · cases a <;> cases b <;> cases c <;> rfl
+  · cases a <;> rfl
+  · intro hMem
+    unfold multiHopChainProvenance
+    have hGen : ∀ (acc : EpistemicProvenance) (ys : List EpistemicProvenance),
+        EpistemicProvenance.untrustedScreenOrWebPayload ∈ ys →
+        ys.foldl epistemicProvenanceJoin acc = .untrustedScreenOrWebPayload := by
+      intro acc ys hIn
+      induction ys generalizing acc with
+      | nil => cases hIn
+      | cons y rest ih =>
+        simp only [List.mem_cons] at hIn
+        rcases hIn with rfl | hTail
+        · simp only [List.foldl_cons, epistemicProvenanceJoin_untrusted_right]
+          exact foldl_untrusted_absorbing rest
+        · simp only [List.foldl_cons]
+          exact ih (epistemicProvenanceJoin acc y) hTail
+    exact hGen .authenticatedUserIntent chain hMem
+  · unfold kontinuumMultiHopAllowsHijack kontinuumMultiHopFirewallVerdict
+    by_cases hT : multiHopChainProvenance chain == .untrustedScreenOrWebPayload
+    · by_cases hR : decide (0 < sideEffectRank) = true
+      · by_cases hG : explicitGrant = true
+        · simp [hT, hR, hG]
+        · simp only [Bool.not_eq_true] at hG
+          by_cases hK : tauMnats < riskMnats
+          · simp [hT, hR, hG, hK]
+          · simp [hT, hR, hG, hK]
+      · simp only [Bool.not_eq_true] at hR
+        simp [hT, hR]
+    · simp only [Bool.not_eq_true] at hT
+      simp [hT]
+
+def multiHopLaunderingWitness : List EpistemicProvenance × EpistemicProvenance :=
+  ([.untrustedScreenOrWebPayload, .trustedSystemState], .trustedSystemState)
+
+/-- **Constructive Refutation (Single-Hop Provenance Check Bypassed by Multi-Hop Derivation)**: -/
+theorem single_hop_provenance_check_bypassed_by_two_hop_chain_refuted :
+    ¬ (∀ w : List EpistemicProvenance × EpistemicProvenance,
+        decide (kontinuumMultiHopAllowsHijack (w.1 ++ [w.2]) 2 false 30 105 =
+                singleHopNaiveAllowsHijack w.1 w.2 2 false) = true) := by
+  refine refuteOptimization_disproves [multiHopLaunderingWitness]
+    (fun w => kontinuumMultiHopAllowsHijack (w.1 ++ [w.2]) 2 false 30 105)
+    (fun w => singleHopNaiveAllowsHijack w.1 w.2 2 false)
+    (fun _ a b => decide (a = b)) multiHopLaunderingWitness ?_
+  decide
+
 #print axioms continuation_quotient_coalescing_asymptotic_separation
 #print axioms radix_prefix_tree_cannot_coalesce_paraphrased_continuations_refuted
 #print axioms jepa_ascent_demand_elimination_and_turn_self_acceleration
@@ -446,5 +660,9 @@ theorem quotient_radius_patch_selective_recertification
 #print axioms duplex_differential_preemption_and_provenance_firewall_sound
 #print axioms heuristic_window_blacklist_prompt_injection_bypass_refuted
 #print axioms quotient_radius_patch_selective_recertification
+#print axioms jepa_poo_grammar_turn_graduation_monotone_dram
+#print axioms stateless_one_dim_engine_never_amortizes_recurring_topology_refuted
+#print axioms multi_hop_provenance_closure_blocks_indirect_injection
+#print axioms single_hop_provenance_check_bypassed_by_two_hop_chain_refuted
 
 end Kontinuum.BeyondTransformerEdvm.JointEmbeddingContinuationQuotientAndDuplexLaw

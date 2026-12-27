@@ -91,6 +91,7 @@
     export: RuntimeSource
     :profiles (exec.baseline-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
+    (jepa)
     (continuation
       +control-sync-governor
       +think-trap

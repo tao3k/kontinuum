@@ -1,0 +1,84 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/jepa/interface
+;;; Module:    Runtime.Jepa (Independent Joint-Embedding World & Duplex Framework)
+;;;
+;;; First-Class Yuanxu Runtime Framework Module (`(jepa)` in `init.ss`):
+;;;   - `quotient-manifold`: Dual-mode latent projection (`Ordered-Spine + SI-Plasticity`
+;;;     default + pluggable `TrainedJepaCartridgeProto.`), energy metric, 5-lane `FWHT`
+;;;     sketch, and `SRFI-226` Single-Flight continuation quotient coalescer (`O(K) -> O(U)`).
+;;;   - `selective-discharge`: Causal demand elimination (`0` GPU wakes), fail-closed
+;;;     neuro-symbolic discontinuity gate (`0-ULP`), `L0` Morphism graduation, `< 20 ns`
+;;;     `LeanPoo.FFI` 4D Strict Pareto evolution, and open `JepaGrammarSynthesizerPort.`.
+;;;   - `duplex-provenance`: Zero-GC immortal `still-byte-ring` differential `FWHT`
+;;;     ingress, live `:gerbil-ascent` multi-hop transitive `DRed` provenance firewall,
+;;;     `< 8 ms` `SRFI-226` micro-quantum preemption, and declarative POO typed actions.
+;;;
+;;; Strictly ZERO sibling `runtime/*` imports, ZERO `server/` imports, ZERO C/FFI.
+
+(import (only-in :clan/poo/object .def .o .mix)
+        :tao3k/kontinuum/compiler/abi/interface-macro
+        "types.ss"
+        (prefix-in "quotient-manifold.ss" qm.)
+        (prefix-in "selective-discharge.ss" sd.)
+        (prefix-in "duplex-provenance.ss" dp.))
+
+(export Jepa)
+
+(.def Jepa
+  identity: 'jepa
+  tags: '(kontinuum
+          kontinuum.layer.runtime
+          kontinuum.cap.jepa
+          kontinuum.cap.jepa-continuation-quotient-world
+          kontinuum.cap.jepa-selective-epistemic-discharge
+          kontinuum.cap.jepa-duplex-provenance-firewall
+          kontinuum.assurance.conformal-risk-semiring)
+  core:
+  (.o admissions: (.o)
+      scope-contract: JepaScopeType
+      exports:
+      (.mix
+        (export-impl-slots qm.
+          JepaWorldFrameworkProto.
+          JepaTelemetryCollector.
+          jepa-framework-metrics
+          reset-jepa-framework-metrics!
+          create-jepa-world-runtime
+          jepa-world-attach-cartridge!
+          jepa-world-attach-dred-hook!
+          jepa-world-project-latent
+          jepa-world-energy-distance-milli
+          jepa-world-compute-fwht-lanes
+          jepa-world-coalesce-continuations!
+          jepa-world-coalesce-staged-continuations!)
+        (export-impl-slots sd.
+          JepaGrammarSynthesizerPort.
+          jepa-pareto-vector-admissible?
+          jepa-pareto-strictly-better?
+          jepa-world-step-or-eliminate!
+          create-jepa-turn-graduator
+          jepa-execute-graduating-turn!
+          jepa-world-evaluate-pareto-ladder)
+        (export-impl-slots dp.
+          ClickDesktopTargetAction.
+          TypeStructuredTextAction.
+          EditWorkspaceAstAction.
+          ExecutePrivilegedSystemAction.
+          create-jepa-ascent-provenance-engine
+          jepa-ascent-record-fact!
+          jepa-ascent-record-derivation!
+          jepa-ascent-bind-clause-fact!
+          jepa-ascent-endorse-clause!
+          jepa-ascent-retract-fact!
+          jepa-ascent-clause-unendorsed-tainted?
+          jepa-ascent-clause-dred-retracted?
+          jepa-duplex-ingest-differential-frame!
+          jepa-duplex-ingest-ring-frame!
+          jepa-duplex-preempt-and-rollback!
+          jepa-duplex-dispatch-action!
+          jepa-duplex-resume-approved-action!
+          jepa-duplex-reject-suspended-action!)))
+  features: (.o))

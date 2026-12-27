@@ -32,7 +32,12 @@
                  intent-moe-bank?
                  intent-moe-bind-user-intent!
                  intent-moe-enter-reasoning-phase!
-                 intent-moe-unload-reasoning-clause!))
+                 intent-moe-unload-reasoning-clause!)
+        (only-in :tao3k/kontinuum/runtime/jepa/types
+                 jepa-world-runtime?
+                 jepa-world-runtime-morphism-tlb)
+        (only-in :tao3k/kontinuum/runtime/jepa/quotient-manifold
+                 jepa-world-attach-dred-hook!))
 
 (export EdvmManifoldPolicyProto.
         (struct-out edvm-manifold-policy) (struct-out sgpt-head-block-env) (struct-out edvm-seq-manifold)
@@ -46,6 +51,7 @@
         edvm-manifold-observe-moe-experts!
         edvm-apply-plasticity-cone-epilogue!
         edvm-manifold-dred-retract-clause! edvm-manifold-sync-oestm-dred!
+        edvm-manifold-bind-jepa-runtime!
         edvm-manifold-clause-retracted? edvm-manifold-stats
         default-edvm-manifold-telemetry-sink %edvm-tel! reset-edvm-manifold-telemetry!
         edvm-manifold-global-metrics %edvm-vec-l2-norm edvm-update-block-env!)
@@ -520,3 +526,19 @@
                       (f32vector-set! e.msb-v-scales si vsc))))))
             (klp (fx+ h 1)))))))
   (void))
+
+;; Unidirectional consumer hook (`Runtime.Edvm -> Runtime.Jepa`):
+;; Shares `Runtime.Jepa`'s `L0` Epistemic Morphism TLB with `edvm-seq-manifold` and
+;; binds `edvm-manifold-dred-retract-clause!` so any `Runtime.Jepa` preemption or
+;; multi-hop `:gerbil-ascent` `DRed` retraction automatically unloads superseded
+;; clauses and dynamic reasoning MoE experts in `Runtime.Edvm`!
+(def (edvm-manifold-bind-jepa-runtime! (mf : edvm-seq-manifold) jrt) => :boolean
+  (if (not (jepa-world-runtime? jrt))
+    #f
+    (begin
+      (edvm-manifold-set-l0-tlb! mf (jepa-world-runtime-morphism-tlb jrt))
+      (jepa-world-attach-dred-hook!
+        jrt
+        (lambda (cid)
+          (edvm-manifold-dred-retract-clause! mf cid)))
+      #t)))

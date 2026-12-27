@@ -37,9 +37,16 @@
                  intent-moe-unpin-experts!)
         (only-in :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
                  physical-elastic-moe-store?
-                 physical-elastic-moe-exec-expert!))
+                 physical-elastic-moe-exec-expert!)
+        (only-in :tao3k/kontinuum/runtime/jepa/types
+                 jepa-world-runtime
+                 make-jepa-staged-branch-spec
+                 jepa-staged-quotient-receipt)
+        (only-in :tao3k/kontinuum/runtime/jepa/quotient-manifold
+                 jepa-world-coalesce-staged-continuations!))
 
 (export forward-row-step!
+        forward-jepa-coalesced-continuations!
         commit-ssm-state-to-seq!
         model-attach-vocab-quotient!
         model-vocab-quotient-index)
@@ -776,3 +783,52 @@
         (let ((idx (vocab-quotient-build-index lmh vsz hdim hot-id-seq num-cold-clusters)))
           (model-set-prop! m 'vocab-quotient-index idx)
           idx)))))
+
+;; Unidirectional consumer hook (`InferenceEngine -> Runtime.Jepa`):
+;; Executes shallow Ordered-Spine layers `[0 .. probe-layers)` per branch to extract
+;; its intermediate neural hidden state, coalesces semantically equivalent continuations
+;; in mid-air via `Runtime.Jepa` (`jepa-world-coalesce-staged-continuations!`), and runs
+;; the heavy MoE trunk `[probe-layers .. n-layers)` + `0-ULP` `VocabQuotient` LM-Head
+;; strictly once (`O(U)`) per quotient class!
+;; Each element of `branch-rows` is `(list branch-id seq pos first-tok plasticity-cone causal-mask bytes-per-layer)`.
+(def (forward-jepa-coalesced-continuations!
+       (jepa-rt : jepa-world-runtime)
+       m
+       (branch-rows : :list)
+       (probe-layers : :fixnum := 1))
+  => jepa-staged-quotient-receipt
+  (let* ((nl   (fxmax 2 (:- (model-n-layers m) :fixnum)))
+         (hdim (fxmax 1 (:- (model-hidden-dim m) :fixnum)))
+         (pl   (fxmin (fx- nl 1) (fxmax 1 probe-layers)))
+         (copy-f32
+           (lambda (src)
+             (let* ((n (f32vector-length src))
+                    (d (make-f32vector n 0.0)))
+               (let lp ((i 0))
+                 (if (fx>= i n)
+                   d
+                   (begin
+                     (f32vector-set! d i (f32vector-ref src i))
+                     (lp (fx+ i 1)))))))))
+    (jepa-world-coalesce-staged-continuations!
+      jepa-rt
+      (map (lambda (row)
+             (let ((bid   (car row))
+                   (seq   (cadr row))
+                   (pos   (:- (caddr row) :fixnum))
+                   (ftok  (:- (list-ref row 3) :fixnum))
+                   (pcone (list-ref row 4))
+                   (cmask (list-ref row 5))
+                   (bpl   (:- (list-ref row 6) :fixnum)))
+               (make-jepa-staged-branch-spec
+                 bid ftok pcone cmask pl nl bpl
+                 (lambda ()
+                   (let ((hbuf (make-f32vector hdim 0.0)))
+                     (forward-row-step! m seq pos ftok #f #f 0 pl #f hbuf)
+                     hbuf))
+                 (lambda (probed-fvec)
+                   (let ((hcopy (copy-f32 probed-fvec)))
+                     (let-values (((tok-out _lg _fnv)
+                                   (forward-row-step! m seq pos ftok #f #f pl nl #f hcopy)))
+                       tok-out))))))
+           branch-rows))))

@@ -90,6 +90,8 @@
       (check (.@ ablation live-split-merkle-0ulp?) => #t)
       (check (.@ ablation live-two-sided-spacetime-ok?) => #t)
       (check (.@ ablation live-heterogeneous-cartridge?) => #t)
+      (check (.@ ablation live-jepa-neural-quotient-0ulp?) => #t)
+      (check (> (.@ ablation live-jepa-quotient-layer-gain) 1.5) => #t)
       (check (> (.@ ablation live-cfms-shannon-gain) 1.0) => #t)
       (check (> (.@ ablation live-split-merkle-wire-gain) 1.0) => #t)
       (check (> (.@ ablation peak-shannon-coding-gain) 1.0) => #t)

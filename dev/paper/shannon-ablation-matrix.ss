@@ -29,6 +29,9 @@
         :tao3k/kontinuum/runtime/edvm/canonical-cut-migration
         :tao3k/kontinuum/runtime/edvm/compositional-serving
         :tao3k/kontinuum/runtime/edvm/shannon-channel-ablation
+        :tao3k/kontinuum/runtime/jepa/types
+        :tao3k/kontinuum/runtime/jepa/quotient-manifold
+        :tao3k/kontinuum/runtime/jepa/duplex-provenance
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-ablation-runner!)
         "./spacetime-cartridge-crucible.ss")
@@ -234,8 +237,10 @@
          (sm-ok?      #f)
          (ntsp-ok?    #f)
          (hbcg-ok?    #f)
+         (jepa-ok?    #f)
          (cfms-gain   1.0)
-         (sm-gain     1.0))
+         (sm-gain     1.0)
+         (jepa-gain   1.0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
         (let ((hrt (holographic-evolution-runtime-create
@@ -263,6 +268,55 @@
                       (run-live-spacetime-and-heterogeneous-cartridge-crucible)))
           (set! ntsp-ok? n-ok?)
           (set! hbcg-ok? h-ok?))
+        ;; Live Neural `Runtime.Jepa` Shallow-Probe Quotient Coalescing + 3-Hop Ascent Firewall
+        (let* ((nl-j   (fxmax 4 (.@ cfg hybrid-layers)))
+               (hd-j   (.@ cfg hybrid-hidden-dim))
+               (m-j    (model-create-hybrid-ssm
+                         nl-j hd-j (.@ cfg hybrid-heads) (.@ cfg hybrid-kv-heads) 1
+                         (.@ cfg hybrid-ssm-heads) (.@ cfg hybrid-ssm-k-dim)
+                         (.@ cfg hybrid-ssm-v-dim) (.@ cfg hybrid-conv-kernel)
+                         (.@ cfg hybrid-schedule) (.@ cfg hybrid-experts) (.@ cfg hybrid-top-k)
+                         (.@ cfg hybrid-ffn-dim) (.@ cfg hybrid-expert-dim)
+                         (.@ cfg hybrid-vocab-size) (.@ cfg hybrid-block-toks) 20261231))
+               (emb-j  (model-prop m-j 'tok-embed))
+               (_syn-j (let lp ((i 0))
+                         (when (fx< i hd-j)
+                           (f32vector-set! emb-j (fx+ (fx* 7 hd-j) i)
+                                           (f32vector-ref emb-j (fx+ (fx* 6 hd-j) i)))
+                           (f32vector-set! emb-j (fx+ (fx* 9 hd-j) i)
+                                           (f32vector-ref emb-j (fx+ (fx* 8 hd-j) i)))
+                           (lp (fx+ i 1)))))
+               (ar-j   (emmu-arena-create 32 (max 1024 (model-kv-block-bytes m-j))))
+               (peng   (create-jepa-ascent-provenance-engine))
+               (jrt    (create-jepa-world-runtime hd-j 4 provenance-engine: peng))
+               (tids   '(6 8 7 9))
+               (refs   (map (lambda (t)
+                              (let ((sq (emmu-seq-create ar-j 8)))
+                                (forward-row-step! m-j sq 0 2 #f #f 0 nl-j #f)
+                                (let-values (((w _l _f) (forward-row-step! m-j sq 1 t #f #f 0 nl-j #f))) w)))
+                            tids))
+               (rows-j (let lp ((xs tids) (k 0) (acc '()))
+                         (if (null? xs)
+                           (reverse acc)
+                           (let ((sq (emmu-seq-create ar-j 8)))
+                             (forward-row-step! m-j sq 0 2 #f #f 0 nl-j #f)
+                             (lp (cdr xs) (fx+ k 1)
+                                 (cons (list (string->symbol (string-append "paper-jepa-" (number->string k)))
+                                             sq 1 (car xs) #f (if (fx< (car xs) 8) #b01 #b10) 4096)
+                                       acc))))))
+               (jrcpt  (forward-jepa-coalesced-continuations! jrt m-j rows-j 1)))
+          (jepa-ascent-record-fact! peng 11 'untrusted-screen-or-web-payload)
+          (jepa-ascent-record-fact! peng 12 'trusted-system-state)
+          (jepa-ascent-record-derivation! peng 11 12)
+          (jepa-ascent-bind-clause-fact! peng 99 12)
+          (let ((ar (jepa-duplex-dispatch-action!
+                      jrt ExecutePrivilegedSystemAction. 'trusted-system-state
+                      (lambda () 'never) clause-id: 99)))
+            (set! jepa-ok?
+              (and (equal? (map cdr (jepa-staged-quotient-receipt-branch-winners jrcpt)) refs)
+                   (fx= (jepa-staged-quotient-receipt-quotient-trunk-waves jrcpt) 2)
+                   (eq? (jepa-actuation-receipt-status ar) 'suspended-for-user-approval)))
+            (set! jepa-gain (jepa-staged-quotient-receipt-layer-compute-gain jrcpt))))
         (set! env-ok?
           (shannon-verify-dynamic-envelope-isolation!
             (.@ cfg envelope-tuned-capsule-b)
@@ -276,7 +330,7 @@
                          (.@ cfg federation-family-count) (.@ cfg ablation-codec-state-bytes)
                          (.@ cfg admitted-risk-mnats) (.@ cfg tau-cert-mnats)))
            (rows       (shannon-evaluate-ablation-ladder wload PaperEdvmShannonMasterProto.))
-           (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
+           (pareto-ok? (and master-adm? cfms-ok? sm-ok? ntsp-ok? hbcg-ok? jepa-ok?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
            (last-row   (:- (car (reverse rows)) shannon-ablation-row))
@@ -300,19 +354,21 @@
                                            'ping-pong-matrix-or-cube)
                                       (shannon-source-channel-receipt-pingpong-zero-hbm? r)))
                                ch-rcpts))
-           (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok?
+           (all-0ulp?  (and cfms-ok? sm-ok? ntsp-ok? hbcg-ok? jepa-ok?
                             (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
            (peak-gain  (shannon-ablation-row-shannon-coding-gain last-row)))
-      (.o strict-pareto-chain?:          pareto-ok?
-          roofline-subsumed-all-3?:      all-sub?
-          envelope-selective-recert-ok?: env-ok?
-          zero-ulp-spine-all-tiers?:     all-0ulp?
-          live-neural-cfms-0ulp?:        cfms-ok?
-          live-split-merkle-0ulp?:       sm-ok?
-          live-two-sided-spacetime-ok?:  ntsp-ok?
-          live-heterogeneous-cartridge?: hbcg-ok?
-          live-cfms-shannon-gain:        cfms-gain
-          live-split-merkle-wire-gain:   sm-gain
+      (.o strict-pareto-chain?:            pareto-ok?
+          roofline-subsumed-all-3?:        all-sub?
+          envelope-selective-recert-ok?:   env-ok?
+          zero-ulp-spine-all-tiers?:       all-0ulp?
+          live-neural-cfms-0ulp?:          cfms-ok?
+          live-split-merkle-0ulp?:         sm-ok?
+          live-two-sided-spacetime-ok?:    ntsp-ok?
+          live-heterogeneous-cartridge?:   hbcg-ok?
+          live-jepa-neural-quotient-0ulp?: jepa-ok?
+          live-cfms-shannon-gain:          cfms-gain
+          live-split-merkle-wire-gain:     sm-gain
+          live-jepa-quotient-layer-gain:   jepa-gain
           peak-shannon-coding-gain:      peak-gain
           conformal-risk-mnats:          (shannon-ablation-row-conformal-risk-mnats last-row)
           tau-cert-mnats:                (.@ cfg tau-cert-mnats)

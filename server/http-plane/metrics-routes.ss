@@ -79,6 +79,8 @@
                  EpistemicBackboneTelemetryCollector.)
         (only-in :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
                  QuiescentCatalogSwapTelemetryCollector.)
+        (only-in :tao3k/kontinuum/runtime/jepa/quotient-manifold
+                 JepaTelemetryCollector.)
         (only-in :tao3k/kontinuum/server/http-plane/tile-crucible-serving
                  server-quiescent-crucible-telemetry-hash)
         (only-in :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
@@ -132,7 +134,8 @@
           (telemetry-prometheus-lines ByzantineGossipServingCollector.)
           (telemetry-prometheus-lines MconeStratumTelemetryCollector.)
           (telemetry-prometheus-lines EpistemicBackboneTelemetryCollector.)
-          (telemetry-prometheus-lines QuiescentCatalogSwapTelemetryCollector.)))
+          (telemetry-prometheus-lines QuiescentCatalogSwapTelemetryCollector.)
+          (telemetry-prometheus-lines JepaTelemetryCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string

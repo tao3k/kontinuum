@@ -1,0 +1,284 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/jepa/types
+;;; Module:    Runtime.Jepa (Independent Joint-Embedding World & Duplex Framework)
+;;;
+;;; Single-source typed records and sealed scope contract for Kontinuum's
+;;; independent `Runtime.Jepa` organizing framework module.
+;;;
+;;; Strictly depends ONLY downward on `std/*` (ZERO sibling `runtime/*` imports,
+;;; ZERO `server/` imports, ZERO C/FFI, ZERO raw OS mutexes).
+
+(import (only-in :clan/poo/object .cc object?)
+        (only-in :clan/poo/type define-type Type. Record)
+        (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
+                 si-plasticity-bank
+                 l0-morphism-tlb)
+        (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table
+                 sgpt-page-table)
+        (only-in :tao3k/kontinuum/std/algorithms/still-ring-slab
+                 still-byte-ring))
+
+(export
+  (struct-out jepa-world-runtime)
+  (struct-out jepa-continuation-branch)
+  (struct-out jepa-staged-branch-spec)
+  (struct-out jepa-quotient-batch-receipt)
+  (struct-out jepa-staged-quotient-receipt)
+  (struct-out jepa-step-verdict)
+  (struct-out jepa-pareto-cost-vector)
+  (struct-out jepa-pareto-envelope)
+  (struct-out jepa-pareto-verdict)
+  (struct-out jepa-turn-graduator)
+  (struct-out jepa-turn-graduation-receipt)
+  (struct-out jepa-differential-frame-receipt)
+  (struct-out jepa-preemption-receipt)
+  (struct-out jepa-suspended-actuation)
+  (struct-out jepa-actuation-receipt)
+  JepaProtoObjectType
+  JepaProcedureType
+  JepaScopeType)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(defstruct jepa-world-runtime
+  ((proto             : :t)
+   (plasticity-bank   : si-plasticity-bank)
+   (page-table        : sgpt-page-table)
+   (morphism-tlb      : l0-morphism-tlb)
+   (holo-index        : :t)
+   (ingress-ring      : still-byte-ring)
+   (ring-tx-scratch   : :u8vector)
+   (ring-rx-scratch   : :u8vector)
+   (provenance-engine : :t)
+   (dred-retract-hook : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-world-runtime)
+
+(defstruct jepa-continuation-branch
+  ((branch-id           : :symbol)
+   (first-token-id      : :fixnum)
+   (latent-fvec         : :f32vector)
+   (plasticity-cone     : :t)
+   (causal-support-mask : :integer)
+   (wave-bytes          : :fixnum)
+   (compute-thunk       : :procedure))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-continuation-branch)
+
+(defstruct jepa-staged-branch-spec
+  ((branch-id           : :symbol)
+   (first-token-id      : :fixnum)
+   (plasticity-cone     : :t)
+   (causal-support-mask : :integer)
+   (probe-layers        : :fixnum)
+   (total-layers        : :fixnum)
+   (bytes-per-layer     : :fixnum)
+   (probe-latent-fn     : :procedure)
+   (execute-trunk-fn    : :procedure))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-staged-branch-spec)
+
+(defstruct jepa-quotient-batch-receipt
+  ((branch-results          : :list)
+   (raw-branches            : :fixnum)
+   (quotient-waves          : :fixnum)
+   (coalesced-followers     : :fixnum)
+   (lexically-divergent?    : :boolean)
+   (kontinuum-dram-bytes    : :fixnum)
+   (radix-prefix-dram-bytes : :fixnum)
+   (shannon-gain            : :flonum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-quotient-batch-receipt)
+
+(defstruct jepa-staged-quotient-receipt
+  ((branch-winners          : :list)
+   (raw-branches            : :fixnum)
+   (quotient-trunk-waves    : :fixnum)
+   (coalesced-followers     : :fixnum)
+   (probe-layers            : :fixnum)
+   (total-layers            : :fixnum)
+   (actual-layer-executions : :fixnum)
+   (naive-layer-executions  : :fixnum)
+   (layer-compute-gain      : :flonum)
+   (quotient-batch-receipt  : jepa-quotient-batch-receipt))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-staged-quotient-receipt)
+
+(defstruct jepa-step-verdict
+  ((mode             : :symbol)
+   (payload          : :t)
+   (gpu-wakes        : :fixnum)
+   (recomputed-rows  : :fixnum)
+   (dram-bytes       : :fixnum)
+   (graduated-to-l0? : :boolean)
+   (corouting-plan   : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-step-verdict)
+
+(defstruct jepa-pareto-cost-vector
+  ((ordered-spine-0ulp? : :boolean)
+   (tail-wait-us        : :fixnum)
+   (dram-bytes          : :fixnum)
+   (energy-uj           : :fixnum)
+   (risk-mnats          : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-pareto-cost-vector)
+
+(defstruct jepa-pareto-envelope
+  ((slo-cap-us     : :fixnum)
+   (dram-cap-bytes : :fixnum)
+   (energy-cap-uj  : :fixnum)
+   (tau-cert-mnats : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-pareto-envelope)
+
+(defstruct jepa-pareto-verdict
+  ((admitted?       : :boolean)
+   (reason          : :symbol)
+   (generation      : :fixnum)
+   (verified-digest : :string))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-pareto-verdict)
+
+(defstruct jepa-turn-graduator
+  ((jepa-rt          : jepa-world-runtime)
+   (synthesizer-port : :t)
+   (envelope         : jepa-pareto-envelope)
+   (active-state-box : :t)
+   (c3-graph         : :t)
+   (target-class     : :string)
+   (obl-table        : :t)
+   (full-cert-mask   : :fixnum)
+   (topology-table   : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-turn-graduator)
+
+(defstruct jepa-turn-graduation-receipt
+  ((turn-mode             : :symbol)
+   (emitted-payload       : :t)
+   (gpu-wakes             : :fixnum)
+   (physical-dram-bytes   : :fixnum)
+   (stateless-dram-bytes  : :fixnum)
+   (seen-topology-hits    : :fixnum)
+   (grammar-synthesized?  : :boolean)
+   (grammar-id            : :t)
+   (hard-forced?          : :boolean)
+   (pareto-committed?     : :boolean)
+   (graduated-l0?         : :boolean)
+   (fail-closed-fallback? : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-turn-graduation-receipt)
+
+(defstruct jepa-differential-frame-receipt
+  ((total-tiles             : :fixnum)
+   (dirty-tiles             : :fixnum)
+   (skipped-tiles           : :fixnum)
+   (dense-frame-bytes       : :fixnum)
+   (ingested-bytes          : :fixnum)
+   (ring-movable-heap-bytes : :fixnum)
+   (fused-dirty-items       : :list))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-differential-frame-receipt)
+
+(defstruct jepa-preemption-receipt
+  ((hydration-exact-0ulp?   : :boolean)
+   (dst-pinned-eq?          : :boolean)
+   (quanta-executed         : :fixnum)
+   (continuation-yields     : :fixnum)
+   (interactive-wait-us     : :fixnum)
+   (monolithic-wait-us      : :fixnum)
+   (slo-satisfied?          : :boolean)
+   (copied-tensor-bytes     : :fixnum)
+   (cone-aborted?           : :boolean)
+   (retracted-clause-ids    : :list))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-preemption-receipt)
+
+(defstruct jepa-suspended-actuation
+  ((action-sort       : :symbol)
+   (driver-provenance : :symbol)
+   (side-effect-rank  : :fixnum)
+   (clause-id         : :fixnum)
+   (cone-id           : :fixnum)
+   (risk-mnats        : :fixnum)
+   (resume-k          : :procedure)
+   (resolved?         : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-suspended-actuation)
+
+(defstruct jepa-actuation-receipt
+  ((status          : :symbol)
+   (discharge-mode  : :symbol)
+   (action-sort     : :symbol)
+   (dram-bytes      : :fixnum)
+   (lmhead-sweeps   : :fixnum)
+   (admitted-risk    : :fixnum)
+   (multi-hop-taint? : :boolean)
+   (payload-or-susp  : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-actuation-receipt)
+
+(define-type (JepaProtoObjectType @ Type.)
+  .element?: object?)
+
+(define-type (JepaProcedureType @ Type.)
+  .element?: procedure?)
+
+(define-type JepaScopeType
+  (.cc (Record JepaWorldFrameworkProto.:                   [JepaProtoObjectType]
+               JepaTelemetryCollector.:                    [JepaProtoObjectType]
+               JepaGrammarSynthesizerPort.:                [JepaProtoObjectType]
+               ClickDesktopTargetAction.:                  [JepaProtoObjectType]
+               TypeStructuredTextAction.:                  [JepaProtoObjectType]
+               EditWorkspaceAstAction.:                    [JepaProtoObjectType]
+               ExecutePrivilegedSystemAction.:             [JepaProtoObjectType]
+               jepa-framework-metrics:                     [JepaProcedureType]
+               reset-jepa-framework-metrics!:              [JepaProcedureType]
+               create-jepa-world-runtime:                  [JepaProcedureType]
+               jepa-world-attach-cartridge!:               [JepaProcedureType]
+               jepa-world-attach-dred-hook!:               [JepaProcedureType]
+               jepa-world-project-latent:                  [JepaProcedureType]
+               jepa-world-energy-distance-milli:           [JepaProcedureType]
+               jepa-world-compute-fwht-lanes:              [JepaProcedureType]
+               jepa-world-coalesce-continuations!:         [JepaProcedureType]
+               jepa-world-coalesce-staged-continuations!:  [JepaProcedureType]
+               jepa-pareto-vector-admissible?:             [JepaProcedureType]
+               jepa-pareto-strictly-better?:               [JepaProcedureType]
+               jepa-world-step-or-eliminate!:              [JepaProcedureType]
+               create-jepa-turn-graduator:                 [JepaProcedureType]
+               jepa-execute-graduating-turn!:              [JepaProcedureType]
+               jepa-world-evaluate-pareto-ladder:          [JepaProcedureType]
+               create-jepa-ascent-provenance-engine:       [JepaProcedureType]
+               jepa-ascent-record-fact!:                   [JepaProcedureType]
+               jepa-ascent-record-derivation!:             [JepaProcedureType]
+               jepa-ascent-bind-clause-fact!:              [JepaProcedureType]
+               jepa-ascent-endorse-clause!:                [JepaProcedureType]
+               jepa-ascent-retract-fact!:                  [JepaProcedureType]
+               jepa-ascent-clause-unendorsed-tainted?:     [JepaProcedureType]
+               jepa-ascent-clause-dred-retracted?:         [JepaProcedureType]
+               jepa-duplex-ingest-differential-frame!:     [JepaProcedureType]
+               jepa-duplex-ingest-ring-frame!:             [JepaProcedureType]
+               jepa-duplex-preempt-and-rollback!:          [JepaProcedureType]
+               jepa-duplex-dispatch-action!:               [JepaProcedureType]
+               jepa-duplex-resume-approved-action!:        [JepaProcedureType]
+               jepa-duplex-reject-suspended-action!:       [JepaProcedureType])
+       identity: 'jepa/scope
+       sealed: #t))

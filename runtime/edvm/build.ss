@@ -29,7 +29,6 @@
         "forward-manifold"
         "ssm-algebra"
         "ssm-manifold"
-        "jepa-duplex-world"
         "two-sided-spacetime"
         "cartridge-graduation"
         "interface")))

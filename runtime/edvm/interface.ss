@@ -37,7 +37,6 @@
         (prefix-in "manifold-state.ss" ms.)
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.)
-        (prefix-in "jepa-duplex-world.ss" jdw.)
         (prefix-in "two-sided-spacetime.ss" tsp.)
         (prefix-in "cartridge-graduation.ss" cgr.))
 
@@ -66,8 +65,6 @@
           kontinuum.cap.two-sided-neural-spacetime
           kontinuum.cap.heterogeneous-cartridge-graduation
           kontinuum.cap.quaternary-causal-manifold
-          kontinuum.cap.jepa-continuation-quotient-world
-          kontinuum.cap.duplex-preemptive-provenance-firewall
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
@@ -272,33 +269,13 @@
           edvm-manifold-fold-think-unload!
           edvm-manifold-dred-retract-clause!
           edvm-manifold-sync-oestm-dred!
+          edvm-manifold-bind-jepa-runtime!
           edvm-manifold-stats)
         (export-impl-slots fm.
           exec-edvm-gqa-attention!)
         (export-impl-slots sm.
           exec-edvm-ssm-layer!
           edvm-ssm-restitch-excised-chain!)
-        (export-impl-slots jdw.
-          JepaDuplexWorldRuntimeProto.
-          ClickDesktopTargetAction.
-          TypeStructuredTextAction.
-          EditWorkspaceAstAction.
-          ExecutePrivilegedSystemAction.
-          jepa-duplex-world-metrics
-          reset-jepa-duplex-world-metrics!
-          create-jepa-duplex-world-runtime
-          jepa-world-attach-cartridge!
-          jepa-world-project-latent
-          jepa-world-energy-distance-milli
-          jepa-world-compute-fwht-lanes
-          jepa-world-coalesce-continuations!
-          jepa-world-step-or-eliminate!
-          jepa-duplex-ingest-differential-frame!
-          jepa-duplex-preempt-and-rollback!
-          jepa-duplex-dispatch-action!
-          jepa-duplex-resume-approved-action!
-          jepa-duplex-reject-suspended-action!
-          jepa-world-evaluate-pareto-ladder)
         (export-impl-slots tsp.
           EdvmTwoSidedSpacetimeProto.
           edvm-estimate-logits-shannon-stats

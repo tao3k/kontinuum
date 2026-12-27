@@ -32,10 +32,11 @@
         (only-in :std/encoding/json read-json write-json)
         (only-in :std/encoding/json/util json->alist)
         (only-in :std/list/walist WAList? walist)
-        (only-in :clan/poo/object .def .o .@ .ref .slot? object? .mix)
+        (only-in :clan/poo/object .def .o .@ .ref .slot? object? .mix force-object)
         (only-in :gerbil-parser/src/runtime/identity sha256-text)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract)
+        (only-in :tao3k/kontinuum/runtime/jepa/selective-discharge JepaGrammarSynthesizerPort.)
         "types.ss"
         "packs.ss"
         "registry.ss"
@@ -93,6 +94,8 @@
   adaptive-kv-grammar-lookup-for-prompt
   adaptive-kv-grammar-stats
   reset-adaptive-kv-grammar-bank!
+  make-gerbil-parser-jepa-synthesizer-port
+  GerbilParserJepaSynthesizerPort.
   ;; Lightweight POO Core Structured IR Feature Exports & Contract (`SG-7`)
   StructuredIrCoreFeatureContract
   StructuredIrCoreExports
@@ -786,6 +789,27 @@
   roi-admissible?:         kv-synth-grammar-admissible?
   prefix-invariant-admissible?: kv-synth-prefix-invariant-field-admissible?)
 
+;; Unidirectional POO Port mounting `:gerbil-parser` adaptive LALR(1) synthesis
+;; into Kontinuum's independent `Runtime.Jepa` framework (`EpistemicCollapse -> Runtime.Jepa`).
+(def (make-gerbil-parser-jepa-synthesizer-port
+       (reg : grammar-catalog-registry := default-grammar-catalog-registry))
+  (let ((p (.mix (.o synthesizer-id: 'gerbil-parser-poo-lalr-synthesizer
+                     extract-shape-fn: adaptive-kv-extract-json-object-snippet
+                     observe-and-synthesize-fn:
+                       (lambda (format-key clean-json)
+                         (adaptive-kv-grammar-observe-and-synthesize!
+                           format-key clean-json
+                           promote-hard?: #f
+                           explicit-schema?: #f
+                           reg: reg))
+                     hard-force-fn: kv-synth-execution-hard-force?)
+                 JepaGrammarSynthesizerPort.)))
+    (force-object p)
+    p))
+
+(def GerbilParserJepaSynthesizerPort.
+  (make-gerbil-parser-jepa-synthesizer-port default-grammar-catalog-registry))
+
 ;; ============================================================================
 ;; 4. Lightweight POO Core Typed Structured IR Feature Exports & Contract (`SG-7`)
 ;; ============================================================================
@@ -806,6 +830,8 @@
       (pack-registry := StructuredIrPackRegistry.)
       (extend-pack-registry := structured-ir-registry-extend)
       (adaptive-kv-synthesizer := AdaptiveKvGrammarSynthesizer.)
+      (jepa-synthesizer-port := GerbilParserJepaSynthesizerPort.)
+      (make-jepa-synthesizer-port := make-gerbil-parser-jepa-synthesizer-port)
       (kv-observe-turn! := adaptive-kv-grammar-observe-turn!)
       (kv-shared-prefix-len := adaptive-kv-shared-prefix-len)
       (kv-lookup-for-prompt := adaptive-kv-grammar-lookup-for-prompt)

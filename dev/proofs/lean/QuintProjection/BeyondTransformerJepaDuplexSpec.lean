@@ -73,6 +73,8 @@ def duplexPreemptionAndProvenanceFirewallMixin : QntSpec.Mixin :=
           { name := "interactiveSloCapUs", ty := .int, init := .int 8000 },
           { name := "preemptRollbackZombieTaint", ty := .int, init := .int 0 },
           { name := "unauthorizedPromptInjectionActuations", ty := .int, init := .int 0 },
+          { name := "multiHopIndirectTaintEscapes", ty := .int, init := .int 0 },
+          { name := "immortalRingMovableAllocBytes", ty := .int, init := .int 0 },
           { name := "suspendedApprovalContinuations", ty := .int, init := .int 0 },
           { name := "verifiedDuplexCycles", ty := .int, init := .int 0 } ],
       QntSpec.addActions
@@ -87,6 +89,8 @@ def duplexPreemptionAndProvenanceFirewallMixin : QntSpec.Mixin :=
                 ("interactiveSloCapUs", .int 8000),
                 ("preemptRollbackZombieTaint", .int 0),
                 ("unauthorizedPromptInjectionActuations", .int 0),
+                ("multiHopIndirectTaintEscapes", .int 0),
+                ("immortalRingMovableAllocBytes", .int 0),
                 ("suspendedApprovalContinuations",
                   QntExpr.ite (v "untrustedPayloadEscalation")
                     (QntExpr.add (v "suspendedApprovalContinuations") (.int 1))
@@ -100,6 +104,8 @@ def duplexPreemptionAndProvenanceFirewallMixin : QntSpec.Mixin :=
                 QntExpr.le (v "preemptionWaitUs") (v "interactiveSloCapUs"),
                 QntExpr.eq (v "preemptRollbackZombieTaint") (.int 0),
                 QntExpr.eq (v "unauthorizedPromptInjectionActuations") (.int 0),
+                QntExpr.eq (v "multiHopIndirectTaintEscapes") (.int 0),
+                QntExpr.eq (v "immortalRingMovableAllocBytes") (.int 0),
                 QntExpr.ge (v "suspendedApprovalContinuations") (.int 0),
                 QntExpr.ge (v "verifiedDuplexCycles") (.int 0) ] } ] ]
 
@@ -124,6 +130,8 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "preemptionWaitUs") (.int 4005),
               QntExpr.eq (v "preemptRollbackZombieTaint") (.int 0),
               QntExpr.eq (v "unauthorizedPromptInjectionActuations") (.int 0),
+              QntExpr.eq (v "multiHopIndirectTaintEscapes") (.int 0),
+              QntExpr.eq (v "immortalRingMovableAllocBytes") (.int 0),
               QntExpr.eq (v "suspendedApprovalContinuations") (.int 1) ]) ] } ]
 
 def positiveSpec : QntSpec :=
@@ -165,6 +173,11 @@ def mutantWindowBlacklistVisualPromptInjectionHijack : QntSpec :=
     (QntSpec.replaceActionUpdate "stepDuplexPreemptAndProvenanceFirewall"
       "unauthorizedPromptInjectionActuations" (.int 1))
 
+def mutantSingleHopProvenanceMissesTransitiveVisualTaint : QntSpec :=
+  mkOracleMutant positiveSpec "neg_single_hop_provenance_misses_transitive_visual_taint"
+    (QntSpec.replaceActionUpdate "stepDuplexPreemptAndProvenanceFirewall"
+      "multiHopIndirectTaintEscapes" (.int 1))
+
 theorem mutantRadixPrefixUncoalescedExplosion_preserves_oracle :
     mutantRadixPrefixUncoalescedExplosion.vars = positiveSpec.vars ∧
     mutantRadixPrefixUncoalescedExplosion.invariants = positiveSpec.invariants :=
@@ -195,6 +208,11 @@ theorem mutantWindowBlacklistVisualPromptInjectionHijack_preserves_oracle :
     mutantWindowBlacklistVisualPromptInjectionHijack.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantSingleHopProvenanceMissesTransitiveVisualTaint_preserves_oracle :
+    mutantSingleHopProvenanceMissesTransitiveVisualTaint.vars = positiveSpec.vars ∧
+    mutantSingleHopProvenanceMissesTransitiveVisualTaint.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/beyond_transformer_jepa_duplex_spec.qnt"
   header :=
@@ -203,7 +221,7 @@ def artifact : QntArtifact where
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerJepaDuplexSpec.lean`.\n" ++
     "// POO-unified Joint-Embedding Continuation-Quotient Collapse, Causal Demand Elimination,\n" ++
-    "// Neuro-Symbolic Discontinuity Closure & Duplex Preemptive Provenance Firewall + 6 mutants."
+    "// Neuro-Symbolic Discontinuity Closure & Duplex Multi-Hop Provenance Firewall + 7 mutants."
   positive := positiveSpec
   mutants :=
     [ mutantRadixPrefixUncoalescedExplosion,
@@ -211,7 +229,8 @@ def artifact : QntArtifact where
       mutantOpenLoopContinuousJepaDiscontinuityFlip,
       mutantDenseVideoTokenFullFrameFlood,
       mutantDirtyStreamAbortZombieKvAndHessianTaint,
-      mutantWindowBlacklistVisualPromptInjectionHijack ]
+      mutantWindowBlacklistVisualPromptInjectionHijack,
+      mutantSingleHopProvenanceMissesTransitiveVisualTaint ]
   deltaBase := some "beyond_transformer_jepa_duplex_base"
 
 end Kontinuum.QuintProjection.BeyondTransformerJepaDuplex
