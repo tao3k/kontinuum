@@ -31,9 +31,13 @@
                  edvm-seq-manifold-moe-residency-bank)
         (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
                  intent-moe-bank?
+                 intent-moe-bank-physical-slab-store
                  intent-moe-coexist-prewave-sync!
                  intent-moe-route-adaptive!
-                 intent-moe-unpin-experts!))
+                 intent-moe-unpin-experts!)
+        (only-in :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
+                 physical-elastic-moe-store?
+                 physical-elastic-moe-exec-expert!))
 
 (export forward-row-step!
         commit-ssm-state-to-seq!
@@ -554,27 +558,34 @@
                    (tmp-o  (make-f32vector hdim 0.0))
                    (wg     (layer-weights-moe-w-gate lw))
                    (wu     (layer-weights-moe-w-up lw))
-                   (wd     (layer-weights-moe-w-down lw)))
+                   (wd     (layer-weights-moe-w-down lw))
+                   (pstore (and (intent-moe-bank? moe-bank)
+                                (intent-moe-bank-physical-slab-store moe-bank)))
+                   (act-fn (if geglu?
+                             %geglu-f32!
+                             (lambda (gb ub ab n) (swiglu-f32! gb 0 ub 0 ab 0 n)))))
               (when edvm-mf
                 (edvm-manifold-observe-moe-experts! edvm-mf lslot chosen))
               (try
                 (for-each
                   (lambda (e)
-                    (let ((wt (fl/ (f32vector-ref rscores e) wsum))
-                          (go (fx* e moed hdim))
-                          (do (fx* e hdim moed)))
-                      (let rlp ((r 0))
-                        (when (fx< r moed)
-                          (f32vector-set! gate-b r (dot-f32 wg (fx+ go (fx* r hdim)) xb 0 hdim))
-                          (f32vector-set! up-b   r (dot-f32 wu (fx+ go (fx* r hdim)) xb 0 hdim))
-                          (rlp (fx+ r 1))))
-                      (if geglu?
-                        (%geglu-f32! gate-b up-b act-b moed)
-                        (swiglu-f32! gate-b 0 up-b 0 act-b 0 moed))
-                      (let rlp ((r 0))
-                        (when (fx< r hdim)
-                          (f32vector-set! tmp-o r (dot-f32 wd (fx+ do (fx* r moed)) act-b 0 moed))
-                          (rlp (fx+ r 1))))
+                    (let ((wt (fl/ (f32vector-ref rscores e) wsum)))
+                      (if (physical-elastic-moe-store? pstore)
+                        (physical-elastic-moe-exec-expert!
+                          pstore moe-bank lslot e xb gate-b up-b act-b tmp-o act-fn
+                          grammar-constrained?)
+                        (let ((go (fx* e moed hdim))
+                              (do (fx* e hdim moed)))
+                          (let rlp ((r 0))
+                            (when (fx< r moed)
+                              (f32vector-set! gate-b r (dot-f32 wg (fx+ go (fx* r hdim)) xb 0 hdim))
+                              (f32vector-set! up-b   r (dot-f32 wu (fx+ go (fx* r hdim)) xb 0 hdim))
+                              (rlp (fx+ r 1))))
+                          (act-fn gate-b up-b act-b moed)
+                          (let rlp ((r 0))
+                            (when (fx< r hdim)
+                              (f32vector-set! tmp-o r (dot-f32 wd (fx+ do (fx* r moed)) act-b 0 moed))
+                              (rlp (fx+ r 1))))))
                       (axpy-f32! wt tmp-o 0 out-buf 0 hdim)))
                   chosen)
                 (finally

@@ -12,7 +12,7 @@
 ;;;   2. Compact `<= 2048 B` Condensed Lemma Capsules for `eMMU-KV` persistence,
 ;;;   3. Margin-Certified Adaptive Depth Exit (`REQ-MCDE-1..4`) admission contracts.
 ;;;
-;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, ZERO `Any`.
+;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO raw mutexes, strongly typed.
 
 (import (only-in :clan/poo/object .cc object?)
         (only-in :clan/poo/type define-type Type. Function. Record Bool List String Symbol)
@@ -307,6 +307,31 @@
                uma-coexist-stream-cold-direct!:             [BeyondTransformerProcedureType]
                uma-coexist-sync-telemetry!:                 [BeyondTransformerProcedureType]
                uma-coexist-governor-stats:                  [BeyondTransformerProcedureType]
+               PhysicalElasticMoeSlabProto.:                [EdvmProtoObjectType]
+               physical-elastic-slab-metrics:               [BeyondTransformerProcedureType]
+               reset-physical-elastic-slab-metrics!:        [BeyondTransformerProcedureType]
+               elastic-slab-q2-bytes:                       [BeyondTransformerProcedureType]
+               elastic-slab-q4-equiv-bytes:                 [BeyondTransformerProcedureType]
+               elastic-slab-eora-factor-bytes:              [BeyondTransformerProcedureType]
+               elastic-slab-eora-rank-admissible?:          [BeyondTransformerProcedureType]
+               elastic-slab-select-exec-path:               [BeyondTransformerProcedureType]
+               elastic-slab-matrix-live-bytes:              [BeyondTransformerProcedureType]
+               elastic-slab-q2-u8-seal:                     [BeyondTransformerProcedureType]
+               pack-matrix-q2-0-emmu:                       [BeyondTransformerProcedureType]
+               verify-q2-eora-matrix-seal?:                 [BeyondTransformerProcedureType]
+               fit-eora-residual!:                          [BeyondTransformerProcedureType]
+               drop-eora-factors!:                          [BeyondTransformerProcedureType]
+               dequant-q2-eora-matrix-f32:                  [BeyondTransformerProcedureType]
+               q2-eora-matvec-f32!:                         [BeyondTransformerProcedureType]
+               create-physical-elastic-moe-store:           [BeyondTransformerProcedureType]
+               physical-elastic-moe-store-close!:           [BeyondTransformerProcedureType]
+               physical-elastic-moe-bind-model-weights!:    [BeyondTransformerProcedureType]
+               physical-elastic-moe-slab-ref:               [BeyondTransformerProcedureType]
+               physical-elastic-moe-slab-live-bytes:        [BeyondTransformerProcedureType]
+               physical-elastic-moe-store-live-bytes:       [BeyondTransformerProcedureType]
+               physical-elastic-moe-transition-slot!:       [BeyondTransformerProcedureType]
+               physical-elastic-moe-exec-expert!:           [BeyondTransformerProcedureType]
+               physical-elastic-moe-store-stats:            [BeyondTransformerProcedureType]
                create-edvm-seq-manifold:                    [BeyondTransformerProcedureType]
                attach-edvm-manifold!:                       [BeyondTransformerProcedureType]
                seq-edvm-manifold:                           [BeyondTransformerProcedureType]

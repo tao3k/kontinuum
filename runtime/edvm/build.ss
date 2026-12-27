@@ -23,6 +23,7 @@
         "holographic-evolution"
         "intent-moe-residency"
         "uma-coexistent-moe-governor"
+        "physical-elastic-moe-slab"
         "manifold-state"
         "forward-manifold"
         "ssm-algebra"

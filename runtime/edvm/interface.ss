@@ -33,6 +33,7 @@
         (prefix-in "holographic-evolution.ss" he.)
         (prefix-in "intent-moe-residency.ss" imr.)
         (prefix-in "uma-coexistent-moe-governor.ss" ucm.)
+        (prefix-in "physical-elastic-moe-slab.ss" ems.)
         (prefix-in "manifold-state.ss" ms.)
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "ssm-manifold.ss" sm.))
@@ -58,6 +59,7 @@
           kontinuum.cap.holographic-evolution
           kontinuum.cap.intent-reasoning-moe-residency
           kontinuum.cap.os-coexistent-elastic-moe
+          kontinuum.cap.physical-elastic-moe-slab
           kontinuum.cap.quaternary-causal-manifold
           kontinuum.assurance.conformal-risk-semiring)
   core:
@@ -221,6 +223,32 @@
           uma-coexist-stream-cold-direct!
           uma-coexist-sync-telemetry!
           uma-coexist-governor-stats)
+        (export-impl-slots ems.
+          PhysicalElasticMoeSlabProto.
+          physical-elastic-slab-metrics
+          reset-physical-elastic-slab-metrics!
+          elastic-slab-q2-bytes
+          elastic-slab-q4-equiv-bytes
+          elastic-slab-eora-factor-bytes
+          elastic-slab-eora-rank-admissible?
+          elastic-slab-select-exec-path
+          elastic-slab-matrix-live-bytes
+          elastic-slab-q2-u8-seal
+          pack-matrix-q2-0-emmu
+          verify-q2-eora-matrix-seal?
+          fit-eora-residual!
+          drop-eora-factors!
+          dequant-q2-eora-matrix-f32
+          q2-eora-matvec-f32!
+          create-physical-elastic-moe-store
+          physical-elastic-moe-store-close!
+          physical-elastic-moe-bind-model-weights!
+          physical-elastic-moe-slab-ref
+          physical-elastic-moe-slab-live-bytes
+          physical-elastic-moe-store-live-bytes
+          physical-elastic-moe-transition-slot!
+          physical-elastic-moe-exec-expert!
+          physical-elastic-moe-store-stats)
         (export-impl-slots ms.
           create-edvm-seq-manifold
           attach-edvm-manifold!

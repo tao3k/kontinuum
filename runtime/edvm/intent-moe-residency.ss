@@ -6,26 +6,26 @@
 ;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
 ;;;
 ;;; Intent- & Reasoning-Driven Demand-Paged MoE Hot-Reload / Causal Unload
-;;; and Shannon Rate-Distortion Adaptive-K Router (`IRM-1..4`).
+;;; and Shannon Rate-Distortion Adaptive-K Router.
 ;;;
 ;;; Breaks traditional stateless token-level fixed Top-K MoE by composing
 ;;; directly over `Std.Contracts` (`ShannonSourceChannelContractMixin.` +
 ;;; `ThermodynamicContinuumMixin.`) via `:clan/poo` C4 inheritance:
-;;;   1. `IRM-1` (Shannon Adaptive-K): Mass-covering adaptive active-expert
-;;;      selection (`1 <= K_eff <= K_max`) with exact conformal tail-risk
-;;;      conservation and strict `0-ULP` fail-closed exactness under
-;;;      `exact-lossless?` or `grammar-constrained?` decoding.
-;;;   2. `IRM-2` (Bounded Quiescent Residency): Base-Core `[0 .. base-core-cap)`
-;;;      immutability, strict per-layer capacity conservation (`live <= cap`),
-;;;      and wait-free `inflight-pins` protection with automatic deferred unload.
-;;;   3. `IRM-3` (Causal Zero-Zombie Unload): Immediate unload of unpinned
-;;;      dynamic experts upon `DReD` retraction, `<think>` `WY-Fold` closure,
-;;;      or real user intent switching, with bitwise frame invariance for
-;;;      Base-Core and surviving active clauses/intents.
-;;;   4. `IRM-4` (Intent+Reasoning Hot-Reload Dominance): Proactive hot-reload
-;;;      on real user intent binding and `<think>` reasoning clause entry, plus
-;;;      anti-thrash hysteresis routing one-off cold spikes to zero-VRAM
-;;;      Host-SIMD streaming fallback.
+;;;   - Shannon Adaptive-K: Mass-covering adaptive active-expert
+;;;     selection (`1 <= K_eff <= K_max`) with exact conformal tail-risk
+;;;     conservation and strict `0-ULP` fail-closed exactness under
+;;;     `exact-lossless?` or `grammar-constrained?` decoding.
+;;;   - Bounded Quiescent Residency: Base-Core `[0 .. base-core-cap)`
+;;;     immutability, strict per-layer capacity conservation (`live <= cap`),
+;;;     and wait-free `inflight-pins` protection with automatic deferred unload.
+;;;   - Causal Zero-Zombie Unload: Immediate unload of unpinned
+;;;     dynamic experts upon `DReD` retraction, `<think>` `WY-Fold` closure,
+;;;     or real user intent switching, with bitwise frame invariance for
+;;;     Base-Core and surviving active clauses/intents.
+;;;   - Intent+Reasoning Hot-Reload Dominance: Proactive hot-reload
+;;;     on real user intent binding and `<think>` reasoning clause entry, plus
+;;;     anti-thrash hysteresis routing one-off cold spikes to zero-VRAM
+;;;     Host-SIMD streaming fallback.
 ;;;
 ;;; Pure Gerbil Scheme + POO/MOP: zero C/FFI, strict downward layering, strongly typed.
 
@@ -138,7 +138,8 @@
 ;; ── Typed Per-Layer Residency Slot & Bank ────────────────────────────────────
 
 (defstruct intent-moe-slot
-  ((eid              : :fixnum)
+  ((layer            : :fixnum)
+   (eid              : :fixnum)
    (tier             : :symbol)   ;; 'base-core | 'hot-resident | 'q2-eora | 'q2-warm | 'cold-unloaded
    (owner-intent     : :fixnum)
    (owner-clause     : :fixnum)
@@ -171,6 +172,8 @@
    (lookahead-horizon     : :fixnum)
    (coexist-prewave-fn    : :t)        ;; #f or `(lambda (bank) ...)`
    (coexist-stream-fn     : :t)        ;; #f or `(lambda (chunk-bytes) ...)`
+   (physical-slab-store   : :t)        ;; #f or physical-elastic-moe-store
+   (slab-transition-fn    : :t)        ;; #f or `(lambda (layer eid old-tier new-tier) ...)`
    (epoch                 : :fixnum)
    (layers                : :vector)   ;; vector(n-layers) of vector(n-experts) of intent-moe-slot
    (predicted-by-layer    : :vector)   ;; vector(n-layers) of list of predicted expert IDs
@@ -192,7 +195,7 @@
   final: #t
   id: tao3k/kontinuum/runtime/edvm#intent-moe-bank)
 
-;; ── Formally Verified Guard Predicates (`IRM-1..4`, Bit-Exact with Lean 4) ───
+;; ── Formally Verified Guard Predicates (Bit-Exact with Lean 4) ───────────────
 
 (def (intent-moe-admit-tail-prune? (exact-lossless? : :boolean)
                                    (grammar-constrained? : :boolean)
@@ -266,13 +269,13 @@
             (when (fx< e ne)
               (vector-set! svec e
                 (make-intent-moe-slot
-                  e (if (fx< e bc) 'base-core 'cold-unloaded) 0 0 0 #f #f 0 0))
+                  l e (if (fx< e bc) 'base-core 'cold-unloaded) 0 0 0 #f #f 0 0))
               (elp (fx+ e 1))))
           (vector-set! lvec l svec))
         (llp (fx+ l 1))))
     (make-intent-moe-bank
       proto nl ne bc cap eb q2b eorb tb pt exact?
-      0 'read-only-status-audit 0 'idle 'nominal 3 #f #f 0
+      0 'read-only-status-audit 0 'idle 'nominal 3 #f #f #f #f 0
       lvec pvec
       0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
@@ -305,10 +308,19 @@
               (lp (fx- e 1)
                   (if (eq? (intent-moe-slot-tier s) 'cold-unloaded) acc (cons e acc))))))))))
 
+(def (%notify-slab-transition! (bank : intent-moe-bank) (sl : intent-moe-slot)
+                               (old-tier : :symbol) (new-tier : :symbol)) => :void
+  (using (b bank :- intent-moe-bank)
+    (when (procedure? b.slab-transition-fn)
+      (b.slab-transition-fn (intent-moe-slot-layer sl) (intent-moe-slot-eid sl)
+                            old-tier new-tier)))
+  (void))
+
 (def (%unload-slot! (bank : intent-moe-bank) (s : intent-moe-slot)) => :void
   (using (b bank :- intent-moe-bank)
     (using (sl s :- intent-moe-slot)
-      (let ((freed (intent-moe-tier-bytes bank sl.tier)))
+      (let ((old-t sl.tier)
+            (freed (intent-moe-tier-bytes bank sl.tier)))
         (set! sl.tier 'cold-unloaded)
         (set! sl.owner-intent 0)
         (set! sl.owner-clause 0)
@@ -317,10 +329,11 @@
         (set! sl.miss-streak 0)
         (set! b.causal-unloads (fx+ b.causal-unloads 1))
         (set! b.unloaded-bytes (+ b.unloaded-bytes freed))
+        (%notify-slab-transition! bank s old-t 'cold-unloaded)
         (%irm-tel! 5 1))))
   (void))
 
-;; Execute one monotonic in-place precision demotion step (`OCM-2`), returning
+;; Execute one monotonic in-place precision demotion step, returning
 ;; bytes freed (`> 0` on immediate demotion/unload, `0` when Base-Core, cold, or deferred).
 (def (intent-moe-slot-demote-step! (bank : intent-moe-bank) (s : intent-moe-slot)) => :fixnum
   (using (b bank :- intent-moe-bank)
@@ -334,8 +347,9 @@
          (set! sl.deferred-demote? #t)
          0)
         (else
-         (let* ((old-b (intent-moe-tier-bytes bank sl.tier))
-                (nxt   (intent-moe-demote-tier-once sl.tier))
+         (let* ((old-t sl.tier)
+                (old-b (intent-moe-tier-bytes bank old-t))
+                (nxt   (intent-moe-demote-tier-once old-t))
                 (new-b (intent-moe-tier-bytes bank nxt))
                 (freed (fxmax 0 (fx- old-b new-b))))
            (if (eq? nxt 'cold-unloaded)
@@ -343,7 +357,8 @@
              (begin
                (set! sl.tier nxt)
                (set! sl.deferred-demote? #f)
-               (set! b.unloaded-bytes (+ b.unloaded-bytes freed))))
+               (set! b.unloaded-bytes (+ b.unloaded-bytes freed))
+               (%notify-slab-transition! bank s old-t nxt)))
            freed))))))
 
 (def (intent-moe-coexist-prewave-sync! (bank : intent-moe-bank)) => :void
@@ -352,7 +367,7 @@
       (b.coexist-prewave-fn bank)))
   (void))
 
-;; ── Quiescent Pin / Unpin (`IRM-2`, `OCM-2`) ─────────────────────────────────
+;; ── Quiescent Pin / Unpin ────────────────────────────────────────────────────
 
 (def (intent-moe-pin-expert! (bank : intent-moe-bank) (layer : :fixnum) (eid : :fixnum)) => :boolean
   (let ((s (intent-moe-slot-ref bank layer eid)))
@@ -386,7 +401,7 @@
   (for-each (lambda (e) (intent-moe-unpin-expert! bank layer e)) eids)
   (void))
 
-;; ── Bounded Victim Selection & Hot-Reload (`IRM-2`) ──────────────────────────
+;; ── Bounded Victim Selection & Hot-Reload ────────────────────────────────────
 
 ;; Picks the lowest-priority quiescent non-Base-Core victim:
 ;; prefers non-active-intent / non-active-clause slots, then oldest `last-epoch`.
@@ -461,6 +476,7 @@
                      (set! b.reloaded-bytes (+ b.reloaded-bytes b.expert-bytes))
                      (when (procedure? b.coexist-stream-fn)
                        (b.coexist-stream-fn b.expert-bytes))
+                     (%notify-slab-transition! bank s 'cold-unloaded 'hot-resident)
                      (cond
                        ((eq? source 'intent)
                         (set! b.intent-hot-reloads (fx+ b.intent-hot-reloads 1))
@@ -529,7 +545,7 @@
           (llp (fx+ l 1))))
       reloaded)))
 
-;; ── Reasoning Phase Hot-Reload & Causal Zero-Zombie Unload (`IRM-3`) ─────────
+;; ── Reasoning Phase Hot-Reload & Causal Zero-Zombie Unload ───────────────────
 
 (def (intent-moe-enter-reasoning-phase! (bank : intent-moe-bank)
                                         (clause-id : :fixnum)
@@ -592,7 +608,7 @@
           (set! b.active-reasoning-phase 'folded-or-retracted))
         unloaded))))
 
-;; ── Shannon Adaptive-K + 3-Way Hot/Cold Arbitration (`IRM-1`, `IRM-4`) ───────
+;; ── Shannon Adaptive-K + Three-Way Hot/Cold Arbitration ──────────────────────
 
 ;; Replaces traditional stateless fixed Top-K inside `%exec-ffn-or-moe!`.
 ;; Returns `(values chosen-eids pinned-eids)`:
@@ -644,7 +660,7 @@
                  (slot     (intent-moe-slot-ref bank layer e))
                  (stier    (if slot (intent-moe-slot-tier slot) 'cold-unloaded))
                  (lossy?   (or (eq? stier 'q2-eora) (eq? stier 'q2-warm)))
-                 ;; `OCM-2c`: Under `exact-lossless?` or `grammar-constrained?`, lossy Q2
+                 ;; Under `exact-lossless?` or `grammar-constrained?`, lossy low-bit
                  ;; tiers are strictly forbidden (`0-ULP` fail-closed -> stream exact Q4!).
                  (hot?     (and slot
                                 (intent-moe-resident-tier? stier)
@@ -671,14 +687,14 @@
                (lp (cdr rem) (cons e chosen) (cons e pinned) #t
                    (fx+ covered-bps mass-bps) rem-budget))
 
-              ;; Cold Expert Case A (`IRM-1`): Certified Shannon tail prune (`0` DMA, `0` stall)
+              ;; Cold Expert Case A: Certified Shannon tail prune (`0` DMA, `0` stall)
               ((intent-moe-admit-tail-prune? b.exact-lossless? grammar-constrained?
                                              has-hot? mass-bps rem-budget)
                (set! b.tail-pruned (fx+ b.tail-pruned 1))
                (%irm-tel! 1 1)
                (lp (cdr rem) chosen pinned has-hot? covered-bps (fx- rem-budget mass-bps)))
 
-              ;; Cold Expert Case B & C (`IRM-4`): Anti-thrash hysteresis -> Hot-Reload OR Host-SIMD fallback
+              ;; Cold Expert Case B & C: Anti-thrash hysteresis -> Hot-Reload OR Host-SIMD fallback
               (else
                (let* ((streak (if slot
                                 (let ((nx (fx+ (intent-moe-slot-miss-streak slot) 1)))
