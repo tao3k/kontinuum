@@ -73,6 +73,8 @@
   default-power-iters:      3
   default-ring-cap-bytes:      16777216
   default-exact-window-cap:    4
+  default-async-stage-cap:     2
+  max-async-stage-cap:         4
   recommended-min-async-bytes: 1048576)
 
 (without-observation
@@ -165,7 +167,7 @@
    (exact-window-cap : :fixnum) (exact-window-slots : :vector) (exact-window-tick : :fixnum)
    (exact-window-hits : :fixnum) (exact-window-misses : :fixnum)
    (exact-window-invalidations : :fixnum) (exact-window-prefetches : :fixnum)
-   (async-backing-dev : :t) (async-ring-u8 : :t) (async-stage-slots : :t)
+   (async-backing-dev : :t) (async-ring-u8 : :t) (async-stage-cap : :fixnum) (async-stage-slots : :t)
    (async-worker-th : :t) (async-reply-box : :t) (async-worker-epoch : :fixnum) (async-worker-spawns : :fixnum)
    (min-async-bytes : :fixnum) (async-lookahead-cost-skips : :fixnum)
    (async-inflight : :t) (async-lookahead-launches : :fixnum)
@@ -337,6 +339,7 @@
                                         ring-cap-bytes: (rcap-opt #f) backing-path: (bpath "")
                                         async-eora-demote?: (async-eora? #f)
                                         exact-window-cap: (wcap-opt #f)
+                                        async-stage-cap: (acap-opt #f)
                                         min-async-bytes: (min-ab-opt 0)
                                         proto: (proto PhysicalElasticMoeSlabProto.))
   => physical-elastic-moe-store
@@ -345,6 +348,8 @@
          (its  (fxmax 1 (or it-opt (:- (.@ proto default-power-iters) :fixnum))))
          (rcap (fxmax 1024 (or rcap-opt (:- (.@ proto default-ring-cap-bytes) :fixnum))))
          (wcap (fxmax 0 (or wcap-opt (:- (.@ proto default-exact-window-cap) :fixnum))))
+         (acap (fxmin (:- (.@ proto max-async-stage-cap) :fixnum)
+                      (fxmax 1 (or acap-opt (:- (.@ proto default-async-stage-cap) :fixnum)))))
          (minb (fxmax 0 (if (fixnum? min-ab-opt) min-ab-opt 0)))
          (ring (make-u8vector rcap 0))
          (dev  (if (and (string? bpath) (fx> (string-length bpath) 0)) (host-block-device-open bpath #t) #f))
@@ -365,7 +370,7 @@
       lvec (make-f32vector (fxmax 1 rk) 0.0)
       (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0)
       wcap (make-vector wcap #f) 0 0 0 0 0
-      #f #f #f #f #f 0 0 minb 0 #f 0 0 0 0
+      #f #f acap #f #f #f 0 0 minb 0 #f 0 0 0 0
       0 0 0 0
       (and async-eora? #t) '() 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
@@ -609,11 +614,15 @@
         (unless (u8vector? st.async-ring-u8)
           (set! st.async-ring-u8 (make-u8vector st.ring-cap-bytes 0)))
         (unless (vector? st.async-stage-slots)
-          (let ((n1 (fxmax 1 (fx* st.moed st.hdim)))
-                (n3 (fxmax 1 (fx* st.hdim st.moed))))
-            (set! st.async-stage-slots
-                  (vector (make-async-lookahead-stage-slot (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0))
-                          (make-async-lookahead-stage-slot (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0))))))
+          (let* ((cap st.async-stage-cap)
+                 (n1  (fxmax 1 (fx* st.moed st.hdim)))
+                 (n3  (fxmax 1 (fx* st.hdim st.moed)))
+                 (sv  (make-vector cap #f)))
+            (let ilp ((i 0))
+              (when (fx< i cap)
+                (vector-set! sv i (make-async-lookahead-stage-slot (make-f32vector n1 0.0) (make-f32vector n1 0.0) (make-f32vector n3 0.0)))
+                (ilp (fx+ i 1))))
+            (set! st.async-stage-slots sv)))
         (unless (vector? st.async-reply-box)
           (set! st.async-reply-box (vector (make-atomic-fxbox 0) #f '())))
         (when (and st.async-backing-dev (not st.async-worker-th))
@@ -715,13 +724,13 @@
                                                   (bank : intent-moe-bank)
                                                   (layer : :fixnum)
                                                   (eids : :list)
-                                                  max-admit: (max-admit 2)
+                                                  max-admit: (max-admit #f)
                                                   force-exact?: (force-exact? #f)
                                                   force-async?: (force-async? #f))
   (using (st store :- physical-elastic-moe-store)
     (when (async-lookahead-handle? st.async-inflight)
       (physical-elastic-moe-await-async-lookahead! store))
-    (let ((cap-jobs (fxmin 2 (fxmax 0 max-admit))))
+    (let ((cap-jobs (fxmin st.async-stage-cap (fxmax 0 (if (fixnum? max-admit) max-admit st.async-stage-cap)))))
       (if (or (fx<= st.exact-window-cap 0) (fx<= cap-jobs 0)
               (not st.backing-open?) (not st.backing-dev)
               (fx= (string-length st.backing-path) 0)

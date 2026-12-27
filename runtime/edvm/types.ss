@@ -243,6 +243,7 @@
                elastic-slab-pack-layer-moe-tape-256b!:      [BeyondTransformerProcedureType]
                create-physical-elastic-moe-store:           [BeyondTransformerProcedureType]
                physical-elastic-moe-store-close!:           [BeyondTransformerProcedureType]
+               physical-elastic-moe-store-async-stage-cap:  [BeyondTransformerProcedureType]
                physical-elastic-moe-bind-model-weights!:    [BeyondTransformerProcedureType]
                physical-elastic-moe-slab-ref:               [BeyondTransformerProcedureType]
                physical-elastic-moe-slab-live-bytes:        [BeyondTransformerProcedureType]

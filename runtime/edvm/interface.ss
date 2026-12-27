@@ -4,7 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/interface
 ;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
-;;; Unified Yuanxu top-level Runtime module (`< 400` LOC, zero `bridge` wrappers).
+;;; Unified Yuanxu top-level Runtime module (`< 400` LOC, direct unified exports).
 
 (import (only-in :clan/poo/object .def .o .mix)
         :tao3k/kontinuum/compiler/abi/interface-macro
@@ -257,6 +257,7 @@
           elastic-slab-pack-layer-moe-tape-256b!
           create-physical-elastic-moe-store
           physical-elastic-moe-store-close!
+          physical-elastic-moe-store-async-stage-cap
           physical-elastic-moe-bind-model-weights!
           physical-elastic-moe-slab-ref
           physical-elastic-moe-slab-live-bytes

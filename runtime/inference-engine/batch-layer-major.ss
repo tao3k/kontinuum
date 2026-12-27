@@ -39,6 +39,7 @@
                  exact-window-slot? exact-window-slot-gate
                  exact-window-slot-up exact-window-slot-down
                  physical-elastic-moe-store? physical-elastic-moe-store-eora-rank
+                 physical-elastic-moe-store-async-stage-cap
                  physical-elastic-moe-classify-group-path-fast
                  physical-elastic-moe-pin-exact-hit!
                  physical-elastic-moe-admit-and-pin-exact!
@@ -533,9 +534,10 @@
                  (physical-elastic-moe-store? ps)
                  (not (memq ps active))
                  (intent-moe-bank-auto-coact-lookahead? bk))
-          (let ((preds (intent-moe-predict-next-experts bk l eids max-preds: 2)))
+          (let* ((cap   (physical-elastic-moe-store-async-stage-cap ps))
+                 (preds (intent-moe-predict-next-experts bk l eids max-preds: cap)))
             (if (and (pair? preds)
-                     (physical-elastic-moe-start-async-lookahead! ps bk (fx+ l 1) preds max-admit: 2))
+                     (physical-elastic-moe-start-async-lookahead! ps bk (fx+ l 1) preds max-admit: cap))
               (lp (cdr cs) (cons ps active))
               (lp (cdr cs) active)))
           (lp (cdr cs) active))))))
@@ -548,9 +550,10 @@
              (ps (intent-moe-bank-physical-slab-store bk))
              (pv (intent-moe-bank-predicted-by-layer bk)))
         (if (and (physical-elastic-moe-store? ps) (vector? pv) (fx< next-l (vector-length pv)))
-          (let ((hints (vector-ref pv next-l)))
+          (let ((hints (vector-ref pv next-l))
+                (cap   (physical-elastic-moe-store-async-stage-cap ps)))
             (if (and (pair? hints)
-                     (physical-elastic-moe-start-async-lookahead! ps bk next-l hints max-admit: 2))
+                     (physical-elastic-moe-start-async-lookahead! ps bk next-l hints max-admit: cap))
               (lp (cdr bs) (cons ps active))
               (lp (cdr bs) active)))
           (lp (cdr bs) active))))))
