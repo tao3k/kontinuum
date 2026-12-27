@@ -168,6 +168,10 @@
   (display " | Degenerate Roofline subsumed  " out) (write (.@ ab roofline-subsumed-all-3?) out)
   (display " | Dynamic envelope 1/4 recert  " out) (write (.@ ab envelope-selective-recert-ok?) out)
   (display " | Peak G_Shannon=" out) (display (.@ ab peak-shannon-coding-gain) out)
+  (display "\n  Live Neural CFMS 0-ULP  " out) (write (.@ ab live-neural-cfms-0ulp?) out)
+  (display " (G_CFMS=" out) (display (.@ ab live-cfms-shannon-gain) out) (display ")" out)
+  (display " | Live Split-Merkle EMUU-KV 0-ULP  " out) (write (.@ ab live-split-merkle-0ulp?) out)
+  (display " (G_Wire=" out) (display (.@ ab live-split-merkle-wire-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

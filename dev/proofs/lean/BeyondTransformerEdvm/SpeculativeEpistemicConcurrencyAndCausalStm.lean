@@ -5,7 +5,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic G (`RFC-0015`, Calibration Delta `Δ4`):
+Beyond-Transformer EDVM Formal Law (`RFC-0015`):
 Speculative Epistemic Concurrency Control (`SECC`), Wait-Free Orthogonal Causal STM,
 and Epoch-Fenced SRFI-226 Single-Flight Continuation Coalescing.
 

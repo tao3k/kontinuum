@@ -9,7 +9,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic G (`RFC-0014` Part II, Calibration Delta `Δ3`):
+Beyond-Transformer EDVM Formal Law (`RFC-0014`):
 Six-Layer Pure-Scheme POO/C4 Architectural Blueprint & Zero-Hardcoding Dynamic Envelope —
 Resolving `Runtime.BeyondTransformer` Static Threshold & Coupling Debt by Formal Contract.
 

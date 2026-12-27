@@ -167,7 +167,8 @@
           "sequential_conformal_risk_ledger_conservation")
         (lean-proof "BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence"
           "emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph"
-          "emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant")
+          "emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant"
+          "split_merkle_emuu_kv_delta_migration_strictly_dominates_full_ship")
         (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
           "emuu_zone0_pinned_tier_demotion_preserves_sink_and_recoverable_recall"
           "sgpt_tier_demoted_outward_interval_zero_delayed_query_drops"))
@@ -179,6 +180,7 @@
       (cbmc-harness "sgpt-si-plasticity-morphism-c11" "int main")
       "8" #t
       ["runtime/edvm/forward-manifold.ss"
+       "runtime/edvm/canonical-cut-migration.ss"
        "runtime/epistemic-attention/sgpt-cegar-actuator.ss"
        "std/algorithms/sgpt-page-table.ss"]
       ["GQAMOE_DRED_0ULP" "SGPT_NEEDLE_RECALL_OK" "CEGAR_ESCALATION_0FLIP"])
@@ -210,7 +212,12 @@
           "gdn_ro_mode_preserves_causal_coordinates"
           "plasticity_fenced_l0_never_serves_stale_ttt_epoch")
         (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
-          "certificate_gated_incremental_sgpt_dflash_zero_multihop_unmask_miss"))
+          "certificate_gated_incremental_sgpt_dflash_zero_multihop_unmask_miss")
+        (lean-proof "BeyondTransformerEdvm/CompositionalForwardManifoldAndServingLaw"
+          "compositional_forward_zero_ulp_exact_winner"
+          "oestm_dred_corouting_zero_zombie_composition"
+          "compositional_serving_multiplicative_work_and_slo_dominance"
+          "compositional_forward_policy_selective_recertification"))
       (list
         (quint-model "beyond_transformer_evm_concept_spec"
           "positiveBeyondTransformerEvmConceptLifecycleTest")
@@ -218,9 +225,12 @@
           "positiveBeyondTransformerDeepDiveLifecycleTest"))
       (list
         (cbmc-harness "vocab-quotient-maxwell-demon-c11" "int main")
-        (cbmc-harness "latent-loop-bellman-dflash-c11" "int main"))
+        (cbmc-harness "latent-loop-bellman-dflash-c11" "int main")
+        (cbmc-harness "compositional-forward-manifold-c11" "int main"))
       "8" #t
       ["std/algorithms/vocab-quotient-index.ss"
+       "runtime/inference-engine/forward-kernels.ss"
+       "runtime/edvm/compositional-serving.ss"
        "runtime/edvm/latent-loop-controller.ss"
        "std/algorithms/si-plasticity-morphism.ss"]
       ["VOCAB_QUOTIENT_0ULP" "BELLMAN_DFLASH_ALIGNED" "L0_TLB_FENCED"])

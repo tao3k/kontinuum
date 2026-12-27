@@ -5,7 +5,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic E (`RFC-0013`, Calibration Delta `Δ1`):
+Beyond-Transformer EDVM Formal Law (`RFC-0013`):
 Epistemic Virtual Memory (`EVM`) & Spectral-Graph Page Table (`SGPT`) —
 Unifying `RFC-0011` (`Attention-as-Page-Fault`) × `RFC-0006` (`ICS Micro-GraphAR DRed`
 & `L1`-Spine GDN Keyframes) × `ADS-1..3` (Two-Sided Spectral Contraction Band).

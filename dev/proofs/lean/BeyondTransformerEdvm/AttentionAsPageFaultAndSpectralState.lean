@@ -5,7 +5,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic A (ROI Priority 1, `RFC-0011`):
+Beyond-Transformer EDVM Formal Law (`RFC-0011`):
 Multi-Scale Spectral State-Space & Certificate-Triggered Epistemic Page-Fault Attention
 (`Attention-as-Page-Fault`).
 

@@ -6,16 +6,16 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for Calibration Delta `Δ9`
+POO-Unified `LeanPoo.Quint` Temporal Specification for `EMUU-KV` Subsumption & Non-Prefix Equivalence
 (`BeyondTransformerEmuuSubsumptionSpec.lean`, `RFC-0021` & `31.10`):
-  1. `emuuZeroPointerSubsumptionMixin` (`RFC-0021` Part I, Priority 11a):
-     Zero-pointer `Super32` columnar `EMUU-KV` slabs indexed out-of-band by `SGPT` +
-     `:gerbil-ascent` `DRed` bitmaps (`interiorPointerFaults == 0`,
-     `tombstoneFragmentBytes == 0`, `emuuCoalescedBursts < pointerScatterReads`).
-  2. `emuuNonPrefixEquivalenceAndDeltaMixin` (`RFC-0021` Part II, Priority 11b):
-     Epoch-fenced position-decoupled canonical clause reuse with lazy relative rotary
-     phase transport (`relativePhaseDriftFaults == 0`, `crossEpochClauseAliasFaults == 0`,
-     `emuuEquivSlabs < radixDuplicatedSlabs`, `deltaMigrationBytes < fullShipMigrationBytes`).
+  - `emuuZeroPointerSubsumptionMixin` (`RFC-0021`):
+    Zero-pointer `Super32` columnar `EMUU-KV` slabs indexed out-of-band by `SGPT` +
+    `:gerbil-ascent` `DRed` bitmaps (`interiorPointerFaults == 0`,
+    `tombstoneFragmentBytes == 0`, `emuuCoalescedBursts < pointerScatterReads`).
+  - `emuuNonPrefixEquivalenceAndDeltaMixin` (`RFC-0021`):
+    Epoch-fenced position-decoupled canonical clause reuse with lazy relative rotary
+    phase transport (`relativePhaseDriftFaults == 0`, `crossEpochClauseAliasFaults == 0`,
+    `emuuEquivSlabs < radixDuplicatedSlabs`, `deltaMigrationBytes < fullShipMigrationBytes`).
 Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
@@ -24,7 +24,7 @@ namespace Kontinuum.QuintProjection.BeyondTransformerEmuuSubsumption
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
 
-/-! ## 1. Priority 11a Mixin: Zero-Pointer `Super32` Columnar Subsumption & `DRed` Slab Reclaim -/
+/-! ## Zero-Pointer `Super32` Columnar Subsumption & `DRed` Slab Reclaim -/
 
 def emuuZeroPointerSubsumptionMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -55,7 +55,7 @@ def emuuZeroPointerSubsumptionMixin : QntSpec.Mixin :=
                 QntExpr.lt (v "emuuCoalescedBursts") (v "pointerScatterReads"),
                 QntExpr.ge (v "completedDredReclaims") (.int 0) ] } ] ]
 
-/-! ## 2. Priority 11b Mixin: Non-Prefix Canonical Clause Equivalence & Split-Merkle Delta Cut -/
+/-! ## Non-Prefix Canonical Clause Equivalence & Split-Merkle Delta Cut -/
 
 def emuuNonPrefixEquivalenceAndDeltaMixin : QntSpec.Mixin :=
   QntSpec.composeMixins

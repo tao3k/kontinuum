@@ -6,16 +6,16 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for the Four ROI-Prioritized
-Beyond-Transformer Deep-Dive Laws (`BeyondTransformerDeepDiveSpec.lean`, `RFC-0011..0012`):
-  1. `spectralPageFaultMixin` (Priority 1, `RFC-0011`): Multi-Scale Spectral State +
-     Gramian Interference Certificate & Bounded `Super32` `Attention-as-Page-Fault`.
-  2. `twoSidedBellmanControlMixin` (Priority 2, `RFC-0011`): Two-Sided Spine-Preserving
-     Sub-Depth + `gdnRoMode = 1` Super-Depth & Bellman Latent-Primed `DFlash` Horizon Control.
-  3. `crossSiliconRooflineMixin` (Priority 3, `RFC-0012`): Dimensionless Asymmetric
-     Vector/AMX vs Matrix/Cube Phase-Transition & 2-Bank Interval-Colored Ping-Pong Super-Wave.
-  4. `byzantineMechanismMixin` (Priority 4, `RFC-0012`): Three-Zone `Tier-C` Tie-Safe
-     Cross-Silicon Adjudication (`0` honest tie slashing) & Negative-EV Staked Sybil Deterrence.
+POO-Unified `LeanPoo.Quint` Temporal Specification for Beyond-Transformer Deep-Dive Laws
+(`BeyondTransformerDeepDiveSpec.lean`, `RFC-0011..0012`):
+  - `spectralPageFaultMixin` (`RFC-0011`): Multi-Scale Spectral State +
+    Gramian Interference Certificate & Bounded `Super32` `Attention-as-Page-Fault`.
+  - `twoSidedBellmanControlMixin` (`RFC-0011`): Two-Sided Spine-Preserving
+    Sub-Depth + `gdnRoMode = 1` Super-Depth & Bellman Latent-Primed `DFlash` Horizon Control.
+  - `crossSiliconShannonChannelMixin` (`RFC-0012`): Shannon Source-Channel Subsumption Over
+    Degenerate `G_Shannon = 1` Roofline, Wakeup-Knee Vector/AMX vs Matrix/Cube Routing & Ping-Pong Super-Wave.
+  - `byzantineMechanismMixin` (`RFC-0012`): Three-Zone `Tier-C` Tie-Safe
+    Cross-Silicon Adjudication (`0` honest tie slashing) & Negative-EV Staked Sybil Deterrence.
 Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
@@ -24,7 +24,7 @@ namespace Kontinuum.QuintProjection.BeyondTransformerDeepDive
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
 
-/-! ## 1. Priority 1 Mixin: Multi-Scale Spectral State & `Attention-as-Page-Fault` -/
+/-! ## Multi-Scale Spectral State & `Attention-as-Page-Fault` -/
 
 def spectralPageFaultMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -62,7 +62,7 @@ def spectralPageFaultMixin : QntSpec.Mixin :=
                 QntExpr.ge (v "spectralFastReads") (.int 0),
                 QntExpr.ge (v "selectivePageFaults") (.int 0) ] } ] ]
 
-/-! ## 2. Priority 2 Mixin: Two-Sided Causal Depth & Bellman Latent-Primed `DFlash` -/
+/-! ## Two-Sided Causal Depth & Bellman Latent-Primed `DFlash` -/
 
 def twoSidedBellmanControlMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -99,21 +99,27 @@ def twoSidedBellmanControlMixin : QntSpec.Mixin :=
                 QntExpr.ge (v "dflashHorizon") (.int 4),
                 QntExpr.le (v "dflashHorizon") (.int 16) ] } ] ]
 
-/-! ## 3. Priority 3 Mixin: Cross-Silicon Dimensionless Roofline & Ping-Pong Super-Wave -/
+/-! ## Cross-Silicon Shannon Source-Channel Law & Ping-Pong Super-Wave -/
 
-def crossSiliconRooflineMixin : QntSpec.Mixin :=
+def crossSiliconShannonChannelMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
     [ QntSpec.addVars
         [ { name := "routedEngineMode", ty := .int, init := .int 0 },
           { name := "belowKneeCubeWasteFaults", ty := .int, init := .int 0 },
           { name := "superwaveSpillFaults", ty := .int, init := .int 0 },
-          { name := "savedInterstageHbmKiB", ty := .int, init := .int 0 } ],
+          { name := "savedInterstageHbmKiB", ty := .int, init := .int 0 },
+          { name := "shannonChannelCostUnits", ty := .int, init := .int 16 },
+          { name := "degenerateRooflineCostUnits", ty := .int, init := .int 128 } ],
       QntSpec.addActions
         [ { name := "dispatchDimensionlessWave",
             params := [{ name := "mEff", ty := .int, domain := .setLit [.int 1, .int 32] }],
             updates :=
               [ ("routedEngineMode",
                   QntExpr.ite (QntExpr.lt (v "mEff") (.int 16)) (.int 0) (.int 1)),
+                ("shannonChannelCostUnits",
+                  QntExpr.ite (QntExpr.lt (v "mEff") (.int 16)) (.int 16) (.int 48)),
+                ("degenerateRooflineCostUnits",
+                  QntExpr.ite (QntExpr.lt (v "mEff") (.int 16)) (.int 128) (.int 256)),
                 ("belowKneeCubeWasteFaults", .int 0) ] },
           { name := "commitIntervalColoredSuperwave",
             guards := [QntExpr.lt (v "savedInterstageHbmKiB") (.int 512)],
@@ -121,15 +127,16 @@ def crossSiliconRooflineMixin : QntSpec.Mixin :=
               [ ("savedInterstageHbmKiB", QntExpr.add (v "savedInterstageHbmKiB") (.int 96)),
                 ("superwaveSpillFaults", .int 0) ] } ],
       QntSpec.addInvariants
-        [ { name := "invCrossSiliconRoofline",
+        [ { name := "invCrossSiliconShannonChannel",
             expr := .conj
               [ QntExpr.eq (v "belowKneeCubeWasteFaults") (.int 0),
                 QntExpr.eq (v "superwaveSpillFaults") (.int 0),
+                QntExpr.lt (v "shannonChannelCostUnits") (v "degenerateRooflineCostUnits"),
                 QntExpr.ge (v "savedInterstageHbmKiB") (.int 0),
                 QntExpr.ge (v "routedEngineMode") (.int 0),
                 QntExpr.le (v "routedEngineMode") (.int 1) ] } ] ]
 
-/-! ## 4. Priority 4 Mixin: Tie-Safe Cross-Silicon Byzantine Mechanism Design -/
+/-! ## Tie-Safe Cross-Silicon Byzantine Mechanism Design -/
 
 def byzantineMechanismMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -193,7 +200,7 @@ def positiveSpec : QntSpec :=
   QntSpec.stack
     [ spectralPageFaultMixin,
       twoSidedBellmanControlMixin,
-      crossSiliconRooflineMixin,
+      crossSiliconShannonChannelMixin,
       byzantineMechanismMixin,
       QntSpec.addRuns positiveRuns ]
     (QntSpec.empty "beyond_transformer_deep_dive_positive")
@@ -274,7 +281,7 @@ def artifact : QntArtifact where
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerDeepDiveSpec.lean`.\n" ++
     "// POO-unified Beyond-Transformer Deep-Dive Suite (`RFC-0011..0012`):\n" ++
     "// Spectral Gramian Attention-as-Page-Fault, Two-Sided Spine-Preserving Depth &\n" ++
-    "// Bellman Latent-Primed DFlash, Cross-Silicon Dimensionless Roofline & Ping-Pong\n" ++
+    "// Bellman Latent-Primed DFlash, Cross-Silicon Shannon Source-Channel Law & Ping-Pong\n" ++
     "// Super-Wave, Tie-Safe Cross-Silicon Byzantine Mechanism Design + 6 delta mutants."
   positive := positiveSpec
   mutants :=

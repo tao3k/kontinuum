@@ -5,7 +5,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic B (ROI Priority 2, `RFC-0011`):
+Beyond-Transformer EDVM Formal Law (`RFC-0011`):
 Two-Sided Causal Depth Conservation, Dimensional Unit Safety & Bellman Latent-Primed `DFlash`
 Optimal Control (`TwoSidedDepthAndBellmanLatentControl.lean`).
 

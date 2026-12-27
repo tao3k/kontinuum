@@ -26,6 +26,8 @@
         (prefix-in "micro-quantum-pareto-governor.ss" mqp.)
         (prefix-in "silicon-channel.ss" sil.)
         (prefix-in "shannon-channel-ablation.ss" sca.)
+        (prefix-in "canonical-cut-migration.ss" ccm.)
+        (prefix-in "compositional-serving.ss" cfs.)
         (prefix-in "sgpt-plasticity.ss" sp.)
         (prefix-in "federation.ss" fed.)
         (prefix-in "holographic-evolution.ss" he.)
@@ -49,6 +51,8 @@
           kontinuum.cap.micro-quantum-pareto-governor
           kontinuum.cap.silicon-channel
           kontinuum.cap.shannon-source-channel-ablation
+          kontinuum.cap.emuu-canonical-cut-migration
+          kontinuum.cap.compositional-serving
           kontinuum.cap.sgpt-plasticity
           kontinuum.cap.epistemic-federation
           kontinuum.cap.holographic-evolution
@@ -119,6 +123,30 @@
           shannon-verify-dynamic-envelope-isolation!
           shannon-channel-metrics
           reset-shannon-channel-metrics!)
+        (export-impl-slots ccm.
+          EdvmCanonicalEmuuSubsumptionProto.
+          emuu-super32-columnar-dominance-audit
+          emuu-transport-rotary-pos
+          emuu-transport-rotary-f32!
+          emuu-canonical-pool-create
+          emuu-canonical-pool-intern!
+          emuu-canonical-pool-lookup
+          emuu-canonical-nonprefix-dag-savings
+          emuu-split-merkle-build-delta-packet
+          emuu-split-merkle-hydrate-cut!
+          emuu-subsumption-selective-recertify!
+          canonical-cut-metrics
+          reset-canonical-cut-metrics!)
+        (export-impl-slots cfs.
+          EdvmCompositionalServingProto.
+          cfms-l0-entry-admissible?
+          cfms-single-flight-coalescable?
+          cfms-vocab-quotient-admissible?
+          cfms-evaluate-shared-defeat-fence
+          cfms-serve-neural-batch!
+          cfms-recertify-compositional-policy!
+          compositional-serving-metrics
+          reset-compositional-serving-metrics!)
         (export-impl-slots sp.
           sgpt-plasticity-runtime-create
           sgpt-plasticity-runtime-install-morphism!

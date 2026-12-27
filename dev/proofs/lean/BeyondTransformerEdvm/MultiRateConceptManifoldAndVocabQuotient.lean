@@ -5,7 +5,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic F (`RFC-0014` Part I, Calibration Delta `Δ2`):
+Beyond-Transformer EDVM Formal Law (`RFC-0014`):
 Multi-Rate Dynamic Concept Manifold & Exact `0-ULP` Hierarchical Vocabulary Quotient —
 Breaking the Static Subword Token Clock & `262K` LM-Head Bandwidth Wall Without Retraining.
 

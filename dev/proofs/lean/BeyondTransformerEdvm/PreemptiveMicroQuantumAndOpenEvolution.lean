@@ -8,7 +8,7 @@ import BeyondTransformerEdvm.CrossArchFederationAndSelfEvolution
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Priority 10 Deep-Dive (`RFC-0020` & `31.10`, Calibration Deltas `Δ7..Δ8`):
+Beyond-Transformer EDVM Formal Law (`RFC-0020` & `31.10`):
 Preemptive Zero-GC SRFI-226 Micro-Quantum Tail-Latency Calculus &
 Open-Ended Multi-Objective Pareto Evolution Semilattice ("No Static Best, Only Strictly Better"):
   1. `PMQE-1`: `srfi226_zero_copy_micro_quantum_hol_bound` (`PMQE-1a`),

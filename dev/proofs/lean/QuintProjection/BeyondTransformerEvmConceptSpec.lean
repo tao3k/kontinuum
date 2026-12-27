@@ -6,18 +6,18 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for Calibration Deltas `Δ1..Δ3`
+POO-Unified `LeanPoo.Quint` Temporal Specification for Epistemic Virtual Memory & Concept Manifold
 (`BeyondTransformerEvmConceptSpec.lean`, `RFC-0013..0014`):
-  1. `epistemicVirtualMemoryMixin` (`RFC-0013`, Priority 5):
-     Sub-linear `SGPT` centroid-ball page addressing, `DRed` defeat-fenced `0`-zombie mounts,
-     `L1`-spine GDN keyframe `0`-replay reuse, and two-sided spectral contraction + `Zone-0`
-     anchor eviction immunity.
-  2. `multiRateConceptManifoldMixin` (`RFC-0014` Part I, Priority 6):
-     Zero-conditional-entropy grammar/AST span coalescing (`0` LM-Head sweeps) and exact `0-ULP`
-     Hierarchical Vocabulary Quotient with Maxwell's Demon cold-tail residual self-check.
-  3. `sixLayerPooEnvelopeMixin` (`RFC-0014` Part II, Priority 7):
-     Six-layer pure-Scheme C4 ranked acyclicity, fail-closed `BeyondTransformerDynamicEnvelope`
-     atomic hot-reload, and `O(1)` (`<= 1` pending obligation) selective recertification.
+  - `epistemicVirtualMemoryMixin` (`RFC-0013`):
+    Sub-linear `SGPT` centroid-ball page addressing, `DRed` defeat-fenced `0`-zombie mounts,
+    `L1`-spine GDN keyframe `0`-replay reuse, and two-sided spectral contraction + `Zone-0`
+    anchor eviction immunity.
+  - `multiRateConceptManifoldMixin` (`RFC-0014`):
+    Zero-conditional-entropy grammar/AST span coalescing (`0` LM-Head sweeps) and exact `0-ULP`
+    Hierarchical Vocabulary Quotient with Maxwell's Demon cold-tail residual self-check.
+  - `sixLayerPooEnvelopeMixin` (`RFC-0014`):
+    Six-layer pure-Scheme C4 ranked acyclicity, fail-closed `BeyondTransformerDynamicEnvelope`
+    atomic hot-reload, and `O(1)` (`<= 1` pending obligation) selective recertification.
 Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
@@ -26,7 +26,7 @@ namespace Kontinuum.QuintProjection.BeyondTransformerEvmConcept
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
 
-/-! ## 1. Priority 5 Mixin: Epistemic Virtual Memory & Spectral-Graph Page Table (`SGPT`) -/
+/-! ## Epistemic Virtual Memory & Spectral-Graph Page Table (`SGPT`) -/
 
 def epistemicVirtualMemoryMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -64,7 +64,7 @@ def epistemicVirtualMemoryMixin : QntSpec.Mixin :=
                 QntExpr.gt (v "spectralEnergyScaled") (.int 0),
                 QntExpr.le (v "spectralEnergyScaled") (.int 100000) ] } ] ]
 
-/-! ## 2. Priority 6 Mixin: Multi-Rate Dynamic Concept Manifold & Vocabulary Quotient -/
+/-! ## Multi-Rate Dynamic Concept Manifold & Vocabulary Quotient -/
 
 def multiRateConceptManifoldMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -109,7 +109,7 @@ def multiRateConceptManifoldMixin : QntSpec.Mixin :=
                 QntExpr.le (v "conceptManifoldDramUnits") (v "rigidTokenClockDramUnits"),
                 QntExpr.ge (v "vocabQuotientFastHits") (.int 0) ] } ] ]
 
-/-! ## 3. Priority 7 Mixin: Six-Layer POO/C4 Blueprint & Zero-Hardcoding Dynamic Envelope -/
+/-! ## Six-Layer POO/C4 Blueprint & Zero-Hardcoding Dynamic Envelope -/
 
 def sixLayerPooEnvelopeMixin : QntSpec.Mixin :=
   QntSpec.composeMixins

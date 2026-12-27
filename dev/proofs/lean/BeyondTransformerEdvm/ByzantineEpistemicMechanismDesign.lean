@@ -7,7 +7,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic D (ROI Priority 4, `RFC-0012`):
+Beyond-Transformer EDVM Formal Law (`RFC-0012`):
 Tie-Safe Cross-Silicon Byzantine Epistemic Mechanism Design & Selective `LeanPoo` Recertification
 (`ByzantineEpistemicMechanismDesign.lean`).
 

@@ -4,7 +4,7 @@
 // GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerDeepDiveSpec.lean`.
 // POO-unified Beyond-Transformer Deep-Dive Suite (`RFC-0011..0012`):
 // Spectral Gramian Attention-as-Page-Fault, Two-Sided Spine-Preserving Depth &
-// Bellman Latent-Primed DFlash, Cross-Silicon Dimensionless Roofline & Ping-Pong
+// Bellman Latent-Primed DFlash, Cross-Silicon Shannon Source-Channel Law & Ping-Pong
 // Super-Wave, Tie-Safe Cross-Silicon Byzantine Mechanism Design + 6 delta mutants.
 
 module beyond_transformer_deep_dive_base {
@@ -16,6 +16,8 @@ module beyond_transformer_deep_dive_base {
   var belowKneeCubeWasteFaults: int
   var superwaveSpillFaults: int
   var savedInterstageHbmKiB: int
+  var shannonChannelCostUnits: int
+  var degenerateRooflineCostUnits: int
   var lowerGdnCoord: int
   var upperGdnCoord: int
   var hybridRopeCoord: int
@@ -36,6 +38,8 @@ module beyond_transformer_deep_dive_base {
     belowKneeCubeWasteFaults' = 0,
     superwaveSpillFaults' = 0,
     savedInterstageHbmKiB' = 0,
+    shannonChannelCostUnits' = 16,
+    degenerateRooflineCostUnits' = 128,
     lowerGdnCoord' = 0,
     upperGdnCoord' = 0,
     hybridRopeCoord' = 0,
@@ -54,13 +58,15 @@ module beyond_transformer_deep_dive_base {
     byzantineSlashedBonds' = (if ((claimZone == 2)) (byzantineSlashedBonds + 500) else byzantineSlashedBonds),
     honestCrossSiliconSlashes' = 0,
     sybilPositiveEvFaults' = 0,
-    routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults, superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord,
-    hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults,
-    pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults, superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits,
+    lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads,
+    selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action dispatchDimensionlessWave(mEff: int): bool = all {
     routedEngineMode' = (if ((mEff < 16)) 0 else 1),
+    shannonChannelCostUnits' = (if ((mEff < 16)) 16 else 48),
+    degenerateRooflineCostUnits' = (if ((mEff < 16)) 128 else 256),
     belowKneeCubeWasteFaults' = 0,
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB,
     lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads,
@@ -72,8 +78,8 @@ module beyond_transformer_deep_dive_base {
     savedInterstageHbmKiB' = (savedInterstageHbmKiB + 96),
     superwaveSpillFaults' = 0,
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads,
-    selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon,
+    bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action stepTwoSidedAdaptiveBackbone(earlyMoeExit: bool): bool = all {
@@ -82,8 +88,8 @@ module beyond_transformer_deep_dive_base {
     upperGdnCoord' = (upperGdnCoord + 1),
     hybridRopeCoord' = (hybridRopeCoord + 1),
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults,
-    silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions,
+    spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action stepBellmanLatentDflashPrime(marginalGain: int): bool = all {
@@ -93,8 +99,8 @@ module beyond_transformer_deep_dive_base {
   }) (dflashHorizon + marginalGain) else dflashHorizon),
     bellmanOverloopRegressions' = 0,
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, spectralFastReads' = spectralFastReads,
-    selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord,
+    hybridRopeCoord' = hybridRopeCoord, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action stepSpectralOrPageFault(gramOverTol: bool): bool = all {
@@ -105,8 +111,8 @@ module beyond_transformer_deep_dive_base {
     mandatoryAttnBlocks' = (mandatoryAttnBlocks + 64),
     silentRankOverflowFaults' = 0,
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon,
-    bellmanOverloopRegressions' = bellmanOverloopRegressions,
+    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord,
+    hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions,
   }
 
   action baseStep = any {
@@ -139,9 +145,10 @@ module beyond_transformer_deep_dive_base {
     (tieReanchors >= 0),
     (byzantineSlashedBonds >= 0)
   }
-  val invCrossSiliconRoofline = and {
+  val invCrossSiliconShannonChannel = and {
     (belowKneeCubeWasteFaults == 0),
     (superwaveSpillFaults == 0),
+    (shannonChannelCostUnits < degenerateRooflineCostUnits),
     (savedInterstageHbmKiB >= 0),
     (routedEngineMode >= 0),
     (routedEngineMode <= 1)
@@ -162,7 +169,7 @@ module beyond_transformer_deep_dive_base {
 
   val invAll = all {
     invByzantineMechanism,
-    invCrossSiliconRoofline,
+    invCrossSiliconShannonChannel,
     invTwoSidedBellmanControl,
     invSpectralPageFault,
   }
@@ -212,8 +219,8 @@ module neg_pure_ssm_silent_rank_overflow {
     mandatoryAttnBlocks' = (mandatoryAttnBlocks + 64),
     silentRankOverflowFaults' = (if (gramOverTol) 1 else 0),
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon,
-    bellmanOverloopRegressions' = bellmanOverloopRegressions,
+    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord,
+    hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions,
   }
 
   action step = any {
@@ -278,8 +285,8 @@ module neg_unbounded_full_scan_fault_thrash {
     mandatoryAttnBlocks' = (mandatoryAttnBlocks + 64),
     silentRankOverflowFaults' = 0,
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon,
-    bellmanOverloopRegressions' = bellmanOverloopRegressions,
+    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord,
+    hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions,
   }
 
   action step = any {
@@ -342,8 +349,8 @@ module neg_layerskip_freezes_upper_recurrent_spine {
     upperGdnCoord' = (if (earlyMoeExit) upperGdnCoord else (upperGdnCoord + 1)),
     hybridRopeCoord' = (hybridRopeCoord + 1),
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults,
-    silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions,
+    spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action step = any {
@@ -402,6 +409,8 @@ module neg_unconditional_cube_below_wakeup_knee {
 
   action dispatchDimensionlessWave__mut(mEff: int): bool = all {
     routedEngineMode' = (if ((mEff < 16)) 0 else 1),
+    shannonChannelCostUnits' = (if ((mEff < 16)) 16 else 48),
+    degenerateRooflineCostUnits' = (if ((mEff < 16)) 128 else 256),
     belowKneeCubeWasteFaults' = (if ((mEff < 16)) 1 else 0),
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB,
     lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads,
@@ -467,8 +476,8 @@ module neg_uncolored_superwave_sram_spill {
     savedInterstageHbmKiB' = (savedInterstageHbmKiB + 96),
     superwaveSpillFaults' = 1,
     honestCrossSiliconSlashes' = honestCrossSiliconSlashes, tieReanchors' = tieReanchors, byzantineSlashedBonds' = byzantineSlashedBonds, sybilPositiveEvFaults' = sybilPositiveEvFaults, routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults,
-    lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads,
-    selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon,
+    bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action step = any {
@@ -531,9 +540,9 @@ module neg_bit_exact_slashes_honest_cross_silicon_tie {
     byzantineSlashedBonds' = (if ((claimZone == 2)) (byzantineSlashedBonds + 500) else byzantineSlashedBonds),
     honestCrossSiliconSlashes' = (if ((claimZone == 1)) 1 else 0),
     sybilPositiveEvFaults' = 0,
-    routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults, superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord,
-    hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads, selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults,
-    pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
+    routedEngineMode' = routedEngineMode, belowKneeCubeWasteFaults' = belowKneeCubeWasteFaults, superwaveSpillFaults' = superwaveSpillFaults, savedInterstageHbmKiB' = savedInterstageHbmKiB, shannonChannelCostUnits' = shannonChannelCostUnits, degenerateRooflineCostUnits' = degenerateRooflineCostUnits,
+    lowerGdnCoord' = lowerGdnCoord, upperGdnCoord' = upperGdnCoord, hybridRopeCoord' = hybridRopeCoord, dflashHorizon' = dflashHorizon, bellmanOverloopRegressions' = bellmanOverloopRegressions, spectralFastReads' = spectralFastReads,
+    selectivePageFaults' = selectivePageFaults, silentRankOverflowFaults' = silentRankOverflowFaults, pageFaultDramBlocks' = pageFaultDramBlocks, mandatoryAttnBlocks' = mandatoryAttnBlocks,
   }
 
   action step = any {

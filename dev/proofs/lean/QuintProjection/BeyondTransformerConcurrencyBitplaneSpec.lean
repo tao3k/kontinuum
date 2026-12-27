@@ -6,18 +6,18 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for Calibration Deltas `Δ4..Δ6`
+POO-Unified `LeanPoo.Quint` Temporal Specification for Speculative Epistemic Concurrency & Bitplanes
 (`BeyondTransformerConcurrencyBitplaneSpec.lean`, `RFC-0015..0016`):
-  1. `speculativeEpistemicConcurrencyMixin` (`RFC-0015`, Priority 8):
-     Wait-free orthogonal `DRed` + low-rank `DeltaTheta_TTT` Causal STM (`0` blind LWW clobbers),
-     epoch-fenced SRFI-226 single-flight continuation promise coalescing (`0` cross-epoch
-     alias faults), and linear (`clone-fn = #f`) DMA slot exact-once fan-out (`0` double frees).
-  2. `progressiveBitplanePagingMixin` (`RFC-0016` Part I, Priority 9):
-     CEGAR progressive `MSB`-first bitplane paging (`0-ULP` exact needle winner preservation,
-     fail-closed `LSB` refinement on narrow margins, monotone DRAM dominance).
-  3. `compoundRiskConservationMixin` (`RFC-0016` Part II, Priority 9):
-     Thermodynamic multi-stage conformal risk ledger conservation (`admitted + remaining == tauCert`,
-     automatic exact `0`-risk fallback when remaining budget is exhausted).
+  - `speculativeEpistemicConcurrencyMixin` (`RFC-0015`):
+    Wait-free orthogonal `DRed` + low-rank `DeltaTheta_TTT` Causal STM (`0` blind LWW clobbers),
+    epoch-fenced SRFI-226 single-flight continuation promise coalescing (`0` cross-epoch
+    alias faults), and linear (`clone-fn = #f`) DMA slot exact-once fan-out (`0` double frees).
+  - `progressiveBitplanePagingMixin` (`RFC-0016`):
+    CEGAR progressive `MSB`-first bitplane paging (`0-ULP` exact needle winner preservation,
+    fail-closed `LSB` refinement on narrow margins, monotone DRAM dominance).
+  - `compoundRiskConservationMixin` (`RFC-0016`):
+    Thermodynamic multi-stage conformal risk ledger conservation (`admitted + remaining == tauCert`,
+    automatic exact `0`-risk fallback when remaining budget is exhausted).
 Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
@@ -26,7 +26,7 @@ namespace Kontinuum.QuintProjection.BeyondTransformerConcurrencyBitplane
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
 
-/-! ## 1. Priority 8 Mixin: Speculative Epistemic Concurrency & Epoch-Fenced Single-Flight STM -/
+/-! ## Speculative Epistemic Concurrency & Epoch-Fenced Single-Flight STM -/
 
 def speculativeEpistemicConcurrencyMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -68,7 +68,7 @@ def speculativeEpistemicConcurrencyMixin : QntSpec.Mixin :=
                 QntExpr.le (v "singleFlightWaveUnits") (v "uncoalescedHerdWaveUnits"),
                 QntExpr.ge (v "orthogonalStmCommits") (.int 0) ] } ] ]
 
-/-! ## 2. Priority 9a Mixin: CEGAR Progressive MSB-First Bitplane Paging -/
+/-! ## CEGAR Progressive MSB-First Bitplane Paging -/
 
 def progressiveBitplanePagingMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -100,7 +100,7 @@ def progressiveBitplanePagingMixin : QntSpec.Mixin :=
                 QntExpr.le (v "progressiveBitplaneByteUnits") (v "fullPrecisionBitplaneByteUnits"),
                 QntExpr.ge (v "msbCertifiedFastHits") (.int 0) ] } ] ]
 
-/-! ## 3. Priority 9b Mixin: Global Multi-Stage Conformal Risk Ledger Conservation -/
+/-! ## Global Multi-Stage Conformal Risk Ledger Conservation -/
 
 def compoundRiskConservationMixin : QntSpec.Mixin :=
   QntSpec.composeMixins

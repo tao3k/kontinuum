@@ -30,7 +30,7 @@
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - UPSTREAM_QUATERNARY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Plasticity]]
 - PEER_EVM_RFC :: [[id:kont-rfc-0013][01.13 RFC-0013 Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
-- PEER_BITPLANE_RFC :: [[id:kont-rfc-0016][01.16 RFC-0016 Progressive Bitplane Paging & Grand Compound EDVM Roofline]]
+- PEER_BITPLANE_RFC :: [[id:kont-rfc-0016][01.16 RFC-0016 Progressive Bitplane Paging & Grand Compound EDVM Shannon Gain]]
 - PARALLEL_PILLARS_ARCH :: [[file:../30-39-architecture/31.08-native-scheme-parallel-pillars-and-silicon-overlap.org::#jd-31-08][31.08 Three Native Scheme Parallel-Computing Pillars]]
 - ONESHOT_ATOMICS_SPEC :: [[file:../40-49-specs/48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org::#jd-48-03][48.03 SRFI-226 One-Shot Continuations & SRFI-230 Atomics]]
 - SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
@@ -39,7 +39,7 @@
 - LEAN_LINEAR_DMA_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm.lean::srfi226_oneshot_broadcast_isolates_linear_dma_slot][srfi226_oneshot_broadcast_isolates_linear_dma_slot]]
 :END:
 
-Resolves Cross-Stack Calibration Delta `Δ4` between `RFC-0008`/`RFC-0013` and `31.08`/`42.01`/`48.03`, establishing **Optimistic Epistemic Software Transactional Memory (`OESTM`)** and **Epoch-Fenced SRFI-226 Single-Flight Continuation Coalescing** for true multi-core `N:M` multi-agent reasoning.
+Establishes **Optimistic Epistemic Software Transactional Memory (`OESTM`)** and **Epoch-Fenced SRFI-226 Single-Flight Continuation Coalescing** between `RFC-0008`/`RFC-0013` and `31.08`/`42.01`/`48.03` for true multi-core `N:M` multi-agent reasoning.
 
 ** 01.15.10 Core Thesis: Breaking the Multi-Agent HTTP Black-Box Concurrency Wall
 :PROPERTIES:

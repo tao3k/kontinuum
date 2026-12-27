@@ -16,6 +16,8 @@
         "micro-quantum-pareto-governor"
         "silicon-channel"
         "shannon-channel-ablation"
+        "canonical-cut-migration"
+        "compositional-serving"
         "sgpt-plasticity"
         "federation"
         "holographic-evolution"

@@ -6,16 +6,16 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for Calibration Deltas `Δ7..Δ8`
+POO-Unified `LeanPoo.Quint` Temporal Specification for Micro-Quanta & Open Pareto Evolution
 (`BeyondTransformerQuantumEvolutionSpec.lean`, `RFC-0020` & `31.10`):
-  1. `preemptiveMicroQuantumSloMixin` (`RFC-0020` Part I, Priority 10a):
-     Zero-GC SRFI-226 one-shot micro-quantum preemption bounding interactive decode
-     Head-of-Line (`HoL`) wait within `interactiveSloCapUs` with `0` tensor-copy bytes
-     and `0` Stop-The-World GC stalls.
-  2. `openParetoEvolutionMixin` (`RFC-0020` Part II & `31.10`, Priority 10b):
-     Open-ended multi-objective Pareto evolution semilattice ("no static best,
-     only strictly better") advancing extensible POO mixin generations monotonically
-     without tail-latency regression, conformal risk violation, or closed-table lock-in.
+  - `preemptiveMicroQuantumSloMixin` (`RFC-0020`):
+    Zero-GC SRFI-226 one-shot micro-quantum preemption bounding interactive decode
+    Head-of-Line (`HoL`) wait within `interactiveSloCapUs` with `0` tensor-copy bytes
+    and `0` Stop-The-World GC stalls.
+  - `openParetoEvolutionMixin` (`RFC-0020` & `31.10`):
+    Open-ended multi-objective Pareto evolution semilattice ("no static best,
+    only strictly better") advancing extensible POO mixin generations monotonically
+    without tail-latency regression, conformal risk violation, or closed-table lock-in.
 Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
@@ -24,7 +24,7 @@ namespace Kontinuum.QuintProjection.BeyondTransformerQuantumEvolution
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
 
-/-! ## 1. Priority 10a Mixin: Preemptive Zero-GC SRFI-226 Micro-Quantum SLO Calculus -/
+/-! ## Preemptive Zero-GC SRFI-226 Micro-Quantum SLO Calculus -/
 
 def preemptiveMicroQuantumSloMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -55,7 +55,7 @@ def preemptiveMicroQuantumSloMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "stwGcPauseFaults") (.int 0),
                 QntExpr.ge (v "completedMicroQuanta") (.int 0) ] } ] ]
 
-/-! ## 2. Priority 10b Mixin: Open-Ended Multi-Objective Pareto Evolution Semilattice -/
+/-! ## Open-Ended Multi-Objective Pareto Evolution Semilattice -/
 
 def openParetoEvolutionMixin : QntSpec.Mixin :=
   QntSpec.composeMixins

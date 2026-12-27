@@ -6,17 +6,17 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for Calibration Delta `Δ10`
+POO-Unified `LeanPoo.Quint` Temporal Specification for Holographic Co-Routing & Proof-Carrying Admission
 (`BeyondTransformerHolographicAdmissionSpec.lean`, `RFC-0022` & `31.10`):
-  1. `holographicContextMoeCoRoutingMixin` (`RFC-0022` Part I, Priority 12a):
-     `EMUU-KV` Plane-0 `<= 128 B` clause expert-affinity holograms overlap `S2` cold-expert
-     pre-staging behind preceding compute (`coRoutedWallUs < divorcedReactiveWallUs`,
-     `evictedBaseCoreSlots == 0`, `retractedZombieExpertStages == 0`).
-  2. `zeroSerializationProofAdmissionMixin` (`RFC-0022` Part II, Priority 12b):
-     In-process zero-serialization `FormalProofKernelCap.` (`LeanPoo.FFI` `closePending`)
-     online POO/Tile-IR mixin admission at turn-quiescent boundaries
-     (`proofMarshaledBytes == 0`, `toctouDigestMismatchAdmits == 0`,
-     `midWaveMixinTearingFaults == 0`).
+  - `holographicContextMoeCoRoutingMixin` (`RFC-0022`):
+    `EMUU-KV` Plane-0 `<= 128 B` clause expert-affinity holograms overlap `S2` cold-expert
+    pre-staging behind preceding compute (`coRoutedWallUs < divorcedReactiveWallUs`,
+    `evictedBaseCoreSlots == 0`, `retractedZombieExpertStages == 0`).
+  - `zeroSerializationProofAdmissionMixin` (`RFC-0022`):
+    In-process zero-serialization `FormalProofKernelCap.` (`LeanPoo.FFI` `closePending`)
+    online POO/Tile-IR mixin admission at turn-quiescent boundaries
+    (`proofMarshaledBytes == 0`, `toctouDigestMismatchAdmits == 0`,
+    `midWaveMixinTearingFaults == 0`).
 Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
@@ -25,7 +25,7 @@ namespace Kontinuum.QuintProjection.BeyondTransformerHolographicAdmission
 open LeanPoo.Quint
 open Kontinuum.QuintProjection.FabricMixinBase
 
-/-! ## 1. Priority 12a Mixin: `EMUU-KV` × `S2` Sparse-MoE Holographic Lookahead Co-Routing -/
+/-! ## `EMUU-KV` × `S2` Sparse-MoE Holographic Lookahead Co-Routing -/
 
 def holographicContextMoeCoRoutingMixin : QntSpec.Mixin :=
   QntSpec.composeMixins
@@ -56,7 +56,7 @@ def holographicContextMoeCoRoutingMixin : QntSpec.Mixin :=
                 QntExpr.eq (v "retractedZombieExpertStages") (.int 0),
                 QntExpr.ge (v "completedCoRouteWaves") (.int 0) ] } ] ]
 
-/-! ## 2. Priority 12b Mixin: Zero-Serialization Proof-Carrying Quiescent Mixin Admission -/
+/-! ## Zero-Serialization Proof-Carrying Quiescent Mixin Admission -/
 
 def zeroSerializationProofAdmissionMixin : QntSpec.Mixin :=
   QntSpec.composeMixins

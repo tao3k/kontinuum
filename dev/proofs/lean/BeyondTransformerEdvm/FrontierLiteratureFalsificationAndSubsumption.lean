@@ -8,7 +8,7 @@ import BeyondTransformerEdvm.HolographicCoRoutingAndProofCarryingAdmission
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Priority 13 Deep-Dive (`RFC-0023`, `31.05` & `31.10`, Calibration Delta `Δ11`):
+Beyond-Transformer EDVM Formal Law (`RFC-0023`, `31.05` & `31.10`):
 Mechanized Falsification & Algebraic Subsumption of Post-October 2026 (`2026.10–2026.12`)
 Frontier Hybrid-Attention, Memory-Retention, Shared-TTT, and Block-Diffusion Papers:
   1. `FLFS-1` (vs `ReSink` `arXiv:2612.32186`, `Joint Hybrid Quant` `arXiv:2611.38968`,

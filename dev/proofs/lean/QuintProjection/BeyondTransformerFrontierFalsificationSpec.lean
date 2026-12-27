@@ -6,7 +6,7 @@ import QuintProjection.FabricMixinBase
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-POO-Unified `LeanPoo.Quint` Temporal Specification for Calibration Delta `Δ11`
+POO-Unified `LeanPoo.Quint` Temporal Specification for Frontier Literature Falsification & Subsumption
 (`BeyondTransformerFrontierFalsificationSpec.lean`, `RFC-0023`, `31.05` & `31.10`):
 Falsifying & Subsuming Post-October 2026 (`2026.10–2026.12`) Frontier Literature:
   1. `hybridSeamAndDelayedRecallMixin` (`RFC-0023` Part I, vs `ReSink` `2612.32186`,

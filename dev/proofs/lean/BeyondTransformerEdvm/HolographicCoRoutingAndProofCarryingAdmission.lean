@@ -8,7 +8,7 @@ import BeyondTransformerEdvm.EmuuKvSubsumptionAndNonPrefixEquivalence
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Priority 12 Deep-Dive (`RFC-0022` & `31.10`, Calibration Delta `Δ10`):
+Beyond-Transformer EDVM Formal Law (`RFC-0022` & `31.10`):
 `EMUU-KV` × Sparse-MoE Holographic Lookahead Co-Routing & Zero-Serialization
 In-Process Proof-Carrying Online Mixin Admission:
   1. `HCPA-1`: `holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe` (`HCPA-1a`),

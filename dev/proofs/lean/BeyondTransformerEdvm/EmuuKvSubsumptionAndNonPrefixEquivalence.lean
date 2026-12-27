@@ -8,7 +8,7 @@ import BeyondTransformerEdvm.PreemptiveMicroQuantumAndOpenEvolution
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Priority 11 Deep-Dive (`RFC-0021` & `31.10`, Calibration Delta `Δ9`):
+Beyond-Transformer EDVM Formal Law (`RFC-0021` & `31.10`):
 Unified `EMUU-KV` Zero-Pointer Columnar Subsumption, Position-Decoupled Non-Prefix
 Canonical Clause Equivalence & Split-Merkle Delta-Cut Migration:
   1. `EMSUB-1`: `emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph` (`EMSUB-1a`)

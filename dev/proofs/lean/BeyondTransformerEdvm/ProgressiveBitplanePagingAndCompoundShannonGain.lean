@@ -7,7 +7,7 @@ import LeanPoo.Verification.AlgorithmicRefutation
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Beyond-Transformer EDVM Deep-Dive Topic H (`RFC-0016`, Calibration Deltas `Δ5` & `Δ6`):
+Beyond-Transformer EDVM Formal Law (`RFC-0016`):
 CEGAR Progressive MSB-First Bitplane Paging (`TMBP-1`, refuting static `INT2/INT4` needle flip
 `TMBP-F2a`), Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain Law (`TMBP-2a`), and
 Global Conformal Risk Ledger Conservation (`TMBP-2b`, refuting unbudgeted per-stage drift `TMBP-F2b`)

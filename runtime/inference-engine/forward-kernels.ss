@@ -20,7 +20,9 @@
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index
                  vocab-quotient-index? vocab-quotient-build-index
                  vocab-quotient-eval-exact-argmax!
-                 vocab-quotient-step-result-winner-id)
+                 vocab-quotient-step-result-winner-id
+                 vocab-quotient-step-result-dram-bytes-read
+                 vocab-quotient-step-result-full-lmhead-bytes)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/edvm/forward-manifold
@@ -693,18 +695,29 @@
       (begin
         (rmsnorm-f32! x 0 (model-prop m 'rms-final) 0 xb 0 hdim 1e-5)
         (let* ((vq-idx    (model-prop m 'vocab-quotient-index #f))
-               (unmasked? (or (not mask-or-u64)
-                              (and (integer? mask-or-u64) (<= mask-or-u64 0)))))
-          ;; `SEEC-2`: Under unmasked greedy decode (`!want-logits? ∧ unmasked?`),
+               (fcap      (model-final-logit-softcap m))
+               (unmasked? (and (not (vocab-bitset? mask-or-u64))
+                               (not (and (integer? mask-or-u64) (> mask-or-u64 0))))))
+          ;; Under unmasked greedy decode (`!want-logits? ∧ unmasked?`),
           ;; strictly increasing logit softcap preserves exact `0-ULP` argmax order,
           ;; allowing `vocab-quotient-eval-exact-argmax!` to prune cold vocab rows.
           ;; Strictly fail-closed to dense `matvec-f32!` on ANY grammar mask or `want-logits?`.
           (if (and (vocab-quotient-index? vq-idx) (not want-logits?) unmasked?)
-            (let ((qr (vocab-quotient-eval-exact-argmax! vq-idx (model-prop m 'lm-head) xb)))
-              (values (vocab-quotient-step-result-winner-id qr) #f 0))
-            (let* ((logits (make-f32vector vsz 0.0))
-                   (fcap   (model-final-logit-softcap m)))
+            (let* ((vq-res  (vocab-quotient-eval-exact-argmax! vq-idx (model-prop m 'lm-head) xb))
+                   (tok-out (fxmax 0 (vocab-quotient-step-result-winner-id vq-res))))
+              (model-set-prop! m 'vq-dram-bytes-read
+                               (+ (model-prop m 'vq-dram-bytes-read 0)
+                                  (vocab-quotient-step-result-dram-bytes-read vq-res)))
+              (model-set-prop! m 'vq-full-lmhead-bytes
+                               (+ (model-prop m 'vq-full-lmhead-bytes 0)
+                                  (vocab-quotient-step-result-full-lmhead-bytes vq-res)))
+              (values tok-out #f 0))
+            (let ((logits (make-f32vector vsz 0.0)))
               (matvec-f32! (model-prop m 'lm-head) xb logits vsz hdim)
+              (when (vocab-quotient-index? vq-idx)
+                (let ((full-b (* vsz hdim 4)))
+                  (model-set-prop! m 'vq-dram-bytes-read (+ (model-prop m 'vq-dram-bytes-read 0) full-b))
+                  (model-set-prop! m 'vq-full-lmhead-bytes (+ (model-prop m 'vq-full-lmhead-bytes 0) full-b))))
               (when (fl> fcap 0.0)
                 (let lp ((i 0))
                   (when (fx< i vsz)
@@ -737,7 +750,6 @@
                           (let ((a (argmax-f32 logits 0 vsz)))
                             (if (fx>= a 0) a 0))))))
                 (values tok-out logits fnv)))))))))
-
 (def (model-vocab-quotient-index m)
   (and (model-instance? m) (model-prop m 'vocab-quotient-index #f)))
 

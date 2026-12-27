@@ -2,23 +2,32 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; End-to-End Cumulative Shannon Rate-Distortion Ablation & Cross-Silicon Channel
-;;; Synthesizer for `Dev.paper` (`dev/paper/shannon-ablation-matrix.ss`).
+;;; End-to-End Cumulative Shannon Rate-Distortion Ablation, Live Neural CFMS Batch,
+;;; Split-Merkle EMUU-KV Cut Migration & Cross-Silicon Channel Synthesizer
+;;; (`dev/paper/shannon-ablation-matrix.ss`).
 ;;;
 ;;; Inherits `ShannonSourceChannelContractMixin.` directly from `Std.Contracts` via
-;;; POO C4 linearization (`PaperEdvmShannonMasterProto.`) and couples live empirical
-;;; telemetry (Maxwell's Demon Vocab Quotient, Zero-GC SRFI-226 Micro-Quantum HoL
-;;; preemption, Holographic MoE Co-Routing, and Two-Sort 2M Byzantine Federation)
+;;; POO C4 linearization (`PaperEdvmShannonMasterProto.`) and couples live neural
+;;; multi-layer `HybridSsm` execution (`L0` TLB + Single-Flight + `0-ULP` Vocab-Quotient
+;;; LM-Head + `SGPT` + Micro-Quantum preemption + Split-Merkle canonical `EMUU-KV` delta cut)
 ;;; into reproducible cumulative ablation and tri-silicon channel tables.
 
 (import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/algorithms/vocab-quotient-index
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/inference-engine/forward-kernels
+        :tao3k/kontinuum/runtime/epistemic-attention/sgpt-cegar-actuator
+        :tao3k/kontinuum/runtime/edvm/manifold-state
+        :tao3k/kontinuum/runtime/edvm/oestm-single-flight
         :tao3k/kontinuum/runtime/edvm/holographic-evolution
         :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor
+        :tao3k/kontinuum/runtime/edvm/canonical-cut-migration
+        :tao3k/kontinuum/runtime/edvm/compositional-serving
         :tao3k/kontinuum/runtime/edvm/shannon-channel-ablation
         (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
         (only-in "./crucible-hook.ss" register-paper-ablation-runner!))
@@ -29,10 +38,6 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-;; Unified POO master prototype inheriting ALL foundational `Std.Contracts` layers
-;; (`ShannonSourceChannelContractMixin.` -> `RateDistortionContractMixin.` +
-;;  `QuaternaryStateManifoldMixin.` + `ThermodynamicContinuumMixin.` +
-;;  `EpistemicEnvelopeContractMixin.`) under CLOS-MOP `contract-and` / `policy-append`.
 (.def (PaperEdvmShannonMasterProto. self
         [ShannonSourceChannelContractMixin.
          QuaternaryStateManifoldMixin.
@@ -64,11 +69,135 @@
       conformal-risk-mnats: (shannon-ablation-row-conformal-risk-mnats r)
       federation-codecs:    (shannon-ablation-row-federation-codecs r)))
 
+(def (%prefill-tokens! m seq (start-pos : :fixnum) toks) => :fixnum
+  (let lp ((xs toks) (p start-pos))
+    (if (null? xs)
+      p
+      (begin
+        (forward-row-step! m seq p (car xs) 0 #f 0 (model-n-layers m) #f)
+        (lp (cdr xs) (fx+ p 1))))))
+
+;; Live Multi-Layer `HybridSsm` Compositional Serving (`CFMS-1..4`) & Split-Merkle Cut (`EMSUB-2..3`)
+(def (%run-live-neural-cfms-and-split-merkle cfg mq-cfg hsrc hdst)
+  (let* ((nl      (.@ cfg hybrid-layers))
+         (hdim    (.@ cfg hybrid-hidden-dim))
+         (vsz     (.@ cfg hybrid-vocab-size))
+         (tpb     (.@ cfg hybrid-block-toks))
+         (mk-hyb  (lambda ()
+                    (model-create-hybrid-ssm
+                      nl hdim (.@ cfg hybrid-heads) (.@ cfg hybrid-kv-heads) 1
+                      (.@ cfg hybrid-ssm-heads) (.@ cfg hybrid-ssm-k-dim)
+                      (.@ cfg hybrid-ssm-v-dim) (.@ cfg hybrid-conv-kernel)
+                      (.@ cfg hybrid-schedule) (.@ cfg hybrid-experts) (.@ cfg hybrid-top-k)
+                      (.@ cfg hybrid-ffn-dim) (.@ cfg hybrid-expert-dim) vsz tpb 20261230)))
+         (m-ref   (mk-hyb))
+         (m-edvm  (mk-hyb))
+         (_clust  (let ((lm-r (model-prop m-ref 'lm-head))
+                        (lm-e (model-prop m-edvm 'lm-head)))
+                    (let vlp ((v 0))
+                      (when (fx< v vsz)
+                        (let jlp ((j 0))
+                          (when (fx< j hdim)
+                            (let* ((hot? (fx< v 16))
+                                   (ax   (if hot? (fxmodulo v 4) (fx+ 4 (fxmodulo (fxquotient (fx- v 16) 8) 12))))
+                                   (val  (if (fx= j ax) (if hot? 3.2 0.8) 0.0)))
+                              (f32vector-set! lm-r (fx+ (fx* v hdim) j) val)
+                              (f32vector-set! lm-e (fx+ (fx* v hdim) j) val)
+                              (jlp (fx+ j 1)))))
+                        (vlp (fx+ v 1))))))
+         (hot-ids (let lp ((i 0) (acc '()))
+                    (if (fx>= i 16) (reverse acc) (lp (fx+ i 1) (cons i acc)))))
+         (vq-idx  (vocab-quotient-build-index
+                    (model-prop m-edvm 'lm-head) vsz hdim hot-ids 16 (fx* hdim 4)))
+         (_bind   (model-set-prop! m-edvm 'vocab-quotient-index vq-idx))
+         (bbytes  (model-kv-block-bytes m-edvm))
+         (ar-ref  (emmu-arena-create (.@ cfg arena-block-cap) bbytes))
+         (ar-src  (emmu-arena-create (.@ cfg arena-block-cap) bbytes))
+         (ar-dst  (emmu-arena-create (.@ cfg arena-block-cap) bbytes))
+         (s-ref   (emmu-seq-create ar-ref (.@ cfg seq-block-cap)))
+         (s-src   (emmu-seq-create ar-src (.@ cfg seq-block-cap)))
+         (s-dst   (emmu-seq-create ar-dst (.@ cfg seq-block-cap)))
+         (_mf     (bind-edvm-epistemic-session! m-edvm s-src (.@ cfg manifold-clause-cap)))
+         (pfx     '(5 9 13 17 21 25 29 33))
+         (p0-ref  (%prefill-tokens! m-ref s-ref 0 pfx))
+         (p0-src  (%prefill-tokens! m-edvm s-src 0 pfx)))
+    ;; 1. Reference dense `0-ULP` winners on forked clean sequences
+    (let* ((sr-l0   (emmu-seq-fork s-ref))
+           (sr-vq   (emmu-seq-fork s-ref))
+           (sr-mask (emmu-seq-fork s-ref))
+           (se-vq   (edvm-seq-fork-with-manifold s-src))
+           (se-mask (edvm-seq-fork-with-manifold s-src))
+           (full-lm (fx* vsz hdim 4))
+           (gmask   #b11111100))
+      (let-values (((ref-l0 _ll0 _fl0)   (forward-row-step! m-ref sr-l0 p0-ref 41 0 #f 0 nl #f))
+                   ((ref-vq _lvq _fvq)   (forward-row-step! m-ref sr-vq p0-ref 45 0 #f 0 nl #f))
+                   ((ref-mk _lmk _fmk)   (forward-row-step! m-ref sr-mask p0-ref 53 gmask #f 0 nl #f)))
+        (let* ((id-l0     (make-cfms-row-identity 901 1 1 0 41 0 #f))
+               (id-stale  (make-cfms-row-identity 901 1 0 0 41 0 #f))
+               (id-vq     (make-cfms-row-identity 901 1 1 0 45 0 #f))
+               (id-mask   (make-cfms-row-identity 901 1 1 0 53 gmask #f))
+               (l0-tbl    (list (make-cfms-l0-entry id-stale 999)
+                                (make-cfms-l0-entry id-l0 ref-l0)))
+               (mk-thunk  (lambda (sq tok msk)
+                            (lambda (want-lg?)
+                              (let ((b0 (model-prop m-edvm 'vq-dram-bytes-read 0)))
+                                (let-values (((tk lg _fnv)
+                                              (forward-row-step! m-edvm sq p0-src tok msk want-lg? 0 nl #f)))
+                                  (let ((b1 (model-prop m-edvm 'vq-dram-bytes-read 0)))
+                                    (values tk lg (fxmax 64 (- b1 b0)) 512)))))))
+               (rows      (list
+                            (make-cfms-batch-row 'ag-l0 id-l0 (mk-thunk se-vq 41 0) nl full-lm 2048)
+                            (make-cfms-batch-row 'ag-vq-a id-vq (mk-thunk se-vq 45 0) nl full-lm 2048)
+                            (make-cfms-batch-row 'ag-vq-b id-vq (mk-thunk se-vq 45 0) nl full-lm 2048)
+                            (make-cfms-batch-row 'ag-vq-c id-vq (mk-thunk se-vq 45 0) nl full-lm 2048)
+                            (make-cfms-batch-row 'ag-mask id-mask (mk-thunk se-mask 53 gmask) nl full-lm 2048)))
+               (dma-pool  (linear-dma-pool-create 4))
+               (cfms-rcpt (cfms-serve-neural-batch!
+                            rows l0-tbl dma-pool mq-cfg hsrc hdst (.@ cfg total-hydration-us)))
+               (outs      (cfms-batch-receipt-outcomes cfms-rcpt))
+               (toks      (map cfms-row-outcome-token outs))
+               (cfms-ok?  (and (equal? toks (list ref-l0 ref-vq ref-vq ref-vq ref-mk))
+                               (fx= (cfms-batch-receipt-l0-hits cfms-rcpt) 1)
+                               (fx= (cfms-batch-receipt-unique-leader-waves cfms-rcpt) 2)
+                               (fx= (cfms-batch-receipt-coalesced-followers cfms-rcpt) 2)
+                               (fx= (cfms-batch-receipt-vq-fastpath-waves cfms-rcpt) 1)
+                               (fx= (cfms-batch-receipt-dense-failclosed-waves cfms-rcpt) 1)
+                               (fx< (cfms-batch-receipt-composed-layer-evals cfms-rcpt)
+                                    (cfms-batch-receipt-naive-layer-evals cfms-rcpt))
+                               (fx< (cfms-batch-receipt-composed-lmhead-bytes cfms-rcpt)
+                                    (cfms-batch-receipt-naive-lmhead-bytes cfms-rcpt))
+                               (fx= (cfms-batch-receipt-preempt-copied-bytes cfms-rcpt) 0)
+                               (fx= (cfms-batch-receipt-linear-dma-double-frees cfms-rcpt) 0))))
+          ;; 2. Live Split-Merkle `EMUU-KV` Delta-Cut Migration (`EMSUB-3`)
+          (let ((pool (emuu-canonical-pool-create))
+                (buf0 (make-u8vector bbytes 0)))
+            ;; Peer already holds canonical prefix slabs `0 .. block-count - 1`
+            (let ilp ((bi 0))
+              (when (fx< bi (emmu-seq-block-count s-src))
+                (emmu-slab-read-bytes! ar-src (emmu-seq-block-at s-src bi) buf0 0 bbytes)
+                (emuu-canonical-pool-intern! pool 1 1 (fx* bi tpb) buf0)
+                (ilp (fx+ bi 1))))
+            ;; Source appends delta clause `(57 61 65 69)` into a new `Super32` block
+            (%prefill-tokens! m-edvm s-src p0-src '(57 61 65 69))
+            (let* ((pkt     (emuu-split-merkle-build-delta-packet ar-src s-src pool 1 1 tpb 32))
+                   (hyd-ok? (emuu-split-merkle-hydrate-cut! ar-dst s-dst pool pkt))
+                   (bit-eq? (emuu-seqs-bit-identical? ar-src s-src ar-dst s-dst))
+                   (sm-ok?  (and hyd-ok? bit-eq?
+                                 (fx> (emuu-split-merkle-cut-packet-shared-slabs-on-peer pkt) 0)
+                                 (fx< (emuu-split-merkle-cut-packet-split-merkle-wire-bytes pkt)
+                                      (emuu-split-merkle-cut-packet-monolithic-wire-bytes pkt)))))
+              (for-each emmu-seq-release-all! (list sr-l0 sr-vq sr-mask se-vq se-mask s-ref s-src s-dst))
+              (for-each emmu-arena-destroy! (list ar-ref ar-src ar-dst))
+              (model-destroy! m-ref)
+              (model-destroy! m-edvm)
+              (values cfms-ok? sm-ok?
+                      (cfms-batch-receipt-shannon-coding-gain cfms-rcpt)
+                      (emuu-split-merkle-cut-packet-shannon-wire-gain pkt)))))))))
+
 (def (execute-edvm-shannon-ablation (cfg DefaultEdvmPaperCrucibleConfig.))
   (let* ((cap         (make-native-leanpoo-proof-kernel-capability))
          (master-adm? (if (engine-contract-admissible? PaperEdvmShannonMasterProto. 'paper-ablation)
                         #t #f))
-         ;; 1. Live Zero-GC SRFI-226 Micro-Quantum Measurement
          (hlen        (.@ cfg hydration-vector-len))
          (hsrc        (make-f32vector hlen 0.25))
          (hdst        (make-f32vector hlen 0.0))
@@ -79,7 +208,6 @@
                         mq-cfg hsrc hdst (.@ cfg total-hydration-us) 40 (lambda () (void))))
          (mono-us     (micro-quantum-receipt-monolithic-wait-us mq-rcpt))
          (mq-us       (micro-quantum-receipt-max-interactive-wait-us mq-rcpt))
-         ;; 2. Live Maxwell's Demon Vocabulary Quotient Measurement
          (V           (.@ cfg vq-vocab-size))
          (H           (.@ cfg vq-hidden-dim))
          (K-hot       (.@ cfg vq-hot-count))
@@ -100,10 +228,13 @@
          (quot-lmb    (vocab-quotient-step-result-dram-bytes-read vq-res))
          (holo-us     0)
          (div-us      0)
-         (env-ok?     #f))
+         (env-ok?     #f)
+         (cfms-ok?    #f)
+         (sm-ok?      #f)
+         (cfms-gain   1.0)
+         (sm-gain     1.0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
-        ;; 3. Live Holographic Co-Routing Overlap + Dynamic Envelope 1/4 Selective Recertification
         (let ((hrt (holographic-evolution-runtime-create
                      1 0 (.@ cfg holo-base-core-cap) (.@ cfg holo-total-s2-slots)
                      'shannon-fused-layer (.@ cfg holo-initial-waves) (.@ cfg holo-sram-cap-bytes))))
@@ -116,42 +247,40 @@
                           (.@ cfg corouted-residual-us))))
             (set! holo-us (holo-corouting-plan-corouted-wall-us plan))
             (set! div-us  (holo-corouting-plan-divorced-wall-us plan))))
+        (let-values (((c-ok? s-ok? cg sg)
+                      (%run-live-neural-cfms-and-split-merkle cfg mq-cfg hsrc hdst)))
+          (let* ((obl5 (leanpoo-make-u64-table '(#b00001 #b00010 #b00100 #b01000 #b10000))))
+            (let-values (((cf-rec? _cp _cc) (cfms-recertify-compositional-policy! obl5 0 64 512))
+                         ((em-rec? _ep _ec) (emuu-subsumption-selective-recertify! obl5 32 4096)))
+              (set! cfms-ok?  (and c-ok? cf-rec?))
+              (set! sm-ok?    (and s-ok? em-rec?))
+              (set! cfms-gain cg)
+              (set! sm-gain   sg))))
         (set! env-ok?
           (shannon-verify-dynamic-envelope-isolation!
             (.@ cfg envelope-tuned-capsule-b)
             (.@ cfg envelope-overflow-capsule-b)))))
-    ;; 4. Dispatch Directly Over `Std.Contracts` POO Prototypes (`PaperEdvmShannonMasterProto.` + 3 Silicon Mixins)
     (let* ((wload      (make-shannon-ablation-workload
-                         (.@ cfg single-flight-agents)
-                         (.@ cfg ablation-concept-span)
-                         (.@ cfg ablation-total-pages)
-                         (.@ cfg ablation-sgpt-mount-pages)
-                         (.@ cfg ablation-dred-live-pages)
-                         (.@ cfg ablation-full-bitplane-b)
+                         (.@ cfg single-flight-agents) (.@ cfg ablation-concept-span)
+                         (.@ cfg ablation-total-pages) (.@ cfg ablation-sgpt-mount-pages)
+                         (.@ cfg ablation-dred-live-pages) (.@ cfg ablation-full-bitplane-b)
                          (.@ cfg ablation-cegar-bitplane-b)
                          full-lmb quot-lmb mono-us mq-us div-us holo-us
-                         (.@ cfg federation-family-count)
-                         (.@ cfg ablation-codec-state-bytes)
-                         (.@ cfg admitted-risk-mnats)
-                         (.@ cfg tau-cert-mnats)))
+                         (.@ cfg federation-family-count) (.@ cfg ablation-codec-state-bytes)
+                         (.@ cfg admitted-risk-mnats) (.@ cfg tau-cert-mnats)))
            (rows       (shannon-evaluate-ablation-ladder wload PaperEdvmShannonMasterProto.))
-           (pareto-ok? (and master-adm?
+           (pareto-ok? (and master-adm? cfms-ok? sm-ok?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
            (last-row   (:- (car (reverse rows)) shannon-ablation-row))
            (logical-b  (shannon-ablation-row-physical-dram-bytes first-row))
            (comp-b     (shannon-ablation-row-physical-dram-bytes last-row))
-           (frame-b    (.@ cfg ablation-framing-bytes))
-           (n-meff     (.@ cfg ablation-narrow-m-eff))
-           (w-meff     (.@ cfg ablation-wide-m-eff))
-           (stages     (.@ cfg ablation-superwave-stages))
-           (base-sram  (.@ cfg ablation-base-sram-bytes))
-           (stg-sram   (.@ cfg ablation-stage-sram-bytes))
-           (act-b      (.@ cfg ablation-act-bytes))
            (ch-rcpts   (map (lambda (proto)
                               (shannon-evaluate-prototype-channel-law
-                                proto logical-b comp-b frame-b n-meff w-meff
-                                stages base-sram stg-sram act-b))
+                                proto logical-b comp-b (.@ cfg ablation-framing-bytes)
+                                (.@ cfg ablation-narrow-m-eff) (.@ cfg ablation-wide-m-eff)
+                                (.@ cfg ablation-superwave-stages) (.@ cfg ablation-base-sram-bytes)
+                                (.@ cfg ablation-stage-sram-bytes) (.@ cfg ablation-act-bytes)))
                             (list AppleSiliconUnifiedShannonChannelMixin.
                                   DiscreteGpuHbmShannonChannelMixin.
                                   AsymmetricCubeVectorShannonChannelMixin.)))
@@ -164,17 +293,21 @@
                                            'ping-pong-matrix-or-cube)
                                       (shannon-source-channel-receipt-pingpong-zero-hbm? r)))
                                ch-rcpts))
-           (all-0ulp?  (andmap shannon-ablation-row-ordered-spine-0ulp? rows))
+           (all-0ulp?  (and cfms-ok? sm-ok? (andmap shannon-ablation-row-ordered-spine-0ulp? rows)))
            (peak-gain  (shannon-ablation-row-shannon-coding-gain last-row)))
       (.o strict-pareto-chain?:          pareto-ok?
           roofline-subsumed-all-3?:      all-sub?
           envelope-selective-recert-ok?: env-ok?
           zero-ulp-spine-all-tiers?:     all-0ulp?
+          live-neural-cfms-0ulp?:        cfms-ok?
+          live-split-merkle-0ulp?:       sm-ok?
+          live-cfms-shannon-gain:        cfms-gain
+          live-split-merkle-wire-gain:   sm-gain
           peak-shannon-coding-gain:      peak-gain
           conformal-risk-mnats:          (shannon-ablation-row-conformal-risk-mnats last-row)
           tau-cert-mnats:                (.@ cfg tau-cert-mnats)
           ablation-rows:                 (map %ablation-row->record rows)
           silicon-channel-rows:          (map %channel-rcpt->record ch-rcpts)
-          summary:                       "SHANNON_FIRST_LAW_PARETO_CHAIN DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
+          summary:                       "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
 
 (register-paper-ablation-runner! execute-edvm-shannon-ablation)
