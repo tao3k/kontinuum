@@ -53,7 +53,13 @@
   multi-horizon-jepa-step-admissible?
   multi-horizon-jepa-rollout-dram-bytes
   token-tree-mcts-rollout-dram-bytes
-  jepa-variational-step-free-energy-milli)
+  jepa-variational-step-free-energy-milli
+  hierarchical-jepa-two-scale-dram-bytes
+  flat-single-scale-rollout-dram-bytes
+  hierarchical-jepa-reanchored-peak-drift-milli
+  flat-open-loop-peak-drift-milli
+  cone-isolated-world-plasticity-admissible?
+  universal-subgoal-capsule-admissible?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -279,6 +285,68 @@
             (fxquotient (fx* (fxmax 0 step-risk-mnats) (fxmax 0 risk-weight-milli)) 1000))
        (fxquotient (fx* (fxmax 0 info-gain-milli) (fxmax 0 info-weight-milli)) 1000)))
 
+(def (hierarchical-jepa-two-scale-dram-bytes
+       (macro-waves : :fixnum)
+       (micro-waves : :fixnum)
+       (macro-horizon : :fixnum)
+       (micro-horizon : :fixnum)
+       (predictor-bytes : :fixnum)) => :fixnum
+  (fx* (fx+ (fx* (fxmax 0 macro-waves) (fxmax 0 macro-horizon))
+            (fx* (fxmax 0 micro-waves) (fxmax 0 micro-horizon)))
+       (fxmax 0 predictor-bytes)))
+
+(def (flat-single-scale-rollout-dram-bytes
+       (flat-waves : :fixnum)
+       (macro-horizon : :fixnum)
+       (micro-horizon : :fixnum)
+       (predictor-bytes : :fixnum)) => :fixnum
+  (fx* (fxmax 0 flat-waves)
+       (fx* (fxmax 0 macro-horizon)
+            (fx* (fxmax 0 micro-horizon) (fxmax 0 predictor-bytes)))))
+
+(def (hierarchical-jepa-reanchored-peak-drift-milli
+       (macro-horizon : :fixnum)
+       (micro-horizon : :fixnum)
+       (macro-lipschitz-milli : :fixnum)
+       (micro-lipschitz-milli : :fixnum)) => :fixnum
+  (fxmax (fx* (fxmax 0 macro-horizon) (fxmax 0 macro-lipschitz-milli))
+         (fx* (fxmax 0 micro-horizon) (fxmax 0 micro-lipschitz-milli))))
+
+(def (flat-open-loop-peak-drift-milli
+       (macro-horizon : :fixnum)
+       (micro-horizon : :fixnum)
+       (micro-lipschitz-milli : :fixnum)) => :fixnum
+  (fx* (fx* (fxmax 0 macro-horizon) (fxmax 0 micro-horizon))
+       (fxmax 0 micro-lipschitz-milli)))
+
+(def (cone-isolated-world-plasticity-admissible?
+       (cone-active? : :boolean)
+       (ascent-tainted? : :boolean)
+       (step-risk-mnats : :fixnum)
+       (tau-cert-mnats : :fixnum)
+       (next-norm-sq : :fixnum)
+       (trust-radius-sq : :fixnum)) => :boolean
+  (and cone-active?
+       (not ascent-tainted?)
+       (fx>= step-risk-mnats 0)
+       (fx<= step-risk-mnats tau-cert-mnats)
+       (fx>= next-norm-sq 0)
+       (fx<= next-norm-sq trust-radius-sq)))
+
+(def (universal-subgoal-capsule-admissible?
+       (capsule-bytes : :fixnum)
+       (bucket-ceiling-bytes : :fixnum)
+       (ascent-tainted? : :boolean)
+       (dred-retracted? : :boolean)
+       (risk-mnats : :fixnum)
+       (tau-cert-mnats : :fixnum)) => :boolean
+  (and (fx> capsule-bytes 0)
+       (fx<= capsule-bytes bucket-ceiling-bytes)
+       (not ascent-tainted?)
+       (not dred-retracted?)
+       (fx>= risk-mnats 0)
+       (fx<= risk-mnats tau-cert-mnats)))
+
 ;; ── 2. Pluggable Trained JEPA Cartridge Prototype & Unified World Mixin ─────
 
 (.def (TrainedJepaCartridgeProto. self [ContractProtocolMixin.])
@@ -397,7 +465,10 @@
         neuro-symbolic-discontinuity-zero-ulp-closure
         duplex-fwht-differential-ingress
         srfi-preemptive-provenance-actuation-firewall
-        dual-mode-spine-or-cartridge-jepa-kernel))))
+        dual-mode-spine-or-cartridge-jepa-kernel
+        hierarchical-two-timescale-jepa-rollout
+        cone-isolated-online-world-plasticity
+        universal-fwht-subgoal-capsule-transfer))))
 
 (force-object TrainedJepaCartridgeProto.)
 (force-object JointEmbeddingWorldContractMixin.)

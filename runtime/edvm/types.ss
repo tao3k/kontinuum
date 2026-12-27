@@ -364,7 +364,14 @@
                edvm-matrix-frobenius-sq-err:                [BeyondTransformerProcedureType]
                edvm-run-concurrent-async-eora-refinement!:  [BeyondTransformerProcedureType]
                edvm-run-federated-split-merkle-and-byzantine-handoff!: [BeyondTransformerProcedureType]
-               edvm-recertify-federated-refinement-policy!: [BeyondTransformerProcedureType])
+               edvm-recertify-federated-refinement-policy!: [BeyondTransformerProcedureType]
+               EdvmJepaActorLookaheadMeshProto.:            [EdvmProtoObjectType]
+               jepa-actor-mesh-metrics:                     [BeyondTransformerProcedureType]
+               reset-jepa-actor-mesh-metrics!:              [BeyondTransformerProcedureType]
+               make-jepa-actor-epistemic-task-spec:         [BeyondTransformerProcedureType]
+               edvm-run-jepa-actor-quotient-mesh!:          [BeyondTransformerProcedureType]
+               edvm-verify-jepa-actor-mesh-vs-serial-0ulp!: [BeyondTransformerProcedureType]
+               edvm-stage-hjepa-moe-lookahead-and-step!:    [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

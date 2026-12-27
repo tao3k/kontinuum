@@ -42,6 +42,9 @@
   (struct-out jepa-plan-trajectory-score)
   (struct-out jepa-multi-horizon-plan-receipt)
   (struct-out jepa-duplex-session)
+  (struct-out jepa-world-plasticity-receipt)
+  (struct-out jepa-hierarchical-plan-receipt)
+  (struct-out jepa-universal-subgoal-capsule)
   JepaProtoObjectType
   JepaProcedureType
   JepaScopeType)
@@ -308,6 +311,58 @@
   final: #t
   id: tao3k/kontinuum/runtime/jepa#jepa-duplex-session)
 
+(defstruct jepa-world-plasticity-receipt
+  ((adapted?              : :boolean)
+   (status                : :symbol)
+   (cone-id               : :fixnum)
+   (pre-error-milli       : :fixnum)
+   (post-error-milli      : :fixnum)
+   (contraction-milli     : :fixnum)
+   (accumulated-q         : :fixnum)
+   (plasticity-epoch      : :fixnum)
+   (taint-blocked?        : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-world-plasticity-receipt)
+
+(defstruct jepa-hierarchical-plan-receipt
+  ((winning-macro-plan-id    : :t)
+   (winning-micro-plan-id    : :t)
+   (macro-certified-horizon  : :fixnum)
+   (micro-certified-horizon  : :fixnum)
+   (certified-waypoint       : :f32vector)
+   (macro-receipt            : jepa-multi-horizon-plan-receipt)
+   (micro-receipt            : jepa-multi-horizon-plan-receipt)
+   (predicted-clause-ids     : :list)
+   (corouting-plan           : :t)
+   (hjepa-dram-bytes         : :fixnum)
+   (flat-rollout-dram-bytes  : :fixnum)
+   (token-tree-dram-bytes    : :fixnum)
+   (reanchored-drift-milli   : :fixnum)
+   (flat-open-drift-milli    : :fixnum)
+   (surface-lmhead-sweeps    : :fixnum)
+   (shannon-hierarchy-gain   : :flonum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-hierarchical-plan-receipt)
+
+(defstruct jepa-universal-subgoal-capsule
+  ((capsule-id              : :symbol)
+   (source-arch-family      : :symbol)
+   (source-hidden-dim       : :fixnum)
+   (waypoint-fwht-lanes     : :vector)
+   (recommended-action-code : :fixnum)
+   (macro-certified-horizon : :fixnum)
+   (micro-certified-horizon : :fixnum)
+   (premise-clause-id       : :fixnum)
+   (plasticity-epoch        : :fixnum)
+   (dred-epoch              : :fixnum)
+   (conformal-risk-mnats    : :fixnum)
+   (wire-bytes              : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/jepa#jepa-universal-subgoal-capsule)
+
 (define-type (JepaProtoObjectType @ Type.)
   .element?: object?)
 
@@ -363,6 +418,13 @@
                jepa-session-reject-approval!:              [JepaProcedureType]
                jepa-session-has-pending-approval?:         [JepaProcedureType]
                jepa-session-stationary-frame?:             [JepaProcedureType]
-               jepa-session-l0-morphism-warm?:             [JepaProcedureType])
+               jepa-session-l0-morphism-warm?:             [JepaProcedureType]
+               jepa-world-compute-universal-fwht-lanes:    [JepaProcedureType]
+               jepa-adapt-world-predictor-cone!:           [JepaProcedureType]
+               jepa-consolidate-world-predictor-cone!:     [JepaProcedureType]
+               jepa-plan-hierarchical-actions!:            [JepaProcedureType]
+               jepa-export-universal-subgoal-capsule:      [JepaProcedureType]
+               jepa-import-universal-subgoal-capsule!:     [JepaProcedureType]
+               jepa-lookup-universal-subgoal-capsule:      [JepaProcedureType])
        identity: 'jepa/scope
        sealed: #t))

@@ -15,12 +15,15 @@
 ;;; Strictly ZERO C/FFI imports, ZERO raw OS mutexes.
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
+                 si-plasticity-fork-cone!)
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
         :tao3k/kontinuum/runtime/jepa/selective-discharge
         :tao3k/kontinuum/runtime/jepa/duplex-provenance
         :tao3k/kontinuum/runtime/jepa/action-rollout-planner
         :tao3k/kontinuum/runtime/jepa/duplex-session
+        :tao3k/kontinuum/runtime/jepa/hierarchical-plastic-world
         :tao3k/kontinuum/runtime/jepa/interface
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
                  GerbilParserJepaSynthesizerPort.))
@@ -238,76 +241,116 @@
              (hash-put! meta "gpu_wakes" 0)
              (values "" "stationary_skip" 0 0
                      (jepa-differential-frame-receipt-dense-frame-bytes fr) meta))
-           (let* ((anc   (%list->f32vec (%hget jd "anchor_latent") 16 0.25))
-                  (cur   (%list->f32vec (%hget jd "current_latent") (f32vector-length anc) 0.25))
-                  (cands (%parse-candidate-plans (%hget jd "candidate_plans")))
-                  (prcpt (if (pair? cands)
-                           (let ((goal (%list->f32vec (%hget jd "goal_latent") (f32vector-length anc) 0.5)))
-                             (jepa-plan-multi-horizon-actions! rt cur goal cands))
-                           #f)))
-             (when prcpt
-               (hash-put! meta "winning_plan_id"
-                          (let ((w (jepa-multi-horizon-plan-receipt-winning-plan-id prcpt)))
-                            (if (symbol? w) (symbol->string w) "")))
-               (hash-put! meta "certified_horizon"
-                          (jepa-multi-horizon-plan-receipt-winning-certified-horizon prcpt))
-               (hash-put! meta "planning_dram_gain"
-                          (jepa-multi-horizon-plan-receipt-shannon-planning-gain prcpt))
-               (hash-put! meta "planning_lmhead_sweeps"
-                          (jepa-multi-horizon-plan-receipt-surface-lmhead-sweeps prcpt)))
-             (let ((act-obj (%hget jd "actuation")))
-               (if (hash-table? act-obj)
-                 (let* ((ap   (%resolve-action-proto (%hget act-obj "action_sort" "click-desktop-target")))
-                        (prv  (%resolve-prov-sym (%hget act-obj "driver_provenance" "authenticated-user-intent")))
-                        (gr?  (eq? (%hget act-obj "explicit_user_grant") #t))
-                        (cid  (let ((v (%hget act-obj "clause_id" 0))) (if (fixnum? v) v 0)))
-                        (ptxt (let ((v (%hget act-obj "payload_text" "{\"status\":\"actuated\"}")))
-                                (if (string? v) v "{\"status\":\"actuated\"}"))))
-                   (let-values (((ar aid)
-                                 (jepa-session-park-or-dispatch-action!
-                                   sess ap prv (lambda () ptxt)
-                                   explicit-user-grant?: gr? clause-id: cid)))
-                     (hash-put! meta "multi_hop_taint" (jepa-actuation-receipt-multi-hop-taint? ar))
-                     (case (jepa-actuation-receipt-status ar)
-                       ((suspended-for-user-approval)
-                        (hash-put! meta "turn_mode" "suspended-for-user-approval")
-                        (hash-put! meta "approval_id" (or aid ""))
-                        (hash-put! meta "unauthorized_side_effects" 0)
-                        (values "" "suspended_for_user_approval" 0 0 0 meta))
-                       ((executed)
-                        (hash-put! meta "turn_mode"
-                                   (symbol->string (jepa-actuation-receipt-discharge-mode ar)))
-                        (hash-put! meta "lmhead_sweeps" (jepa-actuation-receipt-lmhead-sweeps ar))
-                        (let ((out (jepa-actuation-receipt-payload-or-susp ar)))
-                          (values (if (string? out) out ptxt) "stop"
-                                  1 (jepa-actuation-receipt-dram-bytes ar) 32768 meta)))
-                       (else
-                        (hash-put! meta "turn_mode" (symbol->string (jepa-actuation-receipt-status ar)))
-                        (values "" "rejected_provenance_or_risk" 0 0 0 meta)))))
-                 (let* ((wkey-raw (%hget jd "workflow_key" "default-jepa-workflow"))
-                        (wkey     (if (string? wkey-raw) wkey-raw "default-jepa-workflow"))
-                        (flipped? (eq? (%hget jd "ascent_constraint_flipped") #t))
-                        (seed-txt (let ((v (%hget jd "seed_output" "{\"status\":\"ok\"}")))
-                                    (if (string? v) v "{\"status\":\"ok\"}")))
-                        (thunk    (if (procedure? exact-seed-fn)
-                                    (lambda () (exact-seed-fn req-obj))
-                                    (lambda () seed-txt)))
-                        (tr       (jepa-execute-graduating-turn!
-                                    grad wkey anc cur thunk
-                                    ascent-constraint-flipped?: flipped?))
-                        (out-raw  (jepa-turn-graduation-receipt-emitted-payload tr))
-                        (out-txt  (if (string? out-raw) out-raw seed-txt))
-                        (wakes    (jepa-turn-graduation-receipt-gpu-wakes tr))
-                        (phys-b   (jepa-turn-graduation-receipt-physical-dram-bytes tr))
-                        (saved-b  (fxmax 0 (fx- (jepa-turn-graduation-receipt-stateless-dram-bytes tr)
-                                                phys-b))))
-                   (hash-put! meta "turn_mode"
-                              (symbol->string (jepa-turn-graduation-receipt-turn-mode tr)))
-                   (hash-put! meta "gpu_wakes" wakes)
-                   (hash-put! meta "graduated_l0" (jepa-turn-graduation-receipt-graduated-l0? tr))
-                   (hash-put! meta "grammar_synthesized"
-                              (jepa-turn-graduation-receipt-grammar-synthesized? tr))
-                   (hash-put! meta "warm_l0_short_circuit"
-                              (eq? (jepa-turn-graduation-receipt-turn-mode tr)
-                                   'graduated-l0-morphism-hit))
-                   (values out-txt "stop" wakes phys-b saved-b meta)))))))))))
+           (let* ((anc     (%list->f32vec (%hget jd "anchor_latent") 16 0.25))
+                  (cur     (%list->f32vec (%hget jd "current_latent") (f32vector-length anc) 0.25))
+                  (obs-raw (%hget jd "adapt_observation_latent"))
+                  (cands   (%parse-candidate-plans (%hget jd "candidate_plans")))
+                  (mcands  (%parse-candidate-plans (%hget jd "macro_candidates")))
+                  (ncands  (%parse-candidate-plans (%hget jd "micro_candidates"))))
+             (when (and (list? obs-raw) (pair? obs-raw))
+               (let* ((obs-z (%list->f32vec obs-raw (f32vector-length cur) 0.25))
+                      (ac    (let ((v (%hget jd "adapt_action_code" 1))) (if (fixnum? v) v 1)))
+                      (cid   (let ((v (%hget jd "adapt_clause_id" 0))) (if (fixnum? v) v 0)))
+                      (cnid  (let ((v (%hget jd "adapt_cone_id" 1))) (if (fixnum? v) v 1)))
+                      (cone  (si-plasticity-fork-cone! (jepa-world-runtime-plasticity-bank rt) cnid))
+                      (arcpt (jepa-adapt-world-predictor-cone!
+                               rt cone cur ac obs-z clause-id: cid)))
+                 (hash-put! meta "predictor_adapted" (jepa-world-plasticity-receipt-adapted? arcpt))
+                 (hash-put! meta "predictor_status"
+                            (symbol->string (jepa-world-plasticity-receipt-status arcpt)))
+                 (hash-put! meta "predictor_error_before_milli"
+                            (jepa-world-plasticity-receipt-pre-error-milli arcpt))
+                 (hash-put! meta "predictor_error_after_milli"
+                            (jepa-world-plasticity-receipt-post-error-milli arcpt))
+                 (hash-put! meta "predictor_cone_isolated" #t)))
+             (when (and (pair? mcands) (pair? ncands))
+               (let* ((goal  (%list->f32vec (%hget jd "goal_latent") (f32vector-length anc) 0.5))
+                      (hrcpt (jepa-plan-hierarchical-actions! rt cur goal mcands ncands)))
+                 (hash-put! meta "winning_macro_plan_id"
+                            (let ((w (jepa-hierarchical-plan-receipt-winning-macro-plan-id hrcpt)))
+                              (if (symbol? w) (symbol->string w) "")))
+                 (hash-put! meta "winning_micro_plan_id"
+                            (let ((w (jepa-hierarchical-plan-receipt-winning-micro-plan-id hrcpt)))
+                              (if (symbol? w) (symbol->string w) "")))
+                 (hash-put! meta "macro_certified_horizon"
+                            (jepa-hierarchical-plan-receipt-macro-certified-horizon hrcpt))
+                 (hash-put! meta "micro_certified_horizon"
+                            (jepa-hierarchical-plan-receipt-micro-certified-horizon hrcpt))
+                 (hash-put! meta "hierarchy_dram_gain"
+                            (jepa-hierarchical-plan-receipt-shannon-hierarchy-gain hrcpt))
+                 (hash-put! meta "reanchored_drift_milli"
+                            (jepa-hierarchical-plan-receipt-reanchored-drift-milli hrcpt))
+                 (hash-put! meta "flat_open_drift_milli"
+                            (jepa-hierarchical-plan-receipt-flat-open-drift-milli hrcpt))
+                 (hash-put! meta "planning_lmhead_sweeps"
+                            (jepa-hierarchical-plan-receipt-surface-lmhead-sweeps hrcpt))))
+             (let ((prcpt (if (pair? cands)
+                            (let ((goal (%list->f32vec (%hget jd "goal_latent") (f32vector-length anc) 0.5)))
+                              (jepa-plan-multi-horizon-actions! rt cur goal cands))
+                            #f)))
+               (when prcpt
+                 (hash-put! meta "winning_plan_id"
+                            (let ((w (jepa-multi-horizon-plan-receipt-winning-plan-id prcpt)))
+                              (if (symbol? w) (symbol->string w) "")))
+                 (hash-put! meta "certified_horizon"
+                            (jepa-multi-horizon-plan-receipt-winning-certified-horizon prcpt))
+                 (hash-put! meta "planning_dram_gain"
+                            (jepa-multi-horizon-plan-receipt-shannon-planning-gain prcpt))
+                 (hash-put! meta "planning_lmhead_sweeps"
+                            (jepa-multi-horizon-plan-receipt-surface-lmhead-sweeps prcpt)))
+               (let ((act-obj (%hget jd "actuation")))
+                 (if (hash-table? act-obj)
+                   (let* ((ap   (%resolve-action-proto (%hget act-obj "action_sort" "click-desktop-target")))
+                          (prv  (%resolve-prov-sym (%hget act-obj "driver_provenance" "authenticated-user-intent")))
+                          (gr?  (eq? (%hget act-obj "explicit_user_grant") #t))
+                          (cid  (let ((v (%hget act-obj "clause_id" 0))) (if (fixnum? v) v 0)))
+                          (ptxt (let ((v (%hget act-obj "payload_text" "{\"status\":\"actuated\"}")))
+                                  (if (string? v) v "{\"status\":\"actuated\"}"))))
+                     (let-values (((ar aid)
+                                   (jepa-session-park-or-dispatch-action!
+                                     sess ap prv (lambda () ptxt)
+                                     explicit-user-grant?: gr? clause-id: cid)))
+                       (hash-put! meta "multi_hop_taint" (jepa-actuation-receipt-multi-hop-taint? ar))
+                       (case (jepa-actuation-receipt-status ar)
+                         ((suspended-for-user-approval)
+                          (hash-put! meta "turn_mode" "suspended-for-user-approval")
+                          (hash-put! meta "approval_id" (or aid ""))
+                          (hash-put! meta "unauthorized_side_effects" 0)
+                          (values "" "suspended_for_user_approval" 0 0 0 meta))
+                         ((executed)
+                          (hash-put! meta "turn_mode"
+                                     (symbol->string (jepa-actuation-receipt-discharge-mode ar)))
+                          (hash-put! meta "lmhead_sweeps" (jepa-actuation-receipt-lmhead-sweeps ar))
+                          (let ((out (jepa-actuation-receipt-payload-or-susp ar)))
+                            (values (if (string? out) out ptxt) "stop"
+                                    1 (jepa-actuation-receipt-dram-bytes ar) 32768 meta)))
+                         (else
+                          (hash-put! meta "turn_mode" (symbol->string (jepa-actuation-receipt-status ar)))
+                          (values "" "rejected_provenance_or_risk" 0 0 0 meta)))))
+                   (let* ((wkey-raw (%hget jd "workflow_key" "default-jepa-workflow"))
+                          (wkey     (if (string? wkey-raw) wkey-raw "default-jepa-workflow"))
+                          (flipped? (eq? (%hget jd "ascent_constraint_flipped") #t))
+                          (seed-txt (let ((v (%hget jd "seed_output" "{\"status\":\"ok\"}")))
+                                      (if (string? v) v "{\"status\":\"ok\"}")))
+                          (thunk    (if (procedure? exact-seed-fn)
+                                      (lambda () (exact-seed-fn req-obj))
+                                      (lambda () seed-txt)))
+                          (tr       (jepa-execute-graduating-turn!
+                                      grad wkey anc cur thunk
+                                      ascent-constraint-flipped?: flipped?))
+                          (out-raw  (jepa-turn-graduation-receipt-emitted-payload tr))
+                          (out-txt  (if (string? out-raw) out-raw seed-txt))
+                          (wakes    (jepa-turn-graduation-receipt-gpu-wakes tr))
+                          (phys-b   (jepa-turn-graduation-receipt-physical-dram-bytes tr))
+                          (saved-b  (fxmax 0 (fx- (jepa-turn-graduation-receipt-stateless-dram-bytes tr)
+                                                  phys-b))))
+                     (hash-put! meta "turn_mode"
+                                (symbol->string (jepa-turn-graduation-receipt-turn-mode tr)))
+                     (hash-put! meta "gpu_wakes" wakes)
+                     (hash-put! meta "graduated_l0" (jepa-turn-graduation-receipt-graduated-l0? tr))
+                     (hash-put! meta "grammar_synthesized"
+                                (jepa-turn-graduation-receipt-grammar-synthesized? tr))
+                     (hash-put! meta "warm_l0_short_circuit"
+                                (eq? (jepa-turn-graduation-receipt-turn-mode tr)
+                                     'graduated-l0-morphism-hit))
+                     (values out-txt "stop" wakes phys-b saved-b meta))))))))))))

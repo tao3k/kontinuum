@@ -15,10 +15,21 @@
 ;;; Strictly depends ONLY downward on `std/*` + `./types.ss` + `./quotient-manifold.ss`
 ;;; + `./duplex-provenance.ss` (ZERO sibling `runtime/*` or `server/*` imports!).
 
-(import (only-in :clan/poo/object .@ .call object?)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .@ .call object?)
         :tao3k/kontinuum/std/contracts/joint-embedding-world
         (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
-                 si-plasticity-bank-epoch)
+                 si-plasticity-cone?
+                 si-plasticity-cone-active?
+                 si-plasticity-cone-dim
+                 si-plasticity-cone-mutated?
+                 si-plasticity-cone-base-epoch
+                 si-plasticity-apply-lora-wy-fvec
+                 si-plasticity-bank-dim
+                 si-plasticity-bank-rank
+                 si-plasticity-bank-epoch
+                 si-plasticity-bank-committed-u-box
+                 si-plasticity-bank-committed-v-box)
         (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table
                  sgpt-page-table-rectification-epoch)
         (only-in :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
@@ -29,6 +40,8 @@
         "./duplex-provenance.ss")
 
 (export
+  jepa-world-base-transition-latent
+  jepa-world-apply-plastic-residual
   jepa-world-predict-next-latent
   jepa-plan-multi-horizon-actions!)
 
@@ -61,17 +74,72 @@
          (f32vector-set! out i (fl+ (f32vector-ref z i) bias))
          (lp (fx+ i 1)))))))
 
+(def (%apply-uv-residual
+       (d : :fixnum) (r : :fixnum)
+       (u : :f32vector) (v : :f32vector)
+       (y-base : :f32vector)) => :f32vector
+  (let ((proj (make-f32vector r 0.0))
+        (out  (make-f32vector d 0.0)))
+    (let lp-k ((k 0))
+      (when (fx< k r)
+        (let lp-j ((j 0) (acc 0.0))
+          (if (fx>= j d)
+            (begin (f32vector-set! proj k acc) (lp-k (fx+ k 1)))
+            (lp-j (fx+ j 1) (fl+ acc (fl* (f32vector-ref v (fx+ (fx* j r) k))
+                                          (f32vector-ref y-base j))))))))
+    (let lp-i ((i 0))
+      (if (fx>= i d)
+        out
+        (let lp-k ((k 0) (acc (f32vector-ref y-base i)))
+          (if (fx>= k r)
+            (begin (f32vector-set! out i acc) (lp-i (fx+ i 1)))
+            (lp-k (fx+ k 1) (fl+ acc (fl* (f32vector-ref u (fx+ (fx* i r) k))
+                                          (f32vector-ref proj k))))))))))
+
+(def (jepa-world-base-transition-latent
+       (rt : jepa-world-runtime)
+       (current-fvec : :f32vector)
+       (action-code : :fixnum)) => :f32vector
+  (let* ((proto (jepa-world-runtime-proto rt))
+         (z0    (jepa-world-project-latent rt current-fvec))
+         (raw   (if (eq? (.@ proto predictor-mode) 'trained-jepa-cartridge)
+                  ((.@ (.@ proto attached-jepa-cartridge) predict-next-latent-fn) z0 action-code)
+                  (%default-spine-action-step z0 action-code))))
+    (jepa-world-project-latent rt raw)))
+
+(def (jepa-world-apply-plastic-residual
+       (rt : jepa-world-runtime)
+       (y-base : :f32vector)
+       plasticity-cone: (pcone #f)) => :f32vector
+  (let ((pbank (jepa-world-runtime-plasticity-bank rt))
+        (n     (f32vector-length y-base)))
+    (cond
+      ((and (si-plasticity-cone? pcone)
+            (si-plasticity-cone-active? pcone)
+            (fx= (si-plasticity-cone-dim pcone) n)
+            (or (si-plasticity-cone-mutated? pcone)
+                (fx> (si-plasticity-cone-base-epoch pcone) 1)))
+       (si-plasticity-apply-lora-wy-fvec pcone y-base y-base))
+      ((and (not pcone)
+            (fx= (si-plasticity-bank-dim pbank) n)
+            (fx> (si-plasticity-bank-epoch pbank) 1))
+       (%apply-uv-residual
+         n (si-plasticity-bank-rank pbank)
+         (:- (atomic-box-ref (si-plasticity-bank-committed-u-box pbank) (memory-order acquire)) :f32vector)
+         (:- (atomic-box-ref (si-plasticity-bank-committed-v-box pbank) (memory-order acquire)) :f32vector)
+         y-base))
+      (else y-base))))
+
 (def (jepa-world-predict-next-latent
        (rt : jepa-world-runtime)
        (current-fvec : :f32vector)
        (action-code : :fixnum)
        plasticity-cone: (pcone #f)) => :f32vector
-  (let* ((proto (jepa-world-runtime-proto rt))
-         (z0    (jepa-world-project-latent rt current-fvec plasticity-cone: pcone))
-         (raw   (if (eq? (.@ proto predictor-mode) 'trained-jepa-cartridge)
-                  ((.@ (.@ proto attached-jepa-cartridge) predict-next-latent-fn) z0 action-code)
-                  (%default-spine-action-step z0 action-code))))
-    (jepa-world-project-latent rt raw plasticity-cone: pcone)))
+  (let* ((y-base (jepa-world-base-transition-latent rt current-fvec action-code))
+         (y-res  (jepa-world-apply-plastic-residual rt y-base plasticity-cone: pcone)))
+    (if (eq? y-res y-base)
+      y-base
+      (jepa-world-project-latent rt y-res))))
 
 ;; ── 2. Step Provenance Firewall & Mid-Horizon Quotient Step Cache ───────────
 

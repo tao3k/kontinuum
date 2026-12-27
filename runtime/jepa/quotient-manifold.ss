@@ -47,6 +47,7 @@
   jepa-world-project-latent
   jepa-world-energy-distance-milli
   jepa-world-compute-fwht-lanes
+  jepa-world-compute-universal-fwht-lanes
   jepa-world-coalesce-continuations!
   jepa-world-coalesce-staged-continuations!)
 
@@ -76,11 +77,15 @@
     (pareto-evolutions-committed      . 12)
     (multi-hop-taint-interceptions    . 13)
     (multi-horizon-cem-rollout-steps  . 14)
-    (multi-horizon-drift-truncations  . 15)))
+    (multi-horizon-drift-truncations  . 15)
+    (hjepa-macro-waypoint-plans       . 16)
+    (cone-plasticity-adaptations      . 17)
+    (cone-plasticity-consolidations   . 18)
+    (universal-subgoal-capsules       . 19)))
 
 (def default-jepa-telemetry-sink
   (make-still-telemetry-sink
-    16
+    20
     '(jepa-quotient-coalesced-followers
       jepa-demand-eliminated-waves
       jepa-graduated-l0-morphism-hits
@@ -96,7 +101,11 @@
       jepa-pareto-evolutions-committed
       jepa-multi-hop-taint-interceptions
       jepa-multi-horizon-cem-rollout-steps
-      jepa-multi-horizon-drift-truncations)))
+      jepa-multi-horizon-drift-truncations
+      jepa-hjepa-macro-waypoint-plans
+      jepa-cone-plasticity-adaptations
+      jepa-cone-plasticity-consolidations
+      jepa-universal-subgoal-capsules)))
 
 (.def (JepaTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'jepa-framework-telemetry
@@ -107,7 +116,7 @@
 (force-object JepaTelemetryCollector.)
 
 (def (jepa-record-telemetry! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 16) (fx> delta 0))
+  (when (and (fx>= slot 0) (fx< slot 20) (fx> delta 0))
     (telemetry-sink-record-slot! default-jepa-telemetry-sink slot delta))
   (void))
 
@@ -243,6 +252,28 @@
             (vector-set! lanes lane
               (fxior (vector-ref lanes lane) (fxarithmetic-shift-left 1 bit))))
           (lp (fx+ i 1)))))))
+
+;; Hidden-dimension-free universal barycentric 64-ray `5-lane FWHT` sign-sketch:
+;; maps any latent dimension `D` (`d=24`, `d=32`, `d=48`, `d=64`, `d=4096`) onto
+;; an architecture-invariant 5-lane sketch without learned projection matrices.
+(def (jepa-world-compute-universal-fwht-lanes
+       (z : :f32vector)
+       (canonical-rays : :fixnum := 64)) => :vector
+  (let ((n     (f32vector-length z))
+        (rays  (fxmax 1 (fxmin 155 canonical-rays)))
+        (lanes (make-vector 5 0)))
+    (if (fx<= n 0)
+      lanes
+      (let lp ((b 0))
+        (if (fx>= b rays)
+          lanes
+          (let* ((idx  (fxmin (fx- n 1) (fxquotient (fx* b n) rays)))
+                 (lane (fxmodulo b 5))
+                 (bit  (fxand (fxquotient b 5) 30)))
+            (when (fl>= (f32vector-ref z idx) 0.0)
+              (vector-set! lanes lane
+                (fxior (vector-ref lanes lane) (fxarithmetic-shift-left 1 bit))))
+            (lp (fx+ b 1))))))))
 
 ;; ── 4. Mid-Air `SRFI-226` Continuation Quotient Single-Flight Coalescer ─────
 

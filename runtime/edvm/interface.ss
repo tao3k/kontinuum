@@ -43,7 +43,8 @@
         (prefix-in "actor-epistemic-mesh.ss" aem.)
         (prefix-in "duplex-epistemic-director.ss" ded.)
         (prefix-in "self-accelerating-session.ss" sas.)
-        (prefix-in "federated-async-refinement-mesh.ss" frm.))
+        (prefix-in "federated-async-refinement-mesh.ss" frm.)
+        (prefix-in "jepa-actor-lookahead-mesh.ss" jam.))
 
 (export Edvm)
 
@@ -378,5 +379,13 @@
           edvm-matrix-frobenius-sq-err
           edvm-run-concurrent-async-eora-refinement!
           edvm-run-federated-split-merkle-and-byzantine-handoff!
-          edvm-recertify-federated-refinement-policy!)))
+          edvm-recertify-federated-refinement-policy!)
+        (export-impl-slots jam.
+          EdvmJepaActorLookaheadMeshProto.
+          jepa-actor-mesh-metrics
+          reset-jepa-actor-mesh-metrics!
+          make-jepa-actor-epistemic-task-spec
+          edvm-run-jepa-actor-quotient-mesh!
+          edvm-verify-jepa-actor-mesh-vs-serial-0ulp!
+          edvm-stage-hjepa-moe-lookahead-and-step!)))
   features: (.o))

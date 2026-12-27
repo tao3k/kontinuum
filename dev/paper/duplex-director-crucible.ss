@@ -19,6 +19,7 @@
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
         :tao3k/kontinuum/runtime/jepa/duplex-provenance
         :tao3k/kontinuum/runtime/jepa/action-rollout-planner
+        :tao3k/kontinuum/runtime/jepa/hierarchical-plastic-world
         :tao3k/kontinuum/runtime/edvm/oestm-single-flight
         :tao3k/kontinuum/runtime/edvm/compositional-serving
         :tao3k/kontinuum/runtime/edvm/intent-moe-residency
@@ -26,7 +27,8 @@
         :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
         :tao3k/kontinuum/runtime/edvm/manifold-state
         :tao3k/kontinuum/runtime/edvm/conformal-spacetime-governor
-        :tao3k/kontinuum/runtime/edvm/duplex-epistemic-director)
+        :tao3k/kontinuum/runtime/edvm/duplex-epistemic-director
+        :tao3k/kontinuum/runtime/edvm/jepa-actor-lookahead-mesh)
 
 (export run-live-jepa-and-duplex-director-crucible)
 
@@ -261,5 +263,53 @@
             (physical-elastic-moe-store-close! pstore))))
       (for-each emmu-seq-release-all! (list sq sq-d sq-g))
       (emmu-arena-destroy! ar)
-      (model-destroy! m)
-      (values j-ok? j-g j-mh-ok? j-cem-g j-cf-ok? d-ok? d-g))))
+      ;; Live Two-Timescale H-JEPA + Cone-Plastic World + Multi-Core N:M Actor JEPA Mesh & MoE Lookahead Crucible
+      (let* ((pbank  (jepa-world-runtime-plasticity-bank jrt2))
+             (cone-p (si-plasticity-fork-cone! pbank 21))
+             (cone-s (si-plasticity-fork-cone! pbank 22))
+             (z-in   (make-f32vector hdim 0.35))
+             (z-obs  (let ((v (make-f32vector hdim -0.45))) (f32vector-set! v 0 0.9) v))
+             (sib-0  (jepa-world-predict-next-latent jrt2 z-in 9 plasticity-cone: cone-s))
+             (prcpt  (jepa-adapt-world-predictor-cone! jrt2 cone-p z-in 9 z-obs learning-rate: 0.85))
+             (sib-1  (jepa-world-predict-next-latent jrt2 z-in 9 plasticity-cone: cone-s))
+             (sib-eq (let lp ((i 0))
+                       (cond ((fx>= i hdim) #t)
+                             ((fl= (f32vector-ref sib-0 i) (f32vector-ref sib-1 i)) (lp (fx+ i 1)))
+                             (else #f))))
+             (zm1    (jepa-world-predict-next-latent jrt2 z-in 11))
+             (zg-h   (jepa-world-predict-next-latent jrt2 zm1 15))
+             (mks    (lambda (ac ps)
+                       (make-jepa-action-step-spec
+                         ac ClickDesktopTargetAction. 'authenticated-user-intent #t 0 10 190 #t ps)))
+             (mcands (list (make-jepa-candidate-action-plan 'p-mac-opt #f #b01 (list (mks 11 '(14)) (mks 15 '())))
+                           (make-jepa-candidate-action-plan 'p-mac-sub #f #b01 (list (mks 3 '()) (mks 5 '())))))
+             (ncands (list (make-jepa-candidate-action-plan 'p-mic-opt #f #b01 (list (mks 11 '(14))))
+                           (make-jepa-candidate-action-plan 'p-mic-sub #f #b01 (list (mks 2 '()) (mks 4 '())))))
+             (hrcpt  (jepa-plan-hierarchical-actions! jrt2 z-in zg-h mcands ncands))
+             (hj-g   (jepa-hierarchical-plan-receipt-shannon-hierarchy-gain hrcpt))
+             (hj-ok? (and (jepa-world-plasticity-receipt-adapted? prcpt)
+                          (fx< (jepa-world-plasticity-receipt-post-error-milli prcpt)
+                               (fxquotient (jepa-world-plasticity-receipt-pre-error-milli prcpt) 3))
+                          sib-eq
+                          (eq? (jepa-hierarchical-plan-receipt-winning-macro-plan-id hrcpt) 'p-mac-opt)
+                          (eq? (jepa-hierarchical-plan-receipt-winning-micro-plan-id hrcpt) 'p-mic-opt)
+                          (fx< (jepa-hierarchical-plan-receipt-reanchored-drift-milli hrcpt)
+                               (jepa-hierarchical-plan-receipt-flat-open-drift-milli hrcpt))
+                          (fl> hj-g 3.5)))
+             (jtasks (let lp ((xs '(10 20 11 21 12 22 13 23)) (aid 0) (acc '()))
+                       (if (null? xs) (reverse acc)
+                         (lp (cdr xs) (fx+ aid 1)
+                             (cons (make-jepa-actor-epistemic-task-spec
+                                     aid (list (make-u8vector 64 31)) '(3) (car xs)
+                                     causal-support-mask: (if (fx< (car xs) 18) #b01 #b10))
+                                   acc))))))
+        (let-values (((jm-eq? jm-par _jm-ser)
+                      (edvm-verify-jepa-actor-mesh-vs-serial-0ulp!
+                        jrt2 m jtasks worker-lanes: 4 probe-layers: 1)))
+          (let ((jm-ok? (and jm-eq?
+                             (fx= (jepa-actor-mesh-receipt-quotient-leader-waves jm-par) 2)
+                             (fx= (jepa-actor-mesh-receipt-quotient-coalesced-followers jm-par) 6)
+                             (fx= (jepa-actor-mesh-receipt-linear-dma-double-frees jm-par) 0)))
+                (jm-g   (jepa-actor-mesh-receipt-layer-shannon-gain jm-par)))
+            (model-destroy! m)
+            (values j-ok? j-g j-mh-ok? j-cem-g j-cf-ok? d-ok? d-g hj-ok? hj-g jm-ok? jm-g)))))))

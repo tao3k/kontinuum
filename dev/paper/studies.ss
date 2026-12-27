@@ -301,7 +301,11 @@
           "frm_f1a_shannon_q4_dimension_crossover"
           "frm1_midflight_tier_transition_blocks_aba_stale_overwrite"
           "frm2_honest_peer_never_slashed_and_byzantine_never_mounted"
-          "sas_frm3_selective_policy_recertification"))
+          "sas_frm3_selective_policy_recertification")
+        (lean-proof "BeyondTransformerEdvm/HierarchicalPlasticJepaAndMeshLaw"
+          "hjepa_two_timescale_rollout_dominates_flat_and_reanchors_drift"
+          "cone_isolated_world_plasticity_contracts_error_with_zero_sibling_taint"
+          "jepa_actor_mesh_and_moe_lookahead_dominate_manual_digest_and_reactive_paging"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec"
           "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
@@ -312,7 +316,9 @@
         (quint-model "beyond_transformer_duplex_director_slab_spec"
           "positiveBeyondTransformerDuplexDirectorSlabLifecycleTest")
         (quint-model "beyond_transformer_self_accelerating_federation_spec"
-          "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest"))
+          "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest")
+        (quint-model "beyond_transformer_jepa_duplex_spec"
+          "positiveBeyondTransformerJepaDuplexLifecycleTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
         (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
@@ -327,6 +333,8 @@
        "runtime/edvm/duplex-epistemic-director.ss"
        "runtime/edvm/self-accelerating-session.ss"
        "runtime/edvm/federated-async-refinement-mesh.ss"
+       "runtime/edvm/jepa-actor-lookahead-mesh.ss"
+       "runtime/jepa/hierarchical-plastic-world.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

@@ -44,4 +44,5 @@
         "duplex-epistemic-director"
         "self-accelerating-session"
         "federated-async-refinement-mesh"
+        "jepa-actor-lookahead-mesh"
         "interface")))

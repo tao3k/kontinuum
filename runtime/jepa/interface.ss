@@ -25,7 +25,8 @@
         (prefix-in "selective-discharge.ss" sd.)
         (prefix-in "duplex-provenance.ss" dp.)
         (prefix-in "action-rollout-planner.ss" arp.)
-        (prefix-in "duplex-session.ss" ds.))
+        (prefix-in "duplex-session.ss" ds.)
+        (prefix-in "hierarchical-plastic-world.ss" hpw.))
 
 (export Jepa)
 
@@ -38,6 +39,7 @@
           kontinuum.cap.jepa-selective-epistemic-discharge
           kontinuum.cap.jepa-duplex-provenance-firewall
           kontinuum.cap.jepa-multi-horizon-action-planner
+          kontinuum.cap.jepa-hierarchical-plastic-world
           kontinuum.assurance.conformal-risk-semiring)
   core:
   (.o admissions: (.o)
@@ -55,6 +57,7 @@
           jepa-world-project-latent
           jepa-world-energy-distance-milli
           jepa-world-compute-fwht-lanes
+          jepa-world-compute-universal-fwht-lanes
           jepa-world-coalesce-continuations!
           jepa-world-coalesce-staged-continuations!)
         (export-impl-slots sd.
@@ -97,5 +100,12 @@
           jepa-session-reject-approval!
           jepa-session-has-pending-approval?
           jepa-session-stationary-frame?
-          jepa-session-l0-morphism-warm?)))
+          jepa-session-l0-morphism-warm?)
+        (export-impl-slots hpw.
+          jepa-adapt-world-predictor-cone!
+          jepa-consolidate-world-predictor-cone!
+          jepa-plan-hierarchical-actions!
+          jepa-export-universal-subgoal-capsule
+          jepa-import-universal-subgoal-capsule!
+          jepa-lookup-universal-subgoal-capsule)))
   features: (.o))

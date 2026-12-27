@@ -189,6 +189,10 @@
   (display " (G_SelfAccel=" out) (display (.@ ab live-self-accelerating-gain) out) (display ")" out)
   (display "\n  Live Concurrent Async EoRA & Federation  " out) (write (.@ ab live-federated-refinement-ok?) out)
   (display " (EoRA_MSE_Drop%=" out) (display (.@ ab live-eora-mse-reduction-pct) out) (display ")" out)
+  (display " | H-JEPA Cone-Plastic World  " out) (write (.@ ab live-hjepa-plastic-world-ok?) out)
+  (display " (G_HJEPA=" out) (display (.@ ab live-hjepa-hierarchy-gain) out) (display ")" out)
+  (display " | Actor JEPA Mesh 0-ULP  " out) (write (.@ ab live-jepa-actor-mesh-0ulp?) out)
+  (display " (G_JMesh=" out) (display (.@ ab live-jepa-actor-layer-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

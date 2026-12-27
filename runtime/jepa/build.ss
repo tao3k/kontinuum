@@ -15,4 +15,5 @@
         "duplex-provenance"
         "action-rollout-planner"
         "duplex-session"
+        "hierarchical-plastic-world"
         "interface")))
