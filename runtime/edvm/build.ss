@@ -53,6 +53,7 @@
         "jepa-actor-lookahead-mesh"
         "jepa-crystal-federation"
         "speculative-epistemic-tree-core"
+        "speculative-tree-batched-ops"
         "speculative-epistemic-tree"
         "online-jepa-epistemic-plasticity"
         "jepa-causal-landmark-session"

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router)
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router)
 
 (export byzantine-gossip-serving-plane-pbt-test)
 

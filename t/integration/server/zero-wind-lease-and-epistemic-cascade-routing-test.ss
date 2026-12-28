@@ -13,7 +13,7 @@
 ;;;   4. Full 5-tier HTTP `/v1/chat/completions` routing (`Tier 0..4`) with
 ;;;      zero-hop SSE streaming, monotonic flushed watermarks, M-Cone hole fill,
 ;;;      Byte-DFA forced-span, progressive `.kbp` bit-plane, and real
-;;;      amplification telemetry (`http-five-tier-telemetry-snapshot`).
+;;;      amplification telemetry (`http-epistemic-cascade-telemetry-snapshot`).
 ;;;   5. Native `with-owned-mutex-wait` LSB coalescer concurrency safety.
 
 (import :std/test
@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/wire/http-json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         (only-in :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
                  +cir-lifecycle-closed+
@@ -86,8 +86,8 @@
         (only-in :tao3k/kontinuum/server/scheduler-plane/scheduler-core
                  SchedulerCoreEngine.))
 
-(export zero-wind-lease-and-http-five-tier-routing-test
-        zero-wind-lease-and-http-five-tier-routing-spec-test)
+(export zero-wind-lease-and-epistemic-cascade-routing-test
+        zero-wind-lease-and-epistemic-cascade-routing-spec-test)
 
 ;; ============================================================================
 ;; In-Memory BufferedWriter Sink for Deterministic SSE Wire Inspection
@@ -238,7 +238,7 @@
               (verify-serving-convergence-turn-inline 'serve-tier t 0 16 4 0 0 0 0 0 0 1 0 c?)
               (lp (##fx+ i 1) (##fx+ acc 1)))))))))
 
-(define-algorithm-test-suite zero-wind-lease-and-http-five-tier-routing-spec-test
+(define-algorithm-test-suite zero-wind-lease-and-epistemic-cascade-routing-spec-test
   "ZeroWindFastConservationAndInlineVerifierSpec O(1) Scaling & Parity"
   ZeroWindFastConservationAndInlineVerifierSpec.)
 
@@ -246,7 +246,7 @@
 ;; Main Integration Test Suite
 ;; ============================================================================
 
-(def zero-wind-lease-and-http-five-tier-routing-test
+(def zero-wind-lease-and-epistemic-cascade-routing-test
   (test-suite "Zero-Wind Lease Conservation, Inline Verifier & Unified 5-Tier HTTP Routing"
 
     (test-case "1. O(dims) 0 B/op lease-ledger-conserved-fast? parity under 500 active leases & NCPU contention"
@@ -378,8 +378,8 @@
                             'serve-tier 'tier-1-fastweight-full 0 16 4 0 0 0 0 0 0 1 0 #t)))))
           (check (< net-b 64.0) => #t))))
 
-    (test-case "4. Full 5-tier HTTP router (Tier 0..4) zero-hop SSE, watermarks & amplification telemetry"
-      (reset-http-five-tier-telemetry!)
+    (test-case "4. Open epistemic cascade HTTP router zero-hop SSE, watermarks & amplification telemetry"
+      (reset-http-epistemic-cascade-telemetry!)
       (let* ((conv-sup  (start-serving-convergence-supervisor!))
              (mcone-sup (start-mcone-hole-supervisor!))
              (span-sup  (start-span-kernel-supervisor!))
@@ -418,7 +418,7 @@
                             bw0 #t #t "http-t0" "qwen-435b" "exact tier 0 answer payload"
                             make-sse-span-emitter-iface sse-emitter-flushed-watermark
                             #f (lambda (w) w))))
-              (record-http-five-tier-metrics! 0 t0 0 0 20000000 wm0 #f)
+              (record-http-epistemic-cascade-metrics! 'l0-exact t0 0 0 20000000 wm0 #f)
               (let ((wire0 (mem-wire-sink->string raw0)))
                 (check (fx> t0 0) => #t)
                 (check (fx> wm0 0) => #t)
@@ -431,7 +431,7 @@
                        2 1 2 1 1 0 (make-atomic-fxbox 0))))
             (bitplane-fw-supervisor-distill-rule! wf-sup r1 1 2 #t)
             (let-values (((bw1 raw1) (make-mem-sse-sink)))
-              (let ((rc1 (serve-openai-five-tier-http-direct!
+              (let ((rc1 (serve-openai-epistemic-cascade-direct!
                            conv-sup bw1 #t #t "http-t1" "qwen-435b" p1 'coding-edit 1 16 #f
                            make-sse-span-emitter-iface sse-emitter-flushed-watermark
                            #f #f #f #f #f piece-fn 20000000 (lambda (w) w))))
@@ -440,7 +440,7 @@
                 (check (count-substr (mem-wire-sink->string raw1) "data: [DONE]") => 1))))
           ;; Tier 2: Explicit `hole_template` pure skeleton + multi-hole M-Cone via HTTP Tier 2 handler
           (let-values (((bw2 raw2) (make-mem-sse-sink)))
-            (let ((ok2 (try-serve-openai-tier2-mcone!
+            (let ((ok2 (try-serve-openai-mcone-fill!
                          bw2 #t #t "http-t2" "qwen-435b" "fill typed hole" 'coding-edit 1
                          "fn solve() -> {{HOLE:ret:ident:1}} { return 1; }"
                          mcone-sup conv-sup
@@ -459,7 +459,7 @@
                              #f #t #t #t #f #f 16 4 (s64vector 4 200 100 1)
                              dfa-if (make-bypass-span-drafter-iface))))
                 (let-values (((bw3 raw3) (make-mem-sse-sink)))
-                  (let ((ok3 (try-serve-openai-tier3-dfa-span!
+                  (let ((ok3 (try-serve-openai-dfa-span!
                                bw3 #t #t "http-t3" "qwen-435b" "dfa forced edit" plan3
                                span-sup conv-sup
                                make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -480,7 +480,7 @@
                           (make-bilinear-kbp-progressive-decoder-iface
                             w-msb w-lsb x-vec 4 4 vocab 2560 2048 cache-cap: 8)))
               (let-values (((bw4 raw4) (make-mem-sse-sink)))
-                (let ((rc4 (serve-openai-five-tier-http-direct!
+                (let ((rc4 (serve-openai-epistemic-cascade-direct!
                              conv-sup bw4 #t #t "http-t4" "qwen-435b" "cold-tier4-prompt"
                              'cold-novelty 1 2 #t
                              make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -489,12 +489,12 @@
                   (check (serving-convergence-turn-receipt-refinement-ok? rc4) => #t)
                   (check (count-substr (mem-wire-sink->string raw4) "data: [DONE]") => 1)))))
           ;; Verify 128B `still`-slab 5-tier telemetry snapshot + amplification > 100%!
-          (let ((snap (http-five-tier-telemetry-snapshot)))
-            (check (cdr (assq 'tier0-hits snap)) => 1)
-            (check (cdr (assq 'tier1-hits snap)) => 1)
-            (check (cdr (assq 'tier2-hits snap)) => 1)
-            (check (cdr (assq 'tier3-hits snap)) => 1)
-            (check (cdr (assq 'tier4-hits snap)) => 1)
+          (let ((snap (http-epistemic-cascade-telemetry-snapshot)))
+            (check (cdr (assq 'l0-exact-hits snap)) => 1)
+            (check (cdr (assq 'symbolic-full-hits snap)) => 1)
+            (check (cdr (assq 'mcone-hole-hits snap)) => 1)
+            (check (cdr (assq 'dfa-span-hits snap)) => 1)
+            (check (cdr (assq 'progressive-kbp-hits snap)) => 1)
             (check (cdr (assq 'total-served snap)) => 5)
             (check (fx> (cdr (assq 'amplification-x100 snap)) 100) => #t)
             (check (fx> (cdr (assq 'sse-watermark-sum snap)) 0) => #t)))))
@@ -525,8 +525,8 @@
       (check (byzantine-gossip-peer-close-fault-count) => 0)
       (check (quiescent-turn-unwind-fault-count) => 0)
       (check (causal-ir-sse-done-fault-count) => 0)
-      (check (http-five-tier-distill-fault-count) => 0)
-      (check (hash-ref (http-five-tier-telemetry-hash) "distill_hook_faults") => 0)
+      (check (http-epistemic-cascade-distill-fault-count) => 0)
+      (check (hash-ref (http-epistemic-cascade-telemetry-hash) "distill_hook_faults") => 0)
       ;; 2. `cir-device-cache-release-once!` accounts hook faults AND reaches CLOSED exact-once
       (let* ((rt-key (list 'cir-fault-acct-rt))
              (mc     (causal-ir-device-cache-for-runtime rt-key #f)))
@@ -548,7 +548,7 @@
                             (lambda ()
                               (let lp ((k 0))
                                 (when (fx< k 100)
-                                  (unless (and (eq? (.@ HttpFiveTierRouterCollector. feature-name) 'http-five-tier-router-telemetry)
+                                  (unless (and (eq? (.@ HttpEpistemicCascadeCollector. feature-name) 'http-epistemic-cascade-telemetry)
                                                (eq? (.@ QwenArchitectureProfile. family-id) 'qwen)
                                                (eq? (.@ DecisionStreamPolicyBase. allow-lock-held-io?) #f)
                                                (eq? (.@ UnifiedEscalationStreamPolicy. policy-id) 'unified-off-lock-escalation-stream)

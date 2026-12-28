@@ -130,7 +130,7 @@
       (suite-export metal-shadow-anchor-convergence-test))
     (fixture "dual-track-serving-closure"
       (requirement "REQ-DELC-45")
-      (domain "residency/dual-track-orchestrator, residency-guard/dual-track-residency-plan, residency-guard/single-active-track-switcher, http-plane/http-five-tier-router, http-plane/causal-ir-serving-executor, http-plane/decision-head-runtime, emmu-kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (domain "residency/dual-track-orchestrator, residency-guard/dual-track-residency-plan, residency-guard/single-active-track-switcher, http-plane/epistemic-cascade-router, http-plane/causal-ir-serving-executor, http-plane/decision-head-runtime, emmu-kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/DualTrackServingClosureSafety.lean")
       (quint-spec "dev/proofs/quint/dual_track_serving_closure_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/dual-track-serving-closure.ss")

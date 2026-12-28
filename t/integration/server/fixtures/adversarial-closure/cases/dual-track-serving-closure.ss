@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor
         :tao3k/kontinuum/server/http-plane/features/decision-head/runtime

@@ -43,7 +43,7 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "../short-circuit/bridge.ss"
-        "../../http-five-tier-router.ss"
+        "../../epistemic-cascade-router.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-buffered-writer-flush! host-transport-buffered-writer-write))
 
 (export
@@ -61,7 +61,7 @@
   serve-openai-bitplane-fw-turn-actor! try-match-openai-symbolic-fastweight
   ensure-http-serving-convergence-armed! default-http-serving-convergence-supervisor
   reset-default-http-serving-convergence-supervisor! serve-openai-serving-convergence-turn!
-  (import: "../../http-five-tier-router.ss") turn-span-compiler-fault-count reset-turn-span-compiler-fault-count!)
+  (import: "../../epistemic-cascade-router.ss") turn-span-compiler-fault-count reset-turn-span-compiler-fault-count!)
 (def *turn-span-compiler-fault-count* (make-atomic-fxbox 0)) (def (turn-span-compiler-fault-count) => :fixnum (atomic-fxbox-ref *turn-span-compiler-fault-count* (memory-order acquire))) (def (reset-turn-span-compiler-fault-count!) => :void (atomic-fxbox-set! *turn-span-compiler-fault-count* 0 (memory-order release)) (void)) (def (%turn-span-compiler-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *turn-span-compiler-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ============================================================================
@@ -551,7 +551,7 @@
               (and (turn-span-plan-cold-bypass? plan)
                    (not wave-actuator-opt) (not (procedure? device-session-opener-opt))))
         (begin
-          (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
+          (telemetry-sink-record-slot! default-http-epistemic-cascade-telemetry-sink 11 1)
           (values #f plan summary))
         (let* ((_armed (ensure-http-serving-convergence-armed!))
                (br     (default-epistemic-bridge))
@@ -561,7 +561,7 @@
                (run-t3!
                  (lambda ()
                    (let ((ok? (if wave-actuator-opt
-                                (try-serve-openai-tier3-dfa-span!
+                                (try-serve-openai-dfa-span!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   plan (default-http-span-kernel-supervisor) csup
                                   make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -579,7 +579,7 @@
                                                            recurrent-model?: recurrent? span-oracle: dfa-oracle
                                                            engram-table: (make-engram-table-raw 8192 4 3)
                                                            prompt-tokens: (DeviceSpanSessionIface-prompt-tokens dsess))))
-                                             (try-serve-openai-tier3-dfa-span!
+                                             (try-serve-openai-dfa-span!
                                                resp is-chat? stream? req-id model-name prompt-str
                                                bpe-plan (default-http-span-kernel-supervisor) csup
                                                make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -591,7 +591,7 @@
                                                (DeviceSpanSessionIface-eos-ids dsess)
                                                stop-seqs on-distill-fn)))))
                                      #t))))
-                     (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
+                     (unless ok? (telemetry-sink-record-slot! default-http-epistemic-cascade-telemetry-sink 11 1))
                      (values ok? plan summary)))))
           (if (turn-span-plan-cold-bypass? plan)
             ;; Blue-R1 <1 us direct bypass of Tier 0/1/2 straight into unified Span-First Kernel (ZERO Legacy fallback!)
@@ -614,7 +614,7 @@
                                 resp is-chat? stream? req-id model-name ans
                                 make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                 payload)))
-                  (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f)
+                  (record-http-epistemic-cascade-metrics! 0 toks 0 0 20000000 wm #f)
                   (values #t plan summary)))
               ;; Tier 1: Complete Symbolic Fast-Weight (`residual-holes == 0`, zero actor hop!)
               (let* ((fw-hit  (try-match-openai-symbolic-fastweight prompt-str))
@@ -630,7 +630,7 @@
                                   (emit-openai-direct-response!
                                     resp is-chat? stream? req-id model-name ans
                                     make-sse-span-emitter-iface sse-emitter-flushed-watermark)))
-                      (record-http-five-tier-metrics! 1 toks 0 0 20000000 wm #f)
+                      (record-http-epistemic-cascade-metrics! 1 toks 0 0 20000000 wm #f)
                       (values #t plan summary))))
                  ;; Tier 2: Partial Symbolic Fast-Weight (`residual-holes > 0`) or explicit `hole_template`
                  ((or (and fw-ok? (fx> fw-rem 0))
@@ -641,7 +641,7 @@
                                 (:- (json-get obj "hole_template") :string)))
                          (ok? (cond
                                ((or batched-actuator-opt (not (procedure? device-session-opener-opt)))
-                                (try-serve-openai-tier2-mcone!
+                                (try-serve-openai-mcone-fill!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   reg cmask tpl (default-http-mcone-hole-supervisor) csup
                                   make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -652,7 +652,7 @@
                                        prompt-str
                                        (lambda (raw-sess)
                                          (let ((dsess (DeviceSpanSessionIface raw-sess)))
-                                           (try-serve-openai-tier2-mcone!
+                                           (try-serve-openai-mcone-fill!
                                              resp is-chat? stream? req-id model-name prompt-str
                                              reg cmask tpl (default-http-mcone-hole-supervisor) csup
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -661,7 +661,7 @@
                                              begin-sse-stream! write-json-response!
                                              (DeviceSpanSessionIface-eos-ids dsess) on-distill-fn))))
                                      #t)))))
-                    (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
+                    (unless ok? (telemetry-sink-record-slot! default-http-epistemic-cascade-telemetry-sink 11 1))
                     (values ok? plan summary)))
                  ;; Tier 3: Live Byte-DFA Forced-Span + Tree-First Suffix/Engram Drafter -> Coalesced Device Wave
                  ((and (or wave-actuator-opt (procedure? device-session-opener-opt))
@@ -669,7 +669,7 @@
                   (run-t3!))
                  ;; Tier 4: Progressive `.kbp` Bit-Plane Zero-ULP Decoding
                  ((and kbp-decoder-opt batched-actuator-opt)
-                  (let ((rcpt (serve-openai-five-tier-http-direct!
+                  (let ((rcpt (serve-openai-epistemic-cascade-direct!
                                 csup resp is-chat? stream? req-id model-name prompt-str
                                 reg cmask 64 #f
                                 make-sse-span-emitter-iface sse-emitter-flushed-watermark
@@ -678,7 +678,7 @@
                                 kbp-decoder-opt decode-piece-fn-opt)))
                     (values (eq? (serving-convergence-turn-receipt-status rcpt) 'ok) plan summary)))
                  (else
-                  (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
+                  (telemetry-sink-record-slot! default-http-epistemic-cascade-telemetry-sink 11 1)
                   (values #f plan summary))))))))))))
 
 ;; ============================================================================

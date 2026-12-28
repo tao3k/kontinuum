@@ -45,6 +45,7 @@ import BeyondTransformerEdvm.ClosedLoopJepaSpecTreeAndWeaveEpochLaw
 import BeyondTransformerEdvm.RouterKernelSuperwaveAndWeaveServerLaw
 import BeyondTransformerEdvm.BatchedGqaAndBlockSealedColdRingSoundness
 import BeyondTransformerEdvm.HoistedBatchSpecTreeAndLiveJepaServingLaw
+import BeyondTransformerEdvm.UnifiedBatchedSpecTreeAndOpenCascadeLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
                  make-sync-buffer-span-emitter-iface)
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/metrics-routes
         (only-in "../../../dev/check-actuator-boundary.ss"
                  assert-pure-scheme-control-plane-boundary!))

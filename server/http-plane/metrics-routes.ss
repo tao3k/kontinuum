@@ -26,7 +26,7 @@
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
@@ -127,7 +127,7 @@
           (telemetry-prometheus-lines SubstrateActuatorCollector.)
           (telemetry-prometheus-lines ServingConvergenceActorCollector.)
           (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
-          (telemetry-prometheus-lines HttpFiveTierRouterCollector.)
+          (telemetry-prometheus-lines HttpEpistemicCascadeCollector.)
           (telemetry-prometheus-lines DeviceSpanActuatorCollector.)
           (telemetry-prometheus-lines ThinkTrapTelemetryCollector.)
           (telemetry-prometheus-lines ThoughtGraphServingCollector.)
@@ -408,7 +408,7 @@
             ("epistemic_serving_convergence"
              (epistemic-metrics-payload (default-epistemic-bridge)))
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
-            ("http_five_tier" (http-five-tier-telemetry-hash))
+            ("http_epistemic_cascade" (http-epistemic-cascade-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
             ("think_trap" (think-trap-metrics-hash))
             ("thought_graph_epistemic" (thought-graph-serving-telemetry-hash))

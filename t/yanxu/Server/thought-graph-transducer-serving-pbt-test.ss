@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router)
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router)
 
 (export thought-graph-transducer-serving-pbt-test)
 
@@ -75,7 +75,7 @@
     (test-case "End-to-end HTTP/SSE cold turn, warm FWHT L0 hit, Autonomy Firewall & epoch revocation"
       (reset-thought-graph-serving-telemetry!)
       (reset-default-thought-graph-fwht-pool! 1)
-      (reset-http-five-tier-telemetry!)
+      (reset-http-epistemic-cascade-telemetry!)
       (let-values (((spec doc0 spanned src rp) (%make-thought-graph-fixture)))
         (let* ((emmu       (make-short-circuit-emmu-instance "server-tg-pbt" 32))
                (ft-a       '("ascend" "super32" "152KiB" "certified" "bound"))

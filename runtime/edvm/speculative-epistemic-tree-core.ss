@@ -95,16 +95,18 @@
     (surviving-nodes-verified . 3) (accepted-tokens-emitted . 4)
     (shared-expert-coalesced-evals . 5) (rejected-cow-seqs-reclaimed . 6)
     (selective-policy-recerts . 7) (hoisted-batch-matvec-dispatches . 8)
-    (smp-row-block-waves . 9)))
+    (smp-row-block-waves . 9) (batched-gqa-layer-waves . 10)
+    (batched-lmhead-waves . 11) (persistent-pool-helper-spawns . 12)))
 
 (def default-speculative-tree-telemetry-sink
   (make-still-telemetry-sink
-    10 '(stree-waves-executed stree-jepa-pruned stree-taint-pruned stree-nodes-verified
+    13 '(stree-waves-executed stree-jepa-pruned stree-taint-pruned stree-nodes-verified
          stree-accepted-tokens stree-shared-expert-coalesced stree-cow-reclaimed
-         stree-selective-recerts stree-hoisted-batches stree-smp-row-waves)))
+         stree-selective-recerts stree-hoisted-batches stree-smp-row-waves
+         stree-batched-gqa-waves stree-batched-lmhead-waves stree-pool-helper-spawns)))
 
 (def (speculative-tree-record-telemetry! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 10) (fx> delta 0))
+  (when (and (fx>= slot 0) (fx< slot 13) (fx> delta 0))
     (telemetry-sink-record-slot! default-speculative-tree-telemetry-sink slot delta))
   (void))
 

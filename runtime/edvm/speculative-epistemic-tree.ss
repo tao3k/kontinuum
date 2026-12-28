@@ -17,10 +17,12 @@
         "./intent-moe-residency.ss"
         "./physical-elastic-moe-slab.ss"
         "./manifold-state.ss"
-        "./speculative-epistemic-tree-core.ss")
+        "./speculative-epistemic-tree-core.ss"
+        "./speculative-tree-batched-ops.ss")
 
 (export
   (import: "./speculative-epistemic-tree-core.ss")
+  (import: "./speculative-tree-batched-ops.ss")
   edvm-verify-speculative-epistemic-tree!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -67,7 +69,9 @@
                         (glp (fx+ k 1))))))
            (strict-0ulp? (or exact-0ulp? any-gram?))
            (coalesced-evals 0) (naive-exp-b 0) (phys-exp-b 0)
-           (adopted-k -1) (reclaimed 0))
+           (adopted-k -1) (reclaimed 0)
+           (ser-cell (make-f64vector 12 0.0))
+           (pool     (if (fx>= msurv 2) (create-stree-smp-pool smp-w) #f)))
       (try
         (when (and (intent-moe-bank? bank0) strict-0ulp?)
           (set! (intent-moe-bank-exact-lossless? bank0) #t))
@@ -87,19 +91,11 @@
         (let llp ((l 0))
           (when (fx< l nl)
             (let ((lw (vector-ref lvec l)))
-              (let alp ((k 0))
-                (when (fx< k msurv)
-                  (when (fx> k 0)
-                    (let ((pid (speculative-tree-node-parent-id (vector-ref svec k))))
-                      (speculative-tree-sync-frontier-layer!
-                        m l lw (vector-ref seqs pid) (vector-ref seqs k)
-                        base-pos (s32vector-ref poses pid))))
-                  (forward-row-layer-attn-and-ffn-norm!
-                    m l l (vector-ref seqs k) (s32vector-ref poses k)
-                    (vector-ref hrows k) (vector-ref xb-v k) (vector-ref xb2-v k) #f)
-                  (let ((ob (vector-ref xb2-v k)))
-                    (let clp ((d 0)) (when (fx< d hdim) (f32vector-set! ob d 0.0) (clp (fx+ d 1)))))
-                  (alp (fx+ k 1))))
+              (let-values (((_bgqa? anb apb)
+                            (speculative-tree-exec-layer-attn-and-ffn-norm!
+                              m l lw svec seqs poses hrows xb-v xb2-v msurv base-pos pool ser-cell)))
+                (set! naive-exp-b (+ naive-exp-b anb))
+                (set! phys-exp-b  (+ phys-exp-b apb)))
               (if (fx<= nexp 0)
                 (let ((ffnd (model-prop m 'ffn-dim 0)))
                   (if (and (fx>= msurv 2) (fx> ffnd 0)
@@ -109,9 +105,9 @@
                     (begin
                       (set! naive-exp-b (+ naive-exp-b (* msurv ebytes)))
                       (set! phys-exp-b (+ phys-exp-b (* (speculative-tree-hoisted-weight-passes msurv) ebytes)))
-                      (speculative-tree-exec-shared-ffn-batch!
-                        (layer-weights-w-gate lw) (layer-weights-w-up lw) (layer-weights-w-down lw)
-                        xb-v xb2-v msurv hdim ffnd act-fn smp-workers: smp-w))
+                      (speculative-tree-exec-shared-ffn-batch-pooled!
+                        pool (layer-weights-w-gate lw) (layer-weights-w-up lw) (layer-weights-w-down lw)
+                        xb-v xb2-v msurv hdim ffnd act-fn ser-cell))
                     (let dlp ((k 0))
                       (when (fx< k msurv)
                         (set! naive-exp-b (+ naive-exp-b ebytes)) (set! phys-exp-b (+ phys-exp-b ebytes))
@@ -210,10 +206,10 @@
                             (begin
                               (set! phys-exp-b
                                 (+ phys-exp-b (* (speculative-tree-hoisted-weight-passes gsz) ebytes)))
-                              (speculative-tree-exec-raw-moe-group!
-                                (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
+                              (speculative-tree-exec-raw-moe-group-pooled!
+                                pool (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
                                 (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts
-                                gsz hdim moed act-fn smp-workers: smp-w)))))
+                                gsz hdim moed act-fn ser-cell)))))
                       (reverse groups))
                     (let acc ((k 0))
                       (when (fx< k msurv)
@@ -239,10 +235,10 @@
                                 (olp (fx+ k 1))))
                             (set! phys-exp-b
                               (+ phys-exp-b (* (speculative-tree-hoisted-weight-passes msurv) sh-bytes)))
-                            (speculative-tree-exec-shared-ffn-batch!
-                              (layer-weights-moe-sh-gate lw) (layer-weights-moe-sh-up lw)
+                            (speculative-tree-exec-shared-ffn-batch-pooled!
+                              pool (layer-weights-moe-sh-gate lw) (layer-weights-moe-sh-up lw)
                               (layer-weights-moe-sh-down lw) xb-v sh-outs msurv hdim shd act-fn
-                              smp-workers: smp-w)
+                              ser-cell)
                             (let slp ((k 0))
                               (when (fx< k msurv)
                                 (axpy-f32! 1.0 (vector-ref sh-outs k) 0 (vector-ref xb2-v k) 0 hdim)
@@ -272,15 +268,11 @@
                     m l (vector-ref seqs k) (vector-ref xb-v k) (vector-ref xb2-v k) (vector-ref hrows k))
                   (elp (fx+ k 1)))))
             (llp (fx+ l 1))))
-        (let flp ((k 0))
-          (when (fx< k msurv)
-            (let ((mk (speculative-tree-node-grammar-mask (vector-ref svec k))))
-              (let-values (((nt _lg fnv)
-                            (forward-row-finalize-logits!
-                              m (vector-ref hrows k) (vector-ref xb-v k) mk #t)))
-                (s32vector-set! winners k nt)
-                (vector-set! fnvs k fnv)))
-            (flp (fx+ k 1))))
+        (let-values (((_blm? lnb lpb)
+                      (speculative-tree-finalize-logits-batch!
+                        m svec hrows xb-v winners fnvs msurv pool ser-cell)))
+          (set! naive-exp-b (+ naive-exp-b lnb))
+          (set! phys-exp-b  (+ phys-exp-b lpb)))
         (let walk ((cur 0)
                    (acc-toks (list (s32vector-ref winners 0)))
                    (acc-fnvs (list (vector-ref fnvs 0))))
@@ -320,6 +312,7 @@
                   (walk k (cons (s32vector-ref winners k) acc-toks) (cons (vector-ref fnvs k) acc-fnvs))
                   (find-child (fx+ k 1)))))))
         (finally
+          (when pool (stree-smp-pool-destroy! pool))
           (when (intent-moe-bank? bank0)
             (set! (intent-moe-bank-exact-lossless? bank0) saved-exact?))
           (let rel ((j 0))

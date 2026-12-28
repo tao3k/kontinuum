@@ -200,7 +200,7 @@
                                        (actor-dispatch-pool-submit-reply!
                                          dpool env
                                          (lambda ()
-                                           (%execute-five-tier-turn!
+                                           (%execute-epistemic-cascade-turn!
                                              sp (:- treq serving-convergence-turn-request)))
                                          on-error: (lambda (e) (cons 'error (error-message e)))
                                          closed-reply: (cons 'error "supervisor-closed")))
@@ -377,7 +377,7 @@
 (def (execute-serving-convergence-turn-direct! (sup : serving-convergence-supervisor)
                                             (treq : serving-convergence-turn-request))
   => serving-convergence-turn-receipt
-  (%execute-five-tier-turn! sup treq))
+  (%execute-epistemic-cascade-turn! sup treq))
 
 (def (serve-serving-convergence-turn! (sup : serving-convergence-supervisor)
                                    (treq : serving-convergence-turn-request)

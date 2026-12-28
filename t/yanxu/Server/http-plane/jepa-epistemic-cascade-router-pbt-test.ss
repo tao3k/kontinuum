@@ -2,9 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; End-to-End Verification Suite for `Server.HttpPlane` 5-Tier OpenAI JSON/SSE
-;;; Unidirectional Hotpath Integration over `Runtime.Jepa`
-;;; (`t/yanxu/Server/http-plane/jepa-five-tier-duplex-router-pbt-test.ss`):
+;;; End-to-End Verification Suite for `Server.HttpPlane` Open-Cardinality
+;;; Epistemic Cascade OpenAI JSON/SSE Unidirectional Hotpath over `Runtime.Jepa`,
+;;; `Server.SpeculativePlane`, and `Server.IdwrMesh`
+;;; (`t/yanxu/Server/http-plane/jepa-epistemic-cascade-router-pbt-test.ss`):
 ;;;   1. Stationary 30-FPS `still-byte-ring` frame demand elimination (`0` GPU wakes,
 ;;;      servable under `zero-gpu-only?: #t` memory-governor pressure rescue),
 ;;;   2. Multi-horizon `M-Cone` action-conditioned JEPA CEM planning over HTTP JSON,
@@ -20,11 +21,20 @@
         :tao3k/kontinuum/runtime/jepa/interface
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
+        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/edvm/manifold-state
+        :tao3k/kontinuum/runtime/edvm/intent-moe-residency
+        :tao3k/kontinuum/runtime/edvm/online-jepa-epistemic-plasticity
+        :tao3k/kontinuum/router/endogenous-substrate/objects
+        :tao3k/kontinuum/router/weave-fabric/types
+        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 
-(export jepa-five-tier-duplex-router-pbt-test)
+(export jepa-epistemic-cascade-router-pbt-test)
 
 (def (%make-capture-sse-factory chunks-box)
   (values
@@ -34,12 +44,12 @@
         (values em raw)))
     (lambda (_raw) 1)))
 
-(def jepa-five-tier-duplex-router-pbt-test
-  (test-suite "Server.HttpPlane 5-Tier OpenAI JSON/SSE Unidirectional Hotpath over Runtime.Jepa"
+(def jepa-epistemic-cascade-router-pbt-test
+  (test-suite "Server.HttpPlane Open-Cardinality Epistemic Cascade OpenAI JSON/SSE over Runtime.Jepa & WEAVE"
 
     (test-case "stationary ring frame, multi-horizon CEM planner, and 3-hop provenance firewall work over OpenAI JSON/SSE"
       (reset-jepa-framework-metrics!)
-      (reset-http-five-tier-telemetry!)
+      (reset-http-epistemic-cascade-telemetry!)
       (reset-http-jepa-duplex-sessions!)
       (let ((captured-json (box #f))
             (sse-raw-box   (box #f)))
@@ -133,7 +143,7 @@
 
     (test-case ":gerbil-parser POO grammar graduation promotes HTTP/SSE workflow to 0-GPU L0 pressure rescue on Turn 3"
       (reset-adaptive-kv-grammar-bank!)
-      (reset-http-five-tier-telemetry!)
+      (reset-http-epistemic-cascade-telemetry!)
       (reset-http-jepa-duplex-sessions!)
       (let ((captured-json (box #f))
             (sse-raw-box   (box #f))
@@ -192,7 +202,7 @@
                      mk-sse wm-fn exact-seed-fn: seed-fn
                      begin-sse-fn: begin-sse write-json-fn: write-json) => #t)
             (check (unbox seed-calls) => 3)
-            (check (>= (cdr (assq 'tier0-hits (http-five-tier-telemetry-snapshot))) 2) => #t)
+            (check (>= (cdr (assq 'l0-exact-hits (http-epistemic-cascade-telemetry-snapshot))) 2) => #t)
             (let* ((prom-lines (build-std-telemetry-prometheus-metrics))
                    (joined     (apply string-append prom-lines)))
               (check (.@ Jepa identity) => 'jepa)
@@ -250,4 +260,77 @@
           (check (hash-get meta1 "planning_lmhead_sweeps") => 0)
           ;; Multi-hop tainted HTTP predictor update MUST fail closed (`predictor_adapted == #f`)!
           (check (hash-get meta2 "predictor_adapted") => #f)
-          (check (hash-get meta2 "predictor_status") => "blocked-ascent-taint"))))))
+          (check (hash-get meta2 "predictor_status") => "blocked-ascent-taint"))))
+
+    (test-case "Live OpenAI JSON/SSE open-cascade dispatch of JEPA-WEAVE cluster & weave-epistemic-gateway"
+      (reset-http-epistemic-cascade-telemetry!)
+      (reset-http-jepa-cluster-ingress-metrics!)
+      (let* ((nl 2) (hdim 64) (moed 32) (shd 32) (nexp 4) (vsz 64)
+             (m (model-create-hybrid-ssm nl hdim 4 2 1 2 4 4 4 "SG" nexp 2 moed shd vsz 4 20261421))
+             (arena (emmu-arena-create 64 (max 1024 (model-kv-block-bytes m))))
+             (_ssm  (emmu-arena-attach-ssm-pool!
+                      arena 32 (max 512 (* nl (max 64 (model-ssm-snapshot-bytes m))))))
+             (seq   (emmu-seq-create arena 16))
+             (_mf   (attach-edvm-manifold! seq (create-edvm-seq-manifold 64 nl)))
+             (bank  (create-intent-moe-bank nl nexp expert-bytes: (* 12 hdim moed)))
+             (srtr  (create-endogenous-substrate-router bank))
+             (jrt   (create-jepa-world-runtime 32 4))
+             (cal   (create-online-jepa-epistemic-calibrator jrt 32 frobenius-cap: 4.5))
+             (gw    (create-weave-epistemic-gateway srtr cal backend: 'metal confirm-turns: 2))
+             (sig   (make-u64vector 4 1))
+             (w-ok  (make-weave-worker-node 'wrk-honest "tenant-open" 7 'hybrid-ssm-moe 1
+                      '(1 2) '(1 2) (vector '(0 1) '(0 1)) sig 0 8 #t))
+             (w-bad (make-weave-worker-node 'wrk-byz "tenant-open" 7 'hybrid-ssm-moe 1
+                      '(1 2) '(1 2) (vector '(0 1) '(0 1)) sig 0 8 #t))
+             (_r1   (weave-gateway-register-or-update-worker! gw w-ok))
+             (_r2   (weave-gateway-register-or-update-worker! gw w-bad))
+             (_q    (weave-gateway-quarantine-byzantine-worker! gw 'wrk-byz))
+             (captured-json (box #f))
+             (sse-raw-box   (box #f)))
+        (try
+          (let-values (((mk-sse wm-fn) (%make-capture-sse-factory sse-raw-box)))
+            (let ((write-json (lambda (_resp _status payload) (set-box! captured-json payload)))
+                  (begin-sse  (lambda (_resp) 'mock-sse-writer))
+                  (gw-req
+                    (hash ("jepa_weave_gateway"
+                           (hash ("request_id" "req-gw-1")
+                                 ("tenant_id" "tenant-open")
+                                 ("domain_u64" 7)
+                                 ("subgoal_key" "open-cascade-subgoal")
+                                 ("clause_id" 11)
+                                 ("branches"
+                                  (list (hash ("node_id" 0) ("parent_id" -1) ("draft_token" 4) ("action_code" 1))
+                                        (hash ("node_id" 1) ("parent_id" 0) ("draft_token" 7) ("action_code" 2))))))))
+                  (ref-req
+                    (hash ("jepa_cluster_tree"
+                           (hash ("routing" (hash ("tenant_id" "tenant-open") ("premise_refuted" #t)))
+                                 ("branches" '()))))))
+              ;; 1. Zero-GPU pressure rescue admits refuted-premise JEPA cluster request at 0 GPU wakes!
+              (check (try-serve-openai-jepa-cluster-request!
+                       'mock-resp ref-req #t #f "req-0gpu-cl" "kontinuum-jepa"
+                       mk-sse wm-fn zero-gpu-only?: #t
+                       begin-sse-fn: begin-sse write-json-fn: write-json) => #t)
+              (check (hash-get (hash-get (unbox captured-json) "kontinuum_jepa_cluster")
+                               "premise_short_circuited") => #t)
+              ;; 2. Live HTTP JSON `jepa_weave_gateway` routes ONLY to non-quarantined `wrk-honest`!
+              (check (try-serve-openai-jepa-cluster-request!
+                       'mock-resp gw-req #t #f "req-gw-1" "kontinuum-jepa"
+                       mk-sse wm-fn model: m base-seq: seq base-pos: 0
+                       weave-gateway: gw begin-sse-fn: begin-sse write-json-fn: write-json) => #t)
+              (let ((m1 (hash-get (unbox captured-json) "kontinuum_jepa_cluster")))
+                (check (hash-get m1 "admitted") => #t)
+                (check (hash-get m1 "selected_worker") => "wrk-honest"))
+              ;; 3. Confirming twice promotes subgoal crystal -> Turn 3 serves Zero-Hop SSE at 0 neural waves!
+              (check (try-serve-openai-jepa-cluster-request!
+                       'mock-resp gw-req #t #f "req-gw-2" "kontinuum-jepa"
+                       mk-sse wm-fn model: m base-seq: seq base-pos: 0
+                       weave-gateway: gw begin-sse-fn: begin-sse write-json-fn: write-json) => #t)
+              (check (try-serve-openai-jepa-cluster-request!
+                       'mock-resp gw-req #t #t "req-gw-3-sse" "kontinuum-jepa"
+                       mk-sse wm-fn model: m base-seq: seq base-pos: 0
+                       weave-gateway: gw begin-sse-fn: begin-sse write-json-fn: write-json) => #t)
+              (let ((snap (http-epistemic-cascade-telemetry-snapshot)))
+                (check (cdr (assq 'jepa-cluster-hits snap)) => 4)
+                (check (>= (cdr (assq 'total-served snap)) 4) => #t))))
+          (finally
+            (emmu-seq-release-all! seq)))))))

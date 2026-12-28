@@ -217,6 +217,8 @@
   (display " (G_GatewayL0=" out) (display (.@ ab live-weave-gateway-l0-gain) out) (display ")" out)
   (display "\n  Live Hoisted-Batch SMP Spec Tree 0-ULP  " out) (write (.@ ab live-hoisted-batch-smp-tree-ok?) out)
   (display " (G_HoistTree=" out) (display (.@ ab live-hoisted-batch-tree-gain) out) (display ")" out)
+  (display " | Unified Full-Wave GQA+MoE+LMHead Pool  " out) (write (.@ ab live-unified-batched-spec-tree-ok?) out)
+  (display " (G_UnifiedFullWave=" out) (display (.@ ab live-unified-batched-spec-tree-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

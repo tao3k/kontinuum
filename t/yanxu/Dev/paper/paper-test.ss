@@ -165,4 +165,5 @@
       (check (and (string-contains ablation-out "ROUTER_KERNEL_STILE_SUPERWAVE_OK") #t) => #t)
       (check (and (string-contains ablation-out "WEAVE_SERVER_CLOSED_LOOP_GATEWAY_OK") #t) => #t)
       (check (and (string-contains ablation-out "HOISTED_BATCH_SMP_SPEC_TREE_0ULP") #t) => #t)
+      (check (and (string-contains ablation-out "UNIFIED_BATCHED_SPEC_TREE_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "DEGENERATE_ROOFLINE_REFUTED") #t) => #t))))

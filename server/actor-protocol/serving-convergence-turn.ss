@@ -46,7 +46,7 @@
   serving-convergence-supervisor-closed?
   serving-convergence-observe-completion-async!
   serving-convergence-flush-lane-b!
-  %execute-five-tier-turn!)
+  %execute-epistemic-cascade-turn!)
 
 (def proto:/kontinuum-serving-convergence "/tao3k/kontinuum/live-convergence/v1")
 (def proto:/kontinuum-lane-b-distiller "/tao3k/kontinuum/lane-b-distiller/v1")
@@ -207,10 +207,10 @@
       last-res)))
 
 ;; ============================================================================
-;; 4. 5-Tier Escalation Execution Core
+;; 4. Adaptive Epistemic Cascade Execution Core
 ;; ============================================================================
 
-(def (%execute-five-tier-turn! (sup : serving-convergence-supervisor)
+(def (%execute-epistemic-cascade-turn! (sup : serving-convergence-supervisor)
                                (tr : serving-convergence-turn-request))
   => serving-convergence-turn-receipt
   (using ((sp  sup :- serving-convergence-supervisor)

@@ -24,6 +24,7 @@
         :tao3k/kontinuum/runtime/edvm/jepa-closed-loop-speculative-plasticity
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
+        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
         :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
         "./jepa-duplex-serving.ss")
 
@@ -144,6 +145,8 @@
 (def (%cluster-payload req-obj)
   (cond
     ((not (hash-table? req-obj)) (values #f #f))
+    ((hash-table? (%hget req-obj "jepa_weave_gateway"))
+     (values 'jepa-weave-gateway (%hget req-obj "jepa_weave_gateway")))
     ((hash-table? (%hget req-obj "jepa_cluster_tree"))
      (values 'jepa-cluster-tree (%hget req-obj "jepa_cluster_tree")))
     ((hash-table? (%hget req-obj "jepa_epoch_retract"))
@@ -197,6 +200,7 @@
        fence:            (fence-opt #f)
        landmark-pyramid: (pyr-opt #f)
        cluster-workers:  (workers : :list := '())
+       weave-gateway:    (gw-opt #f)
        session-opt:      (session-opt #f)
        smp-workers:      (smp-w : :fixnum := 4)
        verify-0ulp?:     (verify-0ulp? #f))
@@ -272,55 +276,114 @@
 
         ((jepa-cluster-tree)
          (%hjci-tel! 3 1)
-         (let* ((jreq (:- (%parse-routing-request pl 32) weave-jepa-routing-request))
-                (brs  (%parse-tree-branches (%hget pl "branches")))
-                (cov  (%parse-sym-list (%hget pl "covered_scopes")))
-                (obs  (%parse-sym-list (%hget pl "observed_predicates")))
-                (zin  (let ((v (%hget pl "initial_latent"))) (and (list? v) (%list->f32 v 32))))
-                (zgl  (let ((v (%hget pl "goal_latent"))) (and (list? v) (%list->f32 v 32))))
-                (wcid (%fx-or (%hget pl "win_clause_id") 0))
-                (wact (%fx-or (%hget pl "win_action_code") 1))
-                (lmid (%str-or (%hget pl "landmark_id") "http-verified-subgoal"))
-                (src  (spec-plane-serve-closed-loop-jepa-tree!
-                        model base-seq base-pos brs jrt cal-opt fnc jreq workers
-                        covered-scopes: cov observed-predicates: obs
-                        initial-latent: zin goal-latent: zgl
-                        landmark-pyramid: pyr-opt landmark-id: lmid
-                        win-clause-id: wcid win-action-code: wact
-                        smp-workers: smp-w verify-0ulp?: verify-0ulp?))
-                (adm? (spec-plane-closed-loop-receipt-admitted? src))
-                (sc?  (spec-plane-closed-loop-receipt-short-circuited? src))
-                (tr   (spec-plane-closed-loop-receipt-turn-receipt src)))
-           (when sc? (%hjci-tel! 4 1))
-           (when (fx> (weave-jepa-route-decision-stale-dred-rejected
-                        (spec-plane-closed-loop-receipt-route-decision src)) 0)
-             (%hjci-tel! 5 1))
-           (hash-put! meta "ingress_mode" "jepa_cluster_tree")
-           (hash-put! meta "admitted" adm?)
-           (hash-put! meta "premise_short_circuited" sc?)
-           (hash-put! meta "selected_worker"
-                      (symbol->string (spec-plane-closed-loop-receipt-selected-worker-id src)))
-           (hash-put! meta "transport_sort"
-                      (symbol->string (spec-plane-closed-loop-receipt-transport-sort src)))
-           (hash-put! meta "zero_ulp_verified"
-                      (spec-plane-closed-loop-receipt-zero-ulp-verified? src))
-           (hash-put! meta "shannon_compound_gain"
-                      (spec-plane-closed-loop-receipt-shannon-compound-gain src))
-           (when (closed-loop-speculative-turn-receipt? tr)
-             (hash-put! meta "premise_refuted_pruned"
-                        (closed-loop-speculative-turn-receipt-premise-refuted-pruned tr))
-             (hash-put! meta "mse_drop_pct"
-                        (closed-loop-speculative-turn-receipt-mse-drop-pct tr))
-             (hash-put! meta "landmark_interned"
-                        (closed-loop-speculative-turn-receipt-landmark-interned? tr))
-             (hash-put! meta "updated_pyramid"
-                        (closed-loop-speculative-turn-receipt-updated-pyramid tr)))
-           (values (%tokens->text (spec-plane-closed-loop-receipt-accepted-tokens src))
-                   (if adm? "stop" (if sc? "premise_refuted_short_circuit" "cluster_rejected"))
-                   (spec-plane-closed-loop-receipt-gpu-wakes src)
-                   (spec-plane-closed-loop-receipt-physical-dram-bytes src)
-                   (spec-plane-closed-loop-receipt-saved-dram-bytes src)
-                   meta)))
+         (let ((jreq (:- (%parse-routing-request pl 32) weave-jepa-routing-request)))
+           (cond
+             ((and (weave-jepa-routing-request-premise-refuted? jreq) (not (emmu-seq? base-seq)))
+              (%hjci-tel! 4 1)
+              (hash-put! meta "ingress_mode" "jepa_cluster_tree")
+              (hash-put! meta "admitted" #f)
+              (hash-put! meta "premise_short_circuited" #t)
+              (hash-put! meta "selected_worker" "premise-refuted-short-circuit")
+              (hash-put! meta "transport_sort" "none")
+              (hash-put! meta "zero_ulp_verified" #t)
+              (hash-put! meta "shannon_compound_gain" 1.0)
+              (values "[]" "premise_refuted_short_circuit" 0 0 65536 meta))
+             ((not (emmu-seq? base-seq))
+              (hash-put! meta "ingress_mode" "jepa_cluster_tree")
+              (hash-put! meta "admitted" #f)
+              (hash-put! meta "premise_short_circuited" #f)
+              (values "[]" "sequence_unmounted" 0 0 0 meta))
+             (else
+              (let* ((brs  (%parse-tree-branches (%hget pl "branches")))
+                     (cov  (%parse-sym-list (%hget pl "covered_scopes")))
+                     (obs  (%parse-sym-list (%hget pl "observed_predicates")))
+                     (zin  (let ((v (%hget pl "initial_latent"))) (and (list? v) (%list->f32 v 32))))
+                     (zgl  (let ((v (%hget pl "goal_latent"))) (and (list? v) (%list->f32 v 32))))
+                     (wcid (%fx-or (%hget pl "win_clause_id") 0))
+                     (wact (%fx-or (%hget pl "win_action_code") 1))
+                     (lmid (%str-or (%hget pl "landmark_id") "http-verified-subgoal"))
+                     (src  (spec-plane-serve-closed-loop-jepa-tree!
+                             model base-seq base-pos brs jrt cal-opt fnc jreq workers
+                             covered-scopes: cov observed-predicates: obs
+                             initial-latent: zin goal-latent: zgl
+                             landmark-pyramid: pyr-opt landmark-id: lmid
+                             win-clause-id: wcid win-action-code: wact
+                             smp-workers: smp-w verify-0ulp?: verify-0ulp?))
+                     (adm? (spec-plane-closed-loop-receipt-admitted? src))
+                     (sc?  (spec-plane-closed-loop-receipt-short-circuited? src))
+                     (tr   (spec-plane-closed-loop-receipt-turn-receipt src)))
+                (when sc? (%hjci-tel! 4 1))
+                (when (fx> (weave-jepa-route-decision-stale-dred-rejected
+                             (spec-plane-closed-loop-receipt-route-decision src)) 0)
+                  (%hjci-tel! 5 1))
+                (hash-put! meta "ingress_mode" "jepa_cluster_tree")
+                (hash-put! meta "admitted" adm?)
+                (hash-put! meta "premise_short_circuited" sc?)
+                (hash-put! meta "selected_worker"
+                           (symbol->string (spec-plane-closed-loop-receipt-selected-worker-id src)))
+                (hash-put! meta "transport_sort"
+                           (symbol->string (spec-plane-closed-loop-receipt-transport-sort src)))
+                (hash-put! meta "zero_ulp_verified"
+                           (spec-plane-closed-loop-receipt-zero-ulp-verified? src))
+                (hash-put! meta "shannon_compound_gain"
+                           (spec-plane-closed-loop-receipt-shannon-compound-gain src))
+                (when (closed-loop-speculative-turn-receipt? tr)
+                  (hash-put! meta "premise_refuted_pruned"
+                             (closed-loop-speculative-turn-receipt-premise-refuted-pruned tr))
+                  (hash-put! meta "mse_drop_pct"
+                             (closed-loop-speculative-turn-receipt-mse-drop-pct tr))
+                  (hash-put! meta "landmark_interned"
+                             (closed-loop-speculative-turn-receipt-landmark-interned? tr))
+                  (hash-put! meta "updated_pyramid"
+                             (closed-loop-speculative-turn-receipt-updated-pyramid tr)))
+                (values (%tokens->text (spec-plane-closed-loop-receipt-accepted-tokens src))
+                        (if adm? "stop" (if sc? "premise_refuted_short_circuit" "cluster_rejected"))
+                        (spec-plane-closed-loop-receipt-gpu-wakes src)
+                        (spec-plane-closed-loop-receipt-physical-dram-bytes src)
+                        (spec-plane-closed-loop-receipt-saved-dram-bytes src)
+                        meta))))))
+
+        ((jepa-weave-gateway)
+         (%hjci-tel! 3 1)
+         (if (not (weave-epistemic-gateway? gw-opt))
+           (begin
+             (hash-put! meta "ingress_mode" "jepa_weave_gateway")
+             (hash-put! meta "admitted" #f)
+             (values "" "gateway_unmounted" 0 0 0 meta))
+           (let* ((raw-brs (%parse-tree-branches (%hget pl "branches")))
+                  (tnodes  (map closed-loop-speculative-branch-tree-node raw-brs))
+                  (zin     (let ((v (%hget pl "initial_latent"))) (and (list? v) (%list->f32 v 32))))
+                  (zgl     (let ((v (%hget pl "goal_latent"))) (and (list? v) (%list->f32 v 32))))
+                  (zdp     (let ((v (%hget pl "verified_deep_latent"))) (and (list? v) (%list->f32 v 32))))
+                  (wrcpt   (weave-gateway-execute-closed-loop-turn!
+                             gw-opt model base-seq base-pos
+                             request-id: (%str-or (%hget pl "request_id") "http-weave-gw")
+                             weave-tenant-id: (%str-or (%hget pl "tenant_id") "tenant-default")
+                             weave-domain-u64: (%int-or (%hget pl "domain_u64") 1)
+                             subgoal-key: (%sym-or (%hget pl "subgoal_key") 'http-gw-subgoal)
+                             clause-id: (%fx-or (%hget pl "clause_id") 1)
+                             speculative-tree: tnodes
+                             initial-latent: zin goal-latent: zgl verified-deep-latent: zdp
+                             feedback-action-code: (%fx-or (%hget pl "feedback_action_code") 1)))
+                  (adm?    (weave-closed-loop-turn-receipt-admitted? wrcpt))
+                  (l0?     (weave-closed-loop-turn-receipt-zero-wave-l0-hit? wrcpt))
+                  (wakes   (weave-closed-loop-turn-receipt-neural-superwaves wrcpt))
+                  (phys    (weave-closed-loop-turn-receipt-physical-shannon-bytes wrcpt))
+                  (deg     (weave-closed-loop-turn-receipt-degenerate-baseline-bytes wrcpt)))
+             (when (or l0? (fx= wakes 0)) (%hjci-tel! 4 1))
+             (hash-put! meta "ingress_mode" "jepa_weave_gateway")
+             (hash-put! meta "admitted" adm?)
+             (hash-put! meta "phase" (symbol->string (weave-closed-loop-turn-receipt-phase wrcpt)))
+             (hash-put! meta "selected_worker"
+                        (symbol->string (weave-closed-loop-turn-receipt-selected-worker-id wrcpt)))
+             (hash-put! meta "zero_wave_l0_hit" l0?)
+             (hash-put! meta "superwave_compute_path"
+                        (symbol->string (weave-closed-loop-turn-receipt-superwave-compute-path wrcpt)))
+             (hash-put! meta "closed_loop_shannon_gain"
+                        (weave-closed-loop-turn-receipt-closed-loop-shannon-gain wrcpt))
+             (values (%tokens->text (weave-closed-loop-turn-receipt-accepted-tokens wrcpt))
+                     (if adm? (if l0? "zero_wave_l0_crystal" "stop") "gateway_rejected")
+                     wakes phys (max 0 (- deg phys)) meta))))
 
         (else
          (hash-put! meta "ingress_mode" "unsupported")

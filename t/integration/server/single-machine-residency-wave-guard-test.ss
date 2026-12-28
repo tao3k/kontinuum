@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler)
 
 ;; ============================================================================
@@ -197,7 +197,7 @@
     (test-case "2. Critical host RAM spike blocks Tier 2-4 & guarded real-weight actuators while Tier 0/1 stay alive"
       (reset-memory-governor!)
       (reset-residency-wave-guard-metrics!)
-      (reset-http-five-tier-telemetry!)
+      (reset-http-epistemic-cascade-telemetry!)
       (let-values (((fg sw) (make-test-single-machine-floor 32768 22000)))
         (let* ((conv-sup (start-serving-convergence-supervisor!))
                (br       (serving-convergence-supervisor-bridge conv-sup))

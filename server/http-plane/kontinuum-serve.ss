@@ -60,7 +60,8 @@
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
@@ -211,6 +212,13 @@
                #t)
               ((and (jepa-duplex-request-enabled? obj)
                     (try-serve-openai-jepa-duplex-request!
+                      resp obj is-chat? stream? rid s.model-name
+                      make-sse-span-emitter-iface sse-emitter-flushed-watermark
+                      zero-gpu-only?: #t))
+               (.call arb record-zero-gpu-rescue!)
+               #t)
+              ((and (jepa-cluster-ingress-request-enabled? obj)
+                    (try-serve-openai-jepa-cluster-request!
                       resp obj is-chat? stream? rid s.model-name
                       make-sse-span-emitter-iface sse-emitter-flushed-watermark
                       zero-gpu-only?: #t))
@@ -411,6 +419,12 @@
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((and (jepa-duplex-request-enabled? eff-obj)
                                            (try-serve-openai-jepa-duplex-request!
+                                             resp eff-obj is-chat? stream? req-id s.model-name
+                                             make-sse-span-emitter-iface sse-emitter-flushed-watermark))
+                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (destroy-owned-dfa! cdfa dfa-owned?))
+                                     ((and (jepa-cluster-ingress-request-enabled? eff-obj)
+                                           (try-serve-openai-jepa-cluster-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark))
                                       (when enable-thinking? (detach-req-ascent-think-stream! req-id))

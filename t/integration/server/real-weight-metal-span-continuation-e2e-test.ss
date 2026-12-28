@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
-        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge)
@@ -155,7 +155,7 @@
               (begin
                 (reset-residency-wave-guard-metrics!)
                 (reset-device-span-actuator-telemetry!)
-                (reset-http-five-tier-telemetry!)
+                (reset-http-epistemic-cascade-telemetry!)
                 (unless (epistemic-serving-online? pb)
                   (epistemic-boot-serving-plane! pb 1))
                 (check (floor-admission-verdict-admitted? (floor-governor-admit-model! fg pspec)) => #t)
