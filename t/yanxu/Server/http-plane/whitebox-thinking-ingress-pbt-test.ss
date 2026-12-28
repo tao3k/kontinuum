@@ -265,4 +265,77 @@
                                                  0 30.0 43 43)))))
           (check h2 => #t)
           (check fin2 => "mcone_tree_probe_failed")
-          (check (hash-ref m2 "admitted") => #f))))))
+          (check (hash-ref m2 "admitted") => #f))))
+
+    (test-case "HTTP mcone_tree_promote and mcone_forest_probe enforce lockstep advance and wide-forest chunking"
+      ;; Admitted non-contiguous Branch 2 promotion (`post_promote_pos == pre + committed_len`)
+      (let ((prom-req (hash ("session_id" "sess-mcone-promote")
+                            ("whitebox_thinking"
+                              (hash ("action" "mcone_tree_promote")
+                                    ("branch_token_lists" '((10 11) (20 21) (30 31)))
+                                    ("select_branch_index" 2)
+                                    ("unit_wave_ms" 19.11))))))
+        (let-values (((h txt fin w r _s m)
+                      (execute-http-whitebox-thinking-request!
+                        prom-req
+                        mcone-promote-fn: (lambda (bls sel)
+                                            (check (length bls) => 3)
+                                            (check sel => 2)
+                                            (values 0 7 2 0 2 3 #t 902
+                                                    '((1 2) (3 4) (5 6))
+                                                    '(100 101 102 201 202 301 902)
+                                                    '(1.0 2.0 3.1 2.2 4.1 2.8 6.4)
+                                                    42.0 3.2 43 46)))))
+          (check h => #t)
+          (check txt => "902")
+          (check fin => "mcone_tree_promoted_ok")
+          (check w => 1)
+          (check r => 0)
+          (check (hash-ref m "promoted") => #t)
+          (check (hash-ref m "winning_branch_index") => 2)
+          (check (hash-ref m "committed_len") => 3)
+          (check (hash-ref m "needs_compact") => #t)
+          (check (hash-ref m "lockstep_advanced") => #t)))
+      ;; Fail-closed out-of-range select_branch_index
+      (let ((bad-sel (hash ("session_id" "sess-mcone-promote")
+                           ("whitebox_thinking"
+                             (hash ("action" "mcone_tree_promote")
+                                   ("branch_token_lists" '((10 11) (20 21)))
+                                   ("select_branch_index" 5))))))
+        (let-values (((hb _tb finb _wb _rb _sb mb)
+                      (execute-http-whitebox-thinking-request! bad-sel)))
+          (check hb => #t)
+          (check finb => "invalid_select_branch_index")
+          (check (hash-ref mb "admitted") => #f)))
+      ;; Admitted 6-branch 2-chunk wide Hybrid-GDN forest probe
+      (let ((for-req (hash ("session_id" "sess-mcone-forest")
+                           ("whitebox_thinking"
+                             (hash ("action" "mcone_forest_probe")
+                                   ("branch_token_lists"
+                                     '((1 2) (3 4) (5 6) (7 8) (9 10) (11 12)))
+                                   ("unit_wave_ms" 19.11))))))
+        (let-values (((hf txtf finf wf rf _sf mf)
+                      (execute-http-whitebox-thinking-request!
+                        for-req
+                        mcone-forest-fn: (lambda (bls)
+                                           (check (length bls) => 6)
+                                           (values 0 2 7 2 0
+                                                   '((0 102 3.1 (101 102) (2.1 3.1))
+                                                     (1 202 4.2 (201 202) (2.2 4.2))
+                                                     (2 302 2.9 (301 302) (1.9 2.9))
+                                                     (3 402 6.8 (401 402) (3.0 6.8))
+                                                     (4 502 3.5 (501 502) (2.0 3.5))
+                                                     (5 602 2.4 (601 602) (1.5 2.4)))
+                                                   3 84.0 43 43)))))
+          (check hf => #t)
+          (check txtf => "402")
+          (check finf => "mcone_forest_chunked_ok")
+          (check wf => 2)
+          (check rf => 0)
+          (check (hash-ref mf "chunked_forest") => #t)
+          (check (hash-ref mf "chunk_count") => 2)
+          (check (hash-ref mf "max_chunk_nodes") => 7)
+          (check (hash-ref mf "min_gdn_ro_mode") => 2)
+          (check (hash-ref mf "total_cross_bits") => 0)
+          (check (hash-ref mf "covered_branches") => 6)
+          (check (hash-ref mf "lineage_conserved") => #t))))))

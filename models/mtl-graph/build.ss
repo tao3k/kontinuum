@@ -10,6 +10,7 @@
   (.o spec:
       '("session-lineage"
         "whitebox-repulsion-session"
+        "mcone-tree-promotion"
         "dsl-primitives"
         "dsl"
         "chat-templates"

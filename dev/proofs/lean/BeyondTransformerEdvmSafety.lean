@@ -69,6 +69,7 @@ import BeyondTransformerEdvm.WhiteBoxOpenWeightMultiplicativeLeverageSoundness
 import BeyondTransformerEdvm.LiveWhiteBoxRepulsionAndAutoDistillerSoundness
 import BeyondTransformerEdvm.OnlineWhiteBoxThinkingServingSoundness
 import BeyondTransformerEdvm.TreeMaskedMconeAndRelationalDistillerSoundness
+import BeyondTransformerEdvm.MconeTreePromotionAndChunkedForestSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

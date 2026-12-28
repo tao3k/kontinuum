@@ -16,6 +16,12 @@
 ;;;     contradictory cycle) and zero-residual directed-path / reachability-cut
 ;;;     self-checking.
 
+(import (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
+                 active-formal-proof-kernel-capability
+                 formal-proof-kernel-linearize-inheritance
+                 formal-proof-kernel-impacted-nodes
+                 formal-proof-kernel-attest-digest))
+
 (export
   edvm-try-solve-relational-horn-closure
   edvm-try-solve-relational-transitive-order
@@ -220,21 +226,52 @@
                     'cycle-rejected
                     (let* ((rmap (reach-from (car query)))
                            (hit  (assoc (cdr query) rmap))
-                           (res  (if hit
-                                   (let vfy ((xs (cdr hit)))
-                                     (if (or (null? xs) (null? (cdr xs))) 0
-                                       (if (member (cons (car xs) (cadr xs)) edges) (vfy (cdr xs)) 1)))
-                                   (let closed? ((es edges))
-                                     (cond ((null? es) 0)
-                                           ((and (or (string=? (caar es) (car query))
-                                                     (assoc (caar es) rmap))
-                                                 (not (assoc (cdar es) rmap)))
-                                            1)
-                                           (else (closed? (cdr es))))))))
+                           ;; When `FormalProofKernelCap.` (Lean 4 FFI) is docked,
+                           ;; cross-certify DAG acyclicity & transitive impact set
+                           ;; directly through compiled Lean 4 `C3`/`C4` FFI!
+                           (pk?  (and (active-formal-proof-kernel-capability) #t))
+                           (pk-ok?
+                             (if (not pk?)
+                               #t
+                               (let* ((c3g (map (lambda (n)
+                                                  (cons n
+                                                        (let elp ((es edges) (ps '()))
+                                                          (if (null? es) (reverse ps)
+                                                            (if (and (string=? (caar es) n)
+                                                                     (not (member (cdar es) ps)))
+                                                              (elp (cdr es) (cons (cdar es) ps))
+                                                              (elp (cdr es) ps))))))
+                                                nodes))
+                                      (lin (formal-proof-kernel-linearize-inheritance (car query) c3g))
+                                      (imp (formal-proof-kernel-impacted-nodes (list (cdr query)) c3g)))
+                                 (and (not (and (pair? lin) (eq? (car lin) 'error)
+                                                (pair? (cdr lin)) (fx= (cadr lin) 3)))
+                                      (pair? imp) (eq? (car imp) 'ok)
+                                      (eq? (and hit #t)
+                                           (and (not (string=? (car query) (cdr query)))
+                                                (member (car query) (cdr imp)) #t))))))
+                           (res  (if (not pk-ok?)
+                                   1
+                                   (if hit
+                                     (let vfy ((xs (cdr hit)))
+                                       (if (or (null? xs) (null? (cdr xs))) 0
+                                         (if (member (cons (car xs) (cadr xs)) edges) (vfy (cdr xs)) 1)))
+                                     (let closed? ((es edges))
+                                       (cond ((null? es) 0)
+                                             ((and (or (string=? (caar es) (car query))
+                                                       (assoc (caar es) rmap))
+                                                   (not (assoc (cdar es) rmap)))
+                                              1)
+                                             (else (closed? (cdr es))))))))
+                           (dig  (if (and (fx= res 0) pk?)
+                                   (string-append "|leanpk="
+                                     (formal-proof-kernel-attest-digest
+                                       (string-append "dag:" (car query) ">" (cdr query) "=" (if hit "t" "f"))))
+                                   "")))
                       (and (fx= res 0)
                            (list 'relational-transitive-order (if hit "true" "false")
                                  (string-append "transitive-dag(" (car query) ">" (cdr query) ")="
-                                                (if hit "true" "false"))
+                                                (if hit "true" "false") dig)
                                  0))))))))))
 
 (def (edvm-try-solve-relational-motif (low : :string))
