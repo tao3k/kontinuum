@@ -10,4 +10,5 @@
   (.o spec:
       '("types"
         "objects"
+        "jepa-epistemic-affinity"
         "interface")))

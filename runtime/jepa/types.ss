@@ -280,6 +280,8 @@
                JointEmbeddingWorldContractMixin.:          [JepaProtoObjectType]
                JepaSpeculativeCascadeContractMixin.:       [JepaProtoObjectType]
                JepaCausalPyramidalMemoryContractMixin.:    [JepaProtoObjectType]
+               JepaClosedLoopEpochContractMixin.:          [JepaProtoObjectType]
+               JepaClosedLoopEpochProto.:                  [JepaProtoObjectType]
                JepaWorldFrameworkProto.:                   [JepaProtoObjectType]
                JepaTelemetryCollector.:                    [JepaProtoObjectType]
                JepaGrammarSynthesizerPort.:                [JepaProtoObjectType]
@@ -352,6 +354,15 @@
                jepa-landmark-pyramid-build:                [JepaProcedureType]
                jepa-landmark-pyramid-append:               [JepaProcedureType]
                jepa-landmark-pyramid-tombstone:            [JepaProcedureType]
-               jepa-landmark-pyramid-route:                [JepaProcedureType])
+               jepa-landmark-pyramid-route:                [JepaProcedureType]
+               jepa-closed-loop-epoch-contract-valid?:     [JepaProcedureType]
+               jepa-closed-loop-epoch-metrics:             [JepaProcedureType]
+               reset-jepa-closed-loop-epoch-metrics!:      [JepaProcedureType]
+               create-jepa-causal-epoch-fence:             [JepaProcedureType]
+               jepa-epoch-fence-clause-retracted?:         [JepaProcedureType]
+               jepa-epoch-fence-advance-retraction!:       [JepaProcedureType]
+               jepa-epoch-fence-worker-fresh?:             [JepaProcedureType]
+               jepa-score-worker-pyramidal-landmark-affinity: [JepaProcedureType]
+               jepa-recertify-closed-loop-epoch-policy!:   [JepaProcedureType])
        identity: 'jepa/scope
        sealed: #t))

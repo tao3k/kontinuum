@@ -37,7 +37,8 @@
         (prefix-in "jepa-crystal-federation.ss" jcf.)
         (prefix-in "speculative-epistemic-tree.ss" set.)
         (prefix-in "online-jepa-epistemic-plasticity.ss" ojp.)
-        (prefix-in "jepa-causal-landmark-session.ss" jcl.))
+        (prefix-in "jepa-causal-landmark-session.ss" jcl.)
+        (prefix-in "jepa-closed-loop-speculative-plasticity.ss" clsp.))
 
 (export Edvm)
 
@@ -244,5 +245,11 @@
           edvm-build-causal-plan-from-transitions edvm-step-causal-premise-hjepa-session!
           edvm-recall-pyramidal-landmark-and-hydrate-kv!
           edvm-retract-agm-dred-across-landmarks-and-crystals!
-          edvm-recertify-jepa-causal-landmark-policy!)))
+          edvm-recertify-jepa-causal-landmark-policy!)
+        (export-impl-slots clsp.
+          EdvmClosedLoopSpeculativePlasticityProto. closed-loop-speculative-plasticity-metrics
+          reset-closed-loop-speculative-plasticity-metrics!
+          edvm-step-closed-loop-speculative-tree!
+          edvm-retract-atomic-causal-epoch!
+          edvm-recertify-closed-loop-speculative-policy!)))
   features: (.o))

@@ -205,6 +205,12 @@
   (display "\n  Live JEPA Causal-Monoid Rollout  " out) (write (.@ ab live-jepa-causal-rollout-ok?) out)
   (display " (G_JCausal=" out) (display (.@ ab live-jepa-causal-rollout-gain) out) (display ")" out)
   (display " | Dual Pyramidal AGM DRed Memory  " out) (write (.@ ab live-jepa-pyramidal-dred-ok?) out)
+  (display "\n  Live Closed-Loop Spec Plasticity 0-ULP  " out) (write (.@ ab live-closed-loop-spec-0ulp?) out)
+  (display " (G_CLSpec=" out) (display (.@ ab live-closed-loop-spec-gain) out)
+  (display ", MSE_Drop%=" out) (display (.@ ab live-closed-loop-mse-drop-pct) out) (display ")" out)
+  (display " | WEAVE JEPA DRed-Epoch Router  " out) (write (.@ ab live-weave-jepa-epoch-router-ok?) out)
+  (display " (G_WeaveJepa=" out) (display (.@ ab live-weave-jepa-epoch-gain) out) (display ")" out)
+  (display " | Atomic 4-Store DRed  " out) (write (.@ ab live-atomic-dred-4store-ok?) out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

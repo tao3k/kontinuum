@@ -21,4 +21,5 @@
         "speculative-draft-quotient"
         "causal-premise-rollout"
         "pyramidal-landmark-tree"
+        "closed-loop-epoch-contracts"
         "interface")))

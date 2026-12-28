@@ -72,6 +72,11 @@
                weave-1d-prefix-lcp-blocks:        [RouterProcedureType]
                weave-split-merkle-reused-blocks:  [RouterProcedureType]
                weave-route-cluster-request!:      [RouterProcedureType]
-               weave-recertify-fabric-policy!:    [RouterProcedureType])
+               weave-recertify-fabric-policy!:    [RouterProcedureType]
+               WeaveJepaEpistemicAffinityProto.:  [RouterProtoType]
+               weave-jepa-epistemic-metrics:      [RouterProcedureType]
+               reset-weave-jepa-epistemic-metrics!: [RouterProcedureType]
+               weave-route-jepa-epistemic-request!: [RouterProcedureType]
+               weave-recertify-jepa-epistemic-affinity-policy!: [RouterProcedureType])
        identity: 'router/weave-fabric/scope
        sealed: #t))

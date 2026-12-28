@@ -53,4 +53,5 @@
         "speculative-epistemic-tree"
         "online-jepa-epistemic-plasticity"
         "jepa-causal-landmark-session"
+        "jepa-closed-loop-speculative-plasticity"
         "interface")))

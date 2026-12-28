@@ -345,7 +345,13 @@
                edvm-step-causal-premise-hjepa-session!:     [BeyondTransformerProcedureType]
                edvm-recall-pyramidal-landmark-and-hydrate-kv!: [BeyondTransformerProcedureType]
                edvm-retract-agm-dred-across-landmarks-and-crystals!: [BeyondTransformerProcedureType]
-               edvm-recertify-jepa-causal-landmark-policy!: [BeyondTransformerProcedureType])
+               edvm-recertify-jepa-causal-landmark-policy!: [BeyondTransformerProcedureType]
+               EdvmClosedLoopSpeculativePlasticityProto.:   [EdvmProtoObjectType]
+               closed-loop-speculative-plasticity-metrics:  [BeyondTransformerProcedureType]
+               reset-closed-loop-speculative-plasticity-metrics!: [BeyondTransformerProcedureType]
+               edvm-step-closed-loop-speculative-tree!:     [BeyondTransformerProcedureType]
+               edvm-retract-atomic-causal-epoch!:           [BeyondTransformerProcedureType]
+               edvm-recertify-closed-loop-speculative-policy!: [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

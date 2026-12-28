@@ -20,7 +20,11 @@ Router, and Online Frobenius-Bounded Taint-Immune `JEPA` World-Model Plasticity
   3. `onlineJepaPlasticityMixin` (`REQ-EDVM-32`):
      - `jepaTaintedWeightUpdates == 0` & `jepaFrobeniusNormBlowups == 0`,
      - `jepaPostCalibrationMseMilli < jepaPreCalibrationMseMilli`.
-Derives 6 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
+  4. `closedLoopSpecTreeAndWeaveEpochMixin` (`REQ-EDVM-33`):
+     - `closedLoopRefutedSpecBranchRows == 0` & `closedLoopWeaveStaleDredRoutes == 0`,
+     - `closedLoopMultiStoreZombieCount == 0`,
+     - `closedLoopWeaveLandmarkCostBytes < closedLoopBlockBlindCostBytes`.
+Derives 8 kernel-checked oracle-preserving red-team delta mutants via `mkOracleMutant`.
 -/
 
 namespace Kontinuum.QuintProjection.BeyondTransformerWeaveRouterSpeculativePlasticity
@@ -127,7 +131,41 @@ def onlineJepaPlasticityMixin : QntSpec.Mixin :=
                 QntExpr.lt (v "jepaPostCalibrationMseMilli") (v "jepaPreCalibrationMseMilli"),
                 QntExpr.ge (v "completedOnlineJepaCalibrations") (.int 0) ] } ] ]
 
-/-! ## 4. Positive Lifecycle Trace & Composed Specification -/
+/-! ## 4. Mixin D: Closed-Loop Premise-Gated Speculative Plasticity & `DRed`-Epoch `WEAVE` -/
+
+def closedLoopSpecTreeAndWeaveEpochMixin : QntSpec.Mixin :=
+  QntSpec.composeMixins
+    [ QntSpec.addVars
+        [ { name := "closedLoopRefutedSpecBranchRows", ty := .int, init := .int 0 },
+          { name := "closedLoopWeaveStaleDredRoutes", ty := .int, init := .int 0 },
+          { name := "closedLoopMultiStoreZombieCount", ty := .int, init := .int 0 },
+          { name := "closedLoopWeaveLandmarkCostBytes", ty := .int, init := .int 32768 },
+          { name := "closedLoopBlockBlindCostBytes", ty := .int, init := .int 262144 },
+          { name := "completedClosedLoopEpochTurns", ty := .int, init := .int 0 } ],
+      QntSpec.addActions
+        [ { name := "stepClosedLoopSpeculativeAndWeaveEpochTurn",
+            params := [{ name := "paraphrasedLandmarkOrDredRetractProbe", ty := .bool,
+                         domain := .setLit [.bool false, .bool true] }],
+            guards := [QntExpr.lt (v "completedClosedLoopEpochTurns") (.int 128)],
+            updates :=
+              [ ("closedLoopRefutedSpecBranchRows", .int 0),
+                ("closedLoopWeaveStaleDredRoutes", .int 0),
+                ("closedLoopMultiStoreZombieCount", .int 0),
+                ("closedLoopWeaveLandmarkCostBytes",
+                  QntExpr.ite (v "paraphrasedLandmarkOrDredRetractProbe") (.int 16384) (.int 32768)),
+                ("closedLoopBlockBlindCostBytes", .int 262144),
+                ("completedClosedLoopEpochTurns",
+                  QntExpr.add (v "completedClosedLoopEpochTurns") (.int 1)) ] } ],
+      QntSpec.addInvariants
+        [ { name := "invClosedLoopSpecTreeAndWeaveEpochSafety",
+            expr := .conj
+              [ QntExpr.eq (v "closedLoopRefutedSpecBranchRows") (.int 0),
+                QntExpr.eq (v "closedLoopWeaveStaleDredRoutes") (.int 0),
+                QntExpr.eq (v "closedLoopMultiStoreZombieCount") (.int 0),
+                QntExpr.lt (v "closedLoopWeaveLandmarkCostBytes") (v "closedLoopBlockBlindCostBytes"),
+                QntExpr.ge (v "completedClosedLoopEpochTurns") (.int 0) ] } ] ]
+
+/-! ## 5. Positive Lifecycle Trace & Composed Specification -/
 
 def positiveRuns : List QntRun :=
   [ { name := "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest",
@@ -138,6 +176,8 @@ def positiveRuns : List QntRun :=
           .call "stepWeaveAndEndogenousRouterTurn" [.bool true],
           .call "stepOnlineJepaEpistemicCalibration" [.bool false],
           .call "stepOnlineJepaEpistemicCalibration" [.bool true],
+          .call "stepClosedLoopSpeculativeAndWeaveEpochTurn" [.bool false],
+          .call "stepClosedLoopSpeculativeAndWeaveEpochTurn" [.bool true],
           .expect (.conj
             [ v "invAll",
               QntExpr.eq (v "completedSpecTreeSuperwaves") (.int 2),
@@ -149,13 +189,18 @@ def positiveRuns : List QntRun :=
               QntExpr.eq (v "weaveCrossArchIsoLeakRoutes") (.int 0),
               QntExpr.eq (v "completedOnlineJepaCalibrations") (.int 2),
               QntExpr.eq (v "jepaTaintedWeightUpdates") (.int 0),
-              QntExpr.eq (v "jepaFrobeniusNormBlowups") (.int 0) ]) ] } ]
+              QntExpr.eq (v "jepaFrobeniusNormBlowups") (.int 0),
+              QntExpr.eq (v "completedClosedLoopEpochTurns") (.int 2),
+              QntExpr.eq (v "closedLoopRefutedSpecBranchRows") (.int 0),
+              QntExpr.eq (v "closedLoopWeaveStaleDredRoutes") (.int 0),
+              QntExpr.eq (v "closedLoopMultiStoreZombieCount") (.int 0) ]) ] } ]
 
 def positiveSpec : QntSpec :=
   QntSpec.stack
     [ speculativeEpistemicTreeMixin,
       weaveAndEndogenousRouterMixin,
       onlineJepaPlasticityMixin,
+      closedLoopSpecTreeAndWeaveEpochMixin,
       QntSpec.addRuns positiveRuns ]
     (QntSpec.empty "beyond_transformer_weave_router_speculative_plasticity_positive")
 
@@ -191,6 +236,16 @@ def mutantUnclampedAdversarialShockLipschitzBlowup : QntSpec :=
     (QntSpec.replaceActionUpdate "stepOnlineJepaEpistemicCalibration"
       "jepaFrobeniusNormBlowups" (.int 1))
 
+def mutantClosedLoopRefutedBranchWastesSuperwave : QntSpec :=
+  mkOracleMutant positiveSpec "neg_closed_loop_refuted_branch_wastes_superwave"
+    (QntSpec.replaceActionUpdate "stepClosedLoopSpeculativeAndWeaveEpochTurn"
+      "closedLoopRefutedSpecBranchRows" (.int 1))
+
+def mutantClosedLoopWeaveStaleDredZombieRoute : QntSpec :=
+  mkOracleMutant positiveSpec "neg_closed_loop_weave_stale_dred_zombie_route"
+    (QntSpec.replaceActionUpdate "stepClosedLoopSpeculativeAndWeaveEpochTurn"
+      "closedLoopWeaveStaleDredRoutes" (.int 1))
+
 theorem mutantLeakedLosingCowSpeculativeFork_preserves_oracle :
     mutantLeakedLosingCowSpeculativeFork.vars = positiveSpec.vars ∧
     mutantLeakedLosingCowSpeculativeFork.invariants = positiveSpec.invariants :=
@@ -221,6 +276,16 @@ theorem mutantUnclampedAdversarialShockLipschitzBlowup_preserves_oracle :
     mutantUnclampedAdversarialShockLipschitzBlowup.invariants = positiveSpec.invariants :=
   mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
 
+theorem mutantClosedLoopRefutedBranchWastesSuperwave_preserves_oracle :
+    mutantClosedLoopRefutedBranchWastesSuperwave.vars = positiveSpec.vars ∧
+    mutantClosedLoopRefutedBranchWastesSuperwave.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
+theorem mutantClosedLoopWeaveStaleDredZombieRoute_preserves_oracle :
+    mutantClosedLoopWeaveStaleDredZombieRoute.vars = positiveSpec.vars ∧
+    mutantClosedLoopWeaveStaleDredZombieRoute.invariants = positiveSpec.invariants :=
+  mkOracleMutant_preserves_oracle _ _ _ (QntSpec.replaceActionUpdate_oraclePreserving _ _ _)
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/beyond_transformer_weave_router_speculative_plasticity_spec.qnt"
   header :=
@@ -229,7 +294,8 @@ def artifact : QntArtifact where
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/BeyondTransformerWeaveRouterSpeculativePlasticitySpec.lean`.\n" ++
     "// POO-unified Zero-Copy EMUU-KV Speculative Epistemic Tree, Standalone WEAVE &\n" ++
-    "// Endogenous Multilingual Reasoning Router, and Online JEPA Plasticity + 6 delta mutants."
+    "// Endogenous Multilingual Reasoning Router, Online JEPA Plasticity, and Closed-Loop\n" ++
+    "// Premise-Gated Speculative Epoch WEAVE Routing + 8 delta mutants."
   positive := positiveSpec
   mutants :=
     [ mutantLeakedLosingCowSpeculativeFork,
@@ -237,7 +303,9 @@ def artifact : QntArtifact where
       mutantWeaveCrossTenantCacheLeak,
       mutantWeaveCrossArchRawEIsoMount,
       mutantLaunderedFourHopTaintMutatesJepaAdapter,
-      mutantUnclampedAdversarialShockLipschitzBlowup ]
+      mutantUnclampedAdversarialShockLipschitzBlowup,
+      mutantClosedLoopRefutedBranchWastesSuperwave,
+      mutantClosedLoopWeaveStaleDredZombieRoute ]
   deltaBase := some "beyond_transformer_weave_router_speculative_plasticity_base"
 
 end Kontinuum.QuintProjection.BeyondTransformerWeaveRouterSpeculativePlasticity

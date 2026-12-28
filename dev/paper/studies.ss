@@ -311,7 +311,11 @@
           "jepa_causal_monoid_rollout_eliminates_refuted_counterfactuals_and_forbids_spurious_unknown"
           "pyramidal_fwht_bounding_box_monoid_zero_false_negatives_and_paraphrase_recall"
           "agm_dred_tombstone_closure_zero_zombie_landmarks_and_crystals"
-          "jepa_causal_pyramidal_selective_recertification"))
+          "jepa_causal_pyramidal_selective_recertification")
+        (lean-proof "BeyondTransformerEdvm/ClosedLoopJepaSpecTreeAndWeaveEpochLaw"
+          "clj1_premise_gated_calibrated_spec_tree_strictly_dominates_open_loop"
+          "clj2_weave_jepa_landmark_affinity_strictly_dominates_block_blind_and_vllm"
+          "clj3_atomic_multi_store_dred_epoch_revocation_zero_zombies" "clj4_closed_loop_selective_recertification_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -332,13 +336,13 @@
        "runtime/edvm/holographic-evolution.ss" "runtime/edvm/actor-epistemic-mesh.ss"
        "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
        "runtime/edvm/federated-async-refinement-mesh.ss" "runtime/edvm/jepa-actor-lookahead-mesh.ss"
-       "runtime/edvm/jepa-crystal-federation.ss" "runtime/edvm/jepa-causal-landmark-session.ss"
-       "runtime/jepa/world-contracts.ss" "runtime/jepa/speculative-causal-contracts.ss"
+       "runtime/edvm/jepa-crystal-federation.ss" "runtime/edvm/jepa-causal-landmark-session.ss" "runtime/edvm/jepa-closed-loop-speculative-plasticity.ss"
+       "runtime/jepa/world-contracts.ss" "runtime/jepa/speculative-causal-contracts.ss" "runtime/jepa/closed-loop-epoch-contracts.ss"
        "runtime/jepa/hierarchical-plastic-world.ss" "runtime/jepa/speculative-draft-quotient.ss"
        "runtime/jepa/causal-premise-rollout.ss" "runtime/jepa/pyramidal-landmark-tree.ss"
        "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
        "server/speculative-plane/jepa-speculative-cascade.ss" "runtime/edvm/speculative-epistemic-tree.ss"
-       "runtime/edvm/online-jepa-epistemic-plasticity.ss" "router/weave-fabric/objects.ss"
+       "runtime/edvm/online-jepa-epistemic-plasticity.ss" "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

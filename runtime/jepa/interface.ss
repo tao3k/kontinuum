@@ -31,7 +31,8 @@
         (prefix-in "hierarchical-plastic-world.ss" hpw.)
         (prefix-in "speculative-draft-quotient.ss" sdq.)
         (prefix-in "causal-premise-rollout.ss" cpr.)
-        (prefix-in "pyramidal-landmark-tree.ss" plt.))
+        (prefix-in "pyramidal-landmark-tree.ss" plt.)
+        (prefix-in "closed-loop-epoch-contracts.ss" clec.))
 
 (export Jepa)
 
@@ -140,5 +141,17 @@
           jepa-landmark-pyramid-build
           jepa-landmark-pyramid-append
           jepa-landmark-pyramid-tombstone
-          jepa-landmark-pyramid-route)))
+          jepa-landmark-pyramid-route)
+        (export-impl-slots clec.
+          JepaClosedLoopEpochContractMixin.
+          JepaClosedLoopEpochProto.
+          jepa-closed-loop-epoch-contract-valid?
+          jepa-closed-loop-epoch-metrics
+          reset-jepa-closed-loop-epoch-metrics!
+          create-jepa-causal-epoch-fence
+          jepa-epoch-fence-clause-retracted?
+          jepa-epoch-fence-advance-retraction!
+          jepa-epoch-fence-worker-fresh?
+          jepa-score-worker-pyramidal-landmark-affinity
+          jepa-recertify-closed-loop-epoch-policy!)))
   features: (.o))
