@@ -588,21 +588,25 @@
     "Org-Mode memory sections (workflow summaries, observed UI inventories, exact state diffs, "
     "outcome notes, and closed-world premise verification receipts). "
     "Respond in the same language as the Question. "
-    "CRITICAL FORMAT: Put your final answer FIRST on Line 1 inside \\boxed{...} with NO preamble, "
-    "followed by at most 2 concise supporting sentences grounded in the observed evidence. "
+    "CRITICAL FORMAT: Put ONLY your bare final answer (e.g., a single choice letter, True/False, "
+    "number, or exact short label/list) FIRST on Line 1 inside \\boxed{...} with NO preamble or "
+    "explanation inside the box, followed AFTER \\boxed{...} by at most 2 concise supporting sentences. "
     "CRITICAL PREMISE-AWARENESS RULE: If the Question asks about a control, option, field, status, "
     "or behavior that does NOT exist or is unsupported in the observed evidence for that environment "
     "or workflow, put a concise 1-sentence explanation of the flawed or absent premise DIRECTLY "
     "inside \\boxed{...} instead of a bare placeholder word."))
 
-(def (lme-v2-reader-user-prompt (truncated-context : :string) (question : :string)) => :string
-  ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!
-  (if (bench-ci-contains? truncated-context ":EMUU_STRATUM:")
-    (ics-append-star-causal-query-tail
-      truncated-context
-      question
-      instruction: "Respond concisely (at most 2 short sentences) and ALWAYS put your final answer FIRST inside \\boxed{...}.")
-    (string-append
-      "### Memory context:\n" truncated-context
-      "\n\n### Question to answer:\n" question
-      "\n\nRespond concisely (at most 3 short sentences) and ALWAYS include your final answer inside \\boxed{...}.")))
+(def (lme-v2-reader-user-prompt
+       (truncated-context : :string)
+       (question : :string)
+       interactive-unfold?: (unfold-turn1? : :boolean := #f)) => :string
+  (let ((inst (if unfold-turn1?
+                "If complete evidence is present, put ONLY your concise final answer inside \\boxed{...}. If a needed control, option, step, or banner is missing or truncated in the shown slice, emit ONLY ONE #+BEGIN_SRC gql unfold block using an exact GQL_HANDLE id or traj_id (NO \\boxed{...} on this turn)."
+                "Respond concisely (at most 2 short sentences) and put ONLY your bare final answer FIRST inside \\boxed{...} (explanation AFTER the box).")))
+    ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!
+    (if (bench-ci-contains? truncated-context ":EMUU_STRATUM:")
+      (ics-append-star-causal-query-tail truncated-context question instruction: inst)
+      (string-append
+        "### Memory context:\n" truncated-context
+        "\n\n### Question to answer:\n" question
+        "\n\n" inst))))

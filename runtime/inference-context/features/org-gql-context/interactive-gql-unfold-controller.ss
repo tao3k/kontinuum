@@ -71,6 +71,8 @@
 
 ;;; Composes a reader system prompt with the externalized declarative `$LAB`
 ;;; interactive GQL unfold template (`Theorem 145`, ZERO hardcoded core prose!).
+;;; Places `$LAB`'s unfold protocol FIRST so Turn-1 sees the unfold-before-abstention
+;;; rule ahead of answer formatting instructions.
 (def (ics-interactive-unfold-system-prompt
        (base-system-prompt : :string)
        unfold-template-org: (tpl-opt : :t := #f)) => :string
@@ -79,7 +81,7 @@
                (epistemic-memory-unfold-template-org))))
     (if (fx= (string-length (string-trim base-system-prompt)) 0)
       tpl
-      (string-join (list base-system-prompt tpl) "\n\n"))))
+      (string-join (list tpl base-system-prompt) "\n\n"))))
 
 ;;; Pure AST-native detector for model-authored ISO GQL `MATCH ... RETURN`
 ;;; Org-Babel blocks (`Theorem 144a`, ZERO keyword guessing, ZERO regex):
@@ -139,15 +141,19 @@
          (turn1-raw    (string-trim (llm-turn-fn base-ctx question 1))))
     (let-values (((wants-unfold? gql-org) (ics-extract-gql-unfold-block turn1-raw)))
       (if (or (not wants-unfold?) (fx<= eff-max-h 0) (fx<= rem-budget 0))
-        (values
-          turn1-raw
-          (make-ics-interactive-unfold-loop-receipt
-            0 1 eff-max-h #f #t (fx<= tail-bpe-1 swa-slack)
-            tail-bpe-1 0 rem-budget 0 0 '()
-            turn1-raw turn1-raw
-            (if wants-unfold?
-              "unfold-halted-by-budget-or-max-hops"
-              "direct-grounded-answer-turn-1")))
+        (let ((final-out (if (and wants-unfold? (fx> eff-max-h 0))
+                           (string-trim (llm-turn-fn base-ctx question 2))
+                           turn1-raw)))
+          (values
+            final-out
+            (make-ics-interactive-unfold-loop-receipt
+              0 (if (and wants-unfold? (fx> eff-max-h 0)) 2 1)
+              eff-max-h #f #t (fx<= tail-bpe-1 swa-slack)
+              tail-bpe-1 0 rem-budget 0 0 '()
+              final-out turn1-raw
+              (if wants-unfold?
+                "unfold-halted-by-budget-fallback-turn2"
+                "direct-grounded-answer-turn-1"))))
         (let-values (((upd-ctx urec) (unfold-fn base-ctx gql-org rem-budget)))
           (let* ((pfx-ok?  (and (ics-dred-gql-unfold-context-receipt? urec)
                                 (ics-dred-gql-unfold-context-receipt-prefix-conserved? urec)))

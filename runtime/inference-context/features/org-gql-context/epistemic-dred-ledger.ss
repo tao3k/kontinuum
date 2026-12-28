@@ -213,15 +213,30 @@
                    (cons (string-append "Turn " (number->string idx) ": "
                                         (%clip-turn-for-ingest (car ts) 580))
                          acc)))))
+         (tomb-ht   (let ((h (make-hash-table)))
+                      (for-each (lambda (d) (hash-put! h (car d) #t)) (ics-blind-dred-store-tombstones st)) h))
+         (val-ht    (let ((h (make-hash-table)))
+                      (for-each (lambda (f)
+                                  (unless (hash-key? tomb-ht (car f))
+                                    (hash-put! h (car f) (cadr f))))
+                                (reverse (ics-blind-dred-store-base-facts st)))
+                      h))
+         (known-desc
+           (map (lambda (k)
+                  (let ((v (hash-ref val-ht k #f)))
+                    (if (and (string? v) (fx> (string-length v) 0) (not (hash-key? tomb-ht k)))
+                      (string-append k " = " (%clip-turn-for-ingest v 64))
+                      k)))
+                known))
          (specs
            (append
-             (if (pair? known)
+             (if (pair? known-desc)
                (list (make-org-section-spec
                        1 "KNOWN ENTITIES"
                        properties: '(("ID" . "epistemic_known_entities")
                                      ("EMUU_STRATUM" . "1")
                                      ("C4_RANK" . "10"))
-                       body: (string-join known ", ")))
+                       body: (string-join known-desc "\n")))
                '())
              (list (make-org-section-spec
                      1 "USER TURNS"
@@ -260,7 +275,9 @@
         (let ((edge (cons (ics-epistemic-normalize-key (car d))
                           (ics-epistemic-normalize-key (cdr d)))))
           (hash-put! kht (car edge) #t) (hash-put! kht (cdr edge) #t)
-          (unless (member edge (ics-blind-dred-store-dep-edges st))
+          ;; Acyclic causal dependency guard: reject direct 2-cycles `(dst . src)`!
+          (unless (or (member edge (ics-blind-dred-store-dep-edges st))
+                      (member (cons (cdr edge) (car edge)) (ics-blind-dred-store-dep-edges st)))
             (ics-blind-dred-store-dep-edges-set! st (cons edge (ics-blind-dred-store-dep-edges st))))))
       deps)
     (for-each
@@ -269,7 +286,8 @@
               (dst (ics-epistemic-normalize-key (cadr r)))
               (nv  (caddr r)))
           (hash-put! kht src #t) (hash-put! kht dst #t)
-          (unless (member (cons src dst) (ics-blind-dred-store-dep-edges st))
+          (unless (or (member (cons src dst) (ics-blind-dred-store-dep-edges st))
+                      (member (cons dst src) (ics-blind-dred-store-dep-edges st)))
             (ics-blind-dred-store-dep-edges-set! st (cons (cons src dst) (ics-blind-dred-store-dep-edges st))))
           (ics-blind-dred-store-cond-rules-set! st (cons (list src dst nv) (ics-blind-dred-store-cond-rules st)))))
       rules)
@@ -354,7 +372,8 @@
        ts:         (ts : :integer := 0))
   (ics-blind-dred-store-max-valid-ts-set! st (max (ics-blind-dred-store-max-valid-ts st) ts))
   (let-values (((lf ld lr lc ldel lq diags n-eval)
-                (ics-org-babel-eval-gql-blocks org-doc ts sid)))
+                (ics-org-babel-eval-gql-blocks org-doc ts sid
+                  value->key-ht: (ics-blind-dred-store-entity-value->name st))))
     (when (fx> n-eval 0)
       (%record-deltas! st sid lf ld lr lc ldel lq))
     (let-values (((dred _ver) (ics-blind-dred-materialize! st)))
@@ -492,7 +511,8 @@
                                      "#+NAME: mem_eval_delta\n"
                                      "#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\n"
                                      "INSERT (:Entity {id: '<attr>', value: '<val>'});\n"
-                                     "INSERT (:Entity {id: '<up>'})-[:CASCADES_TO {new_value: '<val>'}]->(:Entity {id: '<dep>'});\n"
+                                     "INSERT (:Entity {id: '<dep>'})-[:DEPENDS_ON]->(:Entity {id: '<up>'});\n"
+                                     "INSERT (:Entity {id: '<dep>'})-[:DEPENDS_ON {on_change: '<future val>'}]->(:Entity {id: '<up>'});\n"
                                      "MATCH (n:Entity {id: '<attr>'}) SET n.value = '<new_val>';\n"
                                      "MATCH (s:Entity {id: '<attr>'}) DETACH DELETE s;\n"
                                      "#+END_SRC\n"

@@ -3,22 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/memory-bench/lmev2-trajectory-monoid-index
-;;;
-;;; Zero-Hardcoding, Multilingual, BPE-Calibrated 3-Stratum Trajectory Monoid
-;;; Pyramid & Exact State-Transition Diff Index (`Theorems 100a, 102, 121-126`).
-;;;
-;;; Architectural Purity:
-;;;   - ZERO natural-language keyword/phrase lists, ZERO domain/site/currency/SSD
-;;;     hacks, ZERO English-only assumptions, ZERO `display` Org headings!
-;;;   - Delegates multilingual tokenization & quoted anchors to Core Reasoning
-;;;     `epistemic-multilingual-structural-atoms` (`Theorem 124`).
-;;;   - Delegates exact state-transition diffs to Core Reasoning
-;;;     `epistemic-state-action-causal-monoid` (`Theorem 121`).
-;;;   - Delegates premise-refutation verification to Core Reasoning
-;;;     `epistemic-closed-world-premise-verifier` (`Theorem 122`).
-;;;   - Enforces BPE-Calibrated Prefix/Witness Budget Conservation (`Theorem 125`):
-;;;     canonical prefix stays strictly Beyond-SWA (`> 1024`, `<= 55%` focal BPE)
-;;;     while guaranteeing `>= 45%` unstarved calibrated BPE budget for witnesses!
+;;; Zero-Hardcoding Multilingual Shannon-IDF Trajectory Monoid Pyramid & SWA Index (`Theorems 100-126, 141-148`).
 
 (import (only-in :clan/poo/object .def)
         (only-in :std/list/list filter)
@@ -109,11 +94,13 @@
    (slice-by-key       : :t)
    (workflow-by-tid    : :t)
    (pyramid-cache      : :t)
-   (domain-atlas-cache : :t))
+   (domain-atlas-cache : :t)
+   (df-table           : :t))
   transparent: #t)
 
 (def (make-fresh-lmev2-monoid-store) => ics-lmev2-monoid-store
-  (make-ics-lmev2-monoid-store '() (make-hash-table) (make-hash-table) #f (make-hash-table)))
+  (make-ics-lmev2-monoid-store
+    '() (make-hash-table) (make-hash-table) #f (make-hash-table) (make-hash-table)))
 
 ;;; Exact State-Transition Diff delegated directly to Core Reasoning
 ;;; `epistemic-state-action-causal-monoid` (`Theorems 100c, 121`).
@@ -164,6 +151,7 @@
          (n-st   (length steps))
          (sht    (ics-lmev2-monoid-store-slice-by-key st))
          (wht    (ics-lmev2-monoid-store-workflow-by-tid st))
+         (dfht   (ics-lmev2-monoid-store-df-table st))
          (acts   '())
          (fnotes '())
          (prev-ui '()))
@@ -181,7 +169,17 @@
                               tid idx n-st env outc goal url act th ui-ls app dis))
                    (tok-src (string-append goal "\n" url "\n" act "\n" th "\n"
                                            (string-join ui-ls "\n")))
-                   (toks    (epistemic-extract-multilingual-atoms tok-src min-len: 3))
+                   (raw-toks (epistemic-extract-multilingual-atoms tok-src min-len: 3))
+                   ;; Deduplicate per-slice tokens & maintain corpus-intrinsic DF (`Theorem 147`)
+                   (toks    (let ((uht (make-hash-table)) (acc '()))
+                              (for-each
+                                (lambda (w)
+                                  (unless (hash-key? uht w)
+                                    (hash-put! uht w #t)
+                                    (hash-put! dfht w (fx+ 1 (hash-ref dfht w 0)))
+                                    (set! acc (cons w acc))))
+                                raw-toks)
+                              (reverse acc)))
                    (bs      (ics-monoid-bitset-from-tokens toks))
                    (lf      (make-ics-monoid-leaf
                               (%slice-key tid idx) tid idx
@@ -224,80 +222,102 @@
         (ics-lmev2-monoid-store-pyramid-cache-set! st pyr)
         pyr)))
 
-(def (%score-line-atoms (ln : :string) (anc-ht : :t) (q-ht : :t)
-                        (anc-w : :fixnum) (q-w : :fixnum))
-  (let ((toks (epistemic-extract-multilingual-atoms ln min-len: 3))
-        (sc 0)
-        (ah 0))
-    (for-each
-      (lambda (w)
-        (cond
-          ((hash-key? anc-ht w)
-           (set! ah (fx+ ah 1))
-           (set! sc (fx+ sc anc-w)))
-          ((hash-key? q-ht w)
-           (set! sc (fx+ sc q-w)))))
-      toks)
-    (values sc ah)))
+;;; Corpus-intrinsic integer Shannon Self-Information weight (`Theorem 147`,
+;;; `floor(16 * log2((N + 1) / (df + 1)))`): ZERO stopwords, 100% bijective
+;;; renaming equivariant across all languages & symbols!
+(def (%shannon-idf-weight (n-docs : :fixnum) (df : :fixnum)) => :fixnum
+  (let* ((num (exact->inexact (fx+ n-docs 1)))
+         (den (exact->inexact (fx+ (max 0 df) 1)))
+         (bits (/ (log (/ num den)) (log 2.0))))
+    (max 1 (inexact->exact (floor (* 16.0 bits))))))
 
-;;; Pure structural multilingual slice scorer (`Theorem 124` + `Theorem 126`):
-;;; Ranks candidate slices strictly by quoted phrase exact hits, multilingual
-;;; atom overlap in UI lines & state-transition `APPEARED` diffs, and structural
-;;; ARIA control richness — ZERO hardcoded keywords or domain biases!
+(def (%build-query-idf-table (st : ics-lmev2-monoid-store) (q-toks : :list) (ancs : :list))
+  (let* ((n-docs (max 1 (length (ics-lmev2-monoid-store-leaves st))))
+         (dfht   (ics-lmev2-monoid-store-df-table st))
+         (idf-ht (make-hash-table))
+         (pairs  '()))
+    (for-each
+      (lambda (t)
+        (unless (hash-key? idf-ht t)
+          (let ((w (%shannon-idf-weight n-docs (hash-ref dfht t 0))))
+            (hash-put! idf-ht t w)
+            (set! pairs (cons (cons t w) pairs)))))
+      (append ancs q-toks))
+    (let* ((sorted (c4-stable-sort pairs (lambda (a b) (fx> (cdr a) (cdr b)))))
+           (probes (let lp ((xs sorted) (k 0) (acc '()))
+                     (if (or (null? xs) (fx>= k 8)) (reverse acc)
+                         (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))))))
+      (values idf-ht probes))))
+
+;;; Pure information-theoretic Shannon IDF slice scorer (`Theorem 147`):
+;;; Ranks candidate slices by exact quoted-phrase Shannon IDF hits + distinct
+;;; `APPEARED` diff Shannon IDF (ZERO repeated-line boilerplate gaming!).
 (def (%slice-structural-score
        (sl : ics-lmev2-state-slice)
        (q-ht : :t)
        (anc-ht : :t)
+       (idf-ht : :t)
        (phrases : :list)) => :fixnum
   (let* ((ui-ls  (ics-lmev2-state-slice-ui-lines sl))
          (app-ls (ics-lmev2-state-slice-appeared sl))
          (blob-meta (string-append (ics-lmev2-state-slice-goal sl) "\n"
+                                   (ics-lmev2-state-slice-url sl) "\n"
                                    (ics-lmev2-state-slice-action sl) "\n"
                                    (ics-lmev2-state-slice-thought sl)))
          (ph-hits
           (let lp ((ps phrases) (k 0))
             (if (null? ps) k
                 (let* ((ph (car ps))
+                       (ph-w (let sum-p ((ts (epistemic-extract-multilingual-atoms ph min-len: 3)) (s 0))
+                               (if (null? ts) (max 64 s)
+                                   (sum-p (cdr ts) (fx+ s (hash-ref idf-ht (car ts) 32))))))
                        (in-meta? (bench-ci-contains? blob-meta ph))
                        (in-ui?   (let scan ((ls ui-ls))
                                    (and (pair? ls)
                                         (or (bench-ci-contains? (car ls) ph) (scan (cdr ls)))))))
                   (lp (cdr ps)
-                      (fx+ k (cond ((and in-ui? in-meta?) 140)
-                                   (in-ui? 120)
-                                   (in-meta? 100)
+                      (fx+ k (cond ((and in-ui? in-meta?) (fx* ph-w 3))
+                                   (in-ui? (fxquotient (fx* ph-w 5) 2))
+                                   (in-meta? (fx* ph-w 2))
                                    (else 0))))))))
-         (ui-hits
-          (let lp ((ls ui-ls) (s 0))
-            (if (null? ls) s
-                (let-values (((h _ah) (%score-line-atoms (car ls) anc-ht q-ht 10 3)))
-                  (lp (cdr ls) (fx+ s (min h 24)))))))
+         ;; Distinct-atom Shannon IDF bonus on newly APPEARED controls (state transition signal!)
+         (app-seen (make-hash-table))
          (app-hits
           (let lp ((ls app-ls) (s 0))
             (if (null? ls) s
-                (let-values (((h _ah) (%score-line-atoms (car ls) anc-ht q-ht 9 3)))
-                  (lp (cdr ls) (fx+ s (min h 24))))))))
-    (fx+ ph-hits (fx+ ui-hits app-hits))))
+                (let ((toks (epistemic-extract-multilingual-atoms (car ls) min-len: 3)))
+                  (for-each
+                    (lambda (w)
+                      (when (and (not (hash-key? app-seen w))
+                                 (or (hash-key? anc-ht w) (hash-key? q-ht w)))
+                        (hash-put! app-seen w #t)
+                        (set! s (fx+ s (fxquotient (hash-ref idf-ht w 16) 2)))))
+                    toks)
+                  (lp (cdr ls) s))))))
+    (fx+ ph-hits app-hits)))
 
 (def (%route-ranked-slices
+       (st : ics-lmev2-monoid-store)
        (pyr : ics-monoid-pyramid)
        (q-toks : :list)
        (ancs : :list)
        (phrases : :list))
   (let* ((q-ht   (let ((h (make-hash-table))) (for-each (lambda (t) (hash-put! h t #t)) q-toks) h))
-         (anc-ht (let ((h (make-hash-table))) (for-each (lambda (t) (hash-put! h t #t)) ancs) h))
-         (rec    (ics-monoid-pyramid-route-leaves
-                   pyr q-toks anchor-tokens: ancs top-k: 24 beam-width: 24))
-         (ranked
-          (c4-stable-sort
-            (map (lambda (pr)
-                   (let* ((lf (car pr))
-                          (sl (ics-monoid-leaf-payload lf))
-                          (u-sc (%slice-structural-score sl q-ht anc-ht phrases)))
-                     (cons lf (fx+ (cdr pr) u-sc))))
-                 (ics-monoid-route-receipt-matched-leaves rec))
-            (lambda (a b) (fx> (cdr a) (cdr b))))))
-    (values rec ranked q-ht anc-ht)))
+         (anc-ht (let ((h (make-hash-table))) (for-each (lambda (t) (hash-put! h t #t)) ancs) h)))
+    (let-values (((idf-ht probes) (%build-query-idf-table st q-toks ancs)))
+      (let* ((rec    (ics-monoid-pyramid-route-leaves
+                       pyr q-toks anchor-tokens: ancs probe-tokens: probes
+                       idf-table: idf-ht top-k: 36 beam-width: 64))
+             (ranked
+              (c4-stable-sort
+                (map (lambda (pr)
+                       (let* ((lf (car pr))
+                              (sl (ics-monoid-leaf-payload lf))
+                              (u-sc (%slice-structural-score sl q-ht anc-ht idf-ht phrases)))
+                         (cons lf (fx+ (cdr pr) u-sc))))
+                     (ics-monoid-route-receipt-matched-leaves rec))
+                (lambda (a b) (fx> (cdr a) (cdr b))))))
+        (values rec ranked q-ht anc-ht idf-ht)))))
 
 (def (%clip-str-budget (s : :string) (cap : :fixnum)) => :string
   (if (fx<= (string-length s) cap) s
@@ -344,10 +364,7 @@
     (flush-blk!)
     (values (reverse secs) cov-ht tot-bpe)))
 
-;;; Arbitrary-Depth Hierarchical Canonical Prefix Atlas (`Theorems 118-119, 125`):
-;;; Bounded strictly by `prefix-cap` calibrated BPE tokens (`<= 55% * focal-budget`)
-;;; so Level 1 crosses SWA (`> 1024`) when corpus permits WITHOUT EVER starving
-;;; dynamic witness slices (`witness-floor >= 45% * focal-budget`)!
+;;; Arbitrary-Depth Hierarchical Canonical Prefix Atlas (`Theorems 118-119, 125`).
 (def (%get-or-build-domain-canonical-atlas
        (st : ics-lmev2-monoid-store)
        (env0 : :string)
@@ -434,10 +451,7 @@
       ""
       (string-append "CAUSAL_TRANSITION_CHAIN:\n" (string-join (reverse lines) "\n")))))
 
-;;; Projects a folded 3-Stratum Trajectory Monoid Store into canonical 5-tuple
-;;; unfold records `(list status key value origin tenant)` + causal step edges
-;;; (`Theorem 141a`), enabling unified ISO GQL `MATCH ... RETURN` unfold over
-;;; both conversational DReD AND long-horizon agent trajectory corpora!
+;;; Projects a folded Trajectory Monoid Store into unfold records + causal edges (`Theorem 141a`).
 (def (ics-lmev2-monoid-store->unfold-records
        (st : ics-lmev2-monoid-store)
        tenant:        (tenant : :string := "tenant_primary")
@@ -471,14 +485,22 @@
                      (env  (ics-lmev2-state-slice-environment sl))
                      (outc (ics-lmev2-state-slice-outcome sl))
                      (app  (let lp ((xs (ics-lmev2-state-slice-appeared sl)) (k 0) (acc '()))
-                             (if (or (null? xs) (fx>= k 6)) (reverse acc)
-                                 (lp (cdr xs) (fx+ k 1) (cons (%clip-str-budget (car xs) 68) acc)))))
-                     (uis  (let lp ((xs (ics-lmev2-state-slice-ui-lines sl)) (k 0) (acc '()))
-                             (if (or (null? xs) (fx>= k 8)) (reverse acc)
-                                 (lp (cdr xs) (fx+ k 1) (cons (%clip-str-budget (car xs) 68) acc)))))
+                             (if (or (null? xs) (fx>= k 12)) (reverse acc)
+                                 (lp (cdr xs) (fx+ k 1) (cons (ics-lmev2-compact-aria-line (car xs) max-len: 80) acc)))))
+                     ;; Prioritize interactive W3C-ARIA controls (status-banner, checkbox-radio,
+                     ;; dropdown-option, toolbar-button, form-field, heading) in unfolded slices!
+                     (raw-ui (ics-lmev2-state-slice-ui-lines sl))
+                     (pri-ui (append
+                               (filter (lambda (ln) (not (eq? (ics-lmev2-line-control-role ln) 'other))) raw-ui)
+                               (filter (lambda (ln) (eq? (ics-lmev2-line-control-role ln) 'other)) raw-ui)))
+                     (uis  (let lp ((xs pri-ui) (k 0) (acc '()))
+                             (if (or (null? xs) (fx>= k 32)) (reverse acc)
+                                 (lp (cdr xs) (fx+ k 1) (cons (ics-lmev2-compact-aria-line (car xs) max-len: 80) acc)))))
+                     (th   (%clip-str-budget (ics-lmev2-state-slice-thought sl) 110))
                      (val  (string-append
                              "url=" (%clip-str-budget (ics-lmev2-state-slice-url sl) 72)
                              " act=" (%clip-str-budget (ics-lmev2-state-slice-action sl) 72)
+                             (if (fx> (string-length th) 0) (string-append " thought=" th) "")
                              (if (pair? app)
                                (string-append " appeared=[" (string-join app "; ") "]")
                                "")
@@ -507,8 +529,8 @@
                        (min (epistemic-bpe-budget-allocation-prefix-cap bpe-plan) 1400)))
          (wit-floor  (epistemic-bpe-budget-allocation-witness-floor bpe-plan)))
     (let-values (((phrases ancs) (epistemic-extract-quoted-anchors question)))
-      (let-values (((rec reranked q-ht anc-ht)
-                    (%route-ranked-slices pyr q-toks ancs phrases)))
+      (let-values (((rec reranked q-ht anc-ht idf-ht)
+                    (%route-ranked-slices st pyr q-toks ancs phrases)))
         (let* ((sht      (ics-lmev2-monoid-store-slice-by-key st))
                (wht      (ics-lmev2-monoid-store-workflow-by-tid st))
                (per-tid  (make-hash-table))
@@ -530,22 +552,25 @@
                 (unless (hash-key? seen-tid tid)
                   (hash-put! seen-tid tid #t)
                   (set! ret-tids (cons tid ret-tids))))))
-          ;; Pure structural outcome contrast (`Theorem 121`): if a failure slice ranks
-          ;; within top-8 candidates, pair top failure + top success cleanly (0 NL keywords!).
-          (let* ((top8 (let lp ((xs reranked) (k 0) (acc '()))
-                         (if (or (null? xs) (fx>= k 8)) (reverse acc)
-                             (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
-                 (fail-pr (let lp ((xs top8))
-                            (and (pair? xs)
-                                 (if (string-ci=? (ics-lmev2-state-slice-outcome (ics-monoid-leaf-payload (caar xs))) "failure")
-                                   (car xs) (lp (cdr xs))))))
-                 (succ-pr (let lp ((xs top8))
-                            (and (pair? xs)
-                                 (if (string-ci=? (ics-lmev2-state-slice-outcome (ics-monoid-leaf-payload (caar xs))) "success")
-                                   (car xs) (lp (cdr xs)))))))
-            (when (and fail-pr succ-pr)
-              (add-choice! fail-pr 1)
-              (add-choice! succ-pr 1)))
+          ;; Pure structural outcome contrast (`Theorems 121, 147`): ALWAYS preserve
+          ;; the highest Shannon-IDF slice in Slot #1; pair a complementary outcome
+          ;; (`failure` vs `success`) within top-8 ONLY if its score is >= 50% of top-1!
+          (when (pair? reranked)
+            (let* ((top1    (car reranked))
+                   (top1-sc (cdr top1))
+                   (top1-o  (ics-lmev2-state-slice-outcome (ics-monoid-leaf-payload (car top1))))
+                   (want-o  (if (string-ci=? top1-o "failure") "success" "failure"))
+                   (top8    (let lp ((xs (cdr reranked)) (k 0) (acc '()))
+                              (if (or (null? xs) (fx>= k 7)) (reverse acc)
+                                  (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
+                   (comp-pr (let lp ((xs top8))
+                              (and (pair? xs)
+                                   (let ((p (car xs)))
+                                     (if (and (string-ci=? (ics-lmev2-state-slice-outcome (ics-monoid-leaf-payload (car p))) want-o)
+                                              (fx>= (fx* (cdr p) 2) top1-sc))
+                                       p (lp (cdr xs))))))))
+              (add-choice! top1 1)
+              (when comp-pr (add-choice! comp-pr 1))))
           ;; Fill remaining slots with diverse trajectories first (1 per trajectory), then top-2
           (for-each (lambda (pr) (add-choice! pr 1)) reranked)
           (for-each (lambda (pr) (add-choice! pr 2)) reranked)
@@ -588,7 +613,8 @@
                           '()
                           (let-values (((wf-txt _rb _fb)
                                         (epistemic-truncate-to-calibrated-bpe
-                                          (string-join (reverse lines) "\n") 140)))
+                                          (string-join (reverse lines) "\n")
+                                          (if (fixnum? swa-slack) 72 140))))
                             (list (make-ics-star-causal-section-input
                                     "wf_summaries_compact"
                                     "RETRIEVED WORKFLOW SUMMARIES"
@@ -620,9 +646,9 @@
                                                          (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
                                           900 '()))
                                   '()))
-                     ;; Exact Theorem 125 BPE Conservation including EVERY Org section drawer (~58 BPE/sec)
-                     ;; so ALL witness slices fit cleanly inside `eff-budget` with ZERO tail truncation!
-                     (sec-hdr-bpe 58)
+                     ;; Exact Theorem 125 + 148 BPE Conservation with accurate drawer overhead
+                     ;; (`~38` BPE/slice) so Stratum-2 slices get ~230-260 BPE each inside SWA!
+                     (sec-hdr-bpe 38)
                      (n-chosen    (max 1 (length chosen)))
                      (wf-tot-bpe  (if (pair? wf-secs)
                                     (fx+ sec-hdr-bpe (epistemic-estimate-calibrated-bpe-tokens
@@ -634,28 +660,28 @@
                                     0))
                      (anc-tot-bpe (fx+ 90 (epistemic-estimate-calibrated-bpe-tokens anc-body)))
                      (fixed-bpe   (fx+ anc-tot-bpe atlas-bpe wf-tot-bpe cw-tot-bpe (fx* n-chosen sec-hdr-bpe) 30))
-                     ;; Theorem 141b (SWA Ring-Slack Zero-Cold-Prefill Law):
-                     ;; When `swa-ring-slack` is specified (e.g. 920 on Gemma-4 SWA=1024),
-                     ;; bound the dynamic Stratum-2 witness delta strictly inside `swa-slack`
-                     ;; so `gqa-rewind` ALWAYS reuses the entire Stratum-0/1 canonical prefix!
-                     (raw-rem-bpe (max (fx* n-chosen 160) (fx- eff-budget fixed-bpe)))
+                     ;; Theorem 141b + 148b: SWA Ring-Slack Witness Conservation.
+                     (raw-rem-bpe (max (fx* n-chosen 180) (fx- eff-budget fixed-bpe)))
                      (swa-rem-cap (if (and (fixnum? swa-slack) (fx> swa-slack 240))
-                                    (max 240 (fx- swa-slack (fx+ wf-tot-bpe cw-tot-bpe (fx* n-chosen sec-hdr-bpe) 140)))
+                                    (max 360 (fx- swa-slack (fx+ wf-tot-bpe cw-tot-bpe (fx* n-chosen sec-hdr-bpe) 52)))
                                     raw-rem-bpe))
                      (rem-bpe     (min raw-rem-bpe swa-rem-cap))
-                     (per-sl-bpe  (max 96 (fxquotient rem-bpe n-chosen)))
                      (pri-terms   (append phrases ancs))
+                     (sl-weights  (cond ((fx= n-chosen 1) '(100))
+                                        ((fx= n-chosen 2) '(58 42))
+                                        ((fx= n-chosen 3) '(45 32 23))
+                                        (else '(35 27 21 17))))
                      (sl-secs
-                      (let ((acc '()) (rk 100))
+                      (let ((acc '()) (rk 100) (sl-idx 0))
                         (for-each
                           (lambda (pr)
                             (let* ((lf     (car pr))
                                    (sl     (ics-monoid-leaf-payload lf))
                                    (tid    (ics-lmev2-state-slice-traj-id sl))
                                    (idx    (ics-lmev2-state-slice-state-index sl))
+                                   (wt     (if (fx< sl-idx (length sl-weights)) (list-ref sl-weights sl-idx) 20))
+                                   (per-sl-bpe (max 120 (fxquotient (fx* rem-bpe wt) 100)))
                                    ;; Bounded Causal Post-Action Diff Horizon `[idx+1 .. idx+3]`
-                                   ;; (`CausalStateActionMonoid.`): captures both immediate (+1) and
-                                   ;; multi-step (+2/+3) state transitions (0 NL/domain hardcoding!).
                                    (horizon-appeared
                                     (let lp-h ((step 1) (ha '()))
                                       (if (fx> step 3)
@@ -668,55 +694,59 @@
                                    (all-ui (ics-lmev2-state-slice-ui-lines sl))
                                    (inv    (ics-lmev2-extract-observed-inventory
                                              all-ui '() max-per-role: 14 priority-terms: pri-terms))
-                                   (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 22))
-                                   ;; Theorem 134a: Balanced 4-Part Sub-Budget Partition (28/34/22/16%)
-                                   ;; guarantees POST_ACTION_DIFF can NEVER starve UI_CONTROLS_SNAPSHOT,
-                                   ;; OBSERVED_UI_INVENTORY, or CAUSAL_TRANSITION_CHAIN!
-                                   (c-cap  (max 44 (fxquotient (fx* per-sl-bpe 28) 100)))
-                                   (u-cap  (max 54 (fxquotient (fx* per-sl-bpe 34) 100)))
-                                   (d-cap  (max 35 (fxquotient (fx* per-sl-bpe 22) 100)))
-                                   (i-cap  (max 25 (fxquotient (fx* per-sl-bpe 16) 100)))
+                                   (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 28 idf-ht: idf-ht))
+                                   ;; Theorem 148a: Base 16/62/14/8% partition with slack redistribution
+                                   ;; into U, and IDF-ranked UI_CONTROLS_SNAPSHOT strictly FIRST!
+                                   (c-cap  (max 34 (fxquotient (fx* per-sl-bpe 16) 100)))
+                                   (u-base (max 88 (fxquotient (fx* per-sl-bpe 62) 100)))
+                                   (d-cap  (max 24 (fxquotient (fx* per-sl-bpe 14) 100)))
+                                   (i-cap  (max 18 (fxquotient (fx* per-sl-bpe 8) 100)))
                                    (c-raw  (string-append
-                                             "GOAL: " (%clip-str-budget (ics-lmev2-state-slice-goal sl) 110) "\n"
+                                             "GQL_HANDLE: id='" tid "#" (number->string idx) "' traj_id='" tid "'\n"
+                                             "GOAL: " (%clip-str-budget (ics-lmev2-state-slice-goal sl) 96) "\n"
                                              (%build-causal-transition-window sht tid idx)))
-                                   (u-raw  (let ((app-sel (ics-lmev2-select-control-group-lines
-                                                            (ics-lmev2-state-slice-appeared sl) q-ht anc-ht '() 8))
-                                                 (emitted (make-hash-table))
+                                   (u-raw  (let ((emitted (make-hash-table))
                                                  (uparts  '()))
-                                             (when (pair? app-sel)
-                                               (for-each (lambda (x) (hash-put! emitted x #t)) app-sel)
+                                             (when (pair? ui)
+                                               (for-each (lambda (x) (hash-put! emitted x #t)) ui)
                                                (set! uparts
                                                  (cons (string-append
-                                                         "APPEARED_CONTROLS (s" (number->string idx) "):\n"
-                                                         (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 105))) app-sel) "\n"))
+                                                         "UI_CONTROLS_SNAPSHOT (DOM ORDER):\n"
+                                                         (string-join (map (lambda (x) (string-append "| " (ics-lmev2-compact-aria-line x max-len: 88))) ui) "\n"))
                                                        uparts)))
-                                             (let ((ui-dedup (filter (lambda (x) (not (hash-key? emitted x))) ui)))
-                                               (when (pair? ui-dedup)
+                                             (let* ((app-sel (ics-lmev2-select-control-group-lines
+                                                               (ics-lmev2-state-slice-appeared sl) q-ht anc-ht '() 8 idf-ht: idf-ht))
+                                                    (app-new (filter (lambda (x) (not (hash-key? emitted x))) app-sel)))
+                                               (when (pair? app-new)
                                                  (set! uparts
                                                    (cons (string-append
-                                                           "UI_CONTROLS_SNAPSHOT (DOM ORDER):\n"
-                                                           (string-join (map (lambda (x) (string-append "| " (%clip-str-budget x 105))) ui-dedup) "\n"))
+                                                           "APPEARED_CONTROLS (s" (number->string idx) "):\n"
+                                                           (string-join (map (lambda (x) (string-append "+ " (ics-lmev2-compact-aria-line x max-len: 88))) app-new) "\n"))
                                                          uparts))))
                                              (string-join (reverse uparts) "\n")))
                                    (d-raw  (if (pair? horizon-appeared)
                                              (let ((napp (ics-lmev2-select-control-group-lines
-                                                           horizon-appeared q-ht anc-ht '() 8)))
+                                                           horizon-appeared q-ht anc-ht '() 8 idf-ht: idf-ht)))
                                                (if (pair? napp)
                                                  (string-append
                                                    "POST_ACTION_DIFF (s" (number->string (fx+ idx 1)) "..s" (number->string (fx+ idx 3)) ") APPEARED:\n"
-                                                   (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 105))) napp) "\n"))
+                                                   (string-join (map (lambda (x) (string-append "+ " (ics-lmev2-compact-aria-line x max-len: 88))) napp) "\n"))
                                                  ""))
                                              ""))
                                    (i-raw  (if (pair? inv) (string-trim (ics-lmev2-render-observed-inventory inv)) ""))
                                    (parts  '()))
-                              (let-values (((c-txt _r1 _f1) (epistemic-truncate-to-calibrated-bpe c-raw c-cap))
-                                           ((u-txt _r2 _f2) (epistemic-truncate-to-calibrated-bpe u-raw u-cap))
-                                           ((d-txt _r3 _f3) (epistemic-truncate-to-calibrated-bpe d-raw d-cap))
-                                           ((i-txt _r4 _f4) (epistemic-truncate-to-calibrated-bpe i-raw i-cap)))
-                                (when (fx> (string-length c-txt) 0) (set! parts (cons c-txt parts)))
-                                (when (fx> (string-length u-txt) 0) (set! parts (cons u-txt parts)))
-                                (when (fx> (string-length d-txt) 0) (set! parts (cons d-txt parts)))
-                                (when (fx> (string-length i-txt) 0) (set! parts (cons i-txt parts))))
+                              (let-values (((c-txt _r1 c-used) (epistemic-truncate-to-calibrated-bpe c-raw c-cap))
+                                           ((d-txt _r3 d-used) (epistemic-truncate-to-calibrated-bpe d-raw d-cap))
+                                           ((i-txt _r4 i-used) (epistemic-truncate-to-calibrated-bpe i-raw i-cap)))
+                                (let* ((slack (fx+ (max 0 (fx- c-cap c-used))
+                                                   (fx+ (max 0 (fx- d-cap d-used))
+                                                        (max 0 (fx- i-cap i-used)))))
+                                       (u-cap (fx+ u-base slack)))
+                                  (let-values (((u-txt _r2 _u-used) (epistemic-truncate-to-calibrated-bpe u-raw u-cap)))
+                                    (when (fx> (string-length c-txt) 0) (set! parts (cons c-txt parts)))
+                                    (when (fx> (string-length u-txt) 0) (set! parts (cons u-txt parts)))
+                                    (when (fx> (string-length d-txt) 0) (set! parts (cons d-txt parts)))
+                                    (when (fx> (string-length i-txt) 0) (set! parts (cons i-txt parts))))))
                               (let-values (((clipped _rb _fb)
                                             (epistemic-truncate-to-calibrated-bpe
                                               (string-join (reverse parts) "\n") per-sl-bpe)))
@@ -729,7 +759,8 @@
                                                                  (number->string (ics-lmev2-state-slice-total-states sl)) ")")
                                                   clipped rk '())
                                                 acc)))
-                              (set! rk (fx+ rk 10))))
+                              (set! rk (fx+ rk 10))
+                              (set! sl-idx (fx+ sl-idx 1))))
                           chosen)
                         (reverse acc)))
                      (org-doc   (ics-project-star-causal-org-context

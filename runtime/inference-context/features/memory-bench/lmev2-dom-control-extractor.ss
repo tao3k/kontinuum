@@ -28,6 +28,7 @@
   ics-lmev2-resolve-action-with-bid-maps
   ics-lmev2-resolve-action-with-axtrees
   ics-lmev2-compact-axtree-lines
+  ics-lmev2-compact-aria-line
   ics-lmev2-line-control-role
   ics-lmev2-line-control-roles
   ics-lmev2-detect-query-roles
@@ -360,11 +361,13 @@
        (q-ht : :t)
        (anc-ht : :t)
        (_q-roles : :list)
-       (max-out : :fixnum := 44)) => :list
+       (max-out : :fixnum := 44)
+       idf-ht: (idf-ht : :t := #f)) => :list
   (let* ((vec   (list->vector lines))
          (n     (vector-length vec))
          (roles (make-vector n '(other)))
-         (prio  (make-vector n 0)))
+         (prio  (make-vector n 0))
+         (use-idf? (hash-table? idf-ht)))
     (def (set-prio! idx p)
       (when (and (fx>= idx 0) (fx< idx n) (fx> p (vector-ref prio idx)))
         (vector-set! prio idx p)))
@@ -375,31 +378,48 @@
              (rs      (vector-ref roles i))
              (r0      (car rs))
              (toks    (epistemic-extract-multilingual-atoms ln min-len: 3))
+             (seen-t  (if use-idf? (make-hash-table) #f))
              (anc-cnt 0)
-             (q-cnt   0))
+             (q-cnt   0)
+             (idf-sum 0))
         (for-each
           (lambda (t)
             (when (hash-key? anc-ht t) (set! anc-cnt (fx+ anc-cnt 1)))
-            (when (hash-key? q-ht t)   (set! q-cnt   (fx+ q-cnt 1))))
+            (when (hash-key? q-ht t)
+              (set! q-cnt (fx+ q-cnt 1))
+              (when (and use-idf? (not (hash-key? seen-t t)))
+                (hash-put! seen-t t #t)
+                (set! idf-sum (fx+ idf-sum (hash-ref idf-ht t 16))))))
           toks)
         (let* ((anc-hit?   (fx> anc-cnt 0))
-               (multi-hit? (fx>= q-cnt 2))
-               (hit?       (or anc-hit? (fx> q-cnt 0)))
+               (rare-hit?  (and use-idf? (fx>= idf-sum 80)))
+               (multi-hit? (or (fx>= q-cnt 2) (and use-idf? (fx>= idf-sum 56))))
+               (hit?       (or anc-hit? rare-hit? (if use-idf? (fx>= idf-sum 28) (fx> q-cnt 0))))
                (is-banner? (and (memq 'status-banner rs) #t))
                (is-rg?     (string=? (%first-token-lower ln) "radiogroup")))
           ;; Tier 5: W3C ARIA `alert`/`status`/`alertdialog` banners & matched `radiogroup`
           ;; option trees are the highest-signal interactive/state events (0 NL hardcoding!).
           (when is-banner?
             (set-prio! i 5))
-          (when (and is-rg? hit?)
-            (set-prio! i 5)
+          (when is-rg?
+            (set-prio! i (if hit? 5 3))
             (let lp-rg ((f (fx+ i 1)) (steps 0))
               (when (and (fx< f n) (fx< steps 14))
                 (let ((ftok (%first-token-lower (vector-ref vec f))))
                   (when (or (string=? ftok "radio") (string=? ftok "radiogroup")
                             (string=? ftok "statictext") (string=? ftok "label"))
-                    (set-prio! f 5)
+                    (set-prio! f (if hit? 5 3))
                     (lp-rg (fx+ f 1) (fx+ steps 1)))))))
+          (when (memq 'checkbox-radio rs)
+            (set-prio! i 2))
+          ;; Theorem 147: High-information Shannon IDF query matches hoist the line
+          ;; and its immediate +/-2 siblings so rare page values (prices/labels/options)
+          ;; are NEVER crowded out by generic boilerplate lines!
+          (when rare-hit?
+            (set-prio! i (if (eq? r0 'other) 3 4))
+            (let ((lo (max 0 (fx- i 2))) (hi (min (fx- n 1) (fx+ i 2))))
+              (do ((j lo (fx+ j 1))) ((fx> j hi))
+                (when (not (fx= j i)) (set-prio! j 3)))))
           ;; Theorem 134b: Preserve contiguous W3C ARIA `option`/`menuitem`/`listbox`
           ;; children immediately following any matched `combobox`/`button`/`menu`!
           (when (and hit? (or (memq 'dropdown-option rs) (memq 'toolbar-button rs)))
@@ -531,6 +551,30 @@
     ((column-header)    "COLUMN_HEADERS")
     ((status-banner)    "STATUS_BANNERS")
     (else               "CONTROLS")))
+
+(def (%aria-attr-state-bearing? (seg : :string)) => :boolean
+  (let* ((t (string-trim seg))
+         (n (string-length t))
+         (eqp (let lp ((i 0))
+                (cond ((fx>= i n) #f)
+                      ((char=? (string-ref t i) #\=) i)
+                      (else (lp (fx+ i 1)))))))
+    (and (fixnum? eqp)
+         (let ((k (string-downcase (string-trim (substring t 0 eqp)))))
+           (member k '("checked" "selected" "disabled" "value" "expanded")))
+         #t)))
+
+;;; Pure structural W3C-ARIA line compactor: keeps the primary `role 'label'`
+;;; segment plus state-bearing `k=v` attributes (`checked`/`selected`/`disabled`/
+;;; `value`/`expanded`), dropping repetitive layout flags cleanly (`< 88` chars).
+(def (ics-lmev2-compact-aria-line (ln : :string) max-len: (cap : :fixnum := 88)) => :string
+  (let* ((parts (string-split ln #\,))
+         (kept  (if (null? parts) '()
+                    (cons (car parts) (filter %aria-attr-state-bearing? (cdr parts)))))
+         (out   (string-join kept ",")))
+    (if (fx<= (string-length out) cap)
+      out
+      (string-append (substring out 0 (max 0 (fx- cap 3))) "..."))))
 
 ;;; Renders structured observed inventory cleanly as plain lines (NO Org-heading `display`!).
 (def (ics-lmev2-render-observed-inventory (inv : :list)) => :string

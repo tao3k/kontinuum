@@ -307,29 +307,33 @@
                (if ovf (fx+ cloned 1) cloned)
                final-rt))))))))
 
-;;; Routes a query top-down through the 240-bit Monoid Pyramid:
+;;; Routes a query top-down through the 240-bit Monoid Pyramid (`Theorems 100a, 147`):
 ;;;   - When `required-tokens` is non-empty, EVERY subtree not subsuming `req-bs`
 ;;;     is pruned in O(1) with ZERO false negatives (`Theorem 100a`).
-;;;   - Otherwise scores branches by `overlap-bits(query-bs, node-bs)` and expands
-;;;     the top `beam-width` branches per level, ranking returned leaves by exact
-;;;     structural token intersection + weighted anchor boosts.
+;;;   - When `idf-table` is supplied (`Theorem 147`), scores every leaf strictly
+;;;     by unique-atom Shannon self-information sum (immune to repetition gaming,
+;;;     100% bijective renaming equivariant) and probes internal bitsets with
+;;;     `probe-tokens` (highest-information query atoms) to avoid bitset saturation!
 (def (ics-monoid-pyramid-route-leaves
        (pyr : ics-monoid-pyramid)
        (query-tokens : :list)
        required-tokens: (req-toks : :list := '())
        anchor-tokens:   (anc-toks : :list := '())
+       probe-tokens:    (probe-toks : :list := '())
+       idf-table:       (idf-ht : :t := #f)
        top-k:           (top-k : :fixnum := 12)
        beam-width:      (beam : :fixnum := 12)) => ics-monoid-route-receipt
   (let* ((rt   (ics-monoid-pyramid-root pyr))
          (flim (ics-monoid-pyramid-fold-limit-bpe pyr)))
     (if (not (ics-monoid-node? rt))
       (make-ics-monoid-route-receipt '() 0 0 0 #t 0)
-      (let* ((q-bs   (ics-monoid-bitset-from-tokens query-tokens))
+      (let* ((q-bs   (ics-monoid-bitset-from-tokens (if (pair? probe-toks) probe-toks query-tokens)))
              (req-bs (if (pair? req-toks) (ics-monoid-bitset-from-tokens req-toks) #f))
              (q-ht   (let ((h (make-hash-table)))
                        (for-each (lambda (t) (hash-put! h t #t)) query-tokens) h))
              (anc-ht (let ((h (make-hash-table)))
                        (for-each (lambda (t) (hash-put! h t #t)) anc-toks) h))
+             (use-idf? (hash-table? idf-ht))
              (visited 0)
              (pruned  0)
              (max-bpe 0)
@@ -345,13 +349,22 @@
                 ((ics-monoid-node-leaf? nd)
                  (let* ((lf   (ics-monoid-node-leaf nd))
                         (toks (ics-monoid-leaf-tokens lf))
+                        (seen (if use-idf? (make-hash-table) #f))
                         (sc   (let lp ((ts toks) (s 0))
                                 (if (null? ts) s
                                     (let ((t (car ts)))
-                                      (lp (cdr ts)
-                                          (fx+ s
-                                               (if (hash-key? anc-ht t) 6
-                                                   (if (hash-key? q-ht t) 2 0)))))))))
+                                      (if use-idf?
+                                        (if (or (hash-key? seen t)
+                                                (not (or (hash-key? anc-ht t) (hash-key? q-ht t))))
+                                          (lp (cdr ts) s)
+                                          (let ((w (hash-ref idf-ht t 16)))
+                                            (hash-put! seen t #t)
+                                            (lp (cdr ts)
+                                                (fx+ s (if (hash-key? anc-ht t) (fxquotient (fx* w 5) 2) w)))))
+                                        (lp (cdr ts)
+                                            (fx+ s
+                                                 (if (hash-key? anc-ht t) 6
+                                                     (if (hash-key? q-ht t) 2 0))))))))))
                    (when (or (fx> sc 0) req-bs)
                      (set! cands (cons (cons lf sc) cands)))))
                 (else

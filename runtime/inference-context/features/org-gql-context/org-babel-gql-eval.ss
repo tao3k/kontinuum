@@ -207,19 +207,32 @@
 ;; 2. Full ISO/IEC 39075:2024 GQL DML CST/AST Walker (`INSERT` / `SET` / `DELETE`)
 ;; ============================================================================
 
+(def (%resolve-val->canonical-key (v : :t) (vht : :t))
+  (and (string? v) (hash-table? vht)
+       (hash-ref vht (string-downcase (string-trim v)) #f)))
+
 ;;; Walks `parse-gql` CST/AST events for a single accepted ISO GQL DML statement
-;;; strictly parameterized by `OpenOntologyGqlContract.` (`Theorem 135-136`,
+;;; strictly parameterized by `OpenOntologyGqlContract.` (`Theorems 135-136, 149a`,
 ;;; ZERO hardcoded closed label/edge/property lists!) and returns
 ;;; `(values facts deps rules changes deletions quotes)`.
 (def (%extract-dml-ops-from-gql-events
        (events : :list)
        (ts : :integer)
        (sid : :string)
-       (ont : :t))
+       (ont : :t)
+       (value->key-ht : :t := #f))
   (let ((facts '()) (deps '()) (rules '()) (chgs '()) (dels '()) (quotes '())
-        ;; Binding map from `MATCH (v:AnyLabel {prop: '...'})` -> entity id
+        ;; Binding maps from `MATCH (v:AnyLabel {prop: '...'})` & `WHERE v.prop = '...'`
         (var->id     (make-hash-table))
+        (var->val    (make-hash-table))
         (ctx         #f) ;; 'insert-node | 'insert-edge | 'match-node | 'set-item | 'delete-item
+        (in-where?   #f)
+        (w-var       #f)
+        (w-prop      #f)
+        (w-eq?       #f)
+        (w-in-var?   #f)
+        (w-in-prop?  #f)
+        (w-in-val?   #f)
         (in-ins-path? #f)
         (path-items  '())
         (cur-var     #f)
@@ -234,6 +247,18 @@
         (set-var     #f)
         (set-prop    #f)
         (set-val     #f))
+    (def (bind-matched-props! vname props)
+      (when (and (string? vname) (pair? props))
+        (let-values (((eid val _q) (ics-ontology-resolve-node-props ont props)))
+          (let ((canon-from-val (%resolve-val->canonical-key val value->key-ht)))
+            (when (string? val) (hash-put! var->val vname (string-trim val)))
+            (cond
+              ((string? canon-from-val)
+               (hash-put! var->id vname canon-from-val))
+              ((string? eid)
+               (hash-put! var->id vname (%norm-id eid)))
+              ((string? val)
+               (hash-put! var->id vname (%norm-id val))))))))
     (def (record-node-fact! lbl props)
       (let ((nrole (ics-ontology-resolve-node-role ont lbl)))
         (let-values (((eid val qtxt) (ics-ontology-resolve-node-props ont props)))
@@ -270,9 +295,15 @@
                   (let-values (((erole edir) (ics-ontology-resolve-edge-role ont lbl))
                                ((s-eid _sv _sq) (ics-ontology-resolve-node-props ont sprop))
                                ((d-eid _dv _dq) (ics-ontology-resolve-node-props ont dprop)))
-                    (let ((a-raw (or s-eid (cadr snode)))
-                          (b-raw (or d-eid (cadr dnode)))
-                          (nv    (ics-ontology-resolve-cascade-value ont eprop)))
+                    (let* ((sv-raw (cadr snode))
+                           (dv-raw (cadr dnode))
+                           (a-raw  (or s-eid
+                                       (and (string? sv-raw) (hash-ref var->id sv-raw #f))
+                                       sv-raw))
+                           (b-raw  (or d-eid
+                                       (and (string? dv-raw) (hash-ref var->id dv-raw #f))
+                                       dv-raw))
+                           (nv     (ics-ontology-resolve-cascade-value ont eprop)))
                       (when (and (string? a-raw) (string? b-raw)
                                  (or (eq? erole 'propagate) (eq? erole 'invalidate)))
                         (let ((s (%norm-id (if (eq? edir 'reverse) b-raw a-raw)))
@@ -294,7 +325,7 @@
               ((eq? op 'start-node)
                (let ((nm (vector-ref ev 2)))
                  (case nm
-                   ((InsertPathPattern) (set! in-ins-path? #t) (set! path-items '()))
+                   ((InsertPathPattern) (set! in-where? #f) (set! in-ins-path? #t) (set! path-items '()))
                    ((InsertNodePattern)
                     (when in-ins-path?
                       (set! ctx 'insert-node) (set! cur-var #f) (set! cur-label #f) (set! cur-props '())))
@@ -304,15 +335,20 @@
                    ((InsertEdgePointingLeft)  (when (eq? ctx 'insert-edge) (set! edge-dir 'left)))
                    ((InsertEdgePointingRight) (when (eq? ctx 'insert-edge) (set! edge-dir 'right)))
                    ((NodePattern)
+                    (set! in-where? #f)
                     (set! ctx 'match-node) (set! cur-var #f) (set! cur-label #f) (set! cur-props '()))
                    ((SetPropertyItem)
+                    (set! in-where? #f)
                     (set! ctx 'set-item) (set! set-var #f) (set! set-prop #f) (set! set-val #f))
                    ((DeleteItem)
+                    (set! in-where? #f)
                     (set! ctx 'delete-item) (set! cur-var #f))
-                   ((BindingVariable) (when ctx (set! in-var? #t)))
+                   ((BindingVariable) (if ctx (set! in-var? #t) (when in-where? (set! w-in-var? #t))))
                    ((LabelName)       (when ctx (set! in-label? #t)))
-                   ((PropertyName)    (when ctx (set! in-prop? #t) (set! cur-pkey #f)))
-                   ((ValueExpression) (when ctx (set! in-val? #t))))))
+                   ((PropertyName)    (if ctx (begin (set! in-prop? #t) (set! cur-pkey #f))
+                                          (when in-where? (set! w-in-prop? #t))))
+                   ((ValueExpression) (if ctx (set! in-val? #t)
+                                          (when (and in-where? w-eq?) (set! w-in-val? #t)))))))
               ((eq? op 'finish-node)
                (let ((nm (vector-ref ev 2)))
                  (case nm
@@ -327,9 +363,7 @@
                       (set! ctx #f)))
                    ((NodePattern)
                     (when (eq? ctx 'match-node)
-                      (let-values (((eid _v _q) (ics-ontology-resolve-node-props ont (reverse cur-props))))
-                        (when (and (string? cur-var) (string? eid))
-                          (hash-put! var->id cur-var (%norm-id eid))))
+                      (bind-matched-props! cur-var (reverse cur-props))
                       (set! ctx #f)))
                    ((SetPropertyItem)
                     (when (eq? ctx 'set-item)
@@ -343,31 +377,49 @@
                       (set! ctx #f)))
                    ((DeleteItem)
                     (when (eq? ctx 'delete-item)
-                      (let ((eid (and (string? cur-var) (hash-ref var->id cur-var #f))))
+                      (let ((eid (and (string? cur-var) (hash-ref var->id cur-var #f)))
+                            (dv  (or (and (string? cur-var) (hash-ref var->val cur-var #f)) "")))
                         (when (and (string? eid) (fx>= (string-length eid) 2))
-                          (set! dels (cons (list eid "" ts sid) dels))))
+                          (set! dels (cons (list eid dv ts sid) dels))))
                       (set! ctx #f)))
-                   ((BindingVariable) (set! in-var? #f))
+                   ((BindingVariable) (set! in-var? #f) (set! w-in-var? #f))
                    ((LabelName)       (set! in-label? #f))
-                   ((PropertyName)    (set! in-prop? #f))
-                   ((ValueExpression) (set! in-val? #f)))))
+                   ((PropertyName)    (set! in-prop? #f) (set! w-in-prop? #f))
+                   ((ValueExpression) (set! in-val? #f) (set! w-in-val? #f)))))
               ((eq? op 'token)
-               (when (and ctx (fx>= (vector-length ev) 4))
+               (when (fx>= (vector-length ev) 4)
                  (let ((tk  (vector-ref ev 2))
                        (lex (vector-ref ev 3)))
                    (cond
-                     ((and in-var? (memq tk '(identifier delimited-identifier)))
+                     ((and (not ctx) (eq? tk 'identifier) (string-ci=? lex "WHERE"))
+                      (set! in-where? #t) (set! w-var #f) (set! w-prop #f) (set! w-eq? #f))
+                     ((and in-where? (not ctx) (eq? tk 'identifier)
+                           (or (string-ci=? lex "SET") (string-ci=? lex "DELETE")
+                               (string-ci=? lex "DETACH") (string-ci=? lex "INSERT")
+                               (string-ci=? lex "RETURN")))
+                      (set! in-where? #f))
+                     ((and in-where? (not ctx) (eq? tk 'punctuation) (string=? lex "="))
+                      (set! w-eq? #t))
+                     ((and in-where? (not ctx) w-in-var? (memq tk '(identifier delimited-identifier)))
+                      (set! w-var lex) (set! w-prop #f) (set! w-eq? #f))
+                     ((and in-where? (not ctx) w-in-prop? (memq tk '(identifier delimited-identifier)))
+                      (set! w-prop lex))
+                     ((and in-where? (not ctx) w-in-val? w-var w-prop w-eq?
+                           (memq tk '(string identifier number)))
+                      (bind-matched-props! w-var (list (cons w-prop (%unquote-gql-lit lex))))
+                      (set! w-var #f) (set! w-prop #f) (set! w-eq? #f))
+                     ((and ctx in-var? (memq tk '(identifier delimited-identifier)))
                       (case ctx
                         ((set-item)    (unless set-var (set! set-var lex)))
                         ((delete-item) (unless cur-var (set! cur-var lex)))
                         (else          (unless cur-var (set! cur-var lex)))))
-                     ((and in-label? (memq tk '(identifier delimited-identifier)))
+                     ((and ctx in-label? (memq tk '(identifier delimited-identifier)))
                       (unless cur-label (set! cur-label lex)))
-                     ((and in-prop? (memq tk '(identifier delimited-identifier)))
+                     ((and ctx in-prop? (memq tk '(identifier delimited-identifier)))
                       (if (eq? ctx 'set-item)
                         (set! set-prop lex)
                         (set! cur-pkey lex)))
-                     ((and in-val? (memq tk '(string identifier number)))
+                     ((and ctx in-val? (memq tk '(string identifier number)))
                       (cond
                         ((and (eq? ctx 'set-item) set-prop (not set-val))
                          (set! set-val (%unquote-gql-lit lex)))
@@ -386,7 +438,8 @@
        (stmt-raw : :string)
        (ts : :integer)
        (sid : :string)
-       ontology-contract: (ont : :t := (ics-make-default-open-ontology-contract)))
+       ontology-contract: (ont : :t := (ics-make-default-open-ontology-contract))
+       value->key-ht:     (vht : :t := #f))
   (let ((s0 (string-trim stmt-raw)))
     (if (or (fx= (string-length s0) 0)
             (gql-str-prefix-ci? s0 "--")
@@ -399,7 +452,7 @@
                  (diags (ics-gql-ast-parse-diagnostics repaired art)))
             (if (and (eq? st 'accepted) (null? diags))
               (let ((evts (let ((p (assq 'events art))) (if p (cdr p) '()))))
-                (let-values (((lf ld lr lc ldel lq) (%extract-dml-ops-from-gql-events evts ts sid ont)))
+                (let-values (((lf ld lr lc ldel lq) (%extract-dml-ops-from-gql-events evts ts sid ont vht)))
                   (values lf ld lr lc ldel lq '())))
               (values '() '() '() '() '() '() diags))))))))
 
@@ -417,7 +470,8 @@
        (ts : :integer)
        (sid : :string)
        source-path:       (src-path : :string := "babel-eval.org")
-       ontology-contract: (ont-opt : :t := #f))
+       ontology-contract: (ont-opt : :t := #f)
+       value->key-ht:     (vht : :t := #f))
   (let* ((stripped (string-trim (gql-strip-code-fences org-text)))
          (base-ont (if (ics-gql-ontology-contract? ont-opt)
                      ont-opt
@@ -484,7 +538,8 @@
                     (for-each
                       (lambda (stmt)
                         (let-values (((lf ld lr lc ldel lq ds)
-                                      (ics-org-babel-parse-gql-dml-stmt stmt ts sid ontology-contract: eff-ont)))
+                                      (ics-org-babel-parse-gql-dml-stmt stmt ts sid
+                                        ontology-contract: eff-ont value->key-ht: vht)))
                           (when (pair? lf)   (set! facts  (append facts lf)))
                           (when (pair? ld)   (set! deps   (append deps ld)))
                           (when (pair? lr)   (set! rules  (append rules lr)))
@@ -655,23 +710,67 @@
                          (or (string-ci=? (car xs) v) (lp (cdr xs)))))
             (hash-put! distinct-vals-ht e (cons v cur)))))
       chron-facts)
-    ;; Law 133a-1: `SET` activates `changed(e)` iff `e` has a distinct prior value
-    ;; (`length(distinct_vals(e)) >= 2`) OR carries an explicit `old_value != new_value`
-    ;; witness, rejecting same-value no-ops and uninitialized same-session rule targets!
-    (for-each
-      (lambda (c)
-        (let* ((e     (car c))
-               (nv    (cadr c))
-               (oldv  (if (and (pair? (cddr c)) (string? (caddr c))) (string-trim (caddr c)) ""))
-               (vals  (hash-ref distinct-vals-ht e '()))
-               (has-old-witness?
-                (and (fx> (string-length oldv) 0)
-                     (not (string-ci=? oldv nv)))))
-          (when (and (or (fx>= (length vals) 2) has-old-witness?)
-                     (not (hash-key? active-chg-ht e)))
-            (hash-put! active-chg-ht e #t)
-            (set! active-chgs (cons e active-chgs)))))
-      chgs)
+    ;; Theorem 149b: Identify premature rule-target values `(dst, nv)` so a
+    ;; premature `SET dst = nv` emitted before upstream `src` actually changes
+    ;; can NEVER activate `changed(dst)` or pollute BEFORE active values!
+    (let ((rule-target-vals (make-hash-table)))
+      (for-each
+        (lambda (r)
+          (let ((src (car r)) (dst (cadr r)) (nv (caddr r)))
+            (hash-put! rule-target-vals dst
+              (cons (cons src nv) (hash-ref rule-target-vals dst '())))))
+        rules)
+      ;; Law 133a-1 + 149b: `SET` activates `changed(e)` iff `e` has a distinct
+      ;; prior value (`length(distinct_vals(e)) >= 2`) OR explicit `old != new`
+      ;; witness, AND is NOT merely a premature conditional consequence `(src, nv)`
+      ;; whose upstream `src` has not changed!
+      (for-each
+        (lambda (c)
+          (let* ((e     (car c))
+                 (nv    (cadr c))
+                 (oldv  (if (and (pair? (cddr c)) (string? (caddr c))) (string-trim (caddr c)) ""))
+                 (vals  (hash-ref distinct-vals-ht e '()))
+                 (has-old-witness?
+                  (and (fx> (string-length oldv) 0)
+                       (not (string-ci=? oldv nv))))
+                 (premature-target?
+                  (let lp ((rs (hash-ref rule-target-vals e '())))
+                    (and (pair? rs)
+                         (or (and (string-ci=? (cdar rs) nv)
+                                  (not (hash-key? active-chg-ht (caar rs))))
+                             (lp (cdr rs)))))))
+            (when (and (or (fx>= (length vals) 2) has-old-witness?)
+                       (not premature-target?)
+                       (not (hash-key? active-chg-ht e)))
+              (hash-put! active-chg-ht e #t)
+              (set! active-chgs (cons e active-chgs)))))
+        chgs)
+      ;; Cross-timestamp bitemporal change activation (`Theorem 149b`):
+      ;; If an entity `e` held value `v1` at `ts1` and later receives a distinct
+      ;; non-premature `INSERT` `(e, v2)` at strictly later `ts2 > ts1`, activate
+      ;; `changed(e)` cleanly even when the model used `INSERT` instead of `SET`!
+      (let ((first-by-e (make-hash-table)))
+        (for-each
+          (lambda (f)
+            (let* ((e  (car f))
+                   (v  (cadr f))
+                   (ts (if (and (pair? (cddr f)) (integer? (caddr f))) (caddr f) 0))
+                   (prev (hash-ref first-by-e e #f)))
+              (if (not prev)
+                (hash-put! first-by-e e (cons v ts))
+                (let ((premature?
+                       (let lp ((rs (hash-ref rule-target-vals e '())))
+                         (and (pair? rs)
+                              (or (and (string-ci=? (cdar rs) v)
+                                       (not (hash-key? active-chg-ht (caar rs))))
+                                  (lp (cdr rs)))))))
+                  (when (and (> ts (cdr prev))
+                             (not (string-ci=? v (car prev)))
+                             (not premature?)
+                             (not (hash-key? active-chg-ht e)))
+                    (hash-put! active-chg-ht e #t)
+                    (set! active-chgs (cons e active-chgs)))))))
+          chron-facts)))
     ;; Law 133a-2: Block premature conditional consequence `(dst, nv)` while
     ;; upstream `src` is unchanged and `dst` already has another distinct value.
     (let ((blocked-rule-vals (make-hash-table)))

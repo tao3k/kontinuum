@@ -363,6 +363,54 @@
               (write-char (string-ref s i) os)
               (lp (fx+ i 1)))))))))
 
+;;; Escapes unescaped interior apostrophes inside single-quoted GQL string literals
+;;; (e.g. `'Zefiro's Kitchen'` -> `'Zefiro''s Kitchen'`) when flanked by word chars,
+;;; preserving SQL/ISO-GQL doubled `''` escapes and all delimiter quotes cleanly.
+(def (%escape-interior-apostrophes (s : :string))
+  (let ((n (string-length s))
+        (os (open-output-string))
+        (changed? #f))
+    (let lp ((i 0) (in-sq? #f) (in-dq? #f))
+      (if (fx>= i n)
+        (values (get-output-string os) changed?)
+        (let ((c (string-ref s i)))
+          (cond
+            (in-dq?
+             (write-char c os)
+             (if (and (char=? c #\\) (fx< (fx+ i 1) n))
+               (begin (write-char (string-ref s (fx+ i 1)) os) (lp (fx+ i 2) #f #t))
+               (lp (fx+ i 1) #f (not (char=? c #\")))))
+            (in-sq?
+             (cond
+               ((and (char=? c #\\) (fx< (fx+ i 1) n))
+                (write-char c os) (write-char (string-ref s (fx+ i 1)) os)
+                (lp (fx+ i 2) #t #f))
+               ((and (char=? c #\') (fx< (fx+ i 1) n) (char=? (string-ref s (fx+ i 1)) #\'))
+                ;; Already doubled ISO GQL escape `''`
+                (write-char #\' os) (write-char #\' os)
+                (lp (fx+ i 2) #t #f))
+               ((and (char=? c #\')
+                     (fx> i 0) (fx< (fx+ i 1) n)
+                     (let ((prev (string-ref s (fx- i 1)))
+                           (next (string-ref s (fx+ i 1))))
+                       (and (or (char-alphabetic? prev) (char-numeric? prev))
+                            (char-alphabetic? next))))
+                (write-char #\' os) (write-char #\' os)
+                (set! changed? #t)
+                (lp (fx+ i 1) #t #f))
+               ((char=? c #\')
+                (write-char c os)
+                (lp (fx+ i 1) #f #f))
+               (else
+                (write-char c os)
+                (lp (fx+ i 1) #t #f))))
+            ((char=? c #\')
+             (write-char c os) (lp (fx+ i 1) #t #f))
+            ((char=? c #\")
+             (write-char c os) (lp (fx+ i 1) #f #t))
+            (else
+             (write-char c os) (lp (fx+ i 1) #f #f))))))))
+
 ;;; Tier-2 deterministic basic syntax auto-repair pipeline (never executes LLM).
 (def (ics-gql-deterministic-auto-repair (raw : :string))
   (let* ((s0    (string-trim raw))
@@ -374,14 +422,16 @@
                     (begin (set! notes (append notes '(stripped-trailing-semicolon)))
                            (string-trim (substring s1 0 (fx- l 1))))
                     s1))))
-    (let-values (((s3 ch-prop?) (%normalize-bracket-props s2)))
-      (when ch-prop? (set! notes (append notes '(normalized-iso-dotted-property))))
-      (let-values (((s4 ch-hop?) (%normalize-cypher-hops s3)))
-        (when ch-hop? (set! notes (append notes '(normalized-iso-quantified-edge))))
-        (let-values (((s4b ch-in?) (%normalize-in-list s4)))
-          (when ch-in? (set! notes (append notes '(normalized-iso-in-to-or))))
-          (let-values (((s5 bnotes) (%balance-gql-delimiters s4b)))
-            (values s5 (append notes bnotes))))))))
+    (let-values (((s2b ch-apos?) (%escape-interior-apostrophes s2)))
+      (when ch-apos? (set! notes (append notes '(escaped-interior-apostrophe))))
+      (let-values (((s3 ch-prop?) (%normalize-bracket-props s2b)))
+        (when ch-prop? (set! notes (append notes '(normalized-iso-dotted-property))))
+        (let-values (((s4 ch-hop?) (%normalize-cypher-hops s3)))
+          (when ch-hop? (set! notes (append notes '(normalized-iso-quantified-edge))))
+          (let-values (((s4b ch-in?) (%normalize-in-list s4)))
+            (when ch-in? (set! notes (append notes '(normalized-iso-in-to-or))))
+            (let-values (((s5 bnotes) (%balance-gql-delimiters s4b)))
+              (values s5 (append notes bnotes)))))))))
 
 ;;; Org-Contract semantic check against optional `epistemic-org-graph-index`:
 ;;; catches hallucinated/ghost `id` literals that do not exist in the live Org corpus!
