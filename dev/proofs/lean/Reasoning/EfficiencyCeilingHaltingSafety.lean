@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into thirty-three cohesive submodules (< 800 LOC each):
+  Modularized into thirty-four cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -38,6 +38,7 @@
     - `Reasoning.EfficiencyCeilingHalting.ParametricEquivarianceOpenOntologySafety` (Theorems 135-137)
     - `Reasoning.EfficiencyCeilingHalting.UnifiedGqlUnfoldAndTemplateEquivarianceSafety` (Theorems 138-140)
     - `Reasoning.EfficiencyCeilingHalting.UnifiedTrajectoryGqlUnfoldAndRendererSafety` (Theorems 141-143)
+    - `Reasoning.EfficiencyCeilingHalting.BoundedInteractiveGqlUnfoldLoopAndReadRefinementSafety` (Theorems 144-146)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -72,3 +73,4 @@ import Reasoning.EfficiencyCeilingHalting.BitemporalEvalAndCausalWitnessSafety
 import Reasoning.EfficiencyCeilingHalting.ParametricEquivarianceOpenOntologySafety
 import Reasoning.EfficiencyCeilingHalting.UnifiedGqlUnfoldAndTemplateEquivarianceSafety
 import Reasoning.EfficiencyCeilingHalting.UnifiedTrajectoryGqlUnfoldAndRendererSafety
+import Reasoning.EfficiencyCeilingHalting.BoundedInteractiveGqlUnfoldLoopAndReadRefinementSafety

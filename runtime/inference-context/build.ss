@@ -62,6 +62,7 @@
         "features/org-gql-context/epistemic-dred-org-renderer"
         "features/org-gql-context/epistemic-dred-ledger"
         "features/org-gql-context/epistemic-dred-unfold-bridge"
+        "features/org-gql-context/interactive-gql-unfold-controller"
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
         "features/org-gql-context/recursive-pyramidal-org-fold"
         "features/org-gql-context/pyramidal-monoid-directory-router"

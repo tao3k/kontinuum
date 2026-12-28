@@ -179,6 +179,7 @@
           '("epistemic-dred-org-renderer.ss"
             "epistemic-dred-ledger.ss"
             "epistemic-dred-unfold-bridge.ss"
+            "interactive-gql-unfold-controller.ss"
             "star-causal-org-kv-projector.ss")))
       (values (null? leaks) (reverse leaks) checked (null? cog-leaks)))))
 
@@ -222,6 +223,7 @@
                                 (string-append core-dir "/epistemic-dred-org-renderer.ss")
                                 (string-append core-dir "/epistemic-dred-ledger.ss")
                                 (string-append core-dir "/epistemic-dred-unfold-bridge.ss")
+                                (string-append core-dir "/interactive-gql-unfold-controller.ss")
                                 (string-append core-dir "/star-causal-org-kv-projector.ss")
                                 (string-append core-dir "/memory-reasoning-policy.ss")
                                 (string-append bench-dir "/kontinuum-memory-system.ss")))
