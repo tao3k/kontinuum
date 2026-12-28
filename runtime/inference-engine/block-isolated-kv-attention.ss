@@ -27,6 +27,11 @@
   block-isolated-set-audit-view!
   block-isolated-block-active?
   block-isolated-block-auditable?
+  block-isolated-begin-think-span!
+  block-isolated-close-think-span!
+  block-isolated-retract-think-span!
+  block-isolated-restore-think-span!
+  block-isolated-think-span-retracted?
   block-isolated-allows-key?
   attach-seq-block-isolated-layout!
   detach-seq-block-isolated-layout!
@@ -35,14 +40,19 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (defstruct block-isolated-kv-layout
-  ((shared-prefix-len : :fixnum)
-   (block-starts      : :s32vector)
-   (block-ends        : :s32vector)
-   (block-count       : :fixnum)
-   (total-fact-end    : :fixnum)
-   (active-mask       : :u64vector)
-   (audit-mask        : :u64vector)
-   (audit-view?       : :boolean))
+  ((shared-prefix-len     : :fixnum)
+   (block-starts          : :s32vector)
+   (block-ends            : :s32vector)
+   (block-count           : :fixnum)
+   (total-fact-end        : :fixnum)
+   (active-mask           : :u64vector)
+   (audit-mask            : :u64vector)
+   (audit-view?           : :boolean)
+   (think-start           : :fixnum)
+   (think-end             : :fixnum)
+   (think-span-active?    : :boolean)
+   (think-retracted?      : :boolean)
+   (think-audit-retained? : :boolean))
   transparent: #t final: #t
   id: tao3k/kontinuum/runtime/inference-engine#block-isolated-kv-layout)
 
@@ -85,7 +95,7 @@
          (hm    (make-u64vector nw 0)))
     (let lp ((xs block-lengths) (i 0) (cur pref))
       (if (null? xs)
-        (make-block-isolated-kv-layout pref bs be nb cur am hm audit-view?)
+        (make-block-isolated-kv-layout pref bs be nb cur am hm audit-view? -1 -1 #f #f #t)
         (let* ((len (fxmax 1 (:- (car xs) :fixnum)))
                (end (fx+ cur len)))
           (s32vector-set! bs i cur)
@@ -127,6 +137,46 @@
     (and (fx>= b 0) (fx< b l.block-count)
          (or (%mask-bit-set? l.active-mask b) (%mask-bit-set? l.audit-mask b)))))
 
+;; Ephemeral `<think>` scratchpad span lifecycle (`ThinkingConvergenceAndEphemeralCotKvLaw.lean` TCC-3):
+;;   - Active while reasoning (`[think-start, think-end)`): 100% causal self-visibility.
+;;   - Once closed & retracted: `0` active attention mass on post-turn/next-turn queries,
+;;     `100%` visibility under `audit-view? = #t` (`0` KV recomputation).
+(def (block-isolated-begin-think-span! (lay : block-isolated-kv-layout) (start-pos : :fixnum)) => :void
+  (using (l lay :- block-isolated-kv-layout)
+    (set! l.think-start (fxmax l.shared-prefix-len start-pos))
+    (set! l.think-end -1)
+    (set! l.think-span-active? #t)
+    (set! l.think-retracted? #f)
+    (set! l.think-audit-retained? #t))
+  (void))
+
+(def (block-isolated-close-think-span! (lay : block-isolated-kv-layout)
+                                       (end-pos : :fixnum)
+                                       retract?: (retract? : :boolean := #f)) => :void
+  (using (l lay :- block-isolated-kv-layout)
+    (when l.think-span-active?
+      (set! l.think-end (fxmax l.think-start end-pos))
+      (when retract?
+        (set! l.think-retracted? #t))))
+  (void))
+
+(def (block-isolated-retract-think-span! (lay : block-isolated-kv-layout)) => :void
+  (using (l lay :- block-isolated-kv-layout)
+    (when l.think-span-active?
+      (set! l.think-retracted? #t)))
+  (void))
+
+(def (block-isolated-restore-think-span! (lay : block-isolated-kv-layout)) => :void
+  (using (l lay :- block-isolated-kv-layout)
+    (when l.think-span-active?
+      (set! l.think-retracted? #f)
+      (set! l.think-audit-retained? #t)))
+  (void))
+
+(def (block-isolated-think-span-retracted? (lay : block-isolated-kv-layout)) => :boolean
+  (using (l lay :- block-isolated-kv-layout)
+    (and l.think-span-active? l.think-retracted?)))
+
 (def (%find-block-for-pos (bs : :s32vector) (be : :s32vector) (nb : :fixnum) (pos : :fixnum))
   => :fixnum
   (:- (let lp ((lo 0) (hi (##fx- nb 1)))
@@ -141,12 +191,22 @@
               (else mid)))))
       :fixnum))
 
-;; Core block-isolated prefill & dual-view query visibility predicate (`0-ULP`).
+;; Core block-isolated prefill, ephemeral `<think>` span & dual-view query visibility (`0-ULP`).
 (def (block-isolated-allows-key? (lay : block-isolated-kv-layout)
                                  (q-pos : :fixnum) (k-pos : :fixnum)) => :boolean
   (using (l lay :- block-isolated-kv-layout)
     (cond
       ((##fx< k-pos l.shared-prefix-len) #t)
+      ((and l.think-span-active?
+            (##fx>= k-pos l.think-start)
+            (or (##fx< l.think-end 0) (##fx< k-pos l.think-end)))
+       (cond
+         ((and (##fx>= q-pos l.think-start)
+               (or (##fx< l.think-end 0) (##fx< q-pos l.think-end)))
+          (##fx<= k-pos q-pos))
+         ((and (##fx>= l.think-end 0) (##fx>= q-pos l.think-end))
+          (or (not l.think-retracted?) (and l.audit-view? l.think-audit-retained?)))
+         (else #f)))
       ((##fx< q-pos l.shared-prefix-len) #t)
       ((##fx< q-pos l.total-fact-end)
        ;; Block-Isolated Prefill: `q-pos` in block `qb` may ONLY attend to `k-pos` in `qb`.

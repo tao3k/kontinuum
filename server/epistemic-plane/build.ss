@@ -7,6 +7,7 @@
   defbuild-script:
   (.o spec:
       '("dag-compiler"
+        "think-convergence-plane"
         "dfa-tools"
         "multi-choice"
         "program-verifiers"

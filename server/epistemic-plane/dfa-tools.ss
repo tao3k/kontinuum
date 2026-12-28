@@ -19,6 +19,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        "./think-convergence-plane.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export parse-dfa-and-tools-for-request
@@ -344,18 +345,23 @@
           (else (lp (fx+ i 1))))))))
 
 ;; Two-phase `<think>` / Body DFA channel gate:
-;;  - While inside `<think>` and within `thinking-budget`: suspends body `r.dfa`.
-;;  - When `thinking-tokens-used >= thinking-budget`: deterministically forces
-;;    the `</think>\n` closing token sequence via reusable single-token bitset.
+;;  - While inside `<think>` and within `thinking-budget` (and not convergence-triggered):
+;;    suspends body `r.dfa`.
+;;  - When `thinking-tokens-used >= thinking-budget` (unless explicit `exact-lossless`)
+;;    OR `think-convergence-plane` certifies early closure (`ascent-goal-certified` /
+;;    `spin-loop-collapsed`): deterministically forces `</think>\n` via reusable bitset.
 ;;  - Once closed (`in-thinking? = #f`): arms body `r.dfa` cleanly from state 0.
 (def (req-thinking-channel-step-bitset! (st : server-state) (req : gen-req) base-bs)
   (using ((s st :- server-state)
           (r req :- gen-req))
     (if (not r.in-thinking?)
       (apply-dfa-to-step-bitset! s r base-bs)
-      (let ((cids r.think-close-ids))
-        (if (and (fx> r.thinking-budget 0)
-                 (fx>= r.thinking-tokens-used r.thinking-budget)
+      (let* ((cids    r.think-close-ids)
+             (lossl?  (req-thinking-governance-explicit-lossless? r.id))
+             (b-hit?  (and (not lossl?) (fx> r.thinking-budget 0)
+                           (fx>= r.thinking-tokens-used r.thinking-budget)))
+             (g-hit?  (req-thinking-governance-should-force-now? r.id)))
+        (if (and (or b-hit? g-hit?)
                  (fx< r.think-close-idx (vector-length cids)))
           (let* ((V   (c-kont-model-vocab-size s.model))
                  (tid (:- (vector-ref cids r.think-close-idx) :fixnum))
@@ -375,31 +381,41 @@
           (r req :- gen-req))
     (if (not r.in-thinking?)
       (advance-req-dfa! s r tok-id)
-      (let* ((cids r.think-close-ids)
-             (clen (vector-length cids)))
+      (let* ((cids  r.think-close-ids)
+             (clen  (vector-length cids))
+             (piece (or (and s.tok (c-kont-tok-decode-piece s.tok tok-id)) ""))
+             (pos-end (fx+ r.plen r.decode-step)))
+        (when (fx= r.thinking-tokens-used 0)
+          (req-thinking-governance-begin-span! r.id r.seq r.plen))
         (set! r.thinking-tokens-used (fx+ r.thinking-tokens-used 1))
-        (cond
-          ((and (fx> r.thinking-budget 0)
-                (fx>= r.thinking-tokens-used r.thinking-budget)
-                (fx< r.think-close-idx clen)
-                (fx= tok-id (:- (vector-ref cids r.think-close-idx) :fixnum)))
-           (let ((next-i (fx+ r.think-close-idx 1)))
-             (set! r.think-close-idx next-i)
-             (when (fx>= next-i clen)
-               (set! r.in-thinking? #f)
-               (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))))
-          ((let* ((recent (let lp ((xs r.gen-ids) (k 0) (acc '()))
-                            (if (or (null? xs) (fx>= k 6)) acc
-                              (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
-                  (tail (apply string-append
-                               (map (lambda (id) (or (c-kont-tok-decode-piece s.tok id) "")) recent))))
-             (%tail-has-think-close? tail))
-           (set! r.in-thinking? #f)
-           (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))
-          ((and (fx> r.thinking-budget 0) (fx= clen 0)
-                (fx>= r.thinking-tokens-used r.thinking-budget))
-           (set! r.in-thinking? #f)
-           (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa)))))))))
+        (req-thinking-governance-observe-token! r.id tok-id piece #f #f)
+        (let* ((lossl? (req-thinking-governance-explicit-lossless? r.id))
+               (b-hit? (and (not lossl?) (fx> r.thinking-budget 0)
+                            (fx>= r.thinking-tokens-used r.thinking-budget)))
+               (g-hit? (req-thinking-governance-should-force-now? r.id)))
+          (cond
+            ((and (or b-hit? g-hit?)
+                  (fx< r.think-close-idx clen)
+                  (fx= tok-id (:- (vector-ref cids r.think-close-idx) :fixnum)))
+             (let ((next-i (fx+ r.think-close-idx 1)))
+               (set! r.think-close-idx next-i)
+               (when (fx>= next-i clen)
+                 (set! r.in-thinking? #f)
+                 (req-thinking-governance-on-closed! r.id pos-end #t)
+                 (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))))
+            ((let* ((recent (let lp ((xs r.gen-ids) (k 0) (acc '()))
+                              (if (or (null? xs) (fx>= k 6)) acc
+                                (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
+                    (tail (apply string-append
+                                 (map (lambda (id) (or (and s.tok (c-kont-tok-decode-piece s.tok id)) "")) recent))))
+               (%tail-has-think-close? tail))
+             (set! r.in-thinking? #f)
+             (req-thinking-governance-on-closed! r.id pos-end #f)
+             (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))
+            ((and (or b-hit? g-hit?) (fx= clen 0))
+             (set! r.in-thinking? #f)
+             (req-thinking-governance-on-closed! r.id pos-end #t)
+             (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))))))))
 
 (def (req-dfa-meta-alist (req : gen-req))
   (using (r req :- gen-req)

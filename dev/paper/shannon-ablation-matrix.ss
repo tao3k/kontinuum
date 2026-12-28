@@ -31,7 +31,8 @@
         "./weave-migration-pareto-forest-crucible.ss"
         "./persistent-spec-tree-arena-crucible.ss"
         "./mla-flatkv-tombstone-cluster-crucible.ss"
-        "./quiescent-superwave-http-forest-crucible.ss")
+        "./quiescent-superwave-http-forest-crucible.ss"
+        "./thinking-convergence-cot-crucible.ss")
 
 (export
   PaperEdvmShannonMasterProto.
@@ -104,14 +105,14 @@
          (jspec-ok? #f) (jcryst-ok? #f) (st-ok? #f) (rw-ok? #f) (ojp-ok? #f)
          (jcroll-ok? #f) (jpyr-ok? #f) (clsp-ok? #f) (wvje-ok? #f) (adred-ok? #f)
          (rks-ok? #f) (wgw-ok? #f) (hb-ok? #f) (ub-ok? #f) (wsm-ok? #f) (wpf-ok? #f)
-         (pa-ok? #f) (mft-ok? #f) (qse-ok? #f) (hwf-ok? #f)
+         (pa-ok? #f) (mft-ok? #f) (qse-ok? #f) (hwf-ok? #f) (tcc-ok? #f)
          (cfms-gain 1.0) (sm-gain 1.0) (jepa-gain 1.0) (jepa-cem-g 1.0)
          (csg-gain 1.0) (mesh-gain 1.0) (ddir-gain 1.0) (sas-gain 1.0) (eora-pct 0.0)
          (hjepa-gain 1.0) (jmesh-gain 1.0) (jspec-gain 1.0)
          (st-gain 1.0) (wv-gain 1.0) (ojp-pct 0.0) (jcroll-gain 1.0)
          (clsp-gain 1.0) (wvje-gain 1.0) (clsp-drop 0.0)
          (rks-gain 1.0) (wgw-gain 1.0) (hb-gain 1.0) (ub-gain 1.0) (wsm-gain 1.0) (wpf-gain 1.0)
-         (pa-gain 1.0) (mft-gain 1.0) (qse-gain 1.0) (hwf-gain 1.0))
+         (pa-gain 1.0) (mft-gain 1.0) (qse-gain 1.0) (hwf-gain 1.0) (tcc-gain 1.0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
         (let ((hrt (holographic-evolution-runtime-create
@@ -155,7 +156,9 @@
                      ((mft-r-ok? mft-r-g _mft-fk)
                       (run-live-mla-flatkv-tombstone-cluster-crucible!))
                      ((qs-ok? qs-g hf-ok? hf-g)
-                      (run-live-quiescent-superwave-and-http-weave-forest-crucible)))
+                      (run-live-quiescent-superwave-and-http-weave-forest-crucible))
+                     ((tcc-r-ok? tcc-r-g _tcc-bl)
+                      (run-live-thinking-convergence-cot-crucible!)))
           (set! ntsp-ok? n-ok?) (set! hbcg-ok? h-ok?)
           (set! csg-ok? c-sp-ok?) (set! csg-gain c-sp-g)
           (set! mesh-ok? a-m-ok?) (set! mesh-gain a-m-g)
@@ -182,7 +185,8 @@
           (set! pa-ok? pa-r-ok?) (set! pa-gain pa-r-g)
           (set! mft-ok? mft-r-ok?) (set! mft-gain mft-r-g)
           (set! qse-ok? qs-ok?) (set! qse-gain qs-g)
-          (set! hwf-ok? hf-ok?) (set! hwf-gain hf-g))
+          (set! hwf-ok? hf-ok?) (set! hwf-gain hf-g)
+          (set! tcc-ok? tcc-r-ok?) (set! tcc-gain tcc-r-g))
         (set! env-ok? (shannon-verify-dynamic-envelope-isolation!
                         (.@ cfg envelope-tuned-capsule-b) (.@ cfg envelope-overflow-capsule-b)))))
     (let* ((wload      (make-shannon-ablation-workload
@@ -198,7 +202,7 @@
                             hjepa-ok? jmesh-ok? jspec-ok? jcryst-ok? st-ok? rw-ok? ojp-ok?
                             jcroll-ok? jpyr-ok? clsp-ok? wvje-ok? adred-ok?
                             rks-ok? wgw-ok? hb-ok? ub-ok? wsm-ok? wpf-ok?
-                            pa-ok? mft-ok? qse-ok? hwf-ok?))
+                            pa-ok? mft-ok? qse-ok? hwf-ok? tcc-ok?))
            (pareto-ok? (and master-adm? all-cruc?
                             (shannon-ablation-strict-pareto-chain? rows (.@ cfg tau-cert-mnats))))
            (first-row  (:- (car rows) shannon-ablation-row))
@@ -263,6 +267,7 @@
           live-mla-flatkv-tombstone-cluster-ok?: mft-ok?
           live-quiescent-superwave-ok?:    qse-ok?
           live-http-weave-forest-ok?:      hwf-ok?
+          live-thinking-convergence-cot-ok?: tcc-ok?
           live-cfms-shannon-gain:          cfms-gain
           live-split-merkle-wire-gain:     sm-gain
           live-jepa-quotient-layer-gain:   jepa-gain
@@ -292,11 +297,12 @@
           live-mla-flatkv-spec-tree-gain:  mft-gain
           live-quiescent-superwave-gain:   qse-gain
           live-http-weave-forest-gain:     hwf-gain
+          live-thinking-convergence-cot-gain: tcc-gain
           peak-shannon-coding-gain:        peak-gain
           conformal-risk-mnats:            (shannon-ablation-row-conformal-risk-mnats last-row)
           tau-cert-mnats:                  (.@ cfg tau-cert-mnats)
           ablation-rows:                   (map %ablation-row->record rows)
           silicon-channel-rows:            (map %channel-rcpt->record ch-rcpts)
-          summary:                         "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP HJEPA_CONE_PLASTIC_WORLD_OK JEPA_ACTOR_NM_QUOTIENT_MESH_0ULP JEPA_SPECULATIVE_CASCADE_0ULP JEPA_CRYSTAL_FEDERATION_0WAVE JEPA_CAUSAL_MONOID_ROLLOUT_OK JEPA_PYRAMIDAL_DRED_MEMORY_0ULP FULL_DUPLEX_EPISTEMIC_DIRECTOR_0ULP SELF_ACCELERATING_0WAVE_OK FEDERATED_ASYNC_EORA_BYZANTINE_OK ZERO_COPY_SPECULATIVE_TREE_0ULP STANDALONE_WEAVE_ENDOGENOUS_ROUTER_OK ONLINE_JEPA_EPISTEMIC_PLASTICITY_OK CLOSED_LOOP_SPEC_PLASTICITY_0ULP WEAVE_JEPA_DRED_EPOCH_ROUTER_OK ATOMIC_FOUR_STORE_DRED_OK ROUTER_KERNEL_STILE_SUPERWAVE_OK WEAVE_SERVER_CLOSED_LOOP_GATEWAY_OK HOISTED_BATCH_SMP_SPEC_TREE_0ULP UNIFIED_BATCHED_SPEC_TREE_0ULP WEAVE_SUBTURN_SPLIT_MERKLE_0ULP WEAVE_QUOTIENT_PARETO_FOREST_OK PERSISTENT_SPEC_TREE_ARENA_0ALLOC_0ULP MLA_FLATKV_SPEC_TREE_AND_TOMBSTONE_EVICTION_0ULP QUIESCENT_VSYNC_STILE_SUPERWAVE_OK HTTP_WEAVE_FIVE_PLANE_DRED_FOREST_OK DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
+          summary:                         "SHANNON_FIRST_LAW_PARETO_CHAIN LIVE_CFMS_NEURAL_0ULP SPLIT_MERKLE_EMUU_0ULP TWO_SIDED_NEURAL_SPACETIME_OK HETEROGENEOUS_CARTRIDGE_0WAVE CONFORMAL_SPACETIME_ELASTIC_MOE_0ULP ACTOR_NM_EPISTEMIC_MESH_0ULP JEPA_MULTI_HORIZON_CEM_OK JEPA_CFMS_QUOTIENT_0ULP HJEPA_CONE_PLASTIC_WORLD_OK JEPA_ACTOR_NM_QUOTIENT_MESH_0ULP JEPA_SPECULATIVE_CASCADE_0ULP JEPA_CRYSTAL_FEDERATION_0WAVE JEPA_CAUSAL_MONOID_ROLLOUT_OK JEPA_PYRAMIDAL_DRED_MEMORY_0ULP FULL_DUPLEX_EPISTEMIC_DIRECTOR_0ULP SELF_ACCELERATING_0WAVE_OK FEDERATED_ASYNC_EORA_BYZANTINE_OK ZERO_COPY_SPECULATIVE_TREE_0ULP STANDALONE_WEAVE_ENDOGENOUS_ROUTER_OK ONLINE_JEPA_EPISTEMIC_PLASTICITY_OK CLOSED_LOOP_SPEC_PLASTICITY_0ULP WEAVE_JEPA_DRED_EPOCH_ROUTER_OK ATOMIC_FOUR_STORE_DRED_OK ROUTER_KERNEL_STILE_SUPERWAVE_OK WEAVE_SERVER_CLOSED_LOOP_GATEWAY_OK HOISTED_BATCH_SMP_SPEC_TREE_0ULP UNIFIED_BATCHED_SPEC_TREE_0ULP WEAVE_SUBTURN_SPLIT_MERKLE_0ULP WEAVE_QUOTIENT_PARETO_FOREST_OK PERSISTENT_SPEC_TREE_ARENA_0ALLOC_0ULP MLA_FLATKV_SPEC_TREE_AND_TOMBSTONE_EVICTION_0ULP QUIESCENT_VSYNC_STILE_SUPERWAVE_OK HTTP_WEAVE_FIVE_PLANE_DRED_FOREST_OK THINKING_CONVERGENCE_AND_EPHEMERAL_COT_KV_0ULP DEGENERATE_ROOFLINE_REFUTED TRI_SILICON_CHANNEL_OK ENVELOPE_SELECTIVE_RECERT_OK"))))
 
 (register-paper-ablation-runner! execute-edvm-shannon-ablation)

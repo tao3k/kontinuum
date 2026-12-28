@@ -27,6 +27,7 @@ import QuintProjection.BeyondTransformerWeaveMigrationParetoForestSpec
 import QuintProjection.BeyondTransformerPersistentArenaClusterSpec
 import QuintProjection.BeyondTransformerMlaTombstoneClusterSpec
 import QuintProjection.BeyondTransformerQuiescentSuperwaveHttpForestSpec
+import QuintProjection.BeyondTransformerThinkingConvergenceSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -158,6 +159,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_quiescent_superwave_http_forest_spec.qnt"
       "beyond_transformer_quiescent_superwave_http_forest_positive"
-      (fun _ => BeyondTransformerQuiescentSuperwaveHttpForest.artifact) ]
+      (fun _ => BeyondTransformerQuiescentSuperwaveHttpForest.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_thinking_convergence_spec.qnt"
+      "beyond_transformer_thinking_convergence_positive"
+      (fun _ => BeyondTransformerThinkingConvergence.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

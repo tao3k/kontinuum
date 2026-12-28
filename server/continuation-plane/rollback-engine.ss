@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
+        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
@@ -133,10 +134,13 @@
                (gpu-uni (max 0.0 (- (c-kont-engine-gpu-union-active-ms-total s.engine) r.gpu-union-base)))
                (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
                (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
-               (peak-slabs (emmu-arena-peak-live-blocks s.arena)))
+               (peak-slabs (emmu-arena-peak-live-blocks s.arena))
+               (think-gov-meta (req-thinking-governance-receipt-alist r.id)))
+          (detach-req-thinking-governance! r.id r.seq)
           (fanout-post-emit-done! s r
             (append
               dfa-meta
+              think-gov-meta
               `((req-id . ,r.id)
                 (reason . ,reason)
                 (text . ,text)

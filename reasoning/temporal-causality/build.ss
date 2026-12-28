@@ -53,6 +53,7 @@
         "think-risk-semiring"
         "think-deduction"
         "think-stream"
+        "think-convergence-governor"
         "beyond-transformer-deliberation"
         "features/declarative-operator/types"
         "types"

@@ -44,6 +44,7 @@
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/wire/hw-calibration
+        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
@@ -373,14 +374,14 @@
                                       raw-base-prompt)))
                                  (_at-attached
                                   (when enable-thinking?
-                                    (attach-req-ascent-think-stream!
+                                    (attach-req-thinking-governance!
                                       req-id
-                                      (make-ascent-think-spec '() '() '() '())
+                                      (resolve-req-thinking-governance obj enable-thinking? thinking-budget)
                                       (fx= s.deterministic-gemm 1))))
                                  (dfa-handed-off? #f))
                             (with-catch
                               (lambda (e)
-                                (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                 (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
                                 (write-openai-error! resp Bad-Request
                                   (call-with-output-string (lambda (p) (display-exception e p)))
@@ -414,25 +415,25 @@
                                      ((hash-table? (json-get eff-obj "decision_request"))
                                       (try-serve-decision-head-request!
                                         resp is-chat? stream? req-id s.model-name eff-obj eff-sid)
-                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((and (thought-graph-request-enabled? eff-obj)
                                            (try-serve-openai-thought-graph-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark))
-                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((and (jepa-duplex-request-enabled? eff-obj)
                                            (try-serve-openai-jepa-duplex-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark))
-                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((and (jepa-cluster-ingress-request-enabled? eff-obj)
                                            (try-serve-openai-jepa-cluster-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark))
-                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))
                                       (let ((pspec
@@ -486,7 +487,7 @@
                                                         max-toks stop-seqs l2-distill-cb device-span-opener)))
                                           (if span-served?
                                             (begin
-                                              (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                              (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                               (destroy-owned-dfa! cdfa dfa-owned?))
                                             (begin
                                               (set! dfa-handed-off? #t)

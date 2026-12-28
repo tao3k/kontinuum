@@ -14,7 +14,8 @@
         "context-ledger.ss"
         "think-risk-semiring.ss"
         "think-deduction.ss"
-        "think-stream.ss")
+        "think-stream.ss"
+        "think-convergence-governor.ss")
 (export (import: "store.ss")
         (import: "causal-ir-kernel.ss")
         (import: "causal-dag-planner.ss")
@@ -23,4 +24,5 @@
         (import: "context-ledger.ss")
         (import: "think-risk-semiring.ss")
         (import: "think-deduction.ss")
-        (import: "think-stream.ss"))
+        (import: "think-stream.ss")
+        (import: "think-convergence-governor.ss"))

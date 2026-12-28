@@ -60,6 +60,7 @@
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/speculative-plane/spec-batch
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
+        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
@@ -346,6 +347,7 @@
             ("staged_kernels" (staged-kernels-health-payload))
             ("ascent_scheduler" (ascent-scheduler-metrics))
             ("ascent_think_coprocessor" (ascent-think-coprocessor-telemetry))
+            ("thinking_convergence" (thinking-convergence-plane-metrics-hash))
             ("decision_head" (current-decision-head-telemetry-payload))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)

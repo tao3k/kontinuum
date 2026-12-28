@@ -52,6 +52,7 @@ import BeyondTransformerEdvm.PersistentSpecTreeArenaAndStatefulClusterLaw
 import BeyondTransformerEdvm.MlaFlatKvSpecTreeAndTombstoneEvictionLaw
 import BeyondTransformerEdvm.CachedRopeFlatEdvmPartitionAndSealReuseSoundness
 import BeyondTransformerEdvm.QuiescentSuperwaveEvolutionAndHttpWeaveForestLaw
+import BeyondTransformerEdvm.ThinkingConvergenceAndEphemeralCotKvLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

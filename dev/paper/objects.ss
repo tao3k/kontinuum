@@ -231,6 +231,8 @@
   (display " (G_QuiescentSW=" out) (display (.@ ab live-quiescent-superwave-gain) out) (display ")" out)
   (display " | HTTP WEAVE Forest & 5-Plane DRed  " out) (write (.@ ab live-http-weave-forest-ok?) out)
   (display " (G_HttpForest=" out) (display (.@ ab live-http-weave-forest-gain) out) (display ")" out)
+  (display "\n  Live Thinking Convergence & Ephemeral CoT KV 0-ULP  " out) (write (.@ ab live-thinking-convergence-cot-ok?) out)
+  (display " (G_ThinkCoT=" out) (display (.@ ab live-thinking-convergence-cot-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)
