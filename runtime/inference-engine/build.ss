@@ -25,6 +25,8 @@
         "forward-kernels"
         "ssm-cot-clean-checkpoint"
         "model-formats"
+        "metal-resident-kernels-ast"
+        "metal-resident-executor"
         "batch-smp-pool"
         "tiled-online-attention"
         "tiled-causal-gqa-chunk"

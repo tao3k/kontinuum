@@ -96,6 +96,7 @@
         build-models-payload
         build-metrics-payload
         tiled-online-dataplane-metrics-hash
+        metal-resident-dataplane-metrics-hash
         apply-fact-update-one!
         apply-server-fact-updates!
         epoch->producer-key
@@ -150,6 +151,14 @@
       (lambda (kv)
         (hash-put! h (symbol->string (car kv)) (cdr kv)))
       (c-kont-tiled-attn-telemetry-snapshot))
+    h))
+
+(def (metal-resident-dataplane-metrics-hash)
+  (let ((h (make-hash-table)))
+    (for-each
+      (lambda (kv)
+        (hash-put! h (symbol->string (car kv)) (cdr kv)))
+      (c-kont-metal-resident-telemetry-snapshot))
     h))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
@@ -435,6 +444,7 @@
             ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
             ("virtual_prefix_cot_alignment" (cot-vpa-plane-metrics-hash))
             ("tiled_online_dataplane" (tiled-online-dataplane-metrics-hash))
+            ("metal_resident_dataplane" (metal-resident-dataplane-metrics-hash))
             ("std_telemetry_prometheus_lines"
              (length (build-std-telemetry-prometheus-metrics)))))))
 

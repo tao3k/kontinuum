@@ -38,6 +38,7 @@ import QuintProjection.BeyondTransformerCausalBitplaneCounterParetoSpec
 import QuintProjection.BeyondTransformerKernelBitplaneFederatedCounterSpec
 import QuintProjection.BeyondTransformerTiledAttentionAndSmpDecodeSpec
 import QuintProjection.BeyondTransformerCxlUbChainedDmaFailoverSpec
+import QuintProjection.BeyondTransformerResidentMetalUmaDataplaneSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -213,6 +214,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cxl_ub_chained_dma_failover_spec.qnt"
       "beyond_transformer_cxl_ub_chained_dma_failover_positive"
-      (fun _ => BeyondTransformerCxlUbChainedDmaFailover.artifact) ]
+      (fun _ => BeyondTransformerCxlUbChainedDmaFailover.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_resident_metal_uma_dataplane_spec.qnt"
+      "beyond_transformer_resident_metal_uma_dataplane_positive"
+      (fun _ => BeyondTransformerResidentMetalUmaDataplane.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

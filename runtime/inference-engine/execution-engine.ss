@@ -38,6 +38,7 @@
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
+        :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
@@ -131,6 +132,10 @@
         batch-causal-chunk-waves
         tiled-attn-telemetry-reset!
         tiled-attn-telemetry-snapshot
+        metal-resident-telemetry-reset!
+        metal-resident-telemetry-snapshot
+        metal-resident-roofline-mac-floor
+        metal-resident-set-roofline-mac-floor!
         batch-spec-op-dispatches
         batch-looped-prelude-skips
         batch-l0-short-circuits
@@ -373,7 +378,8 @@
             ;; Wait-free leaf atomic release inside `plan-mu` keeps 3-way plan
             ;; conservation exact at every observable instant (no transient gap).
             (when (exec-plan? cur)
-              (%plan-release! cur est)))))))
+              (%plan-release! cur est))))))
+      (metal-resident-release-owner! est))
   (void))
 
 (def (engine-model eng)
@@ -578,13 +584,16 @@
              (lrows (engine-runtime-state-logits-rows est))
              (lfnv  (engine-runtime-state-logits-fnv64 est))
              (lcap  (vector-length lrows))
-             (n     (batch-exec-rows-core!
-                      model bc compute-logits
-                      (lambda (i logits fnv)
-                        (when (fx< i lcap)
-                          (with-completion-fifo-gate lmu
-                            (vector-set! lrows i logits)
-                            (u64vector-set! lfnv i fnv))))))
+             (n     (parameterize ((current-metal-resident-ctx
+                                     (and (string=? (engine-backend-name eng) "metal")
+                                          (metal-resident-acquire-for-owner! est))))
+                      (batch-exec-rows-core!
+                        model bc compute-logits
+                        (lambda (i logits fnv)
+                          (when (fx< i lcap)
+                            (with-completion-fifo-gate lmu
+                              (vector-set! lrows i logits)
+                              (u64vector-set! lfnv i fnv)))))))
              (dt    (max 0.001 (* (- (host-clock-now-s) t0) 1000.0))))
         (atomic-fxbox-fetch-add! (engine-runtime-state-gpu-cmds-box est) 1 (memory-order relaxed))
         (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
@@ -745,6 +754,7 @@
 (def (engine-reclaim-idle-gpu-mem! eng)
   (let ((est (%try-eng-st eng)))
     (when est
+      (metal-resident-reclaim-owner! est)
       (let ((ext (quotient (model-mmap-bytes (engine-runtime-state-model est)) 1024)))
         (atomic-fxbox-set! (engine-runtime-state-reclaimed-kb-box est) ext (memory-order release))
         (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)

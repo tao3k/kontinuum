@@ -78,6 +78,7 @@ import BeyondTransformerEdvm.MconeZeroSeedFrontierForwardingSoundness
 import BeyondTransformerEdvm.CxlUbChainedDmaAndBucket3FailoverLaw
 import BeyondTransformerEdvm.MconeSpeculativeMultiRootAndLazyCheckpointSoundness
 import BeyondTransformerEdvm.MconeAdaptiveTreeAndZeroAllocFrontierSoundness
+import BeyondTransformerEdvm.ResidentMetalUmaDataplaneLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

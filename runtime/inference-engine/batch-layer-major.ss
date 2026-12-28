@@ -13,6 +13,9 @@
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
+                 current-metal-resident-ctx metal-resident-fused-ffn!
+                 metal-resident-record-firewall-skip! metal-resident-roofline-mac-floor)
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
@@ -82,27 +85,28 @@
     ((and (fx= sl-s 0) (fx>= sl-e nl-phys) (fx>= nl-phys 2) (fx= (fx+ l 1) nl-phys)) 0)
     (else #f)))
 
-(def (%exec-dense-moe-expert-group! wg wu wd e xbs-vec gate-bs up-bs act-bs outs-vec g hdim moed act-fn (opt-cell #f))
+(def (%exec-dense-moe-expert-group! wg wu wd e xbs-vec gate-bs up-bs act-bs outs-vec g hdim moed act-fn (opt-cell #f) (act-k 0))
   (let ((go (fx* e moed hdim))
         (do (fx* e hdim moed)))
-    (if (##fx= g 1)
-      (let ((xb (##vector-ref xbs-vec 0))
-            (gb (##vector-ref gate-bs 0))
-            (ub (##vector-ref up-bs   0))
-            (ab (##vector-ref act-bs  0))
-            (ob (##vector-ref outs-vec 0)))
-        (matvec-offset-f32! wg go xb gb moed hdim)
-        (matvec-offset-f32! wu go xb ub moed hdim)
-        (act-fn gb ub ab moed)
-        (matvec-offset-f32! wd do ab ob hdim moed))
-      (begin
-        (matvec-offset-batch-f32! wg go xbs-vec gate-bs g moed hdim opt-cell)
-        (matvec-offset-batch-f32! wu go xbs-vec up-bs   g moed hdim opt-cell)
-        (let jlp ((j 0))
-          (when (##fx< j g)
-            (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed)
-            (jlp (##fx+ j 1))))
-        (matvec-offset-batch-f32! wd do act-bs outs-vec g hdim moed opt-cell)))))
+    (unless (metal-resident-fused-ffn! wg go wu go wd do act-k xbs-vec outs-vec g moed hdim)
+      (if (##fx= g 1)
+        (let ((xb (##vector-ref xbs-vec 0))
+              (gb (##vector-ref gate-bs 0))
+              (ub (##vector-ref up-bs   0))
+              (ab (##vector-ref act-bs  0))
+              (ob (##vector-ref outs-vec 0)))
+          (matvec-offset-f32! wg go xb gb moed hdim)
+          (matvec-offset-f32! wu go xb ub moed hdim)
+          (act-fn gb ub ab moed)
+          (matvec-offset-f32! wd do ab ob hdim moed))
+        (begin
+          (matvec-offset-batch-f32! wg go xbs-vec gate-bs g moed hdim opt-cell)
+          (matvec-offset-batch-f32! wu go xbs-vec up-bs   g moed hdim opt-cell)
+          (let jlp ((j 0))
+            (when (##fx< j g)
+              (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed)
+              (jlp (##fx+ j 1))))
+          (matvec-offset-batch-f32! wd do act-bs outs-vec g hdim moed opt-cell))))))
 
 (def (%select-masked-argmax-f32 (logits : :f32vector) (vsz : :fixnum) mask-or-u64) => :fixnum
   (cond
@@ -164,7 +168,7 @@
         (##vector-set! gouts j (cdar xs))
         (lp (cdr xs) (##fx+ j 1))))))
 
-(def (%run-par-job! job lw xb-v gxbs gouts gate-v up-v act-v svx hdim moed act-fn (opt-cell #f) (opt-su32 #f))
+(def (%run-par-job! job lw xb-v gxbs gouts gate-v up-v act-v svx hdim moed act-fn (opt-cell #f) (opt-su32 #f) (act-k 0))
   (let ((tag (##vector-ref job 0)))
     (cond
       ((eq? tag 'slab-ro)
@@ -190,9 +194,9 @@
          (%fill-group-io! ms gsz xb-v gxbs gouts)
          (%exec-dense-moe-expert-group!
            (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
-           (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz hdim moed act-fn opt-cell))))))
+           (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz hdim moed act-fn opt-cell act-k))))))
 
-(def (%exec-groups-pooled-flat! bc pool eff-w l lw n-grps gb xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc ser-su32 ser-svx)
+(def (%exec-groups-pooled-flat! bc pool eff-w l lw n-grps gb xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc ser-su32 ser-svx (act-k 0))
   (let* ((grp-ps     (##vector-ref gb 1))  (grp-bk    (##vector-ref gb 2))
          (grp-strict (##vector-ref gb 3))  (grp-eid   (##vector-ref gb 4))
          (grp-cnt    (##vector-ref gb 5))  (grp-descs (##vector-ref gb 8))
@@ -260,6 +264,16 @@
               (begin (##s32vector-set! ser-gidx n-ser g) (set! n-ser (##fx+ n-ser 1)))))
           (mlp (##fx+ mi 1))))
       (cond
+        ((and (current-metal-resident-ctx) (fx> n-par 0)
+              (let dlp ((i 0))
+                (or (##fx>= i n-par)
+                    (and (eq? (##vector-ref (##vector-ref par-v i) 0) 'dense)
+                         (dlp (##fx+ i 1)))))
+              (>= (* 3 moed hdim) (metal-resident-roofline-mac-floor)))
+         (let slp ((i 0))
+           (when (##fx< i n-par)
+             (%run-par-job! (##vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v ser-svx hdim moed act-fn ser-mc ser-su32 act-k)
+             (slp (##fx+ i 1)))))
         ((and (batch-smp-pool? pool) (fx>= eff-w 2) (fx> n-par 0) (fx< n-par eff-w))
          (batch-exec-skewed-moe-groups!
            bc pool eff-w lw par-v n-par xb-v gxbs gouts gate-v up-v act-v hdim moed act-fn ser-mc)
@@ -417,6 +431,7 @@
                        (klp (fx+ l 1) (if (and (f32vector? wk) (fx> hdim 0))
                                         (fxmax mk (fxquotient (f32vector-length wk) hdim)) mk))))))
          (act-fn (forward-row-ffn-act-fn model))
+         (act-k  (model-ffn-act-kind model))
          (hrows  (batch-context-hidden-rows bc))
          (cfg-w  (batch-context-smp-workers bc))
          (eff-w  (if (fx> cfg-w 0) cfg-w (if (fx>= hdim 128) 4 1)))
@@ -451,16 +466,17 @@
          (row-banks  (batch-wave-scratch-row-banks wsc))
          (row-eouts  (batch-wave-scratch-row-eouts wsc))
          (row-eout-bufs (batch-wave-scratch-row-eout-bufs wsc))
-         (distinct-banks '()) (syncs 0) (wrap-la-stores '()))
+         (distinct-banks '()) (syncs 0) (wrap-la-stores '()) (any-exact? #f))
     ;; Prewave coexistence sync once per distinct `intent-moe-bank` across the whole wave,
     ;; tracking per-bank `any-row-force-exact?` for heterogeneous async Exact-Window lookahead.
     (let slp ((p 0))
       (when (fx< p m)
         (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx))
                (mf  (seq-edvm-manifold (batch-row-seq r)))
-               (st? (or (not (%row-unmasked? (batch-row-mask r)))
-                        (and mf (edvm-seq-manifold-force-exact-precision? mf))))
+               (fx? (and mf (edvm-seq-manifold-force-exact-precision? mf)))
+               (st? (or (not (%row-unmasked? (batch-row-mask r))) fx?))
                (bk  (and mf (edvm-seq-manifold-moe-residency-bank mf))))
+          (when fx? (set! any-exact? #t))
           (when (intent-moe-bank? bk)
             (let ((cell (assq bk distinct-banks)))
               (if cell
@@ -470,6 +486,8 @@
                   (set! distinct-banks (cons (cons bk st?) distinct-banks))
                   (set! syncs (fx+ syncs 1)))))))
         (slp (fx+ p 1))))
+    (when (and any-exact? (current-metal-resident-ctx))
+      (metal-resident-record-firewall-skip!))
     (set! distinct-banks (reverse distinct-banks))
     (set! (batch-context-layer-major-waves bc) (fx+ (batch-context-layer-major-waves bc) 1))
     (set! (batch-context-prewave-syncs bc) (fx+ (batch-context-prewave-syncs bc) syncs))
@@ -482,7 +500,9 @@
           (elp (fx+ p 1)))))
     ;; Wave-scoped try/finally guarantees wave-wrap (`L-1 -> Layer 0`) lookahead
     ;; overlaps Final RMSNorm + LM-Head and always commits quiescently before return.
-    (try
+    ;; Precision firewall: force FP64 CPU execution if any row escalated exact precision.
+    (parameterize ((current-metal-resident-ctx (if any-exact? #f (current-metal-resident-ctx))))
+     (try
       (let ((prev-by-bank '()))
         (let llp ((l sl-s))
           (when (fx< l sl-e)
@@ -505,7 +525,9 @@
                 (if (fx<= nexp 0)
                   (if (and (fx>= m 1) (fx> ffnd 0) (f32vector? (layer-weights-w-gate lw))
                            (f32vector? (layer-weights-w-up lw)) (f32vector? (layer-weights-w-down lw)))
-                    (begin
+                    (unless (metal-resident-fused-ffn!
+                              (layer-weights-w-gate lw) 0 (layer-weights-w-up lw) 0
+                              (layer-weights-w-down lw) 0 act-k xb-v xb2-v m ffnd hdim)
                       (batch-dispatch-fused-gate-up!
                         bc pool eff-w (layer-weights-w-gate lw) (layer-weights-w-up lw) xb-v ff-gv ff-uv m ffnd hdim ser-mc)
                       (batch-pool-dispatch! bc pool m
@@ -609,7 +631,7 @@
                         (%emit-live-layer-tape-flat! bc l n-grps grp-ps grp-bk grp-strict grp-eid grp-cnt)
                         (%exec-groups-pooled-flat!
                           bc pool eff-w l lw n-grps gb xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn
-                          ser-mc (batch-wave-scratch-serial-seal-u32 wsc) (batch-wave-scratch-serial-svx wsc)))
+                          ser-mc (batch-wave-scratch-serial-seal-u32 wsc) (batch-wave-scratch-serial-svx wsc) act-k))
                       ;; Accumulate expert outputs per row in EXACT `chosen` order (0-ULP parity).
                       (let alp ((p 0))
                         (when (fx< p m)
@@ -624,29 +646,33 @@
                                   (axpy-f32! wt (vector-ref eo ki) 0 out-b 0 hdim))
                                 (kl (cdr es) (fx+ ki 1)))))
                           (alp (fx+ p 1))))
-                      ;; Optional shared expert via cache-line-aligned row-block weight sharing.
+                      ;; Optional shared expert via 1-CB fused Metal FFN or SMP row-block sharing.
                       (when (and (> shd 0) (layer-weights-moe-sh-gate lw))
                         (let ((wsg (layer-weights-moe-sh-gate lw))
                               (wsu (layer-weights-moe-sh-up lw))
                               (wsd (layer-weights-moe-sh-down lw)))
-                          (if (fx>= m 1)
-                            (begin
-                              (batch-dispatch-fused-gate-up! bc pool eff-w wsg wsu xb-v ff-gv ff-uv m shd hdim ser-mc)
-                              (batch-pool-dispatch! bc pool m
-                                (lambda (p _sc)
-                                  (act-fn (vector-ref ff-gv p) (vector-ref ff-uv p) (vector-ref ff-av p) shd)))
-                              (batch-dispatch-row-block-matvec! bc pool eff-w wsd 0 ff-av ff-ov m hdim shd ser-mc)
-                              (batch-pool-dispatch! bc pool m
-                                (lambda (p _sc)
-                                  (axpy-f32! 1.0 (vector-ref ff-ov p) 0 (vector-ref xb2-v p) 0 hdim))))
-                            (let ((sg (vector-ref ff-gv 0)) (su (vector-ref ff-uv 0))
-                                  (sa (vector-ref ff-av 0)) (so (vector-ref ff-ov 0))
-                                  (xb (vector-ref xb-v 0)))
-                              (matvec-f32! wsg xb sg shd hdim)
-                              (matvec-f32! wsu xb su shd hdim)
-                              (act-fn sg su sa shd)
-                              (matvec-f32! wsd sa so hdim shd)
-                              (axpy-f32! 1.0 so 0 (vector-ref xb2-v 0) 0 hdim)))))
+                          (if (metal-resident-fused-ffn! wsg 0 wsu 0 wsd 0 act-k xb-v ff-ov m shd hdim)
+                            (batch-pool-dispatch! bc pool m
+                              (lambda (p _sc)
+                                (axpy-f32! 1.0 (vector-ref ff-ov p) 0 (vector-ref xb2-v p) 0 hdim)))
+                            (if (fx>= m 1)
+                              (begin
+                                (batch-dispatch-fused-gate-up! bc pool eff-w wsg wsu xb-v ff-gv ff-uv m shd hdim ser-mc)
+                                (batch-pool-dispatch! bc pool m
+                                  (lambda (p _sc)
+                                    (act-fn (vector-ref ff-gv p) (vector-ref ff-uv p) (vector-ref ff-av p) shd)))
+                                (batch-dispatch-row-block-matvec! bc pool eff-w wsd 0 ff-av ff-ov m hdim shd ser-mc)
+                                (batch-pool-dispatch! bc pool m
+                                  (lambda (p _sc)
+                                    (axpy-f32! 1.0 (vector-ref ff-ov p) 0 (vector-ref xb2-v p) 0 hdim))))
+                              (let ((sg (vector-ref ff-gv 0)) (su (vector-ref ff-uv 0))
+                                    (sa (vector-ref ff-av 0)) (so (vector-ref ff-ov 0))
+                                    (xb (vector-ref xb-v 0)))
+                                (matvec-f32! wsg xb sg shd hdim)
+                                (matvec-f32! wsu xb su shd hdim)
+                                (act-fn sg su sa shd)
+                                (matvec-f32! wsd sa so hdim shd)
+                                (axpy-f32! 1.0 so 0 (vector-ref xb2-v 0) 0 hdim))))))
                       (finally
                         (let ulp ((p 0))
                           (when (fx< p m)
@@ -775,4 +801,4 @@
                   (clp (fx+ ep 1))))))))
       (finally
         (when (pair? wrap-la-stores)
-          (%await-next-layer-async-lookahead! wrap-la-stores))))))
+          (%await-next-layer-async-lookahead! wrap-la-stores)))))))

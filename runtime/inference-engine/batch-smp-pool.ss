@@ -2,20 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Typed Batch/Decode Contexts, Zero-Allocation Wave Scratch, and Reusable
-;;; Wave-Scoped Zero-Mutex Gambit SMP Worker Pool (`runtime/inference-engine/batch-smp-pool.ss`).
-;;;
-;;; Zero C/FFI imports, zero raw mutexes, `final: #t` typed records.
-
+;;; Typed Batch/Decode Contexts, Zero-Allocation Wave Scratch & Zero-Mutex SMP Pool (`batch-smp-pool.ss`).
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
-        (only-in :tao3k/kontinuum/std/ops/tensor-ops
-                 matvec-offset-batch-f32! matvec-rows-offset-batch-f32!
-                 row-block-shard-bounds)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor metal-resident-matvec-batch!)
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops matvec-offset-batch-f32! matvec-rows-offset-batch-f32! row-block-shard-bounds)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
-                 host-thread-spawn/name host-thread-join!
-                 host-thread-current host-thread-send host-thread-receive
-                 hermetic-virtual-thread?))
+                 host-thread-spawn/name host-thread-join! host-thread-current host-thread-send host-thread-receive hermetic-virtual-thread?))
 
 (export (struct-out batch-row)
         (struct-out batch-smp-worker-scratch)
@@ -388,12 +381,13 @@
 ;; Cache-line-aligned (`64B` = `16` `f32`) disjoint output-row-block SMP batch matvec:
 ;; each worker reads its disjoint output-row slice of `w` ONCE across all `m` batch inputs.
 (def (batch-dispatch-row-block-matvec! bc pool eff-w w w-off xbs-vec outs-vec m rows cols ser-cell)
-  (if (and (batch-smp-pool? pool) (fx>= eff-w 2) (fx>= rows 32) (>= (* rows cols m) 131072))
-    (let ((n-shards (fxmin eff-w rows)))
-      (batch-pool-dispatch! bc pool n-shards
-        (lambda (k sc)
-          (let-values (((lo hi) (row-block-shard-bounds rows n-shards k)))
-            (when (fx< lo hi)
-              (let ((cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-cell)))
-                (matvec-rows-offset-batch-f32! w w-off xbs-vec outs-vec m cols lo hi cell)))))))
-    (matvec-offset-batch-f32! w w-off xbs-vec outs-vec m rows cols ser-cell)))
+  (unless (metal-resident-matvec-batch! w w-off xbs-vec outs-vec m rows cols)
+    (if (and (batch-smp-pool? pool) (fx>= eff-w 2) (fx>= rows 32) (>= (* rows cols m) 131072))
+      (let ((n-shards (fxmin eff-w rows)))
+        (batch-pool-dispatch! bc pool n-shards
+          (lambda (k sc)
+            (let-values (((lo hi) (row-block-shard-bounds rows n-shards k)))
+              (when (fx< lo hi)
+                (let ((cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-cell)))
+                  (matvec-rows-offset-batch-f32! w w-off xbs-vec outs-vec m cols lo hi cell)))))))
+      (matvec-offset-batch-f32! w w-off xbs-vec outs-vec m rows cols ser-cell))))

@@ -19,6 +19,8 @@
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/layout emuu-kv.)
         (prefix-in :tao3k/kontinuum/runtime/oopp/features/block-isolated-attention/attention oopp-attn.)
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
+                 metal-resident-fused-qkv!)
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool)
 
 (export current-splitk-online-sdpa-enabled?
@@ -332,41 +334,42 @@
 ;; Computes `Q = wq·X`, `K = wk·X`, and `V = wv·X` (or `V = K`) in ONE SMP
 ;; wakeup instead of 3, avoiding barrier tax when total MACs < 131,072.
 (def (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc)
-  (let ((work (* (+ qdim kvdim (if k-eq-v 0 kvdim)) hdim m)))
-    (if (and (batch-smp-pool? pool) (fx>= eff-w 2) (>= work 131072))
-      (let ((n-sh (fxmin eff-w (fxmax 1 (fxmin qdim kvdim)))))
-        (batch-pool-dispatch! bc pool n-sh
-          (lambda (s sc)
-            (let ((cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
-              (let-values (((qlo qhi) (row-block-shard-bounds qdim n-sh s)))
-                (when (fx< qlo qhi)
-                  (matvec-rows-offset-batch-f32! wq 0 xb-v q-v m hdim qlo qhi cell)))
-              (let-values (((klo khi) (row-block-shard-bounds kvdim n-sh s)))
-                (when (fx< klo khi)
-                  (matvec-rows-offset-batch-f32! wk 0 xb-v k-v m hdim klo khi cell)
-                  (if k-eq-v
-                    (let plp ((p 0))
-                      (when (##fx< p m)
-                        (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
-                          (let clp ((i klo))
-                            (when (##fx< i khi)
-                              (##f32vector-set! vp i (##f32vector-ref kp i))
-                              (clp (##fx+ i 1)))))
-                        (plp (##fx+ p 1))))
-                    (matvec-rows-offset-batch-f32! wv 0 xb-v v-v m hdim klo khi cell))))))))
-      (begin
-        (matvec-offset-batch-f32! wq 0 xb-v q-v m qdim hdim ser-mc)
-        (matvec-offset-batch-f32! wk 0 xb-v k-v m kvdim hdim ser-mc)
-        (if k-eq-v
-          (let plp ((p 0))
-            (when (##fx< p m)
-              (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
-                (let clp ((i 0))
-                  (when (##fx< i kvdim)
-                    (##f32vector-set! vp i (##f32vector-ref kp i))
-                    (clp (##fx+ i 1)))))
-              (plp (##fx+ p 1))))
-          (matvec-offset-batch-f32! wv 0 xb-v v-v m kvdim hdim ser-mc)))))
+  (unless (metal-resident-fused-qkv! wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim)
+    (let ((work (* (+ qdim kvdim (if k-eq-v 0 kvdim)) hdim m)))
+      (if (and (batch-smp-pool? pool) (fx>= eff-w 2) (>= work 131072))
+        (let ((n-sh (fxmin eff-w (fxmax 1 (fxmin qdim kvdim)))))
+          (batch-pool-dispatch! bc pool n-sh
+            (lambda (s sc)
+              (let ((cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
+                (let-values (((qlo qhi) (row-block-shard-bounds qdim n-sh s)))
+                  (when (fx< qlo qhi)
+                    (matvec-rows-offset-batch-f32! wq 0 xb-v q-v m hdim qlo qhi cell)))
+                (let-values (((klo khi) (row-block-shard-bounds kvdim n-sh s)))
+                  (when (fx< klo khi)
+                    (matvec-rows-offset-batch-f32! wk 0 xb-v k-v m hdim klo khi cell)
+                    (if k-eq-v
+                      (let plp ((p 0))
+                        (when (##fx< p m)
+                          (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
+                            (let clp ((i klo))
+                              (when (##fx< i khi)
+                                (##f32vector-set! vp i (##f32vector-ref kp i))
+                                (clp (##fx+ i 1)))))
+                          (plp (##fx+ p 1))))
+                      (matvec-rows-offset-batch-f32! wv 0 xb-v v-v m hdim klo khi cell))))))))
+        (begin
+          (matvec-offset-batch-f32! wq 0 xb-v q-v m qdim hdim ser-mc)
+          (matvec-offset-batch-f32! wk 0 xb-v k-v m kvdim hdim ser-mc)
+          (if k-eq-v
+            (let plp ((p 0))
+              (when (##fx< p m)
+                (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
+                  (let clp ((i 0))
+                    (when (##fx< i kvdim)
+                      (##f32vector-set! vp i (##f32vector-ref kp i))
+                      (clp (##fx+ i 1)))))
+                (plp (##fx+ p 1))))
+            (matvec-offset-batch-f32! wv 0 xb-v v-v m kvdim hdim ser-mc))))))
   (void))
 
 ;; Computes `gate = wg·X` and `up = wu·X` in ONE SMP wakeup (2x fewer barriers!).

@@ -243,6 +243,8 @@
   (display " (G_LmElide=" out) (display (.@ ab live-causal-prefill-lm-elision-gain) out) (display ")" out)
   (display " | 2D Tiled Online Attn & SMP M=1 0-ULP  " out) (write (.@ ab live-tiled-online-attn-smp-m1-0ulp?) out)
   (display " (G_KvRead=" out) (display (.@ ab live-tiled-kv-read-reduction-gain) out) (display ")" out)
+  (display " | Resident Metal UMA Dataplane 0-ULP  " out) (write (.@ ab live-metal-resident-uma-dataplane-ok?) out)
+  (display " (G_ResWeight=" out) (display (.@ ab live-metal-resident-weight-reuse-gain) out) (display ")" out)
   (display "\n  Live Progressive CEGAR Split-Merkle Cut  " out) (write (.@ ab live-progressive-cegar-cut-ok?) out)
   (display " (G_ProgCut=" out) (display (.@ ab live-progressive-cegar-cut-gain) out) (display ")" out)
   (display " | HTTP Bucket-3 Failover & Fused Epilogue  " out) (write (.@ ab live-http-pingpong-failover-ok?) out)

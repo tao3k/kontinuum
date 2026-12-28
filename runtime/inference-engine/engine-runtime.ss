@@ -136,6 +136,8 @@
         c-kont-batch-causal-chunk-waves
         c-kont-tiled-attn-telemetry-snapshot
         c-kont-tiled-attn-telemetry-reset!
+        c-kont-metal-resident-telemetry-snapshot
+        c-kont-metal-resident-telemetry-reset!
         c-kont-batch-spec-op-dispatches
         c-kont-batch-looped-prelude-skips
         c-kont-batch-set-layer-slice-plan
@@ -313,6 +315,8 @@
 (def c-kont-batch-causal-chunk-waves               batch-causal-chunk-waves)
 (def c-kont-tiled-attn-telemetry-snapshot          tiled-attn-telemetry-snapshot)
 (def c-kont-tiled-attn-telemetry-reset!            tiled-attn-telemetry-reset!)
+(def c-kont-metal-resident-telemetry-snapshot      metal-resident-telemetry-snapshot)
+(def c-kont-metal-resident-telemetry-reset!        metal-resident-telemetry-reset!)
 (def c-kont-batch-spec-op-dispatches               batch-spec-op-dispatches)
 (def c-kont-batch-looped-prelude-skips             batch-looped-prelude-skips)
 (def c-kont-batch-set-layer-slice-plan             batch-set-layer-slice-plan!)
