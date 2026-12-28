@@ -10,7 +10,8 @@
 ;;; Re-exports `elastic-slab-kernels`, `physical-elastic-moe-exact-window`, and
 ;;; `physical-elastic-moe-prepack-refine` for 100% caller compatibility.
 
-(import (only-in :tao3k/kontinuum/std/ops/tensor-ops matvec-offset-f32!)
+(import (only-in :tao3k/kontinuum/std/ops/tensor-ops
+                 matvec-offset-f32! matvec-offset-batch-f32!)
         "./intent-moe-residency.ss"
         "./elastic-slab-kernels.ss"
         "./physical-elastic-moe-exact-window.ss"
@@ -85,18 +86,24 @@
                                     (xbs-vec : :vector) (gate-bs : :vector) (up-bs : :vector)
                                     (act-bs : :vector) (outs-vec : :vector) (m : :fixnum)
                                     (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)) => :void
-  (let jlp ((j 0))
-    (when (##fx< j m)
-      (let ((xb (##vector-ref xbs-vec j))
-            (gb (##vector-ref gate-bs j))
-            (ub (##vector-ref up-bs   j))
-            (ab (##vector-ref act-bs  j))
-            (ob (##vector-ref outs-vec j)))
-        (matvec-offset-f32! wg 0 xb gb moed hdim)
-        (matvec-offset-f32! wu 0 xb ub moed hdim)
-        (act-fn gb ub ab moed)
-        (matvec-offset-f32! wd 0 ab ob hdim moed))
-      (jlp (##fx+ j 1))))
+  (if (##fx= m 1)
+    (let ((xb (##vector-ref xbs-vec 0))
+          (gb (##vector-ref gate-bs 0))
+          (ub (##vector-ref up-bs   0))
+          (ab (##vector-ref act-bs  0))
+          (ob (##vector-ref outs-vec 0)))
+      (matvec-offset-f32! wg 0 xb gb moed hdim)
+      (matvec-offset-f32! wu 0 xb ub moed hdim)
+      (act-fn gb ub ab moed)
+      (matvec-offset-f32! wd 0 ab ob hdim moed))
+    (let ((cell (make-f64vector 12 0.0)))
+      (matvec-offset-batch-f32! wg 0 xbs-vec gate-bs m moed hdim cell)
+      (matvec-offset-batch-f32! wu 0 xbs-vec up-bs   m moed hdim cell)
+      (let jlp ((j 0))
+        (when (##fx< j m)
+          (act-fn (##vector-ref gate-bs j) (##vector-ref up-bs j) (##vector-ref act-bs j) moed)
+          (jlp (##fx+ j 1))))
+      (matvec-offset-batch-f32! wd 0 act-bs outs-vec m hdim moed cell)))
   (void))
 
 (def (%exec-exact-f32-expert! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)

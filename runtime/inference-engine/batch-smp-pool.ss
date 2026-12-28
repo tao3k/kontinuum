@@ -38,15 +38,16 @@
 (defstruct batch-smp-worker-scratch
   (cap-m cap-hdim cap-moed cap-shd
    gxbs gouts gate-v up-v act-v svx
-   sh-g sh-u sh-a sh-o row-sc)
+   sh-g sh-u sh-a sh-o row-sc mv-cell)
   transparent: #t
   final: #t)
 
 (defstruct batch-wave-scratch
-  (cap-m cap-hdim cap-nexp cap-moed cap-topk
+  (cap-m cap-hdim cap-nexp cap-moed cap-topk cap-ffnd cap-vsz
    xb-v xb2-v rlog-v rscr-v gate-v up-v act-v gxbs gouts
+   ff-gate-v ff-up-v ff-act-v ff-out-v lm-logits-v lm-outs-v
    row-chosen row-wsum row-pinned row-banks row-eouts row-eout-bufs
-   serial-row-sc)
+   serial-row-sc serial-mv-cell)
   transparent: #t
   final: #t)
 
@@ -90,7 +91,8 @@
       (make-vector cm #f) (make-vector cm #f) gv uv av (make-f32vector (fxmax 16 (fx* cm 4)) 0.0)
       (make-f32vector cs 0.0) (make-f32vector cs 0.0)
       (make-f32vector cs 0.0) (make-f32vector ch 0.0)
-      (make-empty-forward-row-scratch))))
+      (make-empty-forward-row-scratch)
+      (make-f64vector 12 0.0))))
 
 (def (%ensure-worker-scratch! sc (m : :fixnum) (hdim : :fixnum) (moed : :fixnum) (shd : :fixnum))
   (using (s sc :- batch-smp-worker-scratch)
@@ -158,22 +160,28 @@
   (void))
 
 (def (batch-ensure-wave-scratch! bc (m : :fixnum) (hdim : :fixnum) (nexp : :fixnum)
-                                 (moed : :fixnum) (topk : :fixnum))
+                                 (moed : :fixnum) (topk : :fixnum)
+                                 (ffnd : :fixnum := 0) (vsz : :fixnum := 0))
   (let* ((cm (fxmax 1 m)) (ch (fxmax 1 hdim))
          (cn (fxmax 0 nexp)) (cd (fxmax 0 moed)) (ck (fxmax 1 (fxmax topk cn)))
+         (cf (fxmax 0 ffnd)) (cv (fxmax 0 vsz))
          (cur (batch-context-wave-scratch bc)))
     (if (and (batch-wave-scratch? cur)
              (fx>= (batch-wave-scratch-cap-m cur) cm)
              (fx>= (batch-wave-scratch-cap-hdim cur) ch)
              (fx>= (batch-wave-scratch-cap-nexp cur) cn)
              (fx>= (batch-wave-scratch-cap-moed cur) cd)
-             (fx>= (batch-wave-scratch-cap-topk cur) ck))
+             (fx>= (batch-wave-scratch-cap-topk cur) ck)
+             (fx>= (batch-wave-scratch-cap-ffnd cur) cf)
+             (fx>= (batch-wave-scratch-cap-vsz cur) cv))
       cur
       (let* ((nm (if (batch-wave-scratch? cur) (fxmax cm (batch-wave-scratch-cap-m cur)) cm))
              (nh (if (batch-wave-scratch? cur) (fxmax ch (batch-wave-scratch-cap-hdim cur)) ch))
              (nn (if (batch-wave-scratch? cur) (fxmax cn (batch-wave-scratch-cap-nexp cur)) cn))
              (nd (if (batch-wave-scratch? cur) (fxmax cd (batch-wave-scratch-cap-moed cur)) cd))
              (nk (if (batch-wave-scratch? cur) (fxmax ck (batch-wave-scratch-cap-topk cur)) ck))
+             (nf (if (batch-wave-scratch? cur) (fxmax cf (batch-wave-scratch-cap-ffnd cur)) cf))
+             (nv (if (batch-wave-scratch? cur) (fxmax cv (batch-wave-scratch-cap-vsz cur)) cv))
              (xb-v   (make-vector nm #f)) (xb2-v  (make-vector nm #f))
              (rlog-v (and (fx> nn 0) (make-vector nm #f)))
              (rscr-v (and (fx> nn 0) (make-vector nm #f)))
@@ -182,10 +190,19 @@
              (act-v  (and (fx> nn 0) (make-vector nm #f)))
              (gxbs   (and (fx> nn 0) (make-vector nm #f)))
              (gouts  (and (fx> nn 0) (make-vector nm #f)))
+             (ff-gv  (and (fx> nf 0) (make-vector nm #f)))
+             (ff-uv  (and (fx> nf 0) (make-vector nm #f)))
+             (ff-av  (and (fx> nf 0) (make-vector nm #f)))
+             (ff-ov  (and (fx> nf 0) (make-vector nm #f)))
+             (lm-lv  (and (fx> nv 0) (make-vector nm #f)))
+             (lm-ov  (and (fx> nv 0) (make-vector nm #f)))
              (rebufs (and (fx> nn 0) (make-vector nm #f)))
              (rsc    (if (batch-wave-scratch? cur)
                        (batch-wave-scratch-serial-row-sc cur)
-                       (make-empty-forward-row-scratch))))
+                       (make-empty-forward-row-scratch)))
+             (scell  (if (batch-wave-scratch? cur)
+                       (batch-wave-scratch-serial-mv-cell cur)
+                       (make-f64vector 12 0.0))))
         (let lp ((p 0))
           (when (fx< p nm)
             (vector-set! xb-v p (make-f32vector nh 0.0))
@@ -202,13 +219,21 @@
                     (vector-set! eb k (make-f32vector nh 0.0))
                     (klp (fx+ k 1))))
                 (vector-set! rebufs p eb)))
+            (when (fx> nf 0)
+              (vector-set! ff-gv p (make-f32vector nf 0.0))
+              (vector-set! ff-uv p (make-f32vector nf 0.0))
+              (vector-set! ff-av p (make-f32vector nf 0.0))
+              (vector-set! ff-ov p (make-f32vector nh 0.0)))
+            (when (fx> nv 0)
+              (vector-set! lm-lv p (make-f32vector nv 0.0)))
             (lp (fx+ p 1))))
         (let ((ws (make-batch-wave-scratch
-                    nm nh nn nd nk
+                    nm nh nn nd nk nf nv
                     xb-v xb2-v rlog-v rscr-v gate-v up-v act-v gxbs gouts
+                    ff-gv ff-uv ff-av ff-ov lm-lv lm-ov
                     (make-vector nm '()) (make-f64vector nm 1.0)
                     (make-vector nm '()) (make-vector nm #f)
-                    (make-vector nm #f) rebufs rsc)))
+                    (make-vector nm #f) rebufs rsc scell)))
           (set! (batch-context-wave-scratch bc) ws)
           ws)))))
 

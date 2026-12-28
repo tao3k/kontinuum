@@ -27,10 +27,12 @@
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/objects
         "fusion-syntax.ss"
-        "transform-algebra.ss")
+        "transform-algebra.ss"
+        "tensor-batch-ops.ss")
 
 (export
   (import: "transform-algebra.ss")
+  (import: "tensor-batch-ops.ss")
 
   ;; Core Zero-Alloc Unboxed FP32/FP64 Kernels (100% `defrules` Fusion-Emitted)
   dot-f32

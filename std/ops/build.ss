@@ -18,6 +18,7 @@
         "runtime-paths"
         "noncrypto-hash-ops"
         "hash-ops"
+        "tensor-batch-ops"
         "tensor-ops"
         "byte-codec-ops"
         "binary-cursor-ops"

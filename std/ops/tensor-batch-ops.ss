@@ -1,0 +1,295 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unboxed Multi-Row Weight-Shared FP32 Batch Matrix-Vector Kernels
+;;; (`8/4/3/2/1` Disjoint Tiling Cover, Left-Associated `0-ULP` FP64 Parity,
+;;; `0` Inner-Loop Flonum Boxing) and Cache-Line-Aligned (`64B` = `16` `f32`)
+;;; Output-Row-Block SMP Shard Partitioning (`std/ops/tensor-batch-ops.ss`).
+;;;
+;;; Formally verified in:
+;;;   - Lean 4: `dev/proofs/lean/BeyondTransformerEdvm/WeightSharedFp32BatchMatvecAndRowBlockPartitionSoundness.lean`
+;;;   - CBMC:   `dev/proofs/cbmc/weight-shared-fp32-batch-matvec-and-row-block-partition-c11/harness.c`
+
+(export
+  row-block-shard-bounds
+  matvec-rows-offset-batch-f32!
+  matvec-offset-batch-f32!
+  matvec-batch-f32!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Cache-line-aligned (`64B` = `16` `f32`) disjoint output-row-block shard bounds
+;; over `[0, rows)` for shard `k ∈ [0, n-shards)`.
+(def (%row-block-lo (rows : :fixnum) (n-shards : :fixnum) (k : :fixnum)) => :fixnum
+  (cond
+    ((##fx<= k 0) 0)
+    ((##fx>= k n-shards) rows)
+    ((##fx<= (##fx* 16 n-shards) rows)
+     (##fx* (##fxquotient (##fx* k (##fxquotient rows 16)) n-shards) 16))
+    (else
+     (##fxquotient (##fx* k rows) n-shards))))
+
+(def (row-block-shard-bounds (rows : :fixnum) (n-shards : :fixnum) (k : :fixnum))
+  (let ((ns (if (##fx> n-shards 0) n-shards 1)))
+    (values (%row-block-lo rows ns k)
+            (%row-block-lo rows ns (##fx+ k 1)))))
+
+;; ── Unboxed Hoisted-Weight Multi-Row FP32 Kernels (`0-ULP`, `0` Loop GC) ─────
+;; `cell` is a 12-slot `f64vector`:
+;;   - `cell[0..7]`  = up to 8 unboxed FP64 row accumulators
+;;   - `cell[8..11]` = 4 hoisted FP64-promoted weights `w[ro+i .. ro+i+3]`
+;; Strictly left-associated accumulation guarantees `0-ULP` bit-exactness with
+;; scalar `dot-f32` and `matvec-offset-f32!`.
+
+(def (%mv-batch-1! (w : :f32vector) (w-off : :fixnum)
+                   (x0 : :f32vector) (o0 : :f32vector)
+                   (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
+                   (cell : :f64vector)) => :void
+  (let ((c4 (##fxand cols -4)))
+    (let rlp ((r row-lo))
+      (when (##fx< r row-hi)
+        (let ((ro (##fx+ w-off (##fx* r cols))))
+          (##f64vector-set! cell 0 0.0)
+          (let clp ((i 0))
+            (when (##fx< i c4)
+              (let ((wi (##fx+ ro i)))
+                (##f64vector-set! cell 0
+                  (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 0)
+                                              (##fl* (##f32vector-ref w wi) (##f32vector-ref x0 i)))
+                                       (##fl* (##f32vector-ref w (##fx+ wi 1)) (##f32vector-ref x0 (##fx+ i 1))))
+                                (##fl* (##f32vector-ref w (##fx+ wi 2)) (##f32vector-ref x0 (##fx+ i 2))))
+                         (##fl* (##f32vector-ref w (##fx+ wi 3)) (##f32vector-ref x0 (##fx+ i 3))))))
+              (clp (##fx+ i 4))))
+          (let tlp ((i c4))
+            (when (##fx< i cols)
+              (##f64vector-set! cell 0
+                (##fl+ (##f64vector-ref cell 0)
+                       (##fl* (##f32vector-ref w (##fx+ ro i)) (##f32vector-ref x0 i))))
+              (tlp (##fx+ i 1))))
+          (##f32vector-set! o0 r (##f64vector-ref cell 0)))
+        (rlp (##fx+ r 1)))))
+  (void))
+
+(def (%mv-batch-2! (w : :f32vector) (w-off : :fixnum)
+                   (x0 : :f32vector) (x1 : :f32vector)
+                   (o0 : :f32vector) (o1 : :f32vector)
+                   (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
+                   (cell : :f64vector)) => :void
+  (let ((c4 (##fxand cols -4)))
+    (let rlp ((r row-lo))
+      (when (##fx< r row-hi)
+        (let ((ro (##fx+ w-off (##fx* r cols))))
+          (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0)
+          (let clp ((i 0))
+            (when (##fx< i c4)
+              (let ((wi (##fx+ ro i)) (i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
+                (##f64vector-set! cell 8  (##f32vector-ref w wi))
+                (##f64vector-set! cell 9  (##f32vector-ref w (##fx+ wi 1)))
+                (##f64vector-set! cell 10 (##f32vector-ref w (##fx+ wi 2)))
+                (##f64vector-set! cell 11 (##f32vector-ref w (##fx+ wi 3)))
+                (##f64vector-set! cell 0 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x0 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x0 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x0 i3))))
+                (##f64vector-set! cell 1 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x1 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x1 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x1 i3)))))
+              (clp (##fx+ i 4))))
+          (let tlp ((i c4))
+            (when (##fx< i cols)
+              (##f64vector-set! cell 8 (##f32vector-ref w (##fx+ ro i)))
+              (##f64vector-set! cell 0 (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))))
+              (##f64vector-set! cell 1 (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))))
+              (tlp (##fx+ i 1))))
+          (##f32vector-set! o0 r (##f64vector-ref cell 0))
+          (##f32vector-set! o1 r (##f64vector-ref cell 1)))
+        (rlp (##fx+ r 1)))))
+  (void))
+
+(def (%mv-batch-3! (w : :f32vector) (w-off : :fixnum)
+                   (x0 : :f32vector) (x1 : :f32vector) (x2 : :f32vector)
+                   (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector)
+                   (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
+                   (cell : :f64vector)) => :void
+  (let ((c4 (##fxand cols -4)))
+    (let rlp ((r row-lo))
+      (when (##fx< r row-hi)
+        (let ((ro (##fx+ w-off (##fx* r cols))))
+          (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0) (##f64vector-set! cell 2 0.0)
+          (let clp ((i 0))
+            (when (##fx< i c4)
+              (let ((wi (##fx+ ro i)) (i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
+                (##f64vector-set! cell 8  (##f32vector-ref w wi))
+                (##f64vector-set! cell 9  (##f32vector-ref w (##fx+ wi 1)))
+                (##f64vector-set! cell 10 (##f32vector-ref w (##fx+ wi 2)))
+                (##f64vector-set! cell 11 (##f32vector-ref w (##fx+ wi 3)))
+                (##f64vector-set! cell 0 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x0 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x0 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x0 i3))))
+                (##f64vector-set! cell 1 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x1 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x1 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x1 i3))))
+                (##f64vector-set! cell 2 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 2) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x2 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x2 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x2 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x2 i3)))))
+              (clp (##fx+ i 4))))
+          (let tlp ((i c4))
+            (when (##fx< i cols)
+              (##f64vector-set! cell 8 (##f32vector-ref w (##fx+ ro i)))
+              (##f64vector-set! cell 0 (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))))
+              (##f64vector-set! cell 1 (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))))
+              (##f64vector-set! cell 2 (##fl+ (##f64vector-ref cell 2) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x2 i))))
+              (tlp (##fx+ i 1))))
+          (##f32vector-set! o0 r (##f64vector-ref cell 0))
+          (##f32vector-set! o1 r (##f64vector-ref cell 1))
+          (##f32vector-set! o2 r (##f64vector-ref cell 2)))
+        (rlp (##fx+ r 1)))))
+  (void))
+
+(def (%mv-batch-4! (w : :f32vector) (w-off : :fixnum)
+                   (x0 : :f32vector) (x1 : :f32vector) (x2 : :f32vector) (x3 : :f32vector)
+                   (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector) (o3 : :f32vector)
+                   (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
+                   (cell : :f64vector)) => :void
+  (let ((c4 (##fxand cols -4)))
+    (let rlp ((r row-lo))
+      (when (##fx< r row-hi)
+        (let ((ro (##fx+ w-off (##fx* r cols))))
+          (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0)
+          (##f64vector-set! cell 2 0.0) (##f64vector-set! cell 3 0.0)
+          (let clp ((i 0))
+            (when (##fx< i c4)
+              (let ((wi (##fx+ ro i)) (i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
+                (##f64vector-set! cell 8  (##f32vector-ref w wi))
+                (##f64vector-set! cell 9  (##f32vector-ref w (##fx+ wi 1)))
+                (##f64vector-set! cell 10 (##f32vector-ref w (##fx+ wi 2)))
+                (##f64vector-set! cell 11 (##f32vector-ref w (##fx+ wi 3)))
+                (##f64vector-set! cell 0 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x0 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x0 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x0 i3))))
+                (##f64vector-set! cell 1 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x1 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x1 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x1 i3))))
+                (##f64vector-set! cell 2 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 2) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x2 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x2 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x2 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x2 i3))))
+                (##f64vector-set! cell 3 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 3) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x3 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x3 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x3 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x3 i3)))))
+              (clp (##fx+ i 4))))
+          (let tlp ((i c4))
+            (when (##fx< i cols)
+              (##f64vector-set! cell 8 (##f32vector-ref w (##fx+ ro i)))
+              (##f64vector-set! cell 0 (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))))
+              (##f64vector-set! cell 1 (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))))
+              (##f64vector-set! cell 2 (##fl+ (##f64vector-ref cell 2) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x2 i))))
+              (##f64vector-set! cell 3 (##fl+ (##f64vector-ref cell 3) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x3 i))))
+              (tlp (##fx+ i 1))))
+          (##f32vector-set! o0 r (##f64vector-ref cell 0))
+          (##f32vector-set! o1 r (##f64vector-ref cell 1))
+          (##f32vector-set! o2 r (##f64vector-ref cell 2))
+          (##f32vector-set! o3 r (##f64vector-ref cell 3)))
+        (rlp (##fx+ r 1)))))
+  (void))
+
+(def (%mv-batch-8! (w : :f32vector) (w-off : :fixnum)
+                   (x0 : :f32vector) (x1 : :f32vector) (x2 : :f32vector) (x3 : :f32vector)
+                   (x4 : :f32vector) (x5 : :f32vector) (x6 : :f32vector) (x7 : :f32vector)
+                   (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector) (o3 : :f32vector)
+                   (o4 : :f32vector) (o5 : :f32vector) (o6 : :f32vector) (o7 : :f32vector)
+                   (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
+                   (cell : :f64vector)) => :void
+  (let ((c4 (##fxand cols -4)))
+    (let rlp ((r row-lo))
+      (when (##fx< r row-hi)
+        (let ((ro (##fx+ w-off (##fx* r cols))))
+          (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0)
+          (##f64vector-set! cell 2 0.0) (##f64vector-set! cell 3 0.0)
+          (##f64vector-set! cell 4 0.0) (##f64vector-set! cell 5 0.0)
+          (##f64vector-set! cell 6 0.0) (##f64vector-set! cell 7 0.0)
+          (let clp ((i 0))
+            (when (##fx< i c4)
+              (let ((wi (##fx+ ro i)) (i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
+                (##f64vector-set! cell 8  (##f32vector-ref w wi))
+                (##f64vector-set! cell 9  (##f32vector-ref w (##fx+ wi 1)))
+                (##f64vector-set! cell 10 (##f32vector-ref w (##fx+ wi 2)))
+                (##f64vector-set! cell 11 (##f32vector-ref w (##fx+ wi 3)))
+                (##f64vector-set! cell 0 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x0 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x0 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x0 i3))))
+                (##f64vector-set! cell 1 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x1 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x1 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x1 i3))))
+                (##f64vector-set! cell 2 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 2) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x2 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x2 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x2 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x2 i3))))
+                (##f64vector-set! cell 3 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 3) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x3 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x3 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x3 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x3 i3))))
+                (##f64vector-set! cell 4 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 4) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x4 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x4 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x4 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x4 i3))))
+                (##f64vector-set! cell 5 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 5) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x5 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x5 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x5 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x5 i3))))
+                (##f64vector-set! cell 6 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 6) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x6 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x6 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x6 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x6 i3))))
+                (##f64vector-set! cell 7 (##fl+ (##fl+ (##fl+ (##fl+ (##f64vector-ref cell 7) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x7 i))) (##fl* (##f64vector-ref cell 9) (##f32vector-ref x7 i1))) (##fl* (##f64vector-ref cell 10) (##f32vector-ref x7 i2))) (##fl* (##f64vector-ref cell 11) (##f32vector-ref x7 i3)))))
+              (clp (##fx+ i 4))))
+          (let tlp ((i c4))
+            (when (##fx< i cols)
+              (##f64vector-set! cell 8 (##f32vector-ref w (##fx+ ro i)))
+              (##f64vector-set! cell 0 (##fl+ (##f64vector-ref cell 0) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x0 i))))
+              (##f64vector-set! cell 1 (##fl+ (##f64vector-ref cell 1) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x1 i))))
+              (##f64vector-set! cell 2 (##fl+ (##f64vector-ref cell 2) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x2 i))))
+              (##f64vector-set! cell 3 (##fl+ (##f64vector-ref cell 3) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x3 i))))
+              (##f64vector-set! cell 4 (##fl+ (##f64vector-ref cell 4) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x4 i))))
+              (##f64vector-set! cell 5 (##fl+ (##f64vector-ref cell 5) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x5 i))))
+              (##f64vector-set! cell 6 (##fl+ (##f64vector-ref cell 6) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x6 i))))
+              (##f64vector-set! cell 7 (##fl+ (##f64vector-ref cell 7) (##fl* (##f64vector-ref cell 8) (##f32vector-ref x7 i))))
+              (tlp (##fx+ i 1))))
+          (##f32vector-set! o0 r (##f64vector-ref cell 0))
+          (##f32vector-set! o1 r (##f64vector-ref cell 1))
+          (##f32vector-set! o2 r (##f64vector-ref cell 2))
+          (##f32vector-set! o3 r (##f64vector-ref cell 3))
+          (##f32vector-set! o4 r (##f64vector-ref cell 4))
+          (##f32vector-set! o5 r (##f64vector-ref cell 5))
+          (##f32vector-set! o6 r (##f64vector-ref cell 6))
+          (##f32vector-set! o7 r (##f64vector-ref cell 7)))
+        (rlp (##fx+ r 1)))))
+  (void))
+
+;; Complete `8/4/3/2/1` disjoint batch tiling cover over `[0, m)` for output rows `[row-lo, row-hi)`.
+(def (matvec-rows-offset-batch-f32! (w : :f32vector) (w-off : :fixnum)
+                                    (xbs-vec : :vector) (outs-vec : :vector)
+                                    (m : :fixnum) (cols : :fixnum)
+                                    (row-lo : :fixnum) (row-hi : :fixnum)
+                                    (opt-cell #f)) => :void
+  (when (and (##fx> m 0) (##fx< row-lo row-hi))
+    (let ((cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 12))
+                  opt-cell
+                  (make-f64vector 12 0.0))))
+      (let blp ((base 0))
+        (when (##fx< base m)
+          (let ((rem (##fx- m base)))
+            (cond
+              ((##fx>= rem 8)
+               (%mv-batch-8! w w-off
+                 (##vector-ref xbs-vec base)          (##vector-ref xbs-vec (##fx+ base 1))
+                 (##vector-ref xbs-vec (##fx+ base 2)) (##vector-ref xbs-vec (##fx+ base 3))
+                 (##vector-ref xbs-vec (##fx+ base 4)) (##vector-ref xbs-vec (##fx+ base 5))
+                 (##vector-ref xbs-vec (##fx+ base 6)) (##vector-ref xbs-vec (##fx+ base 7))
+                 (##vector-ref outs-vec base)          (##vector-ref outs-vec (##fx+ base 1))
+                 (##vector-ref outs-vec (##fx+ base 2)) (##vector-ref outs-vec (##fx+ base 3))
+                 (##vector-ref outs-vec (##fx+ base 4)) (##vector-ref outs-vec (##fx+ base 5))
+                 (##vector-ref outs-vec (##fx+ base 6)) (##vector-ref outs-vec (##fx+ base 7))
+                 cols row-lo row-hi cell)
+               (blp (##fx+ base 8)))
+              ((##fx>= rem 4)
+               (%mv-batch-4! w w-off
+                 (##vector-ref xbs-vec base)          (##vector-ref xbs-vec (##fx+ base 1))
+                 (##vector-ref xbs-vec (##fx+ base 2)) (##vector-ref xbs-vec (##fx+ base 3))
+                 (##vector-ref outs-vec base)          (##vector-ref outs-vec (##fx+ base 1))
+                 (##vector-ref outs-vec (##fx+ base 2)) (##vector-ref outs-vec (##fx+ base 3))
+                 cols row-lo row-hi cell)
+               (blp (##fx+ base 4)))
+              ((##fx>= rem 3)
+               (%mv-batch-3! w w-off
+                 (##vector-ref xbs-vec base)          (##vector-ref xbs-vec (##fx+ base 1))
+                 (##vector-ref xbs-vec (##fx+ base 2))
+                 (##vector-ref outs-vec base)          (##vector-ref outs-vec (##fx+ base 1))
+                 (##vector-ref outs-vec (##fx+ base 2))
+                 cols row-lo row-hi cell)
+               (blp (##fx+ base 3)))
+              ((##fx>= rem 2)
+               (%mv-batch-2! w w-off
+                 (##vector-ref xbs-vec base) (##vector-ref xbs-vec (##fx+ base 1))
+                 (##vector-ref outs-vec base) (##vector-ref outs-vec (##fx+ base 1))
+                 cols row-lo row-hi cell)
+               (blp (##fx+ base 2)))
+              (else
+               (%mv-batch-1! w w-off
+                 (##vector-ref xbs-vec base) (##vector-ref outs-vec base)
+                 cols row-lo row-hi cell)
+               (blp (##fx+ base 1)))))))))
+  (void))
+
+(def (matvec-offset-batch-f32! (w : :f32vector) (w-off : :fixnum)
+                               (xbs-vec : :vector) (outs-vec : :vector)
+                               (m : :fixnum) (rows : :fixnum) (cols : :fixnum)
+                               (opt-cell #f)) => :void
+  (matvec-rows-offset-batch-f32! w w-off xbs-vec outs-vec m cols 0 rows opt-cell))
+
+(def (matvec-batch-f32! (w : :f32vector) (xbs-vec : :vector) (outs-vec : :vector)
+                        (m : :fixnum) (rows : :fixnum) (cols : :fixnum)
+                        (opt-cell #f)) => :void
+  (matvec-rows-offset-batch-f32! w 0 xbs-vec outs-vec m cols 0 rows opt-cell))
