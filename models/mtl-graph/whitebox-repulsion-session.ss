@@ -8,6 +8,7 @@
 ;;;            (`< 260 LOC`, pure Scheme, zero new C/FFI).
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
@@ -16,12 +17,20 @@
         "./session-lineage.ss")
 
 (export
+  +max-repulsion-retries-cap+
+  +max-mcone-batch-width+
   mtl-graph-inspect-residual-layers
+  mtl-graph-find-lmhead-val-buf
   mtl-graph-session-record-dead-basin!
   mtl-graph-session-rewind-with-orthogonal-repulsion!
+  mtl-graph-session-bounded-repulsion-escape!
+  mtl-graph-session-eval-mcone-batch!
   mtl-graph-session-compile-uma-circuit)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def +max-repulsion-retries-cap+ 4)
+(def +max-mcone-batch-width+     16)
 
 ;; Model-agnostically inspect any compiled Metal `gpu-program` tape to locate
 ;; the residual stream buffer `x-buf` and exact `[start-op . end-op)` range
@@ -142,6 +151,105 @@
                         (gpu-prog-end-wave! g 1 1 1 cout st4)
                         (let ((nt (s32vector-ref cout 0)))
                           (lp (fx+ s 1) nt (cons nt acc)))))))))))))))
+
+;; Locate the top-1 LM-head argmax value buffer (`opv[6]`) on a compiled `gpu-program`.
+(def (mtl-graph-find-lmhead-val-buf prog) => :fixnum
+  (let ((nops (gpu-prog-op-count prog))
+        (opv  (make-u32vector 40 0)))
+    (:- (let lp ((i (fx- nops 1)))
+          (if (fx< i 0) -1
+            (begin
+              (gpu-prog-read-op prog i opv)
+              (if (fx= (u32vector-ref opv 0) +mg-op-lm-head-argmax+)
+                (u32vector-ref opv 6)
+                (lp (fx- i 1))))))
+        :fixnum)))
+
+;; Strictly bounded orthogonal repulsion escape loop (`1 <= max-retries <= 4`,
+;; `alpha in [1.0, 2.5]`, zero added prompt tokens on every rewind).
+;; Stops immediately once `(escaped-pred toks)` returns `#t` or at `max-retries`.
+;; Returns `(values escaped? retries-used alpha-used toks pre-proj post-proj pre-norm post-norm restored-pos)`.
+(def (mtl-graph-session-bounded-repulsion-escape!
+       sess (slot-id : :fixnum) (unified-floor : :fixnum)
+       (steer-layer : :fixnum) (v-bad : :f32vector) (escaped-pred : :procedure)
+       max-retries: (max-r : :fixnum := 3)
+       base-alpha: (alpha0 : :flonum := 1.5)
+       alpha-step: (da : :flonum := 0.35)
+       repel-steps: (rsteps : :fixnum := 2)
+       decode-steps: (dsteps : :fixnum := 8))
+  (unless (mtl-graph-session-vector? sess)
+    (error "mtl-graph-session-bounded-repulsion-escape!: invalid session vector" sess))
+  (let ((cap (fxmax 1 (fxmin +max-repulsion-retries-cap+ max-r)))
+        (a0  (flmax 1.0 (flmin 2.5 (exact->inexact alpha0))))
+        (ds  (flmax 0.0 (exact->inexact da))))
+    (let lp ((attempt 1) (cur-a a0) (last-toks '())
+             (lp0 0.0) (lp1 0.0) (ln0 0.0) (ln1 0.0) (lpos 0))
+      (if (fx> attempt cap)
+        (values #f cap cur-a last-toks lp0 lp1 ln0 ln1 lpos)
+        (let ((a-eff (flmax 1.0 (flmin 2.5 cur-a))))
+          (let-values (((rc toks rep-ok? pr po n0 n1 rpos)
+                        (mtl-graph-session-rewind-with-orthogonal-repulsion!
+                          sess slot-id unified-floor steer-layer v-bad
+                          alpha: a-eff repel-steps: rsteps decode-steps: dsteps)))
+            (if (not (fx= rc 0))
+              (values #f attempt a-eff toks pr po n0 n1 rpos)
+              (if (and rep-ok? (escaped-pred toks))
+                (values #t attempt a-eff toks pr po n0 n1 rpos)
+                (if (fx>= attempt cap)
+                  (values #f attempt a-eff toks pr po n0 n1 rpos)
+                  (lp (fx+ attempt 1) (fl+ a-eff ds) toks pr po n0 n1 rpos))))))))))
+
+;; Evaluate `B in [2, 16]` parallel `M-Cone` candidate continuation tokens in ONE
+;; single Metal GPU wave, reading per-branch next tokens and top-1 logit values,
+;; then atomically restoring the committed `GDN+KV` lineage slot (`post-pos == pre-pos`).
+;; Returns `(values rc pred-toks top-vals best-idx wave-ms pre-pos post-pos)`.
+(def (mtl-graph-session-eval-mcone-batch!
+       sess (slot-id : :fixnum) (unified-floor : :fixnum) (cand-toks : :list))
+  (unless (mtl-graph-session-vector? sess)
+    (error "mtl-graph-session-eval-mcone-batch!: invalid session vector" sess))
+  (let* ((B    (length cand-toks))
+         (g    (vector-ref sess 2))
+         (tenc (vector-ref sess 14))
+         (pool (mtl-graph-session-gdn-pool sess)))
+    (if (not (and (fx>= B 2) (fx<= B +max-mcone-batch-width+)))
+      (values -3 '() '() -1 0.0 0 0)
+      (let-values (((rc0 pre-pos _ep0 rtok0) (gdn-pool-restore-slot! pool slot-id unified-floor)))
+        (if (not (fx= rc0 0))
+          (values rc0 '() '() -1 0.0 pre-pos pre-pos)
+          (let* ((nops  (gpu-prog-op-count g))
+                 (vbuf  (mtl-graph-find-lmhead-val-buf g))
+                 (cin   (make-s32vector B 0))
+                 (cout  (make-s32vector B -1))
+                 (st4   (make-u32vector 4 0))
+                 (vout  (make-f32vector B 0.0)))
+            (let ilp ((xs cand-toks) (i 0))
+              (when (pair? xs)
+                (s32vector-set! cin i (car xs))
+                (ilp (cdr xs) (fx+ i 1))))
+            (let* ((t0 (host-clock-now-s))
+                   (r0 (gpu-prog-begin-wave! g cin B 0 #f))
+                   (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops B pre-pos 1 0) -1))
+                   (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                   (r2 (if (fx= r1 0) (gpu-prog-end-wave! g B 1 1 cout st4) -1))
+                   (t1 (host-clock-now-s))
+                   (wms (fl* 1000.0 (fl- t1 t0))))
+              (when (and (fx= r2 0) (fx>= vbuf 0))
+                (gpu-prog-read-f32! g vbuf 0 vout B))
+              ;; Atomically restore committed GDN+KV lineage (`post-pos == pre-pos`).
+              (let-values (((rc1 post-pos _ep1 rtok1) (gdn-pool-restore-slot! pool slot-id unified-floor)))
+                (vector-set! sess 7 rtok1)
+                (vector-set! sess 8 #t)
+                (vector-set! sess 9 #f)
+                (if (not (and (fx= r2 0) (fx= rc1 0)))
+                  (values (if (not (fx= r2 0)) r2 rc1) '() '() -1 wms pre-pos post-pos)
+                  (let lp ((i 0) (pt '()) (tv '()) (bi 0) (bv -1.0e30))
+                    (if (fx>= i B)
+                      (values 0 (reverse pt) (reverse tv) bi wms pre-pos post-pos)
+                      (let ((tk-i (s32vector-ref cout i))
+                            (vl-i (f32vector-ref vout i)))
+                        (lp (fx+ i 1) (cons tk-i pt) (cons vl-i tv)
+                            (if (fl> vl-i bv) i bi)
+                            (if (fl> vl-i bv) vl-i bv))))))))))))))
 
 ;; Compile a live `nd13` topic-sediment file into a certified UMA-bounded
 ;; `:clan/poo` `DynamicConfig` task-circuit plan.

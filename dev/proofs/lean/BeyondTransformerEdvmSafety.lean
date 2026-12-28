@@ -67,6 +67,7 @@ import BeyondTransformerEdvm.CausalChunkedPrefillAndZeroWaveEntropyLaw
 import BeyondTransformerEdvm.CausalClauseBitplaneAndCounterParetoLaw
 import BeyondTransformerEdvm.WhiteBoxOpenWeightMultiplicativeLeverageSoundness
 import BeyondTransformerEdvm.LiveWhiteBoxRepulsionAndAutoDistillerSoundness
+import BeyondTransformerEdvm.OnlineWhiteBoxThinkingServingSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

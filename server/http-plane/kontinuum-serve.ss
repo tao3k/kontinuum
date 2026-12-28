@@ -62,6 +62,7 @@
         :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
+        :tao3k/kontinuum/server/http-plane/whitebox-thinking-ingress
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
@@ -219,6 +220,12 @@
                     (try-serve-openai-jepa-duplex-request!
                       resp obj is-chat? stream? rid s.model-name
                       make-sse-span-emitter-iface sse-emitter-flushed-watermark
+                      zero-gpu-only?: #t))
+               (.call arb record-zero-gpu-rescue!)
+               #t)
+              ((and (whitebox-thinking-request-enabled? obj)
+                    (try-serve-openai-whitebox-thinking-request!
+                      resp obj is-chat? stream? rid s.model-name
                       zero-gpu-only?: #t))
                (.call arb record-zero-gpu-rescue!)
                #t)
@@ -430,6 +437,11 @@
                                            (try-serve-openai-jepa-duplex-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark))
+                                      (when enable-thinking? (detach-req-thinking-governance! req-id #f))
+                                      (destroy-owned-dfa! cdfa dfa-owned?))
+                                     ((and (whitebox-thinking-request-enabled? eff-obj)
+                                           (try-serve-openai-whitebox-thinking-request!
+                                             resp eff-obj is-chat? stream? req-id s.model-name))
                                       (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((and (jepa-cluster-ingress-request-enabled? eff-obj)
