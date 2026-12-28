@@ -29,6 +29,8 @@
         (prefix-in "gguf-real-submodel.ss" grs.)
         (prefix-in "open-weight-leverage.ss" owl.)
         (prefix-in "hessian-eora-calibration.ss" hec.)
+        (prefix-in "whitebox-leverage-compiler.ss" wbl.)
+        (prefix-in "l0-motif-distiller.ss" l0d.)
         (prefix-in "ssm-manifold.ss" sm.)
         (prefix-in "two-sided-spacetime.ss" tsp.)
         (prefix-in "cartridge-graduation.ss" cgr.)
@@ -280,5 +282,16 @@
           reset-closed-loop-speculative-plasticity-metrics!
           edvm-step-closed-loop-speculative-tree!
           edvm-retract-atomic-causal-epoch!
-          edvm-recertify-closed-loop-speculative-policy!)))
+          edvm-recertify-closed-loop-speculative-policy!)
+        (export-impl-slots wbl.
+          WhiteBoxLeverageCompilerProto. whitebox-leverage-metrics reset-whitebox-leverage-metrics!
+          edvm-extract-dead-basin-direction! edvm-apply-orthogonal-repulsion!
+          edvm-measure-router-subspace-collinearity edvm-compile-intent-task-circuit
+          edvm-evaluate-compound-thinking-gate edvm-plan-single-wave-batch-leverage
+          edvm-try-l0-dfa-shortcircuit edvm-compose-orthogonal-micro-adapters!
+          edvm-synthesize-whitebox-dynamic-config edvm-recertify-whitebox-dynamic-config!)
+        (export-impl-slots l0d.
+          L0MotifDistillerProto. l0-motif-distiller-metrics reset-l0-motif-distiller-metrics!
+          create-edvm-l0-distiller edvm-l0-distiller-retract-epoch!
+          edvm-l0-distiller-lookup edvm-l0-distiller-resolve-or-distill!)))
   features: (.o))

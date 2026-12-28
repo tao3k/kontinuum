@@ -46,6 +46,8 @@
         "gguf-real-submodel"
         "open-weight-leverage"
         "hessian-eora-calibration"
+        "whitebox-leverage-compiler"
+        "l0-motif-distiller"
         "ssm-algebra"
         "ssm-manifold"
         "two-sided-spacetime"

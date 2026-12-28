@@ -17,26 +17,20 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (define-type EdvmScopeType
-  (.cc (Record bt-think-fold-admissible?:
-                 [(.cc Function. inputs: [Bool Bool Bool Bool Bool Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [Bool])]
-               bt-boundary-safe-think-fold-admissible?:
-                 [(.cc Function. inputs: [Bool Bool Bool Bool Bool Bool Bool Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [Bool])]
+  (.cc (Record bt-think-fold-admissible?: [(.cc Function. inputs: [Bool Bool Bool Bool Bool Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [Bool])]
+               bt-boundary-safe-think-fold-admissible?: [(.cc Function. inputs: [Bool Bool Bool Bool Bool Bool Bool Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [Bool])]
                bt-lemma-capsule-bytes-bounded?: [(.cc Function. inputs: [Integer] outputs: [Bool])]
                bt-depth-exit-admissible?: [(.cc Function. inputs: [Bool Integer Integer Integer Integer] outputs: [Bool])]
                bt-mcde-moe-admissible?: [(.cc Function. inputs: [Bool Bool Bool Integer Integer] outputs: [Bool])]
-               bt-latent-loop-step-verdict:
-                 [(.cc Function. inputs: [Bool Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [Symbol])]
+               bt-latent-loop-step-verdict: [(.cc Function. inputs: [Bool Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [Symbol])]
                bt-dflash-tri-epoch-handoff: [(.cc Function. inputs: [List Integer] outputs: [List])]
                bt-minimax-cold-expert-offload?: [(.cc Function. inputs: [Integer Integer Integer Integer Integer Integer] outputs: [Bool])]
                create-beyond-transformer-session: [(.cc Function. inputs: [] optional: [Bool Bool] outputs: [BeyondTransformerSessionType])]
                beyond-transformer-observe-piece!: [(.cc Function. inputs: [BeyondTransformerSessionType String] outputs: [Bool])]
                beyond-transformer-session-boundary-safe?: [(.cc Function. inputs: [BeyondTransformerSessionType] outputs: [Bool])]
-               beyond-transformer-observe-wave!:
-                 [(.cc Function. inputs: [BeyondTransformerSessionType Integer Bool Bool Bool Integer Integer Integer Integer] outputs: [BeyondTransformerVerdictType])]
-               beyond-transformer-certify-depth-exit!:
-                 [(.cc Function. inputs: [BeyondTransformerSessionType Integer Integer Integer Integer] outputs: [Bool])]
-               beyond-transformer-evaluate-mcde-moe!:
-                 [(.cc Function. inputs: [BeyondTransformerSessionType Integer Integer] outputs: [Bool])]
+               beyond-transformer-observe-wave!: [(.cc Function. inputs: [BeyondTransformerSessionType Integer Bool Bool Bool Integer Integer Integer Integer] outputs: [BeyondTransformerVerdictType])]
+               beyond-transformer-certify-depth-exit!: [(.cc Function. inputs: [BeyondTransformerSessionType Integer Integer Integer Integer] outputs: [Bool])]
+               beyond-transformer-evaluate-mcde-moe!: [(.cc Function. inputs: [BeyondTransformerSessionType Integer Integer] outputs: [Bool])]
                beyond-transformer-metrics: [(.cc Function. inputs: [] outputs: [List])]
                beyond-transformer-component-sealed?: [(.cc Function. inputs: [] outputs: [Bool])]
                create-latent-loop-controller: [BeyondTransformerProcedureType]
@@ -389,7 +383,15 @@
                reset-closed-loop-speculative-plasticity-metrics!: [BeyondTransformerProcedureType]
                edvm-step-closed-loop-speculative-tree!:     [BeyondTransformerProcedureType]
                edvm-retract-atomic-causal-epoch!:           [BeyondTransformerProcedureType]
-               edvm-recertify-closed-loop-speculative-policy!: [BeyondTransformerProcedureType])
+               edvm-recertify-closed-loop-speculative-policy!: [BeyondTransformerProcedureType]
+               WhiteBoxLeverageCompilerProto.: [EdvmProtoObjectType] whitebox-leverage-metrics: [BeyondTransformerProcedureType] reset-whitebox-leverage-metrics!: [BeyondTransformerProcedureType]
+               edvm-extract-dead-basin-direction!: [BeyondTransformerProcedureType] edvm-apply-orthogonal-repulsion!: [BeyondTransformerProcedureType]
+               edvm-measure-router-subspace-collinearity: [BeyondTransformerProcedureType] edvm-compile-intent-task-circuit: [BeyondTransformerProcedureType]
+               edvm-evaluate-compound-thinking-gate: [BeyondTransformerProcedureType] edvm-plan-single-wave-batch-leverage: [BeyondTransformerProcedureType]
+               edvm-try-l0-dfa-shortcircuit: [BeyondTransformerProcedureType] edvm-compose-orthogonal-micro-adapters!: [BeyondTransformerProcedureType]
+               edvm-synthesize-whitebox-dynamic-config: [BeyondTransformerProcedureType] edvm-recertify-whitebox-dynamic-config!: [BeyondTransformerProcedureType]
+               L0MotifDistillerProto.: [EdvmProtoObjectType] l0-motif-distiller-metrics: [BeyondTransformerProcedureType] reset-l0-motif-distiller-metrics!: [BeyondTransformerProcedureType]
+               create-edvm-l0-distiller: [BeyondTransformerProcedureType] edvm-l0-distiller-retract-epoch!: [BeyondTransformerProcedureType] edvm-l0-distiller-lookup: [BeyondTransformerProcedureType] edvm-l0-distiller-resolve-or-distill!: [BeyondTransformerProcedureType])
        identity: 'edvm/scope
        sealed: #t))
 

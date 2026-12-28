@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("session-lineage"
+        "whitebox-repulsion-session"
         "dsl-primitives"
         "dsl"
         "chat-templates"
