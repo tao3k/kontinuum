@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
+        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
         :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
@@ -134,13 +135,34 @@
                (gpu-uni (max 0.0 (- (c-kont-engine-gpu-union-active-ms-total s.engine) r.gpu-union-base)))
                (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
                (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
-               (peak-slabs (emmu-arena-peak-live-blocks s.arena))
-               (think-gov-meta (req-thinking-governance-receipt-alist r.id)))
-          (detach-req-thinking-governance! r.id r.seq)
-          (fanout-post-emit-done! s r
-            (append
-              dfa-meta
-              think-gov-meta
+               (peak-slabs (emmu-arena-peak-live-blocks s.arena)))
+          ;; Turn-Boundary CoT KV Pinning (`CP-1`): before detaching Turn N's
+          ;; governance, pin the completed Turn-N COW sequence with Turn N's
+          ;; `<think>` span retracted so Turn N+1 hits 100% prefix with 0-ULP bleed.
+          (when (and (not r.disable-sharing?) r.session-id r.seq
+                     (req-thinking-governance-turn-boundary-active? r.id))
+            (let* ((now-tb (now-ms))
+                   (ttl-tb (if (and r.tool-ttl-ms (fx> r.tool-ttl-ms 0)) r.tool-ttl-ms 60000))
+                   (full-toks (list->vector (append (vector->list r.pvec) ordered)))
+                   (forked-tb (emmu-seq-fork r.seq)))
+              (when forked-tb
+                (let ((old (hash-get s.session-seqs r.session-id)))
+                  (when old
+                    (when (pinned-session-seq old)
+                      (detach-seq-block-isolated-layout! (pinned-session-seq old)))
+                    (release-pinned-entry! s old #t)))
+                (req-thinking-governance-prepare-session-pin! r.id forked-tb)
+                (hash-put! s.session-seqs r.session-id
+                           (make-hbm-pinned-session forked-tb full-toks r.phash
+                                                    (+ now-tb ttl-tb) r.producer-key now-tb
+                                                    (emmu-seq-block-count forked-tb)
+                                                    r.spine-hash r.gov)))))
+          (let ((think-gov-meta (req-thinking-governance-receipt-alist r.id)))
+            (detach-req-thinking-governance! r.id r.seq)
+            (fanout-post-emit-done! s r
+              (append
+                dfa-meta
+                think-gov-meta
               `((req-id . ,r.id)
                 (reason . ,reason)
                 (text . ,text)
@@ -184,7 +206,7 @@
                 (receipt-obj . ,receipt-obj)
                 (kv-scope . ,(and (or (kv-scope-explicit? r.gov)
                                       (fx> (string-length r.kv-admit-reason) 0))
-                                  (kv-scope->hash r.gov r.kv-admit-reason)))))))))))
+                                  (kv-scope->hash r.gov r.kv-admit-reason))))))))))))
 
 (def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
   => :void
@@ -237,11 +259,14 @@
                       ;; `(r.phash, bid)` so an exact-prompt repeat never self-evicts.
                       (let ((old (hash-get s.session-seqs r.session-id)))
                         (when old
+                          (when (pinned-session-seq old)
+                            (detach-seq-block-isolated-layout! (pinned-session-seq old)))
                           (release-pinned-entry! s old #t)))
                       (radix-insert! s.radix r.phash bid now)
                       (radix-pin-ttl! s.radix r.phash now eff-ttl)
                       (let ((forked (emmu-seq-fork r.seq)))
                         (when forked
+                          (req-thinking-governance-prepare-session-pin! r.id forked)
                           (hash-put! s.session-seqs r.session-id
                                      (make-hbm-pinned-session forked
                                                               r.pvec

@@ -28,6 +28,7 @@ import QuintProjection.BeyondTransformerPersistentArenaClusterSpec
 import QuintProjection.BeyondTransformerMlaTombstoneClusterSpec
 import QuintProjection.BeyondTransformerQuiescentSuperwaveHttpForestSpec
 import QuintProjection.BeyondTransformerThinkingConvergenceSpec
+import QuintProjection.BeyondTransformerCotPathologySpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -163,6 +164,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_thinking_convergence_spec.qnt"
       "beyond_transformer_thinking_convergence_positive"
-      (fun _ => BeyondTransformerThinkingConvergence.artifact) ]
+      (fun _ => BeyondTransformerThinkingConvergence.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cot_pathology_spec.qnt"
+      "beyond_transformer_cot_pathology_positive"
+      (fun _ => BeyondTransformerCotPathology.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

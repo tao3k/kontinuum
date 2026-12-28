@@ -388,7 +388,7 @@
         (when (fx= r.thinking-tokens-used 0)
           (req-thinking-governance-begin-span! r.id r.seq r.plen))
         (set! r.thinking-tokens-used (fx+ r.thinking-tokens-used 1))
-        (req-thinking-governance-observe-token! r.id tok-id piece #f #f)
+        (req-thinking-governance-observe-token! r.id tok-id piece #f #f pos-end -1)
         (let* ((lossl? (req-thinking-governance-explicit-lossless? r.id))
                (b-hit? (and (not lossl?) (fx> r.thinking-budget 0)
                             (fx>= r.thinking-tokens-used r.thinking-budget)))

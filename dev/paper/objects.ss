@@ -233,6 +233,8 @@
   (display " (G_HttpForest=" out) (display (.@ ab live-http-weave-forest-gain) out) (display ")" out)
   (display "\n  Live Thinking Convergence & Ephemeral CoT KV 0-ULP  " out) (write (.@ ab live-thinking-convergence-cot-ok?) out)
   (display " (G_ThinkCoT=" out) (display (.@ ab live-thinking-convergence-cot-gain) out) (display ")" out)
+  (display " | Industry CoT Pathology Resolution 0-ULP  " out) (write (.@ ab live-cot-pathology-resolution-ok?) out)
+  (display " (G_CotPath=" out) (display (.@ ab live-cot-pathology-resolution-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

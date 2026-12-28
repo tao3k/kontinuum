@@ -12,6 +12,7 @@
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         :std/sync/atomic
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
@@ -64,6 +65,8 @@
                          (set! to-del (cons (cons sid entry) to-del))))
                      tbl)
       (for-each (lambda (pair)
+                  (when (pinned-session-seq (cdr pair))
+                    (detach-seq-block-isolated-layout! (pinned-session-seq (cdr pair))))
                   (release-pinned-entry! s (cdr pair) #t)
                   (hash-remove! tbl (car pair)))
                 to-del)
@@ -246,6 +249,11 @@
                        (set! r.dram-restore-ms rest-ms)
                        (set! r.global-spine-hit? use-glob?)
                        (set! r.seq (emmu-seq-fork-prefix ps.seq keep-blks))
+                       (let ((p-lay (seq-block-isolated-layout ps.seq)))
+                         (when (block-isolated-kv-layout? p-lay)
+                           (attach-seq-block-isolated-layout!
+                             r.seq
+                             (block-isolated-clone-layout (:- p-lay block-isolated-kv-layout) retract-think?: #f))))
                        (set! r.prefill-pos start-pos)
                        (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
                        (when use-glob?

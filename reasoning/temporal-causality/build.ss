@@ -54,6 +54,7 @@
         "think-deduction"
         "think-stream"
         "think-convergence-governor"
+        "think-stagnation-and-branch-governor"
         "beyond-transformer-deliberation"
         "features/declarative-operator/types"
         "types"

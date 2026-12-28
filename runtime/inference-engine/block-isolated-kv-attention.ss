@@ -32,12 +32,18 @@
   block-isolated-retract-think-span!
   block-isolated-restore-think-span!
   block-isolated-think-span-retracted?
+  block-isolated-tombstone-branch-span!
+  block-isolated-dead-branch-count
+  block-isolated-dead-branch-retracted-at?
+  block-isolated-clone-layout
   block-isolated-allows-key?
   attach-seq-block-isolated-layout!
   detach-seq-block-isolated-layout!
   seq-block-isolated-layout)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def +bi-max-dead-branches+ 64)
 
 (defstruct block-isolated-kv-layout
   ((shared-prefix-len     : :fixnum)
@@ -52,7 +58,10 @@
    (think-end             : :fixnum)
    (think-span-active?    : :boolean)
    (think-retracted?      : :boolean)
-   (think-audit-retained? : :boolean))
+   (think-audit-retained? : :boolean)
+   (dead-branch-starts    : :s32vector)
+   (dead-branch-ends      : :s32vector)
+   (dead-branch-count     : :fixnum))
   transparent: #t final: #t
   id: tao3k/kontinuum/runtime/inference-engine#block-isolated-kv-layout)
 
@@ -92,10 +101,13 @@
          (bs    (make-s32vector nb 0))
          (be    (make-s32vector nb 0))
          (am    (make-u64vector nw 0))
-         (hm    (make-u64vector nw 0)))
+         (hm    (make-u64vector nw 0))
+         (dbs   (make-s32vector +bi-max-dead-branches+ 0))
+         (dbe   (make-s32vector +bi-max-dead-branches+ 0)))
     (let lp ((xs block-lengths) (i 0) (cur pref))
       (if (null? xs)
-        (make-block-isolated-kv-layout pref bs be nb cur am hm audit-view? -1 -1 #f #f #t)
+        (make-block-isolated-kv-layout
+          pref bs be nb cur am hm audit-view? -1 -1 #f #f #t dbs dbe 0)
         (let* ((len (fxmax 1 (:- (car xs) :fixnum)))
                (end (fx+ cur len)))
           (s32vector-set! bs i cur)
@@ -177,6 +189,81 @@
   (using (l lay :- block-isolated-kv-layout)
     (and l.think-span-active? l.think-retracted?)))
 
+;; Mid-`<think>` dead-branch KV tombstoning (`CotPathologyTurnBoundaryAndDeadBranchLaw.lean` CP-2):
+;; marks refuted sub-span `[start-pos, end-pos)` in O(1) without recomputing KV.
+;; Active queries at `q-pos >= end-pos` get `0-ULP` zero bleed; `audit-view? = #t`
+;; retains 100% forensic trace.
+(def (block-isolated-tombstone-branch-span! (lay : block-isolated-kv-layout)
+                                            (start-pos : :fixnum)
+                                            (end-pos : :fixnum)) => :boolean
+  (using (l lay :- block-isolated-kv-layout)
+    (let ((s (fxmax l.shared-prefix-len start-pos))
+          (e end-pos)
+          (cnt l.dead-branch-count))
+      (if (and (fx< s e) (fx< cnt +bi-max-dead-branches+))
+        (begin
+          (##s32vector-set! l.dead-branch-starts cnt s)
+          (##s32vector-set! l.dead-branch-ends cnt e)
+          (set! l.dead-branch-count (fx+ cnt 1))
+          #t)
+        #f))))
+
+(def (block-isolated-dead-branch-count (lay : block-isolated-kv-layout)) => :fixnum
+  (block-isolated-kv-layout-dead-branch-count lay))
+
+(def (block-isolated-dead-branch-retracted-at? (lay : block-isolated-kv-layout)
+                                               (q-pos : :fixnum)
+                                               (k-pos : :fixnum)) => :boolean
+  (using (l lay :- block-isolated-kv-layout)
+    (let ((cnt l.dead-branch-count))
+      (if (##fx<= cnt 0)
+        #f
+        (let ((dbs l.dead-branch-starts)
+              (dbe l.dead-branch-ends))
+          (let lp ((i 0))
+            (cond
+              ((##fx>= i cnt) #f)
+              ((let ((bs (##s32vector-ref dbs i))
+                     (be (##s32vector-ref dbe i)))
+                 (and (##fx>= k-pos bs) (##fx< k-pos be) (##fx>= q-pos be)))
+               #t)
+              (else (lp (##fx+ i 1))))))))))
+
+;; Deep-clones a layout for COW session fork / Turn-Boundary KV pinning so retracting
+;; Turn N's `<think>` for Turn N+1 never mutates Turn N's live sequence layout.
+(def (block-isolated-clone-layout (lay : block-isolated-kv-layout)
+                                  retract-think?: (retract-think? : :boolean := #f))
+  => block-isolated-kv-layout
+  (using (l lay :- block-isolated-kv-layout)
+    (let* ((nb  l.block-count)
+           (nw  (u64vector-length l.active-mask))
+           (bs  (make-s32vector nb 0))
+           (be  (make-s32vector nb 0))
+           (am  (make-u64vector nw 0))
+           (hm  (make-u64vector nw 0))
+           (dbs (make-s32vector +bi-max-dead-branches+ 0))
+           (dbe (make-s32vector +bi-max-dead-branches+ 0)))
+      (let lp-b ((i 0))
+        (when (fx< i nb)
+          (s32vector-set! bs i (s32vector-ref l.block-starts i))
+          (s32vector-set! be i (s32vector-ref l.block-ends i))
+          (lp-b (fx+ i 1))))
+      (let lp-w ((i 0))
+        (when (fx< i nw)
+          (u64vector-set! am i (u64vector-ref l.active-mask i))
+          (u64vector-set! hm i (u64vector-ref l.audit-mask i))
+          (lp-w (fx+ i 1))))
+      (let lp-d ((i 0))
+        (when (fx< i l.dead-branch-count)
+          (s32vector-set! dbs i (s32vector-ref l.dead-branch-starts i))
+          (s32vector-set! dbe i (s32vector-ref l.dead-branch-ends i))
+          (lp-d (fx+ i 1))))
+      (let ((ret? (if (and retract-think? l.think-span-active?) #t l.think-retracted?)))
+        (make-block-isolated-kv-layout
+          l.shared-prefix-len bs be nb l.total-fact-end am hm l.audit-view?
+          l.think-start l.think-end l.think-span-active? ret? l.think-audit-retained?
+          dbs dbe l.dead-branch-count)))))
+
 (def (%find-block-for-pos (bs : :s32vector) (be : :s32vector) (nb : :fixnum) (pos : :fixnum))
   => :fixnum
   (:- (let lp ((lo 0) (hi (##fx- nb 1)))
@@ -197,6 +284,9 @@
   (using (l lay :- block-isolated-kv-layout)
     (cond
       ((##fx< k-pos l.shared-prefix-len) #t)
+      ((and (##fx> l.dead-branch-count 0)
+            (block-isolated-dead-branch-retracted-at? lay q-pos k-pos))
+       l.audit-view?)
       ((and l.think-span-active?
             (##fx>= k-pos l.think-start)
             (or (##fx< l.think-end 0) (##fx< k-pos l.think-end)))

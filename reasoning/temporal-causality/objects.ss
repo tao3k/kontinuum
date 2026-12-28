@@ -15,7 +15,8 @@
         "think-risk-semiring.ss"
         "think-deduction.ss"
         "think-stream.ss"
-        "think-convergence-governor.ss")
+        "think-convergence-governor.ss"
+        "think-stagnation-and-branch-governor.ss")
 (export (import: "store.ss")
         (import: "causal-ir-kernel.ss")
         (import: "causal-dag-planner.ss")
@@ -25,4 +26,5 @@
         (import: "think-risk-semiring.ss")
         (import: "think-deduction.ss")
         (import: "think-stream.ss")
-        (import: "think-convergence-governor.ss"))
+        (import: "think-convergence-governor.ss")
+        (import: "think-stagnation-and-branch-governor.ss"))
