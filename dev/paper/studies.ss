@@ -247,7 +247,13 @@
           "persistent_arena_strictly_fewer_spawns"
           "persistent_arena_strictly_fewer_scratch_allocs"
           "stateful_retract_advances_epoch_strictly"
-          "arena_capacity_tuning_recertifies_one_of_five"))
+          "arena_capacity_tuning_recertifies_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/MlaFlatKvSpecTreeAndTombstoneEvictionLaw"
+          "hoisted_mla_dram_strictly_less_than_serial"
+          "flat_kv_hoisted_allocs_strictly_less"
+          "tombstone_rejects_stale_worker_after_eviction_reopen"
+          "evict_one_session_zero_zombie_conservation"
+          "mft_max_sessions_tuning_recertifies_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -260,7 +266,8 @@
         (quint-model "beyond_transformer_hoisted_spec_tree_serving_spec" "positiveBeyondTransformerHoistedSpecTreeServingLifecycleTest")
         (quint-model "beyond_transformer_unified_spec_tree_cascade_spec" "positiveUnifiedBatchedSpecTreeAndOpenCascadeTest")
         (quint-model "beyond_transformer_weave_migration_pareto_forest_spec" "positiveBeyondTransformerWeaveMigrationParetoForestLifecycleTest")
-        (quint-model "beyond_transformer_persistent_arena_cluster_spec" "positivePersistentArenaAndStatefulClusterTest"))
+        (quint-model "beyond_transformer_persistent_arena_cluster_spec" "positivePersistentArenaAndStatefulClusterTest")
+        (quint-model "beyond_transformer_mla_tombstone_cluster_spec" "positiveMlaFlatKvAndTombstoneEvictionTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
@@ -275,9 +282,9 @@
        "runtime/jepa/hierarchical-plastic-world.ss" "runtime/jepa/speculative-draft-quotient.ss" "runtime/jepa/causal-premise-rollout.ss"
        "runtime/jepa/pyramidal-landmark-tree.ss" "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
        "server/speculative-plane/jepa-speculative-cascade.ss" "server/speculative-plane/closed-loop-jepa-tree-serving.ss"
-       "server/http-plane/jepa-cluster-session-registry.ss" "server/http-plane/jepa-cluster-ingress.ss" "server/http-plane/epistemic-cascade-telemetry.ss"
+       "server/http-plane/jepa-cluster-session-eviction.ss" "server/http-plane/jepa-cluster-session-registry.ss" "server/http-plane/jepa-cluster-ingress.ss" "server/http-plane/epistemic-cascade-telemetry.ss"
        "server/http-plane/epistemic-cascade-turns.ss" "server/http-plane/epistemic-cascade-router.ss"
-       "runtime/edvm/speculative-tree-batched-ops.ss" "runtime/edvm/speculative-tree-session-arena.ss" "runtime/edvm/speculative-epistemic-tree.ss" "runtime/edvm/online-jepa-epistemic-plasticity.ss"
+       "runtime/edvm/speculative-tree-batched-ops.ss" "runtime/edvm/speculative-tree-mla-ops.ss" "runtime/edvm/speculative-tree-session-arena.ss" "runtime/edvm/speculative-epistemic-tree.ss" "runtime/edvm/online-jepa-epistemic-plasticity.ss"
        "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
        "router/weave-handoff/objects.ss" "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]

@@ -787,6 +787,7 @@
       ;; Graceful SIGINT/SIGTERM drain: stop HTTP & Ensemble BEFORE arena teardown.
       (for-each (lambda (f) (f))
                 (list (lambda () (%serve-shutdown-step! (lambda () (host-http-server-stop! httpd))))
+                      (lambda () (%serve-shutdown-step! (lambda () (destroy-http-jepa-cluster-session-arenas! default-http-jepa-cluster-session-registry))))
                       (lambda () (stop-serve-ensemble-listener! ens-hdl))
                       shutdown-server-cadence-evolution!
                       (lambda () (shutdown-default-moe-strata! model))

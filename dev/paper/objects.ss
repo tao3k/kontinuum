@@ -225,6 +225,8 @@
   (display " (G_Forest=" out) (display (.@ ab live-weave-pareto-forest-gain) out) (display ")" out)
   (display "\n  Live Persistent Zero-Alloc Spec Tree Arena  " out) (write (.@ ab live-persistent-spec-tree-arena-ok?) out)
   (display " (G_PersistentArena=" out) (display (.@ ab live-persistent-spec-tree-arena-gain) out) (display ")" out)
+  (display " | Batched MLA+FlatKV & Tombstone Eviction  " out) (write (.@ ab live-mla-flatkv-tombstone-cluster-ok?) out)
+  (display " (G_MlaFlatKv=" out) (display (.@ ab live-mla-flatkv-spec-tree-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

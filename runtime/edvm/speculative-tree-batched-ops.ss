@@ -25,6 +25,8 @@
                  vocab-bitset? vocab-bitset-allows?)
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects
+        (only-in :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
+                 forward-row-scratch? forward-row-scratch-reuse-hits)
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         "./speculative-epistemic-tree-core.ss")
 
@@ -95,19 +97,15 @@
 
 (def (stree-smp-pool-destroy! pool) => :void
   (when (stree-smp-pool? pool)
-    (let* ((hs (stree-smp-pool-helpers pool))
-           (nh (vector-length hs)))
+    (let* ((hs (stree-smp-pool-helpers pool)) (nh (vector-length hs)))
       (let slp ((i 0))
         (when (fx< i nh)
-          (let ((th (vector-ref hs i)))
-            (when th (host-thread-send th 'shutdown)))
+          (let ((th (vector-ref hs i))) (when th (host-thread-send th 'shutdown)))
           (slp (fx+ i 1))))
       (let jlp ((i 0))
         (when (fx< i nh)
           (let ((th (vector-ref hs i)))
-            (when th
-              (host-thread-join! th)
-              (vector-set! hs i #f)))
+            (when th (host-thread-join! th) (vector-set! hs i #f)))
           (jlp (fx+ i 1))))))
   (void))
 
@@ -194,23 +192,20 @@
        (act-fn : :procedure) (ser-cell : :f64vector)
        (gbs-opt #f) (ubs-opt #f) (abs-opt #f)) => :void
   (when (and (fx> m 0) (fx> ffnd 0))
-    (let ((gbs (if (vector? gbs-opt) gbs-opt (make-vector m #f)))
-          (ubs (if (vector? ubs-opt) ubs-opt (make-vector m #f)))
-          (abs (if (vector? abs-opt) abs-opt (make-vector m #f))))
-      (unless (and (vector? gbs-opt) (vector? ubs-opt) (vector? abs-opt))
-        (let ilp ((j 0))
-          (when (fx< j m)
-            (vector-set! gbs j (make-f32vector ffnd 0.0))
-            (vector-set! ubs j (make-f32vector ffnd 0.0))
-            (vector-set! abs j (make-f32vector ffnd 0.0))
-            (ilp (fx+ j 1)))))
-      (stree-smp-pool-row-block-matvec! pool wg 0 xbs gbs m ffnd hdim ser-cell)
-      (stree-smp-pool-row-block-matvec! pool wu 0 xbs ubs m ffnd hdim ser-cell)
-      (let alp ((j 0))
-        (when (fx< j m)
-          (act-fn (vector-ref gbs j) (vector-ref ubs j) (vector-ref abs j) ffnd)
-          (alp (fx+ j 1))))
-      (stree-smp-pool-row-block-matvec! pool wd 0 abs outs m hdim ffnd ser-cell)))
+      (let ((gbs (if (vector? gbs-opt) gbs-opt (make-vector m #f)))
+            (ubs (if (vector? ubs-opt) ubs-opt (make-vector m #f)))
+            (abs (if (vector? abs-opt) abs-opt (make-vector m #f))))
+        (unless (and (vector? gbs-opt) (vector? ubs-opt) (vector? abs-opt))
+          (let ilp ((j 0))
+            (when (fx< j m)
+              (vector-set! gbs j (make-f32vector ffnd 0.0))
+              (vector-set! ubs j (make-f32vector ffnd 0.0))
+              (vector-set! abs j (make-f32vector ffnd 0.0))
+              (ilp (fx+ j 1)))))
+        (stree-smp-pool-row-block-matvec! pool wg 0 xbs gbs m ffnd hdim ser-cell)
+        (stree-smp-pool-row-block-matvec! pool wu 0 xbs ubs m ffnd hdim ser-cell)
+        (let alp ((j 0)) (when (fx< j m) (act-fn (vector-ref gbs j) (vector-ref ubs j) (vector-ref abs j) ffnd) (alp (fx+ j 1))))
+        (stree-smp-pool-row-block-matvec! pool wd 0 abs outs m hdim ffnd ser-cell)))
   (void))
 
 ;; ── Weight-Shared Batched GQA `Q/K/V/O` Layer Attention (`0-ULP` Exact) ──────
@@ -232,8 +227,9 @@
        m (l : :fixnum) lw (svec : :vector) (seqs : :vector) (poses : :s32vector)
        (hrows : :vector) (xb-v : :vector) (xb2-v : :vector)
        (msurv : :fixnum) (base-pos : :fixnum) pool (ser-cell : :f64vector)
-       (q-v-opt #f) (k-v-opt #f) (v-v-opt #f) (ao-v-opt #f))
-  (let ((hdim (model-hidden-dim m)))
+       (q-v-opt #f) (k-v-opt #f) (v-v-opt #f) (ao-v-opt #f) (row-sc #f))
+  (let ((hdim  (model-hidden-dim m))
+        (hits0 (if (forward-row-scratch? row-sc) (forward-row-scratch-reuse-hits row-sc) 0)))
     (if (not (%stree-layer-gqa-eligible? m lw msurv))
       (begin
         (let alp ((k 0))
@@ -245,9 +241,12 @@
                   base-pos (s32vector-ref poses pid))))
             (forward-row-layer-attn-and-ffn-norm!
               m l l (vector-ref seqs k) (s32vector-ref poses k)
-              (vector-ref hrows k) (vector-ref xb-v k) (vector-ref xb2-v k) #f)
+              (vector-ref hrows k) (vector-ref xb-v k) (vector-ref xb2-v k) #f row-sc)
             (%zero-f32vec! (vector-ref xb2-v k) hdim)
             (alp (fx+ k 1))))
+        (when (forward-row-scratch? row-sc)
+          (let ((dh (fx- (forward-row-scratch-reuse-hits row-sc) hits0)))
+            (when (fx> dh 0) (speculative-tree-record-telemetry! 16 dh))))
         (values #f 0 0))
       (let* ((nh     (model-prop m 'n-heads))
              (nkv    (model-prop m 'n-kv-heads))
@@ -279,11 +278,10 @@
           (when (fx< k msurv)
             (if hoisted?
               (%zero-f32vec! (vector-ref ao-v k) qdim)
-              (begin
-                (vector-set! q-v  k (make-f32vector qdim 0.0))
-                (vector-set! k-v  k (make-f32vector kvdim 0.0))
-                (vector-set! v-v  k (make-f32vector kvdim 0.0))
-                (vector-set! ao-v k (make-f32vector qdim 0.0))))
+              (begin (vector-set! q-v k (make-f32vector qdim 0.0))
+                     (vector-set! k-v k (make-f32vector kvdim 0.0))
+                     (vector-set! v-v k (make-f32vector kvdim 0.0))
+                     (vector-set! ao-v k (make-f32vector qdim 0.0))))
             (rmsnorm-f32! (vector-ref hrows k) 0 rms-a 0 (vector-ref xb-v k) 0 hdim 1e-5)
             (ilp (fx+ k 1))))
         (stree-smp-pool-row-block-matvec! pool wq 0 xb-v q-v msurv qdim hdim ser-cell)
@@ -308,7 +306,7 @@
             (forward-row-gqa-core-from-qkv!
               m lw l (vector-ref seqs k) (s32vector-ref poses k)
               (vector-ref q-v k) (vector-ref k-v k) (vector-ref v-v k) (vector-ref ao-v k)
-              nh nkv hd kvdim grp tpb kvdt sw acap rtheta #f)
+              nh nkv hd kvdim grp tpb kvdt sw acap rtheta row-sc)
             (glp (fx+ k 1))))
         (stree-smp-pool-row-block-matvec! pool wo 0 ao-v xb2-v msurv hdim qdim ser-cell)
         (let elp ((k 0))
@@ -320,6 +318,9 @@
               (%zero-f32vec! xb2 hdim))
             (elp (fx+ k 1))))
         (speculative-tree-record-telemetry! 10 1)
+        (when (forward-row-scratch? row-sc)
+          (let ((dh (fx- (forward-row-scratch-reuse-hits row-sc) hits0)))
+            (when (fx> dh 0) (speculative-tree-record-telemetry! 16 dh))))
         (values #t (* msurv awb) (* (speculative-tree-hoisted-weight-passes msurv) awb))))))
 
 ;; ── Hoisted-Weight SMP Batched `LM-Head` Finalization (`0-ULP` Exact) ────────

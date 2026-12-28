@@ -25,6 +25,7 @@ import QuintProjection.BeyondTransformerHoistedSpecTreeServingSpec
 import QuintProjection.BeyondTransformerUnifiedSpecTreeCascadeSpec
 import QuintProjection.BeyondTransformerWeaveMigrationParetoForestSpec
 import QuintProjection.BeyondTransformerPersistentArenaClusterSpec
+import QuintProjection.BeyondTransformerMlaTombstoneClusterSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -148,6 +149,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_persistent_arena_cluster_spec.qnt"
       "beyond_transformer_persistent_arena_cluster_positive"
-      (fun _ => BeyondTransformerPersistentArenaCluster.artifact) ]
+      (fun _ => BeyondTransformerPersistentArenaCluster.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_mla_tombstone_cluster_spec.qnt"
+      "beyond_transformer_mla_tombstone_cluster_positive"
+      (fun _ => BeyondTransformerMlaTombstoneCluster.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

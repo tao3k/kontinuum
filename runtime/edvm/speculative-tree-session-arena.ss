@@ -14,7 +14,9 @@
 ;;;   - Preserves `0-ULP` exact bit-parity via disjoint per-node scratch indexing
 ;;;     and guaranteed zero-zombie teardown (`< 400` LOC, zero C/FFI, zero mutexes).
 
-(import :tao3k/kontinuum/runtime/inference-engine/model-objects
+(import :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
+        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         "./speculative-epistemic-tree-core.ss"
         "./speculative-tree-batched-ops.ss")
 
@@ -23,6 +25,7 @@
   create-stree-session-arena
   stree-session-arena-destroy!
   stree-session-arena-pool-spawns
+  stree-session-arena-flat-kv-reuse-hits
   stree-session-arena-ensure-capacity!
   stree-session-arena-record-layer-savings!
   stree-session-arena-reset-wave-refs!
@@ -34,10 +37,13 @@
   ((smp-workers          : :fixnum)
    (pool                 : :t)
    (ser-cell             : :f64vector)
+   (row-sc               : forward-row-scratch)
    (cap-nodes            : :fixnum)
    (cap-hdim             : :fixnum)
    (cap-qdim             : :fixnum)
    (cap-kvdim            : :fixnum)
+   (cap-kvl              : :fixnum)
+   (cap-rpd              : :fixnum)
    (cap-nexp             : :fixnum)
    (cap-moed             : :fixnum)
    (cap-ffnd             : :fixnum)
@@ -55,6 +61,9 @@
    (k-v                  : :vector)
    (v-v                  : :vector)
    (ao-v                 : :vector)
+   (mla-ckv-v            : :vector)
+   (mla-kr-v             : :vector)
+   (mla-lat              : :f32vector)
    (rlog-v               : :vector)
    (rscores              : :vector)
    (rchosen              : :vector)
@@ -89,16 +98,24 @@
           (lp (fx+ i 1)))))
     v))
 
+(def (%alloc-ptr-grid (n : :fixnum) (k : :fixnum)) => :vector
+  (let ((v (make-vector n #f)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (vector-set! v i (make-vector (fxmax 1 k) #f))
+        (lp (fx+ i 1))))
+    v))
+
 (def (create-stree-session-arena
        smp-workers: (smp-w : :fixnum := 4)
        initial-cap-nodes: (cap-n : :fixnum := 0))
   => stree-session-arena
   (let ((pool (create-stree-smp-pool smp-w)))
     (make-stree-session-arena
-      smp-w pool (make-f64vector 12 0.0)
-      0 0 0 0 0 0 0 0 0 0
+      smp-w pool (make-f64vector 12 0.0) (make-empty-forward-row-scratch)
+      0 0 0 0 0 0 0 0 0 0 0 0
       '#() (make-s32vector 0 0) (make-s32vector 0 -1) '#()
-      '#() '#() '#() '#() '#() '#() '#()
+      '#() '#() '#() '#() '#() '#() '#() '#() '#() (make-f32vector 0 0.0)
       '#() '#() '#() (make-f64vector 0 1.0) '#() '#() '#() '#()
       '#() '#() '#() '#() '#() '#() '#() '#() '#()
       0 0 0 0 #f)))
@@ -122,15 +139,24 @@
   (let ((p (and (stree-session-arena? arena) (stree-session-arena-pool arena))))
     (if (stree-smp-pool? p) (:- (stree-smp-pool-spawns p) :fixnum) 0)))
 
+(def (stree-session-arena-flat-kv-reuse-hits arena) => :fixnum
+  (if (stree-session-arena? arena)
+    (:- (forward-row-scratch-reuse-hits (stree-session-arena-row-sc arena)) :fixnum)
+    0))
+
 (def (%model-max-q-kv-dims m)
-  (let* ((nl   (model-n-layers m))
-         (hdim (model-hidden-dim m))
-         (nh   (model-prop m 'n-heads 1))
-         (nkv  (model-prop m 'n-kv-heads 1))
-         (lvec (model-prop m 'layers #f))
-         (qmax (fx* nh (model-head-dim m)))
-         (kvmax (fx* nkv (model-head-dim m))))
-    (when (vector? lvec)
+  (let* ((nl    (model-n-layers m))
+         (hdim  (model-hidden-dim m))
+         (nh    (model-prop m 'n-heads 1))
+         (nkv   (model-prop m 'n-kv-heads 1))
+         (lvec  (model-prop m 'layers #f))
+         (mla?  (fx= (model-state-kind m) +state-mla-latent+))
+         (kvl   (if mla? (fxmax 0 (model-prop m 'mla-kv-lora-rank 0)) 0))
+         (rpd   (if mla? (fxmax 0 (model-prop m 'mla-qk-rope-dim 0)) 0))
+         (npd   (if mla? (fxmax 0 (model-prop m 'mla-qk-nope-dim 0)) 0))
+         (qmax  (if mla? (fx* nh (fx+ npd rpd)) (fx* nh (model-head-dim m))))
+         (kvmax (if mla? (fxmax kvl rpd) (fx* nkv (model-head-dim m)))))
+    (when (and (not mla?) (vector? lvec))
       (let lp ((l 0))
         (when (fx< l nl)
           (let* ((lw (vector-ref lvec l))
@@ -141,14 +167,14 @@
             (when (and (f32vector? wk) (fx> hdim 0))
               (set! kvmax (fxmax kvmax (fxquotient (f32vector-length wk) hdim)))))
           (lp (fx+ l 1)))))
-    (values qmax kvmax)))
+    (values qmax kvmax kvl rpd)))
 
 (def (stree-session-arena-ensure-capacity! (arena : stree-session-arena) m (msurv : :fixnum))
   => :boolean
   (using (a arena :- stree-session-arena)
     (when a.destroyed?
       (error "stree-session-arena: cannot reuse destroyed arena"))
-    (let-values (((qdim kvdim) (%model-max-q-kv-dims m)))
+    (let-values (((qdim kvdim kvl rpd) (%model-max-q-kv-dims m)))
       (let* ((hdim  (model-hidden-dim m))
              (nexp  (fxmax 0 (model-n-routed-experts m)))
              (topk  (fxmax 1 (model-n-experts-per-tok m)))
@@ -161,6 +187,8 @@
                         (fx> hdim  a.cap-hdim)
                         (fx> qdim  a.cap-qdim)
                         (fx> kvdim a.cap-kvdim)
+                        (fx> kvl   a.cap-kvl)
+                        (fx> rpd   a.cap-rpd)
                         (fx> nexp  a.cap-nexp)
                         (fx> moed  a.cap-moed)
                         (fx> ffnd  a.cap-ffnd)
@@ -178,6 +206,8 @@
                 (nhd  (fxmax hdim  a.cap-hdim))
                 (nqd  (fxmax qdim  a.cap-qdim))
                 (nkvd (fxmax kvdim a.cap-kvdim))
+                (nkvl (fxmax kvl   a.cap-kvl))
+                (nrpd (fxmax rpd   a.cap-rpd))
                 (nxe  (fxmax nexp  a.cap-nexp))
                 (nmd  (fxmax moed  a.cap-moed))
                 (nfd  (fxmax ffnd  a.cap-ffnd))
@@ -186,9 +216,9 @@
                 (nvz  (fxmax vsz   a.cap-vsz)))
             (let ((nsh (fxmax nfd nsd)))
               (set! a.cap-nodes nn) (set! a.cap-hdim nhd) (set! a.cap-qdim nqd)
-              (set! a.cap-kvdim nkvd) (set! a.cap-nexp nxe) (set! a.cap-moed nmd)
-              (set! a.cap-ffnd nfd) (set! a.cap-shd nsd) (set! a.cap-topk ntk)
-              (set! a.cap-vsz nvz)
+              (set! a.cap-kvdim nkvd) (set! a.cap-kvl nkvl) (set! a.cap-rpd nrpd)
+              (set! a.cap-nexp nxe) (set! a.cap-moed nmd) (set! a.cap-ffnd nfd)
+              (set! a.cap-shd nsd) (set! a.cap-topk ntk) (set! a.cap-vsz nvz)
               (set! a.seqs    (make-vector nn #f))
               (set! a.poses   (make-s32vector nn 0))
               (set! a.winners (make-s32vector nn -1))
@@ -200,12 +230,15 @@
               (set! a.k-v     (%alloc-f32-slab nn nkvd))
               (set! a.v-v     (%alloc-f32-slab nn nkvd))
               (set! a.ao-v    (%alloc-f32-slab nn nqd))
+              (set! a.mla-ckv-v (%alloc-f32-slab nn nkvl))
+              (set! a.mla-kr-v  (%alloc-f32-slab nn nrpd))
+              (set! a.mla-lat   (make-f32vector (fx+ nkvl nrpd) 0.0))
               (set! a.rlog-v  (%alloc-f32-slab nn nxe))
               (set! a.rscores (%alloc-f32-slab nn nxe))
               (set! a.rchosen (make-vector nn '()))
               (set! a.rwsum   (make-f64vector nn 1.0))
               (set! a.rpinned (make-vector nn '()))
-              (set! a.reouts  (make-vector nn #f))
+              (set! a.reouts  (%alloc-ptr-grid nn ntk))
               (set! a.gxbs    (make-vector nn #f))
               (set! a.gouts   (make-vector nn #f))
               (set! a.gate-v  (%alloc-f32-slab nn nmd))
@@ -238,7 +271,11 @@
           (vector-set! a.seqs k #f)
           (vector-set! a.rchosen k '())
           (vector-set! a.rpinned k '())
-          (vector-set! a.reouts k #f)
+          (let ((eo (vector-ref a.reouts k)))
+            (when (vector? eo)
+              (let ((el (vector-length eo)))
+                (let elp ((j 0))
+                  (when (fx< j el) (vector-set! eo j #f) (elp (fx+ j 1)))))))
           (vector-set! a.gxbs k #f)
           (vector-set! a.gouts k #f)
           (lp (fx+ k 1))))))

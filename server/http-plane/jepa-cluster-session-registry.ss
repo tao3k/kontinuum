@@ -30,9 +30,11 @@
         :tao3k/kontinuum/runtime/edvm/speculative-tree-session-arena
         :tao3k/kontinuum/runtime/edvm/online-jepa-epistemic-plasticity
         :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
-        "./jepa-duplex-serving.ss")
+        "./jepa-duplex-serving.ss"
+        "./jepa-cluster-session-eviction.ss")
 
 (export
+  (import: "./jepa-cluster-session-eviction.ss")
   HttpJepaClusterSessionRegistryProto.
   default-http-jepa-cluster-telemetry-sink
   HttpJepaClusterIngressCollector.
@@ -50,6 +52,9 @@
   mount-http-jepa-cluster-session-resources!
   commit-http-jepa-cluster-session-pyramid!
   commit-http-jepa-cluster-session-epoch!
+  evict-http-jepa-cluster-sessions!
+  http-jepa-cluster-active-session-count
+  http-jepa-cluster-tombstone-snapshot
   destroy-http-jepa-cluster-session-arenas!
   http-jepa-cluster-session-snapshot)
 
@@ -92,11 +97,14 @@
     (gateway-requests . 6)
     (sessions-created . 7)
     (pyramid-commits . 8)
-    (epoch-advances . 9)))
+    (epoch-advances . 9)
+    (sessions-evicted . 10)
+    (arenas-reclaimed-on-evict . 11)
+    (tombstone-epochs-restored . 12)))
 
 (def default-http-jepa-cluster-telemetry-sink
   (make-still-telemetry-sink
-    10 '(http-jepa-cluster-ingress-reqs
+    13 '(http-jepa-cluster-ingress-reqs
          http-jepa-cluster-weave-route-reqs
          http-jepa-cluster-epoch-retract-reqs
          http-jepa-cluster-tree-reqs
@@ -105,7 +113,10 @@
          http-jepa-cluster-gateway-reqs
          http-jepa-cluster-sessions-created
          http-jepa-cluster-pyramid-commits
-         http-jepa-cluster-epoch-advances)))
+         http-jepa-cluster-epoch-advances
+         http-jepa-cluster-sessions-evicted
+         http-jepa-cluster-arenas-reclaimed-on-evict
+         http-jepa-cluster-tombstone-epochs-restored)))
 
 (.def (HttpJepaClusterIngressCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'http-jepa-cluster-ingress-telemetry
@@ -115,7 +126,7 @@
 (force-object HttpJepaClusterIngressCollector.)
 
 (def (http-jepa-cluster-record-telemetry! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 10) (fx> delta 0))
+  (when (and (fx>= slot 0) (fx< slot 13) (fx> delta 0))
     (telemetry-sink-record-slot! default-http-jepa-cluster-telemetry-sink slot delta))
   (void))
 
@@ -151,23 +162,30 @@
    (gateway-box          : :t)
    (arena-box            : :t)
    (dred-epoch-watermark : :t)
-   (turns-served         : :t))
+   (turns-served         : :t)
+   (last-access-ms       : :t))
   transparent: #t final: #t
   id: tao3k/kontinuum/server/http-plane#jepa-cluster-session-state)
 
 (defstruct jepa-cluster-session-registry
-  ((sessions-box : :t)
-   (default-dim  : :fixnum)
-   (default-rank : :fixnum))
+  ((sessions-box   : :t)
+   (tombstones-box : :t)
+   (default-dim    : :fixnum)
+   (default-rank   : :fixnum)
+   (max-sessions   : :fixnum)
+   (idle-ttl-ms    : :fixnum))
   transparent: #t final: #t
   id: tao3k/kontinuum/server/http-plane#jepa-cluster-session-registry)
 
 (def (create-http-jepa-cluster-session-registry
-       dim:  (dim : :fixnum := 32)
-       rank: (rk : :fixnum := 4))
+       dim:          (dim : :fixnum := 32)
+       rank:         (rk : :fixnum := 4)
+       max-sessions: (max-s : :fixnum := 256)
+       idle-ttl-ms:  (ttl-ms : :fixnum := 1800000))
   => jepa-cluster-session-registry
   (make-jepa-cluster-session-registry
-    (make-atomic-box '()) (fxmax 4 dim) (fxmax 1 rk)))
+    (make-atomic-box '()) (make-atomic-box '())
+    (fxmax 4 dim) (fxmax 1 rk) (fxmax 1 max-s) (fxmax 0 ttl-ms)))
 
 (def default-http-jepa-cluster-session-registry
   (create-http-jepa-cluster-session-registry dim: 32 rank: 4))
@@ -184,43 +202,89 @@
   (using (r reg :- jepa-cluster-session-registry)
     (%alist-assoc-str sid (atomic-box-ref r.sessions-box (memory-order acquire)))))
 
-(def (%make-fresh-cluster-session-state (sid : :string) (dim : :fixnum) (rk : :fixnum))
-  => jepa-cluster-session-state
-  (let* ((dsess (resolve-jepa-duplex-session!
-                  default-http-jepa-session-registry sid dim: dim rank: rk))
-         (jrt   (jepa-duplex-session-jepa-rt dsess))
-         (cal   (create-online-jepa-epistemic-calibrator jrt dim rank: rk))
-         (fnc   (create-jepa-causal-epoch-fence)))
-    (make-jepa-cluster-session-state
-      sid jrt
-      (make-atomic-box cal)
-      (make-atomic-box fnc)
-      (make-atomic-box #f)
-      (make-atomic-box '())
-      (make-atomic-box #f)
-      (make-atomic-box #f)
-      (make-atomic-fxbox (jepa-causal-epoch-fence-dred-epoch fnc))
-      (make-atomic-fxbox 0))))
+(def (%session-effective-epoch (st : jepa-cluster-session-state)) => :fixnum
+  (using (s st :- jepa-cluster-session-state)
+    (let* ((wm  (:- (atomic-fxbox-ref s.dred-epoch-watermark (memory-order acquire)) :fixnum))
+           (fnc (atomic-box-ref s.fence-box (memory-order acquire)))
+           (fep (if (jepa-causal-epoch-fence? fnc) (:- (jepa-causal-epoch-fence-dred-epoch fnc) :fixnum) 0)))
+      (fxmax wm fep))))
 
-(def (resolve-http-jepa-cluster-session!
-       (reg : jepa-cluster-session-registry) (sid : :string))
+(def (%session-retracted-clauses (st : jepa-cluster-session-state)) => :list
+  (let ((fnc (atomic-box-ref (jepa-cluster-session-state-fence-box st) (memory-order acquire))))
+    (if (jepa-causal-epoch-fence? fnc)
+      (:- (jepa-causal-epoch-fence-retracted-clause-ids fnc) :list)
+      '())))
+
+(def (%make-fresh-cluster-session-state
+       (reg : jepa-cluster-session-registry) (sid : :string) (now-ms : :fixnum))
   => jepa-cluster-session-state
   (using (r reg :- jepa-cluster-session-registry)
-    (let ((hit (lookup-http-jepa-cluster-session r sid)))
+    (let* ((dsess (resolve-jepa-duplex-session!
+                    default-http-jepa-session-registry sid dim: r.default-dim rank: r.default-rank))
+           (jrt   (jepa-duplex-session-jepa-rt dsess))
+           (cal   (create-online-jepa-epistemic-calibrator jrt r.default-dim rank: r.default-rank))
+           (tomb  (jepa-cluster-tombstone-lookup r.tombstones-box sid))
+           (t-ep  (if (jepa-cluster-session-tombstone? tomb)
+                    (jepa-cluster-session-tombstone-dred-epoch tomb) 0))
+           (t-ret (if (jepa-cluster-session-tombstone? tomb)
+                    (jepa-cluster-session-tombstone-retracted-clause-ids tomb) '()))
+           (fnc   (make-jepa-causal-epoch-fence t-ep t-ret (length t-ret))))
+      (when (jepa-cluster-session-tombstone? tomb)
+        (http-jepa-cluster-record-telemetry! 12 1))
+      (make-jepa-cluster-session-state
+        sid jrt
+        (make-atomic-box cal)
+        (make-atomic-box fnc)
+        (make-atomic-box #f)
+        (make-atomic-box '())
+        (make-atomic-box #f)
+        (make-atomic-box #f)
+        (make-atomic-fxbox t-ep)
+        (make-atomic-fxbox 0)
+        (make-atomic-fxbox now-ms)))))
+
+(def (evict-http-jepa-cluster-sessions!
+       (reg : jepa-cluster-session-registry := default-http-jepa-cluster-session-registry)
+       now-ms:        (now-opt #f)
+       protected-sid: (prot-sid #f))
+  (using (r reg :- jepa-cluster-session-registry)
+    (let ((now (if (fixnum? now-opt) now-opt (jepa-cluster-now-ms))))
+      (jepa-cluster-evict-bounded-cas!
+        r.sessions-box r.tombstones-box now r.max-sessions r.idle-ttl-ms prot-sid
+        (lambda (st) (atomic-fxbox-ref (jepa-cluster-session-state-last-access-ms st) (memory-order acquire)))
+        %session-effective-epoch
+        %session-retracted-clauses
+        jepa-cluster-session-state-arena-box
+        (lambda (ev-cnt rec-cnt)
+          (when (fx> ev-cnt 0)  (http-jepa-cluster-record-telemetry! 10 ev-cnt))
+          (when (fx> rec-cnt 0) (http-jepa-cluster-record-telemetry! 11 rec-cnt)))))))
+
+(def (resolve-http-jepa-cluster-session!
+       (reg : jepa-cluster-session-registry) (sid : :string)
+       now-ms: (now-opt #f))
+  => jepa-cluster-session-state
+  (using (r reg :- jepa-cluster-session-registry)
+    (let* ((now (if (fixnum? now-opt) now-opt (jepa-cluster-now-ms)))
+           (hit (lookup-http-jepa-cluster-session r sid)))
       (if (jepa-cluster-session-state? hit)
-        hit
-        (let ((fresh (%make-fresh-cluster-session-state sid r.default-dim r.default-rank)))
+        (begin
+          (atomic-fxbox-set! (jepa-cluster-session-state-last-access-ms hit) now (memory-order release))
+          hit)
+        (let ((fresh (%make-fresh-cluster-session-state r sid now)))
           (let cas-lp ()
             (let* ((cur (atomic-box-ref r.sessions-box (memory-order acquire)))
                    (ext (%alist-assoc-str sid cur)))
               (if (jepa-cluster-session-state? ext)
-                ext
+                (begin
+                  (atomic-fxbox-set! (jepa-cluster-session-state-last-access-ms ext) now (memory-order release))
+                  ext)
                 (if (eq? (atomic-box-compare-and-swap!
                            r.sessions-box cur (cons (cons sid fresh) cur)
                            (memory-order acquire-release))
                          cur)
                   (begin
                     (http-jepa-cluster-record-telemetry! 7 1)
+                    (evict-http-jepa-cluster-sessions! r now-ms: now protected-sid: sid)
                     fresh)
                   (cas-lp))))))))))
 
@@ -275,17 +339,28 @@
               new-epoch)
             (lp)))))))
 
+(def (http-jepa-cluster-active-session-count
+       (reg : jepa-cluster-session-registry := default-http-jepa-cluster-session-registry))
+  => :fixnum
+  (:- (length (atomic-box-ref (jepa-cluster-session-registry-sessions-box reg) (memory-order acquire))) :fixnum))
+
+(def (http-jepa-cluster-tombstone-snapshot
+       (reg : jepa-cluster-session-registry) (sid : :string))
+  (let ((t (jepa-cluster-tombstone-lookup
+             (jepa-cluster-session-registry-tombstones-box reg) sid)))
+    (if (not (jepa-cluster-session-tombstone? t))
+      #f
+      (hash ("session_id" sid)
+            ("dred_epoch" (jepa-cluster-session-tombstone-dred-epoch t))
+            ("retracted_clause_ids" (jepa-cluster-session-tombstone-retracted-clause-ids t))))))
+
 (def (destroy-http-jepa-cluster-session-arenas! (reg : jepa-cluster-session-registry)) => :void
   (using (r reg :- jepa-cluster-session-registry)
     (for-each
       (lambda (kv)
-        (let* ((st (:- (cdr kv) jepa-cluster-session-state))
-               (ar (atomic-box-ref (jepa-cluster-session-state-arena-box st)
-                                   (memory-order acquire))))
-          (when (stree-session-arena? ar)
-            (stree-session-arena-destroy! ar)
-            (atomic-box-set! (jepa-cluster-session-state-arena-box st) #f
-                             (memory-order release)))))
+        (let ((st (:- (cdr kv) jepa-cluster-session-state)))
+          (jepa-cluster-claim-and-destroy-arena!
+            (jepa-cluster-session-state-arena-box st))))
       (atomic-box-ref r.sessions-box (memory-order acquire))))
   (void))
 
@@ -293,8 +368,8 @@
        (reg : jepa-cluster-session-registry := default-http-jepa-cluster-session-registry))
   => :void
   (destroy-http-jepa-cluster-session-arenas! reg)
-  (atomic-box-set! (jepa-cluster-session-registry-sessions-box reg) '()
-                   (memory-order release))
+  (atomic-box-set! (jepa-cluster-session-registry-sessions-box reg) '() (memory-order release))
+  (atomic-box-set! (jepa-cluster-session-registry-tombstones-box reg) '() (memory-order release))
   (void))
 
 (def (http-jepa-cluster-session-snapshot

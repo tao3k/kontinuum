@@ -20,11 +20,13 @@
         "./manifold-state.ss"
         "./speculative-epistemic-tree-core.ss"
         "./speculative-tree-batched-ops.ss"
+        "./speculative-tree-mla-ops.ss"
         "./speculative-tree-session-arena.ss")
 
 (export
   (import: "./speculative-epistemic-tree-core.ss")
   (import: "./speculative-tree-batched-ops.ss")
+  (import: "./speculative-tree-mla-ops.ss")
   (import: "./speculative-tree-session-arena.ss")
   edvm-verify-speculative-epistemic-tree!)
 
@@ -77,6 +79,10 @@
            (a-lgv   (and use-arena? (stree-session-arena-lg-v arena-opt)))
            (a-eouts (and use-arena? (stree-session-arena-exp-outs arena-opt)))
            (a-topk  (if use-arena? (stree-session-arena-cap-topk arena-opt) 0))
+           (a-rowsc (and use-arena? (stree-session-arena-row-sc arena-opt)))
+           (a-mckv  (and use-arena? (stree-session-arena-mla-ckv-v arena-opt)))
+           (a-mkr   (and use-arena? (stree-session-arena-mla-kr-v arena-opt)))
+           (a-mlat  (and use-arena? (stree-session-arena-mla-lat arena-opt)))
            (base-mf (seq-edvm-manifold base-seq))
            (bank0   (and base-mf (edvm-seq-manifold-moe-residency-bank base-mf)))
            (saved-exact? (and (intent-moe-bank? bank0) (intent-moe-bank-exact-lossless? bank0)))
@@ -118,11 +124,15 @@
         (let llp ((l 0))
           (when (fx< l nl)
             (let ((lw (vector-ref lvec l)))
-              (let-values (((bgqa? anb apb)
-                            (speculative-tree-exec-layer-attn-and-ffn-norm!
-                              m l lw svec seqs poses hrows xb-v xb2-v msurv base-pos pool ser-cell
-                              a-qv a-kv a-vv a-aov)))
-                (when (and use-arena? bgqa?)
+              (let-values (((battn? anb apb)
+                            (if (speculative-tree-layer-mla-eligible? m lw msurv)
+                              (speculative-tree-exec-layer-mla-attn-and-ffn-norm!
+                                m l lw svec seqs poses hrows xb-v xb2-v msurv base-pos pool ser-cell
+                                a-qv a-aov a-mckv a-mkr a-mlat a-rowsc)
+                              (speculative-tree-exec-layer-attn-and-ffn-norm!
+                                m l lw svec seqs poses hrows xb-v xb2-v msurv base-pos pool ser-cell
+                                a-qv a-kv a-vv a-aov a-rowsc))))
+                (when (and use-arena? battn?)
                   (set! avoided-allocs (fx+ avoided-allocs (fx* 4 msurv))))
                 (set! naive-exp-b (+ naive-exp-b anb))
                 (set! phys-exp-b  (+ phys-exp-b apb)))
@@ -202,13 +212,18 @@
                                                       (fb (fx+ e 1) e sc) (fb (fx+ e 1) bi bv)))))))
                                           '()))))
                           (when mf (edvm-manifold-observe-moe-experts! mf l chosen))
-                          (let* ((klen (length chosen)) (eo (make-vector klen #f))
+                          (let* ((klen (length chosen))
+                                 (pre-eo (and use-arena? (fx<= klen a-topk) (vector-ref reouts k)))
+                                 (eo (if (vector? pre-eo)
+                                       (begin (set! avoided-allocs (fx+ avoided-allocs 1)) pre-eo)
+                                       (make-vector klen #f)))
                                  (ws   (let sl ((es chosen) (s 0.0))
                                          (if (null? es) (if (fl> s 0.0) s 1.0)
                                            (sl (cdr es) (fl+ s (f32vector-ref rsc (car es))))))))
                             (set! naive-exp-b (+ naive-exp-b (* klen ebytes)))
                             (vector-set! rchosen k chosen) (f64vector-set! rwsum k ws)
-                            (vector-set! rpinned k pinned) (vector-set! reouts k eo)
+                            (vector-set! rpinned k pinned)
+                            (unless (eq? eo pre-eo) (vector-set! reouts k eo))
                             (let gl ((es chosen) (ki 0))
                               (when (pair? es)
                                 (let* ((eid (car es))
