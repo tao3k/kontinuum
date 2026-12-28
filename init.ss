@@ -381,6 +381,7 @@
     (weave-fabric)
     (kernel-superwave)
     (weave-handoff)
+    (quiescent-superwave)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

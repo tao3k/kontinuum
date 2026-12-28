@@ -33,6 +33,7 @@
         "jepa-duplex-serving"
         "jepa-cluster-session-eviction"
         "jepa-cluster-session-registry"
+        "weave-subturn-pareto-forest-ingress"
         "jepa-cluster-ingress"
         "epistemic-cascade-telemetry"
         "epistemic-cascade-turns"

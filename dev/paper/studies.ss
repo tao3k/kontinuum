@@ -172,7 +172,9 @@
         "requirement <'REQ-EDVM-33'> RouterKernelStileSuperwaveAndSubturnWeaveHandoffReq"
         "requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq"
         "requirement <'REQ-EDVM-35'> RouterWeaveZeroCopySplitMerkleSubturnStateMigrationReq"
-        "requirement <'REQ-EDVM-36'> WeaveMultiAgentQuotientForestAndQuiescentParetoSelfTuningReq")
+        "requirement <'REQ-EDVM-36'> WeaveMultiAgentQuotientForestAndQuiescentParetoSelfTuningReq"
+        "requirement <'REQ-EDVM-37'> RouterKernelQuiescentChampionAndVsyncPersistentSuperwaveReq"
+        "requirement <'REQ-EDVM-38'> HttpWeaveSubturnMigrationAndFivePlaneFencedParetoForestReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
@@ -253,7 +255,13 @@
           "flat_kv_hoisted_allocs_strictly_less"
           "tombstone_rejects_stale_worker_after_eviction_reopen"
           "evict_one_session_zero_zombie_conservation"
-          "mft_max_sessions_tuning_recertifies_one_of_five"))
+          "mft_max_sessions_tuning_recertifies_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/QuiescentSuperwaveEvolutionAndHttpWeaveForestLaw"
+          "qse1a_vsync_persistent_superwave_strictly_dominates_unfused_and_zero_cache_pollution"
+          "qse1b_quiescent_staging_zero_midturn_tear_drain_coherence_and_quarantine_block"
+          "hwf1_http_weave_zero_cross_arch_iso_and_cross_tenant_forest_leaks"
+          "hwf2_atomic_five_plane_dred_retraction_eliminates_all_zombies_and_bumps_superwave_cache"
+          "qse_hwf3_selective_quiescent_superwave_http_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -267,12 +275,14 @@
         (quint-model "beyond_transformer_unified_spec_tree_cascade_spec" "positiveUnifiedBatchedSpecTreeAndOpenCascadeTest")
         (quint-model "beyond_transformer_weave_migration_pareto_forest_spec" "positiveBeyondTransformerWeaveMigrationParetoForestLifecycleTest")
         (quint-model "beyond_transformer_persistent_arena_cluster_spec" "positivePersistentArenaAndStatefulClusterTest")
-        (quint-model "beyond_transformer_mla_tombstone_cluster_spec" "positiveMlaFlatKvAndTombstoneEvictionTest"))
+        (quint-model "beyond_transformer_mla_tombstone_cluster_spec" "positiveMlaFlatKvAndTombstoneEvictionTest")
+        (quint-model "beyond_transformer_quiescent_superwave_http_forest_spec" "positiveBeyondTransformerQuiescentSuperwaveHttpForestLifecycleTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
         (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main") (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
-        (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main") (cbmc-harness "weave-subturn-migration-pareto-forest-c11" "int main"))
+        (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main") (cbmc-harness "weave-subturn-migration-pareto-forest-c11" "int main")
+        (cbmc-harness "quiescent-superwave-http-weave-forest-c11" "int main"))
       "65" #f
       ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
        "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
@@ -282,11 +292,14 @@
        "runtime/jepa/hierarchical-plastic-world.ss" "runtime/jepa/speculative-draft-quotient.ss" "runtime/jepa/causal-premise-rollout.ss"
        "runtime/jepa/pyramidal-landmark-tree.ss" "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
        "server/speculative-plane/jepa-speculative-cascade.ss" "server/speculative-plane/closed-loop-jepa-tree-serving.ss"
-       "server/http-plane/jepa-cluster-session-eviction.ss" "server/http-plane/jepa-cluster-session-registry.ss" "server/http-plane/jepa-cluster-ingress.ss" "server/http-plane/epistemic-cascade-telemetry.ss"
+       "server/http-plane/jepa-cluster-session-eviction.ss" "server/http-plane/jepa-cluster-session-registry.ss"
+       "server/http-plane/jepa-cluster-ingress.ss" "server/http-plane/weave-subturn-pareto-forest-ingress.ss"
+       "server/http-plane/epistemic-cascade-telemetry.ss"
        "server/http-plane/epistemic-cascade-turns.ss" "server/http-plane/epistemic-cascade-router.ss"
        "runtime/edvm/speculative-tree-batched-ops.ss" "runtime/edvm/speculative-tree-mla-ops.ss" "runtime/edvm/speculative-tree-session-arena.ss" "runtime/edvm/speculative-epistemic-tree.ss" "runtime/edvm/online-jepa-epistemic-plasticity.ss"
        "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
-       "router/weave-handoff/objects.ss" "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
+       "router/weave-handoff/objects.ss" "router/quiescent-superwave/objects.ss"
+       "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

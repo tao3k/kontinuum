@@ -308,6 +308,24 @@ package KontinuumBeyondTransformerEdvm {
              * boundaries under 4D Pareto dominance (`paretoMidwaveTearingFaults == 0`, `paretoRegressionCommits == 0`). */
     }
 
+    requirement <'REQ-EDVM-37'> RouterKernelQuiescentChampionAndVsyncPersistentSuperwaveReq {
+        doc /* Kontinuum's `Router.quiescent-superwave` plane SHALL co-schedule `120Hz VSync` 7-gate certified persistent
+             * 3-stage layer superwaves eliminating inter-stage kernel launches and HBM roundtrips
+             * (`persistentSuperwavePhysicalBytes <= unfusedLogicalLayerBytes`) with zero hotpath cache pollution on 7-gate
+             * rejection (`uncertifiedSuperwaveCacheEntries == 0`), stage 4D Pareto `LeanPoo.FFI`-certified `S-Tile-Lang`
+             * champions without mutating active turn snapshots (`midturnChampionTornReads == 0`), flush superwave dispatch
+             * caches epoch-coherently on quiescent drain, and permanently quarantine runtime silicon anomaly digests
+             * (`quarantinedChampionRepromotions == 0`). */
+    }
+
+    requirement <'REQ-EDVM-38'> HttpWeaveSubturnMigrationAndFivePlaneFencedParetoForestReq {
+        doc /* Kontinuum's `Server.HttpPlane` live `WEAVE` wire ingress SHALL execute sub-turn `<think>` zero-copy `Split-Merkle`
+             * plus decoupled `SSM` migrations (`0-ULP` continuation parity) and fail-closed cross-architecture `E_univ` `0`-wave
+             * cartridge relays (`httpCrossArchIsoLeaks == 0`), coalesce multi-agent quotient speculative forests per
+             * `(tenantId, domainU64)` (`httpCrossTenantForestLeaks == 0`), and enforce atomic 5-plane `DRed` plus `Kernel`
+             * superwave dispatch-cache revocation (`fivePlaneDredZombieArtifacts == 0`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -502,6 +520,17 @@ package KontinuumBeyondTransformerEdvm {
         attribute paretoRegressionCommits : Integer;
     }
 
+    part def EdvmQuiescentSuperwaveAndHttpWeaveForestContract {
+        attribute persistentSuperwavePhysicalBytes : Integer;
+        attribute unfusedLogicalLayerBytes : Integer;
+        attribute uncertifiedSuperwaveCacheEntries : Integer;
+        attribute midturnChampionTornReads : Integer;
+        attribute quarantinedChampionRepromotions : Integer;
+        attribute httpCrossArchIsoLeaks : Integer;
+        attribute httpCrossTenantForestLeaks : Integer;
+        attribute fivePlaneDredZombieArtifacts : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -524,6 +553,7 @@ package KontinuumBeyondTransformerEdvm {
         in r : EdvmWeaveRouterSpeculativeTreeAndOnlinePlasticityContract;
         in w : EdvmRouterKernelSuperwaveAndWeaveServerContract;
         in z : EdvmWeaveMigrationAndParetoForestContract;
+        in v : EdvmQuiescentSuperwaveAndHttpWeaveForestContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -629,6 +659,13 @@ package KontinuumBeyondTransformerEdvm {
             (z.forestCrossTenantCoalesceLeaks == 0) and
             (z.forestLinearDmaDoubleFrees == 0) and
             (z.paretoMidwaveTearingFaults == 0) and
-            (z.paretoRegressionCommits == 0);
+            (z.paretoRegressionCommits == 0) and
+            (v.persistentSuperwavePhysicalBytes <= v.unfusedLogicalLayerBytes) and
+            (v.uncertifiedSuperwaveCacheEntries == 0) and
+            (v.midturnChampionTornReads == 0) and
+            (v.quarantinedChampionRepromotions == 0) and
+            (v.httpCrossArchIsoLeaks == 0) and
+            (v.httpCrossTenantForestLeaks == 0) and
+            (v.fivePlaneDredZombieArtifacts == 0);
     }
 }

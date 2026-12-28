@@ -26,16 +26,17 @@
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
         :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
         :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
-        "./jepa-cluster-session-registry.ss")
+        "./jepa-cluster-session-registry.ss"
+        "./weave-subturn-pareto-forest-ingress.ss")
 
 (export
   (import: "./jepa-cluster-session-registry.ss")
+  (import: "./weave-subturn-pareto-forest-ingress.ss")
   jepa-cluster-ingress-request-enabled?
   probe-http-jepa-cluster-zero-gpu-ready?
   execute-http-jepa-cluster-ingress!)
 
 (declare (block) (standard-bindings) (extended-bindings))
-
 (def (%hget tbl (k : :string) (default #f))
   (if (hash-table? tbl) (hash-ref tbl k default) default))
 
@@ -62,21 +63,12 @@
           (lp (cdr rest) (fx+ i 1)))))
     u))
 
-(def (%sym-or v (fallback : :symbol)) => :symbol
-  (cond ((symbol? v) v) ((string? v) (string->symbol v)) (else fallback)))
-
-(def (%str-or v (fallback : :string)) => :string
-  (if (string? v) v fallback))
-
-(def (%fx-or v (fallback : :fixnum)) => :fixnum
-  (if (fixnum? v) v fallback))
-
-(def (%int-or v (fallback : :integer)) => :integer
-  (if (and (integer? v) (exact? v)) v fallback))
-
-(def (%parse-sym-list xs)
-  (if (not (list? xs)) '()
-    (map (lambda (x) (%sym-or x 'unknown)) xs)))
+(def (%sym-or v (fb : :symbol)) => :symbol
+  (cond ((symbol? v) v) ((string? v) (string->symbol v)) (else fb)))
+(def (%str-or v (fb : :string)) => :string (if (string? v) v fb))
+(def (%fx-or v (fb : :fixnum)) => :fixnum (if (fixnum? v) v fb))
+(def (%int-or v (fb : :integer)) => :integer (if (and (integer? v) (exact? v)) v fb))
+(def (%parse-sym-list xs) (if (not (list? xs)) '() (map (lambda (x) (%sym-or x 'unknown)) xs)))
 
 (def (%parse-routing-request tbl (dim : :fixnum)) => weave-jepa-routing-request
   (let* ((rt    (let ((v (%hget tbl "routing"))) (if (hash-table? v) v tbl)))
@@ -118,15 +110,11 @@
 (def (%cluster-payload req-obj)
   (cond
     ((not (hash-table? req-obj)) (values #f #f))
-    ((hash-table? (%hget req-obj "jepa_weave_gateway"))
-     (values 'jepa-weave-gateway (%hget req-obj "jepa_weave_gateway")))
-    ((hash-table? (%hget req-obj "jepa_cluster_tree"))
-     (values 'jepa-cluster-tree (%hget req-obj "jepa_cluster_tree")))
-    ((hash-table? (%hget req-obj "jepa_epoch_retract"))
-     (values 'jepa-epoch-retract (%hget req-obj "jepa_epoch_retract")))
-    ((hash-table? (%hget req-obj "jepa_weave_route"))
-     (values 'jepa-weave-route (%hget req-obj "jepa_weave_route")))
-    (else (values #f #f))))
+    ((hash-table? (%hget req-obj "jepa_weave_gateway")) (values 'jepa-weave-gateway (%hget req-obj "jepa_weave_gateway")))
+    ((hash-table? (%hget req-obj "jepa_cluster_tree"))  (values 'jepa-cluster-tree (%hget req-obj "jepa_cluster_tree")))
+    ((hash-table? (%hget req-obj "jepa_epoch_retract")) (values 'jepa-epoch-retract (%hget req-obj "jepa_epoch_retract")))
+    ((hash-table? (%hget req-obj "jepa_weave_route"))   (values 'jepa-weave-route (%hget req-obj "jepa_weave_route")))
+    (else (weave-subturn-forest-payload req-obj))))
 
 (def (%extract-cluster-session-id req-obj pl) => :string
   (%str-or (or (%hget pl "session_id") (%hget req-obj "session_id")) "default-cluster"))
@@ -157,6 +145,7 @@
                                             (memory-order acquire))))))
         (if (cond
               ((memq mode '(jepa-weave-route jepa-epoch-retract)) #t)
+              ((weave-subturn-forest-zero-gpu-ready? mode pl) #t)
               (else
                (let ((rt (let ((v (%hget pl "routing"))) (if (hash-table? v) v pl))))
                  (or (eq? (%hget rt "premise_refuted") #t)
@@ -180,20 +169,14 @@
 ;; `(values output-text finish-reason gpu-wakes dram-read dram-saved meta-hash)`
 (def (execute-http-jepa-cluster-ingress!
        req-obj
-       model:            (model #f)
-       base-seq:         (base-seq #f)
-       base-pos:         (base-pos : :fixnum := 0)
-       jepa-runtime:     (jrt-opt #f)
-       calibrator:       (cal-opt #f)
-       fence:            (fence-opt #f)
-       landmark-pyramid: (pyr-opt #f)
-       cluster-workers:  (workers-opt #f)
-       weave-gateway:    (gw-opt #f)
-       session-opt:      (session-opt #f)
-       cluster-registry: (creg-opt #f)
-       session-arena:    (arena-opt #f)
-       smp-workers:      (smp-w : :fixnum := 4)
-       verify-0ulp?:     (verify-0ulp? #f))
+       model: (model #f) base-seq: (base-seq #f) base-pos: (base-pos : :fixnum := 0)
+       jepa-runtime: (jrt-opt #f) calibrator: (cal-opt #f) fence: (fence-opt #f)
+       landmark-pyramid: (pyr-opt #f) cluster-workers: (workers-opt #f)
+       weave-gateway: (gw-opt #f) src-arena: (src-arena #f) endogenous-router: (rtr-opt #f)
+       peer-endpoints: (peer-eps : :list := '()) tx-federation-rt: (tx-fed #f)
+       forest-governor: (fg-opt #f) oestm-runtime: (oestm-opt #f) consumer-manifold: (cmf-opt #f)
+       session-opt: (session-opt #f) cluster-registry: (creg-opt #f) session-arena: (arena-opt #f)
+       smp-workers: (smp-w : :fixnum := 4) verify-0ulp?: (verify-0ulp? #f))
   (http-jepa-cluster-record-telemetry! 0 1)
   (let-values (((mode pl) (%cluster-payload req-obj)))
     (let* ((meta (make-hash-table))
@@ -391,6 +374,16 @@
                      (if adm? (if l0? "zero_wave_l0_crystal" "stop") "gateway_rejected")
                      wakes phys (max 0 (- deg phys)) meta))))
 
+        ((weave-subturn-handoff weave-pareto-forest weave-five-plane-retract)
+         (let-values (((txt fin wakes phys saved mOut)
+                       (execute-http-weave-subturn-or-forest-ingress!
+                         mode pl meta model: model src-arena: src-arena base-seq: base-seq
+                         base-pos: base-pos endogenous-router: rtr-opt peer-endpoints: peer-eps
+                         tx-federation-rt: tx-fed forest-governor: fg-opt jepa-runtime: jrt
+                         fence: fnc calibrator: cal landmark-pyramid: pyr
+                         cluster-workers: workers oestm-runtime: oestm-opt consumer-manifold: cmf-opt)))
+           (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
+           (values txt fin wakes phys saved mOut)))
         (else
          (hash-put! meta "ingress_mode" "unsupported")
          (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))

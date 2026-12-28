@@ -227,6 +227,10 @@
   (display " (G_PersistentArena=" out) (display (.@ ab live-persistent-spec-tree-arena-gain) out) (display ")" out)
   (display " | Batched MLA+FlatKV & Tombstone Eviction  " out) (write (.@ ab live-mla-flatkv-tombstone-cluster-ok?) out)
   (display " (G_MlaFlatKv=" out) (display (.@ ab live-mla-flatkv-spec-tree-gain) out) (display ")" out)
+  (display "\n  Live Quiescent 7-Gate VSync Superwave  " out) (write (.@ ab live-quiescent-superwave-ok?) out)
+  (display " (G_QuiescentSW=" out) (display (.@ ab live-quiescent-superwave-gain) out) (display ")" out)
+  (display " | HTTP WEAVE Forest & 5-Plane DRed  " out) (write (.@ ab live-http-weave-forest-ok?) out)
+  (display " (G_HttpForest=" out) (display (.@ ab live-http-weave-forest-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)
