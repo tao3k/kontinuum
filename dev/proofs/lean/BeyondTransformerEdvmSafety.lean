@@ -61,6 +61,7 @@ import BeyondTransformerEdvm.SpacetimeThinkingAndCartridgeSelfAccelLaw
 import BeyondTransformerEdvm.VirtualPrefixCotAlignmentAndMultiTurnLaw
 import BeyondTransformerEdvm.AdaptivePrecisionTieringAndZeroGcControlPlaneSoundness
 import BeyondTransformerEdvm.SsmCotCleanCheckpointAndDiskSpanLaw
+import BeyondTransformerEdvm.OpenWeightDynamicConfigLeverageSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -27,6 +27,7 @@
         (prefix-in "forward-manifold.ss" fm.)
         (prefix-in "thinking-session.ss" ths.)
         (prefix-in "gguf-real-submodel.ss" grs.)
+        (prefix-in "open-weight-leverage.ss" owl.)
         (prefix-in "ssm-manifold.ss" sm.)
         (prefix-in "two-sided-spacetime.ss" tsp.)
         (prefix-in "cartridge-graduation.ss" cgr.)
@@ -157,6 +158,7 @@
           elastic-slab-pack-layer-moe-tape-256b! create-physical-elastic-moe-store
           physical-elastic-moe-store-close! physical-elastic-moe-store-async-stage-cap
           physical-elastic-moe-bind-model-weights!
+          physical-elastic-moe-set-rank-schedule! physical-elastic-moe-slot-eora-rank
           physical-elastic-moe-slab-ref physical-elastic-moe-slab-live-bytes
           physical-elastic-moe-store-live-bytes physical-elastic-moe-exact-window-live-bytes
           physical-elastic-moe-exact-window-invalidate! physical-elastic-moe-prefetch-exact-window!
@@ -199,6 +201,11 @@
           gguf-tensor-slice-admissible? gguf-read-real-matrix-slice
           gguf-read-real-expert-triad gguf-measure-real-expert-elastic-fidelity
           gguf-hydrate-real-gqa-moe-submodel gguf-load-real-routing-sediment)
+        (export-impl-slots owl.
+          OpenWeightLeverageProto. edvm-measure-matrix-q2-residual-sq
+          edvm-waterfill-eora-ranks edvm-calibrate-open-weight-sgpt-cutoff
+          edvm-profile-open-weight-model edvm-synthesize-open-weight-dynamic-config
+          edvm-apply-open-weight-dynamic-config! edvm-recertify-open-weight-dynamic-config!)
         (export-impl-slots sm. exec-edvm-ssm-layer! edvm-ssm-restitch-excised-chain!)
         (export-impl-slots tsp.
           EdvmTwoSidedSpacetimeProto. edvm-estimate-logits-shannon-stats

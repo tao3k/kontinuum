@@ -28,6 +28,7 @@
                  edvm-manifold-observe-moe-experts!)
         (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
                  intent-moe-bank? intent-moe-bank-physical-slab-store
+                 intent-moe-bank-exact-lossless?
                  intent-moe-bank-predicted-by-layer
                  intent-moe-bank-last-layer-eids
                  intent-moe-bank-last-layer-eids-set!
@@ -37,11 +38,13 @@
                  intent-moe-coexist-prewave-sync! intent-moe-route-adaptive!
                  intent-moe-unpin-experts!)
         (only-in :tao3k/kontinuum/runtime/edvm/elastic-slab-kernels
+                 q2-eora-matrix? q2-eora-matrix-rank
                  elastic-layer-moe-tape-receipt-admitted?
                  elastic-layer-moe-tape-receipt-records-emitted)
         (only-in :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-slab
                  exact-window-slot? exact-window-slot-gate
                  exact-window-slot-up exact-window-slot-down
+                 physical-expert-slab-q2-gate
                  physical-elastic-moe-store? physical-elastic-moe-store-eora-rank
                  physical-elastic-moe-store-async-stage-cap
                  physical-elastic-moe-classify-group-path-fast
@@ -165,7 +168,9 @@
       ((eq? tag 'slab-ro)
        (let* ((ps (##vector-ref job 1)) (sl (##vector-ref job 2))
               (path (##vector-ref job 3)) (ms (##vector-ref job 4)) (gsz (##vector-ref job 5))
-              (rk (physical-elastic-moe-store-eora-rank ps))
+              (qg (physical-expert-slab-q2-gate sl))
+              (rk (fxmax (physical-elastic-moe-store-eora-rank ps)
+                         (if (q2-eora-matrix? qg) (q2-eora-matrix-rank qg) 0)))
               (need (fxmax rk (fx* gsz rk)))
               (vx (if (fx> need (f32vector-length svx)) (make-f32vector need 0.0) svx)))
          (%fill-group-io! ms gsz xb-v gxbs gouts)
@@ -293,45 +298,69 @@
             (##vector-set! pin-slots pi #f)
             (ulp (##fx+ pi 1))))))))
 
-(def (%collect-layer-eids-by-bank-flat n-grps grp-bk grp-eid)
+(def (%collect-layer-eids-by-bank-flat n-grps grp-bk grp-strict grp-eid)
+  ;; Returns alist `((bank . #(strict? strict-eids all-eids)) ...)` isolating
+  ;; escalated-row experts from elastic-row experts during heterogeneous waves.
   (let lp ((g 0) (acc '()))
     (if (##fx>= g n-grps)
       acc
-      (let ((bk (##vector-ref grp-bk g)) (eid (##s32vector-ref grp-eid g)))
+      (let ((bk  (##vector-ref grp-bk g))
+            (st? (and (##vector-ref grp-strict g) #t))
+            (eid (##s32vector-ref grp-eid g)))
         (if (not (intent-moe-bank? bk))
           (lp (##fx+ g 1) acc)
           (let ((cell (assq bk acc)))
             (if cell
-              (begin (unless (memv eid (cdr cell)) (set-cdr! cell (cons eid (cdr cell))))
-                     (lp (##fx+ g 1) acc))
-              (lp (##fx+ g 1) (cons (cons bk (list eid)) acc)))))))))
+              (let ((info (cdr cell)))
+                (when st?
+                  (vector-set! info 0 #t)
+                  (unless (memv eid (vector-ref info 1))
+                    (vector-set! info 1 (cons eid (vector-ref info 1)))))
+                (unless (memv eid (vector-ref info 2))
+                  (vector-set! info 2 (cons eid (vector-ref info 2))))
+                (lp (##fx+ g 1) acc))
+              (lp (##fx+ g 1)
+                  (cons (cons bk (vector st? (if st? (list eid) '()) (list eid))) acc)))))))))
 
 (def (%observe-and-launch-coact-lookahead! l sl-s sl-e nl-phys next-l prev-by-bank curr-by-bank la-stores)
   (let ((full-wrap? (and (fx= sl-s 0) (fx>= sl-e nl-phys) (fx>= nl-phys 2))))
     (let lp ((cs curr-by-bank) (active la-stores))
       (if (null? cs)
         active
-        (let* ((bk   (caar cs))
-               (eids (cdar cs))
-               (prev (assq bk prev-by-bank))
-               (ps   (intent-moe-bank-physical-slab-store bk)))
+        (let* ((bk      (caar cs))
+               (info    (cdar cs))
+               (strict? (vector-ref info 0))
+               (hetero? (and strict? (not (intent-moe-bank-exact-lossless? bk))))
+               (eids    (if hetero? (vector-ref info 1) (vector-ref info 2)))
+               (prev    (assq bk prev-by-bank))
+               (ps      (intent-moe-bank-physical-slab-store bk)))
           (cond
             ((and prev (fx> l 0))
-             (intent-moe-observe-coactivation! bk (fx- l 1) (cdr prev) eids))
+             (let* ((pinfo (cdr prev))
+                    (peids (if hetero? (vector-ref pinfo 1) (vector-ref pinfo 2))))
+               (when (and (pair? peids) (pair? eids))
+                 (intent-moe-observe-coactivation! bk (fx- l 1) peids eids))))
             ((and (fx= l 0) (fx= sl-s 0) (fx>= nl-phys 2))
              (let ((tail (intent-moe-bank-last-layer-eids bk)))
-               (when (pair? tail)
+               (when (and (pair? tail) (pair? eids))
                  (intent-moe-observe-coactivation! bk (fx- nl-phys 1) tail eids)))))
-          (when (and full-wrap? (fx= (fx+ l 1) nl-phys))
+          (when (and full-wrap? (fx= (fx+ l 1) nl-phys) (pair? eids))
             (intent-moe-bank-last-layer-eids-set! bk eids))
           (if (and (fixnum? next-l)
                    (physical-elastic-moe-store? ps)
-                   (not (memq ps active))
+                   (pair? eids)
                    (intent-moe-bank-auto-coact-lookahead? bk))
             (let* ((cap   (physical-elastic-moe-store-async-stage-cap ps))
-                   (preds (intent-moe-predict-next-experts bk l eids max-preds: cap)))
-              (if (and (pair? preds)
-                       (physical-elastic-moe-start-async-lookahead! ps bk next-l preds max-admit: cap))
+                   (preds (intent-moe-predict-next-experts bk l eids max-preds: cap))
+                   (pv    (intent-moe-bank-predicted-by-layer bk)))
+              ;; Refresh per-layer hints with live exact-row co-activation predictions so
+              ;; start-of-layer lookahead overlaps attention with exact target experts!
+              (when (and (pair? preds) (vector? pv) (fx< next-l (vector-length pv)))
+                (vector-set! pv next-l preds))
+              (if (and (not (memq ps active))
+                       (pair? preds)
+                       (physical-elastic-moe-start-async-lookahead!
+                         ps bk next-l preds max-admit: cap force-exact?: strict?))
                 (lp (cdr cs) (cons ps active))
                 (lp (cdr cs) active)))
             (lp (cdr cs) active)))))))
@@ -340,14 +369,16 @@
   (let lp ((bs distinct-banks) (active '()))
     (if (null? bs)
       active
-      (let* ((bk (car bs))
-             (ps (intent-moe-bank-physical-slab-store bk))
-             (pv (intent-moe-bank-predicted-by-layer bk)))
+      (let* ((bk      (caar bs))
+             (strict? (cdar bs))
+             (ps      (intent-moe-bank-physical-slab-store bk))
+             (pv      (intent-moe-bank-predicted-by-layer bk)))
         (if (and (physical-elastic-moe-store? ps) (vector? pv) (fx< next-l (vector-length pv)))
           (let ((hints (vector-ref pv next-l))
                 (cap   (physical-elastic-moe-store-async-stage-cap ps)))
             (if (and (pair? hints)
-                     (physical-elastic-moe-start-async-lookahead! ps bk next-l hints max-admit: cap))
+                     (physical-elastic-moe-start-async-lookahead!
+                       ps bk next-l hints max-admit: cap force-exact?: strict?))
               (lp (cdr bs) (cons ps active))
               (lp (cdr bs) active)))
           (lp (cdr bs) active))))))
@@ -418,16 +449,23 @@
          (row-eouts  (batch-wave-scratch-row-eouts wsc))
          (row-eout-bufs (batch-wave-scratch-row-eout-bufs wsc))
          (distinct-banks '()) (syncs 0) (wrap-la-stores '()))
-    ;; Prewave coexistence sync once per distinct `intent-moe-bank` across the whole wave.
+    ;; Prewave coexistence sync once per distinct `intent-moe-bank` across the whole wave,
+    ;; tracking per-bank `any-row-force-exact?` for heterogeneous async Exact-Window lookahead.
     (let slp ((p 0))
       (when (fx< p m)
         (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx))
                (mf  (seq-edvm-manifold (batch-row-seq r)))
+               (st? (or (not (%row-unmasked? (batch-row-mask r)))
+                        (and mf (edvm-seq-manifold-force-exact-precision? mf))))
                (bk  (and mf (edvm-seq-manifold-moe-residency-bank mf))))
-          (when (and (intent-moe-bank? bk) (not (memq bk distinct-banks)))
-            (intent-moe-coexist-prewave-sync! bk)
-            (set! distinct-banks (cons bk distinct-banks))
-            (set! syncs (fx+ syncs 1))))
+          (when (intent-moe-bank? bk)
+            (let ((cell (assq bk distinct-banks)))
+              (if cell
+                (when st? (set-cdr! cell #t))
+                (begin
+                  (intent-moe-coexist-prewave-sync! bk)
+                  (set! distinct-banks (cons (cons bk st?) distinct-banks))
+                  (set! syncs (fx+ syncs 1)))))))
         (slp (fx+ p 1))))
     (set! distinct-banks (reverse distinct-banks))
     (set! (batch-context-layer-major-waves bc) (fx+ (batch-context-layer-major-waves bc) 1))
@@ -563,7 +601,7 @@
                                     (gl (cdr es) (fx+ ki 1))))))))
                         (rlp (fx+ p 1))))
                     (try
-                      (let ((curr-by-bank (%collect-layer-eids-by-bank-flat n-grps grp-bk grp-eid)))
+                      (let ((curr-by-bank (%collect-layer-eids-by-bank-flat n-grps grp-bk grp-strict grp-eid)))
                         (set! la-stores
                               (%observe-and-launch-coact-lookahead!
                                 l sl-s sl-e nl-phys next-l prev-by-bank curr-by-bank la-stores))

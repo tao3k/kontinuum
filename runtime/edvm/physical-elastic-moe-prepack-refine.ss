@@ -18,6 +18,8 @@
 
 (export
   physical-elastic-moe-bind-model-weights!
+  physical-elastic-moe-set-rank-schedule!
+  physical-elastic-moe-slot-eora-rank
   physical-elastic-moe-prewave-prepack-budget
   physical-elastic-moe-prepack-slot!
   physical-elastic-moe-step-prewave-prepacks!
@@ -33,6 +35,37 @@
 
 (def (%copy-f32-slice (src : :f32vector) (off : :fixnum) (len : :fixnum)) => :f32vector
   (let ((dst (make-f32vector len 0.0))) (subf32vector-move! src off (fx+ off len) dst 0) dst))
+
+;; Optional per-store heterogeneous EoRA rank schedule (zero struct ABI churn).
+;; Accepts `#f` to clear, a vector of per-layer `s32vector`/`vector`, or a flat `s32vector`.
+(def %physical-elastic-rank-schedules (make-hash-table-eq))
+
+(def (physical-elastic-moe-set-rank-schedule! (store : physical-elastic-moe-store) rank-sched) => :void
+  (if rank-sched
+    (hash-put! %physical-elastic-rank-schedules store rank-sched)
+    (hash-remove! %physical-elastic-rank-schedules store))
+  (void))
+
+(def (physical-elastic-moe-slot-eora-rank (store : physical-elastic-moe-store)
+                                          (layer : :fixnum) (eid : :fixnum)) => :fixnum
+  (using (st store :- physical-elastic-moe-store)
+    (let ((sched (hash-ref %physical-elastic-rank-schedules store #f)))
+      (cond
+        ((not sched) st.eora-rank)
+        ((and (vector? sched) (fx>= layer 0) (fx< layer (vector-length sched)))
+         (let ((lv (vector-ref sched layer)))
+           (cond
+             ((and (s32vector? lv) (fx>= eid 0) (fx< eid (s32vector-length lv)))
+              (fxmin 16 (fxmax 0 (s32vector-ref lv eid))))
+             ((and (vector? lv) (fx>= eid 0) (fx< eid (vector-length lv)) (fixnum? (vector-ref lv eid)))
+              (fxmin 16 (fxmax 0 (vector-ref lv eid))))
+             (else st.eora-rank))))
+        ((s32vector? sched)
+         (let ((idx (fx+ (fx* layer st.n-experts) eid)))
+           (if (and (fx>= idx 0) (fx< idx (s32vector-length sched)))
+             (fxmin 16 (fxmax 0 (s32vector-ref sched idx)))
+             st.eora-rank)))
+        (else st.eora-rank)))))
 
 (def (physical-elastic-moe-bind-model-weights! (store : physical-elastic-moe-store) (bank : intent-moe-bank)
                                                (layers-vec : :vector) (get-wg-fn : :procedure)
@@ -316,19 +349,20 @@
                                    (values (pack-matrix-q2-0-emmu s.hot-gate 0 st.moed st.hdim)
                                            (pack-matrix-q2-0-emmu s.hot-up   0 st.moed st.hdim)
                                            (pack-matrix-q2-0-emmu s.hot-down 0 st.hdim st.moed))))))
-                   (if (and st.async-eora-demote? st.backing-open? (fx> st.eora-rank 0))
-                     (begin
-                       (set! st.refinement-queue
-                             (append st.refinement-queue
-                                     (list (make-elastic-refinement-job layer eid s.generation
-                                                                        st.eora-rank st.power-iters))))
-                       (set! st.refinements-enqueued (fx+ st.refinements-enqueued 1)))
-                     (when (fx> st.eora-rank 0)
-                       (fit-eora-residual! qg s.hot-gate 0 st.eora-rank iters: st.power-iters)
-                       (fit-eora-residual! qu s.hot-up   0 st.eora-rank iters: st.power-iters)
-                       (fit-eora-residual! qd s.hot-down 0 st.eora-rank iters: st.power-iters)
-                       (set! st.eora-fits (fx+ st.eora-fits 3))
-                       (elastic-slab-record-telemetry! 1 3)))
+                   (let ((slot-rk (physical-elastic-moe-slot-eora-rank store layer eid)))
+                     (if (and st.async-eora-demote? st.backing-open? (fx> slot-rk 0))
+                       (begin
+                         (set! st.refinement-queue
+                               (append st.refinement-queue
+                                       (list (make-elastic-refinement-job layer eid s.generation
+                                                                          slot-rk st.power-iters))))
+                         (set! st.refinements-enqueued (fx+ st.refinements-enqueued 1)))
+                       (when (fx> slot-rk 0)
+                         (fit-eora-residual! qg s.hot-gate 0 slot-rk iters: st.power-iters)
+                         (fit-eora-residual! qu s.hot-up   0 slot-rk iters: st.power-iters)
+                         (fit-eora-residual! qd s.hot-down 0 slot-rk iters: st.power-iters)
+                         (set! st.eora-fits (fx+ st.eora-fits 3))
+                         (elastic-slab-record-telemetry! 1 3))))
                    (set! s.q2-gate qg) (set! s.q2-up qu) (set! s.q2-down qd)
                    (set! s.hot-gate #f) (set! s.hot-up #f) (set! s.hot-down #f)
                    (set! st.hot-drops (fx+ st.hot-drops 1))))

@@ -44,6 +44,7 @@
         "precision-tier-gate"
         "thinking-session"
         "gguf-real-submodel"
+        "open-weight-leverage"
         "ssm-algebra"
         "ssm-manifold"
         "two-sided-spacetime"
