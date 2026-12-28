@@ -20,6 +20,8 @@
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
+        :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
+        :tao3k/kontinuum/runtime/inference-engine/tiled-causal-gqa-chunk
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state seq-edvm-manifold))
 
 (export batch-rows-causal-chunk-admissible?
@@ -240,21 +242,11 @@
          (groups (batch-group-indices-by-seq rows p-idxs m))
          (ng     (vector-length groups))
          (edvm?  (batch-any-edvm-manifold? rows p-idxs m)))
-    ;; 1. Weight-shared Pre-Attn RMSNorm + Q/K/V batched projections (`1x` DRAM read!).
+    ;; 1. Weight-shared Pre-Attn RMSNorm + single-barrier fused Q/K/V projections (`1x` DRAM read!).
     (batch-pool-dispatch! bc pool m
       (lambda (p _sc)
         (rmsnorm-f32! (vector-ref hrows (vector-ref p-idxs p)) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5)))
-    (batch-dispatch-row-block-matvec! bc pool eff-w wq 0 xb-v q-v m qdim hdim ser-mc)
-    (batch-dispatch-row-block-matvec! bc pool eff-w wk 0 xb-v k-v m kvdim hdim ser-mc)
-    (if k-eq-v
-      (batch-pool-dispatch! bc pool m
-        (lambda (p _sc)
-          (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
-            (let clp ((i 0))
-              (when (##fx< i kvdim)
-                (##f32vector-set! vp i (##f32vector-ref kp i))
-                (clp (##fx+ i 1)))))))
-      (batch-dispatch-row-block-matvec! bc pool eff-w wv 0 xb-v v-v m kvdim hdim ser-mc))
+    (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc)
     ;; 2. Causal per-seq state update + read-only parallel SDPA (`0-ULP` bit-exact!).
     (if edvm?
       ;; EDVM manifold mutates per-token virtual-memory state -> step per-seq in order, parallel across seqs.
@@ -303,21 +295,10 @@
                    (rsc  (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc)))
               (%commit-seq-kv-chunk!
                 (car cell) (cdr cell) rows p-idxs k-v v-v lbase sb half-b tpb kvdim kvdt rsc))))
-        ;; 2c. 100% Parallel read-only causal SDPA (`t <= pos` per token!).
-        (batch-pool-dispatch! bc pool m
-          (lambda (p sc)
-            (let* ((r     (vector-ref rows (vector-ref p-idxs p)))
-                   (seq   (batch-row-seq r))
-                   (pos   (batch-row-pos r))
-                   (arena (and (emmu-seq? seq) (emmu-seq-arena seq)))
-                   (t-lo  (if (and (fx> sw 0) (fx>= pos sw)) (fx+ (fx- pos sw) 1) 0))
-                   (t-len (fx+ (fx- pos t-lo) 1))
-                   (ao    (vector-ref ao-v p))
-                   (rsc   (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc)))
-              (let zlp ((i 0)) (when (##fx< i qdim) (##f32vector-set! ao i 0.0) (zlp (##fx+ i 1))))
-              (forward-gqa-slab-sdpa!
-                arena seq pos t-lo t-len lbase sb half-b tpb kvdim kvdt
-                nh hd grp acap (vector-ref q-v p) (vector-ref k-v p) (vector-ref v-v p) ao rsc))))))
+        ;; 2c. 2D `B_r × B_c` Block-Tiled Online-Softmax Attention (`TOA-1`, `0-ULP` exact!).
+        (tiled-online-causal-gqa-chunk!
+          bc pool eff-w groups ng rows p-idxs q-v k-v v-v ao-v
+          lbase sb half-b tpb kvdim kvdt nh nkv hd grp sw acap ser-sc)))
     ;; 3. Weight-shared `wo` + Post-Attn Norm + Residual + FFN RMSNorm.
     (batch-dispatch-row-block-matvec! bc pool eff-w wo 0 ao-v xb2-v m hdim qdim ser-mc)
     (batch-pool-dispatch! bc pool m

@@ -73,6 +73,7 @@ import BeyondTransformerEdvm.MconeTreePromotionAndChunkedForestSoundness
 import BeyondTransformerEdvm.KernelBitplaneDmaAndFederatedCounterGossipLaw
 import BeyondTransformerEdvm.MconeBeamRolloutAndForestPromotionSoundness
 import BeyondTransformerEdvm.MconeAutonomousSearchAndRepulsionSoundness
+import BeyondTransformerEdvm.TiledOnlineAttentionAndSmpDecodeLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

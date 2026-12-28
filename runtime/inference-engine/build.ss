@@ -26,6 +26,8 @@
         "ssm-cot-clean-checkpoint"
         "model-formats"
         "batch-smp-pool"
+        "tiled-online-attention"
+        "tiled-causal-gqa-chunk"
         "batch-causal-prefill"
         "batch-causal-ssm"
         "batch-gqa-attention"

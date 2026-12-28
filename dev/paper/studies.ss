@@ -182,7 +182,10 @@
             "kbd_f1_unsealed_or_dred_blind_scatter_gather_admits_zombie_refuted"
             "fcg1_bucket1_mac_five_gate_byzantine_firewall_and_worst_tail_quiescent_pareto"
             "fcg_f1_naive_min_or_unfiltered_aggregation_spoofed_by_byzantine_clock_refuted"
-            "kbd_fcg4_selective_bitplane_dma_and_gossip_recertification_discharges_one_of_five"))
+            "kbd_fcg4_selective_bitplane_dma_and_gossip_recertification_discharges_one_of_five")
+          (lean-proof "BeyondTransformerEdvm/TiledOnlineAttentionAndSmpDecodeLaw"
+            "toa1_block_tiled_saves_kv_reads_and_bounds_scratch" "skv1_splitk_partition_complete"
+            "smp_m1_unified_decode_saturates_cores_with_zero_alloc" "tiled_smp_selective_recertification"))
         (list
           (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
           (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -206,7 +209,8 @@
           (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest")
           (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest")
           (quint-model "beyond_transformer_causal_bitplane_counter_pareto_spec" "positiveBeyondTransformerCausalBitplaneCounterParetoLifecycleTest")
-          (quint-model "beyond_transformer_kernel_bitplane_federated_counter_spec" "positiveBeyondTransformerKernelBitplaneFederatedCounterLifecycleTest"))
+          (quint-model "beyond_transformer_kernel_bitplane_federated_counter_spec" "positiveBeyondTransformerKernelBitplaneFederatedCounterLifecycleTest")
+          (quint-model "beyond_transformer_tiled_attention_and_smp_decode_spec" "runTiledAttentionAndSmpM1Lifecycle"))
         (list
           (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
           (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
@@ -241,7 +245,7 @@
          "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
          "reasoning/temporal-causality/think-convergence-governor.ss" "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"
          "runtime/inference-engine/block-isolated-kv-attention.ss" "runtime/inference-engine/virtual-prefix-cot-align.ss"
-         "runtime/inference-engine/ssm-cot-clean-checkpoint.ss" "runtime/inference-engine/batch-causal-prefill.ss" "runtime/inference-engine/batch-causal-ssm.ss"
+         "runtime/inference-engine/ssm-cot-clean-checkpoint.ss" "runtime/inference-engine/tiled-online-attention.ss" "runtime/inference-engine/tiled-causal-gqa-chunk.ss" "runtime/inference-engine/batch-causal-prefill.ss" "runtime/inference-engine/batch-causal-ssm.ss"
          "runtime/residency/features/kv-disk-store/cot-span-sidecar.ss"
          "server/epistemic-plane/think-convergence-plane.ss" "server/epistemic-plane/cot-virtual-prefix-plane.ss"
          "kernel/bitplane-dma/objects.ss" "kernel/bitplane-dma/interface.ss"

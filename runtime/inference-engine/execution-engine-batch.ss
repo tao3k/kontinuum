@@ -9,6 +9,7 @@
 
 (import :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
+        :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
         :tao3k/kontinuum/runtime/inference-engine/batch-layer-major
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
@@ -332,10 +333,12 @@
             pend)
           (if (not has-dup?)
             (let-values (((causal-ok? same-seq?) (batch-rows-causal-chunk-admissible? rows pend)))
-              (if (and (fx> m 1) (not cap?) (fx> sl-e sl-s)
+              (if (and (fx>= m 1) (not cap?) (fx> sl-e sl-s)
                        (not (and (model-prop model 'loop-adapter #f) (> (model-loop-passes model) 1)))
                        causal-ok?)
                 (begin
+                  (when (fx= m 1)
+                    (record-smp-m1-wave!))
                   (when same-seq?
                     (set! (batch-context-causal-chunk-waves bc)
                       (fx+ (batch-context-causal-chunk-waves bc) 1)))

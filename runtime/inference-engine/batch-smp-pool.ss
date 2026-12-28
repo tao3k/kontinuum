@@ -388,7 +388,7 @@
 ;; Cache-line-aligned (`64B` = `16` `f32`) disjoint output-row-block SMP batch matvec:
 ;; each worker reads its disjoint output-row slice of `w` ONCE across all `m` batch inputs.
 (def (batch-dispatch-row-block-matvec! bc pool eff-w w w-off xbs-vec outs-vec m rows cols ser-cell)
-  (if (and (batch-smp-pool? pool) (fx>= eff-w 2) (fx>= rows 32))
+  (if (and (batch-smp-pool? pool) (fx>= eff-w 2) (fx>= rows 32) (>= (* rows cols m) 131072))
     (let ((n-shards (fxmin eff-w rows)))
       (batch-pool-dispatch! bc pool n-shards
         (lambda (k sc)

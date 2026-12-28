@@ -38,6 +38,7 @@
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
+        :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-engine-batch-admit?)
@@ -128,6 +129,8 @@
         batch-result-entropy-mbits
         batch-lm-head-skips
         batch-causal-chunk-waves
+        tiled-attn-telemetry-reset!
+        tiled-attn-telemetry-snapshot
         batch-spec-op-dispatches
         batch-looped-prelude-skips
         batch-l0-short-circuits
@@ -599,7 +602,7 @@
         (invoke-lazy-wave-hook-cap! model (engine-backend-name eng))
         n))))
 
-(def (engine-batch-exec! eng bc _det compute-logits)
+(def (engine-batch-exec! eng bc det compute-logits)
   (let ((est (%try-eng-st eng)))
     (if (or (not est) (not (batch-context? bc))
             (not (exec-residency-current-engine-batch-admit?)))
@@ -607,10 +610,11 @@
       (engine-with-pinned-plan!
         eng
         (lambda (plan)
-          (%exec-batch-with-pinned-plan! eng est plan bc compute-logits))
+          (parameterize ((current-splitk-online-sdpa-enabled? (and (fixnum? det) (fx= det 0))))
+            (%exec-batch-with-pinned-plan! eng est plan bc compute-logits)))
         -1))))
 
-(def (engine-batch-submit-async! eng bc _det compute-logits)
+(def (engine-batch-submit-async! eng bc det compute-logits)
   (let ((est (%try-eng-st eng)))
     (if (or (not est) (not (batch-context? bc))
             (not (exec-residency-current-engine-batch-admit?)))
@@ -628,7 +632,8 @@
               (begin
                 (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
                                              (engine-runtime-state-ts-async est) 1)
-                (let ((ran (%exec-batch-with-pinned-plan! eng est plan bc compute-logits)))
+                (let ((ran (parameterize ((current-splitk-online-sdpa-enabled? (and (fixnum? det) (fx= det 0))))
+                             (%exec-batch-with-pinned-plan! eng est plan bc compute-logits))))
                   (atomic-fxbox-set! rbox ran (memory-order release))
                   (atomic-fxbox-set! sbox 1 (memory-order release))
                   (set! committed? #t)

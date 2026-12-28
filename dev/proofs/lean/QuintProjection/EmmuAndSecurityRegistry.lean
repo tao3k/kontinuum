@@ -36,6 +36,7 @@ import QuintProjection.BeyondTransformerSsmCotAndDiskSpanSpec
 import QuintProjection.BeyondTransformerCausalPrefillAndThinkThroughputSpec
 import QuintProjection.BeyondTransformerCausalBitplaneCounterParetoSpec
 import QuintProjection.BeyondTransformerKernelBitplaneFederatedCounterSpec
+import QuintProjection.BeyondTransformerTiledAttentionAndSmpDecodeSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -203,6 +204,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_kernel_bitplane_federated_counter_spec.qnt"
       "beyond_transformer_kernel_bitplane_federated_counter_positive"
-      (fun _ => BeyondTransformerKernelBitplaneFederatedCounter.artifact) ]
+      (fun _ => BeyondTransformerKernelBitplaneFederatedCounter.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_tiled_attention_and_smp_decode_spec.qnt"
+      "beyond_transformer_tiled_attention_and_smp_decode_positive"
+      (fun _ => BeyondTransformerTiledAttentionAndSmpDecode.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

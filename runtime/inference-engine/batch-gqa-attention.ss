@@ -10,14 +10,18 @@
 ;;; GQA execution (`forward-row-layer-attn-and-ffn-norm!`), cleanly falling back
 ;;; for `m < 2`, MLA latent layers, and linear SSM layers.
 
-(import :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
+(import :tao3k/kontinuum/std/lease/emmu-slab-arena
+        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
+        :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-ssm
+        (only-in :tao3k/kontinuum/runtime/edvm/manifold-state seq-edvm-manifold)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
-                 axpy-f32! rmsnorm-f32!))
+                 axpy-f32! rmsnorm-f32! rope-neox-f32!))
 
 (export batch-layer-gqa-eligible?
         batch-exec-layer-attn-and-ffn-norm!)
@@ -25,7 +29,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def (batch-layer-gqa-eligible? model lw (m : :fixnum)) => :boolean
-  (and (fx>= m 2)
+  (and (fx>= m 1)
        (not (fx= (model-state-kind model) +state-mla-latent+))
        (not (fx= (layer-weights-kind lw) +layer-linear-ssm+))
        (f32vector? (layer-weights-wq lw))
@@ -94,32 +98,74 @@
           (lambda (p _sc)
             (let ((idx (vector-ref p-idxs p)))
               (rmsnorm-f32! (vector-ref hrows idx) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5))))
-        ;; Weight-shared 64B cache-line-aligned SMP output-row-block Q/K/V projections.
-        (batch-dispatch-row-block-matvec! bc pool eff-w wq 0 xb-v q-v m qdim hdim ser-mc)
-        (batch-dispatch-row-block-matvec! bc pool eff-w wk 0 xb-v k-v m kvdim hdim ser-mc)
-        (if k-eq-v
-          (batch-pool-dispatch! bc pool m
-            (lambda (p _sc)
-              (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
-                (let clp ((i 0))
-                  (when (##fx< i kvdim)
-                    (##f32vector-set! vp i (##f32vector-ref kp i))
-                    (clp (##fx+ i 1)))))))
-          (batch-dispatch-row-block-matvec! bc pool eff-w wv 0 xb-v v-v m kvdim hdim ser-mc))
+        ;; Single-barrier fused Q/K/V projection across `eff-w` cores (Amdahl work-floor).
+        (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc)
         ;; Disjoint per-sequence QK-Norm, V-Norm, RoPE, KV slab/EDVM SDPA -> `ao-v[p]`.
-        (batch-pool-dispatch! bc pool m
-          (lambda (p sc)
-            (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx))
-                   (rsc (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc))
-                   (ao  (vector-ref ao-v p)))
-              (let zlp ((i 0))
-                (when (##fx< i qdim)
-                  (##f32vector-set! ao i 0.0)
-                  (zlp (##fx+ i 1))))
-              (forward-row-gqa-core-from-qkv!
-                model lw l (batch-row-seq r) (batch-row-pos r)
-                (vector-ref q-v p) (vector-ref k-v p) (vector-ref v-v p) ao
-                nh nkv hd kvdim grp tpb kvdt sw acap rtheta rsc))))
+        ;; For `m == 1` non-EDVM interactive decode, run KV-head-parallel (`det=1`)
+        ;; or Split-KV parallel online decode (`det=0`) across `eff-w` P-cores!
+        (if (and (fx= m 1) (not (seq-edvm-manifold (batch-row-seq (vector-ref rows (vector-ref p-idxs 0))))))
+          (let* ((r      (vector-ref rows (vector-ref p-idxs 0)))
+                 (seq    (batch-row-seq r))
+                 (pos    (batch-row-pos r))
+                 (q      (vector-ref q-v 0))
+                 (k      (vector-ref k-v 0))
+                 (v      (vector-ref v-v 0))
+                 (ao     (vector-ref ao-v 0))
+                 (qn     (layer-weights-q-norm lw))
+                 (kn     (layer-weights-k-norm lw))
+                 (vn     (layer-weights-v-norm lw))
+                 (arena  (and (emmu-seq? seq) (emmu-seq-arena seq)))
+                 (sb     (kv-slot-bytes kvdim kvdt))
+                 (half-b (quotient sb 2))
+                 (lbase  (forward-layer-kv-offset model l))
+                 (t-lo   (if (and (fx> sw 0) (fx>= pos sw)) (fx+ (fx- pos sw) 1) 0))
+                 (t-len  (fx+ (fx- pos t-lo) 1)))
+            (let zlp ((i 0)) (when (##fx< i qdim) (##f32vector-set! ao i 0.0) (zlp (##fx+ i 1))))
+            (let hlp ((h 0))
+              (when (fx< h nh)
+                (let ((off (fx* h hd)))
+                  (when (and qn (fx>= (f32vector-length qn) hd)) (rmsnorm-f32! q off qn 0 q off hd 1e-5))
+                  (rope-neox-f32! q off q off hd pos rtheta))
+                (hlp (fx+ h 1))))
+            (let klp ((h 0))
+              (when (fx< h nkv)
+                (let ((off (fx* h hd)))
+                  (when (and kn (fx>= (f32vector-length kn) hd)) (rmsnorm-f32! k off kn 0 k off hd 1e-5))
+                  (when (and vn (fx>= (f32vector-length vn) hd)) (rmsnorm-f32! v off vn 0 v off hd 1e-5))
+                  (rope-neox-f32! k off k off hd pos rtheta))
+                (klp (fx+ h 1))))
+            (when (and arena (fx> sb 0))
+              (let* ((bi  (fxquotient pos tpb))
+                     (si  (fxmodulo pos tpb))
+                     (bid (forward-ensure-seq-blocks! seq bi))
+                     (bpb (emmu-slab-arena-bytes-per-block arena))
+                     (buf (forward-row-scratch-ensure-blk! ser-sc bpb))
+                     (off (fx+ lbase (fx* si sb))))
+                (emmu-slab-read-bytes! arena bid buf 0 bpb)
+                (when (fx<= (fx+ off sb) bpb)
+                  (forward-encode-vec-into! k 0 buf off kvdim kvdt)
+                  (forward-encode-vec-into! v 0 buf (fx+ off half-b) kvdim kvdt)
+                  (emmu-slab-write-bytes! arena bid buf 0 bpb))))
+            (if (current-splitk-online-sdpa-enabled?)
+              (tiled-splitk-online-sdpa!
+                bc pool eff-w arena seq pos t-lo t-len lbase sb half-b tpb kvdim kvdt
+                nh nkv hd grp acap q k v ao ser-sc)
+              (tiled-headpar-online-sdpa!
+                bc pool eff-w arena seq pos t-lo t-len lbase sb half-b tpb kvdim kvdt
+                nh nkv hd grp acap q k v ao ser-sc)))
+          (batch-pool-dispatch! bc pool m
+            (lambda (p sc)
+              (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx))
+                     (rsc (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc))
+                     (ao  (vector-ref ao-v p)))
+                (let zlp ((i 0))
+                  (when (##fx< i qdim)
+                    (##f32vector-set! ao i 0.0)
+                    (zlp (##fx+ i 1))))
+                (forward-row-gqa-core-from-qkv!
+                  model lw l (batch-row-seq r) (batch-row-pos r)
+                  (vector-ref q-v p) (vector-ref k-v p) (vector-ref v-v p) ao
+                  nh nkv hd kvdim grp tpb kvdt sw acap rtheta rsc)))))
         ;; Weight-shared 64B cache-line-aligned SMP output-row-block `wo` projection.
         (batch-dispatch-row-block-matvec! bc pool eff-w wo 0 ao-v xb2-v m hdim qdim ser-mc)
         ;; Post-Attn norm + residual add + FFN RMSNorm in parallel across all `m` disjoint rows.

@@ -113,7 +113,7 @@
                     (check chk-f1 => ref-f1)
                     ;; Structural proof: layer-major causal chunks fired + 31/32 LM-Head elided!
                     (check (batch-causal-chunk-waves bc-c) => 2)
-                    (check (batch-layer-major-waves bc-c) => 2)
+                    (check (batch-layer-major-waves bc-c) => 3)
                     (check (batch-lm-head-skips bc-c) => 31)
                     ;; Zero-wave entropy: -1 on skipped row, [0..1000] on evaluated rows!
                     (check ent-sk => -1)
@@ -169,7 +169,7 @@
                     (check chk-t1 => ref-t1)
                     (check chk-f1 => ref-f1)
                     (check (batch-causal-chunk-waves bc-c) => 1)
-                    (check (batch-layer-major-waves bc-c) => 1)
+                    (check (batch-layer-major-waves bc-c) => 2)
                     (check (batch-lm-head-skips bc-c) => 23)
                     (check (and (fx>= ent0 0) (fx<= ent0 1000)) => #t)))))))
         (emmu-seq-release-all! seq-s)

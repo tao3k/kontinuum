@@ -14,6 +14,7 @@
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
+        :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
         :tao3k/kontinuum/runtime/inference-engine/batch-gqa-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-moe-row-shard
@@ -502,13 +503,11 @@
                       (let clp ((k 0)) (when (##fx< k hdim) (##f32vector-set! ob k 0.0) (clp (##fx+ k 1)))))
                     (zlp (fx+ p 1))))
                 (if (fx<= nexp 0)
-                  (if (and (fx>= m 2) (fx> ffnd 0) (f32vector? (layer-weights-w-gate lw))
+                  (if (and (fx>= m 1) (fx> ffnd 0) (f32vector? (layer-weights-w-gate lw))
                            (f32vector? (layer-weights-w-up lw)) (f32vector? (layer-weights-w-down lw)))
                     (begin
-                      (batch-dispatch-row-block-matvec!
-                        bc pool eff-w (layer-weights-w-gate lw) 0 xb-v ff-gv m ffnd hdim ser-mc)
-                      (batch-dispatch-row-block-matvec!
-                        bc pool eff-w (layer-weights-w-up lw) 0 xb-v ff-uv m ffnd hdim ser-mc)
+                      (batch-dispatch-fused-gate-up!
+                        bc pool eff-w (layer-weights-w-gate lw) (layer-weights-w-up lw) xb-v ff-gv ff-uv m ffnd hdim ser-mc)
                       (batch-pool-dispatch! bc pool m
                         (lambda (p _sc)
                           (act-fn (vector-ref ff-gv p) (vector-ref ff-uv p) (vector-ref ff-av p) ffnd)))
@@ -527,10 +526,9 @@
                         (grp-rows   (##vector-ref gb 6))
                         (grp-outs   (##vector-ref gb 7))
                         (n-grps     0))
-                    ;; Weight-shared MoE router projection across all `m` rows in 1 pass.
-                    (if (fx>= m 2)
-                      (matvec-batch-f32! (layer-weights-moe-router lw) xb-v rlog-v m nexp hdim ser-mc)
-                      (matvec-f32! (layer-weights-moe-router lw) (vector-ref xb-v 0) (vector-ref rlog-v 0) nexp hdim))
+                    ;; Weight-shared MoE router projection across all `m >= 1` rows (`eff-w`-core when `nexp >= 32`).
+                    (batch-dispatch-row-block-matvec!
+                      bc pool eff-w (layer-weights-moe-router lw) 0 xb-v rlog-v m nexp hdim ser-mc)
                     ;; Deterministic main-thread routing & flat zero-GC grouping across rows.
                     (let rlp ((p 0))
                       (when (fx< p m)
@@ -631,10 +629,9 @@
                         (let ((wsg (layer-weights-moe-sh-gate lw))
                               (wsu (layer-weights-moe-sh-up lw))
                               (wsd (layer-weights-moe-sh-down lw)))
-                          (if (fx>= m 2)
+                          (if (fx>= m 1)
                             (begin
-                              (batch-dispatch-row-block-matvec! bc pool eff-w wsg 0 xb-v ff-gv m shd hdim ser-mc)
-                              (batch-dispatch-row-block-matvec! bc pool eff-w wsu 0 xb-v ff-uv m shd hdim ser-mc)
+                              (batch-dispatch-fused-gate-up! bc pool eff-w wsg wsu xb-v ff-gv ff-uv m shd hdim ser-mc)
                               (batch-pool-dispatch! bc pool m
                                 (lambda (p _sc)
                                   (act-fn (vector-ref ff-gv p) (vector-ref ff-uv p) (vector-ref ff-av p) shd)))
@@ -697,7 +694,7 @@
                   (lm-head (model-prop model 'lm-head #f))
                   (rms-fin (model-prop model 'rms-final #f))
                   (fcap    (model-final-logit-softcap model)))
-              (if (and par-lm? (fx>= n-eval 2) (f32vector? lm-head) (f32vector? rms-fin) (fx> vsz 0))
+              (if (and par-lm? (fx>= n-eval 1) (f32vector? lm-head) (f32vector? rms-fin) (fx> vsz 0))
                 (let ((ev-xb (make-vector n-eval #f))
                       (ev-lo (make-vector n-eval #f)))
                   (batch-pool-dispatch! bc pool n-eval
