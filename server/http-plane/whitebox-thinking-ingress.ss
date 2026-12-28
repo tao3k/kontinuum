@@ -171,6 +171,7 @@
        mcone-forest-promote-fn: (mcone-forest-promote-fn #f)
        mcone-beam-rollout-fn: (mcone-beam-rollout-fn #f)
        mcone-autonomous-search-fn: (mcone-auto-fn #f)
+       mcone-zero-seed-search-fn: (mcone-zs-fn #f)
        repulsion-fn: (repel-fn #f))
   (let ((pl (%whitebox-payload req-obj)))
     (if (not pl)
@@ -320,6 +321,10 @@
           (handle-http-mcone-autonomous-search!
             pl meta sess mcone-auto-fn (lambda () (%wti-tel! 6 1))))
 
+         ((string=? act "mcone_zero_seed_search")
+          (handle-http-mcone-zero-seed-search!
+            pl meta sess mcone-zs-fn (lambda () (%wti-tel! 6 1))))
+
          (else
           (%put*! meta '(("admitted" . #f) ("reason" . "unknown_action")))
           (values #f "" "unknown_action" 0 0 0 meta)))))))
@@ -337,6 +342,7 @@
        mcone-forest-promote-fn: (mcone-forest-promote-fn #f)
        mcone-beam-rollout-fn: (mcone-beam-rollout-fn #f)
        mcone-autonomous-search-fn: (mcone-auto-fn #f)
+       mcone-zero-seed-search-fn: (mcone-zs-fn #f)
        repulsion-fn: (repel-fn #f)
        begin-sse-fn: (begin-sse-fn : :procedure := begin-sse-stream!)
        write-json-fn: (write-json-fn : :procedure := write-json-response!))
@@ -353,6 +359,7 @@
                       mcone-forest-promote-fn: mcone-forest-promote-fn
                       mcone-beam-rollout-fn: mcone-beam-rollout-fn
                       mcone-autonomous-search-fn: mcone-auto-fn
+                      mcone-zero-seed-search-fn: mcone-zs-fn
                       repulsion-fn: repel-fn)))
         (if (or (not handled?) (and zero-gpu-only? (fx> wakes 0)))
           #f

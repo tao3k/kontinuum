@@ -13,6 +13,8 @@
         "mcone-tree-promotion"
         "mcone-beam-rollout"
         "mcone-autonomous-search"
+        "mcone-multi-root-plan"
+        "mcone-zero-seed-frontier"
         "dsl-primitives"
         "dsl"
         "chat-templates"

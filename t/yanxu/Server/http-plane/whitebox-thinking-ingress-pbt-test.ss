@@ -487,4 +487,72 @@
           (check finr => "mcone_autonomous_search_rolled_back")
           (check (hash-ref mr "admitted") => #f)
           (check (hash-ref mr "rolled_back") => #t)
-          (check (hash-ref mr "final_pos") => 25))))))
+          (check (hash-ref mr "final_pos") => 25))))
+
+    (test-case "HTTP mcone_zero_seed_search drives zero-seed multi-root frontier forwarding and atomic rollback"
+      ;; 1. Admitted warm-entry 2-round zero-seed search (0 seed waves, 8/8 roots, 0 prompt bloat)
+      (let ((zs-req (hash ("session_id" "sess-zseed-search")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_zero_seed_search")
+                                  ("rounds" 2)
+                                  ("beam_width" 8)
+                                  ("max_repulsions" 2)
+                                  ("repulsion_alpha" 1.5)
+                                  ("allow_warm_entry" #t)
+                                  ("unit_wave_ms" 20.17))))))
+        (let-values (((h txt fin w r _s m)
+                      (execute-http-whitebox-thinking-request!
+                        zs-req
+                        mcone-zero-seed-search-fn:
+                          (lambda (nr bw mrep alpha awarm?)
+                            (check nr => 2)
+                            (check bw => 8)
+                            (check mrep => 2)
+                            (check alpha => 1.5)
+                            (check awarm? => #t)
+                            (values 0 2 2 #t 0 0 0 23 25 2 '(198 8160) 579 0 0 #f
+                                    '("lean-zs-r0" "lean-zs-r1")
+                                    (list (hash ("round" 0) ("seed_waves" 0))
+                                          (hash ("round" 1) ("seed_waves" 0)))
+                                    108.0)))))
+          (check h => #t)
+          (check txt => "579")
+          (check fin => "mcone_zero_seed_search_ok")
+          (check w => 2)
+          (check r => 0)
+          (check (hash-ref m "admitted") => #t)
+          (check (hash-ref m "zero_seed_multi_root") => #t)
+          (check (hash-ref m "warm_entry") => #t)
+          (check (hash-ref m "total_seed_waves") => 0)
+          (check (hash-ref m "forwarded_seed_waves") => 0)
+          (check (hash-ref m "added_prompt_tokens") => 0)
+          (check (hash-ref m "lockstep_monotonic") => #t)
+          (check (length (hash-ref m "digest_chain")) => 2)))
+      ;; 2. Fail-closed parameter rejection (beam_width < 2)
+      (let ((bad-req (hash ("session_id" "sess-zseed-bad")
+                           ("whitebox_thinking"
+                             (hash ("action" "mcone_zero_seed_search")
+                                   ("rounds" 2) ("beam_width" 1))))))
+        (let-values (((hb _tb finb wb _rb _sb mb)
+                      (execute-http-whitebox-thinking-request! bad-req)))
+          (check hb => #t)
+          (check finb => "invalid_zero_seed_search_params")
+          (check wb => 0)
+          (check (hash-ref mb "admitted") => #f)))
+      ;; 3. Fail-closed rollback when a round fails certification
+      (let ((rb-req (hash ("session_id" "sess-zseed-rb")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_zero_seed_search")
+                                  ("rounds" 2) ("beam_width" 8))))))
+        (let-values (((hr _tr finr _wr _rr _sr mr)
+                      (execute-http-whitebox-thinking-request!
+                        rb-req
+                        mcone-zero-seed-search-fn:
+                          (lambda (_nr _bw _mr _a _w)
+                            (values -7 1 1 #t 0 0 0 23 24 1 '(198) 8160 0 0 #t
+                                    '("lean-zs-r0") '() 55.0)))))
+          (check hr => #t)
+          (check finr => "mcone_zero_seed_search_rolled_back")
+          (check (hash-ref mr "admitted") => #f)
+          (check (hash-ref mr "rolled_back") => #t)
+          (check (hash-ref mr "final_pos") => 24))))))
