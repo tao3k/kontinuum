@@ -232,7 +232,8 @@
        active-tenant:     (tenant : :string := "tenant_primary")
        unfold-budget:     (budget : :fixnum := 1600)
        ontology-contract: (ont-opt : :t := #f)
-       extra-records:     (extras : :list := '()))
+       extra-records:     (extras : :list := '())
+       query-text:        (qtext : :string := ""))
   (let* ((st     (%ensure-state sys))
          (dstore (ics-blind-memory-state-dred-store st)))
     (let-values (((f-recs _f-tombs f-edges)
@@ -252,7 +253,8 @@
         block-name: bname
         active-tenant: tenant
         unfold-budget: budget
-        ontology-contract: ont-opt))))
+        ontology-contract: ont-opt
+        query-text: qtext))))
 
 ;; ============================================================================
 ;; 3. Official Comparative Baselines (`In-Context` & `No-Retrieval`)

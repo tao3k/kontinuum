@@ -24,6 +24,7 @@
                  org-apply-edits)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-extract-multilingual-atoms
                  epistemic-estimate-calibrated-bpe-tokens
                  epistemic-truncate-to-calibrated-bpe)
         (only-in "../../causal-mvcc-ascent.ss"
@@ -33,7 +34,8 @@
                  ics-ascent-fact-dred-receipt-tombstoned-entities)
         "./open-ontology-gql-contract.ss"
         "./org-babel-gql-eval.ss"
-        "./epistemic-dred-ledger.ss")
+        "./epistemic-dred-ledger.ss"
+        (prefix-in "./memory-math-kernel.ss" math.))
 
 (export
   EpistemicDredUnfoldBridge.
@@ -167,32 +169,66 @@
             tombs
             (ics-blind-dred-store-dep-edges st))))
 
-;;; Non-Vacuous Budget-Conserving Row Packer (`Theorem 151c`):
-;;; Never silently drops an oversized matched row to `()`; whenever `remaining >= 48`,
-;;; truncates the row's payload (`caddr r`) cleanly to fit strictly within `budget`.
-(def (%pack-rows-within-budget (rows : :list) (budget : :fixnum))
-  (let lp ((xs rows) (used 0) (acc '()))
-    (if (null? xs)
-      (values (reverse acc) used)
-      (let* ((r    (car xs))
-             (line (string-join (map (lambda (x) (if (string? x) x "")) r) " | "))
-             (cost (max 1 (epistemic-estimate-calibrated-bpe-tokens line)))
-             (rem  (fx- budget used)))
-        (cond
-          ((fx<= (fx+ used cost) budget)
-           (lp (cdr xs) (fx+ used cost) (cons r acc)))
-          ((and (fx>= rem 48) (fx>= (length r) 4) (string? (caddr r)))
-           (let* ((meta-cost (max 8 (epistemic-estimate-calibrated-bpe-tokens
-                                      (string-append (car r) " | " (cadr r) " | " (cadddr r)))))
-                  (val-cap   (max 24 (fx- rem meta-cost))))
-             (let-values (((clipped _rb _fb)
-                           (epistemic-truncate-to-calibrated-bpe (caddr r) val-cap)))
-               (let* ((nr    (list (car r) (cadr r) clipped (cadddr r)))
-                      (nline (string-join nr " | "))
-                      (ncost (min rem (max 1 (epistemic-estimate-calibrated-bpe-tokens nline)))))
-                 (lp (cdr xs) (fx+ used ncost) (cons nr acc))))))
-          (else
-           (lp (cdr xs) used acc)))))))
+;;; Query-centered Optimal Information-Density Row Packer (`Theorems 151c, 154b`):
+;;; Never silently drops an oversized matched row to `()`; when `query-text` is
+;;; supplied and a row exceeds `rem`, selects the globally optimal Shannon-IDF
+;;; contiguous line window via `ics-optimal-density-window-select` (`O(L)` two-pointer)
+;;; strictly within `val-cap`, keeping the row's 1st metadata line anchored!
+(def (%build-query-idf-ht (qtext : :string))
+  (if (or (not (string? qtext)) (fx= (string-length (string-trim qtext)) 0))
+    #f
+    (let ((ht (make-hash-table)))
+      (for-each
+        (lambda (a)
+          (hash-put! ht a (fx+ 24 (min 40 (fx* (string-length a) 3)))))
+        (epistemic-extract-multilingual-atoms qtext min-len: 3))
+      ht)))
+
+(def (%slice-row-payload-optimal (payload : :string) (val-cap : :fixnum) (q-idf : :t)) => :string
+  (if (not (hash-table? q-idf))
+    (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe payload val-cap)))
+      clipped)
+    (let ((lns (filter (lambda (ln) (fx> (string-length (string-trim ln)) 0))
+                       (string-split payload #\newline))))
+      (if (fx<= (length lns) 2)
+        (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe payload val-cap)))
+          clipped)
+        (let* ((hdr     (car lns))
+               (body    (cdr lns))
+               (hdr-bpe (min (max 12 (fxquotient val-cap 3))
+                             (max 4 (epistemic-estimate-calibrated-bpe-tokens hdr))))
+               (rem-cap (max 24 (fx- val-cap hdr-bpe))))
+          (let-values (((sel-lns _bl _br _bv _bc)
+                        (math.optimal-density-window-select body rem-cap idf-table: q-idf)))
+            (let ((assembled (if (pair? sel-lns)
+                               (string-append hdr "\n" (string-join sel-lns "\n"))
+                               hdr)))
+              (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe assembled val-cap)))
+                clipped))))))))
+
+(def (%pack-rows-within-budget (rows : :list) (budget : :fixnum) (qtext : :string := ""))
+  (let ((q-idf (%build-query-idf-ht qtext)))
+    (let lp ((xs rows) (used 0) (acc '()))
+      (if (null? xs)
+        (values (reverse acc) used)
+        (let* ((r    (car xs))
+               (line (string-join (map (lambda (x) (if (string? x) x "")) r) " | "))
+               (cost (max 1 (epistemic-estimate-calibrated-bpe-tokens line)))
+               (rem  (fx- budget used)))
+          (cond
+            ((fx<= (fx+ used cost) budget)
+             (lp (cdr xs) (fx+ used cost) (cons r acc)))
+            ((and (fx>= rem 48) (fx>= (length r) 4) (string? (caddr r)))
+             (let* ((meta-cost (max 8 (epistemic-estimate-calibrated-bpe-tokens
+                                        (string-append (car r) " | " (cadr r) " | " (cadddr r)))))
+                    (val-cap   (max 24 (fx- rem meta-cost)))
+                    (clipped   (%slice-row-payload-optimal (caddr r) val-cap q-idf))
+                    (nr        (list (car r) (cadr r) clipped (cadddr r)))
+                    (nline     (string-join nr " | "))
+                    (ncost     (min rem (max 1 (epistemic-estimate-calibrated-bpe-tokens nline)))))
+               (lp (cdr xs) (fx+ used ncost) (cons nr acc))))
+            (else
+             (lp (cdr xs) used acc))))))))
 
 ;;; Generic prefix-conserving Stratum-2 GQL `MATCH ... RETURN` unfold engine
 ;;; over ANY canonical 5-tuple record stream (DReD stores, LME-V2 trajectory
@@ -206,7 +242,8 @@
        block-name:        (bname : :string := "gql_match_unfold")
        active-tenant:     (tenant : :string := "tenant_primary")
        unfold-budget:     (budget : :fixnum := 1200)
-       ontology-contract: (ont-opt : :t := #f))
+       ontology-contract: (ont-opt : :t := #f)
+       query-text:        (qtext : :string := ""))
   (let* ((pfx-len   (string-length base-context-org))
          (pfx-hash0 (c4-fnv1a-64-string base-context-org)))
     (let-values (((_eval-doc mrec)
@@ -219,7 +256,8 @@
       (let-values (((bounded-rows used-toks)
                     (%pack-rows-within-budget
                       (ics-gql-match-unfold-receipt-matched-rows mrec)
-                      budget)))
+                      budget
+                      qtext)))
         (let* ((bounded-doc (ics-org-babel-attach-results-to-org query-org bname bounded-rows))
                (closure-hdr (string-append
                               "UNFOLD_COMPLETE (FINAL TURN — DO NOT EMIT ANOTHER GQL BLOCK):\n"
@@ -235,9 +273,15 @@
                               (substring updated-org 0 pfx-len)
                               ""))
                (pfx-hash1   (c4-fnv1a-64-string pfx-after))
-               (conserved?  (and (= pfx-hash0 pfx-hash1)
-                                 (string=? pfx-after base-context-org)))
                (bud-ok?     (fx<= used-toks budget))
+               (math-cert   (math.certify-memory-envelope
+                              base-context-org pfx-after
+                              waterfill-ok?: #t
+                              window-ok?: bud-ok?
+                              gql-ast-ok?: (null? (ics-gql-match-unfold-receipt-diagnostics mrec))
+                              isolation-ok?: #t))
+               (conserved?  (and (= pfx-hash0 pfx-hash1)
+                                 (math.memory-math-certificate-prefix-conserved? math-cert)))
                (u-ids       (map cadr bounded-rows)))
           (values updated-org
                   (make-ics-dred-gql-unfold-context-receipt
@@ -247,9 +291,11 @@
                     (ics-gql-match-unfold-receipt-foreign-tenant-denied mrec)
                     used-toks budget bud-ok?
                     (ics-gql-match-unfold-receipt-diagnostics mrec)
-                    (if (and conserved? bud-ok?)
-                      "theorem-138-emuu-kv-prefix-conserving-gql-unfold-verified"
-                      "gql-unfold-prefix-or-budget-violation"))))))))
+                    (if (and conserved? bud-ok? (math.memory-math-certificate-certified? math-cert))
+                      "theorem-138-155-certified-gql-unfold-verified"
+                      (if (and conserved? bud-ok?)
+                        "theorem-138-emuu-kv-prefix-conserving-gql-unfold-verified"
+                        "gql-unfold-prefix-or-budget-violation")))))))))
 
 ;;; Evaluates a model-authored Org-Babel `MATCH ... RETURN` query (`query-org`)
 ;;; against `st` under `active-tenant` & optional `ontology-contract`, packs
@@ -265,7 +311,8 @@
        active-tenant:     (tenant : :string := "tenant_primary")
        unfold-budget:     (budget : :fixnum := 1200)
        ontology-contract: (ont-opt : :t := #f)
-       extra-records:     (extras : :list := '()))
+       extra-records:     (extras : :list := '())
+       query-text:        (qtext : :string := ""))
   (let-values (((records tombs dep-edges)
                 (ics-dred-store->unfold-records st tenant: tenant extra-records: extras)))
     (ics-eval-gql-match-unfold-records-into-context
@@ -273,4 +320,5 @@
       block-name: bname
       active-tenant: tenant
       unfold-budget: budget
-      ontology-contract: ont-opt)))
+      ontology-contract: ont-opt
+      query-text: qtext)))

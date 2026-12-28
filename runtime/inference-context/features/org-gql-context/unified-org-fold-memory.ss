@@ -18,7 +18,8 @@
                  closed-world-premise-receipt-verdict
                  closed-world-premise-receipt-missing-witnesses)
         "./star-causal-org-kv-projector.ss"
-        "./epistemic-dred-org-renderer.ss")
+        "./epistemic-dred-org-renderer.ss"
+        (prefix-in "./memory-math-kernel.ss" math.))
 
 (export
   UnifiedOrgFoldMemory.
@@ -296,7 +297,8 @@
                                        (fx>= (fx* (cdar xs) 100) (fx* top1-sc-all 50)))
                                  (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))
                                  (reverse acc)))))
-                    (seed-docs (make-hash-table)))
+                    (seed-docs (make-hash-table))
+                    (dep-ht    (make-hash-table)))
                 (for-each
                   (lambda (sk)
                     (let ((s (hash-ref sht sk #f)))
@@ -306,6 +308,7 @@
                   (lambda (sk)
                     (let* ((seed-sec (hash-ref sht sk #f))
                            (seed-doc (and seed-sec (hash-ref dht (ics-org-fold-section-doc-id seed-sec) #f)))
+                           (seed-did (and seed-doc (ics-org-fold-document-doc-id seed-doc)))
                            (seed-ts  (if seed-doc (ics-org-fold-document-timestamp seed-doc) 0))
                            (atoms    (hash-ref saht sk '()))
                            (rares    (c4-stable-sort
@@ -329,11 +332,30 @@
                                     (when (and nd ndoc (not (hash-key? seed-docs nd)))
                                       (let* ((later? (> (ics-org-fold-document-timestamp ndoc) seed-ts))
                                              (eff-w  (if later? (fx* rw 2) (fxquotient rw 2))))
+                                        (when (and later? seed-did)
+                                          (let ((ps (hash-ref dep-ht nd '())))
+                                            (unless (member seed-did ps)
+                                              (hash-put! dep-ht nd (cons seed-did ps)))))
                                         (hash-put! hop1-bonus nbr-sk
                                           (fx+ eff-w (hash-ref hop1-bonus nbr-sk 0))))))))
                               (hash-ref inv ra '()))))
                         top-r)))
-                  seeds)))
+                  seeds)
+                ;; Theorem 155: Certified transitive causal impact cone
+                (when (fx> (hash-length dep-ht) 0)
+                  (let* ((s-dids  (hash-keys seed-docs))
+                         (d-alist (append (map list s-dids)
+                                          (map (lambda (kv) (cons (car kv) (cdr kv))) (hash->list dep-ht)))))
+                    (let-values (((impacted _nat?) (math.causal-impact-cone s-dids d-alist)))
+                      (for-each
+                        (lambda (idid)
+                          (unless (hash-key? seed-docs idid)
+                            (let ((idoc (hash-ref dht idid #f)))
+                              (when (and idoc (pair? (ics-org-fold-document-sections idoc)))
+                                (let ((sk0 (%sec-key idid (ics-org-fold-section-sec-idx
+                                                            (car (ics-org-fold-document-sections idoc))))))
+                                  (hash-put! hop1-bonus sk0 (fx+ 24 (hash-ref hop1-bonus sk0 0))))))))
+                        impacted))))))
             ;; Partition slots: `direct-slots` from Set D FIRST, then `hop1-slots` from Set T!
             (let* ((hop1-secs
                     (let ((xs '()))
@@ -582,14 +604,7 @@
               (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe assembled max-bpe)))
                 clipped))))))))
 
-;; 5. Unified Query Projector & Full Lossless GQL Unfold Record Export
-
-;;; Projects the unified L0/L1/L2 Org-Fold store into a Star-Causal Org Envelope
-;;; (`Stratum-0` Anchor + `Stratum-1` Folded L0 Directory + `Stratum-2` Consolidated
-;;; L1 Outlines & L2 Leaves + optional DReD overlay + Corpus-Wide Closed-World audit).
-;;; Consolidates Stratum-2 into 2 clean Org sections (eliminating ~520 tokens of
-;;; redundant `:PROPERTIES:` drawers AND cutting CPU + GPU prefill latency ~4-5x!)
-;;; while calibrating `stratum2-cap-bpe` to stay strictly inside Gemma 4's SWA ring!
+;; 5. Unified Query Projector & Lossless GQL Unfold Export
 (def (ics-unified-org-fold-query
        (st : ics-unified-org-fold-store)
        (question : :string)
@@ -597,7 +612,7 @@
        top-docs:         (top-d : :fixnum := 4)
        top-secs:         (top-s : :fixnum := 5)
        l0-cap-bpe:       (l0-cap : :fixnum := 520)
-       stratum2-cap-bpe: (s2-cap : :fixnum := 540)
+       stratum2-cap-bpe: (s2-cap : :fixnum := 640)
        dred-ctx-opt:     (dred-ctx : :t := #f)
        scrub-secrets:    (secrets : :list := '()))
   (let* ((eff-bud (max 1000 (min (:- budget :fixnum) 8000)))
@@ -642,13 +657,10 @@
                                                  (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
                                   900 '()))
                           '()))
-               ;; Consolidate Stratum-2 cleanly into 2 Org sections (`l1_matched_outlines`
-               ;; + `l2_matched_evidence`, only ~76 BPE drawer overhead total!) so ~85% of
-               ;; uncached Stratum-2 tokens go directly to lossless evidence and `lcp_prefill`
-               ;; stays ~4-5s/query (~550-650 real Gemma 4 tokens, strictly < 1024 SWA)!
-               (var-bud (max 380 (fx- (min s2-cap (max 440 (fx- eff-bud (fx+ l0-used 140)))) 76)))
-               (l1-bud  (min 90 (fxquotient (fx* var-bud 18) 100)))
-               (l2-bud  (max 320 (fx- var-bud l1-bud)))
+               ;; Consolidate Stratum-2 into 2 Org sections (`l1_matched_outlines` + `l2_matched_evidence`)
+               (var-bud (max 420 (fx- (min s2-cap (max 480 (fx- eff-bud (fx+ l0-used 120)))) 76)))
+               (l1-bud  (min 96 (fxquotient (fx* var-bud 16) 100)))
+               (l2-bud  (max 340 (fx- var-bud l1-bud)))
                (n-docs  (max 1 (length chron-docs)))
                (per-l1  (max 36 (fxquotient l1-bud n-docs)))
                (l1-secs
@@ -666,52 +678,41 @@
                             (string-join (reverse blocks) "\n---\n")
                             50 '()))
                     '())))
-               ;; Allocate L2 budget strictly in **relevance-score order** (highest-scoring
-               ;; section gets generous unclipped budget first!), THEN emit the selected
-               ;; bodies in **chronological `(doc.timestamp, sec.sec-idx)` order** for
-               ;; temporal causality!
+               ;; Theorem 154a: Water-Filling Min-Floor Allocation guarantees non-starvation
+               ;; (`alloc_i >= floor`, `sum <= l2-bud`), then emits leaves chronologically!
                (scored-ds
                 (filter (lambda (t) (and (car t) (cadr t)))
                         (map (lambda (pr)
                                (let* ((sec (hash-ref sht (car pr) #f))
                                       (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
-                                 (list doc sec (cdr pr))))
+                                 (list doc sec (max 1 (cdr pr)))))
                              ranked-secs)))
-               (n-secs  (max 1 (length scored-ds)))
-               (tot-sc  (max 1 (apply + 0 (map caddr scored-ds))))
                (chron-secs (map (lambda (t) (cons (car t) (cadr t))) scored-ds))
                (l2-secs
-                (let ((rendered '()) (rem-bpe l2-bud) (rem-sc tot-sc))
-                  (for-each
-                    (lambda (t)
-                      (let* ((doc   (car t))
-                             (sec   (cadr t))
-                             (sc    (max 1 (caddr t)))
-                             (prop  (fxquotient (fx* rem-bpe sc) (max 1 rem-sc)))
-                             (share (min rem-bpe (max 72 prop)))
-                             (body  (%select-l2-section-body doc sec idf-ht phrases (max 48 share)))
-                             (used  (max 12 (epistemic-estimate-calibrated-bpe-tokens body))))
-                        (set! rendered (cons (list doc sec body) rendered))
-                        (set! rem-bpe (max 0 (fx- rem-bpe used)))
-                        (set! rem-sc  (max 1 (fx- rem-sc sc)))))
-                    scored-ds)
-                  (let ((chron-rendered
-                         (c4-stable-sort
-                           rendered
-                           (lambda (a b)
-                             (let ((ta (ics-org-fold-document-timestamp (car a)))
-                                   (tb (ics-org-fold-document-timestamp (car b))))
-                               (if (= ta tb)
-                                 (fx< (ics-org-fold-section-sec-idx (cadr a))
-                                      (ics-org-fold-section-sec-idx (cadr b)))
-                                 (< ta tb)))))))
-                    (if (pair? chron-rendered)
-                      (list (make-ics-star-causal-section-input
-                              "l2_matched_evidence"
-                              "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL)"
-                              (string-join (map caddr chron-rendered) "\n---\n")
-                              200 '()))
-                      '()))))
+                (let-values (((allocs _wf-fl _wf-tot)
+                              (math.waterfill-allocate-budget l2-bud (map caddr scored-ds) floor-target: 84)))
+                  (let ((rendered
+                         (map (lambda (t share)
+                                (list (car t) (cadr t)
+                                      (%select-l2-section-body (car t) (cadr t) idf-ht phrases (max 48 share))))
+                              scored-ds allocs)))
+                    (let ((chron-rendered
+                           (c4-stable-sort
+                             rendered
+                             (lambda (a b)
+                               (let ((ta (ics-org-fold-document-timestamp (car a)))
+                                     (tb (ics-org-fold-document-timestamp (car b))))
+                                 (if (= ta tb)
+                                   (fx< (ics-org-fold-section-sec-idx (cadr a))
+                                        (ics-org-fold-section-sec-idx (cadr b)))
+                                   (< ta tb)))))))
+                      (if (pair? chron-rendered)
+                        (list (make-ics-star-causal-section-input
+                                "l2_matched_evidence"
+                                "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL)"
+                                (string-join (map caddr chron-rendered) "\n---\n")
+                                200 '()))
+                        '())))))
                (dred-secs (if (and (string? dred-ctx) (fx> (string-length (string-trim dred-ctx)) 0))
                             (list (make-ics-star-causal-section-input
                                     "dred_epistemic_overlay"

@@ -94,6 +94,35 @@
               ((string=? (substring h i (fx+ i nl)) n) #t)
               (else (lp (fx+ i 1))))))))
 
+;;; Structural Markdown triple-backtick fence scanner (`Theorem 156`, zero regex):
+;;; Detects when a model wrapped an ISO GQL `MATCH ... RETURN` query inside a
+;;; Markdown code fence (e.g. ```gql / ```sql / ```sentence) instead of the
+;;; required Org-Babel `#+BEGIN_SRC gql` syntax, routing it cleanly to Tier-3
+;;; Org-Contract AST Self-Repair so raw GQL NEVER leaks to the final answer!
+(def (%has-markdown-fenced-gql? (txt : :string)) => :boolean
+  (let ((n (string-length txt)))
+    (let find-open ((i 0))
+      (cond
+        ((fx> (fx+ i 3) n) #f)
+        ((string=? (substring txt i (fx+ i 3)) "```")
+         (let skip-hdr ((j (fx+ i 3)))
+           (cond
+             ((fx>= j n) #f)
+             ((char=? (string-ref txt j) #\newline)
+              (let find-close ((k (fx+ j 1)))
+                (cond
+                  ((fx> (fx+ k 3) n)
+                   (let ((body (string-trim (substring txt (fx+ j 1) n))))
+                     (and (%has-ci-sub? body "match ") (%has-ci-sub? body "return"))))
+                  ((string=? (substring txt k (fx+ k 3)) "```")
+                   (let ((body (string-trim (substring txt (fx+ j 1) k))))
+                     (if (and (%has-ci-sub? body "match ") (%has-ci-sub? body "return"))
+                       #t
+                       (find-open (fx+ k 3)))))
+                  (else (find-close (fx+ k 1))))))
+             (else (skip-hdr (fx+ j 1))))))
+        (else (find-open (fx+ i 1)))))))
+
 ;;; Pure AST-native classifier for Turn-1 model outputs (`Theorems 144a, 153c`):
 ;;; Returns `(values kind payload-org diag-msg)`:
 ;;;   - `'valid-unfold`: contains a `parse-gql`-accepted ISO `MATCH ... RETURN` Org-Babel block
@@ -109,20 +138,30 @@
                            (org-scan-projection-document
                              trimmed '("ACTIVE" "HYPOTHESIS") '("RETRACTED")))))))
     (if (not doc)
-      (if (%has-ci-sub? trimmed "#+BEGIN_SRC")
-        (values 'invalid-gql-block trimmed
-                "Malformed Org-Babel GQL block. Use exact '#+BEGIN_SRC gql' ... '#+END_SRC' containing: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;")
-        (values 'no-unfold #f ""))
+      (cond
+        ((%has-ci-sub? trimmed "#+BEGIN_SRC")
+         (values 'invalid-gql-block trimmed
+                 "Malformed Org-Babel GQL block. Use exact '#+BEGIN_SRC gql' ... '#+END_SRC' containing: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;"))
+        ((%has-markdown-fenced-gql? trimmed)
+         (values 'invalid-gql-block trimmed
+                 "Markdown triple-backtick code fence detected around ISO GQL query. Do NOT use ``` fences; emit exact Org-Babel syntax: #+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer ... #+END_SRC"))
+        (else
+         (values 'no-unfold #f "")))
       (let ((saw-gql-block? #f)
             (first-err      ""))
         (let lp ((sbs (or (.ref doc 'src-blocks) '())))
           (if (null? sbs)
-            (if (or saw-gql-block? (%has-ci-sub? trimmed "#+BEGIN_SRC gql"))
-              (values 'invalid-gql-block trimmed
-                      (if (fx> (string-length first-err) 0)
-                        first-err
-                        "Unfold block must contain a valid ISO/IEC 39075:2024 query: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;"))
-              (values 'no-unfold #f ""))
+            (cond
+              ((or saw-gql-block? (%has-ci-sub? trimmed "#+BEGIN_SRC gql"))
+               (values 'invalid-gql-block trimmed
+                       (if (fx> (string-length first-err) 0)
+                         first-err
+                         "Unfold block must contain a valid ISO/IEC 39075:2024 query: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;")))
+              ((%has-markdown-fenced-gql? trimmed)
+               (values 'invalid-gql-block trimmed
+                       "Markdown triple-backtick code fence detected around ISO GQL query. Do NOT use ``` fences; emit exact Org-Babel syntax: #+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer ... #+END_SRC"))
+              (else
+               (values 'no-unfold #f "")))
             (let* ((sb   (car sbs))
                    (lang (or (.ref sb 'language) ""))
                    (body (string-trim (or (.ref sb 'raw-body) ""))))
