@@ -14,25 +14,21 @@
 
 (import :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
-        "./manifold-state.ss")
+        "./manifold-state.ss"
+        "./intent-moe-bank-core.ss"
+        "./precision-tier-gate.ss")
 
 (export
-  (struct-out edvm-thinking-policy)
-  (struct-out edvm-thinking-session)
+  (import: "./precision-tier-gate.ss")
+  (struct-out edvm-thinking-policy) (struct-out edvm-thinking-session)
   (struct-out edvm-thinking-step-decision)
-  create-edvm-thinking-policy
-  create-edvm-thinking-session
-  edvm-thinking-enter-think!
-  edvm-thinking-open-clause!
-  edvm-thinking-switch-clause!
-  edvm-thinking-observe-step!
-  edvm-thinking-refute-clause!
-  edvm-thinking-close-and-fold!
-  edvm-thinking-set-audit-view!
-  edvm-thinking-session-stats
-  default-edvm-thinking-session-telemetry-sink
-  edvm-thinking-session-metrics
-  reset-edvm-thinking-session-metrics!)
+  create-edvm-thinking-policy create-edvm-thinking-session
+  edvm-thinking-enter-think! edvm-thinking-open-clause! edvm-thinking-switch-clause!
+  edvm-thinking-observe-step! edvm-thinking-observe-logits!
+  edvm-thinking-prewarm-clause-priors! edvm-thinking-refute-clause!
+  edvm-thinking-close-and-fold! edvm-thinking-set-audit-view!
+  edvm-thinking-session-stats default-edvm-thinking-session-telemetry-sink
+  edvm-thinking-session-metrics reset-edvm-thinking-session-metrics!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -45,15 +41,8 @@
 ;;   6=budget-closes      7=scratchpad-folds
 (def default-edvm-thinking-session-telemetry-sink
   (make-still-telemetry-sink
-    8
-    '(eth-sessions-created
-      eth-clauses-opened
-      eth-clauses-refuted
-      eth-think-steps
-      eth-spin-closes
-      eth-certified-closes
-      eth-budget-closes
-      eth-scratchpad-folds)))
+    8 '(eth-sessions-created eth-clauses-opened eth-clauses-refuted eth-think-steps
+        eth-spin-closes eth-certified-closes eth-budget-closes eth-scratchpad-folds)))
 
 (def (%eth-tel! (slot : :fixnum) (delta : :fixnum := 1)) => :void
   (when (and (fx>= slot 0) (fx< slot 8) (fx> delta 0))
@@ -70,14 +59,10 @@
   (void))
 
 (def (edvm-thinking-session-metrics) => :list
-  (list (cons 'sessions-created  (%eth-tel-ref 0))
-        (cons 'clauses-opened    (%eth-tel-ref 1))
-        (cons 'clauses-refuted   (%eth-tel-ref 2))
-        (cons 'think-steps       (%eth-tel-ref 3))
-        (cons 'spin-closes       (%eth-tel-ref 4))
-        (cons 'certified-closes  (%eth-tel-ref 5))
-        (cons 'budget-closes     (%eth-tel-ref 6))
-        (cons 'scratchpad-folds  (%eth-tel-ref 7))))
+  (list (cons 'sessions-created (%eth-tel-ref 0)) (cons 'clauses-opened (%eth-tel-ref 1))
+        (cons 'clauses-refuted (%eth-tel-ref 2))  (cons 'think-steps (%eth-tel-ref 3))
+        (cons 'spin-closes (%eth-tel-ref 4))      (cons 'certified-closes (%eth-tel-ref 5))
+        (cons 'budget-closes (%eth-tel-ref 6))    (cons 'scratchpad-folds (%eth-tel-ref 7))))
 
 (defstruct edvm-thinking-policy
   ((mode             : :symbol)   ;; 'exact-lossless | 'certified-shortcircuit
@@ -122,7 +107,10 @@
    (spin-count           : :fixnum)
    (spin-streak          : :fixnum)
    (detected-period      : :fixnum)
-   (moe-unloads-total    : :fixnum))
+   (moe-unloads-total    : :fixnum)
+   (precision-policy     : precision-tier-policy)
+   (precision-state      : precision-tier-state)
+   (logit-cell           : :f64vector))
   transparent: #t
   final: #t
   id: tao3k/kontinuum/runtime/edvm#edvm-thinking-session)
@@ -142,20 +130,38 @@
       (fxmax 1 (fxmin 8 pmax)) (fxmax 2 sthr) (fxmax 0 grace) efold)))
 
 (def (create-edvm-thinking-session (mf : edvm-seq-manifold)
-                                   policy:    (pol : edvm-thinking-policy := (create-edvm-thinking-policy))
-                                   bi-layout: (bi-lay : :t := #f))
+                                   policy:           (pol : edvm-thinking-policy := (create-edvm-thinking-policy))
+                                   precision-policy: (ppol : precision-tier-policy := (create-precision-tier-policy))
+                                   bi-layout:        (bi-lay : :t := #f))
   => edvm-thinking-session
   (let ((anc (make-s64vector +edvm-think-max-clauses+ 0))
-        (par (make-s32vector +edvm-think-max-clauses+ 0)))
+        (par (make-s32vector +edvm-think-max-clauses+ 0))
+        (pst (create-precision-tier-state
+               initial-tier: (if (eq? (edvm-thinking-policy-mode pol) 'exact-lossless)
+                               'exact-window-0ulp 'exact-window-0ulp))))
     (s64vector-set! anc 0 1)
     (s32vector-set! par 0 0)
     (edvm-manifold-set-active-clause! mf 0 1)
+    (edvm-manifold-set-force-exact-precision! mf #t)
     (%eth-tel! 0 1)
     (make-edvm-thinking-session
       pol mf (and (block-isolated-kv-layout? bi-lay) bi-lay)
       #f #f #f 'idle
       0 1 0 anc par '() '()
-      0 (make-s32vector +edvm-think-spin-ring-cap+ -1) 0 0 0 0 0)))
+      0 (make-s32vector +edvm-think-spin-ring-cap+ -1) 0 0 0 0 0
+      ppol pst (make-f64vector 4 0.0))))
+
+(def (%sync-session-precision! (sess : edvm-thinking-session) (phase-sym : :symbol)) => :void
+  (using (s sess :- edvm-thinking-session)
+    (let* ((lossless? (eq? (edvm-thinking-policy-mode s.policy) 'exact-lossless))
+           (exact?    (or lossless?
+                          (not s.in-thinking?)
+                          s.closed?
+                          (eq? phase-sym 'verify)
+                          (eq? phase-sym 'answer)
+                          (edvm-precision-gate-exact? s.precision-state))))
+      (edvm-manifold-set-force-exact-precision! s.manifold exact?)))
+  (void))
 
 (def (edvm-thinking-open-clause! (sess : edvm-thinking-session)
                                  (parent-cid : :fixnum)
@@ -177,6 +183,7 @@
         (when s.in-thinking?
           (set! s.think-clauses (cons cid s.think-clauses)))
         (edvm-manifold-enter-reasoning-phase! s.manifold cid amask phase-sym preds)
+        (%sync-session-precision! sess phase-sym)
         (%eth-tel! 1 1)
         cid))))
 
@@ -207,8 +214,49 @@
       (error "edvm-thinking-switch-clause!: cannot activate retracted clause" cid))
     (let ((amask (s64vector-ref s.clause-anc-masks cid)))
       (set! s.active-clause-id cid)
-      (edvm-manifold-enter-reasoning-phase! s.manifold cid amask phase-sym preds)))
+      (edvm-manifold-enter-reasoning-phase! s.manifold cid amask phase-sym preds)
+      (%sync-session-precision! sess phase-sym)))
   (void))
+
+;; Unboxed entropy/margin-gated adaptive precision update for the active session.
+;; Immediately propagates `force-exact-precision?` to `edvm-seq-manifold`.
+(def (edvm-thinking-observe-logits! (sess : edvm-thinking-session)
+                                    (logits : :f32vector) (n : :fixnum)
+                                    grammar-constrained?: (gram? : :boolean := #f)
+                                    verify-step?:         (ver? : :boolean := #f)) => :symbol
+  (using (s sess :- edvm-thinking-session)
+    (let* ((cell      s.logit-cell)
+           (lossless? (eq? (edvm-thinking-policy-mode s.policy) 'exact-lossless))
+           (in-ver?   (or ver? (not s.in-thinking?) s.closed?
+                          (eq? (edvm-seq-manifold-reasoning-phase s.manifold) 'verify)
+                          (eq? (edvm-seq-manifold-reasoning-phase s.manifold) 'answer)))
+           (in-exp?   (and s.in-thinking? (not s.closed?) (not in-ver?))))
+      (edvm-logits-entropy-and-margin/cell! logits n cell)
+      (let ((tier (edvm-precision-gate-step!
+                    s.precision-policy s.precision-state
+                    lossless? gram? in-exp? in-ver?
+                    (f64vector-ref cell 0) (f64vector-ref cell 1))))
+        (edvm-manifold-set-force-exact-precision! s.manifold (eq? tier 'exact-window-0ulp))
+        tier))))
+
+;; Pre-warm per-layer routing priors (e.g. from `nd13-topic-sediment.sexp`) on the
+;; attached `intent-moe-bank` so cyclic wave-wrap async lookahead stages Exact-Window slots.
+(def (edvm-thinking-prewarm-clause-priors! (sess : edvm-thinking-session) expert-hints) => :fixnum
+  (using (s sess :- edvm-thinking-session)
+    (let ((bk (edvm-seq-manifold-moe-residency-bank s.manifold)))
+      (if (not (intent-moe-bank? bk))
+        0
+        (let ((pv (intent-moe-bank-predicted-by-layer bk))
+              (nl (intent-moe-bank-n-layers bk)))
+          (let lp ((l 0) (cnt 0))
+            (if (fx>= l nl) cnt
+              (let ((h (cond
+                         ((and (vector? expert-hints) (fx< l (vector-length expert-hints)))
+                          (let ((x (vector-ref expert-hints l))) (if (list? x) x '())))
+                         ((list? expert-hints) expert-hints)
+                         (else '()))))
+                (vector-set! pv l h)
+                (lp (fx+ l 1) (fx+ cnt (length h)))))))))))
 
 ;; Unboxed `O(P)` rolling periodicity detection on power-of-two `s32vector` ring.
 (def (%detect-spin-period (ring : :s32vector) (head : :fixnum) (cnt : :fixnum) (pmax : :fixnum)) => :fixnum
@@ -333,4 +381,5 @@
             (cons 'clauses-refuted   (length s.refuted-clauses))
             (cons 'active-clause-id  s.active-clause-id)
             (cons 'moe-unloads-total s.moe-unloads-total))
+      (edvm-precision-gate-stats s.precision-state)
       (edvm-manifold-stats s.manifold))))

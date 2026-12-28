@@ -41,6 +41,7 @@
         "manifold-block-envelope"
         "manifold-state"
         "forward-manifold"
+        "precision-tier-gate"
         "thinking-session"
         "gguf-real-submodel"
         "ssm-algebra"

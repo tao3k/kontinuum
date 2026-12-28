@@ -177,7 +177,8 @@
         (export-impl-slots ms.
           create-edvm-seq-manifold attach-edvm-manifold! seq-edvm-manifold
           edvm-seq-fork-with-manifold edvm-manifold-sync-parent-layer!
-          edvm-manifold-set-active-clause! edvm-manifold-set-plasticity-cone!
+          edvm-manifold-set-active-clause! edvm-manifold-set-force-exact-precision!
+          edvm-manifold-set-plasticity-cone!
           edvm-manifold-bump-plasticity-epoch! edvm-manifold-set-l0-tlb!
           edvm-manifold-set-moe-coroute-observer! edvm-manifold-set-moe-residency-bank!
           edvm-manifold-bind-intent! edvm-manifold-enter-reasoning-phase!
@@ -188,6 +189,9 @@
           create-edvm-thinking-policy create-edvm-thinking-session
           edvm-thinking-enter-think! edvm-thinking-open-clause!
           edvm-thinking-switch-clause! edvm-thinking-observe-step!
+          edvm-thinking-observe-logits! edvm-thinking-prewarm-clause-priors!
+          create-precision-tier-policy create-precision-tier-state
+          edvm-logits-entropy-and-margin/cell! edvm-precision-gate-step!
           edvm-thinking-refute-clause! edvm-thinking-close-and-fold!
           edvm-thinking-set-audit-view! edvm-thinking-session-stats
           edvm-thinking-session-metrics reset-edvm-thinking-session-metrics!)

@@ -34,12 +34,19 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def (%fill-io! ms xb-v gxbs gouts)
-  (let lp ((xs ms) (j 0))
-    (when (pair? xs)
-      (##vector-set! gxbs j (##vector-ref xb-v (caar xs)))
-      (##vector-set! gouts j (cdar xs))
-      (lp (cdr xs) (##fx+ j 1)))))
+(def (%fill-io! ms (gsz : :fixnum) xb-v gxbs gouts)
+  (if (vector? ms)
+    (let ((rs (##vector-ref ms 0)) (os (##vector-ref ms 1)) (off (##vector-ref ms 2)))
+      (let lp ((j 0))
+        (when (##fx< j gsz)
+          (##vector-set! gxbs j (##vector-ref xb-v (##s32vector-ref rs (##fx+ off j))))
+          (##vector-set! gouts j (##vector-ref os (##fx+ off j)))
+          (lp (##fx+ j 1)))))
+    (let lp ((xs ms) (j 0))
+      (when (pair? xs)
+        (##vector-set! gxbs j (##vector-ref xb-v (caar xs)))
+        (##vector-set! gouts j (cdar xs))
+        (lp (cdr xs) (##fx+ j 1))))))
 
 (def (%apply-act-slice! (geglu? : :boolean)
                         (gb : :f32vector) (ub : :f32vector) (ab : :f32vector)
@@ -112,7 +119,7 @@
                       (path (vector-ref job 3))
                       (ms   (vector-ref job 4))
                       (gsz  (vector-ref job 5)))
-                 (%fill-io! ms xb-v es.gxbs es.gouts)
+                 (%fill-io! ms gsz xb-v es.gxbs es.gouts)
                  (if (or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
                    (let ((qg (physical-expert-slab-q2-gate sl))
                          (qu (physical-expert-slab-q2-up sl))
@@ -135,12 +142,12 @@
               ((eq? tag 'exact-pinned)
                (let ((wg  (vector-ref job 2)) (wu (vector-ref job 3)) (wd (vector-ref job 4))
                      (ms  (vector-ref job 5)) (gsz (vector-ref job 6)))
-                 (%fill-io! ms xb-v es.gxbs es.gouts)
+                 (%fill-io! ms gsz xb-v es.gxbs es.gouts)
                  (vector-set! edescs i (vector #f wg 0 wu 0 wd 0 0 gsz e-sc))))
               (else
                (let* ((eid (vector-ref job 1)) (ms (vector-ref job 2)) (gsz (vector-ref job 3))
                       (go  (fx* eid moed hdim)) (do (fx* eid hdim moed)))
-                 (%fill-io! ms xb-v es.gxbs es.gouts)
+                 (%fill-io! ms gsz xb-v es.gxbs es.gouts)
                  (vector-set! edescs i
                    (vector #f (layer-weights-moe-w-gate lw) go
                            (layer-weights-moe-w-up lw)   go

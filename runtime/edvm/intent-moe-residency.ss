@@ -176,7 +176,11 @@
       '()
       (let ((ceids b.coact-eids) (ccnts b.coact-counts) (nexp b.n-experts)
             (lbase (fx* cur-layer (fx* b.n-experts 4)))
-            (scores (make-s32vector b.n-experts 0)))
+            (scores b.coact-scores))
+        (let zlp ((e 0))
+          (when (##fx< e nexp)
+            (##s32vector-set! scores e 0)
+            (zlp (##fx+ e 1))))
         (for-each
           (lambda (pe)
             (when (and (fixnum? pe) (fx>= pe 0) (fx< pe nexp))

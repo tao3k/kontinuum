@@ -52,12 +52,12 @@
    ff-gate-v ff-up-v ff-act-v ff-out-v lm-logits-v lm-outs-v
    q-v k-v v-v attn-o-v
    row-chosen row-wsum row-pinned row-banks row-eouts row-eout-bufs
-   serial-row-sc serial-mv-cell serial-seal-u32 serial-svx)
+   serial-row-sc serial-mv-cell serial-seal-u32 serial-svx grp-buf)
   transparent: #t
   final: #t)
 
 (defstruct batch-smp-pool
-  (workers helpers scratches main-scratch epoch spawns dispatches)
+  (workers helpers scratches main-scratch epoch spawns dispatches cursor pkt)
   transparent: #t
   final: #t)
 
@@ -165,6 +165,22 @@
               (jlp (fx+ i 1))))))))
   (void))
 
+(def (%make-grp-buf (nm : :fixnum) (nk : :fixnum))
+  (let* ((mg   (fxmax 1 (fx* nm (fxmax 1 nk))))
+         (rs   (make-s32vector (fx* mg nm) 0))
+         (os   (make-vector (fx* mg nm) #f))
+         (ds   (make-vector mg #f))
+         (jobs (make-vector mg #f)))
+    (let lp ((g 0))
+      (when (fx< g mg)
+        (vector-set! ds g (vector rs os (fx* g nm)))
+        (vector-set! jobs g (make-vector 7 #f))
+        (lp (fx+ g 1))))
+    (vector (make-vector nm 0) (make-vector mg #f) (make-vector mg #f) (make-vector mg #f)
+            (make-s32vector mg 0) (make-s32vector mg 0) rs os ds
+            (make-vector mg #f) jobs (make-s32vector mg 0) (make-vector mg #f)
+            (make-s32vector mg 0) (make-s32vector mg 0) (make-vector mg #f))))
+
 (def (batch-ensure-wave-scratch! bc (m : :fixnum) (hdim : :fixnum) (nexp : :fixnum)
                                  (moed : :fixnum) (topk : :fixnum)
                                  (ffnd : :fixnum := 0) (vsz : :fixnum := 0)
@@ -263,7 +279,7 @@
                     q-v k-v v-v ao-v
                     (make-vector nm '()) (make-f64vector nm 1.0)
                     (make-vector nm '()) (make-vector nm #f)
-                    (make-vector nm #f) rebufs rsc scell su32 ssvx)))
+                    (make-vector nm #f) rebufs rsc scell su32 ssvx (%make-grp-buf nm nk))))
           (set! (batch-context-wave-scratch bc) ws)
           ws)))))
 
@@ -316,7 +332,7 @@
                       (string->symbol (string-append "edvm-smp-pool-" (number->string i)))
                       (lambda () (%smp-worker-loop sc)))))
                 (lp (fx+ i 1))))
-            (let ((pool (make-batch-smp-pool eff-w hs scv main-s 0 nh 0)))
+            (let ((pool (make-batch-smp-pool eff-w hs scv main-s 0 nh 0 (make-atomic-fxbox 0) (make-vector 5 #f))))
               (set! (batch-context-smp-pool bc) pool)
               (set! (batch-context-smp-total-spawns bc)
                     (fx+ (batch-context-smp-total-spawns bc) nh))
@@ -335,11 +351,14 @@
        (let* ((epoch  (fx+ p.epoch 1))
               (nh     (vector-length p.helpers))
               (k      (fxmin nh (fx- n 1)))
-              (cursor (make-atomic-fxbox 0))
+              (cursor p.cursor)
               (me     (host-thread-current))
-              (pkt    (vector epoch cursor n fn me))
+              (pkt    p.pkt)
               (merr   #f)
               (werr   #f))
+         (atomic-fxbox-set! cursor 0 (memory-order release))
+         (##vector-set! pkt 0 epoch) (##vector-set! pkt 1 cursor)
+         (##vector-set! pkt 2 n) (##vector-set! pkt 3 fn) (##vector-set! pkt 4 me)
          (set! p.epoch epoch)
          (set! p.dispatches (fx+ p.dispatches 1))
          (set! (batch-context-smp-total-dispatches bc)

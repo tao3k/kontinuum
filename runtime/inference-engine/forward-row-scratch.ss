@@ -76,7 +76,7 @@
     0 #f #f #f
     0 #f
     0 #f
-    0 #f #f #f (make-f64vector 8 0.0) #f #f (make-vector 6 #f)
+    0 #f #f #f (make-f64vector 8 0.0) #f #f (vector #f #f #f #f #f #f (vector -1 #f))
     0))
 
 (def (forward-row-scratch-ensure-gqa! (sc : forward-row-scratch)

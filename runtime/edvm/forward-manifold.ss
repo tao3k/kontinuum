@@ -63,29 +63,62 @@
     (##f64vector-set! accv 0 (##fl* (##f64vector-ref accv 0) (##f32vector-ref scales si))))
   (void))
 
-;; Hoisted closure-free LSB fault handler updating `scores`, `active`, and `acc-cell[1]` (`m-run`).
+(def (%edvm-ensure-flat-kv! (idx : :fixnum) (kvdim : :fixnum) (pos : :fixnum) (tpb : :fixnum)
+                            (lbase : :fixnum) (sb : :fixnum) (half-b : :fixnum) (kvdt : :fixnum)
+                            (nkv : :fixnum) (hd : :fixnum) (rtheta : :flonum) (pre-rope? : :boolean)
+                            (seq : emmu-seq) arena (use-into? : :boolean) blk-u8-buf
+                            read-blk-into-fn read-blk-fn dec-into-fn dec-fn
+                            (vis-ts : :s32vector) (vis-lp : :s32vector) (k-st : :f32vector) (v : :f32vector)
+                            (k-slab : :f32vector) (v-slab : :f32vector) (k-loaded : :u8vector) (kv-st : :vector)) => :fixnum
+  (declare (not safe))
+  (let ((base (##fx* idx kvdim)))
+    (when (##fx= (##u8vector-ref k-loaded idx) 0)
+      (let* ((t (##s32vector-ref vis-ts idx)) (lpv (##s32vector-ref vis-lp idx))
+             (nb (##fxarithmetic-shift-left kvdim 2)) (db (##fxarithmetic-shift-left base 2)))
+        (if (##fx= t pos)
+          (begin (##subu8vector-move! k-st 0 nb k-slab db) (##subu8vector-move! v 0 nb v-slab db)
+                 (when pre-rope? (rope-neox-multi-head-f32! k-slab base nkv hd lpv rtheta)))
+          (let* ((bi (##fxquotient t tpb)) (si (##fxmodulo t tpb)) (bid (emmu-seq-block-at seq bi))
+                 (lb (##vector-ref kv-st 0)) (lbuf (##vector-ref kv-st 1))
+                 (buf (if (and lbuf (##fx= bid lb)) lbuf
+                        (let ((b (if (##fx>= bid 0)
+                                   (if use-into? (read-blk-into-fn arena bid blk-u8-buf) (read-blk-fn arena bid)) #f)))
+                          (when b (##vector-set! kv-st 0 bid) (##vector-set! kv-st 1 b)) b)))
+                 (off (##fx+ lbase (##fx* si sb))))
+            (if (and buf (##fx<= (##fx+ off sb) (##u8vector-length buf)))
+              (begin
+                (if dec-into-fn
+                  (begin (dec-into-fn buf off k-slab base kvdim kvdt)
+                         (dec-into-fn buf (##fx+ off half-b) v-slab base kvdim kvdt))
+                  (let ((dk (dec-fn buf off kvdim kvdt)) (dv (dec-fn buf (##fx+ off half-b) kvdim kvdt)))
+                    (##subu8vector-move! dk 0 nb k-slab db) (##subu8vector-move! dv 0 nb v-slab db)))
+                (when pre-rope? (rope-neox-multi-head-f32! k-slab base nkv hd lpv rtheta)))
+              (begin (##subu8vector-move! k-st 0 nb k-slab db) (##subu8vector-move! v 0 nb v-slab db)))))
+        (##u8vector-set! k-loaded idx 1)))
+    base))
+
 (def (%edvm-fault-lsb-range! (man : edvm-seq-manifold) (h : :fixnum) (slot-b : :fixnum)
-                             (int-toks : :s32vector) (rs : :fixnum) (rl : :fixnum)
-                             ensure-flat-kv! (q-rot : :f32vector) (qoff : :fixnum)
-                             (k-slab : :f32vector) (koff : :fixnum) (hd : :fixnum)
-                             (scale : :flonum) (acap : :flonum)
-                             (scores : :f32vector) (active : :u8vector) (acc-cell : :f64vector)) => :void
+                             (int-toks : :s32vector) (rs : :fixnum) (rl : :fixnum) (kvdim : :fixnum) (pos : :fixnum)
+                             (tpb : :fixnum) (lbase : :fixnum) (sb : :fixnum) (half-b : :fixnum) (kvdt : :fixnum)
+                             (nkv : :fixnum) (rtheta : :flonum) (pre-rope? : :boolean) (seq : emmu-seq) arena
+                             (use-into? : :boolean) blk-u8-buf read-blk-into-fn read-blk-fn dec-into-fn dec-fn
+                             (vis-ts : :s32vector) (vis-lp : :s32vector) (k-st : :f32vector) (v : :f32vector)
+                             (v-slab : :f32vector) (k-loaded : :u8vector) (kv-st : :vector) (q-rot : :f32vector)
+                             (qoff : :fixnum) (k-slab : :f32vector) (koff : :fixnum) (hd : :fixnum)
+                             (scale : :flonum) (acap : :flonum) (scores : :f32vector) (active : :u8vector) (acc-cell : :f64vector)) => :void
   (declare (not safe))
   (using (m man :- edvm-seq-manifold)
-    (set! m.cegar-lsb-escalations (##fx+ m.cegar-lsb-escalations 1))
-    (%edvm-tel! 3 1)
-    (when (##fx= h 0)
-      (let ((lb (##fx* rl slot-b)))
-        (set! m.actual-kv-bytes (##fx+ m.actual-kv-bytes lb)) (%edvm-tel! 9 lb)))
+    (set! m.cegar-lsb-escalations (##fx+ m.cegar-lsb-escalations 1)) (%edvm-tel! 3 1)
+    (when (##fx= h 0) (let ((lb (##fx* rl slot-b))) (set! m.actual-kv-bytes (##fx+ m.actual-kv-bytes lb)) (%edvm-tel! 9 lb)))
     (let flp ((k rs) (kend (##fx+ rs rl)))
       (when (##fx< k kend)
-        (let* ((ii (##s32vector-ref int-toks k)) (base (ensure-flat-kv! ii)))
-          (dot-f32/cell! q-rot qoff k-slab (##fx+ base koff) hd acc-cell)
-          (%apply-softcap-cell0! acc-cell scale acap)
-          (##f32vector-set! scores ii (##f64vector-ref acc-cell 0))
-          (##u8vector-set! active ii 1)
-          (when (##fl> (##f64vector-ref acc-cell 0) (##f64vector-ref acc-cell 1))
-            (##f64vector-set! acc-cell 1 (##f64vector-ref acc-cell 0))))
+        (let* ((ii (##s32vector-ref int-toks k))
+               (base (%edvm-ensure-flat-kv! ii kvdim pos tpb lbase sb half-b kvdt nkv hd rtheta pre-rope?
+                                            seq arena use-into? blk-u8-buf read-blk-into-fn read-blk-fn
+                                            dec-into-fn dec-fn vis-ts vis-lp k-st v k-slab v-slab k-loaded kv-st)))
+          (dot-f32/cell! q-rot qoff k-slab (##fx+ base koff) hd acc-cell) (%apply-softcap-cell0! acc-cell scale acap)
+          (##f32vector-set! scores ii (##f64vector-ref acc-cell 0)) (##u8vector-set! active ii 1)
+          (when (##fl> (##f64vector-ref acc-cell 0) (##f64vector-ref acc-cell 1)) (##f64vector-set! acc-cell 1 (##f64vector-ref acc-cell 0))))
         (flp (##fx+ k 1) kend))))
   (void))
 
@@ -137,16 +170,19 @@
                       (enc-fn k-st 0 buf off kvdim kvdt)
                       (enc-fn v 0 buf (fx+ off half-b) kvdim kvdt)
                       (write-blk-fn arena bid buf))))
-                (edvm-update-block-env! mf pol lslot cur-b cur-s tpb nkv hd k-st v q-lpos rtheta
-                                        (and (vector? part-bufs) (##vector-ref part-bufs 0)))
                 (let* ((scale     (fl/ 1.0 (flsqrt (exact->inexact hd))))
-                       (last-bid  -1) (last-buf #f)
                        (ht-env    (vector-ref man.layer-envs lslot))
                        (slot-b    (fxmax 8 sb))
                        (msb-tok-b (fxmax 4 (fx+ (fxquotient hd 2) 4)))
                        ;; 8-slot unboxed register cell: 0=dot, 1=m-run, 2=q-norm, 3=max-d, 4=best-hat
                        (acc-cell  (if (and (f64vector? acc-cell-buf) (fx>= (f64vector-length acc-cell-buf) 8))
                                     acc-cell-buf (make-f64vector 8 0.0)))
+                       (kv-st     (if (and (vector? part-bufs) (##fx>= (##vector-length part-bufs) 7)
+                                           (vector? (##vector-ref part-bufs 6)))
+                                    (let ((st (##vector-ref part-bufs 6)))
+                                      (##vector-set! st 0 -1) (##vector-set! st 1 #f) st)
+                                    (vector -1 #f)))
+                       (pre-rope? pol.canonical-pre-rope?)
                        (need-f    (fx* (fxmax 1 n-vis) kvdim))
                        (k-slab    (if (and (f32vector? k-slab-buf) (fx>= (f32vector-length k-slab-buf) need-f))
                                     k-slab-buf (make-f32vector need-f 0.0)))
@@ -157,39 +193,6 @@
                                       (if (##fx>= i n-vis) k-loaded-buf
                                         (begin (##u8vector-set! k-loaded-buf i 0) (z (##fx+ i 1)))))
                                     (make-u8vector (fxmax 1 n-vis) 0)))
-                       (dec-into! (or dec-into-fn
-                                      (lambda (buf uoff dst doff n dt)
-                                        (let ((dv (dec-fn buf uoff n dt)))
-                                          (##subu8vector-move! dv 0 (##fxarithmetic-shift-left n 2)
-                                                               dst (##fxarithmetic-shift-left doff 2))))))
-                       (ensure-flat-kv!
-                         (lambda (idx)
-                           (let ((base (##fx* idx kvdim)))
-                             (when (##fx= (##u8vector-ref k-loaded idx) 0)
-                               (let* ((t (##s32vector-ref vis-ts idx)) (lpv (##s32vector-ref vis-lp idx))
-                                      (nb (##fxarithmetic-shift-left kvdim 2)) (db (##fxarithmetic-shift-left base 2)))
-                                 (if (##fx= t pos)
-                                   (begin
-                                     (##subu8vector-move! k-st 0 nb k-slab db)
-                                     (##subu8vector-move! v 0 nb v-slab db)
-                                     (when pol.canonical-pre-rope? (rope-neox-multi-head-f32! k-slab base nkv hd lpv rtheta)))
-                                   (let* ((bi (##fxquotient t tpb)) (si (##fxmodulo t tpb))
-                                          (bid (emmu-seq-block-at seq bi))
-                                          (buf (if (and last-buf (##fx= bid last-bid)) last-buf
-                                                 (let ((b (if (##fx>= bid 0)
-                                                            (if use-into? (read-blk-into-fn arena bid blk-u8-buf) (read-blk-fn arena bid))
-                                                            #f)))
-                                                   (when b (set! last-bid bid) (set! last-buf b)) b)))
-                                          (off (##fx+ lbase (##fx* si sb))))
-                                     (if (and buf (##fx<= (##fx+ off sb) (##u8vector-length buf)))
-                                       (begin
-                                         (dec-into! buf off k-slab base kvdim kvdt)
-                                         (dec-into! buf (##fx+ off half-b) v-slab base kvdim kvdt)
-                                         (when pol.canonical-pre-rope? (rope-neox-multi-head-f32! k-slab base nkv hd lpv rtheta)))
-                                       (begin (##subu8vector-move! k-st 0 nb k-slab db)
-                                              (##subu8vector-move! v 0 nb v-slab db)))))
-                                 (##u8vector-set! k-loaded idx 1)))
-                             base)))
                        (nv1       (fxmax 1 n-vis))
                        (pb?       (and (vector? part-bufs) (##fx>= (##vector-length part-bufs) 6)
                                        (s32vector? (##vector-ref part-bufs 1))
@@ -207,6 +210,8 @@
                                     v-src-buf (make-vector nv1 #f)))
                        (active    (if (and (u8vector? active-buf) (fx>= (##u8vector-length active-buf) n-vis))
                                     active-buf (make-u8vector nv1 0))))
+                (edvm-update-block-env! mf pol lslot cur-b cur-s tpb nkv hd k-st v q-lpos rtheta
+                                        (and (vector? part-bufs) (##vector-ref part-bufs 0)) acc-cell)
                 (set! man.dense-kv-bytes (fx+ man.dense-kv-bytes (fx* n-vis slot-b)))
                 (%edvm-tel! 8 (fx* n-vis slot-b))
                 ;; Single-pass zero-cons flat partition into `anc-idxs` and contiguous interior block runs.
@@ -236,7 +241,10 @@
                           ;; Anchor-first pass: Zone-0 Sink + Local Window Anchors
                           (let alp0 ((ai 0))
                             (when (##fx< ai n-anc)
-                              (let* ((idx (##s32vector-ref anc-idxs ai)) (base (ensure-flat-kv! idx)))
+                              (let* ((idx (##s32vector-ref anc-idxs ai))
+                                     (base (%edvm-ensure-flat-kv! idx kvdim pos tpb lbase sb half-b kvdt nkv hd rtheta pre-rope?
+                                                                  seq arena use-into? blk-u8-buf read-blk-into-fn read-blk-fn
+                                                                  dec-into-fn dec-fn vis-ts vis-lp k-st v k-slab v-slab k-loaded kv-st)))
                                 (dot-f32/cell! q-rot qoff k-slab (##fx+ base koff) hd acc-cell)
                                 (%apply-softcap-cell0! acc-cell scale acap)
                                 (##f32vector-set! scores idx (##f64vector-ref acc-cell 0))
@@ -311,7 +319,9 @@
                                                        (##f64vector-set! acc-cell 1 (##f64vector-ref acc-cell 0))))
                                                    (mlp (##fx+ mk 1)))))
                                               (else
-                                               (%edvm-fault-lsb-range! mf h slot-b int-toks rs rl ensure-flat-kv!
+                                               (%edvm-fault-lsb-range! mf h slot-b int-toks rs rl kvdim pos tpb lbase sb half-b kvdt nkv rtheta pre-rope?
+                                                                       seq arena use-into? blk-u8-buf read-blk-into-fn read-blk-fn dec-into-fn dec-fn
+                                                                       vis-ts vis-lp k-st v v-slab k-loaded kv-st
                                                                        q-rot qoff k-slab koff hd scale acap scores active acc-cell)))
                                             (let* ((ii (##s32vector-ref int-toks k)) (si (##fxmodulo (##s32vector-ref vis-ts ii) tpb)))
                                               (%dot-q-q4! qb-v qb-o e.msb-k-q4 (##fx* si hd) e.msb-k-scales si hd acc-cell)
@@ -328,7 +338,9 @@
                                                 (cscan (##fx+ k 1)
                                                        (or need-lsb? (and in? (##fl> (##f64vector-ref acc-cell 5) pol.cegar-score-err-budget)))
                                                        (or in-cone? in?)))))))
-                                      (%edvm-fault-lsb-range! mf h slot-b int-toks rs rl ensure-flat-kv!
+                                      (%edvm-fault-lsb-range! mf h slot-b int-toks rs rl kvdim pos tpb lbase sb half-b kvdt nkv rtheta pre-rope?
+                                                              seq arena use-into? blk-u8-buf read-blk-into-fn read-blk-fn dec-into-fn dec-fn
+                                                              vis-ts vis-lp k-st v v-slab k-loaded kv-st
                                                               q-rot qoff k-slab koff hd scale acap scores active acc-cell)))))
                               (blp (##fx+ bk 1))))
                           ;; Compact active scores -> zero-alloc softmax/cell! -> zero-box axpy/slice!

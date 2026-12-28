@@ -37,6 +37,7 @@
         edvm-register-ssm-cloner! edvm-manifold-fork edvm-seq-fork-with-manifold
         edvm-manifold-sync-parent-layer!
         edvm-manifold-set-active-clause! edvm-stamp-token-clause!
+        edvm-manifold-set-force-exact-precision!
         edvm-manifold-set-plasticity-cone! edvm-manifold-bump-plasticity-epoch!
         edvm-manifold-set-l0-tlb! edvm-manifold-set-moe-coroute-observer!
         edvm-manifold-set-moe-residency-bank! edvm-manifold-bind-intent!
@@ -69,6 +70,7 @@
    (moe-residency-bank     : :t)
    (active-intent-id       : :fixnum)
    (reasoning-phase        : :symbol)
+   (force-exact-precision? : :boolean)
    (proof-cert-mask        : :integer)
    (proof-obl-table        : :t)
    (layer-envs             : :vector)
@@ -104,7 +106,7 @@
     (make-edvm-seq-manifold
       pol nt
       (make-s32vector nt 0) (make-s64vector nt 1) (make-s32vector nt 0)
-      0 1 0 0 0 #f #f #f 0 'idle
+      0 1 0 0 0 #f #f #f 0 'idle #f
       (edvm-manifold-policy-proof-full-mask pol)
       obl-tbl le ls pcone
       0 0 0 0 0 0 0 0 0 0)))
@@ -143,7 +145,7 @@
         (s32vector-copy p.ingest-log-pos)
         p.active-clause-id p.active-ancestor-mask p.retracted-clause-mask
         p.dred-epoch p.plasticity-epoch p.l0-tlb p.moe-coroute-observer
-        p.moe-residency-bank p.active-intent-id p.reasoning-phase
+        p.moe-residency-bank p.active-intent-id p.reasoning-phase p.force-exact-precision?
         p.proof-cert-mask p.proof-obl-table le ls p.plasticity-cone
         p.dense-kv-bytes p.actual-kv-bytes
         p.sgpt-blocks-skipped p.sgpt-page-faults
@@ -201,6 +203,10 @@
     (when (and (fx>= pos 0) (fx< pos m.max-tokens))
       (s32vector-set! m.clause-ids pos m.active-clause-id)
       (s64vector-set! m.ancestor-masks pos m.active-ancestor-mask)))
+  (void))
+
+(def (edvm-manifold-set-force-exact-precision! (mf : edvm-seq-manifold) (exact? : :boolean)) => :void
+  (set! (edvm-seq-manifold-force-exact-precision? mf) (and exact? #t))
   (void))
 
 (def (edvm-manifold-set-plasticity-cone! (mf : edvm-seq-manifold) (cone : :t)) => :void
@@ -337,9 +343,9 @@
                              (tpb : :fixnum) (nkv : :fixnum) (hd : :fixnum)
                              (k-canon : :f32vector) (v-vec : :f32vector)
                              (p-ingest : :fixnum) (rtheta : :flonum)
-                             (opt-k-rot #f)) => :void
+                             (opt-k-rot #f) (opt-acc-cell #f)) => :void
   (edvm-encode-head-block-env!
-    (edvm-seq-manifold-layer-envs mf) pol lslot bi si tpb nkv hd k-canon v-vec p-ingest rtheta opt-k-rot))
+    (edvm-seq-manifold-layer-envs mf) pol lslot bi si tpb nkv hd k-canon v-vec p-ingest rtheta opt-k-rot opt-acc-cell))
 
 ;; Unidirectional consumer hook (`Runtime.Edvm -> Runtime.Jepa`):
 ;; Shares `Runtime.Jepa`'s `L0` Epistemic Morphism TLB with `edvm-seq-manifold` and

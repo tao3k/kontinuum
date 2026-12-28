@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/edvm/forward-manifold
         :tao3k/kontinuum/runtime/edvm/ssm-manifold
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
-                 edvm-seq-manifold-moe-residency-bank)
+                 edvm-seq-manifold-moe-residency-bank edvm-seq-manifold-force-exact-precision?)
         (only-in :tao3k/kontinuum/runtime/edvm/intent-moe-residency
                  intent-moe-bank?
                  intent-moe-bank-physical-slab-store
@@ -513,11 +513,11 @@
         ;; Intent- & Reasoning-Driven Shannon Adaptive-K hot-reload routing when
         ;; `moe-residency-bank` is attached; falls back to canonical fixed Top-K otherwise.
         (let* ((edvm-mf  (and seq (seq-edvm-manifold seq)))
-               (moe-bank (and edvm-mf (edvm-seq-manifold-moe-residency-bank edvm-mf))))
+               (moe-bank (and edvm-mf (edvm-seq-manifold-moe-residency-bank edvm-mf)))
+               (strict-p (or grammar-constrained? (and edvm-mf (edvm-seq-manifold-force-exact-precision? edvm-mf)))))
           (let-values (((chosen pinned)
                         (if (intent-moe-bank? moe-bank)
-                          (intent-moe-route-adaptive! moe-bank lslot rscores nexp topk
-                                                      grammar-constrained?)
+                          (intent-moe-route-adaptive! moe-bank lslot rscores nexp topk strict-p)
                           (values
                             (let lp ((k 0) (picked '()))
                               (if (fx>= k topk)
@@ -553,8 +553,7 @@
                     (let ((wt (fl/ (f32vector-ref rscores e) wsum)))
                       (if (physical-elastic-moe-store? pstore)
                         (physical-elastic-moe-exec-expert!
-                          pstore moe-bank lslot e xb gate-b up-b act-b tmp-o act-fn
-                          grammar-constrained?)
+                          pstore moe-bank lslot e xb gate-b up-b act-b tmp-o act-fn strict-p)
                         (let ((go (fx* e moed hdim))
                               (do (fx* e hdim moed)))
                           (let rlp ((r 0))
