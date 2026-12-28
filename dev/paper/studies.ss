@@ -176,7 +176,9 @@
         "requirement <'REQ-EDVM-37'> RouterKernelQuiescentChampionAndVsyncPersistentSuperwaveReq"
         "requirement <'REQ-EDVM-38'> HttpWeaveSubturnMigrationAndFivePlaneFencedParetoForestReq"
         "requirement <'REQ-EDVM-39'> ProgressiveCegarSplitMerkleAndFusedVocabQuotientSuperwaveReq"
-        "requirement <'REQ-EDVM-40'> WeaveBucket3PingPongSigkillFailoverAndTombstoneMonotonicityReq")
+        "requirement <'REQ-EDVM-40'> WeaveBucket3PingPongSigkillFailoverAndTombstoneMonotonicityReq"
+        "requirement <'REQ-EDVM-41'> SpacetimeBellmanThinkingAndEphemeralCotKvGovernorReq"
+        "requirement <'REQ-EDVM-42'> WeaveBucket1ZeroWaveCartridgeAndTombstoneDecrystallizationReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
@@ -282,7 +284,13 @@
           "pcf2_fused_vocab_quotient_dfa_epilogue_exact_winner_and_dram_dominance"
           "pcf3_pingpong_bucket3_atomic_generation_zero_torn_cut_and_bounded_tail_takeover"
           "wpf_failover1_tombstone_fenced_sigkill_takeover_zero_reprefill_and_zero_zombie_resurrection"
-          "pcf_wpf3_selective_progressive_failover_recertification_discharges_one_of_five"))
+          "pcf_wpf3_selective_progressive_failover_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/SpacetimeThinkingAndCartridgeSelfAccelLaw"
+          "stc1_exact_lossless_firewall_and_gdn_ro_early_spacetime_dominance"
+          "stc2_ephemeral_cot_kv_zero_bleed_audit_recall_and_spine_subdepth_dominance"
+          "stc3_multiturn_bucket1_e_univ_monotonic_staircase_and_taint_e_iso_firewall"
+          "stc4_dred_and_tombstone_monotonic_join_instant_l0_decrystallization"
+          "stc5_selective_spacetime_cartridge_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -300,13 +308,15 @@
         (quint-model "beyond_transformer_quiescent_superwave_http_forest_spec" "positiveBeyondTransformerQuiescentSuperwaveHttpForestLifecycleTest")
         (quint-model "beyond_transformer_thinking_convergence_spec" "positiveThinkingConvergenceAndEphemeralCotKvTest")
         (quint-model "beyond_transformer_cot_pathology_spec" "runCotPathologyFullLifecycle")
-        (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest"))
+        (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest")
+        (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
         (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main") (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
         (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main") (cbmc-harness "weave-subturn-migration-pareto-forest-c11" "int main")
-        (cbmc-harness "quiescent-superwave-http-weave-forest-c11" "int main") (cbmc-harness "progressive-cegar-cut-pingpong-failover-c11" "int main"))
+        (cbmc-harness "quiescent-superwave-http-weave-forest-c11" "int main") (cbmc-harness "progressive-cegar-cut-pingpong-failover-c11" "int main")
+        (cbmc-harness "spacetime-thinking-cartridge-governor-c11" "int main"))
       "65" #f
       ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
        "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
@@ -318,13 +328,14 @@
        "server/speculative-plane/jepa-speculative-cascade.ss" "server/speculative-plane/closed-loop-jepa-tree-serving.ss"
        "server/http-plane/jepa-cluster-session-eviction.ss" "server/http-plane/jepa-cluster-session-registry.ss"
        "server/http-plane/jepa-cluster-ingress.ss" "server/http-plane/weave-subturn-pareto-forest-ingress.ss"
-       "server/http-plane/weave-progressive-failover-ingress.ss"
+       "server/http-plane/weave-progressive-failover-ingress.ss" "server/http-plane/weave-spacetime-cartridge-ingress.ss"
        "server/http-plane/epistemic-cascade-telemetry.ss"
        "server/http-plane/epistemic-cascade-turns.ss" "server/http-plane/epistemic-cascade-router.ss"
        "runtime/edvm/speculative-tree-batched-ops.ss" "runtime/edvm/speculative-tree-mla-ops.ss" "runtime/edvm/speculative-tree-session-arena.ss" "runtime/edvm/speculative-epistemic-tree.ss" "runtime/edvm/online-jepa-epistemic-plasticity.ss"
        "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
        "router/weave-handoff/objects.ss" "router/quiescent-superwave/objects.ss"
        "router/progressive-cut-failover/cegar-bitplane-codec.ss" "router/progressive-cut-failover/objects.ss"
+       "router/spacetime-cartridge-governor/spacetime-think-ops.ss" "router/spacetime-cartridge-governor/objects.ss"
        "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
        "reasoning/temporal-causality/think-convergence-governor.ss"
        "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"

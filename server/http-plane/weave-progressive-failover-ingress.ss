@@ -27,9 +27,11 @@
         :tao3k/kontinuum/router/weave-handoff/types
         :tao3k/kontinuum/router/progressive-cut-failover/types
         :tao3k/kontinuum/router/progressive-cut-failover/objects
-        "./jepa-cluster-session-registry.ss")
+        "./jepa-cluster-session-registry.ss"
+        "./weave-spacetime-cartridge-ingress.ss")
 
 (export
+  (import: "./weave-spacetime-cartridge-ingress.ss")
   http-weave-progressive-failover-metrics
   reset-http-weave-progressive-failover-metrics!
   weave-progressive-failover-payload
@@ -128,7 +130,7 @@
      (values 'weave-progressive-cut (%hg req-obj "weave_progressive_cut")))
     ((hash-table? (%hg req-obj "weave_sigkill_failover"))
      (values 'weave-sigkill-failover (%hg req-obj "weave_sigkill_failover")))
-    (else (values #f #f))))
+    (else (weave-spacetime-cartridge-payload req-obj))))
 
 (def (weave-progressive-failover-zero-gpu-ready? (mode : :t) pl) => :boolean
   (if (cond
@@ -138,7 +140,7 @@
         ((eq? mode 'weave-sigkill-failover)
          (or (eq? (%hg pl "premise_refuted") #t)
              (string=? (%str (%hg pl "action") "failover_rescue") "snapshot_only")))
-        (else #f))
+        (else (weave-spacetime-cartridge-zero-gpu-ready? mode pl)))
     #t #f))
 
 (def (execute-http-weave-progressive-or-failover-ingress!
@@ -157,7 +159,9 @@
        fence:            (fnc #f)
        cluster-workers:  (workers : :list := '())
        vq-index:         (vq-idx #f)
-       lmhead-weights:   (lmh-w #f))
+       lmhead-weights:   (lmh-w #f)
+       oestm-runtime:    (oestm-opt #f)
+       cartridge-hub:    (hub-opt #f))
   (case mode
     ((weave-progressive-cut)
      (%hwpf-tel! 0 1)
@@ -361,6 +365,12 @@
                                   (symbol->string (router-pingpong-failover-receipt-standby-worker-id frcp)))
                               (if adm? "stop" "sigkill_failover_rejected")
                               (length wtoks) fwb (if adm? (* 64 1024) 0) meta)))))))))))
+    ((weave-spacetime-think weave-cartridge-self-accel)
+     (execute-http-weave-spacetime-or-cartridge-ingress!
+       mode pl meta session-id: sid session-state: cst cluster-registry: reg
+       model: model base-seq: base-seq base-pos: base-pos
+       peer-endpoints: peer-eps tx-federation-rt: tx-fed
+       fence: fnc oestm-runtime: oestm-opt cartridge-hub: hub-opt))
     (else
      (hash-put! meta "ingress_mode" "unsupported")
      (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))

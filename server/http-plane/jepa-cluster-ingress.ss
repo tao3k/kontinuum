@@ -177,7 +177,7 @@
        weave-gateway: (gw-opt #f) src-arena: (src-arena #f) endogenous-router: (rtr-opt #f)
        peer-endpoints: (peer-eps : :list := '()) tx-federation-rt: (tx-fed #f)
        rx-federation-rt: (rx-fed #f) cut-ticket: (cut-tkt #f)
-       vq-index: (vq-idx #f) lmhead-weights: (lmh-w #f)
+       vq-index: (vq-idx #f) lmhead-weights: (lmh-w #f) cartridge-hub: (hub-opt #f)
        forest-governor: (fg-opt #f) oestm-runtime: (oestm-opt #f) consumer-manifold: (cmf-opt #f)
        session-opt: (session-opt #f) cluster-registry: (creg-opt #f) session-arena: (arena-opt #f)
        smp-workers: (smp-w : :fixnum := 4) verify-0ulp?: (verify-0ulp? #f))
@@ -373,14 +373,15 @@
                          cluster-workers: workers oestm-runtime: oestm-opt consumer-manifold: cmf-opt)))
            (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
            (values txt fin wakes phys saved mOut)))
-        ((weave-progressive-cut weave-sigkill-failover)
+        ((weave-progressive-cut weave-sigkill-failover weave-spacetime-think weave-cartridge-self-accel)
          (let-values (((txt fin wakes phys saved mOut)
                        (execute-http-weave-progressive-or-failover-ingress!
                          mode pl meta session-id: sid session-state: cst cluster-registry: reg
                          model: model src-arena: src-arena base-seq: base-seq base-pos: base-pos
                          peer-endpoints: peer-eps tx-federation-rt: tx-fed rx-federation-rt: rx-fed
                          cut-ticket: cut-tkt fence: fnc cluster-workers: workers
-                         vq-index: vq-idx lmhead-weights: lmh-w)))
+                         vq-index: vq-idx lmhead-weights: lmh-w
+                         oestm-runtime: oestm-opt cartridge-hub: hub-opt)))
            (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
            (values txt fin wakes phys saved mOut)))
         (else

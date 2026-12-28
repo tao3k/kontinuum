@@ -239,6 +239,10 @@
   (display " (G_ProgCut=" out) (display (.@ ab live-progressive-cegar-cut-gain) out) (display ")" out)
   (display " | HTTP Bucket-3 Failover & Fused Epilogue  " out) (write (.@ ab live-http-pingpong-failover-ok?) out)
   (display " (G_Epilogue=" out) (display (.@ ab live-http-pingpong-epilogue-gain) out) (display ")" out)
+  (display "\n  Live Router Spacetime Bellman & CoT KV  " out) (write (.@ ab live-spacetime-thinking-governor-ok?) out)
+  (display " (G_SpacetimeThink=" out) (display (.@ ab live-spacetime-thinking-governor-gain) out) (display ")" out)
+  (display " | HTTP Bucket-1 E_univ 0-Wave Cartridge  " out) (write (.@ ab live-http-bucket1-cartridge-l0-ok?) out)
+  (display " (G_Bucket1L0=" out) (display (.@ ab live-http-bucket1-cartridge-l0-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

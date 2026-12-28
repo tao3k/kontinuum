@@ -342,6 +342,22 @@ package KontinuumBeyondTransformerEdvm {
              * eviction tombstones (`tombstoneResurrectionLeaks == 0`). */
     }
 
+    requirement <'REQ-EDVM-41'> SpacetimeBellmanThinkingAndEphemeralCotKvGovernorReq {
+        doc /* Kontinuum's `Router.spacetime-cartridge-governor` plane SHALL enforce an absolute `exact-lossless` reasoning firewall
+             * (`exactLosslessEarlyCloseFaults == 0`), lock `kvPos == gdnSteps == ropePos` during `gdnRoMode == 1` Bellman continuous
+             * latent iteration (`gdnRoCoordinateDriftFaults == 0`), retract closed ephemeral `<think>` KV blocks from active queries
+             * while preserving dual-view audit recall (`retractedThinkActiveBleedFaults == 0`), and gate spine-preserving MoE sub-depth
+             * on Shannon entropy, top-two margin, and the Conformal Risk Ledger (`spineSubdepthMoeBytes <= fullDepthMoeBytes`). */
+    }
+
+    requirement <'REQ-EDVM-42'> WeaveBucket1ZeroWaveCartridgeAndTombstoneDecrystallizationReq {
+        doc /* Kontinuum's `WEAVE x Server.HttpPlane` self-accelerating cartridge ingress SHALL graduate untainted multi-turn or
+             * Ascent-certified subgoals over `Bucket-1` `64B` MAC-authenticated `E_univ` Lemma Cartridges to steady-state `0`-GPU-wave
+             * `L0` Morphism TLB execution (`steadyStateCartridgeWakes == 0`, `taintedCartridgeGraduations == 0`) while blocking cross-arch
+             * raw KV `E_iso` cuts (`crossArchEisoCartridgeLeaks == 0`) and instantaneously de-crystallizing `L0` entries across `OESTM -> DRed`
+             * and write-ahead session eviction tombstones (`postDredOrTombstoneStaleL0Hits == 0`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -559,6 +575,18 @@ package KontinuumBeyondTransformerEdvm {
         attribute tornPingPongCutReads : Integer;
     }
 
+    part def EdvmSpacetimeThinkingAndCartridgeGovernorContract {
+        attribute exactLosslessEarlyCloseFaults : Integer;
+        attribute gdnRoCoordinateDriftFaults : Integer;
+        attribute retractedThinkActiveBleedFaults : Integer;
+        attribute spineSubdepthMoeBytes : Integer;
+        attribute fullDepthMoeBytes : Integer;
+        attribute steadyStateCartridgeWakes : Integer;
+        attribute crossArchEisoCartridgeLeaks : Integer;
+        attribute taintedCartridgeGraduations : Integer;
+        attribute postDredOrTombstoneStaleL0Hits : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -583,6 +611,7 @@ package KontinuumBeyondTransformerEdvm {
         in z : EdvmWeaveMigrationAndParetoForestContract;
         in v : EdvmQuiescentSuperwaveAndHttpWeaveForestContract;
         in x : EdvmProgressiveCutAndPingPongFailoverContract;
+        in y : EdvmSpacetimeThinkingAndCartridgeGovernorContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -702,6 +731,14 @@ package KontinuumBeyondTransformerEdvm {
             (x.sigkillFailoverRePrefillTokens == 0) and
             (x.sigkillFailoverTailReplayTokens < 16) and
             (x.tombstoneResurrectionLeaks == 0) and
-            (x.tornPingPongCutReads == 0);
+            (x.tornPingPongCutReads == 0) and
+            (y.exactLosslessEarlyCloseFaults == 0) and
+            (y.gdnRoCoordinateDriftFaults == 0) and
+            (y.retractedThinkActiveBleedFaults == 0) and
+            (y.spineSubdepthMoeBytes <= y.fullDepthMoeBytes) and
+            (y.steadyStateCartridgeWakes == 0) and
+            (y.crossArchEisoCartridgeLeaks == 0) and
+            (y.taintedCartridgeGraduations == 0) and
+            (y.postDredOrTombstoneStaleL0Hits == 0);
     }
 }

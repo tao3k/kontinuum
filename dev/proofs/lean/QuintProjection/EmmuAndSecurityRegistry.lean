@@ -30,6 +30,7 @@ import QuintProjection.BeyondTransformerQuiescentSuperwaveHttpForestSpec
 import QuintProjection.BeyondTransformerThinkingConvergenceSpec
 import QuintProjection.BeyondTransformerCotPathologySpec
 import QuintProjection.BeyondTransformerProgressiveCutFailoverSpec
+import QuintProjection.BeyondTransformerSpacetimeCartridgeGovernorSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -173,6 +174,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_progressive_cut_failover_spec.qnt"
       "beyond_transformer_progressive_cut_failover_positive"
-      (fun _ => BeyondTransformerProgressiveCutFailover.artifact) ]
+      (fun _ => BeyondTransformerProgressiveCutFailover.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_spacetime_cartridge_governor_spec.qnt"
+      "beyond_transformer_spacetime_cartridge_governor_positive"
+      (fun _ => BeyondTransformerSpacetimeCartridgeGovernor.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

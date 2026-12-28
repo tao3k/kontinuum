@@ -57,6 +57,7 @@ import BeyondTransformerEdvm.UnboxedCellRegisterKernelsAndClosureFreeManifoldSou
 import BeyondTransformerEdvm.CotPathologyTurnBoundaryAndDeadBranchLaw
 import BeyondTransformerEdvm.ProgressiveCegarCutAndPingPongFailoverLaw
 import BeyondTransformerEdvm.LongThinkingCausalClauseSessionSoundness
+import BeyondTransformerEdvm.SpacetimeThinkingAndCartridgeSelfAccelLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

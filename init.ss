@@ -383,6 +383,7 @@
     (weave-handoff)
     (quiescent-superwave)
     (progressive-cut-failover)
+    (spacetime-cartridge-governor)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

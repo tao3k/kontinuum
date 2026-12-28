@@ -33,6 +33,7 @@
         "jepa-duplex-serving"
         "jepa-cluster-session-eviction"
         "jepa-cluster-session-registry"
+        "weave-spacetime-cartridge-ingress"
         "weave-progressive-failover-ingress"
         "weave-subturn-pareto-forest-ingress"
         "jepa-cluster-ingress"
