@@ -52,7 +52,7 @@
    ff-gate-v ff-up-v ff-act-v ff-out-v lm-logits-v lm-outs-v
    q-v k-v v-v attn-o-v
    row-chosen row-wsum row-pinned row-banks row-eouts row-eout-bufs
-   serial-row-sc serial-mv-cell serial-seal-u32)
+   serial-row-sc serial-mv-cell serial-seal-u32 serial-svx)
   transparent: #t
   final: #t)
 
@@ -221,7 +221,11 @@
                        (make-f64vector 25 0.0)))
              (su32   (if (batch-wave-scratch? cur)
                        (batch-wave-scratch-serial-seal-u32 cur)
-                       (make-u32vector 256 0))))
+                       (make-u32vector 256 0)))
+             (ssvx   (if (and (batch-wave-scratch? cur)
+                              (fx>= (f32vector-length (batch-wave-scratch-serial-svx cur)) (fxmax 16 (fx* nm 4))))
+                       (batch-wave-scratch-serial-svx cur)
+                       (make-f32vector (fxmax 16 (fx* nm 4)) 0.0))))
         (let lp ((p 0))
           (when (fx< p nm)
             (vector-set! xb-v p (make-f32vector nh 0.0))
@@ -259,7 +263,7 @@
                     q-v k-v v-v ao-v
                     (make-vector nm '()) (make-f64vector nm 1.0)
                     (make-vector nm '()) (make-vector nm #f)
-                    (make-vector nm #f) rebufs rsc scell su32)))
+                    (make-vector nm #f) rebufs rsc scell su32 ssvx)))
           (set! (batch-context-wave-scratch bc) ws)
           ws)))))
 

@@ -41,6 +41,8 @@
         "manifold-block-envelope"
         "manifold-state"
         "forward-manifold"
+        "thinking-session"
+        "gguf-real-submodel"
         "ssm-algebra"
         "ssm-manifold"
         "two-sided-spacetime"
