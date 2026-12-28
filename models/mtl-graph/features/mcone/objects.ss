@@ -29,6 +29,7 @@
         "./types.ss"
         "./draft.ss"
         "./scratch.ss"
+        "./calibrator.ss"
         "./func.ss")
 
 (export
@@ -63,14 +64,10 @@
 ;; using the per-program zero-allocation scratch workspace.
 (def (mcone-eval-and-promote-adaptive!
        sess (root-toks : :list) (root-vals : :list) (margin : :flonum) (frontier-w : :fixnum)
-       policy: (policy :~ object? := MconeAdaptiveTreePolicy.)
-       round-idx: (ri : :fixnum := 0)
-       ctx-p2: (ctx-p2 : :fixnum := -1)
-       ctx-p1: (ctx-p1 : :fixnum := -1)
-       recent-hist: (rhist : :list := '())
-       exclude-toks: (excl : :list := '())
-       draft-cache: (dcache #f)
-       child-draft-fn: (child-fn #f))
+       policy: (policy :~ object? := MconeAdaptiveTreePolicy.) round-idx: (ri : :fixnum := 0)
+       ctx-p2: (ctx-p2 : :fixnum := -1) ctx-p1: (ctx-p1 : :fixnum := -1)
+       recent-hist: (rhist : :list := '()) exclude-toks: (excl : :list := '())
+       draft-cache: (dcache #f) child-draft-fn: (child-fn #f))
   (let* ((g      (vector-ref sess 2)) (tenc (vector-ref sess 14))
          (ws     (mcone-get-scratch-workspace! g (graph-tape-encoder-last-lm-nb tenc)))
          (has-r? (and (gpu-prog-has-recurrent? g) #t))
@@ -89,7 +86,9 @@
                     root-toks root-vals margin ctx-p2 ctx-p1 dcache pre-p
                     (gpu-prog-max-seq g) has-r?
                     policy: policy round-idx: ri child-draft-fn: child-fn
-                    reuse-st: (mcone-scratch-workspace-tree-st ws))))
+                    reuse-st: (mcone-scratch-workspace-tree-st ws)
+                    rof-buf: (mcone-scratch-workspace-rof-buf ws)
+                    sm-buf: (mcone-scratch-workspace-sm-buf ws))))
       (if (not ok?)
         (fail -4 (length root-toks) 0 -1 -1 #f #f 0.0 0.0)
         (let* ((st (mcone-adaptive-tree-plan-st plan)) (nr (mcone-adaptive-tree-plan-root-count plan))
@@ -112,14 +111,11 @@
             (begin (set! (gpu-program-wave-gdn-readonly? g) 0)
                    (fail (if (not (fx= r2 0)) r2 -5) nr tot xb -1 #f #f ems 0.0))
             (let ((win-v (mcone-score-best-root rts rvs cout vout rhist gamma rpen)))
-              ;; Zero-waste all-node transition learning from the live GPU wave!
               (cond
                ((mcone-draft-state? dcache)
-                (mcone-draft-learn-wave!
-                  dcache ctx-p2 ctx-p1
+                (mcone-draft-learn-wave! dcache ctx-p2 ctx-p1
                   (mcone-adaptive-tree-plan-node-tokens plan)
-                  (mcone-adaptive-tree-plan-node-parents plan)
-                  cout tot policy: dpol))
+                  (mcone-adaptive-tree-plan-node-parents plan) cout tot policy: dpol))
                ((hash-table? dcache)
                 (for ((r (in-range nr)))
                   (mcone-draft-cache-learn! dcache (list-ref rts r) (s32vector-ref cout r)))))
@@ -199,12 +195,10 @@
 (def (mcone-run-speculative-multi-root-search!
        sess (init-slot-id : :fixnum) (unified-floor : :fixnum)
        policy: (policy :~ object? := MconeSpeculativeDepth2Policy.)
-       exclude-toks: (excl : :list := '())
-       seed-tokens: (seed-toks : :list := '())
-       initial-frontier: (init-front #f)
-       draft-cache: (opt-cache #f)
-       child-draft-fn: (child-fn #f)
-       basin-trigger-fn: (basin-fn #f))
+       exclude-toks: (excl : :list := '()) seed-tokens: (seed-toks : :list := '())
+       initial-frontier: (init-front #f) draft-cache: (opt-cache #f)
+       calibrator: (cal #f) frontier-out: (fout #f) skip-draft-seed?: (skip-seed? : :boolean := #f)
+       child-draft-fn: (child-fn #f) basin-trigger-fn: (basin-fn #f))
   (unless (mtl-graph-session-vector? sess)
     (error "mcone-run-speculative-multi-root-search!: invalid session vector" sess))
   (let* ((g (vector-ref sess 2)) (tenc (vector-ref sess 14)) (pool (mtl-graph-session-gdn-pool sess))
@@ -221,7 +215,7 @@
                        ((hash-table? opt-cache) opt-cache)
                        (else (new-mcone-draft-state))))
          (t-all0 (host-clock-now-s)))
-    (when (and (mcone-draft-state? dcache) (pair? seed-toks))
+    (when (and (not skip-seed?) (mcone-draft-state? dcache) (pair? seed-toks))
       (mcone-draft-seed-tokens! dcache seed-toks policy: dpol))
     (if (or (fx< n-rounds 1) (fx< root-w 2) (fx> root-w max-k))
       (let ((p (gpu-prog-pos g)))
@@ -256,10 +250,12 @@
                        (tcomm 0) (hist '()) (ltok rtok0)
                        (rep-used 0) (pdig gen-dig) (digs '()) (tel '()))
                 (if (fx>= ri n-rounds)
-                  (make-mcone-spec-search-outcome
-                    0 ri ri warm? lazy-cp? pw-cnt healthy-blits tot-seeds 0 spec-hits spec-misses
-                    sp (gpu-prog-pos g) tcomm hist ltok rep-used 0 #f (reverse digs) (reverse tel)
-                    (fl* 1000.0 (fl- (host-clock-now-s) t-all0)))
+                  (begin
+                    (when (box? fout) (set-box! fout (list ftoks fvals mrg)))
+                    (make-mcone-spec-search-outcome
+                      0 ri ri warm? lazy-cp? pw-cnt healthy-blits tot-seeds 0 spec-hits spec-misses
+                      sp (gpu-prog-pos g) tcomm hist ltok rep-used 0 #f (reverse digs) (reverse tel)
+                      (fl* 1000.0 (fl- (host-clock-now-s) t-all0))))
                   (let ((rollback!
                           (lambda (erc)
                             (set! (gpu-program-wave-gdn-readonly? g) 0)
@@ -303,68 +299,74 @@
                               (if (not s-ok?)
                                 (rollback! -5)
                                 (let-values (((cp2 cp1) (%ctx-tail2 hist2 seed-toks)))
-                                  (let-values (((ev mtag pdep)
-                                                (mcone-eval-and-promote-adaptive!
-                                                  sess rft rfv rmg root-w policy: policy
-                                                  round-idx: ri ctx-p2: cp2 ctx-p1: cp1
-                                                  recent-hist: (tail-up-to hist2 8)
-                                                  exclude-toks: excl draft-cache: dcache
-                                                  child-draft-fn: child-fn)))
-                                    (if (not (fx= (mcone-depth2-eval-outcome-rc ev) 0))
-                                      (rollback! (mcone-depth2-eval-outcome-rc ev))
-                                      (let* ((do-blit? (and more? (not lazy-cp?) (fx>= work-slot 0)))
-                                             (nblits   (if do-blit? (fx+ healthy-blits 1) healthy-blits))
-                                             (hit?     (mcone-depth2-eval-outcome-spec-hit? ev))
-                                             (n-acc    (mcone-depth2-eval-outcome-committed-len ev))
-                                             (p0       (mcone-depth2-eval-outcome-pre-pos ev))
-                                             (p1       (mcone-depth2-eval-outcome-post-pos ev))
-                                             (wgi      (mcone-depth2-eval-outcome-win-index ev)))
-                                        (let-values (((cok? rcm rdig)
-                                                      (mcone-certify-speculative-round
-                                                        ri (mcone-depth2-eval-outcome-root-count ev)
-                                                        (count-unique-fixnums (take-up-to rft (mcone-depth2-eval-outcome-root-count ev)))
-                                                        (mcone-depth2-eval-outcome-wave-nodes ev)
-                                                        has-r? (mcone-depth2-eval-outcome-cross-bits ev)
-                                                        warm? (fx> ri 0) lazy-cp? nblits r-seeds 0
-                                                        nrep mrep rep-now? a-bps 0 #t hit?
-                                                        p0 n-acc p1 (gpu-program-wave-gdn-readonly? g) wgi pdig
-                                                        policy: policy max-prefix-depth: (fxmax 2 pdep))))
-                                          (if (not cok?)
-                                            (rollback! -7)
-                                            (let* ((nslot (if do-blit?
-                                                            (mtl-graph-session-snapshot-slot! sess work-slot (fx+ (fx* ri 2) 22))
-                                                            work-slot))
-                                                   (comm-r (mcone-depth2-eval-outcome-promoted-tokens ev))
-                                                   (nhist  (append hist2 comm-r))
-                                                   (ntc    (fx+ tcomm2 n-acc))
-                                                   (rec (hash ("round" ri) ("mode" (symbol->string mtag))
-                                                              ("primary_depth" pdep) ("root_count" (mcone-depth2-eval-outcome-root-count ev))
-                                                              ("wave_nodes" (mcone-depth2-eval-outcome-wave-nodes ev)) ("spec_hit" hit?)
-                                                              ("committed_len" n-acc) ("promoted_tokens" comm-r)
-                                                              ("needs_compact" (mcone-depth2-eval-outcome-needs-compact? ev))
-                                                              ("seed_waves" r-seeds) ("lazy_checkpoint" lazy-cp?)
-                                                              ("round_blit" do-blit?) ("frontier_margin" rmg)
-                                                              ("basin_detected" dead?) ("basin_reason" b-rsn)
-                                                              ("repulsed" rep-now?) ("repulsion_ms" rep-ms)
-                                                              ("added_prompt_tokens" 0) ("selected_index" wgi)
-                                                              ("next_token" (mcone-depth2-eval-outcome-next-token ev))
-                                                              ("pre_pos" p0) ("post_pos" p1) ("seed_ms" sms)
-                                                              ("eval_ms" (mcone-depth2-eval-outcome-eval-ms ev))
-                                                              ("promote_ms" (mcone-depth2-eval-outcome-promote-ms ev))
-                                                              ("cert_mask" rcm) ("digest" rdig))))
-                                              (if (and do-blit? (fx< nslot 0))
-                                                (rollback! -8)
-                                                (lp (fx+ ri 1) nslot (or do-blit? (and work-sync? (fx= n-acc 0)))
-                                                    (if do-blit? ntc (if rep-now? tcomm2 cert-tcomm))
-                                                    (if do-blit? nhist (if rep-now? hist2 cert-hist))
-                                                    (mcone-depth2-eval-outcome-frontier-tokens ev)
-                                                    (mcone-depth2-eval-outcome-frontier-values ev)
-                                                    (mcone-depth2-eval-outcome-frontier-margin ev)
-                                                    nblits (fx+ tot-seeds r-seeds)
-                                                    (if hit? (fx+ spec-hits 1) spec-hits)
-                                                    (if hit? spec-misses (fx+ spec-misses 1))
-                                                    ntc nhist (mcone-depth2-eval-outcome-next-token ev)
-                                                    nrep rdig (cons rdig digs) (cons rec tel))))))))))))))))))))))))))
+                                  (let ((rpol (if (mcone-calibrator-state? cal)
+                                                (mcone-calibrator-effective-policy cal policy has-r?)
+                                                policy)))
+                                    (let-values (((ev mtag pdep)
+                                                  (mcone-eval-and-promote-adaptive!
+                                                    sess rft rfv rmg root-w policy: rpol
+                                                    round-idx: ri ctx-p2: cp2 ctx-p1: cp1
+                                                    recent-hist: (tail-up-to hist2 8)
+                                                    exclude-toks: excl draft-cache: dcache
+                                                    child-draft-fn: child-fn)))
+                                      (if (not (fx= (mcone-depth2-eval-outcome-rc ev) 0))
+                                        (rollback! (mcone-depth2-eval-outcome-rc ev))
+                                        (let* ((do-blit? (and more? (not lazy-cp?) (fx>= work-slot 0)))
+                                               (nblits   (if do-blit? (fx+ healthy-blits 1) healthy-blits))
+                                               (hit?     (mcone-depth2-eval-outcome-spec-hit? ev))
+                                               (n-acc    (mcone-depth2-eval-outcome-committed-len ev))
+                                               (p0       (mcone-depth2-eval-outcome-pre-pos ev))
+                                               (p1       (mcone-depth2-eval-outcome-post-pos ev))
+                                               (wgi      (mcone-depth2-eval-outcome-win-index ev))
+                                               (cal-bps  (if (mcone-calibrator-state? cal)
+                                                           (mcone-calibrator-observe! cal n-acc mtag) -1)))
+                                          (let-values (((cok? rcm rdig)
+                                                        (mcone-certify-speculative-round
+                                                          ri (mcone-depth2-eval-outcome-root-count ev)
+                                                          (count-unique-fixnums (take-up-to rft (mcone-depth2-eval-outcome-root-count ev)))
+                                                          (mcone-depth2-eval-outcome-wave-nodes ev)
+                                                          has-r? (mcone-depth2-eval-outcome-cross-bits ev)
+                                                          warm? (fx> ri 0) lazy-cp? nblits r-seeds 0
+                                                          nrep mrep rep-now? a-bps 0 #t hit?
+                                                          p0 n-acc p1 (gpu-program-wave-gdn-readonly? g) wgi pdig
+                                                          policy: rpol max-prefix-depth: (fxmax 2 pdep))))
+                                            (if (not cok?)
+                                              (rollback! -7)
+                                              (let* ((nslot (if do-blit?
+                                                              (mtl-graph-session-snapshot-slot! sess work-slot (fx+ (fx* ri 2) 22))
+                                                              work-slot))
+                                                     (comm-r (mcone-depth2-eval-outcome-promoted-tokens ev))
+                                                     (nhist  (append hist2 comm-r))
+                                                     (ntc    (fx+ tcomm2 n-acc))
+                                                     (rec (hash ("round" ri) ("mode" (symbol->string mtag))
+                                                                ("primary_depth" pdep) ("root_count" (mcone-depth2-eval-outcome-root-count ev))
+                                                                ("wave_nodes" (mcone-depth2-eval-outcome-wave-nodes ev)) ("spec_hit" hit?)
+                                                                ("committed_len" n-acc) ("promoted_tokens" comm-r)
+                                                                ("calibrator_ewma_bps" cal-bps)
+                                                                ("needs_compact" (mcone-depth2-eval-outcome-needs-compact? ev))
+                                                                ("seed_waves" r-seeds) ("lazy_checkpoint" lazy-cp?)
+                                                                ("round_blit" do-blit?) ("frontier_margin" rmg)
+                                                                ("basin_detected" dead?) ("basin_reason" b-rsn)
+                                                                ("repulsed" rep-now?) ("repulsion_ms" rep-ms)
+                                                                ("added_prompt_tokens" 0) ("selected_index" wgi)
+                                                                ("next_token" (mcone-depth2-eval-outcome-next-token ev))
+                                                                ("pre_pos" p0) ("post_pos" p1) ("seed_ms" sms)
+                                                                ("eval_ms" (mcone-depth2-eval-outcome-eval-ms ev))
+                                                                ("promote_ms" (mcone-depth2-eval-outcome-promote-ms ev))
+                                                                ("cert_mask" rcm) ("digest" rdig))))
+                                                (if (and do-blit? (fx< nslot 0))
+                                                  (rollback! -8)
+                                                  (lp (fx+ ri 1) nslot (or do-blit? (and work-sync? (fx= n-acc 0)))
+                                                      (if do-blit? ntc (if rep-now? tcomm2 cert-tcomm))
+                                                      (if do-blit? nhist (if rep-now? hist2 cert-hist))
+                                                      (mcone-depth2-eval-outcome-frontier-tokens ev)
+                                                      (mcone-depth2-eval-outcome-frontier-values ev)
+                                                      (mcone-depth2-eval-outcome-frontier-margin ev)
+                                                      nblits (fx+ tot-seeds r-seeds)
+                                                      (if hit? (fx+ spec-hits 1) spec-hits)
+                                                      (if hit? spec-misses (fx+ spec-misses 1))
+                                                      ntc nhist (mcone-depth2-eval-outcome-next-token ev)
+                                                      nrep rdig (cons rdig digs) (cons rec tel)))))))))))))))))))))))))))
 
 ;; ============================================================================
 ;; Yuanxu POO Feature Exports & Refinement
@@ -373,8 +375,10 @@
 (def MconeFeatureExports
   (force-object
     (.o policy: MconeSpeculativeDepth2Policy. adaptive-policy: MconeAdaptiveTreePolicy.
-        draft-policy: MconeDraftPredictorPolicy. zero-seed-policy: MconeZeroSeedPolicy.
+        draft-policy: MconeDraftPredictorPolicy. calibrator-policy: MconeCalibratorPolicy.
+        stream-policy: MconeStreamPolicy. zero-seed-policy: MconeZeroSeedPolicy.
         new-draft-state: new-mcone-draft-state draft-seed-tokens!: mcone-draft-seed-tokens!
+        new-calibrator: new-mcone-calibrator-state
         extract-fast-topk!: mcone-extract-fast-topk-frontier!
         prewarm-compaction-psos!: mcone-prewarm-compaction-psos!
         build-depth2-plan: mcone-build-depth2-plan build-adaptive-tree-plan: mcone-build-adaptive-tree-plan

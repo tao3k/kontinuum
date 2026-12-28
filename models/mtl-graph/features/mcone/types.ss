@@ -20,7 +20,9 @@
   MconeZeroSeedPolicy.
   MconeSpeculativeDepth2Policy.
   MconeDraftPredictorPolicy.
+  MconeCalibratorPolicy.
   MconeAdaptiveTreePolicy.
+  MconeStreamPolicy.
   MconeFeatureContract
   (struct-out mcone-depth2-eval-outcome)
   (struct-out mcone-spec-search-outcome)
@@ -44,6 +46,17 @@
   enable-all-node-learn?: #t
   enable-prompt-seed?:    #t
   max-chain-depth:        4)
+
+(.def (MconeCalibratorPolicy. self [])
+  policy-id:                'mcone-shannon-ewma-calibrator
+  alpha-bps:                3000
+  init-accept-bps:          4000
+  high-accept-bps:          5000
+  low-accept-bps:           2500
+  low-deep-margin-thresh:   1.8
+  high-deep-margin-thresh:  3.8
+  low-fanout-margin-thresh: 0.6
+  guard-max-depth:          3)
 
 (.def (MconeSearchPolicyBase. self [])
   policy-id:            'mcone-search-base
@@ -91,7 +104,14 @@
   fanout-margin-thresh: 1.2
   max-spec-depth:       4
   use-fast-topk?:       #t
-  draft-policy:         MconeDraftPredictorPolicy.)
+  draft-policy:         MconeDraftPredictorPolicy.
+  calibrator-policy:    MconeCalibratorPolicy.)
+
+(.def (MconeStreamPolicy. self [MconeAdaptiveTreePolicy.])
+  policy-id:            'mcone-contiguous-stream
+  contiguous-stream?:   #t
+  history-window:       64
+  calibrator-policy:    MconeCalibratorPolicy.)
 
 ;; ============================================================================
 ;; 2. Typed Result & Workspace Structures
@@ -125,6 +145,8 @@
    (cout-buf        : :s32vector)
    (vout-buf        : :f32vector)
    (st4-buf         : :u32vector)
+   (rof-buf         : :s32vector)
+   (sm-buf          : :u64vector)
    (tree-st         : :t)
    (op-scans        : :fixnum)
    (warm-reuses     : :fixnum))
@@ -207,14 +229,18 @@
 
 (for-each force-object
           (list MconeDraftPredictorPolicy.
+                MconeCalibratorPolicy.
                 MconeSearchPolicyBase.
                 MconeZeroSeedPolicy.
                 MconeSpeculativeDepth2Policy.
-                MconeAdaptiveTreePolicy.))
+                MconeAdaptiveTreePolicy.
+                MconeStreamPolicy.))
 
 (def (mcone-types-sealed?) => :boolean
   (and (object? MconeDraftPredictorPolicy.)
+       (object? MconeCalibratorPolicy.)
        (mcone-policy-valid? MconeSearchPolicyBase.)
        (mcone-policy-valid? MconeZeroSeedPolicy.)
        (mcone-policy-valid? MconeSpeculativeDepth2Policy.)
-       (mcone-policy-valid? MconeAdaptiveTreePolicy.)))
+       (mcone-policy-valid? MconeAdaptiveTreePolicy.)
+       (mcone-policy-valid? MconeStreamPolicy.)))

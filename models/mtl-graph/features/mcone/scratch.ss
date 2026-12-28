@@ -71,6 +71,8 @@
                          (make-s32vector 16 -1)
                          (make-f32vector 16 0.0)
                          (make-u32vector 4 0)
+                         (make-s32vector 16 0)
+                         (make-u64vector 16 0)
                          (make-emmu-kv-tree mseq)
                          1 0)))
           (hash-put! %mcone-workspace-cache prog ws)

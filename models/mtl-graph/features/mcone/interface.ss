@@ -9,15 +9,19 @@
         "./types.ss"
         "./draft.ss"
         "./scratch.ss"
+        "./calibrator.ss"
         "./func.ss"
-        "./objects.ss")
+        "./objects.ss"
+        "./stream.ss")
 
 (export Feature
         (import: "./types.ss")
         (import: "./draft.ss")
         (import: "./scratch.ss")
+        (import: "./calibrator.ss")
         (import: "./func.ss")
-        (import: "./objects.ss"))
+        (import: "./objects.ss")
+        (import: "./stream.ss"))
 
 (.def Feature
   identity: 'mcone

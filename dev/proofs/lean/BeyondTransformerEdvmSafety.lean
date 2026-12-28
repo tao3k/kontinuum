@@ -80,6 +80,7 @@ import BeyondTransformerEdvm.MconeSpeculativeMultiRootAndLazyCheckpointSoundness
 import BeyondTransformerEdvm.MconeAdaptiveTreeAndZeroAllocFrontierSoundness
 import BeyondTransformerEdvm.ResidentMetalUmaDataplaneLaw
 import BeyondTransformerEdvm.SuperblockCommandCoalescingLaw
+import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -94,9 +94,13 @@
              (if (fl> sc (car best)) (cons sc r) best))))))
 
 ;; Pairwise cross-tree ancestor bitmask isolation verifier (`0` = fully isolated).
+;; Reuses caller-provided workspace `sm-buf` (`0` per-round allocations) when sized.
 (def (%verify-cross-tree-bits (am-v : :u64vector) (root-of : :s32vector)
-                              (k-use : :fixnum) (tot : :fixnum)) => :fixnum
-  (let ((sm (make-u64vector k-use 0)))
+                              (k-use : :fixnum) (tot : :fixnum)
+                              (sm-buf #f)) => :fixnum
+  (let ((sm (if (and (u64vector? sm-buf) (fx>= (u64vector-length sm-buf) k-use))
+              (begin (for ((r (in-range k-use))) (u64vector-set! sm-buf r 0)) sm-buf)
+              (make-u64vector k-use 0))))
     (for ((i (in-range tot)))
       (let ((r (s32vector-ref root-of i)))
         (when (and (fx>= r 0) (fx< r k-use))
@@ -111,7 +115,7 @@
        (root-toks : :list) (child-toks : :list)
        (pre-pos : :fixnum) (max-seq : :fixnum) (is-recurrent? : :boolean)
        policy: (policy :~ object? := MconeSpeculativeDepth2Policy.)
-       reuse-st: (opt-st #f))
+       reuse-st: (opt-st #f) rof-buf: (opt-rof #f) sm-buf: (opt-sm #f))
   (let* ((cap (mcone-policy-slot-cap policy is-recurrent?))
          (nr  (length root-toks))
          (tot (fx* 2 nr)))
@@ -126,38 +130,30 @@
              (pars-v (emmu-kv-tree-state-eff-parents st))
              (am-v   (emmu-kv-tree-state-ancestor-masks st))
              (dp-v   (emmu-kv-tree-state-depths st))
-             (rof    (make-s32vector tot 0)))
+             (rof    (if (and (s32vector? opt-rof) (fx>= (s32vector-length opt-rof) tot))
+                       opt-rof (make-s32vector tot 0))))
         (for ((rt (in-list root-toks)) (ct (in-list child-toks)) (r (in-range nr)))
-          (let ((ci (fx+ nr r))
-                (rm (arithmetic-shift 1 r))
-                (cm (arithmetic-shift 1 (fx+ nr r))))
+          (let ((ci (fx+ nr r)) (rm (arithmetic-shift 1 r)) (cm (arithmetic-shift 1 (fx+ nr r))))
             (s32vector-set! toks-v r  rt) (s32vector-set! pars-v r  -1)
             (u32vector-set! dp-v   r  0)  (u64vector-set! am-v   r  rm) (s32vector-set! rof r r)
             (s32vector-set! toks-v ci ct) (s32vector-set! pars-v ci r)
             (u32vector-set! dp-v   ci 1)  (u64vector-set! am-v   ci (bitwise-ior rm cm))
             (s32vector-set! rof ci r)))
-        (let ((xb (%verify-cross-tree-bits am-v rof nr tot)))
+        (let ((xb (%verify-cross-tree-bits am-v rof nr tot opt-sm)))
           (set! (emmu-kv-tree-state-eff-n st) tot)
           (set! (emmu-kv-tree-state-is-chain? st) #f)
           (set! (emmu-kv-tree-state-spine-len st) pre-pos)
           (emmu-kv-pack-plan-u8! st pre-pos 0)
           (values (fx= xb 0) st tot xb))))))
 
-;; Entropy-Adaptive Variable-Depth Multi-Root Speculative Tree Builder:
-;;   - High confidence (`margin >= deep-thr` & draft chain len >= 2):
-;;     Depth-`D` (`<= 4` GDN / `<= 6` Attn) primary spine + `K >= 2` competing roots.
-;;   - Medium confidence (`margin >= fan-thr` & 2 distinct fan-out children):
-;;     2 competing children under `r_0` + competing roots & optional grandchild.
-;;   - High entropy (or explicit `child-draft-fn`): balanced `K x 2` multi-root tree.
-;; Returns `(values ok? adaptive-plan)`.
+;; Entropy-Adaptive Variable-Depth Multi-Root Speculative Tree Builder.
 (def (mcone-build-adaptive-tree-plan
        (root-toks : :list) (root-vals : :list) (margin : :flonum)
        (ctx-p2 : :fixnum) (ctx-p1 : :fixnum)
        dcache (pre-pos : :fixnum) (max-seq : :fixnum) (is-recurrent? : :boolean)
        policy: (policy :~ object? := MconeAdaptiveTreePolicy.)
-       round-idx: (ri : :fixnum := 0)
-       child-draft-fn: (child-fn #f)
-       reuse-st: (opt-st #f))
+       round-idx: (ri : :fixnum := 0) child-draft-fn: (child-fn #f)
+       reuse-st: (opt-st #f) rof-buf: (opt-rof #f) sm-buf: (opt-sm #f))
   (let* ((cap       (mcone-policy-slot-cap policy is-recurrent?))
          (dcap      (fxmin (mcone-policy-depth-cap policy is-recurrent?)
                            (as-fixnum-or (.@ policy max-spec-depth) 4)))
@@ -175,7 +171,8 @@
              (pars-v (emmu-kv-tree-state-eff-parents st))
              (am-v   (emmu-kv-tree-state-ancestor-masks st))
              (dp-v   (emmu-kv-tree-state-depths st))
-             (rof    (make-s32vector cap 0))
+             (rof    (if (and (s32vector? opt-rof) (fx>= (s32vector-length opt-rof) cap))
+                       opt-rof (make-s32vector cap 0)))
              (r0     (car root-toks))
              (fb     (cadr root-toks))
              (chain  (if (and adaptive? (mcone-draft-state? dcache) (fx>= dcap 3))
@@ -187,7 +184,6 @@
              (deep?  (and adaptive? (fl>= margin deep-thr) (fx>= (length chain) 2)))
              (fan?   (and adaptive? (not deep?) (fl>= margin fan-thr) (fx>= (length fan2) 2))))
         (if (not (or deep? fan?))
-          ;; Balanced Depth-2 multi-root path (exact backward compatibility).
           (let* ((k-use (fxmin nr (quotient cap 2)))
                  (rts   (take-up-to root-toks k-use))
                  (rvs   (take-up-to root-vals k-use))
@@ -195,34 +191,28 @@
                                                      ctx-p2: ctx-p2 ctx-p1: ctx-p1)))
             (let-values (((ok? st2 tot xb)
                           (mcone-build-depth2-plan
-                            rts cts pre-pos max-seq is-recurrent? policy: policy reuse-st: st)))
+                            rts cts pre-pos max-seq is-recurrent?
+                            policy: policy reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)))
               (values ok?
                       (and ok?
                            (make-mcone-adaptive-tree-plan
                              st2 k-use 2 1 tot xb 'balanced-depth2 rts
                              (emmu-kv-tree-state-eff-tokens st2)
                              (emmu-kv-tree-state-eff-parents st2))))))
-          ;; Entropy-adaptive Deep-Spine or Fan-Out topology (strictly K >= 2 roots).
           (let* ((chain-len (if deep? (fxmin (length chain) (fx- cap 2)) 0))
                  (k-use     (if deep?
                               (fxmin nr (fxmax 2 (fx- cap chain-len)))
                               (fxmin nr (fxmax 2 (fx- cap 2)))))
                  (rts       (take-up-to root-toks k-use))
-                 (idx       k-use)
-                 (p-depth   1)
-                 (p-fan     1)
+                 (idx       k-use) (p-depth 1) (p-fan 1)
                  (mtag      (if deep? 'adaptive-deep-spine 'adaptive-fanout))
                  (add-node! (lambda (tok par root-i)
                               (let ((d (fx+ (u32vector-ref dp-v par) 1))
                                     (m (bitwise-ior (u64vector-ref am-v par) (arithmetic-shift 1 idx))))
-                                (s32vector-set! toks-v idx tok)
-                                (s32vector-set! pars-v idx par)
-                                (u32vector-set! dp-v   idx d)
-                                (u64vector-set! am-v   idx m)
+                                (s32vector-set! toks-v idx tok) (s32vector-set! pars-v idx par)
+                                (u32vector-set! dp-v   idx d)   (u64vector-set! am-v   idx m)
                                 (s32vector-set! rof    idx root-i)
-                                (let ((cur idx))
-                                  (set! idx (fx+ idx 1))
-                                  cur)))))
+                                (let ((cur idx)) (set! idx (fx+ idx 1)) cur)))))
             (for ((rt (in-list rts)) (r (in-range k-use)))
               (s32vector-set! toks-v r rt) (s32vector-set! pars-v r -1)
               (u32vector-set! dp-v   r 0)  (u64vector-set! am-v   r (arithmetic-shift 1 r))
@@ -234,29 +224,20 @@
                     (let ((ni (add-node! (car ds) par 0)))
                       (set! p-depth (fx+ p-depth 1))
                       (lp (cdr ds) ni))))
-                ;; Fill any remaining slots with depth-1 children on secondary roots.
                 (for ((r (in-range 1 k-use)))
                   (when (fx< idx cap)
-                    (let* ((rt (list-ref rts r))
-                           (ct (mcone-draft-cache-predict dcache rt fb)))
-                      (add-node! ct r r)))))
+                    (add-node! (mcone-draft-cache-predict dcache (list-ref rts r) fb) r r))))
               (begin
-                (set! p-depth 2)
-                (set! p-fan 2)
-                (let ((c0 (add-node! (car fan2) 0 0))
-                      (_c1 (add-node! (cadr fan2) 0 0)))
-                  ;; Optional depth-2 grandchild under primary fan-out child `c0` if slots allow.
+                (set! p-depth 2) (set! p-fan 2)
+                (let ((c0 (add-node! (car fan2) 0 0)) (_c1 (add-node! (cadr fan2) 0 0)))
                   (when (and (fx< idx cap) (mcone-draft-state? dcache))
                     (let-values (((g1 gsrc) (mcone-draft-predict-next dcache ctx-p1 r0 (car fan2) policy: dpol)))
                       (when (and (not (eq? gsrc 'none)) (fx>= g1 0))
-                        (add-node! g1 c0 0)
-                        (set! p-depth 3))))
+                        (add-node! g1 c0 0) (set! p-depth 3))))
                   (for ((r (in-range 1 k-use)))
                     (when (fx< idx cap)
-                      (let* ((rt (list-ref rts r))
-                             (ct (mcone-draft-cache-predict dcache rt fb)))
-                        (add-node! ct r r)))))))
-            (let ((xb (%verify-cross-tree-bits am-v rof k-use idx)))
+                      (add-node! (mcone-draft-cache-predict dcache (list-ref rts r) fb) r r))))))
+            (let ((xb (%verify-cross-tree-bits am-v rof k-use idx opt-sm)))
               (set! (emmu-kv-tree-state-eff-n st) idx)
               (set! (emmu-kv-tree-state-is-chain? st) #f)
               (set! (emmu-kv-tree-state-spine-len st) pre-pos)
