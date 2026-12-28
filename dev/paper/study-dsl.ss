@@ -52,11 +52,16 @@
   (if (list? x) x [x]))
 
 (def (modeled-stage study-id sys package)
-  (def sp (.@ sys path))
-  (milestone 'modeled [sp]
-    [(process-check study-id
-       ["sysml" "-strict" "-no-record-cache" "-validate" sp]
-       [(string-append "package " package) "no errors"])]))
+  (def ss (as-ref-list sys))
+  (def ps (if (list? package) package [package]))
+  (milestone 'modeled
+    (map (lambda (r) (.@ r path)) ss)
+    (map (lambda (r pkg)
+           (let ((sp (.@ r path)))
+             (process-check study-id
+               ["sysml" "-strict" "-no-record-cache" "-validate" sp]
+               [(string-append "package " pkg) "no errors"])))
+         ss ps)))
 
 (def (cbmc-command-for path unwind-str floatbv?)
   (append ["cbmc"]

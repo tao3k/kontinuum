@@ -253,6 +253,10 @@
   (display " (G_ClauseWire=" out) (display (.@ ab live-causal-clause-bitplane-wire-gain) out) (display ")" out)
   (display " | HTTP Counter-Pareto Superwave  " out) (write (.@ ab live-http-counter-pareto-superwave-ok?) out)
   (display " (G_CounterWait=" out) (display (.@ ab live-http-counter-pareto-wait-gain) out) (display ")" out)
+  (display "\n  Live Kernel 256B Super32 Scatter-Gather DMA  " out) (write (.@ ab live-kernel-bitplane-dma-pack-ok?) out)
+  (display " (G_BitplaneDMA=" out) (display (.@ ab live-kernel-bitplane-dma-shannon-gain) out) (display ")" out)
+  (display " | HTTP Bucket-1 Federated Counter Gossip  " out) (write (.@ ab live-http-federated-counter-gossip-ok?) out)
+  (display " (G_FedCounterWait=" out) (display (.@ ab live-http-federated-counter-wait-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

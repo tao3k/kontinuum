@@ -50,18 +50,24 @@
       "https://arxiv.org/abs/2611.33625 | https://arxiv.org/abs/2611.38968 | https://arxiv.org/abs/2610.11214"
       "dev/paper/edvm-virtual-memory-and-progressive-bitplanes.org"
       "How can episodic attention demote to an O(log N) virtual-memory page fault over zero-pointer EMUU-KV bitplanes with zero delayed-needle drops, zero zombie mounts, and zero narrow-margin quantization flips?"
-      "See dev/paper/edvm-virtual-memory-and-progressive-bitplanes.org. Down-dispatched (emmu-kv +dual-view-isolation) and (oopp +prefill +block-isolated-attention) features couple causal-clause filtered 8B tombstone-elided Split-Merkle delta cuts (0 Turn-2 body re-prefill, 0 dead-clause resurrection) with Zone-0-pinned Super32 outward [K_min, K_max] SGPT x CEGAR MSB -> LSB bitplane prefetch (100% delayed-needle recall, < 50% wide-margin physical KV bytes, 0 narrow-margin argmax flips)."
-      "Extend causal-clause filtered Super32 bitplane DMA scatter-gather rings across multi-switch optical CXL/UB memory pools under open Pareto governance."
-      (sysml-contract
-        "compiler/structural-context/beyond-transformer-edvm-constitution"
-        "requirement <'REQ-EDVM-7'> SpectralGramianCertificateAndAttentionAsPageFaultReq"
-        "requirement <'REQ-EDVM-10'> EpistemicVirtualMemoryAndSgptDredPagingReq"
-        "requirement <'REQ-EDVM-14'> ProgressiveBitplanePagingAndCompoundRiskConservationReq"
-        "requirement <'REQ-EDVM-17'> EmuuKvZeroPointerColumnarSubsumptionReq"
-        "requirement <'REQ-EDVM-18'> EmuuKvNonPrefixCanonicalClauseEquivalenceAndDeltaCutReq"
-        "requirement <'REQ-EDVM-21'> Q4HybridSeamAndDelayedSalienceSgptSafetyReq"
-        "requirement <'REQ-EDVM-43'> CausalClauseFilteredSplitMerkleAndAdaptiveSuper32PrefetchReq")
-      "KontinuumBeyondTransformerEdvm"
+      "See dev/paper/edvm-virtual-memory-and-progressive-bitplanes.org. Down-dispatched (emmu-kv +dual-view-isolation), (oopp +prefill +block-isolated-attention), and top-level (bitplane-dma +super32-scatter-gather) features couple causal-clause filtered 8B tombstone-elided Split-Merkle delta cuts (0 Turn-2 body re-prefill, 0 dead-clause resurrection) with Zone-0-pinned Super32 outward [K_min, K_max] SGPT x CEGAR MSB -> LSB bitplane prefetch and 256B FNV-60-sealed scatter-gather DMA descriptor rings across Metal/CUDA/Ascend."
+      "Extend sealed 256B Super32 bitplane scatter-gather DMA chains across multi-switch optical CXL/UB disaggregated memory pools under open Pareto governance."
+      (list
+        (sysml-contract
+          "compiler/structural-context/beyond-transformer-edvm-constitution"
+          "requirement <'REQ-EDVM-7'> SpectralGramianCertificateAndAttentionAsPageFaultReq"
+          "requirement <'REQ-EDVM-10'> EpistemicVirtualMemoryAndSgptDredPagingReq"
+          "requirement <'REQ-EDVM-14'> ProgressiveBitplanePagingAndCompoundRiskConservationReq"
+          "requirement <'REQ-EDVM-17'> EmuuKvZeroPointerColumnarSubsumptionReq"
+          "requirement <'REQ-EDVM-18'> EmuuKvNonPrefixCanonicalClauseEquivalenceAndDeltaCutReq"
+          "requirement <'REQ-EDVM-21'> Q4HybridSeamAndDelayedSalienceSgptSafetyReq"
+          "requirement <'REQ-EDVM-43'> CausalClauseFilteredSplitMerkleAndAdaptiveSuper32PrefetchReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-kernel-bitplane-dma-and-federated-counter-gossip"
+          "requirement <'REQ-EDVM-45'> KernelSealed256bSuper32ScatterGatherBitplaneDmaReq"
+          "calc def KernelBitplaneDmaAndFederatedCounterAdmitted"))
+      (list "KontinuumBeyondTransformerEdvm"
+            "KontinuumEdvmKernelBitplaneDmaAndFederatedCounterGossip")
       (list
         (lean-proof "BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging"
           "sgpt_ball_pruning_zero_false_negatives"
@@ -76,15 +82,23 @@
           "split_merkle_emuu_kv_delta_migration_strictly_dominates_full_ship")
         (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
           "emuu_zone0_pinned_tier_demotion_preserves_sink_and_recoverable_recall"
-          "sgpt_tier_demoted_outward_interval_zero_delayed_query_drops"))
+          "sgpt_tier_demoted_outward_interval_zero_delayed_query_drops")
+        (lean-proof "BeyondTransformerEdvm/KernelBitplaneDmaAndFederatedCounterGossipLaw"
+          "kbd1_nine_plane_downward_dispatch_and_sealed_256b_scatter_gather_dominance"
+          "kbd_f1_unsealed_or_dred_blind_scatter_gather_admits_zombie_refuted"))
       (list
         (quint-model "beyond_transformer_emuu_subsumption_spec"
           "positiveBeyondTransformerEmuuSubsumptionLifecycleTest")
         (quint-model "beyond_transformer_concurrency_bitplane_spec"
-          "positiveBeyondTransformerConcurrencyBitplaneLifecycleTest"))
+          "positiveBeyondTransformerConcurrencyBitplaneLifecycleTest")
+        (quint-model "beyond_transformer_kernel_bitplane_federated_counter_spec"
+          "positiveBeyondTransformerKernelBitplaneFederatedCounterLifecycleTest"))
       (cbmc-harness "sgpt-si-plasticity-morphism-c11" "int main")
       "8" #t
-      ["runtime/edvm/forward-manifold.ss"
+      ["kernel/bitplane-dma/objects.ss"
+       "kernel/bitplane-dma/interface.ss"
+       "kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma.ss"
+       "runtime/edvm/forward-manifold.ss"
        "runtime/edvm/canonical-cut-migration.ss"
        "runtime/emmu-kv/features/dual-view-isolation/dual-view-mask.ss"
        "runtime/emmu-kv/features/dual-view-isolation/layout.ss"

@@ -58,14 +58,20 @@
 ;;   1 => decode argmax: ALL rows run LM-Head
 ;;   2 => coalesced prefill selective final-token logits: strictly `want-logits != 0`
 ;;   3 => dense logits / host sampler / logprobs: ALL rows run LM-Head
+(def (%want-logits-on? v)
+  (and v (not (eqv? v 0))))
+
 (def (batch-row-needs-lm-eval? compute-logits row-want-logits)
   (cond
-    ((fx= compute-logits 0) #f)
-    ((fx= compute-logits 2) (not (fx= row-want-logits 0)))
+    ((or (not compute-logits) (eqv? compute-logits 0)) #f)
+    ((eqv? compute-logits 2) (%want-logits-on? row-want-logits))
     (else #t)))
 
 (def (batch-row-needs-dense-logits? compute-logits row-want-logits)
-  (batch-row-needs-lm-eval? compute-logits row-want-logits))
+  (cond
+    ((or (not compute-logits) (eqv? compute-logits 0)) #f)
+    ((eqv? compute-logits 3) #t)
+    (else (%want-logits-on? row-want-logits))))
 
 ;; Group wave-local indices `0..m-1` by `eq?` sequence preserving ascending order.
 ;; Returns a vector of `(seq . rev-reversed-p-list)` pairs for parallel dispatch.

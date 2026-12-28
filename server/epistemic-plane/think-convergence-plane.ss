@@ -8,7 +8,7 @@
 ;;;
 ;;; Unifies `Reasoning.temporal-causality` (`think-deduction`, `think-stream`,
 ;;; `think-convergence-governor`, `think-stagnation-and-branch-governor`) and
-;;; `Runtime.InferenceEngine` (`block-isolated-kv-attention`) directly on live
+;;; `(emmu-kv +dual-view-isolation)` via explicit `prefix-in` directly on live
 ;;; `/v1/chat/completions`. Strictly ZERO OS mutexes, ZERO C/FFI, `< 395` LOC.
 
 (import :std/sync/atomic
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
         :tao3k/kontinuum/reasoning/temporal-causality/think-convergence-governor
         :tao3k/kontinuum/reasoning/temporal-causality/think-stagnation-and-branch-governor
-        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention)
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/dual-view-mask emuu-kv.))
 
 (export
   (struct-out req-thinking-governance)
@@ -225,7 +225,7 @@
         (when (ascent-think-spec? g.ascent-spec)
           (detach-req-ascent-think-stream! req-id))
         (when (and g.owns-bi-layout? seq)
-          (detach-seq-block-isolated-layout! seq)))))
+          (emuu-kv.detach-seq-layout! seq)))))
   (void))
 
 (def (req-thinking-governance-explicit-lossless? (req-id : :string)) => :boolean
@@ -244,7 +244,7 @@
          (using (g (:- gov req-thinking-governance) :- req-thinking-governance)
            (and g.isolate-thinking-kv?
                 (eq? g.retract-policy 'turn-boundary)
-                (block-isolated-kv-layout? g.bi-layout))))))
+                (emuu-kv.dual-view-layout? g.bi-layout))))))
 
 (def (req-thinking-governance-begin-span! (req-id : :string) seq (start-pos : :fixnum)) => :void
   (let ((gov (lookup-req-thinking-governance req-id)))
@@ -252,16 +252,16 @@
       (using (g (:- gov req-thinking-governance) :- req-thinking-governance)
         (think-branch-open! g.stag-state start-pos)
         (when (and g.isolate-thinking-kv? (not g.span-opened?) seq)
-          (let* ((existing (seq-block-isolated-layout seq))
-                 (lay (if (block-isolated-kv-layout? existing)
+          (let* ((existing (emuu-kv.seq-layout seq))
+                 (lay (if (emuu-kv.dual-view-layout? existing)
                         existing
-                        (let ((created (create-block-isolated-kv-layout start-pos '() audit-view?: #f)))
-                          (attach-seq-block-isolated-layout! seq created)
+                        (let ((created (emuu-kv.create-layout start-pos '() audit-view?: #f)))
+                          (emuu-kv.attach-seq-layout! seq created)
                           (set! g.owns-bi-layout? #t)
                           created))))
             (set! g.bi-layout lay)
             (set! g.span-opened? #t)
-            (block-isolated-begin-think-span! (:- lay block-isolated-kv-layout) start-pos)
+            (emuu-kv.begin-think-span! (:- lay emuu-kv.dual-view-layout) start-pos)
             (%tcp-tel-add! 6 1))))))
   (void))
 
@@ -286,9 +286,9 @@
           ;; Mid-`<think>` dead-branch KV tombstoning on Ascent contradiction (`CP-2`)!
           (when (and ascent-contra? (fx>= kv-pos 0))
             (let-values (((ref? b0 b1) (think-branch-refute-active! g.stag-state kv-pos)))
-              (when (and ref? (block-isolated-kv-layout? g.bi-layout))
-                (when (block-isolated-tombstone-branch-span!
-                        (:- g.bi-layout block-isolated-kv-layout) b0 b1)
+              (when (and ref? (emuu-kv.dual-view-layout? g.bi-layout))
+                (when (emuu-kv.tombstone-branch-span!
+                        (:- g.bi-layout emuu-kv.dual-view-layout) b0 b1)
                   (set! g.dead-branches-tombstoned (fx+ g.dead-branches-tombstoned 1))
                   (%tcp-tel-add! 9 1)))))
           (let* ((res (think-convergence-observe-token!
@@ -332,10 +332,10 @@
               (think-convergence-mark-natural-close! g.state)
               (set! g.force-reason 'natural-close)
               (%tcp-tel-add! 5 1))))
-        (when (and g.isolate-thinking-kv? (block-isolated-kv-layout? g.bi-layout))
+        (when (and g.isolate-thinking-kv? (emuu-kv.dual-view-layout? g.bi-layout))
           (let ((imm? (eq? g.retract-policy 'immediate)))
-            (block-isolated-close-think-span!
-              (:- g.bi-layout block-isolated-kv-layout) end-pos retract?: imm?)
+            (emuu-kv.close-think-span!
+              (:- g.bi-layout emuu-kv.dual-view-layout) end-pos retract?: imm?)
             (when imm?
               (set! g.kv-retracted? #t)
               (%tcp-tel-add! 7 1)))))))
@@ -348,14 +348,14 @@
     (if (not (and (req-thinking-governance? gov) forked-seq))
       #f
       (using (g (:- gov req-thinking-governance) :- req-thinking-governance)
-        (if (and g.isolate-thinking-kv? (block-isolated-kv-layout? g.bi-layout))
+        (if (and g.isolate-thinking-kv? (emuu-kv.dual-view-layout? g.bi-layout))
           (let* ((retract? (or (eq? g.retract-policy 'turn-boundary)
                                (eq? g.retract-policy 'immediate)))
-                 (cloned (block-isolated-clone-layout
-                           (:- g.bi-layout block-isolated-kv-layout)
+                 (cloned (emuu-kv.clone-layout
+                           (:- g.bi-layout emuu-kv.dual-view-layout)
                            retract-think?: retract?
                            archive-think?: retract?)))
-            (attach-seq-block-isolated-layout! forked-seq cloned)
+            (emuu-kv.attach-seq-layout! forked-seq cloned)
             (when (eq? g.retract-policy 'turn-boundary)
               (set! g.turn-boundary-kv-retracted? #t)
               (set! g.kv-retracted? #t)
@@ -366,12 +366,12 @@
 
 ;; Inherits a pinned session's retracted layout onto Turn N+1's forked prefix sequence.
 (def (req-thinking-governance-inherit-prefix-layout! parent-seq child-seq) => :boolean
-  (let ((lay (and parent-seq child-seq (seq-block-isolated-layout parent-seq))))
-    (if (block-isolated-kv-layout? lay)
+  (let ((lay (and parent-seq child-seq (emuu-kv.seq-layout parent-seq))))
+    (if (emuu-kv.dual-view-layout? lay)
       (begin
-        (attach-seq-block-isolated-layout!
+        (emuu-kv.attach-seq-layout!
           child-seq
-          (block-isolated-clone-layout (:- lay block-isolated-kv-layout) retract-think?: #f))
+          (emuu-kv.clone-layout (:- lay emuu-kv.dual-view-layout) retract-think?: #f))
         #t)
       #f)))
 

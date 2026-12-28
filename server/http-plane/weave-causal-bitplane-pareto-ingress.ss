@@ -28,9 +28,11 @@
         :tao3k/kontinuum/router/causal-clause-bitplane-governor/types
         :tao3k/kontinuum/router/causal-clause-bitplane-governor/objects
         "./jepa-cluster-session-eviction.ss"
-        "./jepa-cluster-session-registry.ss")
+        "./jepa-cluster-session-registry.ss"
+        "./weave-bitplane-dma-counter-gossip-ingress.ss")
 
 (export
+  (import: "./weave-bitplane-dma-counter-gossip-ingress.ss")
   http-weave-causal-bitplane-pareto-metrics
   reset-http-weave-causal-bitplane-pareto-metrics!
   weave-causal-bitplane-pareto-payload
@@ -100,7 +102,7 @@
      (values 'weave-causal-bitplane-cut (%hg req-obj "weave_causal_bitplane_cut")))
     ((hash-table? (%hg req-obj "weave_counter_pareto_superwave"))
      (values 'weave-counter-pareto-superwave (%hg req-obj "weave_counter_pareto_superwave")))
-    (else (values #f #f))))
+    (else (weave-bitplane-dma-counter-gossip-payload req-obj))))
 
 (def (weave-causal-bitplane-pareto-zero-gpu-ready? (mode : :t) pl) => :boolean
   (if (cond
@@ -110,7 +112,7 @@
          (or (eq? (%hg pl "premise_refuted") #t)
              (let ((act (%str (%hg pl "action") "record_and_evolve")))
                (or (string=? act "record_and_evolve") (string=? act "end_turn")))))
-        (else #f))
+        (else (weave-bitplane-dma-counter-gossip-zero-gpu-ready? mode pl)))
     #t #f))
 
 (def (%ingest-wire-counter-samples! (cwin : router-hardware-counter-window) raw-samples) => :fixnum
@@ -341,5 +343,7 @@
                           (else "counter_pareto_rejected"))
                     0 64 (if adm? 32768 0) meta))))))
     (else
-     (hash-put! meta "ingress_mode" "unsupported")
-     (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))
+     (execute-http-weave-bitplane-dma-or-counter-gossip-ingress!
+       mode pl meta
+       session-id: sid session-state: cst cluster-registry: reg
+       src-arena: src-arena base-seq: base-seq peer-endpoints: peer-eps))))

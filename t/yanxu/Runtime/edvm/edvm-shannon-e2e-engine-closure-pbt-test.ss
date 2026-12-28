@@ -136,7 +136,7 @@
                       (when (fx< p 4)
                         (batch-reset! bc-vq)
                         (batch-push-unmasked-ex! bc-vq seq-vq p tok 0)
-                        (check (engine-batch-exec! eng bc-vq 1 0) => 1)
+                        (check (engine-batch-exec! eng bc-vq 1 1) => 1)
                         (let ((nt (batch-result-token bc-vq 0)))
                           (set! vq-toks (cons nt vq-toks))
                           (lp (fx+ p 1) nt))))
@@ -153,7 +153,7 @@
                     (vocab-bitset-allow! bs allowed)
                     (batch-reset! bc-vq)
                     (batch-push-ex! bc-vq seq-vq 4 3 bs 0)
-                    (check (engine-batch-exec! eng bc-vq 1 0) => 1)
+                    (check (engine-batch-exec! eng bc-vq 1 1) => 1)
                     (check (batch-result-token bc-vq 0) => allowed))
                   ;; 4. Fail-closed under want-logits=1: returns full logits & exact FNV64!
                   (let ((seq-wl (emmu-seq-create arena 8)))

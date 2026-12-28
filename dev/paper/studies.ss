@@ -22,34 +22,41 @@
         "https://srfi.schemers.org/srfi-226/ | https://srfi.schemers.org/srfi-230/"
         "dev/paper/edvm-micro-quantum-and-holographic-evolution.org"
         "How can multi-millisecond hydrations and online kernel evolution avoid Head-of-Line decode stalls, divorced MoE cold-cache stalls, IPC proof serialization tax, and static architectural lock-in?"
-        "See dev/paper/edvm-micro-quantum-and-holographic-evolution.org. Delimited Zero-GC SRFI-226 one-shot micro-quanta cap interactive decode wait with 0 copied tensor bytes; Plane-0 holographic expert lookahead overlaps cold-expert DMA without Base-Core eviction or zombie staging; closed-loop hardware performance-counter windows drive turn-quiescent 4D Pareto POO/C3 and S-Tile-Lang Super-Wave promotion via sub-20ns LeanPoo.FFI with active-wave 0-tear staging and anomaly circuit-breaker quarantine."
-        "Synthesize cross-node federated hardware-counter Pareto telemetry gossip over Bucket-1 MAC envelopes under open Pareto governance."
-        (sysml-contract
-          "compiler/structural-context/beyond-transformer-edvm-constitution"
-          "requirement <'REQ-EDVM-12'> SixLayerPooRankedContractAndFailClosedEnvelopeReq"
-          "requirement <'REQ-EDVM-13'> SpeculativeEpistemicConcurrencyAndSingleFlightReq"
-          "requirement <'REQ-EDVM-15'> PreemptiveSrfi226MicroQuantumAndZeroCopyHolReq"
-          "requirement <'REQ-EDVM-16'> OpenEndedParetoEvolutionAndNoTerminalCeilingReq"
-          "requirement <'REQ-EDVM-19'> HolographicContextMoeLookaheadCoRoutingReq"
-          "requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq"
-          "requirement <'REQ-EDVM-25'> TwoPhaseLockFreeActorNmEpistemicWaveMeshReq"
-          "requirement <'REQ-EDVM-26'> FullDuplexEpistemicDirectorAndMultiHopAscentFirewallReq"
-          "requirement <'REQ-EDVM-27'> VectorizedQuadLutElasticSlabAndGenerationGuardedRefinementReq"
-          "requirement <'REQ-EDVM-28'> SelfAcceleratingMultiTurnEpistemicSessionReq"
-          "requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq"
-          "requirement <'REQ-EDVM-33'> RouterKernelStileSuperwaveAndSubturnWeaveHandoffReq"
-          "requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq"
-          "requirement <'REQ-EDVM-35'> RouterWeaveZeroCopySplitMerkleSubturnStateMigrationReq"
-          "requirement <'REQ-EDVM-36'> WeaveMultiAgentQuotientForestAndQuiescentParetoSelfTuningReq"
-          "requirement <'REQ-EDVM-37'> RouterKernelQuiescentChampionAndVsyncPersistentSuperwaveReq"
-          "requirement <'REQ-EDVM-38'> HttpWeaveSubturnMigrationAndFivePlaneFencedParetoForestReq"
-          "requirement <'REQ-EDVM-39'> ProgressiveCegarSplitMerkleAndFusedVocabQuotientSuperwaveReq"
-          "requirement <'REQ-EDVM-40'> WeaveBucket3PingPongSigkillFailoverAndTombstoneMonotonicityReq"
-          "requirement <'REQ-EDVM-41'> SpacetimeBellmanThinkingAndEphemeralCotKvGovernorReq"
-          "requirement <'REQ-EDVM-42'> WeaveBucket1ZeroWaveCartridgeAndTombstoneDecrystallizationReq"
-          "requirement <'REQ-EDVM-43'> CausalClauseFilteredSplitMerkleAndAdaptiveSuper32PrefetchReq"
-          "requirement <'REQ-EDVM-44'> HardwareCounterClosedLoopQuiescentParetoSuperwaveReq")
-        "KontinuumBeyondTransformerEdvm"
+        "See dev/paper/edvm-micro-quantum-and-holographic-evolution.org. Delimited Zero-GC SRFI-226 one-shot micro-quanta cap interactive decode wait with 0 copied tensor bytes; Plane-0 holographic expert lookahead overlaps cold-expert DMA without Base-Core eviction or zombie staging; Bucket-1 64B MAC five-gate Byzantine-resilient federated hardware-counter gossip aggregates worst-case honest peer tails into turn-quiescent 4D Pareto LeanPoo.FFI S-Tile-Lang Super-Wave promotion and 256B sealed Super32 scatter-gather DMA."
+        "Extend federated hardware-counter Pareto gossip and sealed 256B Super32 scatter-gather DMA across multi-rack TB5/RoCEv2/HIXL fabrics under open Pareto governance."
+        (list
+          (sysml-contract
+            "compiler/structural-context/beyond-transformer-edvm-constitution"
+            "requirement <'REQ-EDVM-12'> SixLayerPooRankedContractAndFailClosedEnvelopeReq"
+            "requirement <'REQ-EDVM-13'> SpeculativeEpistemicConcurrencyAndSingleFlightReq"
+            "requirement <'REQ-EDVM-15'> PreemptiveSrfi226MicroQuantumAndZeroCopyHolReq"
+            "requirement <'REQ-EDVM-16'> OpenEndedParetoEvolutionAndNoTerminalCeilingReq"
+            "requirement <'REQ-EDVM-19'> HolographicContextMoeLookaheadCoRoutingReq"
+            "requirement <'REQ-EDVM-20'> ZeroSerializationProofCarryingQuiescentAdmissionReq"
+            "requirement <'REQ-EDVM-25'> TwoPhaseLockFreeActorNmEpistemicWaveMeshReq"
+            "requirement <'REQ-EDVM-26'> FullDuplexEpistemicDirectorAndMultiHopAscentFirewallReq"
+            "requirement <'REQ-EDVM-27'> VectorizedQuadLutElasticSlabAndGenerationGuardedRefinementReq"
+            "requirement <'REQ-EDVM-28'> SelfAcceleratingMultiTurnEpistemicSessionReq"
+            "requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq"
+            "requirement <'REQ-EDVM-33'> RouterKernelStileSuperwaveAndSubturnWeaveHandoffReq"
+            "requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq"
+            "requirement <'REQ-EDVM-35'> RouterWeaveZeroCopySplitMerkleSubturnStateMigrationReq"
+            "requirement <'REQ-EDVM-36'> WeaveMultiAgentQuotientForestAndQuiescentParetoSelfTuningReq"
+            "requirement <'REQ-EDVM-37'> RouterKernelQuiescentChampionAndVsyncPersistentSuperwaveReq"
+            "requirement <'REQ-EDVM-38'> HttpWeaveSubturnMigrationAndFivePlaneFencedParetoForestReq"
+            "requirement <'REQ-EDVM-39'> ProgressiveCegarSplitMerkleAndFusedVocabQuotientSuperwaveReq"
+            "requirement <'REQ-EDVM-40'> WeaveBucket3PingPongSigkillFailoverAndTombstoneMonotonicityReq"
+            "requirement <'REQ-EDVM-41'> SpacetimeBellmanThinkingAndEphemeralCotKvGovernorReq"
+            "requirement <'REQ-EDVM-42'> WeaveBucket1ZeroWaveCartridgeAndTombstoneDecrystallizationReq"
+            "requirement <'REQ-EDVM-43'> CausalClauseFilteredSplitMerkleAndAdaptiveSuper32PrefetchReq"
+            "requirement <'REQ-EDVM-44'> HardwareCounterClosedLoopQuiescentParetoSuperwaveReq")
+          (sysml-contract
+            "compiler/structural-context/edvm-kernel-bitplane-dma-and-federated-counter-gossip"
+            "requirement <'REQ-EDVM-45'> KernelSealed256bSuper32ScatterGatherBitplaneDmaReq"
+            "requirement <'REQ-EDVM-46'> Bucket1MacByzantineResilientFederatedCounterParetoGossipReq"
+            "calc def KernelBitplaneDmaAndFederatedCounterAdmitted"))
+        (list "KontinuumBeyondTransformerEdvm"
+              "KontinuumEdvmKernelBitplaneDmaAndFederatedCounterGossip")
         (list
           (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
             "srfi226_zero_copy_micro_quantum_hol_bound" "open_ended_strictly_better_pareto_extensibility"
@@ -169,7 +176,13 @@
             "ccb2_oopp_super32_outward_zero_false_negatives_dred_zero_zombies_and_cegar_exact_winner"
             "ccb2_static_4bit_truncation_flips_narrow_margin_winner_refuted"
             "ccb3_hardware_counter_quiescent_pareto_zero_tear_and_anomaly_circuit_breaker_quarantine"
-            "ccb4_selective_causal_bitplane_counter_recertification_discharges_one_of_five"))
+            "ccb4_selective_causal_bitplane_counter_recertification_discharges_one_of_five")
+          (lean-proof "BeyondTransformerEdvm/KernelBitplaneDmaAndFederatedCounterGossipLaw"
+            "kbd1_nine_plane_downward_dispatch_and_sealed_256b_scatter_gather_dominance"
+            "kbd_f1_unsealed_or_dred_blind_scatter_gather_admits_zombie_refuted"
+            "fcg1_bucket1_mac_five_gate_byzantine_firewall_and_worst_tail_quiescent_pareto"
+            "fcg_f1_naive_min_or_unfiltered_aggregation_spoofed_by_byzantine_clock_refuted"
+            "kbd_fcg4_selective_bitplane_dma_and_gossip_recertification_discharges_one_of_five"))
         (list
           (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
           (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -192,14 +205,16 @@
           (quint-model "beyond_transformer_causal_prefill_and_think_throughput_spec" "runCausalPrefillAndThinkThroughputLifecycle")
           (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest")
           (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest")
-          (quint-model "beyond_transformer_causal_bitplane_counter_pareto_spec" "positiveBeyondTransformerCausalBitplaneCounterParetoLifecycleTest"))
+          (quint-model "beyond_transformer_causal_bitplane_counter_pareto_spec" "positiveBeyondTransformerCausalBitplaneCounterParetoLifecycleTest")
+          (quint-model "beyond_transformer_kernel_bitplane_federated_counter_spec" "positiveBeyondTransformerKernelBitplaneFederatedCounterLifecycleTest"))
         (list
           (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
           (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
           (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main") (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
           (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main") (cbmc-harness "weave-subturn-migration-pareto-forest-c11" "int main")
           (cbmc-harness "quiescent-superwave-http-weave-forest-c11" "int main") (cbmc-harness "progressive-cegar-cut-pingpong-failover-c11" "int main")
-          (cbmc-harness "spacetime-thinking-cartridge-governor-c11" "int main") (cbmc-harness "causal-clause-bitplane-counter-pareto-c11" "int main"))
+          (cbmc-harness "spacetime-thinking-cartridge-governor-c11" "int main") (cbmc-harness "causal-clause-bitplane-counter-pareto-c11" "int main")
+          (cbmc-harness "kernel-bitplane-dma-federated-counter-c11" "int main"))
         "65" #f
         ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
          "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
@@ -229,6 +244,10 @@
          "runtime/inference-engine/ssm-cot-clean-checkpoint.ss" "runtime/inference-engine/batch-causal-prefill.ss" "runtime/inference-engine/batch-causal-ssm.ss"
          "runtime/residency/features/kv-disk-store/cot-span-sidecar.ss"
          "server/epistemic-plane/think-convergence-plane.ss" "server/epistemic-plane/cot-virtual-prefix-plane.ss"
+         "kernel/bitplane-dma/objects.ss" "kernel/bitplane-dma/interface.ss"
+         "kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma.ss"
+         "router/federated-counter-gossip/counter-gossip-ops.ss" "router/federated-counter-gossip/objects.ss"
+         "server/http-plane/weave-bitplane-dma-counter-gossip-ingress.ss"
          "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
         ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

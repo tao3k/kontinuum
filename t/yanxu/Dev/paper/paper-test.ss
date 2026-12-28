@@ -74,8 +74,8 @@
               (check (and (string-contains catalog-out s) #t) => #t))
             (append
               [(.@ item title) (.@ item monograph) (.@ item source)
-               (.@ item claim) (.@ item coverage) (.@ item next)
-               (.@ (.@ item sysml) path)]
+               (.@ item claim) (.@ item coverage) (.@ item next)]
+              (map (lambda (r) (.@ r path)) (as-list (.@ item sysml)))
               (map (lambda (r) (.@ r path)) (as-list (.@ item lean)))
               (map (lambda (r) (.@ r path)) (as-list (.@ item quint)))
               (map (lambda (r) (.@ r path)) (as-list (.@ item cbmc)))))
@@ -130,6 +130,8 @@
       (check (.@ ablation live-http-bucket1-cartridge-l0-ok?) => #t)
       (check (.@ ablation live-causal-clause-bitplane-cut-ok?) => #t)
       (check (.@ ablation live-http-counter-pareto-superwave-ok?) => #t)
+      (check (.@ ablation live-kernel-bitplane-dma-pack-ok?) => #t)
+      (check (.@ ablation live-http-federated-counter-gossip-ok?) => #t)
       (check (> (.@ ablation live-cfms-shannon-gain) 1.0) => #t)
       (check (> (.@ ablation live-split-merkle-wire-gain) 1.0) => #t)
       (check (> (.@ ablation live-conformal-engine-gain) 2.5) => #t)
@@ -169,6 +171,8 @@
       (check (> (.@ ablation live-http-bucket1-cartridge-l0-gain) 100.0) => #t)
       (check (> (.@ ablation live-causal-clause-bitplane-wire-gain) 2.0) => #t)
       (check (> (.@ ablation live-http-counter-pareto-wait-gain) 1.4) => #t)
+      (check (> (.@ ablation live-kernel-bitplane-dma-shannon-gain) 5.0) => #t)
+      (check (> (.@ ablation live-http-federated-counter-wait-gain) 1.4) => #t)
       (check (> (.@ ablation peak-shannon-coding-gain) 1.0) => #t)
       (check (<= (.@ ablation conformal-risk-mnats) (.@ ablation tau-cert-mnats)) => #t)
       (def ablation-out ((.@ paper report) "--shannon-ablation"))
@@ -217,4 +221,6 @@
       (check (and (string-contains ablation-out "HTTP_BUCKET1_EUNIV_CARTRIDGE_0WAVE") #t) => #t)
       (check (and (string-contains ablation-out "EMUU_OOPP_CAUSAL_BITPLANE_CUT_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "HTTP_COUNTER_PARETO_SUPERWAVE_OK") #t) => #t)
+      (check (and (string-contains ablation-out "KERNEL_SEALED_256B_SUPER32_SCATTER_GATHER_DMA_OK") #t) => #t)
+      (check (and (string-contains ablation-out "HTTP_BUCKET1_FEDERATED_COUNTER_PARETO_GOSSIP_OK") #t) => #t)
       (check (and (string-contains ablation-out "DEGENERATE_ROOFLINE_REFUTED") #t) => #t))))
