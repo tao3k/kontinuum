@@ -27,4 +27,4 @@
           model-session-reset!:            reg.model-session-reset!
           model-session-begin-chat!:       reg.model-session-begin-chat!
           model-session-next-piece!:       reg.model-session-next-piece!))
-  features: (.o))
+  features: '(mcone))

@@ -8,12 +8,17 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("session-lineage"
+      '("func"
+        "session-lineage"
         "whitebox-repulsion-session"
         "mcone-tree-promotion"
         "mcone-beam-rollout"
         "mcone-autonomous-search"
         "mcone-multi-root-plan"
+        "features/mcone/types"
+        "features/mcone/func"
+        "features/mcone/objects"
+        "features/mcone/interface"
         "mcone-zero-seed-frontier"
         "dsl-primitives"
         "dsl"

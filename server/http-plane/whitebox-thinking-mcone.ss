@@ -14,7 +14,7 @@
         :tao3k/kontinuum/models/mtl-graph/mcone-tree-promotion
         :tao3k/kontinuum/models/mtl-graph/mcone-beam-rollout
         :tao3k/kontinuum/models/mtl-graph/mcone-autonomous-search
-        :tao3k/kontinuum/models/mtl-graph/mcone-zero-seed-frontier)
+        "./whitebox-thinking-mcone-search.ss")
 
 (export
   handle-http-mcone-tree-probe!
@@ -23,7 +23,8 @@
   handle-http-mcone-forest-promote!
   handle-http-mcone-beam-rollout!
   handle-http-mcone-autonomous-search!
-  handle-http-mcone-zero-seed-search!)
+  handle-http-mcone-zero-seed-search!
+  handle-http-mcone-speculative-multi-root!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -312,62 +313,6 @@
           (values #t (if ok? (number->string ltok) "")
                   (if ok? "mcone_autonomous_search_ok"
                     (if rb? "mcone_autonomous_search_rolled_back" "mcone_autonomous_search_failed"))
-                  r-exec 0 (if ok? (fx* tcomm 16384) 0) meta))))
-     (else
-      (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
-      (values #t "" "session_unmounted" 0 0 0 meta)))))
-
-;; Action: `"mcone_zero_seed_search"` (zero-seed multi-root `M-Cone` forest
-;; promotion with cross-round live UMA frontier forwarding & Lean 4 digests).
-(def (handle-http-mcone-zero-seed-search! pl meta sess mcone-zs-fn record-probe!)
-  (let* ((nr     (%fx (%hg pl "rounds") 2))
-         (bw     (%fx (%hg pl "beam_width") 8))
-         (mrep   (%fx (%hg pl "max_repulsions") 2))
-         (slay   (%fx (%hg pl "steer_layer") 16))
-         (alpha  (%flo (%hg pl "repulsion_alpha") 1.5))
-         (gamma  (%flo (%hg pl "gamma") 0.5))
-         (rpen   (%flo (%hg pl "rep_penalty") 1.5))
-         (wrow   (%fx (%hg pl "warm_row_idx") 0))
-         (awarm? (not (eq? (%hg pl "allow_warm_entry") #f)))
-         (excl   (let ((e (%hg pl "exclude_tokens"))) (if (list? e) e '())))
-         (t-unit (%flo (%hg pl "unit_wave_ms") 20.17)))
-    (cond
-     ((or (fx< nr 1) (fx< bw 2) (fx> bw 16))
-      (%put*! meta `(("admitted" . #f) ("rounds" . ,nr) ("beam_width" . ,bw)
-                     ("reason" . "invalid_zero_seed_search_params")))
-      (values #t "" "invalid_zero_seed_search_params" 0 0 0 meta))
-     ((or (procedure? mcone-zs-fn) (mtl-graph-session-vector? sess))
-      (let-values (((rc r-exec r-cert warm? tot-s fwd-s rep-s sp fp tcomm ctoks ltok rep-u bloat rb? digs tel tot-ms)
-                    (if (procedure? mcone-zs-fn)
-                      (mcone-zs-fn nr bw mrep alpha awarm?)
-                      (mtl-graph-session-zero-seed-mcone-search!
-                        sess (%fx (%hg pl "slot_id") 0) (%fx (%hg pl "unified_floor") 0)
-                        rounds: nr beam-width: bw max-repulsions: mrep steer-layer: slay
-                        repulsion-alpha: alpha gamma: gamma rep-penalty: rpen
-                        exclude-toks: excl warm-row-idx: wrow allow-warm-entry?: awarm?))))
-        (let* ((ok? (and (fx= rc 0) (not rb?) (fx= r-exec nr) (fx= r-cert nr)
-                         (fx= fwd-s 0) (fx= rep-s 0) (fx= bloat 0)
-                         (or (not warm?) (fx= tot-s 0))
-                         (fx<= rep-u +mcone-autonomous-max-repulsions+)
-                         (fx= fp (fx+ sp tcomm)) (fx= (length digs) nr)))
-               (ser-eq (fx* nr bw))
-               (gain   (fl/ (fl* (exact->inexact (fxmax 1 ser-eq)) t-unit) (flmax 0.001 tot-ms))))
-          (when ok? (record-probe!))
-          (%put*! meta `(("admitted" . ,ok?) ("zero_seed_multi_root" . #t)
-                         ("warm_entry" . ,warm?) ("total_seed_waves" . ,tot-s)
-                         ("forwarded_seed_waves" . ,fwd-s) ("repulsion_seed_waves" . ,rep-s)
-                         ("requested_rounds" . ,nr) ("rounds_executed" . ,r-exec)
-                         ("certified_rounds" . ,r-cert) ("beam_width" . ,bw)
-                         ("rolled_back" . ,rb?) ("start_pos" . ,sp) ("final_pos" . ,fp)
-                         ("total_committed_tokens" . ,tcomm) ("committed_tokens" . ,ctoks)
-                         ("last_next_token" . ,ltok) ("repulsions_used" . ,rep-u)
-                         ("added_prompt_tokens" . ,bloat) ("digest_chain" . ,digs)
-                         ("round_telemetry" . ,tel) ("total_ms" . ,tot-ms)
-                         ("effective_speedup" . ,gain)
-                         ("lockstep_monotonic" . ,(fx= fp (fx+ sp tcomm)))))
-          (values #t (if ok? (number->string ltok) "")
-                  (if ok? "mcone_zero_seed_search_ok"
-                    (if rb? "mcone_zero_seed_search_rolled_back" "mcone_zero_seed_search_failed"))
                   r-exec 0 (if ok? (fx* tcomm 16384) 0) meta))))
      (else
       (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))

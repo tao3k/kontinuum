@@ -83,6 +83,7 @@
         "features/decision-head/eval"
         "features/decision-head/bridge"
         "features/residency-bootstrap/bootstrap"
+        "whitebox-thinking-mcone-search"
         "whitebox-thinking-mcone"
         "whitebox-thinking-ingress"
         "kontinuum-serve"

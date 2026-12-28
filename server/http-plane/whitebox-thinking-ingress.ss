@@ -172,6 +172,7 @@
        mcone-beam-rollout-fn: (mcone-beam-rollout-fn #f)
        mcone-autonomous-search-fn: (mcone-auto-fn #f)
        mcone-zero-seed-search-fn: (mcone-zs-fn #f)
+       mcone-speculative-multi-root-fn: (mcone-spec-fn #f)
        repulsion-fn: (repel-fn #f))
   (let ((pl (%whitebox-payload req-obj)))
     (if (not pl)
@@ -298,32 +299,21 @@
               (values #t "" "session_unmounted" 0 0 0 meta)))))
 
          ((string=? act "mcone_tree_probe")
-          (handle-http-mcone-tree-probe!
-            pl meta sess mcone-tree-fn (lambda () (%wti-tel! 6 1))))
-
+          (handle-http-mcone-tree-probe! pl meta sess mcone-tree-fn (lambda () (%wti-tel! 6 1))))
          ((string=? act "mcone_tree_promote")
-          (handle-http-mcone-tree-promote!
-            pl meta sess mcone-promote-fn (lambda () (%wti-tel! 6 1))))
-
+          (handle-http-mcone-tree-promote! pl meta sess mcone-promote-fn (lambda () (%wti-tel! 6 1))))
          ((string=? act "mcone_forest_probe")
-          (handle-http-mcone-forest-probe!
-            pl meta sess mcone-forest-fn (lambda () (%wti-tel! 6 1))))
-
+          (handle-http-mcone-forest-probe! pl meta sess mcone-forest-fn (lambda () (%wti-tel! 6 1))))
          ((string=? act "mcone_forest_promote")
-          (handle-http-mcone-forest-promote!
-            pl meta sess mcone-forest-promote-fn (lambda () (%wti-tel! 6 1))))
-
+          (handle-http-mcone-forest-promote! pl meta sess mcone-forest-promote-fn (lambda () (%wti-tel! 6 1))))
          ((string=? act "mcone_beam_rollout")
-          (handle-http-mcone-beam-rollout!
-            pl meta sess mcone-beam-rollout-fn (lambda () (%wti-tel! 6 1))))
-
+          (handle-http-mcone-beam-rollout! pl meta sess mcone-beam-rollout-fn (lambda () (%wti-tel! 6 1))))
          ((string=? act "mcone_autonomous_search")
-          (handle-http-mcone-autonomous-search!
-            pl meta sess mcone-auto-fn (lambda () (%wti-tel! 6 1))))
-
+          (handle-http-mcone-autonomous-search! pl meta sess mcone-auto-fn (lambda () (%wti-tel! 6 1))))
          ((string=? act "mcone_zero_seed_search")
-          (handle-http-mcone-zero-seed-search!
-            pl meta sess mcone-zs-fn (lambda () (%wti-tel! 6 1))))
+          (handle-http-mcone-zero-seed-search! pl meta sess mcone-zs-fn (lambda () (%wti-tel! 6 1))))
+         ((string=? act "mcone_speculative_multi_root")
+          (handle-http-mcone-speculative-multi-root! pl meta sess mcone-spec-fn (lambda () (%wti-tel! 6 1))))
 
          (else
           (%put*! meta '(("admitted" . #f) ("reason" . "unknown_action")))
@@ -343,6 +333,7 @@
        mcone-beam-rollout-fn: (mcone-beam-rollout-fn #f)
        mcone-autonomous-search-fn: (mcone-auto-fn #f)
        mcone-zero-seed-search-fn: (mcone-zs-fn #f)
+       mcone-speculative-multi-root-fn: (mcone-spec-fn #f)
        repulsion-fn: (repel-fn #f)
        begin-sse-fn: (begin-sse-fn : :procedure := begin-sse-stream!)
        write-json-fn: (write-json-fn : :procedure := write-json-response!))
@@ -360,6 +351,7 @@
                       mcone-beam-rollout-fn: mcone-beam-rollout-fn
                       mcone-autonomous-search-fn: mcone-auto-fn
                       mcone-zero-seed-search-fn: mcone-zs-fn
+                      mcone-speculative-multi-root-fn: mcone-spec-fn
                       repulsion-fn: repel-fn)))
         (if (or (not handled?) (and zero-gpu-only? (fx> wakes 0)))
           #f

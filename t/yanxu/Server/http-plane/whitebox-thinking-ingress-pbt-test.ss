@@ -6,8 +6,10 @@
 ;;; Thinking Serving Ingress (`server/http-plane/whitebox-thinking-ingress.ss`).
 
 (import :std/test
+        (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/models/mtl-graph/whitebox-repulsion-session
+        :tao3k/kontinuum/models/mtl-graph/features/mcone/types
         :tao3k/kontinuum/server/http-plane/whitebox-thinking-ingress)
 
 (export whitebox-thinking-ingress-pbt-test)
@@ -555,4 +557,73 @@
           (check finr => "mcone_zero_seed_search_rolled_back")
           (check (hash-ref mr "admitted") => #f)
           (check (hash-ref mr "rolled_back") => #t)
-          (check (hash-ref mr "final_pos") => 24))))))
+          (check (hash-ref mr "final_pos") => 24))))
+
+    (test-case "HTTP mcone_speculative_multi_root enforces lazy checkpoint, PSO prewarm, dual-commit, and fail-closed rollback"
+      ;; 1. Admitted warm 2-round K=4 depth-2 speculative search (2 hits -> 4 committed tokens, 0 blits, 0 seeds)
+      (let ((sp-req (hash ("session_id" "sess-spec-mroot")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_speculative_multi_root")
+                                  ("rounds" 2) ("root_width" 4)
+                                  ("max_repulsions" 2) ("repulsion_alpha" 1.5)
+                                  ("lazy_checkpoint" #t) ("prewarm_compaction" #t)
+                                  ("unit_wave_ms" 20.17))))))
+        (let-values (((h txt fin w r _s m)
+                      (execute-http-whitebox-thinking-request!
+                        sp-req
+                        mcone-speculative-multi-root-fn:
+                          (lambda (policy)
+                            (check (.@ policy rounds) => 2)
+                            (check (.@ policy root-width) => 4)
+                            (check (.@ policy max-repulsions) => 2)
+                            (check (.@ policy repulsion-alpha) => 1.5)
+                            (check (.@ policy lazy-checkpoint?) => #t)
+                            (check (.@ policy prewarm-compaction?) => #t)
+                            (make-mcone-spec-search-outcome
+                              0 2 2 #t #t 7 0 0 0 2 0 23 27 4 '(198 8160 579 310) 999 0 0 #f
+                              '("lean-sp-r0" "lean-sp-r1")
+                              (list (hash ("round" 0) ("spec_hit" #t) ("committed_len" 2))
+                                    (hash ("round" 1) ("spec_hit" #t) ("committed_len" 2)))
+                              91.0)))))
+          (check h => #t)
+          (check txt => "999")
+          (check fin => "mcone_speculative_multi_root_ok")
+          (check w => 2) (check r => 0)
+          (check (hash-ref m "admitted") => #t)
+          (check (hash-ref m "speculative_multi_root") => #t)
+          (check (hash-ref m "lazy_checkpoint") => #t)
+          (check (hash-ref m "prewarmed_pso_count") => 7)
+          (check (hash-ref m "healthy_inter_blits") => 0)
+          (check (hash-ref m "spec_hits") => 2)
+          (check (hash-ref m "total_committed_tokens") => 4)
+          (check (hash-ref m "lockstep_monotonic") => #t)
+          (check (length (hash-ref m "digest_chain")) => 2)))
+      ;; 2. Fail-closed parameter rejection (root_width < 2)
+      (let ((bad-req (hash ("session_id" "sess-spec-bad")
+                           ("whitebox_thinking"
+                             (hash ("action" "mcone_speculative_multi_root")
+                                   ("rounds" 2) ("root_width" 1))))))
+        (let-values (((hb _tb finb wb _rb _sb mb)
+                      (execute-http-whitebox-thinking-request! bad-req)))
+          (check hb => #t)
+          (check finb => "invalid_speculative_multi_root_params")
+          (check wb => 0)
+          (check (hash-ref mb "admitted") => #f)))
+      ;; 3. Fail-closed rollback when a round fails
+      (let ((rb-req (hash ("session_id" "sess-spec-rb")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_speculative_multi_root")
+                                  ("rounds" 2) ("root_width" 4))))))
+        (let-values (((hr _tr finr _wr _rr _sr mr)
+                      (execute-http-whitebox-thinking-request!
+                        rb-req
+                        mcone-speculative-multi-root-fn:
+                          (lambda (_policy)
+                            (make-mcone-spec-search-outcome
+                              -7 1 1 #t #t 7 0 0 0 1 0 23 23 0 '() 198 0 0 #t
+                              '("lean-sp-r0") '() 48.0)))))
+          (check hr => #t)
+          (check finr => "mcone_speculative_multi_root_rolled_back")
+          (check (hash-ref mr "admitted") => #f)
+          (check (hash-ref mr "rolled_back") => #t)
+          (check (hash-ref mr "final_pos") => 23))))))

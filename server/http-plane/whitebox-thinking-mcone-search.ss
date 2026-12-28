@@ -1,0 +1,173 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/server/http-plane/whitebox-thinking-mcone-search
+;;; Plane:     Server.HttpPlane (Pure-Scheme Online HTTP Action Handlers for
+;;;            Zero-Seed Multi-Root Search and POO Policy-Driven Multi-Root
+;;;            Depth-2 Speculative Tree Expansion; `< 160 LOC`, zero C/FFI).
+
+(import (only-in :clan/poo/object .cc)
+        :tao3k/kontinuum/models/mtl-graph/func
+        :tao3k/kontinuum/models/mtl-graph/session-lineage
+        :tao3k/kontinuum/models/mtl-graph/mcone-autonomous-search
+        :tao3k/kontinuum/models/mtl-graph/mcone-zero-seed-frontier
+        :tao3k/kontinuum/models/mtl-graph/features/mcone/interface)
+
+(export
+  handle-http-mcone-zero-seed-search!
+  handle-http-mcone-speculative-multi-root!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Action: `"mcone_zero_seed_search"` (zero-seed multi-root `M-Cone` forest
+;; promotion with cross-round live UMA frontier forwarding, opt-in lazy
+;; copy-on-repulsion checkpointing, compaction PSO pre-warm & Lean 4 digests).
+(def (handle-http-mcone-zero-seed-search! pl meta sess mcone-zs-fn record-probe!)
+  (let* ((nr     (as-fixnum-or  (hash-get-default pl "rounds") 2))
+         (bw     (as-fixnum-or  (hash-get-default pl "beam_width") 8))
+         (mrep   (as-fixnum-or  (hash-get-default pl "max_repulsions") 2))
+         (slay   (as-fixnum-or  (hash-get-default pl "steer_layer") 16))
+         (alpha  (as-flonum-or  (hash-get-default pl "repulsion_alpha") 1.5))
+         (gamma  (as-flonum-or  (hash-get-default pl "gamma") 0.5))
+         (rpen   (as-flonum-or  (hash-get-default pl "rep_penalty") 1.5))
+         (wrow   (as-fixnum-or  (hash-get-default pl "warm_row_idx") 0))
+         (awarm? (not (eq? (hash-get-default pl "allow_warm_entry") #f)))
+         (lazy?  (eq? (hash-get-default pl "lazy_checkpoint") #t))
+         (prew?  (eq? (hash-get-default pl "prewarm_compaction") #t))
+         (excl   (let ((e (hash-get-default pl "exclude_tokens"))) (if (list? e) e '())))
+         (t-unit (as-flonum-or  (hash-get-default pl "unit_wave_ms") 20.17)))
+    (cond
+     ((or (fx< nr 1) (fx< bw 2) (fx> bw 16))
+      (hash-put-alist! meta `(("admitted" . #f) ("rounds" . ,nr) ("beam_width" . ,bw)
+                              ("reason" . "invalid_zero_seed_search_params")))
+      (values #t "" "invalid_zero_seed_search_params" 0 0 0 meta))
+     ((or (procedure? mcone-zs-fn) (mtl-graph-session-vector? sess))
+      (let-values (((rc r-exec r-cert warm? tot-s fwd-s rep-s sp fp tcomm ctoks ltok rep-u bloat rb? digs tel tot-ms)
+                    (if (procedure? mcone-zs-fn)
+                      (mcone-zs-fn nr bw mrep alpha awarm?)
+                      (mtl-graph-session-zero-seed-mcone-search!
+                        sess (as-fixnum-or (hash-get-default pl "slot_id") 0)
+                        (as-fixnum-or (hash-get-default pl "unified_floor") 0)
+                        rounds: nr beam-width: bw max-repulsions: mrep steer-layer: slay
+                        repulsion-alpha: alpha gamma: gamma rep-penalty: rpen
+                        exclude-toks: excl warm-row-idx: wrow allow-warm-entry?: awarm?
+                        lazy-checkpoint?: lazy? prewarm-compaction?: prew?))))
+        (let* ((ok? (and (fx= rc 0) (not rb?) (fx= r-exec nr) (fx= r-cert nr)
+                         (fx= fwd-s 0) (fx= rep-s 0) (fx= bloat 0)
+                         (or (not warm?) (fx= tot-s 0))
+                         (fx<= rep-u +mcone-autonomous-max-repulsions+)
+                         (fx= fp (fx+ sp tcomm)) (fx= (length digs) nr)))
+               (ser-eq (fx* nr bw))
+               (gain   (fl/ (fl* (exact->inexact (fxmax 1 ser-eq)) t-unit) (flmax 0.001 tot-ms))))
+          (when ok? (record-probe!))
+          (hash-put-alist! meta `(("admitted" . ,ok?) ("zero_seed_multi_root" . #t)
+                                  ("warm_entry" . ,warm?) ("lazy_checkpoint" . ,lazy?)
+                                  ("prewarm_compaction" . ,prew?)
+                                  ("total_seed_waves" . ,tot-s) ("forwarded_seed_waves" . ,fwd-s)
+                                  ("repulsion_seed_waves" . ,rep-s) ("requested_rounds" . ,nr)
+                                  ("rounds_executed" . ,r-exec) ("certified_rounds" . ,r-cert)
+                                  ("beam_width" . ,bw) ("rolled_back" . ,rb?)
+                                  ("start_pos" . ,sp) ("final_pos" . ,fp)
+                                  ("total_committed_tokens" . ,tcomm) ("committed_tokens" . ,ctoks)
+                                  ("last_next_token" . ,ltok) ("repulsions_used" . ,rep-u)
+                                  ("added_prompt_tokens" . ,bloat) ("digest_chain" . ,digs)
+                                  ("round_telemetry" . ,tel) ("total_ms" . ,tot-ms)
+                                  ("effective_speedup" . ,gain)
+                                  ("lockstep_monotonic" . ,(fx= fp (fx+ sp tcomm)))))
+          (values #t (if ok? (number->string ltok) "")
+                  (if ok? "mcone_zero_seed_search_ok"
+                    (if rb? "mcone_zero_seed_search_rolled_back" "mcone_zero_seed_search_failed"))
+                  r-exec 0 (if ok? (fx* tcomm 16384) 0) meta))))
+     (else
+      (hash-put-alist! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
+      (values #t "" "session_unmounted" 0 0 0 meta)))))
+
+;; Action: `"mcone_speculative_multi_root"` (POO policy-driven depth-2 multi-root
+;; speculative tree expansion with lossless `n_acc in {1, 2}` dual-commit,
+;; zero-blit lazy checkpointing, compaction PSO pre-warm & Lean 4 digests).
+(def (handle-http-mcone-speculative-multi-root! pl meta sess mcone-spec-fn record-probe!)
+  (let* ((nr     (as-fixnum-or  (hash-get-default pl "rounds") 2))
+         (rw     (as-fixnum-or  (hash-get-default pl "root_width") 4))
+         (mrep   (as-fixnum-or  (hash-get-default pl "max_repulsions") 2))
+         (slay   (as-fixnum-or  (hash-get-default pl "steer_layer") 16))
+         (alpha  (as-flonum-or  (hash-get-default pl "repulsion_alpha") 1.5))
+         (gamma  (as-flonum-or  (hash-get-default pl "gamma") 0.5))
+         (rpen   (as-flonum-or  (hash-get-default pl "rep_penalty") 1.5))
+         (wrow   (as-fixnum-or  (hash-get-default pl "warm_row_idx") 0))
+         (awarm? (not (eq? (hash-get-default pl "allow_warm_entry") #f)))
+         (lazy?  (not (eq? (hash-get-default pl "lazy_checkpoint") #f)))
+         (prew?  (not (eq? (hash-get-default pl "prewarm_compaction") #f)))
+         (excl   (let ((e (hash-get-default pl "exclude_tokens"))) (if (list? e) e '())))
+         (t-unit (as-flonum-or  (hash-get-default pl "unit_wave_ms") 20.17)))
+    (cond
+     ((or (fx< nr 1) (fx< rw 2) (fx> rw 8))
+      (hash-put-alist! meta `(("admitted" . #f) ("rounds" . ,nr) ("root_width" . ,rw)
+                              ("reason" . "invalid_speculative_multi_root_params")))
+      (values #t "" "invalid_speculative_multi_root_params" 0 0 0 meta))
+     ((or (procedure? mcone-spec-fn) (mtl-graph-session-vector? sess))
+      (let* ((policy (.cc MconeSpeculativeDepth2Policy.
+                          rounds: nr root-width: rw max-repulsions: mrep steer-layer: slay
+                          repulsion-alpha: alpha gamma: gamma rep-penalty: rpen
+                          warm-row-idx: wrow allow-warm-entry?: awarm?
+                          lazy-checkpoint?: lazy? prewarm-compaction?: prew?))
+             (out (if (procedure? mcone-spec-fn)
+                    (mcone-spec-fn policy)
+                    (mcone-run-speculative-multi-root-search!
+                      sess (as-fixnum-or (hash-get-default pl "slot_id") 0)
+                      (as-fixnum-or (hash-get-default pl "unified_floor") 0)
+                      policy: policy exclude-toks: excl)))
+             (rc     (mcone-spec-search-outcome-rc out))
+             (r-exec (mcone-spec-search-outcome-rounds-executed out))
+             (r-cert (mcone-spec-search-outcome-certified-rounds out))
+             (warm?  (mcone-spec-search-outcome-warm-entry? out))
+             (lcp?   (mcone-spec-search-outcome-lazy-checkpoint? out))
+             (pw-cnt (mcone-spec-search-outcome-prewarmed-pso-count out))
+             (hblits (mcone-spec-search-outcome-healthy-inter-blits out))
+             (tot-s  (mcone-spec-search-outcome-total-seed-waves out))
+             (fwd-s  (mcone-spec-search-outcome-forwarded-seed-waves out))
+             (shits  (mcone-spec-search-outcome-spec-hits out))
+             (smiss  (mcone-spec-search-outcome-spec-misses out))
+             (sp     (mcone-spec-search-outcome-start-pos out))
+             (fp     (mcone-spec-search-outcome-final-pos out))
+             (tcomm  (mcone-spec-search-outcome-total-committed-tokens out))
+             (ctoks  (mcone-spec-search-outcome-committed-tokens out))
+             (ltok   (mcone-spec-search-outcome-last-next-token out))
+             (rep-u  (mcone-spec-search-outcome-repulsions-used out))
+             (bloat  (mcone-spec-search-outcome-added-prompt-tokens out))
+             (rb?    (mcone-spec-search-outcome-rolled-back? out))
+             (digs   (mcone-spec-search-outcome-digest-chain out))
+             (tel    (mcone-spec-search-outcome-round-telemetry out))
+             (tot-ms (mcone-spec-search-outcome-total-ms out))
+             (ok?    (and (fx= rc 0) (not rb?) (fx= r-exec nr) (fx= r-cert nr)
+                          (fx= fwd-s 0) (fx= bloat 0)
+                          (or (not warm?) (fx= tot-s 0))
+                          (or (not lcp?) (fx= hblits 0))
+                          (fx>= tcomm (fx+ nr shits))
+                          (fx<= rep-u +mcone-autonomous-max-repulsions+)
+                          (fx= fp (fx+ sp tcomm)) (fx= (length digs) nr)))
+             (ser-eq (fx* nr (fx* 2 rw)))
+             (gain   (fl/ (fl* (exact->inexact (fxmax 1 ser-eq)) t-unit) (flmax 0.001 tot-ms))))
+        (when ok? (record-probe!))
+        (hash-put-alist! meta `(("admitted" . ,ok?) ("speculative_multi_root" . #t)
+                                ("warm_entry" . ,warm?) ("lazy_checkpoint" . ,lcp?)
+                                ("prewarm_compaction" . ,prew?) ("prewarmed_pso_count" . ,pw-cnt)
+                                ("healthy_inter_blits" . ,hblits) ("total_seed_waves" . ,tot-s)
+                                ("forwarded_seed_waves" . ,fwd-s) ("spec_hits" . ,shits)
+                                ("spec_misses" . ,smiss) ("requested_rounds" . ,nr)
+                                ("rounds_executed" . ,r-exec) ("certified_rounds" . ,r-cert)
+                                ("root_width" . ,rw) ("rolled_back" . ,rb?)
+                                ("start_pos" . ,sp) ("final_pos" . ,fp)
+                                ("total_committed_tokens" . ,tcomm) ("committed_tokens" . ,ctoks)
+                                ("last_next_token" . ,ltok) ("repulsions_used" . ,rep-u)
+                                ("added_prompt_tokens" . ,bloat) ("digest_chain" . ,digs)
+                                ("round_telemetry" . ,tel) ("total_ms" . ,tot-ms)
+                                ("effective_speedup" . ,gain)
+                                ("lockstep_monotonic" . ,(fx= fp (fx+ sp tcomm)))))
+        (values #t (if ok? (number->string ltok) "")
+                (if ok? "mcone_speculative_multi_root_ok"
+                  (if rb? "mcone_speculative_multi_root_rolled_back" "mcone_speculative_multi_root_failed"))
+                r-exec 0 (if ok? (fx* tcomm 16384) 0) meta)))
+     (else
+      (hash-put-alist! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
+      (values #t "" "session_unmounted" 0 0 0 meta)))))
