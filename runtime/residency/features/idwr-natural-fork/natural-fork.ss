@@ -94,7 +94,7 @@
                  model-session-graph model-session-eos-ids
                  model-session-encode-text model-session-decode-tokens->string)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-op-count gpu-prog-pos gpu-prog-max-seq
+                 gpu-prog-op-count gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq
                  gpu-prog-has-recurrent? gpu-program-has-moe?
                  gpu-prog-wait-ticket! gpu-prog-release-tickets!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
@@ -145,6 +145,7 @@
   slot-natural-fork-trigger-b-ready?
   slot-natural-fork-exec-trigger-b!
   slot-natural-fork-emit-text!
+  slot-natural-fork-result-nonvacuous?
   slot-natural-fork-summary-vec
   mcone-moe-coupon-collector-roi-admissible?)
 
@@ -323,6 +324,29 @@
            any-em?)))
       (values on-event! finish!))))
 
+(def (%nf-str-has-nonws? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (let lp ((i 0 :- :fixnum))
+      (if (fx>= i n) #f
+        (let ((c (string-ref s i)))
+          (if (or (char=? c #\space) (char=? c #\newline)
+                  (char=? c #\return) (char=? c #\tab))
+            (lp (fx+ i 1))
+            #t))))))
+
+;; Theorem 130b: Non-vacuous M-Cone acceptance predicate.
+;; Rejects any 0-token, 0-wave, or whitespace-only M-Cone result so the serving
+;; orchestrator falls back cleanly to standard decode instead of emitting empty turns.
+(def (slot-natural-fork-result-nonvacuous? nf-v) => :boolean
+  (and (vector? nf-v)
+       (fx>= (vector-length nf-v) 12)
+       (string? (vector-ref nf-v 0))
+       (%nf-str-has-nonws? (:- (vector-ref nf-v 0) :string))
+       (fixnum? (vector-ref nf-v 1))
+       (fx> (:- (vector-ref nf-v 1) :fixnum) 0)
+       (fixnum? (vector-ref nf-v 2))
+       (fx> (:- (vector-ref nf-v 2) :fixnum) 0)))
+
 ;; Pure M-Cone Sparse-MoE Coupon-Collector ROI Admissibility (`mcone_moe_coupon_collector_roi_sound`):
 ;; Dense models win at `W >= 2`; Sparse MoE requires `W >= 3` (`W = 2` doubles expert DRAM reads
 ;; -> `< 1.0x` BPAT ROI); hybrid recurrent GDN-MoE requires `W >= 4` (`W <= 3` hits `0.54–0.70x` ROI).
@@ -410,25 +434,32 @@
                                 (lambda ()
                                   (when use-holo?
                                     (holographic-moe-corouter-set-certificate! hcr prev-cert))))))
-                        (if (not (fx= (thought-mcone-report-nan-count rep) 0))
-                          #f
-                          (let ((streamed? (if (procedure? finish-ev) (and (finish-ev) #t) #f)))
-                            (let-values (((md _vals ok? _st)
-                                          (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
-                              (if (not ok?)
-                                #f
-                                (vector md
-                                        (thought-mcone-report-total-tokens rep)
-                                        (thought-mcone-report-waves-executed rep)
-                                        eff-w
-                                        (thought-mcone-report-bpat-gb rep)
-                                        (thought-mcone-report-bpat-reduction-x rep)
-                                        (atomic-box-ref reused-b)
-                                        (atomic-box-ref repref-b)
-                                        live-pos
-                                        (flmax 0.01 (fl- (%now-ms) t0))
-                                        trigger-sym
-                                        streamed?)))))))))))))))))
+                        (let ((rollback-frontier!
+                                (lambda ()
+                                  (when (not has-rec?)
+                                    (gpu-prog-set-pos! prog cur-pos))
+                                  #f)))
+                          (if (or (not (fx= (thought-mcone-report-nan-count rep) 0))
+                                  (fx<= (thought-mcone-report-total-tokens rep) 0)
+                                  (fx<= (thought-mcone-report-waves-executed rep) 0))
+                            (rollback-frontier!)
+                            (let ((streamed? (if (procedure? finish-ev) (and (finish-ev) #t) #f)))
+                              (let-values (((md _vals ok? _st)
+                                            (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
+                                (if (or (not ok?) (not (string? md)) (not (%nf-str-has-nonws? md)))
+                                  (rollback-frontier!)
+                                  (vector md
+                                          (thought-mcone-report-total-tokens rep)
+                                          (thought-mcone-report-waves-executed rep)
+                                          eff-w
+                                          (thought-mcone-report-bpat-gb rep)
+                                          (thought-mcone-report-bpat-reduction-x rep)
+                                          (atomic-box-ref reused-b)
+                                          (atomic-box-ref repref-b)
+                                          live-pos
+                                          (flmax 0.01 (fl- (%now-ms) t0))
+                                          trigger-sym
+                                          streamed?))))))))))))))))))
 
 ;; Trigger A: if latest unmodified user prompt enumerates `W >= 2` items, execute
 ;; immediately in `M-Cone` reusing live prefilled GPU root KV/GDN (`0` re-prefill!).

@@ -30,6 +30,7 @@
                  ics-resolved-turn-envelope-org-spine-spans
                  ics-resolved-turn-envelope-tenant-tag
                  ics-resolved-turn-envelope-anchor-digest
+                 ics-resolved-turn-envelope-canonical-prefix-boundaries
                  ics-build-structural-turn-envelope)
         "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "structural-kv-trigger.ss" "org-layer-slab-actuator.ss" "../idwr-context-folding/context-folding.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
@@ -389,8 +390,14 @@
                                      (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
                                        (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                                        (let-values (((tot sv)
-                                                     (model-session-continue-encoded-with-anchor!
-                                                       rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
+                                                     (if (and (not has-rec?) eff-nom
+                                                              (ics-resolved-turn-envelope? t-env)
+                                                              (pair? (ics-resolved-turn-envelope-canonical-prefix-boundaries t-env)))
+                                                       (org-layer-prefill-and-capture-boundaries!
+                                                         sk-pool rt prog t-env think? pids n-pids live-lcp new-anc
+                                                         (and (fx> new-anc live-lcp) snap-mt!))
+                                                       (model-session-continue-encoded-with-anchor!
+                                                         rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!)))))
                                          (when (and (not has-rec?) eff-nom (fx> (:- tot :fixnum) 0)
                                                     (ics-resolved-turn-envelope? t-env)
                                                     (ics-resolved-turn-envelope-has-org-c4-layers? t-env))

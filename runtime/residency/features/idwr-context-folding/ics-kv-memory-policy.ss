@@ -40,6 +40,7 @@
   ics-kv-clean-spill-prefix-len
   ics-episodic-memory-mode
   ics-stratum-boundary-retokenize-needed?
+  ics-prompt-is-structured-org-context?
   ics-prompt-is-folded-archive?
   chat-ics-kv-memory-spec-valid?
   IcsKvMemoryContract
@@ -244,9 +245,24 @@
              #t)
             (else (lp (fx+ i 1)))))))))
 
+;; Pure structural Org-Mode / Org-Babel / EMUU envelope detector (`Theorem 130a`).
+;; Zero natural-language heuristics — matches ONLY canonical Org structural syntax
+;; so `idwr-natural-fork` Trigger A never hijacks Org headings or witness lists.
+(def (ics-prompt-is-structured-org-context? (text : :string)) => :boolean
+  (and (string? text)
+       (or (%str-contains? text ":EMUU_STRATUM:")
+           (%str-contains? text ":EMUU_PREFIX_LEVEL:")
+           (%str-contains? text "#+BEGIN_SRC ")
+           (%str-contains? text "#+begin_src ")
+           (%str-contains? text "#+RESULTS:")
+           (%str-contains? text "#+results:")
+           (and (%str-contains? text ":PROPERTIES:")
+                (%str-contains? text ":END:")))))
+
 (def (ics-prompt-is-folded-archive? (text : :string)) => :boolean
   (and (string? text)
-       (or (%str-contains? text "[Folded L1 Range ")
+       (or (ics-prompt-is-structured-org-context? text)
+           (%str-contains? text "[Folded L1 Range ")
            (%str-contains? text "[ICS Focal Delta]")
            (%str-contains? text "[ICS Episodic Memory]")
            (%str-contains? text "sections archived in EMUU-KV"))))
