@@ -194,8 +194,9 @@
        (make-sse-emitter-fn : :procedure) (watermark-fn : :procedure)
        model: (model #f) base-seq: (base-seq #f) base-pos: (base-pos : :fixnum := 0)
        jepa-runtime: (jrt-opt #f) calibrator: (cal-opt #f) fence: (fence-opt #f)
-       landmark-pyramid: (pyr-opt #f) cluster-workers: (workers : :list := '())
+       landmark-pyramid: (pyr-opt #f) cluster-workers: (workers #f)
        weave-gateway: (gw-opt #f) session-opt: (session-opt #f)
+       cluster-registry: (creg-opt #f) session-arena: (arena-opt #f)
        smp-workers: (smp-w : :fixnum := 4) verify-0ulp?: (verify-0ulp? #f)
        begin-sse-fn: (begin-sse-fn : :procedure := begin-sse-stream!)
        write-json-fn: (write-json-fn : :procedure := write-json-response!))
@@ -204,7 +205,8 @@
                   req-obj model: model base-seq: base-seq base-pos: base-pos
                   jepa-runtime: jrt-opt calibrator: cal-opt fence: fence-opt
                   landmark-pyramid: pyr-opt cluster-workers: workers weave-gateway: gw-opt
-                  session-opt: session-opt smp-workers: smp-w verify-0ulp?: verify-0ulp?)))
+                  session-opt: session-opt cluster-registry: creg-opt session-arena: arena-opt
+                  smp-workers: smp-w verify-0ulp?: verify-0ulp?)))
     (let-values (((payload toks wm)
                   (%emit-cascade-meta-turn!
                     resp is-chat? stream? req-id model-name out-txt fin-reason
@@ -222,8 +224,9 @@
        zero-gpu-only?: (zero-gpu-only? : :boolean := #f)
        model: (model #f) base-seq: (base-seq #f) base-pos: (base-pos : :fixnum := 0)
        jepa-runtime: (jrt-opt #f) calibrator: (cal-opt #f) fence: (fence-opt #f)
-       landmark-pyramid: (pyr-opt #f) cluster-workers: (workers : :list := '())
+       landmark-pyramid: (pyr-opt #f) cluster-workers: (workers #f)
        weave-gateway: (gw-opt #f) session-opt: (session-opt #f)
+       cluster-registry: (creg-opt #f) session-arena: (arena-opt #f)
        smp-workers: (smp-w : :fixnum := 4) verify-0ulp?: (verify-0ulp? #f)
        begin-sse-fn: (begin-sse-fn : :procedure := begin-sse-stream!)
        write-json-fn: (write-json-fn : :procedure := write-json-response!))
@@ -231,7 +234,8 @@
   (if (not (jepa-cluster-ingress-request-enabled? req-obj)) #f
     (if (and zero-gpu-only?
              (not (probe-http-jepa-cluster-zero-gpu-ready?
-                    req-obj jepa-runtime: jrt-opt landmark-pyramid: pyr-opt)))
+                    req-obj jepa-runtime: jrt-opt landmark-pyramid: pyr-opt
+                    cluster-registry: creg-opt)))
       #f
       (begin
         (serve-openai-jepa-cluster-turn!
@@ -239,6 +243,7 @@
           model: model base-seq: base-seq base-pos: base-pos jepa-runtime: jrt-opt
           calibrator: cal-opt fence: fence-opt landmark-pyramid: pyr-opt
           cluster-workers: workers weave-gateway: gw-opt session-opt: session-opt
+          cluster-registry: creg-opt session-arena: arena-opt
           smp-workers: smp-w verify-0ulp?: verify-0ulp?
           begin-sse-fn: begin-sse-fn write-json-fn: write-json-fn)
         #t))))

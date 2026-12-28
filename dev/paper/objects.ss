@@ -223,6 +223,8 @@
   (display " (G_Subturn=" out) (display (.@ ab live-weave-subturn-handoff-gain) out) (display ")" out)
   (display " | Quotient Forest & 4D Pareto  " out) (write (.@ ab live-weave-pareto-forest-ok?) out)
   (display " (G_Forest=" out) (display (.@ ab live-weave-pareto-forest-gain) out) (display ")" out)
+  (display "\n  Live Persistent Zero-Alloc Spec Tree Arena  " out) (write (.@ ab live-persistent-spec-tree-arena-ok?) out)
+  (display " (G_PersistentArena=" out) (display (.@ ab live-persistent-spec-tree-arena-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

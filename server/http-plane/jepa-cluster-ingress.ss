@@ -4,15 +4,15 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
 ;;; Plane:     Server.HttpPlane (Direct Unidirectional Consumer of
-;;;            `Server.SpeculativePlane`, `Router.weave-fabric`, `Runtime.Edvm`,
-;;;            and `Runtime.Jepa`)
+;;;            `Server.SpeculativePlane`, `Server.IdwrMesh`, `Router.weave-fabric`,
+;;;            `Runtime.Edvm`, and `Runtime.Jepa`)
 ;;;
-;;; Live OpenAI/HTTP Wire Ingress for Epoch-Fenced `JEPA-WEAVE` Cluster Routing,
-;;; Atomic 4-Store AGM `DRed` Causal Epoch Retraction, and Single-Superwave
-;;; Hoisted-Batch SMP Closed-Loop Speculative Tree Serving (`< 400` LOC, zero
-;;; C/FFI, zero OS mutexes).
+;;; Stateful Multi-Turn OpenAI/HTTP Wire Ingress for Epoch-Fenced `JEPA-WEAVE`
+;;; Cluster Routing, Atomic 4-Store AGM `DRed` Causal Epoch Retraction, Mounted
+;;; `weave-epistemic-gateway` Execution, and Single-Superwave Zero-Alloc
+;;; Persistent-Arena Speculative Tree Serving (`< 400` LOC, zero C/FFI, zero mutexes).
 
-(import :tao3k/kontinuum/std/telemetry/objects
+(import :std/sync/atomic
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/pyramidal-landmark-tree
@@ -26,45 +26,21 @@
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
         :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
         :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
-        "./jepa-duplex-serving.ss")
+        "./jepa-cluster-session-registry.ss")
 
 (export
-  http-jepa-cluster-ingress-metrics
-  reset-http-jepa-cluster-ingress-metrics!
+  (import: "./jepa-cluster-session-registry.ss")
   jepa-cluster-ingress-request-enabled?
   probe-http-jepa-cluster-zero-gpu-ready?
   execute-http-jepa-cluster-ingress!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +hjci-tel-slots+
-  '((ingress-requests . 0)
-    (weave-route-requests . 1)
-    (epoch-retract-requests . 2)
-    (cluster-tree-requests . 3)
-    (zero-gpu-short-circuits . 4)
-    (stale-epoch-rejections . 5)))
-
-(def %hjci-still-sink
-  (make-still-telemetry-sink
-    6 '(hjci-reqs hjci-weave hjci-retract hjci-tree hjci-0gpu hjci-stale)))
-
-(def (%hjci-tel! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 6) (fx> delta 0))
-    (telemetry-sink-record-slot! %hjci-still-sink slot delta))
-  (void))
-
-(def (%hjci-tel-ref (slot : :fixnum)) => :fixnum
-  (let-values (((_c s _mx _lv) (telemetry-sink-read-slot %hjci-still-sink slot))) s))
-
-(def (reset-http-jepa-cluster-ingress-metrics!) => :void
-  (telemetry-sink-reset! %hjci-still-sink) (void))
-
-(def (http-jepa-cluster-ingress-metrics) => :list
-  (map (lambda (kv) (cons (car kv) (%hjci-tel-ref (cdr kv)))) +hjci-tel-slots+))
-
 (def (%hget tbl (k : :string) (default #f))
   (if (hash-table? tbl) (hash-ref tbl k default) default))
+
+(def (%hput-alist! tbl kvs)
+  (for-each (lambda (kv) (hash-put! tbl (car kv) (cdr kv))) kvs))
 
 (def (%list->f32 xs (dim : :fixnum := 32)) => :f32vector
   (if (and (list? xs) (pair? xs))
@@ -87,10 +63,7 @@
     u))
 
 (def (%sym-or v (fallback : :symbol)) => :symbol
-  (cond
-    ((symbol? v) v)
-    ((string? v) (string->symbol v))
-    (else fallback)))
+  (cond ((symbol? v) v) ((string? v) (string->symbol v)) (else fallback)))
 
 (def (%str-or v (fallback : :string)) => :string
   (if (string? v) v fallback))
@@ -155,6 +128,9 @@
      (values 'jepa-weave-route (%hget req-obj "jepa_weave_route")))
     (else (values #f #f))))
 
+(def (%extract-cluster-session-id req-obj pl) => :string
+  (%str-or (or (%hget pl "session_id") (%hget req-obj "session_id")) "default-cluster"))
+
 (def (jepa-cluster-ingress-request-enabled? req-obj) => :boolean
   (let-values (((mode _pl) (%cluster-payload req-obj)))
     (if mode #t #f)))
@@ -163,22 +139,34 @@
 (def (probe-http-jepa-cluster-zero-gpu-ready?
        req-obj
        jepa-runtime:     (jrt-opt #f)
-       landmark-pyramid: (pyr-opt #f))
+       landmark-pyramid: (pyr-opt #f)
+       cluster-registry: (creg-opt #f))
   => :boolean
   (let-values (((mode pl) (%cluster-payload req-obj)))
-    (if (cond
-          ((not mode) #f)
-          ((memq mode '(jepa-weave-route jepa-epoch-retract)) #t)
-          (else
-           (let ((rt (let ((v (%hget pl "routing"))) (if (hash-table? v) v pl))))
-             (or (eq? (%hget rt "premise_refuted") #t)
-                 (and (jepa-world-runtime? jrt-opt)
-                      (jepa-landmark-pyramid? pyr-opt)
-                      (let* ((ql   (%list->f32 (%hget rt "query_latent") 32))
-                             (rad  (%fx-or (%hget rt "landmark_radius_milli") 320))
-                             (rrc  (jepa-landmark-pyramid-route jrt-opt pyr-opt ql fwht-radius: rad)))
-                        (pair? (jepa-landmark-route-receipt-matched-landmarks rrc))))))))
-      #t #f)))
+    (if (not mode)
+      #f
+      (let* ((reg  (if (jepa-cluster-session-registry? creg-opt)
+                     creg-opt default-http-jepa-cluster-session-registry))
+             (st   (lookup-http-jepa-cluster-session reg (%extract-cluster-session-id req-obj pl)))
+             (jrt  (or (and (jepa-world-runtime? jrt-opt) jrt-opt)
+                       (and (jepa-cluster-session-state? st)
+                            (jepa-cluster-session-state-jepa-rt st))))
+             (pyr  (or (and (jepa-landmark-pyramid? pyr-opt) pyr-opt)
+                       (and (jepa-cluster-session-state? st)
+                            (atomic-box-ref (jepa-cluster-session-state-pyramid-box st)
+                                            (memory-order acquire))))))
+        (if (cond
+              ((memq mode '(jepa-weave-route jepa-epoch-retract)) #t)
+              (else
+               (let ((rt (let ((v (%hget pl "routing"))) (if (hash-table? v) v pl))))
+                 (or (eq? (%hget rt "premise_refuted") #t)
+                     (and (jepa-world-runtime? jrt)
+                          (jepa-landmark-pyramid? pyr)
+                          (let* ((ql  (%list->f32 (%hget rt "query_latent") 32))
+                                 (rad (%fx-or (%hget rt "landmark_radius_milli") 320))
+                                 (rrc (jepa-landmark-pyramid-route jrt pyr ql fwht-radius: rad)))
+                            (pair? (jepa-landmark-route-receipt-matched-landmarks rrc))))))))
+          #t #f)))))
 
 (def (%tokens->text toks)
   (if (null? toks)
@@ -188,7 +176,7 @@
         (string-append acc (number->string (car xs)) "]")
         (lp (cdr xs) (string-append acc (number->string (car xs)) ","))))))
 
-;; Live HTTP cluster ingress executor ->
+;; Stateful Multi-Turn HTTP Cluster Ingress Executor ->
 ;; `(values output-text finish-reason gpu-wakes dram-read dram-saved meta-hash)`
 (def (execute-http-jepa-cluster-ingress!
        req-obj
@@ -199,99 +187,123 @@
        calibrator:       (cal-opt #f)
        fence:            (fence-opt #f)
        landmark-pyramid: (pyr-opt #f)
-       cluster-workers:  (workers : :list := '())
+       cluster-workers:  (workers-opt #f)
        weave-gateway:    (gw-opt #f)
        session-opt:      (session-opt #f)
+       cluster-registry: (creg-opt #f)
+       session-arena:    (arena-opt #f)
        smp-workers:      (smp-w : :fixnum := 4)
        verify-0ulp?:     (verify-0ulp? #f))
-  (%hjci-tel! 0 1)
+  (http-jepa-cluster-record-telemetry! 0 1)
   (let-values (((mode pl) (%cluster-payload req-obj)))
     (let* ((meta (make-hash-table))
-           (sess (or (and (jepa-duplex-session? session-opt) session-opt)
-                     (resolve-jepa-duplex-session!
-                       default-http-jepa-session-registry
-                       (%str-or (or (%hget pl "session_id") (%hget req-obj "session_id")) "default-cluster")
-                       dim: 32 rank: 4)))
+           (sid  (%extract-cluster-session-id req-obj pl))
+           (reg  (if (jepa-cluster-session-registry? creg-opt)
+                   creg-opt default-http-jepa-cluster-session-registry))
+           (cst  (resolve-http-jepa-cluster-session! reg sid))
            (jrt  (or (and (jepa-world-runtime? jrt-opt) jrt-opt)
-                     (jepa-duplex-session-jepa-rt sess)))
+                     (and (jepa-duplex-session? session-opt)
+                          (jepa-duplex-session-jepa-rt session-opt))
+                     (jepa-cluster-session-state-jepa-rt cst)))
+           (cal  (or (and (online-jepa-epistemic-calibrator? cal-opt) cal-opt)
+                     (atomic-box-ref (jepa-cluster-session-state-calibrator-box cst)
+                                     (memory-order acquire))))
            (fnc  (or (and (jepa-causal-epoch-fence? fence-opt) fence-opt)
-                     (create-jepa-causal-epoch-fence))))
+                     (atomic-box-ref (jepa-cluster-session-state-fence-box cst)
+                                     (memory-order acquire))))
+           (pyr  (or (and (jepa-landmark-pyramid? pyr-opt) pyr-opt)
+                     (atomic-box-ref (jepa-cluster-session-state-pyramid-box cst)
+                                     (memory-order acquire))))
+           (workers (cond
+                      ((and (list? workers-opt) (pair? workers-opt)) workers-opt)
+                      ((list? workers-opt)
+                       (let ((mw (atomic-box-ref (jepa-cluster-session-state-workers-box cst)
+                                                 (memory-order acquire))))
+                         (if (and (list? mw) (pair? mw)) mw '())))
+                      (else
+                       (let ((mw (atomic-box-ref (jepa-cluster-session-state-workers-box cst)
+                                                 (memory-order acquire))))
+                         (if (list? mw) mw '())))))
+           (gw   (or (and (weave-epistemic-gateway? gw-opt) gw-opt)
+                     (atomic-box-ref (jepa-cluster-session-state-gateway-box cst)
+                                     (memory-order acquire))))
+           (sarena (or (and (stree-session-arena? arena-opt) arena-opt)
+                       (atomic-box-ref (jepa-cluster-session-state-arena-box cst)
+                                       (memory-order acquire)))))
+      (atomic-fxbox-fetch-add! (jepa-cluster-session-state-turns-served cst) 1
+                               (memory-order relaxed))
+      (hash-put! meta "session_id" sid)
+      (hash-put! meta "session_dred_epoch"
+                 (jepa-causal-epoch-fence-dred-epoch fnc))
       (case mode
         ((jepa-weave-route)
-         (%hjci-tel! 1 1)
+         (http-jepa-cluster-record-telemetry! 1 1)
          (let* ((jreq (:- (%parse-routing-request pl 32) weave-jepa-routing-request))
                 (rdec (weave-route-jepa-epistemic-request! jreq workers jrt fnc))
                 (adm? (weave-jepa-route-decision-admitted? rdec))
                 (sc?  (weave-jepa-route-decision-premise-short-circuited? rdec))
                 (cost (weave-jepa-route-decision-weave-epistemic-cost-bytes rdec))
                 (base (weave-jepa-route-decision-vllm-1d-baseline-bytes rdec)))
-           (when sc? (%hjci-tel! 4 1))
-           (when (fx> (weave-jepa-route-decision-stale-dred-rejected rdec) 0) (%hjci-tel! 5 1))
-           (hash-put! meta "ingress_mode" "jepa_weave_route")
-           (hash-put! meta "admitted" adm?)
-           (hash-put! meta "premise_short_circuited" sc?)
-           (hash-put! meta "selected_worker"
-                      (symbol->string (weave-jepa-route-decision-selected-worker-id rdec)))
-           (hash-put! meta "transport_sort"
-                      (symbol->string (weave-jepa-route-decision-transport-sort rdec)))
-           (hash-put! meta "stale_dred_rejected"
-                      (weave-jepa-route-decision-stale-dred-rejected rdec))
-           (hash-put! meta "cross_tenant_rejected"
-                      (weave-jepa-route-decision-cross-tenant-rejected rdec))
-           (hash-put! meta "reused_landmark_blocks"
-                      (weave-jepa-route-decision-reused-landmark-blocks rdec))
-           (hash-put! meta "gain_vs_block_blind"
-                      (weave-jepa-route-decision-gain-vs-block-blind rdec))
-           (hash-put! meta "gain_vs_vllm_1d"
-                      (weave-jepa-route-decision-gain-vs-vllm-1d rdec))
+           (when sc? (http-jepa-cluster-record-telemetry! 4 1))
+           (when (fx> (weave-jepa-route-decision-stale-dred-rejected rdec) 0)
+             (http-jepa-cluster-record-telemetry! 5 1))
+           (%hput-alist! meta
+             `(("ingress_mode" . "jepa_weave_route")
+               ("admitted" . ,adm?)
+               ("premise_short_circuited" . ,sc?)
+               ("selected_worker" . ,(symbol->string (weave-jepa-route-decision-selected-worker-id rdec)))
+               ("transport_sort" . ,(symbol->string (weave-jepa-route-decision-transport-sort rdec)))
+               ("stale_dred_rejected" . ,(weave-jepa-route-decision-stale-dred-rejected rdec))
+               ("cross_tenant_rejected" . ,(weave-jepa-route-decision-cross-tenant-rejected rdec))
+               ("reused_landmark_blocks" . ,(weave-jepa-route-decision-reused-landmark-blocks rdec))
+               ("gain_vs_block_blind" . ,(weave-jepa-route-decision-gain-vs-block-blind rdec))
+               ("gain_vs_vllm_1d" . ,(weave-jepa-route-decision-gain-vs-vllm-1d rdec))))
            (values (symbol->string (weave-jepa-route-decision-selected-worker-id rdec))
                    (if adm? "routed" (if sc? "premise_refuted_short_circuit" "cluster_rejected"))
                    0 cost (max 0 (- base cost)) meta)))
 
         ((jepa-epoch-retract)
-         (%hjci-tel! 2 1)
-         (%hjci-tel! 4 1)
+         (http-jepa-cluster-record-telemetry! 2 1)
+         (http-jepa-cluster-record-telemetry! 4 1)
          (let* ((cid  (%fx-or (%hget pl "culprit_clause_id") 1))
                 (fkey (%hget pl "ascent_fact_key"))
                 (mf   (and (emmu-seq? base-seq) (seq-edvm-manifold base-seq)))
                 (ws   (map weave-jepa-epistemic-worker-epistemic-state workers))
                 (rrc  (spec-plane-retract-session-causal-epoch!
-                        cid jrt fnc cal-opt
-                        landmark-pyramid: pyr-opt
+                        cid jrt fnc cal
+                        landmark-pyramid: pyr
                         ascent-fact-key: fkey
                         seq-manifold: mf
-                        worker-states: ws)))
-           (hash-put! meta "ingress_mode" "jepa_epoch_retract")
-           (hash-put! meta "culprit_clause_id" cid)
-           (hash-put! meta "new_dred_epoch" (atomic-dred-revocation-receipt-new-dred-epoch rrc))
-           (hash-put! meta "calibrator_entries_excised"
-                      (atomic-dred-revocation-receipt-calibrator-excised-obs rrc))
-           (hash-put! meta "stale_workers_invalidated"
-                      (atomic-dred-revocation-receipt-stale-workers-flagged rrc))
-           (hash-put! meta "zombie_entries_remaining"
-                      (atomic-dred-revocation-receipt-remaining-zombies rrc))
-           (hash-put! meta "updated_pyramid"
-                      (atomic-dred-revocation-receipt-updated-pyramid rrc))
+                        worker-states: ws))
+                (nep  (atomic-dred-revocation-receipt-new-dred-epoch rrc))
+                (upyr (atomic-dred-revocation-receipt-updated-pyramid rrc)))
+           (commit-http-jepa-cluster-session-epoch! cst nep)
+           (commit-http-jepa-cluster-session-pyramid! cst upyr)
+           (%hput-alist! meta
+             `(("ingress_mode" . "jepa_epoch_retract")
+               ("culprit_clause_id" . ,cid)
+               ("new_dred_epoch" . ,nep)
+               ("session_dred_epoch" . ,nep)
+               ("calibrator_entries_excised" . ,(atomic-dred-revocation-receipt-calibrator-excised-obs rrc))
+               ("stale_workers_invalidated" . ,(atomic-dred-revocation-receipt-stale-workers-flagged rrc))
+               ("zombie_entries_remaining" . ,(atomic-dred-revocation-receipt-remaining-zombies rrc))
+               ("updated_pyramid" . ,upyr)))
            (values "epoch_retracted" "retracted" 0 0 65536 meta)))
 
         ((jepa-cluster-tree)
-         (%hjci-tel! 3 1)
+         (http-jepa-cluster-record-telemetry! 3 1)
          (let ((jreq (:- (%parse-routing-request pl 32) weave-jepa-routing-request)))
            (cond
              ((and (weave-jepa-routing-request-premise-refuted? jreq) (not (emmu-seq? base-seq)))
-              (%hjci-tel! 4 1)
-              (hash-put! meta "ingress_mode" "jepa_cluster_tree")
-              (hash-put! meta "admitted" #f)
-              (hash-put! meta "premise_short_circuited" #t)
-              (hash-put! meta "selected_worker" "premise-refuted-short-circuit")
-              (hash-put! meta "transport_sort" "none")
-              (hash-put! meta "zero_ulp_verified" #t)
-              (hash-put! meta "shannon_compound_gain" 1.0)
+              (http-jepa-cluster-record-telemetry! 4 1)
+              (%hput-alist! meta
+                '(("ingress_mode" . "jepa_cluster_tree") ("admitted" . #f)
+                  ("premise_short_circuited" . #t) ("selected_worker" . "premise-refuted-short-circuit")
+                  ("transport_sort" . "none") ("zero_ulp_verified" . #t) ("shannon_compound_gain" . 1.0)))
               (values "[]" "premise_refuted_short_circuit" 0 0 65536 meta))
              ((not (emmu-seq? base-seq))
-              (hash-put! meta "ingress_mode" "jepa_cluster_tree")
-              (hash-put! meta "admitted" #f)
-              (hash-put! meta "premise_short_circuited" #f)
+              (%hput-alist! meta
+                '(("ingress_mode" . "jepa_cluster_tree") ("admitted" . #f) ("premise_short_circuited" . #f)))
               (values "[]" "sequence_unmounted" 0 0 0 meta))
              (else
               (let* ((brs  (%parse-tree-branches (%hget pl "branches")))
@@ -303,39 +315,36 @@
                      (wact (%fx-or (%hget pl "win_action_code") 1))
                      (lmid (%str-or (%hget pl "landmark_id") "http-verified-subgoal"))
                      (src  (spec-plane-serve-closed-loop-jepa-tree!
-                             model base-seq base-pos brs jrt cal-opt fnc jreq workers
+                             model base-seq base-pos brs jrt cal fnc jreq workers
                              covered-scopes: cov observed-predicates: obs
                              initial-latent: zin goal-latent: zgl
-                             landmark-pyramid: pyr-opt landmark-id: lmid
+                             landmark-pyramid: pyr landmark-id: lmid
                              win-clause-id: wcid win-action-code: wact
-                             smp-workers: smp-w verify-0ulp?: verify-0ulp?))
+                             smp-workers: smp-w session-arena: sarena
+                             verify-0ulp?: verify-0ulp?))
                      (adm? (spec-plane-closed-loop-receipt-admitted? src))
                      (sc?  (spec-plane-closed-loop-receipt-short-circuited? src))
                      (tr   (spec-plane-closed-loop-receipt-turn-receipt src)))
-                (when sc? (%hjci-tel! 4 1))
+                (when sc? (http-jepa-cluster-record-telemetry! 4 1))
                 (when (fx> (weave-jepa-route-decision-stale-dred-rejected
                              (spec-plane-closed-loop-receipt-route-decision src)) 0)
-                  (%hjci-tel! 5 1))
-                (hash-put! meta "ingress_mode" "jepa_cluster_tree")
-                (hash-put! meta "admitted" adm?)
-                (hash-put! meta "premise_short_circuited" sc?)
-                (hash-put! meta "selected_worker"
-                           (symbol->string (spec-plane-closed-loop-receipt-selected-worker-id src)))
-                (hash-put! meta "transport_sort"
-                           (symbol->string (spec-plane-closed-loop-receipt-transport-sort src)))
-                (hash-put! meta "zero_ulp_verified"
-                           (spec-plane-closed-loop-receipt-zero-ulp-verified? src))
-                (hash-put! meta "shannon_compound_gain"
-                           (spec-plane-closed-loop-receipt-shannon-compound-gain src))
+                  (http-jepa-cluster-record-telemetry! 5 1))
+                (%hput-alist! meta
+                  `(("ingress_mode" . "jepa_cluster_tree")
+                    ("admitted" . ,adm?)
+                    ("premise_short_circuited" . ,sc?)
+                    ("selected_worker" . ,(symbol->string (spec-plane-closed-loop-receipt-selected-worker-id src)))
+                    ("transport_sort" . ,(symbol->string (spec-plane-closed-loop-receipt-transport-sort src)))
+                    ("zero_ulp_verified" . ,(spec-plane-closed-loop-receipt-zero-ulp-verified? src))
+                    ("shannon_compound_gain" . ,(spec-plane-closed-loop-receipt-shannon-compound-gain src))))
                 (when (closed-loop-speculative-turn-receipt? tr)
-                  (hash-put! meta "premise_refuted_pruned"
-                             (closed-loop-speculative-turn-receipt-premise-refuted-pruned tr))
-                  (hash-put! meta "mse_drop_pct"
-                             (closed-loop-speculative-turn-receipt-mse-drop-pct tr))
-                  (hash-put! meta "landmark_interned"
-                             (closed-loop-speculative-turn-receipt-landmark-interned? tr))
-                  (hash-put! meta "updated_pyramid"
-                             (closed-loop-speculative-turn-receipt-updated-pyramid tr)))
+                  (let ((upyr (closed-loop-speculative-turn-receipt-updated-pyramid tr)))
+                    (commit-http-jepa-cluster-session-pyramid! cst upyr)
+                    (%hput-alist! meta
+                      `(("premise_refuted_pruned" . ,(closed-loop-speculative-turn-receipt-premise-refuted-pruned tr))
+                        ("mse_drop_pct" . ,(closed-loop-speculative-turn-receipt-mse-drop-pct tr))
+                        ("landmark_interned" . ,(closed-loop-speculative-turn-receipt-landmark-interned? tr))
+                        ("updated_pyramid" . ,upyr)))))
                 (values (%tokens->text (spec-plane-closed-loop-receipt-accepted-tokens src))
                         (if adm? "stop" (if sc? "premise_refuted_short_circuit" "cluster_rejected"))
                         (spec-plane-closed-loop-receipt-gpu-wakes src)
@@ -344,11 +353,10 @@
                         meta))))))
 
         ((jepa-weave-gateway)
-         (%hjci-tel! 3 1)
-         (if (not (weave-epistemic-gateway? gw-opt))
+         (http-jepa-cluster-record-telemetry! 6 1)
+         (if (not (weave-epistemic-gateway? gw))
            (begin
-             (hash-put! meta "ingress_mode" "jepa_weave_gateway")
-             (hash-put! meta "admitted" #f)
+             (%hput-alist! meta '(("ingress_mode" . "jepa_weave_gateway") ("admitted" . #f)))
              (values "" "gateway_unmounted" 0 0 0 meta))
            (let* ((raw-brs (%parse-tree-branches (%hget pl "branches")))
                   (tnodes  (map closed-loop-speculative-branch-tree-node raw-brs))
@@ -356,7 +364,7 @@
                   (zgl     (let ((v (%hget pl "goal_latent"))) (and (list? v) (%list->f32 v 32))))
                   (zdp     (let ((v (%hget pl "verified_deep_latent"))) (and (list? v) (%list->f32 v 32))))
                   (wrcpt   (weave-gateway-execute-closed-loop-turn!
-                             gw-opt model base-seq base-pos
+                             gw model base-seq base-pos
                              request-id: (%str-or (%hget pl "request_id") "http-weave-gw")
                              weave-tenant-id: (%str-or (%hget pl "tenant_id") "tenant-default")
                              weave-domain-u64: (%int-or (%hget pl "domain_u64") 1)
@@ -370,17 +378,15 @@
                   (wakes   (weave-closed-loop-turn-receipt-neural-superwaves wrcpt))
                   (phys    (weave-closed-loop-turn-receipt-physical-shannon-bytes wrcpt))
                   (deg     (weave-closed-loop-turn-receipt-degenerate-baseline-bytes wrcpt)))
-             (when (or l0? (fx= wakes 0)) (%hjci-tel! 4 1))
-             (hash-put! meta "ingress_mode" "jepa_weave_gateway")
-             (hash-put! meta "admitted" adm?)
-             (hash-put! meta "phase" (symbol->string (weave-closed-loop-turn-receipt-phase wrcpt)))
-             (hash-put! meta "selected_worker"
-                        (symbol->string (weave-closed-loop-turn-receipt-selected-worker-id wrcpt)))
-             (hash-put! meta "zero_wave_l0_hit" l0?)
-             (hash-put! meta "superwave_compute_path"
-                        (symbol->string (weave-closed-loop-turn-receipt-superwave-compute-path wrcpt)))
-             (hash-put! meta "closed_loop_shannon_gain"
-                        (weave-closed-loop-turn-receipt-closed-loop-shannon-gain wrcpt))
+             (when (or l0? (fx= wakes 0)) (http-jepa-cluster-record-telemetry! 4 1))
+             (%hput-alist! meta
+               `(("ingress_mode" . "jepa_weave_gateway")
+                 ("admitted" . ,adm?)
+                 ("phase" . ,(symbol->string (weave-closed-loop-turn-receipt-phase wrcpt)))
+                 ("selected_worker" . ,(symbol->string (weave-closed-loop-turn-receipt-selected-worker-id wrcpt)))
+                 ("zero_wave_l0_hit" . ,l0?)
+                 ("superwave_compute_path" . ,(symbol->string (weave-closed-loop-turn-receipt-superwave-compute-path wrcpt)))
+                 ("closed_loop_shannon_gain" . ,(weave-closed-loop-turn-receipt-closed-loop-shannon-gain wrcpt))))
              (values (%tokens->text (weave-closed-loop-turn-receipt-accepted-tokens wrcpt))
                      (if adm? (if l0? "zero_wave_l0_crystal" "stop") "gateway_rejected")
                      wakes phys (max 0 (- deg phys)) meta))))

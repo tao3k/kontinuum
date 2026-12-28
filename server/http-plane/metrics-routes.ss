@@ -27,6 +27,9 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
+        (only-in :tao3k/kontinuum/server/http-plane/jepa-cluster-session-registry
+                 HttpJepaClusterIngressCollector.
+                 http-jepa-cluster-ingress-telemetry-hash)
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
@@ -128,6 +131,7 @@
           (telemetry-prometheus-lines ServingConvergenceActorCollector.)
           (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
           (telemetry-prometheus-lines HttpEpistemicCascadeCollector.)
+          (telemetry-prometheus-lines HttpJepaClusterIngressCollector.)
           (telemetry-prometheus-lines DeviceSpanActuatorCollector.)
           (telemetry-prometheus-lines ThinkTrapTelemetryCollector.)
           (telemetry-prometheus-lines ThoughtGraphServingCollector.)
@@ -409,6 +413,7 @@
              (epistemic-metrics-payload (default-epistemic-bridge)))
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
             ("http_epistemic_cascade" (http-epistemic-cascade-telemetry-hash))
+            ("jepa_cluster_ingress" (http-jepa-cluster-ingress-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
             ("think_trap" (think-trap-metrics-hash))
             ("thought_graph_epistemic" (thought-graph-serving-telemetry-hash))

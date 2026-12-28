@@ -48,6 +48,7 @@ import BeyondTransformerEdvm.HoistedBatchSpecTreeAndLiveJepaServingLaw
 import BeyondTransformerEdvm.UnifiedBatchedSpecTreeAndOpenCascadeLaw
 import BeyondTransformerEdvm.ZeroAllocKvSlabAndAdaptiveMoeRowShardSoundness
 import BeyondTransformerEdvm.WeaveSubturnMigrationAndParetoForestLaw
+import BeyondTransformerEdvm.PersistentSpecTreeArenaAndStatefulClusterLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

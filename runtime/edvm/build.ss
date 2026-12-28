@@ -54,6 +54,7 @@
         "jepa-crystal-federation"
         "speculative-epistemic-tree-core"
         "speculative-tree-batched-ops"
+        "speculative-tree-session-arena"
         "speculative-epistemic-tree"
         "online-jepa-epistemic-plasticity"
         "jepa-causal-landmark-session"

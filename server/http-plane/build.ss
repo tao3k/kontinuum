@@ -31,6 +31,7 @@
       `("serve-boot-config"
         "features/short-circuit/bridge"
         "jepa-duplex-serving"
+        "jepa-cluster-session-registry"
         "jepa-cluster-ingress"
         "epistemic-cascade-telemetry"
         "epistemic-cascade-turns"

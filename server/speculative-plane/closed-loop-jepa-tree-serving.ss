@@ -164,6 +164,7 @@
        surprise-cap:        (scap-opt #f)
        exact-0ulp?:         (exact-0ulp? #t)
        smp-workers:         (smp-w-opt #f)
+       session-arena:       (arena-opt #f)
        verify-0ulp?:        (verify-0ulp? #f)
        proto:               (proto SpecPlaneClosedLoopJepaServingProto.))
   => spec-plane-closed-loop-receipt
@@ -197,7 +198,8 @@
                               win-action-code: win-act
                               surprise-cap: scap-opt
                               exact-0ulp?: exact-0ulp?
-                              smp-workers: smp-w))
+                              smp-workers: smp-w
+                              session-arena: arena-opt))
                  (tr       (closed-loop-speculative-turn-receipt-tree-receipt turn-rcpt))
                  (acc-t    (speculative-epistemic-tree-receipt-accepted-tokens tr))
                  (acc-f    (speculative-epistemic-tree-receipt-accepted-logits-fnv64 tr))

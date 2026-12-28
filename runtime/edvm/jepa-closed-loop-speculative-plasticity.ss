@@ -161,6 +161,7 @@
        surprise-cap:         (scap-opt #f)
        exact-0ulp?:          (exact-0ulp? #t)
        smp-workers:          (smp-w : :fixnum := 1)
+       session-arena:        (arena-opt #f)
        proto:                (proto EdvmClosedLoopSpeculativePlasticityProto.))
   => closed-loop-speculative-turn-receipt
   (%clsp-tel! 0 1)
@@ -223,7 +224,8 @@
            (tree-rcpt   (edvm-verify-speculative-epistemic-tree!
                           m base-seq base-pos dense-nodes
                           jepa-runtime: jrt initial-latent: z-in goal-latent: z-goal-opt
-                          exact-0ulp?: exact-0ulp? smp-workers: smp-w))
+                          exact-0ulp?: exact-0ulp? smp-workers: smp-w
+                          session-arena: arena-opt))
            (acc-toks    (speculative-epistemic-tree-receipt-accepted-tokens tree-rcpt))
            (win-tok     (if (pair? acc-toks) (car (reverse acc-toks)) 0))
            (win-emb     (make-f32vector hdim 0.0)))

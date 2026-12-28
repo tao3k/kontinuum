@@ -6,6 +6,6 @@
 
 (def module-name 'http-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("features/short-circuit/bridge" "jepa-duplex-serving" "jepa-cluster-ingress" "epistemic-cascade-telemetry" "epistemic-cascade-turns" "epistemic-cascade-router" "tile-crucible-serving" "metrics-routes" "byzantine-gossip-wire-serving" "byzantine-gossip-peer-client" "emmu-unified-serving-plane" "features/turn-span-compiler/compiler" "decision-collapse-coordinator" "causal-abduction-bridge" "causal-ir-serving-codec" "causal-ir-serving-state" "causal-ir-serving-executor" "causal-ir-serving-bridge" "features/decision-head/runtime" "features/decision-head/eval" "features/decision-head/bridge" "kontinuum-serve"))
+(def library-roots '("features/short-circuit/bridge" "jepa-duplex-serving" "jepa-cluster-session-registry" "jepa-cluster-ingress" "epistemic-cascade-telemetry" "epistemic-cascade-turns" "epistemic-cascade-router" "tile-crucible-serving" "metrics-routes" "byzantine-gossip-wire-serving" "byzantine-gossip-peer-client" "emmu-unified-serving-plane" "features/turn-span-compiler/compiler" "decision-collapse-coordinator" "causal-abduction-bridge" "causal-ir-serving-codec" "causal-ir-serving-state" "causal-ir-serving-executor" "causal-ir-serving-bridge" "features/decision-head/runtime" "features/decision-head/eval" "features/decision-head/bridge" "kontinuum-serve"))
 (def http-plane-sync-convergence-requirements
   '(REQ-HPSC-1 REQ-HPSC-2 REQ-HPSC-3 REQ-HPSC-4 REQ-HPSC-5 REQ-HPSC-6))

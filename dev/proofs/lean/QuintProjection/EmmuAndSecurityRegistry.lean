@@ -24,6 +24,7 @@ import QuintProjection.BeyondTransformerRouterKernelWeaveServerSpec
 import QuintProjection.BeyondTransformerHoistedSpecTreeServingSpec
 import QuintProjection.BeyondTransformerUnifiedSpecTreeCascadeSpec
 import QuintProjection.BeyondTransformerWeaveMigrationParetoForestSpec
+import QuintProjection.BeyondTransformerPersistentArenaClusterSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -143,6 +144,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_weave_migration_pareto_forest_spec.qnt"
       "beyond_transformer_weave_migration_pareto_forest_positive"
-      (fun _ => BeyondTransformerWeaveMigrationParetoForest.artifact) ]
+      (fun _ => BeyondTransformerWeaveMigrationParetoForest.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_persistent_arena_cluster_spec.qnt"
+      "beyond_transformer_persistent_arena_cluster_positive"
+      (fun _ => BeyondTransformerPersistentArenaCluster.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
