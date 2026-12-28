@@ -12,14 +12,16 @@
         :tao3k/kontinuum/models/mtl-graph/session-lineage
         :tao3k/kontinuum/models/mtl-graph/whitebox-repulsion-session
         :tao3k/kontinuum/models/mtl-graph/mcone-tree-promotion
-        :tao3k/kontinuum/models/mtl-graph/mcone-beam-rollout)
+        :tao3k/kontinuum/models/mtl-graph/mcone-beam-rollout
+        :tao3k/kontinuum/models/mtl-graph/mcone-autonomous-search)
 
 (export
   handle-http-mcone-tree-probe!
   handle-http-mcone-tree-promote!
   handle-http-mcone-forest-probe!
   handle-http-mcone-forest-promote!
-  handle-http-mcone-beam-rollout!)
+  handle-http-mcone-beam-rollout!
+  handle-http-mcone-autonomous-search!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -257,6 +259,58 @@
                   (if ok? "mcone_beam_rollout_ok"
                     (if rb? "mcone_beam_rollout_rolled_back" "mcone_beam_rollout_failed"))
                   r-exec 0 (if ok? (fx* tot-comm 16384) 0) meta))))
+     (else
+      (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
+      (values #t "" "session_unmounted" 0 0 0 meta)))))
+
+;; Action: `"mcone_autonomous_search"` (self-expanding Top-K M-Cone beam-tree
+;; search with closed-loop dead-basin orthogonal repulsion & Lean 4 digest chain).
+(def (handle-http-mcone-autonomous-search! pl meta sess mcone-auto-fn record-probe!)
+  (let* ((nr     (%fx (%hg pl "rounds") 2))
+         (bw     (%fx (%hg pl "beam_width") 6))
+         (depth  (%fx (%hg pl "lookahead_depth") 1))
+         (mrep   (%fx (%hg pl "max_repulsions") 2))
+         (slay   (%fx (%hg pl "steer_layer") 16))
+         (alpha  (%flo (%hg pl "repulsion_alpha") 1.5))
+         (gamma  (%flo (%hg pl "gamma") 0.5))
+         (rpen   (%flo (%hg pl "rep_penalty") 1.5))
+         (excl   (let ((e (%hg pl "exclude_tokens"))) (if (list? e) e '())))
+         (t-unit (%flo (%hg pl "unit_wave_ms") 19.11)))
+    (cond
+     ((or (fx< nr 1) (fx< bw 2) (fx> bw 12) (not (or (fx= depth 1) (fx= depth 2))))
+      (%put*! meta `(("admitted" . #f) ("rounds" . ,nr) ("beam_width" . ,bw)
+                     ("lookahead_depth" . ,depth) ("reason" . "invalid_autonomous_search_params")))
+      (values #t "" "invalid_autonomous_search_params" 0 0 0 meta))
+     ((or (procedure? mcone-auto-fn) (mtl-graph-session-vector? sess))
+      (let-values (((rc r-exec r-cert sp fp tcomm ctoks ltok rep-u bloat rb? digs tel tot-ms)
+                    (if (procedure? mcone-auto-fn)
+                      (mcone-auto-fn nr bw depth mrep alpha)
+                      (mtl-graph-session-autonomous-mcone-search!
+                        sess (%fx (%hg pl "slot_id") 0) (%fx (%hg pl "unified_floor") 0)
+                        rounds: nr beam-width: bw lookahead-depth: depth
+                        max-repulsions: mrep steer-layer: slay repulsion-alpha: alpha
+                        gamma: gamma rep-penalty: rpen exclude-toks: excl))))
+        (let* ((ok? (and (fx= rc 0) (not rb?) (fx= r-exec nr) (fx= r-cert nr)
+                         (fx= bloat 0) (fx<= rep-u +mcone-autonomous-max-repulsions+)
+                         (fx= fp (fx+ sp tcomm)) (fx= (length digs) nr)))
+               (ser-eq (fx* nr (fx* bw (fx+ depth 1))))
+               (gain   (fl/ (fl* (exact->inexact (fxmax 1 ser-eq)) t-unit) (flmax 0.001 tot-ms))))
+          (when ok? (record-probe!))
+          (%put*! meta `(("admitted" . ,ok?) ("autonomous_search" . #t)
+                         ("requested_rounds" . ,nr) ("rounds_executed" . ,r-exec)
+                         ("certified_rounds" . ,r-cert) ("beam_width" . ,bw)
+                         ("lookahead_depth" . ,depth) ("rolled_back" . ,rb?)
+                         ("start_pos" . ,sp) ("final_pos" . ,fp)
+                         ("total_committed_tokens" . ,tcomm)
+                         ("committed_tokens" . ,ctoks) ("last_next_token" . ,ltok)
+                         ("repulsions_used" . ,rep-u) ("added_prompt_tokens" . ,bloat)
+                         ("digest_chain" . ,digs) ("round_telemetry" . ,tel)
+                         ("total_ms" . ,tot-ms) ("effective_speedup" . ,gain)
+                         ("lockstep_monotonic" . ,(fx= fp (fx+ sp tcomm)))))
+          (values #t (if ok? (number->string ltok) "")
+                  (if ok? "mcone_autonomous_search_ok"
+                    (if rb? "mcone_autonomous_search_rolled_back" "mcone_autonomous_search_failed"))
+                  r-exec 0 (if ok? (fx* tcomm 16384) 0) meta))))
      (else
       (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
       (values #t "" "session_unmounted" 0 0 0 meta)))))

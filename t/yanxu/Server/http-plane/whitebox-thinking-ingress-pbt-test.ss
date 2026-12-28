@@ -421,4 +421,70 @@
           (check finr => "mcone_beam_rollout_rolled_back")
           (check (hash-ref mr "admitted") => #f)
           (check (hash-ref mr "rolled_back") => #t)
-          (check (hash-ref mr "final_pos") => 26))))))
+          (check (hash-ref mr "final_pos") => 26))))
+
+    (test-case "HTTP mcone_autonomous_search drives self-expanding Top-K beam search with bounded repulsion and atomic rollback"
+      ;; 1. Admitted 2-round autonomous search with 1 bounded repulsion & 0 prompt bloat
+      (let ((auto-req (hash ("session_id" "sess-auto-search")
+                            ("whitebox_thinking"
+                              (hash ("action" "mcone_autonomous_search")
+                                    ("rounds" 2)
+                                    ("beam_width" 6)
+                                    ("lookahead_depth" 1)
+                                    ("max_repulsions" 2)
+                                    ("repulsion_alpha" 1.5)
+                                    ("unit_wave_ms" 19.11))))))
+        (let-values (((h txt fin w r _s m)
+                      (execute-http-whitebox-thinking-request!
+                        auto-req
+                        mcone-autonomous-search-fn:
+                          (lambda (nr bw depth mrep alpha)
+                            (check nr => 2)
+                            (check bw => 6)
+                            (check depth => 1)
+                            (check mrep => 2)
+                            (check alpha => 1.5)
+                            (values 0 2 2 23 29 6 '(10 11 12 13 14 15) 777 1 0 #f
+                                    '("lean-auto-r0" "lean-auto-r1")
+                                    (list (hash ("round" 0) ("repulsed" #f))
+                                          (hash ("round" 1) ("repulsed" #t)))
+                                    135.0)))))
+          (check h => #t)
+          (check txt => "777")
+          (check fin => "mcone_autonomous_search_ok")
+          (check w => 2)
+          (check r => 0)
+          (check (hash-ref m "admitted") => #t)
+          (check (hash-ref m "autonomous_search") => #t)
+          (check (hash-ref m "repulsions_used") => 1)
+          (check (hash-ref m "added_prompt_tokens") => 0)
+          (check (hash-ref m "lockstep_monotonic") => #t)
+          (check (length (hash-ref m "digest_chain")) => 2)))
+      ;; 2. Fail-closed parameter rejection (beam_width < 2)
+      (let ((bad-req (hash ("session_id" "sess-auto-bad")
+                           ("whitebox_thinking"
+                             (hash ("action" "mcone_autonomous_search")
+                                   ("rounds" 2) ("beam_width" 1))))))
+        (let-values (((hb _tb finb wb _rb _sb mb)
+                      (execute-http-whitebox-thinking-request! bad-req)))
+          (check hb => #t)
+          (check finb => "invalid_autonomous_search_params")
+          (check wb => 0)
+          (check (hash-ref mb "admitted") => #f)))
+      ;; 3. Fail-closed rollback when autonomous round fails certification
+      (let ((rb-req (hash ("session_id" "sess-auto-rb")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_autonomous_search")
+                                  ("rounds" 2) ("beam_width" 4))))))
+        (let-values (((hr _tr finr _wr _rr _sr mr)
+                      (execute-http-whitebox-thinking-request!
+                        rb-req
+                        mcone-autonomous-search-fn:
+                          (lambda (_nr _bw _d _mr _a)
+                            (values -7 1 1 23 25 2 '(10 11) 12 0 0 #t
+                                    '("lean-auto-r0") '() 70.0)))))
+          (check hr => #t)
+          (check finr => "mcone_autonomous_search_rolled_back")
+          (check (hash-ref mr "admitted") => #f)
+          (check (hash-ref mr "rolled_back") => #t)
+          (check (hash-ref mr "final_pos") => 25))))))

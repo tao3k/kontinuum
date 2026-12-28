@@ -12,6 +12,7 @@
         "whitebox-repulsion-session"
         "mcone-tree-promotion"
         "mcone-beam-rollout"
+        "mcone-autonomous-search"
         "dsl-primitives"
         "dsl"
         "chat-templates"
