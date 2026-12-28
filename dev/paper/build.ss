@@ -7,4 +7,4 @@
 
 (.def Build
   defbuild-script:
-  (.o spec: '("types" "crucible-hook" "study-dsl" "studies" "crucible-neural" "empirical-crucible" "cfms-split-merkle-crucible" "spacetime-cartridge-crucible" "duplex-director-crucible" "self-accelerating-federation-crucible" "weave-router-speculative-plasticity-crucible" "jepa-causal-pyramidal-crucible" "closed-loop-jepa-spec-weave-crucible" "router-kernel-weave-gateway-crucible" "shannon-ablation-matrix" "objects" "interface")))
+  (.o spec: '("types" "crucible-hook" "study-dsl" "studies" "crucible-neural" "empirical-crucible" "cfms-split-merkle-crucible" "spacetime-cartridge-crucible" "duplex-director-crucible" "self-accelerating-federation-crucible" "weave-router-speculative-plasticity-crucible" "jepa-causal-pyramidal-crucible" "closed-loop-jepa-spec-weave-crucible" "router-kernel-weave-gateway-crucible" "hoisted-batch-spec-tree-crucible" "shannon-ablation-matrix" "objects" "interface")))

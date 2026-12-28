@@ -31,6 +31,7 @@
       `("serve-boot-config"
         "features/short-circuit/bridge"
         "jepa-duplex-serving"
+        "jepa-cluster-ingress"
         "http-five-tier-router"
         "tile-crucible-openapi"
         "tile-crucible-serving"

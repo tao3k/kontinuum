@@ -215,6 +215,8 @@
   (display " (G_Superwave=" out) (display (.@ ab live-router-kernel-superwave-gain) out) (display ")" out)
   (display " | WEAVE-Server Closed-Loop Gateway  " out) (write (.@ ab live-weave-epistemic-gateway-ok?) out)
   (display " (G_GatewayL0=" out) (display (.@ ab live-weave-gateway-l0-gain) out) (display ")" out)
+  (display "\n  Live Hoisted-Batch SMP Spec Tree 0-ULP  " out) (write (.@ ab live-hoisted-batch-smp-tree-ok?) out)
+  (display " (G_HoistTree=" out) (display (.@ ab live-hoisted-batch-tree-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

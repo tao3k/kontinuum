@@ -21,6 +21,7 @@ import QuintProjection.BeyondTransformerDuplexDirectorSlabSpec
 import QuintProjection.BeyondTransformerSelfAcceleratingFederationSpec
 import QuintProjection.BeyondTransformerWeaveRouterSpeculativePlasticitySpec
 import QuintProjection.BeyondTransformerRouterKernelWeaveServerSpec
+import QuintProjection.BeyondTransformerHoistedSpecTreeServingSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -128,6 +129,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_router_kernel_weave_server_spec.qnt"
       "beyond_transformer_router_kernel_weave_server_positive"
-      (fun _ => BeyondTransformerRouterKernelWeaveServer.artifact) ]
+      (fun _ => BeyondTransformerRouterKernelWeaveServer.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_hoisted_spec_tree_serving_spec.qnt"
+      "beyond_transformer_hoisted_spec_tree_serving_positive"
+      (fun _ => BeyondTransformerHoistedSpecTreeServing.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

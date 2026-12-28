@@ -16,6 +16,7 @@
         "spec-wave-cascade"
         "spec-batch"
         "jepa-speculative-cascade"
+        "closed-loop-jepa-tree-serving"
         "types"
         "objects"
         "interface")))

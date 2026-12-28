@@ -174,27 +174,23 @@
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
-          "srfi226_zero_copy_micro_quantum_hol_bound"
-          "open_ended_strictly_better_pareto_extensibility"
+          "srfi226_zero_copy_micro_quantum_hol_bound" "open_ended_strictly_better_pareto_extensibility"
           "micro_quantum_envelope_patch_selective_recertification")
         (lean-proof "BeyondTransformerEdvm/HolographicCoRoutingAndProofCarryingAdmission"
           "holographic_corouting_overlap_strictly_dominates_divorced_reactive_moe"
           "dred_fenced_base_core_protected_corouting_zero_hot_eviction_and_zombie_staging"
           "turn_quiescent_shadow_firewall_swap_zero_midwave_tearing_and_toctou")
         (lean-proof "BeyondTransformerEdvm/SpeculativeEpistemicConcurrencyAndCausalStm"
-          "orthogonal_epistemic_stm_commutes_and_preserves_reads"
-          "epoch_fenced_single_flight_promise_sound_and_dominant")
+          "orthogonal_epistemic_stm_commutes_and_preserves_reads" "epoch_fenced_single_flight_promise_sound_and_dominant")
         (lean-proof "BeyondTransformerEdvm/ConformalSpacetimeAndActorMeshClosureLaw"
           "runRiskSchedule_conserved" "fail_closed_lossy_with_zero_budget_lossless_gain"
-          "two_phase_parallel_commutes_and_blocks_stale_l0" "nonprefix_actor_mesh_canonical_dedup_strict"
-          "conformal_mesh_selective_recertification")
+          "two_phase_parallel_commutes_and_blocks_stale_l0" "nonprefix_actor_mesh_canonical_dedup_strict" "conformal_mesh_selective_recertification")
         (lean-proof "BeyondTransformerEdvm/ElasticSlabVectorKernelAndAsyncRefinementSoundness"
           "quad_lut_dot_exact_eq_scalar" "factored_block_scale_exact_eq_distributed")
         (lean-proof "BeyondTransformerEdvm/FullDuplexEpistemicDirectorClosureLaw"
           "fded1_compound_duplex_shannon_dominance" "fded_f1_laundered_four_hop_injection_refutes_single_hop"
           "fded2_any_tainted_ancestor_blocks_ungranted_privileged_and_graduation"
-          "fded3_barge_in_preserves_base_core_and_clears_unpinned_dead_clause"
-          "fded4_selective_director_policy_recertification")
+          "fded3_barge_in_preserves_base_core_and_clears_unpinned_dead_clause" "fded4_selective_director_policy_recertification")
         (lean-proof "BeyondTransformerEdvm/SelfAcceleratingSessionAndFederatedRefinementLaw"
           "sas1_multi_turn_monotonic_self_acceleration" "sas_f1_shared_anchor_causes_cross_subgoal_false_drift"
           "frm_f1a_shannon_q4_dimension_crossover" "frm1_midflight_tier_transition_blocks_aba_stale_overwrite"
@@ -213,15 +209,12 @@
           "ewr2a_weave_joint_shannon_strictly_dominates_vllm_1d_prefix"
           "ewr2b_weave_zero_cross_tenant_and_cross_arch_iso_leak" "ewr4_selective_weave_router_policy_recertification")
         (lean-proof "BeyondTransformerEdvm/SpeculativeTreeAndOnlinePlasticityLaw"
-          "set1b_matched_two_level_tree_yields_three_exact_0ulp_tokens"
-          "ojp1a_frobenius_ball_clamp_never_exceeds_lipschitz_cap"
-          "ojp1d_non_lifo_dred_excision_exact_orthogonal_parity"
-          "set_ojp3_selective_spec_plasticity_policy_recertification")
+          "set1b_matched_two_level_tree_yields_three_exact_0ulp_tokens" "ojp1a_frobenius_ball_clamp_never_exceeds_lipschitz_cap"
+          "ojp1d_non_lifo_dred_excision_exact_orthogonal_parity" "set_ojp3_selective_spec_plasticity_policy_recertification")
         (lean-proof "BeyondTransformerEdvm/JepaCausalMonoidAndPyramidalLandmarkLaw"
           "jepa_causal_monoid_rollout_eliminates_refuted_counterfactuals_and_forbids_spurious_unknown"
           "pyramidal_fwht_bounding_box_monoid_zero_false_negatives_and_paraphrase_recall"
-          "agm_dred_tombstone_closure_zero_zombie_landmarks_and_crystals"
-          "jepa_causal_pyramidal_selective_recertification")
+          "agm_dred_tombstone_closure_zero_zombie_landmarks_and_crystals" "jepa_causal_pyramidal_selective_recertification")
         (lean-proof "BeyondTransformerEdvm/ClosedLoopJepaSpecTreeAndWeaveEpochLaw"
           "clj1_premise_gated_calibrated_spec_tree_strictly_dominates_open_loop"
           "clj2_weave_jepa_landmark_affinity_strictly_dominates_block_blind_and_vllm"
@@ -231,7 +224,12 @@
           "rks2_subturn_weave_handoff_dominance_and_tenant_isolation"
           "wgs1_byzantine_quarantine_and_tenant_firewall_zero_leak"
           "wgs2a_self_sharpening_calibrated_jepa_prunes_strictly_more_ood_distractors"
-          "wgs3_selective_router_kernel_weave_recertification_discharges_one_of_five"))
+          "wgs3_selective_router_kernel_weave_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/HoistedBatchSpecTreeAndLiveJepaServingLaw"
+          "hbs1_hoisted_batch_spec_tree_strict_dram_dominance_and_0ulp_parity"
+          "hbs2_single_superwave_hoisted_tree_dominates_serial_cascade_and_unhoisted"
+          "hbs3_live_http_spec_serving_epoch_fenced_and_atomic_dred_rollback"
+          "hbs4_hoisted_serving_selective_recertification_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -240,30 +238,25 @@
         (quint-model "beyond_transformer_self_accelerating_federation_spec" "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest")
         (quint-model "beyond_transformer_jepa_duplex_spec" "positiveBeyondTransformerJepaDuplexLifecycleTest")
         (quint-model "beyond_transformer_weave_router_speculative_plasticity_spec" "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest")
-        (quint-model "beyond_transformer_router_kernel_weave_server_spec" "positiveBeyondTransformerRouterKernelWeaveServerLifecycleTest"))
+        (quint-model "beyond_transformer_router_kernel_weave_server_spec" "positiveBeyondTransformerRouterKernelWeaveServerLifecycleTest")
+        (quint-model "beyond_transformer_hoisted_spec_tree_serving_spec" "positiveBeyondTransformerHoistedSpecTreeServingLifecycleTest"))
       (list
-        (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
-        (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
-        (cbmc-harness "elastic-slab-vector-kernel-c11" "int main")
-        (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
-        (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main")
-        (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
+        (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
+        (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
+        (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main") (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
         (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main"))
       "65" #f
-      ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss"
-       "runtime/edvm/holographic-evolution.ss" "runtime/edvm/actor-epistemic-mesh.ss"
-       "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
-       "runtime/edvm/federated-async-refinement-mesh.ss" "runtime/edvm/jepa-actor-lookahead-mesh.ss"
-       "runtime/edvm/jepa-crystal-federation.ss" "runtime/edvm/jepa-causal-landmark-session.ss" "runtime/edvm/jepa-closed-loop-speculative-plasticity.ss"
+      ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
+       "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
+       "runtime/edvm/federated-async-refinement-mesh.ss" "runtime/edvm/jepa-actor-lookahead-mesh.ss" "runtime/edvm/jepa-crystal-federation.ss"
+       "runtime/edvm/jepa-causal-landmark-session.ss" "runtime/edvm/jepa-closed-loop-speculative-plasticity.ss"
        "runtime/jepa/world-contracts.ss" "runtime/jepa/speculative-causal-contracts.ss" "runtime/jepa/closed-loop-epoch-contracts.ss"
-       "runtime/jepa/hierarchical-plastic-world.ss" "runtime/jepa/speculative-draft-quotient.ss"
-       "runtime/jepa/causal-premise-rollout.ss" "runtime/jepa/pyramidal-landmark-tree.ss"
-       "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
-       "server/speculative-plane/jepa-speculative-cascade.ss" "runtime/edvm/speculative-epistemic-tree.ss"
-       "runtime/edvm/online-jepa-epistemic-plasticity.ss" "router/weave-fabric/objects.ss"
-       "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
-       "server/idwr-mesh/weave-epistemic-gateway.ss"
-       "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
+       "runtime/jepa/hierarchical-plastic-world.ss" "runtime/jepa/speculative-draft-quotient.ss" "runtime/jepa/causal-premise-rollout.ss"
+       "runtime/jepa/pyramidal-landmark-tree.ss" "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
+       "server/speculative-plane/jepa-speculative-cascade.ss" "server/speculative-plane/closed-loop-jepa-tree-serving.ss"
+       "server/http-plane/jepa-cluster-ingress.ss" "runtime/edvm/speculative-epistemic-tree.ss" "runtime/edvm/online-jepa-epistemic-plasticity.ss"
+       "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
+       "server/idwr-mesh/weave-epistemic-gateway.ss" "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
     (edvm-study

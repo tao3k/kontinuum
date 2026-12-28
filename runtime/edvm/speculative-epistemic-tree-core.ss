@@ -24,7 +24,11 @@
         (only-in :tao3k/kontinuum/runtime/jepa/world-contracts
                  jepa-variational-step-free-energy-milli)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        (only-in :tao3k/kontinuum/std/ops/tensor-ops dot-f32)
+        (only-in :tao3k/kontinuum/std/ops/tensor-batch-ops
+                 row-block-shard-bounds matvec-rows-offset-batch-f32!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-spawn/name host-thread-join!
+                 host-thread-current hermetic-virtual-thread?)
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset vocab-bitset?)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/jepa/types
@@ -44,8 +48,10 @@
   (struct-out speculative-tree-node)
   (struct-out speculative-epistemic-tree-receipt)
   speculative-tree-mask-active?
+  speculative-tree-hoisted-weight-passes
   speculative-tree-sync-frontier-layer!
   speculative-tree-exec-raw-moe-group!
+  speculative-tree-exec-shared-ffn-batch!
   edvm-prune-speculative-tree-jepa
   edvm-recertify-speculative-tree-policy!)
 
@@ -87,15 +93,18 @@
 (def +spec-tree-tel-slots+
   '((tree-waves-executed . 0) (jepa-pruned-branches . 1) (taint-or-dred-pruned . 2)
     (surviving-nodes-verified . 3) (accepted-tokens-emitted . 4)
-    (shared-expert-coalesced-evals . 5) (rejected-cow-seqs-reclaimed . 6) (selective-policy-recerts . 7)))
+    (shared-expert-coalesced-evals . 5) (rejected-cow-seqs-reclaimed . 6)
+    (selective-policy-recerts . 7) (hoisted-batch-matvec-dispatches . 8)
+    (smp-row-block-waves . 9)))
 
 (def default-speculative-tree-telemetry-sink
   (make-still-telemetry-sink
-    8 '(stree-waves-executed stree-jepa-pruned stree-taint-pruned stree-nodes-verified
-        stree-accepted-tokens stree-shared-expert-coalesced stree-cow-reclaimed stree-selective-recerts)))
+    10 '(stree-waves-executed stree-jepa-pruned stree-taint-pruned stree-nodes-verified
+         stree-accepted-tokens stree-shared-expert-coalesced stree-cow-reclaimed
+         stree-selective-recerts stree-hoisted-batches stree-smp-row-waves)))
 
 (def (speculative-tree-record-telemetry! (slot : :fixnum) (delta : :fixnum := 1)) => :void
-  (when (and (fx>= slot 0) (fx< slot 8) (fx> delta 0))
+  (when (and (fx>= slot 0) (fx< slot 10) (fx> delta 0))
     (telemetry-sink-record-slot! default-speculative-tree-telemetry-sink slot delta))
   (void))
 
@@ -183,31 +192,79 @@
                 (tlp (fx+ t 1)))))))))
   (void))
 
+(def (speculative-tree-hoisted-weight-passes (m : :fixnum)) => :fixnum
+  (if (fx<= m 0) 0 (fxquotient (fx+ m 7) 8)))
+
+(def (%hoisted-matvec-smp! (w : :f32vector) (w-off : :fixnum)
+                           (xbs : :vector) (outs : :vector)
+                           (m : :fixnum) (rows : :fixnum) (cols : :fixnum)
+                           (smp-w : :fixnum)) => :void
+  (when (and (fx> m 0) (fx> rows 0))
+    (speculative-tree-record-telemetry! 8 1)
+    (let ((eff-w (if (and (fx> smp-w 1) (fx>= rows 32)
+                          (not (hermetic-virtual-thread? (host-thread-current))))
+                   (fxmin smp-w (fxmax 1 (fxquotient rows 16)))
+                   1)))
+      (if (fx<= eff-w 1)
+        (matvec-rows-offset-batch-f32! w w-off xbs outs m cols 0 rows (make-f64vector 12 0.0))
+        (let* ((nh (fx- eff-w 1))
+               (hs (make-vector nh #f)))
+          (speculative-tree-record-telemetry! 9 1)
+          (let slp ((k 1))
+            (when (fx< k eff-w)
+              (let-values (((r0 r1) (row-block-shard-bounds rows eff-w k)))
+                (vector-set! hs (fx- k 1)
+                  (host-thread-spawn/name
+                    (string->symbol (string-append "edvm-stree-rb-" (number->string k)))
+                    (lambda ()
+                      (matvec-rows-offset-batch-f32!
+                        w w-off xbs outs m cols r0 r1 (make-f64vector 12 0.0))))))
+              (slp (fx+ k 1))))
+          (let-values (((r0 r1) (row-block-shard-bounds rows eff-w 0)))
+            (matvec-rows-offset-batch-f32!
+              w w-off xbs outs m cols r0 r1 (make-f64vector 12 0.0)))
+          (let jlp ((i 0))
+            (when (fx< i nh)
+              (let ((th (vector-ref hs i)))
+                (when th (host-thread-join! th)))
+              (jlp (fx+ i 1))))))))
+  (void))
+
 (def (speculative-tree-exec-raw-moe-group! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector) (eid : :fixnum)
                                            (xbs : :vector) (gbs : :vector) (ubs : :vector) (abs : :vector)
                                            (outs : :vector) (m : :fixnum) (hdim : :fixnum) (moed : :fixnum)
-                                           (act-fn : :procedure)) => :void
+                                           (act-fn : :procedure)
+                                           smp-workers: (smp-w : :fixnum := 1)) => :void
   (let ((b1 (fx* eid (fx* moed hdim))) (b3 (fx* eid (fx* hdim moed))))
-    (let rlp ((r 0))
-      (when (fx< r moed)
-        (let ((ro (fx+ b1 (fx* r hdim))))
-          (let jlp ((j 0))
-            (when (fx< j m)
-              (let ((xb (vector-ref xbs j)))
-                (f32vector-set! (vector-ref gbs j) r (dot-f32 wg ro xb 0 hdim))
-                (f32vector-set! (vector-ref ubs j) r (dot-f32 wu ro xb 0 hdim)))
-              (jlp (fx+ j 1)))))
-        (rlp (fx+ r 1))))
+    (%hoisted-matvec-smp! wg b1 xbs gbs m moed hdim smp-w)
+    (%hoisted-matvec-smp! wu b1 xbs ubs m moed hdim smp-w)
     (let jlp ((j 0))
-      (when (fx< j m) (act-fn (vector-ref gbs j) (vector-ref ubs j) (vector-ref abs j) moed) (jlp (fx+ j 1))))
-    (let rlp ((r 0))
-      (when (fx< r hdim)
-        (let ((ro (fx+ b3 (fx* r moed))))
-          (let jlp ((j 0))
-            (when (fx< j m)
-              (f32vector-set! (vector-ref outs j) r (dot-f32 wd ro (vector-ref abs j) 0 moed))
-              (jlp (fx+ j 1)))))
-        (rlp (fx+ r 1)))))
+      (when (fx< j m)
+        (act-fn (vector-ref gbs j) (vector-ref ubs j) (vector-ref abs j) moed)
+        (jlp (fx+ j 1))))
+    (%hoisted-matvec-smp! wd b3 abs outs m hdim moed smp-w))
+  (void))
+
+(def (speculative-tree-exec-shared-ffn-batch! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
+                                              (xbs : :vector) (outs : :vector)
+                                              (m : :fixnum) (hdim : :fixnum) (ffnd : :fixnum)
+                                              (act-fn : :procedure)
+                                              smp-workers: (smp-w : :fixnum := 1)) => :void
+  (when (and (fx> m 0) (fx> ffnd 0))
+    (let ((gbs (make-vector m #f)) (ubs (make-vector m #f)) (abs (make-vector m #f)))
+      (let ilp ((j 0))
+        (when (fx< j m)
+          (vector-set! gbs j (make-f32vector ffnd 0.0))
+          (vector-set! ubs j (make-f32vector ffnd 0.0))
+          (vector-set! abs j (make-f32vector ffnd 0.0))
+          (ilp (fx+ j 1))))
+      (%hoisted-matvec-smp! wg 0 xbs gbs m ffnd hdim smp-w)
+      (%hoisted-matvec-smp! wu 0 xbs ubs m ffnd hdim smp-w)
+      (let alp ((j 0))
+        (when (fx< j m)
+          (act-fn (vector-ref gbs j) (vector-ref ubs j) (vector-ref abs j) ffnd)
+          (alp (fx+ j 1))))
+      (%hoisted-matvec-smp! wd 0 abs outs m hdim ffnd smp-w)))
   (void))
 
 (def (edvm-prune-speculative-tree-jepa
