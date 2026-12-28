@@ -4,19 +4,22 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/whitebox-thinking-mcone
 ;;; Plane:     Server.HttpPlane (Pure-Scheme Online HTTP Action Handlers for
-;;;            Tree-Masked `M-Cone` Probing, Single-CB Winning-Branch Direct
-;;;            Promotion, and Chunked Multi-Wave Hybrid-GDN Forest Probing;
-;;;            `< 180 LOC`, zero C/FFI).
+;;;            Tree-Masked `M-Cone` Probing, Single-CB Direct Promotion, Chunked
+;;;            Forest Probing/Promotion, and Multi-Round Certified Beam Rollout;
+;;;            `< 320 LOC`, zero C/FFI).
 
 (import :tao3k/kontinuum/runtime/edvm/whitebox-leverage-compiler
         :tao3k/kontinuum/models/mtl-graph/session-lineage
         :tao3k/kontinuum/models/mtl-graph/whitebox-repulsion-session
-        :tao3k/kontinuum/models/mtl-graph/mcone-tree-promotion)
+        :tao3k/kontinuum/models/mtl-graph/mcone-tree-promotion
+        :tao3k/kontinuum/models/mtl-graph/mcone-beam-rollout)
 
 (export
   handle-http-mcone-tree-probe!
   handle-http-mcone-tree-promote!
-  handle-http-mcone-forest-probe!)
+  handle-http-mcone-forest-probe!
+  handle-http-mcone-forest-promote!
+  handle-http-mcone-beam-rollout!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -68,7 +71,7 @@
       (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
       (values #t "" "session_unmounted" 0 0 0 meta)))))
 
-;; Action: `"mcone_tree_promote"` (single-wave tree eval + 1CB winning-branch commit).
+;; Action: `"mcone_tree_promote"` (single-wave tree eval + 1CB direct commit).
 (def (handle-http-mcone-tree-promote! pl meta sess mcone-promote-fn record-probe!)
   (let* ((blists (let ((b (%hg pl "branch_token_lists"))) (if (list? b) b '())))
          (nb     (length blists))
@@ -84,7 +87,7 @@
                      ("reason" . "invalid_select_branch_index")))
       (values #t "" "invalid_select_branch_index" 0 0 0 meta))
      ((or (procedure? mcone-promote-fn) (mtl-graph-session-vector? sess))
-      (let-values (((rc tot ro-m xb win-b clen ncmp? next-tok b-idx ptoks tvals wms cms pre-p post-p)
+      (let-values (((rc tot ro-m xb sel-out clen ncmp? next-tok b-idx ptoks tvals wms cms pre-p post-p)
                     (if (procedure? mcone-promote-fn)
                       (mcone-promote-fn blists sel-b)
                       (mtl-graph-session-eval-and-promote-mcone-tree!
@@ -98,7 +101,7 @@
             (%put*! meta `(("admitted" . ,ok?) ("tree_masked" . #t) ("promoted" . ,ok?)
                            ("node_count" . ,tot) ("branch_count" . ,nb)
                            ("gdn_ro_mode" . ,ro-m) ("sibling_cross_bits" . ,xb)
-                           ("winning_branch_index" . ,win-b) ("committed_len" . ,clen)
+                           ("winning_branch_index" . ,sel-out) ("committed_len" . ,clen)
                            ("needs_compact" . ,ncmp?) ("next_token" . ,next-tok)
                            ("gpu_wakes" . 1) ("wave_ms" . ,wms) ("commit_cb_ms" . ,cms)
                            ("single_wave_dominates" . ,dom?) ("effective_speedup" . ,gain)
@@ -149,6 +152,111 @@
                     "")
                   (if ok? "mcone_forest_chunked_ok" "mcone_forest_probe_failed")
                   n-ch 0 (if ok? (fx* tot-br-nodes 16384) 0) meta))))
+     (else
+      (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
+      (values #t "" "session_unmounted" 0 0 0 meta)))))
+
+;; Action: `"mcone_forest_promote"` (wide chunked forest + fast-path/general-path direct promotion).
+(def (handle-http-mcone-forest-promote! pl meta sess mcone-forest-promote-fn record-probe!)
+  (let* ((blists (let ((b (%hg pl "branch_token_lists"))) (if (list? b) b '())))
+         (nb     (length blists))
+         (sel-b  (%hg pl "select_branch_index"))
+         (sel-fn (and (fixnum? sel-b) (lambda (_ord) sel-b)))
+         (t-unit (%flo (%hg pl "unit_wave_ms") 19.11)))
+    (cond
+     ((fx< nb 2)
+      (%put*! meta `(("admitted" . #f) ("branch_count" . ,nb) ("reason" . "invalid_mcone_forest_branches")))
+      (values #t "" "invalid_mcone_forest_branches" 0 0 0 meta))
+     ((and (fixnum? sel-b) (or (fx< sel-b 0) (fx>= sel-b nb)))
+      (%put*! meta `(("admitted" . #f) ("select_branch_index" . ,sel-b) ("branch_count" . ,nb)
+                     ("reason" . "invalid_select_branch_index")))
+      (values #t "" "invalid_select_branch_index" 0 0 0 meta))
+     ((or (procedure? mcone-forest-promote-fn) (mtl-graph-session-vector? sess))
+      (let-values (((rc n-ch max-cn min-ro tot-xb sb sch fp? ex-fw clen ntok bres ems pms pre-p post-p cm dig)
+                    (if (procedure? mcone-forest-promote-fn)
+                      (mcone-forest-promote-fn blists sel-b)
+                      (mtl-graph-session-eval-and-promote-mcone-forest!
+                        sess (%fx (%hg pl "slot_id") 0)
+                        (%fx (%hg pl "unified_floor") 0) blists
+                        branch-selector-fn: sel-fn))))
+        (let* ((tot-br-nodes (let lp ((xs blists) (a 0)) (if (null? xs) a (lp (cdr xs) (fx+ a (if (list? (car xs)) (length (car xs)) 0))))))
+               (ok? (and (fx= rc 0) (fx= tot-xb 0) (fx= cm +mcone-promotion-full-cert-mask+)
+                         (fx> clen 0) (fx= post-p (fx+ pre-p clen))))
+               (tot-ms (fl+ ems pms))
+               (gain (fl/ (fl* (exact->inexact (fxmax 1 (fx+ nb tot-br-nodes))) t-unit) (flmax 0.001 tot-ms))))
+          (when ok? (record-probe!))
+          (%put*! meta `(("admitted" . ,ok?) ("chunked_forest" . #t) ("promoted" . ,ok?)
+                         ("branch_count" . ,nb) ("chunk_count" . ,n-ch)
+                         ("max_chunk_nodes" . ,max-cn) ("min_gdn_ro_mode" . ,min-ro)
+                         ("total_cross_bits" . ,tot-xb)
+                         ("selected_branch_index" . ,sb) ("selected_chunk_index" . ,sch)
+                         ("fast_path" . ,fp?) ("extra_forward_waves" . ,ex-fw)
+                         ("committed_len" . ,clen) ("next_token" . ,ntok)
+                         ("gpu_wakes" . ,(fx+ n-ch ex-fw))
+                         ("eval_ms" . ,ems) ("promote_ms" . ,pms)
+                         ("effective_speedup" . ,gain)
+                         ("branch_leaf_tokens" . ,(map cadr bres))
+                         ("branch_leaf_logits" . ,(map caddr bres))
+                         ("pre_promote_pos" . ,pre-p) ("post_promote_pos" . ,post-p)
+                         ("lockstep_advanced" . ,(fx= post-p (fx+ pre-p clen)))
+                         ("cert_mask" . ,cm) ("proof_digest" . ,dig)))
+          (values #t (if ok? (number->string ntok) "")
+                  (if ok? "mcone_forest_promoted_ok" "mcone_forest_promote_failed")
+                  (fx+ n-ch ex-fw) 0 (if ok? (fx* tot-br-nodes 16384) 0) meta))))
+     (else
+      (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
+      (values #t "" "session_unmounted" 0 0 0 meta)))))
+
+;; Action: `"mcone_beam_rollout"` (multi-round certified beam-tree rollout with Lean 4 digest chain).
+(def (handle-http-mcone-beam-rollout! pl meta sess mcone-beam-rollout-fn record-probe!)
+  (let* ((raw-rs (let ((r (%hg pl "rounds"))) (if (list? r) r '())))
+         (specs  (let lp ((xs raw-rs) (acc '()))
+                   (if (null? xs) (reverse acc)
+                     (let ((e (car xs)))
+                       (cond
+                        ((hash-table? e)
+                         (let ((bl (%hg e "branch_token_lists"))
+                               (sb (%hg e "select_branch_index")))
+                           (lp (cdr xs) (cons (cons (if (list? bl) bl '())
+                                                    (if (fixnum? sb) sb #f)) acc))))
+                        ((list? e)
+                         (lp (cdr xs) (cons (cons e #f) acc)))
+                        (else (lp (cdr xs) acc)))))))
+         (nr     (length specs))
+         (t-unit (%flo (%hg pl "unit_wave_ms") 19.11)))
+    (cond
+     ((fx< nr 1)
+      (%put*! meta `(("admitted" . #f) ("round_count" . ,nr) ("reason" . "invalid_beam_rollout_rounds")))
+      (values #t "" "invalid_beam_rollout_rounds" 0 0 0 meta))
+     ((or (procedure? mcone-beam-rollout-fn) (mtl-graph-session-vector? sess))
+      (let-values (((rc r-exec r-cert sp fp tot-comm last-tok rb? digs tel tot-ms)
+                    (if (procedure? mcone-beam-rollout-fn)
+                      (mcone-beam-rollout-fn specs)
+                      (mtl-graph-session-run-mcone-beam-rollout!
+                        sess (%fx (%hg pl "slot_id") 0)
+                        (%fx (%hg pl "unified_floor") 0) specs))))
+        (let* ((ok? (and (fx= rc 0) (not rb?) (fx= r-exec nr) (fx= r-cert nr)
+                         (fx= fp (fx+ sp tot-comm)) (fx= (length digs) nr)))
+               (tot-nodes (let lp ((xs specs) (a 0))
+                            (if (null? xs) a
+                              (let* ((bl (caar xs))
+                                     (nb (length bl))
+                                     (bn (let blp ((ys bl) (s 0)) (if (null? ys) s (blp (cdr ys) (fx+ s (if (list? (car ys)) (length (car ys)) 0)))))))
+                                (lp (cdr xs) (fx+ a nb bn))))))
+               (gain (fl/ (fl* (exact->inexact (fxmax 1 tot-nodes)) t-unit) (flmax 0.001 tot-ms))))
+          (when ok? (record-probe!))
+          (%put*! meta `(("admitted" . ,ok?) ("beam_rollout" . #t)
+                         ("requested_rounds" . ,nr) ("rounds_executed" . ,r-exec)
+                         ("certified_rounds" . ,r-cert) ("rolled_back" . ,rb?)
+                         ("start_pos" . ,sp) ("final_pos" . ,fp)
+                         ("total_committed_tokens" . ,tot-comm) ("last_next_token" . ,last-tok)
+                         ("digest_chain" . ,digs) ("round_telemetry" . ,tel)
+                         ("total_ms" . ,tot-ms) ("effective_speedup" . ,gain)
+                         ("lockstep_monotonic" . ,(fx= fp (fx+ sp tot-comm)))))
+          (values #t (if ok? (number->string last-tok) "")
+                  (if ok? "mcone_beam_rollout_ok"
+                    (if rb? "mcone_beam_rollout_rolled_back" "mcone_beam_rollout_failed"))
+                  r-exec 0 (if ok? (fx* tot-comm 16384) 0) meta))))
      (else
       (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
       (values #t "" "session_unmounted" 0 0 0 meta)))))

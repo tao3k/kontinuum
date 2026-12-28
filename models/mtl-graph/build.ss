@@ -11,6 +11,7 @@
       '("session-lineage"
         "whitebox-repulsion-session"
         "mcone-tree-promotion"
+        "mcone-beam-rollout"
         "dsl-primitives"
         "dsl"
         "chat-templates"

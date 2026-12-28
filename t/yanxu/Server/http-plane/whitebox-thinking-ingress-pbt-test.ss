@@ -338,4 +338,87 @@
           (check (hash-ref mf "min_gdn_ro_mode") => 2)
           (check (hash-ref mf "total_cross_bits") => 0)
           (check (hash-ref mf "covered_branches") => 6)
-          (check (hash-ref mf "lineage_conserved") => #t))))))
+          (check (hash-ref mf "lineage_conserved") => #t))))
+
+    (test-case "HTTP mcone_forest_promote and mcone_beam_rollout enforce fast-path, digest chain, and fail-closed rollback"
+      ;; 1. Admitted wide 6-branch fast-path forest promotion (winner in final chunk -> 0 extra forward waves)
+      (let ((fp-req (hash ("session_id" "sess-forest-promote")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_forest_promote")
+                                  ("branch_token_lists"
+                                    '((1 2) (3 4) (5 6) (7 8) (9 10) (11 12)))
+                                  ("select_branch_index" 4)
+                                  ("unit_wave_ms" 19.11))))))
+        (let-values (((h txt fin w r _s m)
+                      (execute-http-whitebox-thinking-request!
+                        fp-req
+                        mcone-forest-promote-fn:
+                          (lambda (bls sel)
+                            (check (length bls) => 6)
+                            (check sel => 4)
+                            (values 0 2 7 2 0 4 1 #t 0 3 502
+                                    '((0 102 3.1 (101 102) (2.1 3.1) 0 0)
+                                      (1 202 4.2 (201 202) (2.2 4.2) 0 1)
+                                      (2 302 2.9 (301 302) (1.9 2.9) 0 2)
+                                      (3 402 4.8 (401 402) (3.0 4.8) 1 0)
+                                      (4 502 6.5 (501 502) (2.5 6.5) 1 1)
+                                      (5 602 2.4 (601 602) (1.5 2.4) 1 2))
+                                    96.0 2.8 23 26 255 "lean-dig-fp")))))
+          (check h => #t)
+          (check txt => "502")
+          (check fin => "mcone_forest_promoted_ok")
+          (check w => 2)
+          (check r => 0)
+          (check (hash-ref m "admitted") => #t)
+          (check (hash-ref m "fast_path") => #t)
+          (check (hash-ref m "extra_forward_waves") => 0)
+          (check (hash-ref m "cert_mask") => 255)
+          (check (hash-ref m "lockstep_advanced") => #t)))
+      ;; 2. Admitted 2-round certified beam-tree rollout (`pos: 23 -> 29`, 2 chained digests)
+      (let ((br-req (hash ("session_id" "sess-beam-rollout")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_beam_rollout")
+                                  ("rounds"
+                                    (list (hash ("branch_token_lists" '((10 11) (20 21) (30 31)))
+                                                ("select_branch_index" 2))
+                                          (hash ("branch_token_lists" '((40 41) (50 51) (60 61)))
+                                                ("select_branch_index" 1))))
+                                  ("unit_wave_ms" 19.11))))))
+        (let-values (((hb txtb finb wb rb _sb mb)
+                      (execute-http-whitebox-thinking-request!
+                        br-req
+                        mcone-beam-rollout-fn:
+                          (lambda (specs)
+                            (check (length specs) => 2)
+                            (values 0 2 2 23 29 6 777 #f
+                                    '("lean-dig-r0" "lean-dig-r1")
+                                    (list (hash ("round" 0) ("post_pos" 26))
+                                          (hash ("round" 1) ("post_pos" 29)))
+                                    110.0)))))
+          (check hb => #t)
+          (check txtb => "777")
+          (check finb => "mcone_beam_rollout_ok")
+          (check wb => 2)
+          (check rb => 0)
+          (check (hash-ref mb "admitted") => #t)
+          (check (hash-ref mb "certified_rounds") => 2)
+          (check (hash-ref mb "rolled_back") => #f)
+          (check (hash-ref mb "lockstep_monotonic") => #t)
+          (check (length (hash-ref mb "digest_chain")) => 2)))
+      ;; 3. Fail-closed rollback when a round fails
+      (let ((rb-req (hash ("session_id" "sess-beam-rollback")
+                          ("whitebox_thinking"
+                            (hash ("action" "mcone_beam_rollout")
+                                  ("rounds" (list (hash ("branch_token_lists" '((10 11) (20 21))))
+                                                  (hash ("branch_token_lists" '((30 31) (40 41)))))))))))
+        (let-values (((hr _tr finr _wr _rr _sr mr)
+                      (execute-http-whitebox-thinking-request!
+                        rb-req
+                        mcone-beam-rollout-fn:
+                          (lambda (_specs)
+                            (values -7 1 1 23 26 3 202 #t '("lean-dig-r0") '() 60.0)))))
+          (check hr => #t)
+          (check finr => "mcone_beam_rollout_rolled_back")
+          (check (hash-ref mr "admitted") => #f)
+          (check (hash-ref mr "rolled_back") => #t)
+          (check (hash-ref mr "final_pos") => 26))))))
