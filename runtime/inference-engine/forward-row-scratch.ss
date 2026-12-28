@@ -17,7 +17,8 @@
                  dot-f32/cell axpy-f32! softmax-f32!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
-        :tao3k/kontinuum/runtime/inference-engine/model-objects)
+        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention)
 
 (export (struct-out forward-row-scratch)
         make-empty-forward-row-scratch
@@ -309,7 +310,8 @@
            (k-slab (:- s.k-slab :f32vector))
            (v-slab (:- s.v-slab :f32vector))
            (accv   (:- s.acc-cell :f64vector))
-           (scale  (fl/ 1.0 (flsqrt (exact->inexact hd)))))
+           (scale  (fl/ 1.0 (flsqrt (exact->inexact hd))))
+           (bi-lay (seq-block-isolated-layout seq)))
       (if (and arena (##fx> sb 0))
         (let* ((bpb (emmu-slab-arena-bytes-per-block arena))
                (buf (forward-row-scratch-ensure-blk! row-sc bpb))
@@ -343,8 +345,12 @@
                      (koff (##fx* kvh hd)))
                 (let tlp ((i 0))
                   (when (##fx< i t-len)
-                    (let ((sc (##fl* (dot-f32/cell q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd accv) scale)))
-                      (##f32vector-set! scores i (forward-softcap-f64 sc acap)))
+                    (let ((sc (if (and bi-lay (not (block-isolated-allows-key? bi-lay pos (##fx+ t-lo i))))
+                                -1e30
+                                (forward-softcap-f64
+                                  (##fl* (dot-f32/cell q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd accv) scale)
+                                  acap))))
+                      (##f32vector-set! scores i sc))
                     (tlp (##fx+ i 1))))
                 (softmax-f32! scores 0 probs 0 t-len)
                 (let tlp ((i 0))

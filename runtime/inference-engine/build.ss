@@ -19,6 +19,7 @@
         "model-objects"
         "plan-policy"
         "execution-engine-protos"
+        "block-isolated-kv-attention"
         "forward-row-scratch"
         "forward-kernels"
         "model-formats"

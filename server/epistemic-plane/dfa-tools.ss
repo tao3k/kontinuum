@@ -31,6 +31,8 @@
         record-dfa-empty-intersection!
         apply-dfa-to-step-bitset!
         advance-req-dfa!
+        req-thinking-channel-step-bitset!
+        req-thinking-channel-on-token!
         dfa-state-allowed-tokens
         dfa-ple-safe-max-span
         dfa-jump-forward-span!
@@ -330,6 +332,74 @@
           (r req :- gen-req))
     (when (and r.dfa (fx>= r.dfa-state 0))
       (set! r.dfa-state (emmu-dfa-step-token r.dfa s.tok r.dfa-state tok-id)))))
+
+(def (%tail-has-think-close? (txt : :string)) => :boolean
+  (let ((tlen (string-length txt)) (clen (string-length +m19-close-tag+)))
+    (if (fx< tlen clen)
+      #f
+      (let lp ((i (fxmax 0 (fx- tlen (fx+ clen 16)))))
+        (cond
+          ((fx> (fx+ i clen) tlen) #f)
+          ((string=? (substring txt i (fx+ i clen)) +m19-close-tag+) #t)
+          (else (lp (fx+ i 1))))))))
+
+;; Two-phase `<think>` / Body DFA channel gate:
+;;  - While inside `<think>` and within `thinking-budget`: suspends body `r.dfa`.
+;;  - When `thinking-tokens-used >= thinking-budget`: deterministically forces
+;;    the `</think>\n` closing token sequence via reusable single-token bitset.
+;;  - Once closed (`in-thinking? = #f`): arms body `r.dfa` cleanly from state 0.
+(def (req-thinking-channel-step-bitset! (st : server-state) (req : gen-req) base-bs)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (not r.in-thinking?)
+      (apply-dfa-to-step-bitset! s r base-bs)
+      (let ((cids r.think-close-ids))
+        (if (and (fx> r.thinking-budget 0)
+                 (fx>= r.thinking-tokens-used r.thinking-budget)
+                 (fx< r.think-close-idx (vector-length cids)))
+          (let* ((V   (c-kont-model-vocab-size s.model))
+                 (tid (:- (vector-ref cids r.think-close-idx) :fixnum))
+                 (fbs (or r.think-force-bs
+                          (let ((created (emmu-bitset-create V)))
+                            (set! r.think-force-bs created)
+                            created))))
+            (emmu-bitset-clear-all! fbs)
+            (emmu-bitset-allow! fbs tid)
+            (set! r.thinking-budget-forced? #t)
+            fbs)
+          base-bs)))))
+
+(def (req-thinking-channel-on-token! (st : server-state) (req : gen-req) (tok-id : :fixnum))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (not r.in-thinking?)
+      (advance-req-dfa! s r tok-id)
+      (let* ((cids r.think-close-ids)
+             (clen (vector-length cids)))
+        (set! r.thinking-tokens-used (fx+ r.thinking-tokens-used 1))
+        (cond
+          ((and (fx> r.thinking-budget 0)
+                (fx>= r.thinking-tokens-used r.thinking-budget)
+                (fx< r.think-close-idx clen)
+                (fx= tok-id (:- (vector-ref cids r.think-close-idx) :fixnum)))
+           (let ((next-i (fx+ r.think-close-idx 1)))
+             (set! r.think-close-idx next-i)
+             (when (fx>= next-i clen)
+               (set! r.in-thinking? #f)
+               (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))))
+          ((let* ((recent (let lp ((xs r.gen-ids) (k 0) (acc '()))
+                            (if (or (null? xs) (fx>= k 6)) acc
+                              (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
+                  (tail (apply string-append
+                               (map (lambda (id) (or (c-kont-tok-decode-piece s.tok id) "")) recent))))
+             (%tail-has-think-close? tail))
+           (set! r.in-thinking? #f)
+           (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))
+          ((and (fx> r.thinking-budget 0) (fx= clen 0)
+                (fx>= r.thinking-tokens-used r.thinking-budget))
+           (set! r.in-thinking? #f)
+           (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa)))))))))
 
 (def (req-dfa-meta-alist (req : gen-req))
   (using (r req :- gen-req)

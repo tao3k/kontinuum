@@ -33,6 +33,7 @@
         sweep-expired-sessions!
         admit-req!
         extract-stratum-prefix-entries
+        extract-chat-turn-prefix-entries
         build-gen-req)
 
 (def %ascent-enqueue-seq (make-atomic-fxbox 0))
@@ -294,6 +295,53 @@
                     (lp (cdr xs) acc)))
                 (lp (cdr xs) acc)))))))))
 
+(def +chat-turn-delims+
+  '("<|im_end|>\n" "<|eot_id|>" "<end_of_turn>\n"))
+
+(def (%str-prefix-at? (s : :string) (pos : :fixnum) (pat : :string)) => :boolean
+  (let ((slen (string-length s)) (plen (string-length pat)))
+    (if (fx> (fx+ pos plen) slen)
+      #f
+      (let lp ((j 0 :- :fixnum))
+        (cond
+          ((fx>= j plen) #t)
+          ((char=? (string-ref s (fx+ pos j)) (string-ref pat j)) (lp (fx+ j 1)))
+          (else #f))))))
+
+;; Automatic chat-turn prefix boundary extractor for normal OpenAI `/v1/chat/completions`:
+;; Finds immutable system-prompt & completed prior-turn end offsets in `prompt-str`
+;; so decoupled-SSM (`Qwen3.5`) & GQA models pin exact shared-spine snapshots even
+;; when prompts exceed `tokens-per-block` (`plen > 16`) and user turns change every round.
+(def (extract-chat-turn-prefix-entries tok (prompt-str : :string) (scope-key : :string) (plen : :fixnum))
+  => :list
+  (let ((slen (string-length prompt-str)))
+    (if (or (fx<= slen 0) (fx<= plen 4))
+      '()
+      (let lp ((i 0 :- :fixnum) (char-cuts '() :- :list))
+        (if (fx>= i slen)
+          (let build ((cs (reverse char-cuts) :- :list) (seen-tl '() :- :list) (acc '() :- :list))
+            (if (null? cs)
+              (reverse acc)
+              (let* ((clen (:- (car cs) :fixnum))
+                     (sub-pvec (encode-to-vector tok (substring prompt-str 0 clen)))
+                     (tl (vector-length sub-pvec)))
+                (if (and (fx>= tl 4) (fx< tl plen) (not (memv tl seen-tl)))
+                  (let ((ph (hash-bytes-fnv1a-salted sub-pvec scope-key)))
+                    (if (> ph 0)
+                      (build (cdr cs) (cons tl seen-tl) (cons (cons ph tl) acc))
+                      (build (cdr cs) seen-tl acc)))
+                  (build (cdr cs) seen-tl acc)))))
+          (let dlp ((ds +chat-turn-delims+ :- :list))
+            (cond
+              ((null? ds) (lp (fx+ i 1) char-cuts))
+              ((%str-prefix-at? prompt-str i (:- (car ds) :string))
+               (let ((end-pos (fx+ i (string-length (:- (car ds) :string)))))
+                 (lp end-pos
+                     (if (and (fx> end-pos 0) (fx< end-pos slen) (fx< (length char-cuts) 6))
+                       (cons end-pos char-cuts)
+                       char-cuts))))
+              (else (dlp (cdr ds))))))))))
+
 ;; Canonical `gen-req` constructor shared across GPU serving and causal-context fallback.
 (def (build-gen-req (st : server-state)
                     (req-id : :string)
@@ -318,7 +366,9 @@
                     (sampling #f)
                     (priority-boost 0)
                     (gov-in #f)
-                    (parent-sid #f))
+                    (parent-sid #f)
+                    enable-thinking?: (enable-thinking? : :boolean := #f)
+                    thinking-budget:  (thinking-budget  : :fixnum  := 0))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
            (gov (if (kv-scope? gov-in)
@@ -337,25 +387,32 @@
                      0))
            (raw-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
            (p-entries
-            (if (and (not disable-sharing?)
-                     (= s-hash 0)
-                     (null? raw-entries)
-                     (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                     (fx>= plen 4)
-                     (fx<= plen s.tokens-per-block))
-              (let* ((sub-tl (fx- plen 1))
-                     (sub-pvec (subvector-prefix pvec-safe sub-tl))
-                     (sub-hash (hash-bytes-fnv1a-salted sub-pvec scope-key)))
-                (if (> sub-hash 0)
-                  (list (cons sub-hash sub-tl))
-                  raw-entries))
-              raw-entries))
+            (cond
+              ((or disable-sharing? (> s-hash 0) (pair? raw-entries)) raw-entries)
+              (else
+               (let ((chat-entries (extract-chat-turn-prefix-entries s.tok prompt-str scope-key plen)))
+                 (cond
+                   ((pair? chat-entries) chat-entries)
+                   ((and (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                         (fx>= plen 4)
+                         (fx<= plen s.tokens-per-block))
+                    (let* ((sub-tl (fx- plen 1))
+                           (sub-pvec (subvector-prefix pvec-safe sub-tl))
+                           (sub-hash (hash-bytes-fnv1a-salted sub-pvec scope-key)))
+                      (if (> sub-hash 0)
+                        (list (cons sub-hash sub-tl))
+                        '())))
+                   (else '()))))))
            (tok-ms (* (- (now-s) t-tok0) 1000.0))
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))
            (eseq (atomic-fxbox-fetch-add! %ascent-enqueue-seq 1 (memory-order relaxed)))
            (pboost (if (fixnum? priority-boost) (fxmax -2 (fxmin 2 priority-boost)) 0))
            (dfa-start (if cdfa (byte-dfa-start-state cdfa) -1))
+           (eff-tb (if enable-thinking? (fxmax 0 thinking-budget) 0))
+           (close-ids (if enable-thinking?
+                        (encode-to-vector s.tok "</think>\n")
+                        '#()))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe scope-key) producer-key
                   (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl eseq pboost stream? contract
@@ -370,5 +427,6 @@
                   #f #f '() #f
                   gov ""
                   0 #f #f
-                  (and (string? parent-sid) (fx> (string-length parent-sid) 0) parent-sid))))
+                  (and (string? parent-sid) (fx> (string-length parent-sid) 0) parent-sid)
+                  enable-thinking? eff-tb enable-thinking? 0 #f close-ids 0 #f)))
       (values req plen))))

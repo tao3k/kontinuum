@@ -174,6 +174,9 @@
                 (gpu-cmds . ,gpu-cmds)
                 (cpu-sched-ms . ,r.cpu-sched-ms)
                 (peak-slabs . ,peak-slabs)
+                (thinking-tokens . ,r.thinking-tokens-used)
+                (thinking-budget . ,r.thinking-budget)
+                (thinking-budget-forced? . ,r.thinking-budget-forced?)
                 (receipt-obj . ,receipt-obj)
                 (kv-scope . ,(and (or (kv-scope-explicit? r.gov)
                                       (fx> (string-length r.kv-admit-reason) 0))
@@ -323,7 +326,7 @@
                                   (set! r.step-bitset created)
                                   created))))
                    (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
-      (apply-dfa-to-step-bitset! s r base-bs))))
+      (req-thinking-channel-step-bitset! s r base-bs))))
 
 (def (apply-repair-constraints! (st : server-state) (req : gen-req) (violation : :list))
   => :void

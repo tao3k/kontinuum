@@ -663,16 +663,23 @@
 ;; Pure per-request control-plane parameter resolver driven by live wait-free
 ;; `Runtime.config` defaults (`enable-thinking`, `thinking-max-tokens`,
 ;; `answer-max-tokens`, `default-max-tokens`). Returns an 10-slot vector:
-;; `#(enable-thinking? max-toks n-choices stream? include-usage? prio-boost ban-substr session-id tool-ttl-ms timeout-ms)`.
+;; `#(enable-thinking? max-toks n-choices stream? include-usage? prio-boost ban-substr session-id tool-ttl-ms timeout-ms thinking-budget)`.
 (def (resolve-serve-request-controls obj)
   (let* ((jget (lambda (k) (and (hash-table? obj) (hash-get obj k))))
          (mt-raw (or (jget "max_completion_tokens") (jget "max_tokens")))
          (et-raw (jget "enable_thinking"))
          (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
+         (tb-raw (or (jget "thinking_budget") (jget "max_thinking_tokens")))
+         (thinking-budget
+          (cond
+           ((not enable-thinking?) 0)
+           ((and (real? tb-raw) (finite? tb-raw) (> tb-raw 0))
+            (fxmin 16384 (inexact->exact (floor tb-raw))))
+           (else (active-serve-thinking-max-tokens 256))))
          (max-toks (if (and (real? mt-raw) (finite? mt-raw) (> mt-raw 0))
                      (fxmin 65536 (inexact->exact (floor mt-raw)))
                      (if enable-thinking?
-                       (fx+ (active-serve-thinking-max-tokens 256)
+                       (fx+ thinking-budget
                             (active-serve-answer-max-tokens 128))
                        (active-serve-default-max-tokens 32))))
          (n-raw (jget "n"))
@@ -694,7 +701,7 @@
          (to-raw (jget "timeout_ms"))
          (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw)))
     (vector enable-thinking? max-toks n-choices stream? include-usage?
-            prio-boost ban-substr session-id tool-ttl-ms timeout-ms)))
+            prio-boost ban-substr session-id tool-ttl-ms timeout-ms thinking-budget)))
 
 ;; Deduplicated OpenAI `/v1/models` list uniting the live loaded checkpoint ID
 ;; with active `Runtime.config` `ModelProfile.` catalog entries (zero duplicates).

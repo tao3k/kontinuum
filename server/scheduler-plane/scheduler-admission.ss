@@ -292,7 +292,7 @@
           (set! r.logprob-entries (cons lp-entry r.logprob-entries)))
         (set! r.last-tok nt)
         (set! r.decode-step (fx+ r.decode-step 1))
-        (advance-req-dfa! s r nt)
+        (req-thinking-channel-on-token! s r nt)
         (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
                (hit-stop? (and (pair? r.stop-seqs)
                                (gen-ids-hit-stop-tail? s.tok r.gen-ids r.stop-seqs)))

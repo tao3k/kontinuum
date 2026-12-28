@@ -54,7 +54,8 @@
     (let plp ((i 0 :- :fixnum))
       (when (fx< i n-cands)
         (using (r (vector-ref cand-vec i) :- gen-req)
-          (when (and (null? r.repair-rules)
+          (when (and (not r.in-thinking?)
+                     (null? r.repair-rules)
                      (or (and r.dfa (fx>= r.dfa-state 0)) r.bitset))
             (when (and r.dfa (fx>= r.dfa-state 0)
                        (fx< (byte-dfa-cached-masks r.dfa)
@@ -95,7 +96,7 @@
                                             (else bbs))))
                             (vector-set! fanout-bs-vec idx ebs)
                             (s32vector-set! fanout-pop-vec idx
-                                            (if ebs (emmu-bitset-popcount ebs) -1)))))
+                                            (if ebs (emmu-bitset-has-any? ebs) -1)))))
                       (lp (fx+ idx 1)))))
                 1 (actor-exec-cutoff 'cold-dfa) (actor-exec-pool-workers))
           (scheduler-steady-lane-record-cold-dfa-ws!))
@@ -165,7 +166,7 @@
                        (bs-pop (cond
                                  ((not bounds-ok?) -1)
                                  (from-fanout? (s32vector-ref (:- fanout-pop-vec :s32vector) i))
-                                 (bs (emmu-bitset-popcount bs))
+                                 (bs (emmu-bitset-has-any? bs))
                                  (else -1))))
                   (cond
                    ((not bounds-ok?)

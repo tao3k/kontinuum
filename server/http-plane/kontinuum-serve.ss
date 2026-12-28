@@ -128,7 +128,9 @@
                         (sampling #f)
                         (priority-boost 0)
                         (scope-in #f)
-                        (on-complete-fn #f))
+                        (on-complete-fn #f)
+                        (enable-thinking? #f)
+                        (thinking-budget 0))
   => :void
   (using (s st :- server-state)
     (let* ((scope (if (kv-scope? scope-in)
@@ -142,7 +144,9 @@
                     (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                    tool-ttl-ms timeout-ms contract c4-receipt producer-key
                                    spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?
-                                   stop-seqs sampling priority-boost scope)))
+                                   stop-seqs sampling priority-boost scope #f
+                                   enable-thinking?: enable-thinking?
+                                   thinking-budget: thinking-budget)))
         (enqueue-request! s req)
         (if stream?
           (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs on-complete-fn)
@@ -330,6 +334,7 @@
                          (session-id (vector-ref rctl 7))
                          (tool-ttl-ms (vector-ref rctl 8))
                          (timeout-ms (vector-ref rctl 9))
+                         (thinking-budget (vector-ref rctl 10))
                          (stop-seqs (parse-stop-sequences obj))
                          (sampling (parse-sampling-params obj (now-ms)))
                          (contract (parse-plan-contract (json-get obj "plan_contract")))
@@ -498,7 +503,7 @@
                                                   live-prod-key spec-w spec-b ad-cut verify-logits?
                                                   eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
                                                   stop-seqs include-usage? sampling prio-boost scope
-                                                  l2-distill-cb))))))))))))))))))))))))))))
+                                                  l2-distill-cb enable-thinking? thinking-budget))))))))))))))))))))))))))))
 
     (host-http-server-make-static-mux
       (list (cons (assert-admitted-server-route! "/health") handle-health)

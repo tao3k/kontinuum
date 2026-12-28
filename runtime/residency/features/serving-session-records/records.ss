@@ -249,7 +249,16 @@
    (fanout           :? fanout-group)
    (fanout-forked?   :- :boolean)
    ;; Distributed tree COW parent session lineage:
-   (parent-session-id :? :string))
+   (parent-session-id :? :string)
+   ;; Two-phase `<think>` budget & body-DFA channel isolation:
+   (enable-thinking?        :  :boolean)
+   (thinking-budget         :  :fixnum)
+   (in-thinking?            :- :boolean)
+   (thinking-tokens-used    :- :fixnum)
+   (thinking-budget-forced? :- :boolean)
+   (think-close-ids         :  :vector)
+   (think-close-idx         :- :fixnum)
+   (think-force-bs          :- :t))
   final: #t)
 
 ;;; Fixed-slot typed global continuous-batching server state.

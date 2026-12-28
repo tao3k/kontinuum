@@ -13,6 +13,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/std/algorithms/lineage-pool
@@ -189,12 +190,26 @@
          (ht (hash ("decoding_mode" "greedy")
                    ("radix_ttl_hit" ttl-hit?)
                    ("radix_ttl_cached_tokens" ttl-cached)
+                   ("kv_reuse_pct" (if (fx> plen 0)
+                                     (/ (* 100.0 (exact->inexact ttl-cached)) (exact->inexact plen))
+                                     0.0))
                    ("dram_restored" dram-rest?)
                    ("disk_restored" disk-rest?)
                    ("dram_restore_ms" dram-ms)
                    ("global_spine_hit" global-spine-hit?)
                    ("batch_invariant_0ulp" #t)
                    ("producer_key" (or producer-key "1:0:1:16"))
+                   ("thinking"
+                    (let* ((tt-p (assq 'thinking-tokens info))
+                           (tb-p (assq 'thinking-budget info))
+                           (tf-p (assq 'thinking-budget-forced? info))
+                           (tt   (if (and tt-p (fixnum? (cdr tt-p))) (cdr tt-p) 0))
+                           (tb   (if (and tb-p (fixnum? (cdr tb-p))) (cdr tb-p) 0))
+                           (tf?  (and tf-p (eq? (cdr tf-p) #t))))
+                      (hash ("thinking_tokens" tt)
+                            ("body_tokens" (fxmax 0 (fx- n-gen tt)))
+                            ("thinking_budget" tb)
+                            ("thinking_budget_forced" tf?))))
                    ("timeline"
                     (hash ("queue_wait_ms" (cdr (assq 'queue-wait-ms info)))
                           ("prefill_ms" (cdr (assq 'prefill-ms info)))
@@ -332,17 +347,34 @@
                       0)
                      (else
                       (let* ((t-p0 (now-s))
-                             (lkey (req-lineage-key req)))
-                        (let-values (((hist hlen) (get-req-history-s32! req)))
-                          (let* ((nb (if (> lkey 0)
-                                       (lineage-pool-propose-tree!
-                                         (ensure-lineage-pool!) lkey hist hlen max-w min-ngram max-b btoks blens)
-                                       (spec-propose-tree!
-                                         hist hlen max-w min-ngram max-b btoks blens)))
-                                 (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                             (dfa-jf-n
+                              (if (and r.dfa (not r.in-thinking?) (fx>= r.dfa-state 0) (fx> max-w 0))
+                                (let* ((V    (c-kont-model-vocab-size s.model))
+                                       (meta (make-s32vector 2 0))
+                                       (k    (emmu-dfa-jump-forward-s32!
+                                               r.dfa s.tok V r.dfa-state (fxmin max-w stride) btoks meta))
+                                       (hit-eos? (not (fx= (s32vector-ref meta 1) 0)))
+                                       (dlen (if (and hit-eos? (fx> k 0)) (fx- k 1) k)))
+                                  (if (fx> dlen 0)
+                                    (begin (u32vector-set! blens 0 dlen) 1)
+                                    0))
+                                0)))
+                        (if (fx> dfa-jf-n 0)
+                          (let ((prop-us (* (- (now-s) t-p0) 1000000.0)))
                             (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                             (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
-                            nb))))))
+                            dfa-jf-n)
+                          (let ((lkey (req-lineage-key req)))
+                            (let-values (((hist hlen) (get-req-history-s32! req)))
+                              (let* ((nb (if (> lkey 0)
+                                           (lineage-pool-propose-tree!
+                                             (ensure-lineage-pool!) lkey hist hlen max-w min-ngram max-b btoks blens)
+                                           (spec-propose-tree!
+                                             hist hlen max-w min-ngram max-b btoks blens)))
+                                     (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                                (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
+                                (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
+                                nb))))))))
                    (total-drafted
                     (let sum-lp ((b 0 :- :fixnum) (acc-d 0 :- :fixnum)) => :fixnum
                       (if (fx>= b num-b)
