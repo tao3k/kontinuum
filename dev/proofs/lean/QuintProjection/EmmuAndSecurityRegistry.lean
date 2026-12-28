@@ -37,6 +37,7 @@ import QuintProjection.BeyondTransformerCausalPrefillAndThinkThroughputSpec
 import QuintProjection.BeyondTransformerCausalBitplaneCounterParetoSpec
 import QuintProjection.BeyondTransformerKernelBitplaneFederatedCounterSpec
 import QuintProjection.BeyondTransformerTiledAttentionAndSmpDecodeSpec
+import QuintProjection.BeyondTransformerCxlUbChainedDmaFailoverSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -208,6 +209,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_tiled_attention_and_smp_decode_spec.qnt"
       "beyond_transformer_tiled_attention_and_smp_decode_positive"
-      (fun _ => BeyondTransformerTiledAttentionAndSmpDecode.artifact) ]
+      (fun _ => BeyondTransformerTiledAttentionAndSmpDecode.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cxl_ub_chained_dma_failover_spec.qnt"
+      "beyond_transformer_cxl_ub_chained_dma_failover_positive"
+      (fun _ => BeyondTransformerCxlUbChainedDmaFailover.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

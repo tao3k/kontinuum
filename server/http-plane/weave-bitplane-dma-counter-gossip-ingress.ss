@@ -26,7 +26,8 @@
         :tao3k/kontinuum/router/quiescent-superwave/types
         :tao3k/kontinuum/router/quiescent-superwave/objects
         :tao3k/kontinuum/router/federated-counter-gossip/types
-        :tao3k/kontinuum/router/federated-counter-gossip/objects)
+        :tao3k/kontinuum/router/federated-counter-gossip/objects
+        "./weave-cxl-ub-chained-failover-ingress.ss")
 
 (export
   http-weave-bitplane-dma-counter-gossip-metrics
@@ -142,7 +143,7 @@
      (values 'weave-kernel-bitplane-dma-pack (%hg req-obj "weave_kernel_bitplane_dma_pack")))
     ((hash-table? (%hg req-obj "weave_federated_counter_pareto_gossip"))
      (values 'weave-federated-counter-pareto-gossip (%hg req-obj "weave_federated_counter_pareto_gossip")))
-    (else (values #f #f))))
+    (else (weave-cxl-ub-chained-failover-payload req-obj))))
 
 (def (weave-bitplane-dma-counter-gossip-zero-gpu-ready? (mode : :t) pl) => :boolean
   (if (cond
@@ -151,7 +152,7 @@
         ((eq? mode 'weave-federated-counter-pareto-gossip)
          (or (eq? (%hg pl "premise_refuted") #t)
              (not (equal? (%hg pl "action") "begin_turn"))))
-        (else #f))
+        (else (weave-cxl-ub-chained-failover-zero-gpu-ready? mode pl)))
     #t #f))
 
 (def (execute-http-weave-bitplane-dma-or-counter-gossip-ingress!
@@ -317,5 +318,7 @@
                           0 (fx+ (fx* (fx+ adm-cnt sl-cnt dr-cnt) 96) 256)
                           (if adm? (fxmax 0 (fx- dnsb sgb)) 0) meta)))))))
         (else
-         (hash-put! meta "ingress_mode" "unsupported")
-         (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))
+         (execute-http-weave-cxl-ub-chained-or-failover-ingress!
+           mode pl meta
+           session-id: _sid session-state: _cst cluster-registry: _reg
+           src-arena: _src-arena base-seq: _base-seq peer-endpoints: _peer-eps))))))

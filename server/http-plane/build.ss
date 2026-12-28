@@ -33,6 +33,7 @@
         "jepa-duplex-serving"
         "jepa-cluster-session-eviction"
         "jepa-cluster-session-registry"
+        "weave-cxl-ub-chained-failover-ingress"
         "weave-bitplane-dma-counter-gossip-ingress"
         "weave-causal-bitplane-pareto-ingress"
         "weave-spacetime-cartridge-ingress"

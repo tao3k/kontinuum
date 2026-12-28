@@ -14,4 +14,8 @@
         "features/super32-scatter-gather/types"
         "features/super32-scatter-gather/scatter-gather-dma"
         "features/super32-scatter-gather/objects"
-        "features/super32-scatter-gather/interface")))
+        "features/super32-scatter-gather/interface"
+        "features/cxl-ub-chained-dma/types"
+        "features/cxl-ub-chained-dma/chained-dma"
+        "features/cxl-ub-chained-dma/objects"
+        "features/cxl-ub-chained-dma/interface")))

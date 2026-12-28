@@ -259,6 +259,10 @@
   (display " (G_BitplaneDMA=" out) (display (.@ ab live-kernel-bitplane-dma-shannon-gain) out) (display ")" out)
   (display " | HTTP Bucket-1 Federated Counter Gossip  " out) (write (.@ ab live-http-federated-counter-gossip-ok?) out)
   (display " (G_FedCounterWait=" out) (display (.@ ab live-http-federated-counter-wait-gain) out) (display ")" out)
+  (display "\n  Live Optical CXL/UB Chained 256B DMA  " out) (write (.@ ab live-cxl-ub-chained-dma-ok?) out)
+  (display " (G_CxlChain=" out) (display (.@ ab live-cxl-ub-chained-dma-gain) out) (display ")" out)
+  (display " | HTTP Bucket-3 Disaggregated Failover  " out) (write (.@ ab live-bucket3-disaggregated-failover-ok?) out)
+  (display " (G_B3Failover=" out) (display (.@ ab live-bucket3-disaggregated-failover-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)
