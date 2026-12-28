@@ -6,13 +6,8 @@
 ;;; Feature:   Mcone (`Models.MtlGraph` Yuanxu Feature)
 ;;;
 ;;; Live GPU execution objects driven by `:clan/poo` policy prototypes:
-;;;   1. `mcone-prewarm-compaction-psos!` (cached once per `gpu-program`).
-;;;   2. `mcone-eval-and-promote-adaptive!` / `mcone-eval-and-promote-depth2!`
-;;;      (single `is_tree = 1` wave over entropy-adaptive variable-depth or
-;;;      balanced depth-2 multi-root trees, zero-allocation cached workspace,
-;;;      all-node hierarchical draft learning, lossless `n_acc in [1 .. D]` `1CB`).
-;;;   3. `mcone-run-speculative-multi-root-search!` (zero-blit lazy checkpoint
-;;;      rollout with prompt-prefix suffix seeding & native Lean 4 digests).
+;;; cached PSO pre-warm, leading-spine zero-compaction adaptive evaluation,
+;;; multi-row UMA Top-2 harvesting, and zero-blit lazy checkpoint rollout.
 
 (import :std/iter
         (only-in :clan/poo/object .o .@ .cc object? force-object)
@@ -22,24 +17,13 @@
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-        "../../func.ss"
-        "../../session-lineage.ss"
-        "../../whitebox-repulsion-session.ss"
-        "../../mcone-autonomous-search.ss"
-        "./types.ss"
-        "./draft.ss"
-        "./scratch.ss"
-        "./calibrator.ss"
-        "./func.ss")
+        "../../func.ss" "../../session-lineage.ss"
+        "../../whitebox-repulsion-session.ss" "../../mcone-autonomous-search.ss"
+        "./types.ss" "./draft.ss" "./scratch.ss" "./calibrator.ss" "./spine.ss" "./func.ss")
 
-(export
-  mcone-prewarm-compaction-psos!
-  mcone-eval-and-promote-adaptive!
-  mcone-eval-and-promote-depth2!
-  mcone-run-speculative-multi-root-search!
-  MconeFeatureExports
-  EnableMconeFeature
-  mcone-objects-sealed?)
+(export mcone-prewarm-compaction-psos! mcone-eval-and-promote-adaptive!
+        mcone-eval-and-promote-depth2! mcone-run-speculative-multi-root-search!
+        MconeFeatureExports EnableMconeFeature mcone-objects-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -67,14 +51,13 @@
        policy: (policy :~ object? := MconeAdaptiveTreePolicy.) round-idx: (ri : :fixnum := 0)
        ctx-p2: (ctx-p2 : :fixnum := -1) ctx-p1: (ctx-p1 : :fixnum := -1)
        recent-hist: (rhist : :list := '()) exclude-toks: (excl : :list := '())
-       draft-cache: (dcache #f) child-draft-fn: (child-fn #f))
+       draft-cache: (dcache #f) child-draft-fn: (child-fn #f)
+       spine-draft-fn: (spine-fn #f) on-commit-fn: (commit-fn #f))
   (let* ((g      (vector-ref sess 2)) (tenc (vector-ref sess 14))
          (ws     (mcone-get-scratch-workspace! g (graph-tape-encoder-last-lm-nb tenc)))
-         (has-r? (and (gpu-prog-has-recurrent? g) #t))
-         (pre-p  (gpu-prog-pos g))
-         (gamma  (as-flonum-or (.@ policy gamma) 0.5))
-         (rpen   (as-flonum-or (.@ policy rep-penalty) 1.5))
-         (fast?  (and (.@ policy use-fast-topk?) #t))
+         (has-r? (and (gpu-prog-has-recurrent? g) #t)) (pre-p (gpu-prog-pos g))
+         (gamma  (as-flonum-or (.@ policy gamma) 0.5)) (rpen (as-flonum-or (.@ policy rep-penalty) 1.5))
+         (fast?  (and (.@ policy use-fast-topk?) #t)) (harv? (and (.@ policy harvest-multi-row-topk?) #t))
          (dpol   (if (object? (.@ policy draft-policy)) (.@ policy draft-policy) MconeDraftPredictorPolicy.))
          (fail   (lambda (rc nr tot xb w hit? ncmp? ems pms)
                    (values
@@ -85,7 +68,7 @@
                   (mcone-build-adaptive-tree-plan
                     root-toks root-vals margin ctx-p2 ctx-p1 dcache pre-p
                     (gpu-prog-max-seq g) has-r?
-                    policy: policy round-idx: ri child-draft-fn: child-fn
+                    policy: policy round-idx: ri child-draft-fn: child-fn spine-draft-fn: spine-fn
                     reuse-st: (mcone-scratch-workspace-tree-st ws)
                     rof-buf: (mcone-scratch-workspace-rof-buf ws)
                     sm-buf: (mcone-scratch-workspace-sm-buf ws))))
@@ -95,6 +78,7 @@
                (tot (mcone-adaptive-tree-plan-total-nodes plan)) (xb (mcone-adaptive-tree-plan-cross-bits plan))
                (mtag (mcone-adaptive-tree-plan-mode-tag plan)) (pdep (mcone-adaptive-tree-plan-primary-depth plan))
                (rts (mcone-adaptive-tree-plan-root-tokens plan)) (rvs (take-up-to root-vals nr))
+               (ridxs (mcone-adaptive-tree-plan-root-indices plan))
                (nops (gpu-prog-op-count g)) (vbuf (mcone-scratch-workspace-vbuf ws))
                (cout (mcone-scratch-workspace-cout-buf ws)) (vout (mcone-scratch-workspace-vout-buf ws))
                (st4 (mcone-scratch-workspace-st4-buf ws)) (t0 (host-clock-now-s))
@@ -110,21 +94,23 @@
           (if (or (not (fx= r2 0)) (and has-r? (not (fx= ro-m 2))))
             (begin (set! (gpu-program-wave-gdn-readonly? g) 0)
                    (fail (if (not (fx= r2 0)) r2 -5) nr tot xb -1 #f #f ems 0.0))
-            (let ((win-v (mcone-score-best-root rts rvs cout vout rhist gamma rpen)))
+            (let ((win-v (mcone-score-best-root-at-indices rts rvs ridxs cout vout rhist gamma rpen)))
               (cond
                ((mcone-draft-state? dcache)
                 (mcone-draft-learn-wave! dcache ctx-p2 ctx-p1
                   (mcone-adaptive-tree-plan-node-tokens plan)
                   (mcone-adaptive-tree-plan-node-parents plan) cout tot policy: dpol))
                ((hash-table? dcache)
-                (for ((r (in-range nr)))
-                  (mcone-draft-cache-learn! dcache (list-ref rts r) (s32vector-ref cout r)))))
+                (for ((r (in-range nr)) (rs (in-list ridxs)))
+                  (mcone-draft-cache-learn! dcache (list-ref rts r) (s32vector-ref cout rs)))))
               (let-values (((acc-path ctoks frow next-tok)
                             (mcone-verify-winning-subtree-prefix plan win-v cout)))
-                (let* ((n-acc (length acc-path))
-                       (hit?  (fx>= n-acc 2)))
+                (let* ((n-acc (length acc-path)) (hit? (fx>= n-acc 2)))
                   (let-values (((fok? nft nfv nmg)
                                 (%extract-frontier! g tenc frontier-w frow excl fast?)))
+                    (when (and fok? harv? (mcone-draft-state? dcache))
+                      (mcone-harvest-frontier-secondary!
+                        dcache (mcone-adaptive-tree-plan-node-tokens plan) frow nft))
                     (if (or (not fok?) (null? nft))
                       (begin (set! (gpu-program-wave-gdn-readonly? g) 0)
                              (fail -5 nr tot xb win-v hit? #f ems 0.0))
@@ -148,6 +134,7 @@
                             (let ((post-p (fx+ pre-p n-acc2)))
                               (gpu-prog-set-pos! g post-p)
                               (vector-set! sess 7 next-tok) (vector-set! sess 8 #t) (vector-set! sess 9 #f)
+                              (when (procedure? commit-fn) (commit-fn n-acc2 acc-path next-tok))
                               (values (make-mcone-depth2-eval-outcome
                                         0 nr tot xb win-v hit? n-acc2 ctoks next-tok
                                         nft nfv nmg ncmp? ems pms pre-p post-p)
@@ -198,7 +185,8 @@
        exclude-toks: (excl : :list := '()) seed-tokens: (seed-toks : :list := '())
        initial-frontier: (init-front #f) draft-cache: (opt-cache #f)
        calibrator: (cal #f) frontier-out: (fout #f) skip-draft-seed?: (skip-seed? : :boolean := #f)
-       child-draft-fn: (child-fn #f) basin-trigger-fn: (basin-fn #f))
+       child-draft-fn: (child-fn #f) spine-draft-fn: (spine-fn #f)
+       on-commit-fn: (commit-fn #f) basin-trigger-fn: (basin-fn #f))
   (unless (mtl-graph-session-vector? sess)
     (error "mcone-run-speculative-multi-root-search!: invalid session vector" sess))
   (let* ((g (vector-ref sess 2)) (tenc (vector-ref sess 14)) (pool (mtl-graph-session-gdn-pool sess))
@@ -308,7 +296,8 @@
                                                     round-idx: ri ctx-p2: cp2 ctx-p1: cp1
                                                     recent-hist: (tail-up-to hist2 8)
                                                     exclude-toks: excl draft-cache: dcache
-                                                    child-draft-fn: child-fn)))
+                                                    child-draft-fn: child-fn
+                                                    spine-draft-fn: spine-fn on-commit-fn: commit-fn)))
                                       (if (not (fx= (mcone-depth2-eval-outcome-rc ev) 0))
                                         (rollback! (mcone-depth2-eval-outcome-rc ev))
                                         (let* ((do-blit? (and more? (not lazy-cp?) (fx>= work-slot 0)))
@@ -342,7 +331,7 @@
                                                                 ("primary_depth" pdep) ("root_count" (mcone-depth2-eval-outcome-root-count ev))
                                                                 ("wave_nodes" (mcone-depth2-eval-outcome-wave-nodes ev)) ("spec_hit" hit?)
                                                                 ("committed_len" n-acc) ("promoted_tokens" comm-r)
-                                                                ("calibrator_ewma_bps" cal-bps)
+                                                                ("calibrator_ewma_bps" cal-bps) ("leading_spine" (and (.@ rpol leading-spine?) #t))
                                                                 ("needs_compact" (mcone-depth2-eval-outcome-needs-compact? ev))
                                                                 ("seed_waves" r-seeds) ("lazy_checkpoint" lazy-cp?)
                                                                 ("round_blit" do-blit?) ("frontier_margin" rmg)
@@ -376,9 +365,10 @@
   (force-object
     (.o policy: MconeSpeculativeDepth2Policy. adaptive-policy: MconeAdaptiveTreePolicy.
         draft-policy: MconeDraftPredictorPolicy. calibrator-policy: MconeCalibratorPolicy.
-        stream-policy: MconeStreamPolicy. zero-seed-policy: MconeZeroSeedPolicy.
+        stream-policy: MconeStreamPolicy. neural-spine-policy: MconeNeuralSpinePolicy.
+        zero-seed-policy: MconeZeroSeedPolicy.
         new-draft-state: new-mcone-draft-state draft-seed-tokens!: mcone-draft-seed-tokens!
-        new-calibrator: new-mcone-calibrator-state
+        new-calibrator: new-mcone-calibrator-state harvest-wave-topk!: mcone-harvest-wave-topk-draft!
         extract-fast-topk!: mcone-extract-fast-topk-frontier!
         prewarm-compaction-psos!: mcone-prewarm-compaction-psos!
         build-depth2-plan: mcone-build-depth2-plan build-adaptive-tree-plan: mcone-build-adaptive-tree-plan

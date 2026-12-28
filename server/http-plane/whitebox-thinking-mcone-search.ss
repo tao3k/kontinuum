@@ -123,9 +123,15 @@
          (cont?  (eq? (hash-get-default pl "stream_continue") #t))
          (rst?   (eq? (hash-get-default pl "reset_stream") #t))
          (ucal?  (not (eq? (hash-get-default pl "use_calibrator") #f)))
+         (df-pth (let ((p (hash-get-default pl "dflash_path")))
+                   (if (and (string? p) (fx> (string-length p) 0)) p "")))
+         (ns-req (or (eq? (hash-get-default pl "use_neural_spine") #t)
+                     (fx> (string-length df-pth) 0)))
+         (df-blk (as-fixnum-or  (hash-get-default pl "dflash_block_size") 8))
          (sid    (let ((s (hash-get-default pl "session_id")))
                    (if (and (string? s) (fx> (string-length s) 0)) s "default")))
-         (max-d  (as-fixnum-or  (hash-get-default pl "max_spec_depth") (if adapt? 4 2)))
+         (max-d  (as-fixnum-or  (hash-get-default pl "max_spec_depth")
+                                (if ns-req 7 (if adapt? 4 2))))
          (seeds  (let ((s (hash-get-default pl "seed_tokens"))) (if (list? s) s '())))
          (excl   (let ((e (hash-get-default pl "exclude_tokens"))) (if (list? e) e '())))
          (t-unit (as-flonum-or  (hash-get-default pl "unit_wave_ms") 20.17)))
@@ -135,22 +141,30 @@
                               ("reason" . "invalid_speculative_multi_root_params")))
       (values #t "" "invalid_speculative_multi_root_params" 0 0 0 meta))
      ((or (procedure? mcone-spec-fn) (mtl-graph-session-vector? sess))
-      (let* ((base-p (if cont? MconeStreamPolicy.
-                       (if adapt? MconeAdaptiveTreePolicy. MconeSpeculativeDepth2Policy.)))
+      (let* ((base-p (cond (ns-req MconeNeuralSpinePolicy.)
+                           (cont?  MconeStreamPolicy.)
+                           (adapt? MconeAdaptiveTreePolicy.)
+                           (else   MconeSpeculativeDepth2Policy.)))
              (policy (.cc base-p
                           rounds: nr root-width: rw max-repulsions: mrep steer-layer: slay
                           repulsion-alpha: alpha gamma: gamma rep-penalty: rpen
                           warm-row-idx: wrow allow-warm-entry?: awarm?
                           lazy-checkpoint?: lazy? prewarm-compaction?: prew?
-                          adaptive-tree?: adapt? use-fast-topk?: fast? max-spec-depth: max-d))
+                          adaptive-tree?: adapt? use-fast-topk?: fast?
+                          neural-spine?: ns-req max-spec-depth: max-d
+                          dflash-block-size: df-blk))
              (s-slot (as-fixnum-or (hash-get-default pl "slot_id") 0))
-             (ufloor (as-fixnum-or (hash-get-default pl "unified_floor") 0)))
+             (ufloor (as-fixnum-or (hash-get-default pl "unified_floor") 0))
+             (nsh    (and ns-req (mtl-graph-session-vector? sess) (fx> (string-length df-pth) 0)
+                          (mcone-neural-spine-attach-dflash! sess df-pth policy: policy))))
         (let-values (((out contig? eblit cal-ewma cal-reg st-turns)
                       (cond
                        ((procedure? mcone-spec-fn)
                         (values (mcone-spec-fn policy) #f 0 -1 "disabled" 0))
                        (cont?
                         (let ((st (%get-or-create-http-stream! sid rst? '())))
+                          (when (mcone-neural-spine-handle? nsh)
+                            (mcone-stream-attach-neural-spine! st nsh))
                           (let-values (((o cg eb)
                                         (mcone-stream-run-turn!
                                           st sess fallback-slot-id: s-slot unified-floor: ufloor
@@ -162,15 +176,19 @@
                                       (symbol->string (mcone-calibrator-regime cal))
                                       (mcone-stream-state-turns-executed st))))))
                        (else
-                        (let ((cal (and ucal? (new-mcone-calibrator-state))))
-                          (let ((o (mcone-run-speculative-multi-root-search!
-                                     sess s-slot ufloor
-                                     policy: policy exclude-toks: excl seed-tokens: seeds
-                                     calibrator: cal)))
-                            (values o #f (if (fx>= s-slot 0) 1 0)
-                                    (if cal (mcone-calibrator-state-ewma-bps cal) -1)
-                                    (if cal (symbol->string (mcone-calibrator-regime cal)) "disabled")
-                                    1)))))))
+                        (let* ((cal (and ucal? (new-mcone-calibrator-state)))
+                               (sfn (and (mcone-neural-spine-handle? nsh)
+                                         (mcone-neural-spine-propose-fn nsh calibrator: cal policy: policy)))
+                               (cfn (and (mcone-neural-spine-handle? nsh)
+                                         (mcone-neural-spine-commit-fn nsh)))
+                               (o   (mcone-run-speculative-multi-root-search!
+                                      sess s-slot ufloor
+                                      policy: policy exclude-toks: excl seed-tokens: seeds
+                                      calibrator: cal spine-draft-fn: sfn on-commit-fn: cfn)))
+                          (values o #f (if (fx>= s-slot 0) 1 0)
+                                  (if cal (mcone-calibrator-state-ewma-bps cal) -1)
+                                  (if cal (symbol->string (mcone-calibrator-regime cal)) "disabled")
+                                  1))))))
           (let* ((rc     (mcone-spec-search-outcome-rc out))
                  (r-exec (mcone-spec-search-outcome-rounds-executed out))
                  (r-cert (mcone-spec-search-outcome-certified-rounds out))
@@ -206,6 +224,11 @@
             (hash-put-alist! meta `(("admitted" . ,ok?) ("speculative_multi_root" . #t)
                                     ("stream_continue" . ,cont?) ("contiguous_turn" . ,contig?)
                                     ("entry_restore_blits" . ,eblit) ("stream_turns" . ,st-turns)
+                                    ("neural_spine_active" . ,(mcone-neural-spine-handle? nsh))
+                                    ("neural_spine_proposals" . ,(if (mcone-neural-spine-handle? nsh) (mcone-neural-spine-handle-proposals nsh) 0))
+                                    ("neural_spine_prefetch_hits" . ,(if (mcone-neural-spine-handle? nsh) (mcone-neural-spine-handle-prefetch-hits nsh) 0))
+                                    ("neural_spine_max_depth" . ,(if (mcone-neural-spine-handle? nsh) (mcone-neural-spine-handle-max-depth-proposed nsh) 0))
+                                    ("neural_spine_draft_ms" . ,(if (mcone-neural-spine-handle? nsh) (mcone-neural-spine-handle-draft-ms-total nsh) 0.0))
                                     ("calibrator_ewma_bps" . ,cal-ewma) ("calibrator_regime" . ,cal-reg)
                                     ("warm_entry" . ,warm?) ("lazy_checkpoint" . ,lcp?)
                                     ("prewarm_compaction" . ,prew?) ("prewarmed_pso_count" . ,pw-cnt)

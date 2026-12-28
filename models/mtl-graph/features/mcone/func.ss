@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "../../func.ss"
         "./types.ss"
-        "./draft.ss")
+        "./draft.ss"
+        "./spine.ss")
 
 (export
   make-mcone-draft-cache
@@ -83,32 +84,12 @@
 ;; Pure functional root selection using stdlib `for/fold` + `memv`.
 (def (mcone-score-best-root (root-toks : :list) (root-vals : :list)
                             cout vout (rhist : :list)
-                            (gamma : :flonum) (rpen : :flonum)) => :fixnum
-  (let ((vrv (list->vector root-vals)))
-    (cdr (for/fold (best (cons -1.0e30 0)) ((rt (in-list root-toks)) (r (in-range (length root-toks))))
-           (let* ((pt (s32vector-ref cout r))
-                  (pv (f32vector-ref vout r))
-                  (rh (fx+ (if (memv rt rhist) 1 0) (if (memv pt rhist) 1 0)))
-                  (sc (fl- (fl+ (vector-ref vrv r) (fl* gamma pv))
-                           (fl* rpen (exact->inexact rh)))))
-             (if (fl> sc (car best)) (cons sc r) best))))))
-
-;; Pairwise cross-tree ancestor bitmask isolation verifier (`0` = fully isolated).
-;; Reuses caller-provided workspace `sm-buf` (`0` per-round allocations) when sized.
-(def (%verify-cross-tree-bits (am-v : :u64vector) (root-of : :s32vector)
-                              (k-use : :fixnum) (tot : :fixnum)
-                              (sm-buf #f)) => :fixnum
-  (let ((sm (if (and (u64vector? sm-buf) (fx>= (u64vector-length sm-buf) k-use))
-              (begin (for ((r (in-range k-use))) (u64vector-set! sm-buf r 0)) sm-buf)
-              (make-u64vector k-use 0))))
-    (for ((i (in-range tot)))
-      (let ((r (s32vector-ref root-of i)))
-        (when (and (fx>= r 0) (fx< r k-use))
-          (u64vector-set! sm r (bitwise-ior (u64vector-ref sm r) (u64vector-ref am-v i))))))
-    (for/fold (acc 0) ((r1 (in-range k-use)))
-      (let ((m1 (u64vector-ref sm r1)))
-        (for/fold (acc2 acc) ((r2 (in-range (fx+ r1 1) k-use)))
-          (if (zero? (bitwise-and m1 (u64vector-ref sm r2))) acc2 (fx+ acc2 1)))))))
+                            (gamma : :flonum) (rpen : :flonum)
+                            root-indices: (ridxs #f)) => :fixnum
+  (let ((idxs (if (and (list? ridxs) (fx= (length ridxs) (length root-toks)))
+                ridxs
+                (iota (length root-toks)))))
+    (mcone-score-best-root-at-indices root-toks root-vals idxs cout vout rhist gamma rpen)))
 
 ;; Build a balanced Multi-Root Depth-2 Speculative `EMUU-KV` `1120B` forest plan.
 (def (mcone-build-depth2-plan
@@ -139,7 +120,7 @@
             (s32vector-set! toks-v ci ct) (s32vector-set! pars-v ci r)
             (u32vector-set! dp-v   ci 1)  (u64vector-set! am-v   ci (bitwise-ior rm cm))
             (s32vector-set! rof ci r)))
-        (let ((xb (%verify-cross-tree-bits am-v rof nr tot opt-sm)))
+        (let ((xb (mcone-verify-cross-tree-bits am-v rof nr tot opt-sm)))
           (set! (emmu-kv-tree-state-eff-n st) tot)
           (set! (emmu-kv-tree-state-is-chain? st) #f)
           (set! (emmu-kv-tree-state-spine-len st) pre-pos)
@@ -153,12 +134,14 @@
        dcache (pre-pos : :fixnum) (max-seq : :fixnum) (is-recurrent? : :boolean)
        policy: (policy :~ object? := MconeAdaptiveTreePolicy.)
        round-idx: (ri : :fixnum := 0) child-draft-fn: (child-fn #f)
+       spine-draft-fn: (spine-fn #f)
        reuse-st: (opt-st #f) rof-buf: (opt-rof #f) sm-buf: (opt-sm #f))
   (let* ((cap       (mcone-policy-slot-cap policy is-recurrent?))
          (dcap      (fxmin (mcone-policy-depth-cap policy is-recurrent?)
                            (as-fixnum-or (.@ policy max-spec-depth) 4)))
          (nr        (length root-toks))
          (adaptive? (and (.@ policy adaptive-tree?) (not (procedure? child-fn)) #t))
+         (lead?     (and (.@ policy leading-spine?) #t))
          (dpol      (if (object? (.@ policy draft-policy)) (.@ policy draft-policy) MconeDraftPredictorPolicy.))
          (deep-thr  (as-flonum-or (.@ policy deep-margin-thresh) 2.5))
          (fan-thr   (as-flonum-or (.@ policy fanout-margin-thresh) 1.2)))
@@ -175,13 +158,21 @@
                        opt-rof (make-s32vector cap 0)))
              (r0     (car root-toks))
              (fb     (cadr root-toks))
-             (chain  (if (and adaptive? (mcone-draft-state? dcache) (fx>= dcap 3))
-                       (mcone-draft-propose-chain dcache ctx-p2 ctx-p1 r0 (fx- dcap 1) policy: dpol)
+             (ext-ch (if (and (procedure? spine-fn) (fx>= dcap 2))
+                       (let ((raw (spine-fn r0 (fx- dcap 1) ctx-p2 ctx-p1 margin)))
+                         (if (and (list? raw) (pair? raw) (all-nonneg-fixnums? raw))
+                           (take-up-to raw (fx- dcap 1)) '()))
                        '()))
+             (chain  (cond
+                      ((pair? ext-ch) ext-ch)
+                      ((and adaptive? (mcone-draft-state? dcache) (fx>= dcap 3))
+                       (mcone-draft-propose-chain dcache ctx-p2 ctx-p1 r0 (fx- dcap 1) policy: dpol))
+                      (else '())))
              (fan2   (if (and adaptive? (mcone-draft-state? dcache))
                        (mcone-draft-propose-fanout dcache ctx-p2 ctx-p1 r0 fb policy: dpol)
                        '()))
-             (deep?  (and adaptive? (fl>= margin deep-thr) (fx>= (length chain) 2)))
+             (deep?  (or (and (pair? ext-ch) (fx>= (length ext-ch) 1))
+                         (and adaptive? (fl>= margin deep-thr) (fx>= (length chain) 2))))
              (fan?   (and adaptive? (not deep?) (fl>= margin fan-thr) (fx>= (length fan2) 2))))
         (if (not (or deep? fan?))
           (let* ((k-use (fxmin nr (quotient cap 2)))
@@ -189,74 +180,86 @@
                  (rvs   (take-up-to root-vals k-use))
                  (cts   (mcone-resolve-spec-children ri rts rvs dcache child-fn
                                                      ctx-p2: ctx-p2 ctx-p1: ctx-p1)))
-            (let-values (((ok? st2 tot xb)
-                          (mcone-build-depth2-plan
-                            rts cts pre-pos max-seq is-recurrent?
-                            policy: policy reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)))
-              (values ok?
-                      (and ok?
-                           (make-mcone-adaptive-tree-plan
-                             st2 k-use 2 1 tot xb 'balanced-depth2 rts
-                             (emmu-kv-tree-state-eff-tokens st2)
-                             (emmu-kv-tree-state-eff-parents st2))))))
-          (let* ((chain-len (if deep? (fxmin (length chain) (fx- cap 2)) 0))
-                 (k-use     (if deep?
-                              (fxmin nr (fxmax 2 (fx- cap chain-len)))
-                              (fxmin nr (fxmax 2 (fx- cap 2)))))
-                 (rts       (take-up-to root-toks k-use))
-                 (idx       k-use) (p-depth 1) (p-fan 1)
-                 (mtag      (if deep? 'adaptive-deep-spine 'adaptive-fanout))
-                 (add-node! (lambda (tok par root-i)
-                              (let ((d (fx+ (u32vector-ref dp-v par) 1))
-                                    (m (bitwise-ior (u64vector-ref am-v par) (arithmetic-shift 1 idx))))
-                                (s32vector-set! toks-v idx tok) (s32vector-set! pars-v idx par)
-                                (u32vector-set! dp-v   idx d)   (u64vector-set! am-v   idx m)
-                                (s32vector-set! rof    idx root-i)
-                                (let ((cur idx)) (set! idx (fx+ idx 1)) cur)))))
-            (for ((rt (in-list rts)) (r (in-range k-use)))
-              (s32vector-set! toks-v r rt) (s32vector-set! pars-v r -1)
-              (u32vector-set! dp-v   r 0)  (u64vector-set! am-v   r (arithmetic-shift 1 r))
-              (s32vector-set! rof    r r))
-            (if deep?
-              (begin
-                (let lp ((ds (take-up-to chain chain-len)) (par 0))
-                  (when (and (pair? ds) (fx< idx cap))
-                    (let ((ni (add-node! (car ds) par 0)))
-                      (set! p-depth (fx+ p-depth 1))
-                      (lp (cdr ds) ni))))
-                (for ((r (in-range 1 k-use)))
-                  (when (fx< idx cap)
-                    (add-node! (mcone-draft-cache-predict dcache (list-ref rts r) fb) r r))))
-              (begin
-                (set! p-depth 2) (set! p-fan 2)
-                (let ((c0 (add-node! (car fan2) 0 0)) (_c1 (add-node! (cadr fan2) 0 0)))
-                  (when (and (fx< idx cap) (mcone-draft-state? dcache))
-                    (let-values (((g1 gsrc) (mcone-draft-predict-next dcache ctx-p1 r0 (car fan2) policy: dpol)))
-                      (when (and (not (eq? gsrc 'none)) (fx>= g1 0))
-                        (add-node! g1 c0 0) (set! p-depth 3))))
+            (if lead?
+              (mcone-build-leading-spine-depth2-plan
+                rts cts pre-pos max-seq is-recurrent?
+                policy: policy reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)
+              (let-values (((ok? st2 tot xb)
+                            (mcone-build-depth2-plan
+                              rts cts pre-pos max-seq is-recurrent?
+                              policy: policy reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)))
+                (values ok?
+                        (and ok?
+                             (make-mcone-adaptive-tree-plan
+                               st2 k-use 2 1 tot xb 'balanced-depth2 rts (iota k-use)
+                               (emmu-kv-tree-state-eff-tokens st2)
+                               (emmu-kv-tree-state-eff-parents st2)))))))
+          (if lead?
+            (mcone-build-leading-spine-adaptive-plan
+              root-toks chain fan2 deep? ctx-p1 fb dcache pre-pos max-seq is-recurrent? cap dpol
+              reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)
+            (let* ((chain-len (if deep? (fxmin (length chain) (fx- cap 2)) 0))
+                   (k-use     (if deep?
+                                (fxmin nr (fxmax 2 (fx- cap chain-len)))
+                                (fxmin nr (fxmax 2 (fx- cap 2)))))
+                   (rts       (take-up-to root-toks k-use))
+                   (idx       k-use) (p-depth 1) (p-fan 1)
+                   (mtag      (if deep? 'adaptive-deep-spine 'adaptive-fanout))
+                   (add-node! (lambda (tok par root-i)
+                                (let ((d (fx+ (u32vector-ref dp-v par) 1))
+                                      (m (bitwise-ior (u64vector-ref am-v par) (arithmetic-shift 1 idx))))
+                                  (s32vector-set! toks-v idx tok) (s32vector-set! pars-v idx par)
+                                  (u32vector-set! dp-v   idx d)   (u64vector-set! am-v   idx m)
+                                  (s32vector-set! rof    idx root-i)
+                                  (let ((cur idx)) (set! idx (fx+ idx 1)) cur)))))
+              (for ((rt (in-list rts)) (r (in-range k-use)))
+                (s32vector-set! toks-v r rt) (s32vector-set! pars-v r -1)
+                (u32vector-set! dp-v   r 0)  (u64vector-set! am-v   r (arithmetic-shift 1 r))
+                (s32vector-set! rof    r r))
+              (if deep?
+                (begin
+                  (let lp ((ds (take-up-to chain chain-len)) (par 0))
+                    (when (and (pair? ds) (fx< idx cap))
+                      (let ((ni (add-node! (car ds) par 0)))
+                        (set! p-depth (fx+ p-depth 1))
+                        (lp (cdr ds) ni))))
                   (for ((r (in-range 1 k-use)))
                     (when (fx< idx cap)
-                      (add-node! (mcone-draft-cache-predict dcache (list-ref rts r) fb) r r))))))
-            (let ((xb (%verify-cross-tree-bits am-v rof k-use idx opt-sm)))
-              (set! (emmu-kv-tree-state-eff-n st) idx)
-              (set! (emmu-kv-tree-state-is-chain? st) #f)
-              (set! (emmu-kv-tree-state-spine-len st) pre-pos)
-              (emmu-kv-pack-plan-u8! st pre-pos 0)
-              (values (fx= xb 0)
-                      (and (fx= xb 0)
-                           (make-mcone-adaptive-tree-plan
-                             st k-use p-depth p-fan idx xb mtag rts toks-v pars-v))))))))))
+                      (add-node! (mcone-draft-cache-predict dcache (list-ref rts r) fb) r r))))
+                (begin
+                  (set! p-depth 2) (set! p-fan 2)
+                  (let ((c0 (add-node! (car fan2) 0 0)) (_c1 (add-node! (cadr fan2) 0 0)))
+                    (when (and (fx< idx cap) (mcone-draft-state? dcache))
+                      (let-values (((g1 gsrc) (mcone-draft-predict-next dcache ctx-p1 r0 (car fan2) policy: dpol)))
+                        (when (and (not (eq? gsrc 'none)) (fx>= g1 0))
+                          (add-node! g1 c0 0) (set! p-depth 3))))
+                    (for ((r (in-range 1 k-use)))
+                      (when (fx< idx cap)
+                        (add-node! (mcone-draft-cache-predict dcache (list-ref rts r) fb) r r))))))
+              (let ((xb (mcone-verify-cross-tree-bits am-v rof k-use idx opt-sm)))
+                (set! (emmu-kv-tree-state-eff-n st) idx)
+                (set! (emmu-kv-tree-state-is-chain? st) #f)
+                (set! (emmu-kv-tree-state-spine-len st) pre-pos)
+                (emmu-kv-pack-plan-u8! st pre-pos 0)
+                (values (fx= xb 0)
+                        (and (fx= xb 0)
+                             (make-mcone-adaptive-tree-plan
+                               st k-use p-depth p-fan idx xb mtag rts (iota k-use) toks-v pars-v)))))))))))
 
 ;; Exact lossless prefix verification on any adaptive tree:
 ;; walks strictly monotonic descendants `c > cur` where `parent[c] == cur` and
-;; `tok[c] == cout[cur]`. Returns `(values acc-path promoted-toks leaf-idx next-tok)`.
+;; `tok[c] == cout[cur]`, starting at `win-slot = list-ref root-indices win-root-idx`.
 (def (mcone-verify-winning-subtree-prefix
        (plan : mcone-adaptive-tree-plan) (win-root-idx : :fixnum) (cout : :s32vector))
-  (let ((toks-v (mcone-adaptive-tree-plan-node-tokens plan))
-        (pars-v (mcone-adaptive-tree-plan-node-parents plan))
-        (tot    (mcone-adaptive-tree-plan-total-nodes plan)))
-    (let lp ((cur win-root-idx) (acc (list win-root-idx))
-             (ptoks (list (s32vector-ref toks-v win-root-idx))))
+  (let* ((toks-v (mcone-adaptive-tree-plan-node-tokens plan))
+         (pars-v (mcone-adaptive-tree-plan-node-parents plan))
+         (tot    (mcone-adaptive-tree-plan-total-nodes plan))
+         (ridxs  (mcone-adaptive-tree-plan-root-indices plan))
+         (wslot  (if (and (list? ridxs) (fx>= win-root-idx 0) (fx< win-root-idx (length ridxs)))
+                   (list-ref ridxs win-root-idx)
+                   win-root-idx)))
+    (let lp ((cur wslot) (acc (list wslot))
+             (ptoks (list (s32vector-ref toks-v wslot))))
       (let ((want (s32vector-ref cout cur)))
         (let find-child ((c (fx+ cur 1)))
           (cond
@@ -268,6 +271,8 @@
            (else (find-child (fx+ c 1)))))))))
 
 ;; Generalized monotonic promotion planning for any verified `acc-path` (`n_acc in [1 .. D]`).
+;; Zero-compaction gate (`MconeLeadingSpineZeroCompactionSoundness.lean`):
+;; `needs-compact? = #f` iff `acc-path == (0, 1, ..., n_acc - 1)`.
 (def (mcone-prepare-adaptive-promotion!
        (st : emmu-kv-tree-state) (acc-path : :list) (pre-pos : :fixnum))
   (let ((effn  (emmu-kv-tree-state-eff-n st))
@@ -280,7 +285,7 @@
             (begin
               (set! (emmu-kv-tree-state-spine-len st) (fx+ pre-pos n-acc))
               (emmu-kv-pack-plan-u8! st pre-pos n-acc)
-              (values #t n-acc (or ncmp? (fx> n-acc 1))))
+              (values #t n-acc ncmp?))
             (let ((nid (car xs)))
               (if (or (not (fixnum? nid)) (fx<= nid prev) (fx>= nid effn))
                 (values #f 0 #f)

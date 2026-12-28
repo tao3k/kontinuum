@@ -23,6 +23,7 @@
   MconeCalibratorPolicy.
   MconeAdaptiveTreePolicy.
   MconeStreamPolicy.
+  MconeNeuralSpinePolicy.
   MconeFeatureContract
   (struct-out mcone-depth2-eval-outcome)
   (struct-out mcone-spec-search-outcome)
@@ -71,11 +72,14 @@
   lazy-checkpoint?:     #t
   prewarm-compaction?:  #t
   use-fast-topk?:       #t
-  gdn-slot-cap:         8
-  attn-slot-cap:        16
-  gdn-depth-cap:        4
-  attn-depth-cap:       6
-  cert-mask:            #xFF
+  gdn-slot-cap:           8
+  attn-slot-cap:          16
+  gdn-depth-cap:          4
+  attn-depth-cap:         6
+  neural-spine?:          #f
+  gdn-neural-depth-cap:   7
+  attn-neural-depth-cap:  12
+  cert-mask:              #xFF
   genesis-digest:       "mcone-spec-multi-root-genesis-v1")
 
 (.def (MconeZeroSeedPolicy. self [MconeSearchPolicyBase.])
@@ -86,32 +90,49 @@
   genesis-digest:       "mcone-zero-seed-genesis-v1")
 
 (.def (MconeSpeculativeDepth2Policy. self [MconeSearchPolicyBase.])
-  policy-id:            'mcone-speculative-depth2
-  root-width:           4
-  adaptive-tree?:       #f
-  deep-margin-thresh:   2.5
-  fanout-margin-thresh: 1.2
-  max-spec-depth:       2
-  lazy-checkpoint?:     #t
-  prewarm-compaction?:  #t
-  draft-policy:         MconeDraftPredictorPolicy.)
+  policy-id:                'mcone-speculative-depth2
+  root-width:               4
+  adaptive-tree?:           #f
+  leading-spine?:           #f
+  harvest-multi-row-topk?:  #f
+  deep-margin-thresh:       2.5
+  fanout-margin-thresh:     1.2
+  max-spec-depth:           2
+  lazy-checkpoint?:         #t
+  prewarm-compaction?:      #t
+  draft-policy:             MconeDraftPredictorPolicy.)
 
 (.def (MconeAdaptiveTreePolicy. self [MconeSpeculativeDepth2Policy.])
-  policy-id:            'mcone-adaptive-tree
-  root-width:           4
-  adaptive-tree?:       #t
-  deep-margin-thresh:   2.5
-  fanout-margin-thresh: 1.2
-  max-spec-depth:       4
-  use-fast-topk?:       #t
-  draft-policy:         MconeDraftPredictorPolicy.
-  calibrator-policy:    MconeCalibratorPolicy.)
+  policy-id:                'mcone-adaptive-tree
+  root-width:               4
+  adaptive-tree?:           #t
+  leading-spine?:           #t
+  harvest-multi-row-topk?:  #t
+  deep-margin-thresh:       2.5
+  fanout-margin-thresh:     1.2
+  max-spec-depth:           4
+  use-fast-topk?:           #t
+  draft-policy:             MconeDraftPredictorPolicy.
+  calibrator-policy:        MconeCalibratorPolicy.)
 
 (.def (MconeStreamPolicy. self [MconeAdaptiveTreePolicy.])
   policy-id:            'mcone-contiguous-stream
   contiguous-stream?:   #t
   history-window:       64
   calibrator-policy:    MconeCalibratorPolicy.)
+
+(.def (MconeNeuralSpinePolicy. self [MconeStreamPolicy.])
+  policy-id:            'mcone-neural-spine
+  neural-spine?:        #t
+  leading-spine?:       #t
+  max-spec-depth:       7
+  high-p1-bps:          7500
+  mid-p1-bps:           5000
+  high-margin-bps:      3000
+  mid-margin-bps:       1500
+  min-ewma-expand-bps:  3500
+  dflash-block-size:    8
+  dflash-max-frspec-k:  8192)
 
 ;; ============================================================================
 ;; 2. Typed Result & Workspace Structures
@@ -126,6 +147,7 @@
    (cross-bits     : :fixnum)
    (mode-tag       : :symbol)
    (root-tokens    : :list)
+   (root-indices   : :list)
    (node-tokens    : :s32vector)
    (node-parents   : :s32vector))
   final: #t)
@@ -213,7 +235,15 @@
   (:- (if is-recurrent? (.@ policy gdn-slot-cap) (.@ policy attn-slot-cap)) :fixnum))
 
 (def (mcone-policy-depth-cap (policy :~ object?) (is-recurrent? : :boolean)) => :fixnum
-  (:- (if is-recurrent? (.@ policy gdn-depth-cap) (.@ policy attn-depth-cap)) :fixnum))
+  (let ((ns? (and (.slot? policy 'neural-spine?) (.@ policy neural-spine?) #t)))
+    (:- (if is-recurrent?
+          (if (and ns? (.slot? policy 'gdn-neural-depth-cap))
+            (.@ policy gdn-neural-depth-cap)
+            (.@ policy gdn-depth-cap))
+          (if (and ns? (.slot? policy 'attn-neural-depth-cap))
+            (.@ policy attn-neural-depth-cap)
+            (.@ policy attn-depth-cap)))
+        :fixnum)))
 
 (def (mcone-policy-valid? (policy :~ object?)) => :boolean
   (and (object? policy)
@@ -225,7 +255,9 @@
        (fx>= (:- (.@ policy rounds) :fixnum) 1)
        (fx<= (:- (.@ policy max-repulsions) :fixnum) 2)
        (fx=  (:- (.@ policy gdn-slot-cap) :fixnum) 8)
-       (fx=  (:- (.@ policy attn-slot-cap) :fixnum) 16)))
+       (fx=  (:- (.@ policy attn-slot-cap) :fixnum) 16)
+       (fx<  (:- (.@ policy gdn-neural-depth-cap) :fixnum) 8)
+       (fx<  (:- (.@ policy attn-neural-depth-cap) :fixnum) 16)))
 
 (for-each force-object
           (list MconeDraftPredictorPolicy.
@@ -234,7 +266,8 @@
                 MconeZeroSeedPolicy.
                 MconeSpeculativeDepth2Policy.
                 MconeAdaptiveTreePolicy.
-                MconeStreamPolicy.))
+                MconeStreamPolicy.
+                MconeNeuralSpinePolicy.))
 
 (def (mcone-types-sealed?) => :boolean
   (and (object? MconeDraftPredictorPolicy.)
@@ -243,4 +276,5 @@
        (mcone-policy-valid? MconeZeroSeedPolicy.)
        (mcone-policy-valid? MconeSpeculativeDepth2Policy.)
        (mcone-policy-valid? MconeAdaptiveTreePolicy.)
-       (mcone-policy-valid? MconeStreamPolicy.)))
+       (mcone-policy-valid? MconeStreamPolicy.)
+       (mcone-policy-valid? MconeNeuralSpinePolicy.)))

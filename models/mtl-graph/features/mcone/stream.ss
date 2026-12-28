@@ -19,11 +19,13 @@
         "./types.ss"
         "./draft.ss"
         "./calibrator.ss"
+        "./neural-spine.ss"
         "./objects.ss")
 
 (export
   (struct-out mcone-stream-state)
   new-mcone-stream-state
+  mcone-stream-attach-neural-spine!
   mcone-stream-reset!
   mcone-stream-contiguous?
   mcone-stream-run-turn!
@@ -46,12 +48,14 @@
    (total-spec-misses     : :fixnum)
    (entry-restore-blits   : :fixnum)
    (cross-turn-seed-waves : :fixnum)
+   (neural-spine          : :t)
    (policy                : :t))
   final: #t)
 
 (def (new-mcone-stream-state
        policy: (policy :~ object? := MconeStreamPolicy.)
-       seed-tokens: (seed-toks : :list := '()))
+       seed-tokens: (seed-toks : :list := '())
+       neural-spine: (nspine #f))
   => mcone-stream-state
   (let* ((dpol (if (object? (.@ policy draft-policy)) (.@ policy draft-policy) MconeDraftPredictorPolicy.))
          (cpol (if (object? (.@ policy calibrator-policy)) (.@ policy calibrator-policy) MconeCalibratorPolicy.))
@@ -63,7 +67,11 @@
     (when (pair? seed-toks)
       (mcone-draft-seed-tokens! d seed-toks policy: dpol))
     (make-mcone-stream-state
-      d cal (tail-up-to seed-toks hw) #f -1 -1 gdig 0 0 0 0 0 0 0 policy)))
+      d cal (tail-up-to seed-toks hw) #f -1 -1 gdig 0 0 0 0 0 0 0 nspine policy)))
+
+(def (mcone-stream-attach-neural-spine! (st : mcone-stream-state) nspine)
+  (set! (mcone-stream-state-neural-spine st) nspine)
+  st)
 
 (def (mcone-stream-reset! (st : mcone-stream-state) seed-tokens: (seed-toks : :list := '()))
   (let* ((pol  (mcone-stream-state-policy st))
@@ -138,13 +146,19 @@
       (mcone-draft-seed-tokens! d extra-seeds policy: dpol)
       (set! (mcone-stream-state-rolling-history st)
             (tail-up-to (append (mcone-stream-state-rolling-history st) extra-seeds) hw)))
-    (let* ((out (mcone-run-speculative-multi-root-search!
+    (let* ((nsh (mcone-stream-state-neural-spine st))
+           (sfn (and (mcone-neural-spine-handle? nsh)
+                     (mcone-neural-spine-propose-fn nsh calibrator: cal policy: turn-pol)))
+           (cfn (and (mcone-neural-spine-handle? nsh)
+                     (mcone-neural-spine-commit-fn nsh)))
+           (out (mcone-run-speculative-multi-root-search!
                   sess slot-arg unified-floor
                   policy: turn-pol exclude-toks: excl
                   seed-tokens: (tail-up-to (mcone-stream-state-rolling-history st) 2)
                   initial-frontier: init-fr
                   draft-cache: d calibrator: cal frontier-out: fout
                   skip-draft-seed?: #t
+                  spine-draft-fn: sfn on-commit-fn: cfn
                   basin-trigger-fn: basin-fn))
            (ok? (and (fx= (mcone-spec-search-outcome-rc out) 0)
                      (not (mcone-spec-search-outcome-rolled-back? out)))))
@@ -189,4 +203,8 @@
         ("entry_restore_blits"   (mcone-stream-state-entry-restore-blits st))
         ("cross_turn_seed_waves" (mcone-stream-state-cross-turn-seed-waves st))
         ("calibrator"            (mcone-calibrator-stats (mcone-stream-state-calibrator st)))
-        ("draft"                 (mcone-draft-stats (mcone-stream-state-draft-state st)))))
+        ("draft"                 (mcone-draft-stats (mcone-stream-state-draft-state st)))
+        ("neural_spine"          (let ((nsh (mcone-stream-state-neural-spine st)))
+                                   (if (mcone-neural-spine-handle? nsh)
+                                     (mcone-neural-spine-stats nsh)
+                                     (hash ("active" #f)))))))

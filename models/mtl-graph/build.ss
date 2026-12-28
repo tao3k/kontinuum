@@ -19,6 +19,8 @@
         "features/mcone/draft"
         "features/mcone/scratch"
         "features/mcone/calibrator"
+        "features/mcone/spine"
+        "features/mcone/neural-spine"
         "features/mcone/func"
         "features/mcone/objects"
         "features/mcone/stream"

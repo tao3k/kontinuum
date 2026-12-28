@@ -10,6 +10,8 @@
         "./draft.ss"
         "./scratch.ss"
         "./calibrator.ss"
+        "./spine.ss"
+        "./neural-spine.ss"
         "./func.ss"
         "./objects.ss"
         "./stream.ss")
@@ -19,6 +21,8 @@
         (import: "./draft.ss")
         (import: "./scratch.ss")
         (import: "./calibrator.ss")
+        (import: "./spine.ss")
+        (import: "./neural-spine.ss")
         (import: "./func.ss")
         (import: "./objects.ss")
         (import: "./stream.ss"))

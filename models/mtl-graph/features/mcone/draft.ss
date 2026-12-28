@@ -19,6 +19,7 @@
   new-mcone-draft-state
   mcone-draft-seed-tokens!
   mcone-draft-learn-transition!
+  mcone-draft-learn-secondary!
   mcone-draft-learn-wave!
   mcone-draft-predict-next
   mcone-draft-propose-chain
@@ -59,6 +60,16 @@
       (hash-put! (mcone-draft-state-tris ds) (cons p1 tok) nxt))
     (when (and (.@ dpol enable-4gram?) (fx>= p2 0) (fx>= p1 0))
       (hash-put! (mcone-draft-state-quads ds) (list p2 p1 tok) nxt)))
+  ds)
+
+;; Record a distinct secondary candidate (`sec-tok != primary`) into the bigram
+;; fan-out table without displacing the primary transition.
+(def (mcone-draft-learn-secondary!
+       (ds : mcone-draft-state) (tok : :fixnum) (sec-tok : :fixnum))
+  (when (and (fx>= tok 0) (fx>= sec-tok 0))
+    (let ((prev-bi (hash-get (mcone-draft-state-bis ds) tok)))
+      (when (and (pair? prev-bi) (fixnum? (car prev-bi)) (not (fx= (car prev-bi) sec-tok)))
+        (hash-put! (mcone-draft-state-bis ds) tok (cons (car prev-bi) sec-tok)))))
   ds)
 
 ;; Zero-GPU prompt/history suffix seeding (`0` GPU waves, `0` oracle tokens).

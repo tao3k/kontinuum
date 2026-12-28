@@ -168,13 +168,14 @@
             (check p3 => 301)))))
 
     (test-case "entropy-adaptive-deep-spine-and-fanout-tree-verification"
-      (let ((ds (new-mcone-draft-state)))
+      (let ((ds (new-mcone-draft-state))
+            (rf-pol (.cc MconeAdaptiveTreePolicy. leading-spine?: #f)))
         (mcone-draft-seed-tokens! ds '(1 2 10 11 12 13))
-        ;; High margin (3.5 >= 2.5) -> deep-spine depth 4 inside <= 8 Hybrid-GDN slots
+        ;; High margin (3.5 >= 2.5) -> root-first deep-spine depth 4 inside <= 8 Hybrid-GDN slots
         (let-values (((ok? plan)
                       (mcone-build-adaptive-tree-plan
                         '(10 20 30 40) '(9.5 6.0 5.0 4.0) 3.5 1 2 ds 24 256 #t
-                        policy: MconeAdaptiveTreePolicy.)))
+                        policy: rf-pol)))
           (check ok? => #t)
           (check (mcone-adaptive-tree-plan-mode-tag plan) => 'adaptive-deep-spine)
           (check (mcone-adaptive-tree-plan-root-count plan) => 4)
@@ -202,7 +203,7 @@
         (let-values (((okf planf)
                       (mcone-build-adaptive-tree-plan
                         '(10 20 30 40) '(7.5 6.0 5.0 4.0) 1.5 -1 -1 ds 24 256 #t
-                        policy: MconeAdaptiveTreePolicy.)))
+                        policy: rf-pol)))
           (check okf => #t)
           (check (mcone-adaptive-tree-plan-mode-tag planf) => 'adaptive-fanout)
           (check (mcone-adaptive-tree-plan-primary-fanout planf) => 2)
@@ -213,6 +214,114 @@
               (check (length accf) => 2)
               (check ptoksf => '(10 11))
               (check nxtf => 77))))))
+
+    (test-case "leading-spine-zero-compaction-and-secondary-draft-learning"
+      (let ((ds (new-mcone-draft-state)))
+        (mcone-draft-seed-tokens! ds '(1 2 10 11 12 13))
+        ;; Default `MconeAdaptiveTreePolicy.` (`leading-spine?: #t`):
+        ;; primary spine occupies contiguous [0, 1, 2, 3], competing roots at [4, 5, 6]
+        (let-values (((ok? plan)
+                      (mcone-build-adaptive-tree-plan
+                        '(10 20 30 40) '(9.5 6.0 5.0 4.0) 3.5 1 2 ds 24 256 #t
+                        policy: MconeAdaptiveTreePolicy.)))
+          (check ok? => #t)
+          (check (mcone-adaptive-tree-plan-root-indices plan) => '(0 4 5 6))
+          (check (mcone-adaptive-tree-plan-primary-depth plan) => 4)
+          (check (mcone-adaptive-tree-plan-cross-bits plan) => 0)
+          ;; Full 4-token leading-spine hit => acc='(0 1 2 3) => ZERO compaction!
+          (let ((cout (s32vector 11 12 13 14 21 31 41 22)))
+            (let-values (((acc ptoks leaf nxt) (mcone-verify-winning-subtree-prefix plan 0 cout)))
+              (check acc => '(0 1 2 3))
+              (check ptoks => '(10 11 12 13))
+              (check leaf => 3)
+              (check nxt => 14)
+              (let-values (((pok? nacc ncmp?) (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan) acc 24)))
+                (check pok? => #t) (check nacc => 4) (check ncmp? => #f))))
+          ;; Competing root 1 (at slot 4) wins => MANDATORY compaction!
+          (let ((coutc (s32vector 99 12 13 14 22 31 41 88)))
+            (let-values (((acc ptoks leaf nxt) (mcone-verify-winning-subtree-prefix plan 1 coutc)))
+              (check (car acc) => 4)
+              (check (car ptoks) => 20)
+              (let-values (((pok? nacc ncmp?) (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan) acc 24)))
+                (check pok? => #t) (check ncmp? => #t)))))
+        ;; Balanced depth-2 leading spine: (r0, c0) at (0, 1) => `needs-compact? = #f`!
+        (let-values (((okb planb)
+                      (mcone-build-adaptive-tree-plan
+                        '(10 20 30 40) '(7.0 6.5 6.0 5.5) 0.5 1 2 ds 24 256 #t
+                        policy: MconeAdaptiveTreePolicy.)))
+          (check okb => #t)
+          (check (mcone-adaptive-tree-plan-root-indices planb) => '(0 2 3 4))
+          (check (mcone-adaptive-tree-plan-cross-bits planb) => 0)
+          (let ((coutb (s32vector 11 99 21 31 41 51 61 71)))
+            (let-values (((acc ptoks leaf nxt) (mcone-verify-winning-subtree-prefix planb 0 coutb)))
+              (check acc => '(0 1))
+              (check ptoks => '(10 11))
+              (let-values (((pok? nacc ncmp?) (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st planb) acc 24)))
+                (check pok? => #t) (check nacc => 2) (check ncmp? => #f)))))
+        ;; Pluggable `spine-draft-fn:` populates leading spine `(0 1 2 3)` even on low margin
+        (let-values (((oks plans)
+                      (mcone-build-adaptive-tree-plan
+                        '(10 20 30 40) '(7.0 6.5 6.0 5.5) 0.3 -1 -1 ds 24 256 #t
+                        policy: MconeAdaptiveTreePolicy.
+                        spine-draft-fn: (lambda (_r0 _m _p2 _p1 _mg) '(77 88 99)))))
+          (check oks => #t)
+          (check (mcone-adaptive-tree-plan-primary-depth plans) => 4)
+          (check (mcone-adaptive-tree-plan-root-indices plans) => '(0 4 5 6))
+          (check (s32vector-ref (mcone-adaptive-tree-plan-node-tokens plans) 1) => 77)
+          (check (s32vector-ref (mcone-adaptive-tree-plan-node-tokens plans) 2) => 88)
+          (check (s32vector-ref (mcone-adaptive-tree-plan-node-tokens plans) 3) => 99))
+        ;; Distinct secondary draft learning never overwrites primary
+        (mcone-draft-learn-transition! ds -1 -1 500 501)
+        (mcone-draft-learn-secondary! ds 500 501)
+        (check (mcone-draft-propose-fanout ds -1 -1 500 999) => '(501 999))
+        (mcone-draft-learn-secondary! ds 500 502)
+        (check (mcone-draft-propose-fanout ds -1 -1 500 999) => '(501 502))))
+
+    (test-case "confidence-adaptive-neural-spine-horizon-depth7-and-zero-compaction"
+      (check (mcone-policy-valid? MconeNeuralSpinePolicy.) => #t)
+      (check (mcone-policy-depth-cap MconeAdaptiveTreePolicy. #t) => 4)
+      (check (mcone-policy-depth-cap MconeNeuralSpinePolicy. #t) => 7)
+      (check (mcone-policy-depth-cap MconeNeuralSpinePolicy. #f) => 12)
+      ;; High confidence + healthy EWMA -> expands up to depth 7 on Hybrid-GDN (leaving K = 2)
+      (check (mcone-neural-spine-horizon-budget #t 8500 3200 6000 6) => 7)
+      ;; Balanced regime -> caps at depth 5 (preserving all K = 4 roots on Hybrid-GDN)
+      (check (mcone-neural-spine-horizon-budget #t 5500 1800 4000 6) => 5)
+      ;; Uncertain regime -> guards at depth <= 4
+      (check (mcone-neural-spine-horizon-budget #t 3000 900 2000 6) => 4)
+      ;; Build deep depth-7 leading-spine plan inside 8-slot Hybrid-GDN cap
+      (let ((ds (new-mcone-draft-state)))
+        (let-values (((ok? plan)
+                      (mcone-build-adaptive-tree-plan
+                        '(10 20 30 40) '(9.5 6.0 5.0 4.0) 3.5 -1 -1 ds 32 256 #t
+                        policy: MconeNeuralSpinePolicy.
+                        spine-draft-fn: (lambda (_r0 _m _p2 _p1 _mg) '(11 12 13 14 15 16)))))
+          (check ok? => #t)
+          (check (mcone-adaptive-tree-plan-primary-depth plan) => 7)
+          (check (mcone-adaptive-tree-plan-root-count plan) => 2)
+          (check (mcone-adaptive-tree-plan-root-indices plan) => '(0 7))
+          (check (mcone-adaptive-tree-plan-total-nodes plan) => 8)
+          (check (mcone-adaptive-tree-plan-cross-bits plan) => 0)
+          ;; Full 7-token leading-spine hit -> acc = '(0 1 2 3 4 5 6), needs-compact? = #f!
+          (let ((cout (s32vector 11 12 13 14 15 16 17 21)))
+            (let-values (((acc ptoks leaf nxt) (mcone-verify-winning-subtree-prefix plan 0 cout)))
+              (check acc => '(0 1 2 3 4 5 6))
+              (check ptoks => '(10 11 12 13 14 15 16))
+              (check leaf => 6)
+              (check nxt => 17)
+              (let-values (((pok? nacc ncmp?)
+                            (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan) acc 32)))
+                (check pok? => #t) (check nacc => 7) (check ncmp? => #f))))
+          ;; Native Lean 4 round certification admits 7-token commit under MconeNeuralSpinePolicy.
+          (let-values (((cok7 _m7 _d7)
+                        (mcone-certify-speculative-round
+                          0 2 2 8 #t 0 #t #f #t 0 0 0 0 0 #f 150 0 #t #t 32 7 39 0 0 "gen"
+                          policy: MconeNeuralSpinePolicy. max-prefix-depth: 7))
+                       ((cok-rej _mr _dr)
+                        (mcone-certify-speculative-round
+                          0 2 2 8 #t 0 #t #f #t 0 0 0 0 0 #f 150 0 #t #t 32 7 39 0 0 "gen"
+                          policy: MconeAdaptiveTreePolicy. max-prefix-depth: 7)))
+            (check cok7 => #t)
+            (check cok-rej => #f)))))
 
     (test-case "unboxed-threshold-pruned-topk-bit-exact-equivalence"
       (let ((vals (f32vector -3.5 1.2 4.8 4.8 9.1 2.0 9.1 7.3 -0.1 8.5 7.3 10.2 3.3))
