@@ -235,6 +235,10 @@
   (display " (G_ThinkCoT=" out) (display (.@ ab live-thinking-convergence-cot-gain) out) (display ")" out)
   (display " | Industry CoT Pathology Resolution 0-ULP  " out) (write (.@ ab live-cot-pathology-resolution-ok?) out)
   (display " (G_CotPath=" out) (display (.@ ab live-cot-pathology-resolution-gain) out) (display ")" out)
+  (display "\n  Live Progressive CEGAR Split-Merkle Cut  " out) (write (.@ ab live-progressive-cegar-cut-ok?) out)
+  (display " (G_ProgCut=" out) (display (.@ ab live-progressive-cegar-cut-gain) out) (display ")" out)
+  (display " | HTTP Bucket-3 Failover & Fused Epilogue  " out) (write (.@ ab live-http-pingpong-failover-ok?) out)
+  (display " (G_Epilogue=" out) (display (.@ ab live-http-pingpong-epilogue-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

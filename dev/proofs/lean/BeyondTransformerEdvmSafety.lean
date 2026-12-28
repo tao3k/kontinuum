@@ -55,6 +55,7 @@ import BeyondTransformerEdvm.QuiescentSuperwaveEvolutionAndHttpWeaveForestLaw
 import BeyondTransformerEdvm.ThinkingConvergenceAndEphemeralCotKvLaw
 import BeyondTransformerEdvm.UnboxedCellRegisterKernelsAndClosureFreeManifoldSoundness
 import BeyondTransformerEdvm.CotPathologyTurnBoundaryAndDeadBranchLaw
+import BeyondTransformerEdvm.ProgressiveCegarCutAndPingPongFailoverLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

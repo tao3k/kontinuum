@@ -27,10 +27,12 @@
         :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
         :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
         "./jepa-cluster-session-registry.ss"
+        "./weave-progressive-failover-ingress.ss"
         "./weave-subturn-pareto-forest-ingress.ss")
 
 (export
   (import: "./jepa-cluster-session-registry.ss")
+  (import: "./weave-progressive-failover-ingress.ss")
   (import: "./weave-subturn-pareto-forest-ingress.ss")
   jepa-cluster-ingress-request-enabled?
   probe-http-jepa-cluster-zero-gpu-ready?
@@ -114,7 +116,8 @@
     ((hash-table? (%hget req-obj "jepa_cluster_tree"))  (values 'jepa-cluster-tree (%hget req-obj "jepa_cluster_tree")))
     ((hash-table? (%hget req-obj "jepa_epoch_retract")) (values 'jepa-epoch-retract (%hget req-obj "jepa_epoch_retract")))
     ((hash-table? (%hget req-obj "jepa_weave_route"))   (values 'jepa-weave-route (%hget req-obj "jepa_weave_route")))
-    (else (weave-subturn-forest-payload req-obj))))
+    (else (let-values (((m p) (weave-subturn-forest-payload req-obj)))
+            (if m (values m p) (weave-progressive-failover-payload req-obj))))))
 
 (def (%extract-cluster-session-id req-obj pl) => :string
   (%str-or (or (%hget pl "session_id") (%hget req-obj "session_id")) "default-cluster"))
@@ -146,6 +149,7 @@
         (if (cond
               ((memq mode '(jepa-weave-route jepa-epoch-retract)) #t)
               ((weave-subturn-forest-zero-gpu-ready? mode pl) #t)
+              ((weave-progressive-failover-zero-gpu-ready? mode pl) #t)
               (else
                (let ((rt (let ((v (%hget pl "routing"))) (if (hash-table? v) v pl))))
                  (or (eq? (%hget rt "premise_refuted") #t)
@@ -158,11 +162,9 @@
           #t #f)))))
 
 (def (%tokens->text toks)
-  (if (null? toks)
-    "[]"
+  (if (null? toks) "[]"
     (let lp ((xs toks) (acc "["))
-      (if (null? (cdr xs))
-        (string-append acc (number->string (car xs)) "]")
+      (if (null? (cdr xs)) (string-append acc (number->string (car xs)) "]")
         (lp (cdr xs) (string-append acc (number->string (car xs)) ","))))))
 
 ;; Stateful Multi-Turn HTTP Cluster Ingress Executor ->
@@ -174,6 +176,8 @@
        landmark-pyramid: (pyr-opt #f) cluster-workers: (workers-opt #f)
        weave-gateway: (gw-opt #f) src-arena: (src-arena #f) endogenous-router: (rtr-opt #f)
        peer-endpoints: (peer-eps : :list := '()) tx-federation-rt: (tx-fed #f)
+       rx-federation-rt: (rx-fed #f) cut-ticket: (cut-tkt #f)
+       vq-index: (vq-idx #f) lmhead-weights: (lmh-w #f)
        forest-governor: (fg-opt #f) oestm-runtime: (oestm-opt #f) consumer-manifold: (cmf-opt #f)
        session-opt: (session-opt #f) cluster-registry: (creg-opt #f) session-arena: (arena-opt #f)
        smp-workers: (smp-w : :fixnum := 4) verify-0ulp?: (verify-0ulp? #f))
@@ -181,43 +185,28 @@
   (let-values (((mode pl) (%cluster-payload req-obj)))
     (let* ((meta (make-hash-table))
            (sid  (%extract-cluster-session-id req-obj pl))
-           (reg  (if (jepa-cluster-session-registry? creg-opt)
-                   creg-opt default-http-jepa-cluster-session-registry))
+           (reg  (if (jepa-cluster-session-registry? creg-opt) creg-opt default-http-jepa-cluster-session-registry))
            (cst  (resolve-http-jepa-cluster-session! reg sid))
            (jrt  (or (and (jepa-world-runtime? jrt-opt) jrt-opt)
-                     (and (jepa-duplex-session? session-opt)
-                          (jepa-duplex-session-jepa-rt session-opt))
+                     (and (jepa-duplex-session? session-opt) (jepa-duplex-session-jepa-rt session-opt))
                      (jepa-cluster-session-state-jepa-rt cst)))
            (cal  (or (and (online-jepa-epistemic-calibrator? cal-opt) cal-opt)
-                     (atomic-box-ref (jepa-cluster-session-state-calibrator-box cst)
-                                     (memory-order acquire))))
+                     (atomic-box-ref (jepa-cluster-session-state-calibrator-box cst) (memory-order acquire))))
            (fnc  (or (and (jepa-causal-epoch-fence? fence-opt) fence-opt)
-                     (atomic-box-ref (jepa-cluster-session-state-fence-box cst)
-                                     (memory-order acquire))))
+                     (atomic-box-ref (jepa-cluster-session-state-fence-box cst) (memory-order acquire))))
            (pyr  (or (and (jepa-landmark-pyramid? pyr-opt) pyr-opt)
-                     (atomic-box-ref (jepa-cluster-session-state-pyramid-box cst)
-                                     (memory-order acquire))))
-           (workers (cond
-                      ((and (list? workers-opt) (pair? workers-opt)) workers-opt)
-                      ((list? workers-opt)
-                       (let ((mw (atomic-box-ref (jepa-cluster-session-state-workers-box cst)
-                                                 (memory-order acquire))))
-                         (if (and (list? mw) (pair? mw)) mw '())))
-                      (else
-                       (let ((mw (atomic-box-ref (jepa-cluster-session-state-workers-box cst)
-                                                 (memory-order acquire))))
-                         (if (list? mw) mw '())))))
+                     (atomic-box-ref (jepa-cluster-session-state-pyramid-box cst) (memory-order acquire))))
+           (workers (let ((mw (atomic-box-ref (jepa-cluster-session-state-workers-box cst) (memory-order acquire))))
+                      (cond ((and (list? workers-opt) (pair? workers-opt)) workers-opt)
+                            ((list? mw) mw)
+                            (else '()))))
            (gw   (or (and (weave-epistemic-gateway? gw-opt) gw-opt)
-                     (atomic-box-ref (jepa-cluster-session-state-gateway-box cst)
-                                     (memory-order acquire))))
+                     (atomic-box-ref (jepa-cluster-session-state-gateway-box cst) (memory-order acquire))))
            (sarena (or (and (stree-session-arena? arena-opt) arena-opt)
-                       (atomic-box-ref (jepa-cluster-session-state-arena-box cst)
-                                       (memory-order acquire)))))
-      (atomic-fxbox-fetch-add! (jepa-cluster-session-state-turns-served cst) 1
-                               (memory-order relaxed))
+                       (atomic-box-ref (jepa-cluster-session-state-arena-box cst) (memory-order acquire)))))
+      (atomic-fxbox-fetch-add! (jepa-cluster-session-state-turns-served cst) 1 (memory-order relaxed))
       (hash-put! meta "session_id" sid)
-      (hash-put! meta "session_dred_epoch"
-                 (jepa-causal-epoch-fence-dred-epoch fnc))
+      (hash-put! meta "session_dred_epoch" (jepa-causal-epoch-fence-dred-epoch fnc))
       (case mode
         ((jepa-weave-route)
          (http-jepa-cluster-record-telemetry! 1 1)
@@ -382,6 +371,16 @@
                          tx-federation-rt: tx-fed forest-governor: fg-opt jepa-runtime: jrt
                          fence: fnc calibrator: cal landmark-pyramid: pyr
                          cluster-workers: workers oestm-runtime: oestm-opt consumer-manifold: cmf-opt)))
+           (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
+           (values txt fin wakes phys saved mOut)))
+        ((weave-progressive-cut weave-sigkill-failover)
+         (let-values (((txt fin wakes phys saved mOut)
+                       (execute-http-weave-progressive-or-failover-ingress!
+                         mode pl meta session-id: sid session-state: cst cluster-registry: reg
+                         model: model src-arena: src-arena base-seq: base-seq base-pos: base-pos
+                         peer-endpoints: peer-eps tx-federation-rt: tx-fed rx-federation-rt: rx-fed
+                         cut-ticket: cut-tkt fence: fnc cluster-workers: workers
+                         vq-index: vq-idx lmhead-weights: lmh-w)))
            (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
            (values txt fin wakes phys saved mOut)))
         (else

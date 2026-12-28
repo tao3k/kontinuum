@@ -326,6 +326,22 @@ package KontinuumBeyondTransformerEdvm {
              * superwave dispatch-cache revocation (`fivePlaneDredZombieArtifacts == 0`). */
     }
 
+    requirement <'REQ-EDVM-39'> ProgressiveCegarSplitMerkleAndFusedVocabQuotientSuperwaveReq {
+        doc /* Kontinuum's `Router.progressive-cut-failover` plane SHALL transport uncached `Split-Merkle` `EMUU-KV` and `MLA`
+             * delta slabs via progressive `CEGAR` (`BF16-MSB -> Mantissa-LSB`) bitplanes (`progressiveCegarWireBytes <= splitMerkleFullWireBytes`)
+             * escalating narrow-margin blocks fail-closed so winner flips remain identically zero (`cegarWinnerFlipFaults == 0`),
+             * and fuse `H_cond == 0` DFA span coalescing with outward-rounded `VocabQuotient` centroid bounds (`0-ULP` exact argmax,
+             * `fusedEpilogueDramBytes <= denseLmHeadDramBytes`). */
+    }
+
+    requirement <'REQ-EDVM-40'> WeaveBucket3PingPongSigkillFailoverAndTombstoneMonotonicityReq {
+        doc /* Kontinuum's `WEAVE x Server` failover plane SHALL stage complete quaternary cuts (`EMUU-KV` + arena `SSM` + canonical
+             * pre-RoPE `ingestLogPos` + right-affine `SSM` layer manifolds) into inactive `Bucket-3` Ping-Pong slots (`tornPingPongCutReads == 0`),
+             * recover `SIGKILL`-crashed streams in `< 16` tail-token replays with zero prompt re-prefill (`sigkillFailoverRePrefillTokens == 0`,
+             * `sigkillFailoverTailReplayTokens < 16`), and monotonically join recovered causal epochs against write-ahead session
+             * eviction tombstones (`tombstoneResurrectionLeaks == 0`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -531,6 +547,18 @@ package KontinuumBeyondTransformerEdvm {
         attribute fivePlaneDredZombieArtifacts : Integer;
     }
 
+    part def EdvmProgressiveCutAndPingPongFailoverContract {
+        attribute progressiveCegarWireBytes : Integer;
+        attribute splitMerkleFullWireBytes : Integer;
+        attribute cegarWinnerFlipFaults : Integer;
+        attribute fusedEpilogueDramBytes : Integer;
+        attribute denseLmHeadDramBytes : Integer;
+        attribute sigkillFailoverRePrefillTokens : Integer;
+        attribute sigkillFailoverTailReplayTokens : Integer;
+        attribute tombstoneResurrectionLeaks : Integer;
+        attribute tornPingPongCutReads : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -554,6 +582,7 @@ package KontinuumBeyondTransformerEdvm {
         in w : EdvmRouterKernelSuperwaveAndWeaveServerContract;
         in z : EdvmWeaveMigrationAndParetoForestContract;
         in v : EdvmQuiescentSuperwaveAndHttpWeaveForestContract;
+        in x : EdvmProgressiveCutAndPingPongFailoverContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -666,6 +695,13 @@ package KontinuumBeyondTransformerEdvm {
             (v.quarantinedChampionRepromotions == 0) and
             (v.httpCrossArchIsoLeaks == 0) and
             (v.httpCrossTenantForestLeaks == 0) and
-            (v.fivePlaneDredZombieArtifacts == 0);
+            (v.fivePlaneDredZombieArtifacts == 0) and
+            (x.progressiveCegarWireBytes <= x.splitMerkleFullWireBytes) and
+            (x.cegarWinnerFlipFaults == 0) and
+            (x.fusedEpilogueDramBytes <= x.denseLmHeadDramBytes) and
+            (x.sigkillFailoverRePrefillTokens == 0) and
+            (x.sigkillFailoverTailReplayTokens < 16) and
+            (x.tombstoneResurrectionLeaks == 0) and
+            (x.tornPingPongCutReads == 0);
     }
 }
