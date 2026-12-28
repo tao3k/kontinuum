@@ -85,7 +85,8 @@
 (def (%exec-exact-f32-expert-batch! (wg : :f32vector) (wu : :f32vector) (wd : :f32vector)
                                     (xbs-vec : :vector) (gate-bs : :vector) (up-bs : :vector)
                                     (act-bs : :vector) (outs-vec : :vector) (m : :fixnum)
-                                    (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)) => :void
+                                    (hdim : :fixnum) (moed : :fixnum) (act-fn : :procedure)
+                                    (opt-cell #f)) => :void
   (if (##fx= m 1)
     (let ((xb (##vector-ref xbs-vec 0))
           (gb (##vector-ref gate-bs 0))
@@ -96,7 +97,9 @@
       (matvec-offset-f32! wu 0 xb ub moed hdim)
       (act-fn gb ub ab moed)
       (matvec-offset-f32! wd 0 ab ob hdim moed))
-    (let ((cell (make-f64vector 12 0.0)))
+    (let ((cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 12))
+                  opt-cell
+                  (make-f64vector 12 0.0))))
       (matvec-offset-batch-f32! wg 0 xbs-vec gate-bs m moed hdim cell)
       (matvec-offset-batch-f32! wu 0 xbs-vec up-bs   m moed hdim cell)
       (let jlp ((j 0))
@@ -212,9 +215,10 @@
                                                      (xbs-vec : :vector) (gate-bs : :vector)
                                                      (up-bs : :vector) (act-bs : :vector)
                                                      (outs-vec : :vector) (m : :fixnum)
-                                                     (act-fn : :procedure)) => :void
+                                                     (act-fn : :procedure)
+                                                     (opt-cell #f)) => :void
   (using (st store :- physical-elastic-moe-store)
-    (%exec-exact-f32-expert-batch! wg wu wd xbs-vec gate-bs up-bs act-bs outs-vec m st.hdim st.moed act-fn))
+    (%exec-exact-f32-expert-batch! wg wu wd xbs-vec gate-bs up-bs act-bs outs-vec m st.hdim st.moed act-fn opt-cell))
   (void))
 
 (def (physical-elastic-moe-exec-readonly-group! (store : physical-elastic-moe-store)

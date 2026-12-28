@@ -23,6 +23,7 @@
         "forward-kernels"
         "model-formats"
         "batch-smp-pool"
+        "batch-gqa-attention"
         "batch-layer-major"
         "execution-engine-batch"
         "execution-engine"
