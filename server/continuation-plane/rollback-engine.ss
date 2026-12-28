@@ -28,7 +28,10 @@
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
+        :tao3k/kontinuum/runtime/inference-engine/ssm-cot-clean-checkpoint
+        :tao3k/kontinuum/server/wire/spec-prefix-admission
         :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
+        :tao3k/kontinuum/server/epistemic-plane/cot-virtual-prefix-plane
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
@@ -84,7 +87,62 @@
                    ""
                    (trim-at-stop-sequences (decode-token-list s.tok ordered) r.stop-seqs)))
            (dfa-meta (req-dfa-meta-alist r))
-           (t-rel0 (now-s)))
+           (t-rel0 (now-s))
+           (orig-seq r.seq)
+           (ssm-clean-replayed? #f))
+      ;; Turn-Boundary CoT KV Pinning (`CP-1` + `SSM-CoT-1`): MUST run BEFORE
+      ;; `reclaim-req-resources!` releases `r.seq`! Pins the completed Turn-N COW
+      ;; sequence with Turn N's `<think>` span archived/retracted (GQA/MLA) OR
+      ;; compacted via pre-`<think>` O(1) SSM clean-state snapshot + Body-only
+      ;; replay (Hybrid decoupled-SSM) so Turn N+1 hits 100% prefix with 0-ULP
+      ;; zero `<think>` bleed/taint!
+      (let ((ssm-snap (consume-req-ssm-pre-think-snapshot! r.id)))
+        (when (and (not r.disable-sharing?) r.session-id r.seq
+                   (req-thinking-governance-turn-boundary-active? r.id))
+          (let* ((now-tb (now-ms))
+                 (ttl-tb (if (and r.tool-ttl-ms (fx> r.tool-ttl-ms 0)) r.tool-ttl-ms 60000))
+                 (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1)))
+            (if (and decoupled-ssm? (not r.in-thinking?) (ssm-cot-pre-think-snapshot? ssm-snap))
+              (let* ((body-toks (let drop ((xs ordered) (k r.thinking-tokens-used))
+                                  (if (or (null? xs) (fx<= k 0)) xs (drop (cdr xs) (fx- k 1))))))
+                (let-values (((clean-seq clean-pvec replayed-n)
+                              (ssm-cot-build-clean-turn-boundary-seq!
+                                s.model r.seq r.pvec body-toks ssm-snap)))
+                  (when (and clean-seq (vector? clean-pvec))
+                    (let ((old (hash-get s.session-seqs r.session-id)))
+                      (when old
+                        (when (pinned-session-seq old)
+                          (detach-seq-block-isolated-layout! (pinned-session-seq old)))
+                        (release-pinned-entry! s old #t)))
+                    (let ((bid (emmu-seq-block-at clean-seq 0)))
+                      (when (fx>= bid 0)
+                        (radix-insert! s.radix r.phash bid now-tb)
+                        (radix-pin-ttl! s.radix r.phash now-tb ttl-tb)))
+                    (record-ssm-cot-clean-replay! replayed-n)
+                    (set! ssm-clean-replayed? #t)
+                    (hash-put! s.session-seqs r.session-id
+                               (make-hbm-pinned-session clean-seq clean-pvec r.phash
+                                                        (+ now-tb ttl-tb) r.producer-key now-tb
+                                                        (emmu-seq-block-count clean-seq)
+                                                        r.spine-hash r.gov)))))
+              (let* ((full-toks (list->vector (append (vector->list r.pvec) ordered)))
+                     (forked-tb (emmu-seq-fork r.seq)))
+                (when forked-tb
+                  (let ((old (hash-get s.session-seqs r.session-id)))
+                    (when old
+                      (when (pinned-session-seq old)
+                        (detach-seq-block-isolated-layout! (pinned-session-seq old)))
+                      (release-pinned-entry! s old #t)))
+                  (let ((bid (emmu-seq-block-at forked-tb 0)))
+                    (when (fx>= bid 0)
+                      (radix-insert! s.radix r.phash bid now-tb)
+                      (radix-pin-ttl! s.radix r.phash now-tb ttl-tb)))
+                  (req-thinking-governance-prepare-session-pin! r.id forked-tb)
+                  (hash-put! s.session-seqs r.session-id
+                             (make-hbm-pinned-session forked-tb full-toks r.phash
+                                                      (+ now-tb ttl-tb) r.producer-key now-tb
+                                                      (emmu-seq-block-count forked-tb)
+                                                      r.spine-hash r.gov))))))))
       (let ((receipt-obj
              (and r.contract
                   (let* ((used-rb? (fx> r.repairs-used 0))
@@ -136,33 +194,15 @@
                (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
                (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
                (peak-slabs (emmu-arena-peak-live-blocks s.arena)))
-          ;; Turn-Boundary CoT KV Pinning (`CP-1`): before detaching Turn N's
-          ;; governance, pin the completed Turn-N COW sequence with Turn N's
-          ;; `<think>` span retracted so Turn N+1 hits 100% prefix with 0-ULP bleed.
-          (when (and (not r.disable-sharing?) r.session-id r.seq
-                     (req-thinking-governance-turn-boundary-active? r.id))
-            (let* ((now-tb (now-ms))
-                   (ttl-tb (if (and r.tool-ttl-ms (fx> r.tool-ttl-ms 0)) r.tool-ttl-ms 60000))
-                   (full-toks (list->vector (append (vector->list r.pvec) ordered)))
-                   (forked-tb (emmu-seq-fork r.seq)))
-              (when forked-tb
-                (let ((old (hash-get s.session-seqs r.session-id)))
-                  (when old
-                    (when (pinned-session-seq old)
-                      (detach-seq-block-isolated-layout! (pinned-session-seq old)))
-                    (release-pinned-entry! s old #t)))
-                (req-thinking-governance-prepare-session-pin! r.id forked-tb)
-                (hash-put! s.session-seqs r.session-id
-                           (make-hbm-pinned-session forked-tb full-toks r.phash
-                                                    (+ now-tb ttl-tb) r.producer-key now-tb
-                                                    (emmu-seq-block-count forked-tb)
-                                                    r.spine-hash r.gov)))))
-          (let ((think-gov-meta (req-thinking-governance-receipt-alist r.id)))
-            (detach-req-thinking-governance! r.id r.seq)
+          (let ((think-gov-meta (req-thinking-governance-receipt-alist r.id))
+                (vpa-meta (spec-vpa-take-req-meta-alist! r.id)))
+            (detach-req-thinking-governance! r.id orig-seq)
             (fanout-post-emit-done! s r
               (append
                 dfa-meta
                 think-gov-meta
+                vpa-meta
+                `((ssm-cot-clean-replayed? . ,ssm-clean-replayed?))
               `((req-id . ,r.id)
                 (reason . ,reason)
                 (text . ,text)

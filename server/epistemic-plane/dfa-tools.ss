@@ -8,6 +8,7 @@
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/inference-engine/ssm-cot-clean-checkpoint
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/server/wire/http-json
@@ -389,7 +390,11 @@
              (pos-end (fx+ r.plen r.decode-step))
              (ent-mbits (logprob-entry->step-entropy-mbits lp-entry)))
         (when (fx= r.thinking-tokens-used 0)
-          (req-thinking-governance-begin-span! r.id r.seq r.plen))
+          (req-thinking-governance-begin-span! r.id r.seq r.plen)
+          (when (fx= (c-kont-model-ssm-decoupled s.model) 1)
+            (let ((snap (ssm-cot-capture-pre-think-snapshot s.model r.seq r.plen)))
+              (when (ssm-cot-pre-think-snapshot? snap)
+                (attach-req-ssm-pre-think-snapshot! r.id snap)))))
         (set! r.thinking-tokens-used (fx+ r.thinking-tokens-used 1))
         (req-thinking-governance-observe-token! r.id tok-id piece #f #f pos-end ent-mbits)
         (let* ((lossl? (req-thinking-governance-explicit-lossless? r.id))

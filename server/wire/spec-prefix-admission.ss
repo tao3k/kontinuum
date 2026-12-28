@@ -35,6 +35,11 @@
         spec-vpa-virtual-prefix-hits
         spec-vpa-body-toks-saved
         spec-vpa-skipped-think-toks
+        spec-vpa-bpe-resync-hits
+        spec-vpa-disk-spans-restored
+        spec-vpa-record-req-meta!
+        spec-vpa-take-req-meta-alist!
+        spec-vpa-set-extra-delimiter-ids!
         spec-vpa-reset-metrics!
         sweep-expired-sessions!
         admit-req!
@@ -48,6 +53,14 @@
 (def *vpa-virtual-prefix-hits* (make-atomic-fxbox 0))
 (def *vpa-body-toks-saved* (make-atomic-fxbox 0))
 (def *vpa-skipped-think-toks* (make-atomic-fxbox 0))
+(def *vpa-bpe-resync-hits* (make-atomic-fxbox 0))
+(def *vpa-disk-spans-restored* (make-atomic-fxbox 0))
+(def %vpa-req-meta-box (make-atomic-box '()))
+(def %vpa-extra-delim-ids (make-atomic-box '()))
+
+(def (spec-vpa-set-extra-delimiter-ids! (ids : :list)) => :void
+  (atomic-box-set! %vpa-extra-delim-ids ids (memory-order release))
+  (void))
 
 (def (spec-vpa-virtual-prefix-hits) => :fixnum
   (:- (atomic-fxbox-ref *vpa-virtual-prefix-hits* (memory-order acquire)) :fixnum))
@@ -58,11 +71,69 @@
 (def (spec-vpa-skipped-think-toks) => :fixnum
   (:- (atomic-fxbox-ref *vpa-skipped-think-toks* (memory-order acquire)) :fixnum))
 
+(def (spec-vpa-bpe-resync-hits) => :fixnum
+  (:- (atomic-fxbox-ref *vpa-bpe-resync-hits* (memory-order acquire)) :fixnum))
+
+(def (spec-vpa-disk-spans-restored) => :fixnum
+  (:- (atomic-fxbox-ref *vpa-disk-spans-restored* (memory-order acquire)) :fixnum))
+
+(def (spec-vpa-record-req-meta! (req-id : :string) (alist : :list)) => :void
+  (let cas-lp ()
+    (let* ((cur (atomic-box-ref %vpa-req-meta-box (memory-order acquire)))
+           (flt (let lp ((xs cur) (acc '()))
+                  (cond ((null? xs) (reverse acc))
+                        ((string=? (:- (caar xs) :string) req-id) (lp (cdr xs) acc))
+                        (else (lp (cdr xs) (cons (car xs) acc))))))
+           (nxt (cons (cons req-id alist) flt)))
+      (unless (eq? (atomic-box-compare-and-swap!
+                     %vpa-req-meta-box cur nxt (memory-order acquire-release))
+                   cur)
+        (cas-lp))))
+  (void))
+
+(def (spec-vpa-take-req-meta-alist! (req-id : :string)) => :list
+  (let ((found '()))
+    (let cas-lp ()
+      (let* ((cur (atomic-box-ref %vpa-req-meta-box (memory-order acquire)))
+             (hit #f)
+             (flt (let lp ((xs cur) (acc '()))
+                    (cond ((null? xs) (reverse acc))
+                          ((string=? (:- (caar xs) :string) req-id)
+                           (set! hit (cdar xs))
+                           (lp (cdr xs) acc))
+                          (else (lp (cdr xs) (cons (car xs) acc)))))))
+        (if (not hit)
+          (set! found '())
+          (if (eq? (atomic-box-compare-and-swap!
+                     %vpa-req-meta-box cur flt (memory-order acquire-release))
+                   cur)
+            (set! found (:- hit :list))
+            (cas-lp)))))
+    (:- found :list)))
+
 (def (spec-vpa-reset-metrics!) => :void
   (atomic-fxbox-set! *vpa-virtual-prefix-hits* 0 (memory-order release))
   (atomic-fxbox-set! *vpa-body-toks-saved* 0 (memory-order release))
   (atomic-fxbox-set! *vpa-skipped-think-toks* 0 (memory-order release))
+  (atomic-fxbox-set! *vpa-bpe-resync-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *vpa-disk-spans-restored* 0 (memory-order release))
+  (atomic-box-set! %vpa-req-meta-box '() (memory-order release))
+  (atomic-box-set! %vpa-extra-delim-ids '() (memory-order release))
   (void))
+
+(def (%collect-think-delimiter-ids tok)
+  (let ((extra (:- (atomic-box-ref %vpa-extra-delim-ids (memory-order acquire)) :list)))
+    (if (not tok)
+      extra
+      (let lp ((strs '("\n" "\n\n" " ")) (acc extra))
+        (if (null? strs)
+          (:- acc :list)
+          (let ((v (with-catch (lambda (_e) #f)
+                     (lambda () (encode-to-vector tok (car strs))))))
+            (if (and (vector? v) (fx= (vector-length v) 1))
+              (let ((id (:- (vector-ref v 0) :fixnum)))
+                (lp (cdr strs) (if (memv id acc) acc (cons id acc))))
+              (lp (cdr strs) acc))))))))
 
 (def (spec-prefix-pressure-suppressions) => :fixnum
   (:- (atomic-fxbox-ref *admit-pressure-suppressions* (memory-order acquire)) :fixnum))
@@ -160,11 +231,13 @@
              (lin-start-pos (if (and (not decoupled-ssm?) (fx> lin-best-lcp 0))
                               (model-prefix-align-pos s.model lin-best-lcp r.plen)
                               0)))
-        ;; Client-Stripped `<think>` Virtual-to-Physical Prefix Alignment (`VPA-1`):
+        ;; Client-Stripped `<think>` Virtual-to-Physical Prefix Alignment (`VPA-1` + `VPA-BPE-1`):
         ;; When a standard OpenAI/DeepSeek client strips Turn 1..K `<think>` from
-        ;; Turn K+1's messages, skip archived retracted `<think>` spans to recover
-        ;; 100% prior body KV reuse with exact RoPE monotonicity & 0-ULP zero bleed!
-        (let-values (((vpa-used? vpa-start-pos vpa-keep-blks vpa-virt-cached)
+        ;; Turn K+1's messages, skip archived retracted `<think>` spans (and admit
+        ;; RoPE-safe delimiter-absorbed BPE boundary resync) to recover 100% prior
+        ;; body KV reuse with exact RoPE monotonicity & 0-ULP zero bleed!
+        (let-values (((vpa-used? vpa-start-pos vpa-keep-blks vpa-virt-cached
+                       vpa-skipped-toks vpa-bpe-resynced? vpa-exp-spans)
                       (if (and sess-ok? (not decoupled-ssm?) (not lin-use-glob?) reused)
                         (using (ps reused :- pinned-session)
                           (let* ((play (and ps.seq (seq-block-isolated-layout ps.seq)))
@@ -173,32 +246,35 @@
                                             (:- play block-isolated-kv-layout))
                                           '())))
                             (if (null? spans)
-                              (values #f 0 0 0)
-                              (let-values (((ok? _mv mp sk le proj)
-                                            (virtual-prefix-align-skipping-retracted-spans
-                                              ps.pvec spans r.pvec s.max-seq-len)))
-                                (if (not (and ok? (vector? proj)))
-                                  (values #f 0 0 0)
-                                  (let* ((proj-len (vector-length (:- proj :vector)))
-                                         (apos (model-prefix-align-pos s.model mp proj-len))
-                                         (kblks (if (fx> apos 0)
-                                                  (model-prefix-keep-blocks s.model apos)
-                                                  0)))
-                                    (if (and (fx> apos le)
-                                             (fx> apos lin-start-pos)
-                                             (fx> kblks 0))
-                                      (let* ((sk-before (virtual-prefix-count-skipped-before spans apos))
-                                             (vcached (fxmax 0 (fx- apos sk-before))))
-                                        (set! r.pvec (:- proj :vector))
-                                        (set! r.plen proj-len)
-                                        (atomic-fxbox-fetch-add! *vpa-virtual-prefix-hits* 1 (memory-order relaxed))
-                                        (atomic-fxbox-fetch-add! *vpa-body-toks-saved*
-                                                                 (fxmax 0 (fx- vcached lcp-sess))
-                                                                 (memory-order relaxed))
-                                        (atomic-fxbox-fetch-add! *vpa-skipped-think-toks* sk (memory-order relaxed))
-                                        (values #t apos kblks vcached))
-                                      (values #f 0 0 0))))))))
-                        (values #f 0 0 0))))
+                              (values #f 0 0 0 0 #f '())
+                              (let ((delim-ids (%collect-think-delimiter-ids s.tok)))
+                                (let-values (((ok? _mv mp sk le proj resynced? espans)
+                                              (virtual-prefix-align-with-delimiter-resync
+                                                ps.pvec spans r.pvec s.max-seq-len delim-ids 4)))
+                                  (if (not (and ok? (vector? proj)))
+                                    (values #f 0 0 0 0 #f '())
+                                    (let* ((proj-len (vector-length (:- proj :vector)))
+                                           (apos (model-prefix-align-pos s.model mp proj-len))
+                                           (kblks (if (fx> apos 0)
+                                                    (model-prefix-keep-blocks s.model apos)
+                                                    0)))
+                                      (if (and (fx> apos le)
+                                               (fx> apos lin-start-pos)
+                                               (fx> kblks 0))
+                                        (let* ((sk-before (virtual-prefix-count-skipped-before espans apos))
+                                               (vcached (fxmax 0 (fx- apos sk-before))))
+                                          (set! r.pvec (:- proj :vector))
+                                          (set! r.plen proj-len)
+                                          (atomic-fxbox-fetch-add! *vpa-virtual-prefix-hits* 1 (memory-order relaxed))
+                                          (atomic-fxbox-fetch-add! *vpa-body-toks-saved*
+                                                                   (fxmax 0 (fx- vcached lcp-sess))
+                                                                   (memory-order relaxed))
+                                          (atomic-fxbox-fetch-add! *vpa-skipped-think-toks* sk (memory-order relaxed))
+                                          (when resynced?
+                                            (atomic-fxbox-fetch-add! *vpa-bpe-resync-hits* 1 (memory-order relaxed)))
+                                          (values #t apos kblks vcached sk resynced? espans))
+                                        (values #f 0 0 0 0 #f '())))))))))
+                        (values #f 0 0 0 0 #f '()))))
           (let* ((use-glob? (and (not vpa-used?) lin-use-glob?))
                  (best-lcp (if use-glob? lcp-glob lcp-sess))
                  (best-ps (if use-glob? g-spine reused))
@@ -270,6 +346,14 @@
                     (set! r.disk-restored? #t)
                     (set! r.dram-restore-ms dms)
                     (set! disk-hydrated? #t)
+                    (let* ((dlay (seq-block-isolated-layout dseq))
+                           (dspans (if (block-isolated-kv-layout? dlay)
+                                     (block-isolated-archived-think-count (:- dlay block-isolated-kv-layout))
+                                     0)))
+                      (when (fx> dspans 0)
+                        (atomic-fxbox-fetch-add! *vpa-disk-spans-restored* dspans (memory-order relaxed))
+                        (spec-vpa-record-req-meta! r.id
+                          `((vpa-disk-spans-restored . ,dspans)))))
                     (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
                     (record-disk-cartridge-hit! cached-toks)
                     (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0)
@@ -322,9 +406,23 @@
                        (set! r.seq (emmu-seq-fork-prefix ps.seq keep-blks))
                        (let ((p-lay (seq-block-isolated-layout ps.seq)))
                          (when (block-isolated-kv-layout? p-lay)
-                           (attach-seq-block-isolated-layout!
-                             r.seq
-                             (block-isolated-clone-layout (:- p-lay block-isolated-kv-layout) retract-think?: #f))))
+                           (if (and vpa-bpe-resynced? (pair? vpa-exp-spans))
+                             (let ((nlay (create-block-isolated-kv-layout 0 '() audit-view?: #f)))
+                               (for-each
+                                 (lambda (sp)
+                                   (block-isolated-begin-think-span! nlay (:- (car sp) :fixnum))
+                                   (block-isolated-close-think-span! nlay (:- (cdr sp) :fixnum))
+                                   (block-isolated-archive-think-span! nlay))
+                                 vpa-exp-spans)
+                               (attach-seq-block-isolated-layout! r.seq nlay))
+                             (attach-seq-block-isolated-layout!
+                               r.seq
+                               (block-isolated-clone-layout (:- p-lay block-isolated-kv-layout) retract-think?: #f)))))
+                       (when vpa-used?
+                         (spec-vpa-record-req-meta! r.id
+                           `((vpa-virtual-prefix-hit? . #t)
+                             (vpa-skipped-think-tokens . ,vpa-skipped-toks)
+                             (vpa-bpe-resynced? . ,vpa-bpe-resynced?))))
                        (set! r.prefill-pos start-pos)
                        (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
                        (when use-glob?

@@ -20,7 +20,8 @@
 (export
   virtual-prefix-count-skipped-before
   virtual-prefix-project-pvec
-  virtual-prefix-align-skipping-retracted-spans)
+  virtual-prefix-align-skipping-retracted-spans
+  virtual-prefix-align-with-delimiter-resync)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -119,3 +120,110 @@
                (values #t best-vi best-pi best-skipped best-last-end
                        (virtual-prefix-project-pvec phys-vec best-pi virt-vec best-vi))
                (values #f 0 0 0 0 #f)))))))))
+
+;; Helper: checks whether `tok` is in the registered delimiter-separator ID list
+;; (e.g. `\n`, `\n\n` emitted immediately after `</think>` by Qwen3/DeepSeek BPE).
+(def (%delimiter-tok? tok delim-ids)
+  (let lp ((xs delim-ids))
+    (cond
+      ((null? xs) #f)
+      ((and (fixnum? (car xs)) (fx= (:- (car xs) :fixnum) tok)) #t)
+      (else (lp (cdr xs))))))
+
+;; Helper: counts consecutive exact token matches starting at `(pi, vi)`.
+(def (%consecutive-match-run phys-vec pi plen virt-vec vi vlen)
+  (let lp ((p pi) (v vi) (run 0))
+    (if (and (fx< p plen)
+             (fx< v vlen)
+             (fx= (:- (vector-ref phys-vec p) :fixnum)
+                  (:- (vector-ref virt-vec v) :fixnum)))
+      (lp (fx+ p 1) (fx+ v 1) (fx+ run 1))
+      run)))
+
+;; RoPE-Safe Delimiter-Absorbed BPE Boundary Resync (`VPA-BPE-1`):
+;;   Matches client-stripped `virt-vec` against pinned physical `phys-vec`,
+;;   skipping every retracted `<think>` span `[s, e)` AND admitting a 1-token
+;;   post-`</think>` delimiter absorption `[s, e) -> [s, e + 1)` ONLY WHEN:
+;;     1. `phys-vec[e]` is a registered delimiter-separator token in `delim-ids`,
+;;     2. at least `min-confirm` (enforced `>= 4`) consecutive post-delimiter Body
+;;        tokens match identically (`phys[e+1..e+1+min-confirm) == virt[vi..vi+min-confirm)`),
+;;     3. `e` is returned inside `expanded-spans` so the caller MUST retract `e`
+;;        in `block-isolated-kv-layout` (`0` unmasked ghosts, `0` RoPE drift!).
+;;
+;; Returns 8 values:
+;;   `(values aligned? matched-virt matched-phys skipped-toks last-skip-end
+;;            projected-pvec bpe-resynced? expanded-spans)`
+(def (virtual-prefix-align-with-delimiter-resync (phys-vec : :vector)
+                                                 (spans : :list)
+                                                 (virt-vec : :vector)
+                                                 (max-seq-len : :fixnum)
+                                                 (delim-ids : :list := '())
+                                                 (min-confirm : :fixnum := 4))
+  (let ((plen (vector-length phys-vec))
+        (vlen (vector-length virt-vec))
+        (req-run (fxmax 4 min-confirm)))
+    (if (or (null? spans) (fx<= plen 0) (fx<= vlen 0) (fx<= max-seq-len 0))
+      (values #f 0 0 0 0 #f #f spans)
+      (let lp ((pi 0)
+               (vi 0)
+               (sp spans)
+               (skipped 0)
+               (last-end 0)
+               (resynced? #f)
+               (exp-rev '())
+               (best-vi 0)
+               (best-pi 0)
+               (best-skipped 0)
+               (best-last-end 0)
+               (best-resynced? #f)
+               (best-exp-rev '()))
+        (cond
+          ((and (pair? sp)
+                (let ((s (:- (caar sp) :fixnum))
+                      (e (:- (cdar sp) :fixnum)))
+                  (or (fx<= e s) (fx< s pi) (fx> e plen))))
+           (lp pi vi (cdr sp) skipped last-end resynced? exp-rev
+               best-vi best-pi best-skipped best-last-end best-resynced? best-exp-rev))
+          ((and (pair? sp)
+                (fx= pi (:- (caar sp) :fixnum)))
+           (let* ((s (:- (caar sp) :fixnum))
+                  (e (:- (cdar sp) :fixnum))
+                  (exact-at-e?
+                   (and (fx< e plen) (fx< vi vlen)
+                        (fx= (:- (vector-ref phys-vec e) :fixnum)
+                             (:- (vector-ref virt-vec vi) :fixnum))))
+                  (absorb-delim?
+                   (and (not exact-at-e?)
+                        (pair? delim-ids)
+                        (fx< e plen)
+                        (fx< (fx+ e 1) plen)
+                        (%delimiter-tok? (:- (vector-ref phys-vec e) :fixnum) delim-ids)
+                        (fx>= (%consecutive-match-run phys-vec (fx+ e 1) plen virt-vec vi vlen)
+                              req-run)))
+                  (eff-e (if absorb-delim? (fx+ e 1) e))
+                  (next-exp (cons (cons s eff-e) exp-rev)))
+             (lp eff-e vi (cdr sp)
+                 (fx+ skipped (fx- eff-e s))
+                 eff-e
+                 (or resynced? absorb-delim?)
+                 next-exp
+                 best-vi best-pi best-skipped best-last-end best-resynced? best-exp-rev)))
+          ((and (fx< pi plen)
+                (fx< vi vlen)
+                (fx= (:- (vector-ref phys-vec pi) :fixnum)
+                     (:- (vector-ref virt-vec vi) :fixnum)))
+           (let ((npi (fx+ pi 1))
+                 (nvi (fx+ vi 1)))
+             (lp npi nvi sp skipped last-end resynced? exp-rev
+                 nvi npi skipped last-end resynced? exp-rev)))
+          (else
+           (let ((proj-len (fx+ vlen best-skipped)))
+             (if (and (fx> best-skipped 0)
+                      (fx> best-pi best-last-end)
+                      (fx> best-vi 0)
+                      (fx<= proj-len max-seq-len))
+               (values #t best-vi best-pi best-skipped best-last-end
+                       (virtual-prefix-project-pvec phys-vec best-pi virt-vec best-vi)
+                       best-resynced?
+                       (reverse best-exp-rev))
+               (values #f 0 0 0 0 #f #f spans)))))))))

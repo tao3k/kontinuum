@@ -298,27 +298,26 @@
           "vpa2_all_prior_archived_spans_preserved_inductively"
           "vpa_f2_refutes_single_slot_think_overwrite"
           "vpa3_logprob_entropy_bounded_zero_wave_and_lossless_safe"
-          "vpa4_entropy_tuning_recertifies_one_of_five"))
+          "vpa4_entropy_tuning_recertifies_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/SsmCotCleanCheckpointAndDiskSpanLaw"
+          "ssm_cot_1_clean_checkpoint_compaction_zero_taint_and_zero_turn2_reprefill"
+          "ssm_cot_f1_kv_mask_only_refuted_on_hybrid_ssm"
+          "vpa_bpe_1_delimiter_absorbed_resync_preserves_rope_and_zero_ghosts"
+          "vpa_bpe_f1_naive_unmasked_skip_refuted"
+          "disk_span_1_verified_sidecar_prevents_zombie_resurrection"
+          "disk_span_f1_no_sidecar_zombie_resurrection_refuted"
+          "ssm_cot_and_disk_span_selective_recertification"))
       (list
-        (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
-        (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
-        (quint-model "beyond_transformer_spacetime_mesh_spec" "positiveBeyondTransformerSpacetimeMeshLifecycleTest")
-        (quint-model "beyond_transformer_duplex_director_slab_spec" "positiveBeyondTransformerDuplexDirectorSlabLifecycleTest")
-        (quint-model "beyond_transformer_self_accelerating_federation_spec" "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest")
-        (quint-model "beyond_transformer_jepa_duplex_spec" "positiveBeyondTransformerJepaDuplexLifecycleTest")
-        (quint-model "beyond_transformer_weave_router_speculative_plasticity_spec" "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest")
-        (quint-model "beyond_transformer_router_kernel_weave_server_spec" "positiveBeyondTransformerRouterKernelWeaveServerLifecycleTest")
-        (quint-model "beyond_transformer_hoisted_spec_tree_serving_spec" "positiveBeyondTransformerHoistedSpecTreeServingLifecycleTest")
-        (quint-model "beyond_transformer_unified_spec_tree_cascade_spec" "positiveUnifiedBatchedSpecTreeAndOpenCascadeTest")
-        (quint-model "beyond_transformer_weave_migration_pareto_forest_spec" "positiveBeyondTransformerWeaveMigrationParetoForestLifecycleTest")
-        (quint-model "beyond_transformer_persistent_arena_cluster_spec" "positivePersistentArenaAndStatefulClusterTest")
-        (quint-model "beyond_transformer_mla_tombstone_cluster_spec" "positiveMlaFlatKvAndTombstoneEvictionTest")
-        (quint-model "beyond_transformer_quiescent_superwave_http_forest_spec" "positiveBeyondTransformerQuiescentSuperwaveHttpForestLifecycleTest")
-        (quint-model "beyond_transformer_thinking_convergence_spec" "positiveThinkingConvergenceAndEphemeralCotKvTest")
-        (quint-model "beyond_transformer_cot_pathology_spec" "runCotPathologyFullLifecycle")
-        (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest")
-        (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest")
-        (quint-model "beyond_transformer_virtual_prefix_cot_spec" "runClientStrippedThreeTurnVirtualPrefixAndAudit"))
+        (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest") (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
+        (quint-model "beyond_transformer_spacetime_mesh_spec" "positiveBeyondTransformerSpacetimeMeshLifecycleTest") (quint-model "beyond_transformer_duplex_director_slab_spec" "positiveBeyondTransformerDuplexDirectorSlabLifecycleTest")
+        (quint-model "beyond_transformer_self_accelerating_federation_spec" "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest") (quint-model "beyond_transformer_jepa_duplex_spec" "positiveBeyondTransformerJepaDuplexLifecycleTest")
+        (quint-model "beyond_transformer_weave_router_speculative_plasticity_spec" "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest") (quint-model "beyond_transformer_router_kernel_weave_server_spec" "positiveBeyondTransformerRouterKernelWeaveServerLifecycleTest")
+        (quint-model "beyond_transformer_hoisted_spec_tree_serving_spec" "positiveBeyondTransformerHoistedSpecTreeServingLifecycleTest") (quint-model "beyond_transformer_unified_spec_tree_cascade_spec" "positiveUnifiedBatchedSpecTreeAndOpenCascadeTest")
+        (quint-model "beyond_transformer_weave_migration_pareto_forest_spec" "positiveBeyondTransformerWeaveMigrationParetoForestLifecycleTest") (quint-model "beyond_transformer_persistent_arena_cluster_spec" "positivePersistentArenaAndStatefulClusterTest")
+        (quint-model "beyond_transformer_mla_tombstone_cluster_spec" "positiveMlaFlatKvAndTombstoneEvictionTest") (quint-model "beyond_transformer_quiescent_superwave_http_forest_spec" "positiveBeyondTransformerQuiescentSuperwaveHttpForestLifecycleTest")
+        (quint-model "beyond_transformer_thinking_convergence_spec" "positiveThinkingConvergenceAndEphemeralCotKvTest") (quint-model "beyond_transformer_cot_pathology_spec" "runCotPathologyFullLifecycle")
+        (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest") (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest")
+        (quint-model "beyond_transformer_virtual_prefix_cot_spec" "runClientStrippedThreeTurnVirtualPrefixAndAudit") (quint-model "beyond_transformer_ssm_cot_and_disk_span_spec" "runSsmCleanCheckpointBpeResyncAndDiskSidecar"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
@@ -346,12 +345,9 @@
        "router/progressive-cut-failover/cegar-bitplane-codec.ss" "router/progressive-cut-failover/objects.ss"
        "router/spacetime-cartridge-governor/spacetime-think-ops.ss" "router/spacetime-cartridge-governor/objects.ss"
        "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
-       "reasoning/temporal-causality/think-convergence-governor.ss"
-       "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"
-       "runtime/inference-engine/block-isolated-kv-attention.ss"
-       "runtime/inference-engine/virtual-prefix-cot-align.ss"
-       "server/epistemic-plane/think-convergence-plane.ss"
-       "server/epistemic-plane/cot-virtual-prefix-plane.ss"
+       "reasoning/temporal-causality/think-convergence-governor.ss" "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"
+       "runtime/inference-engine/block-isolated-kv-attention.ss" "runtime/inference-engine/virtual-prefix-cot-align.ss" "runtime/inference-engine/ssm-cot-clean-checkpoint.ss"
+       "runtime/residency/features/kv-disk-store/cot-span-sidecar.ss" "server/epistemic-plane/think-convergence-plane.ss" "server/epistemic-plane/cot-virtual-prefix-plane.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

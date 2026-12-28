@@ -9,6 +9,7 @@
 
 (import :std/interface
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
         :std/sync/atomic
         :std/sync/atom
         :std/sync/completion
@@ -20,6 +21,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
         "./types.ss"
+        "./cot-span-sidecar.ss"
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export configure-kv-disk-store!
@@ -165,6 +167,7 @@
   (atomic-fxbox-set! *disk-floor-skips* 0 (memory-order release))
   (atomic-fxbox-set! *disk-dup-hyd-skips* 0 (memory-order release))
   (atom-reset! *disk-restore-ms* 0.0)
+  (reset-kv-disk-cot-span-metrics!)
   (void))
 
 (def (kv-disk-store-enabled?)
@@ -329,6 +332,49 @@
           (values #f 0)))
       (fanout-disk-hydrate-prefix! ds arena max-blocks u32 lim dom 4 workers))))
 
+(def (%seq-retracted-cot-spans seq) => :list
+  (let ((lay (and seq (seq-block-isolated-layout seq))))
+    (if (block-isolated-kv-layout? lay)
+      (block-isolated-retracted-think-spans (:- lay block-isolated-kv-layout))
+      '())))
+
+(def (%persist-cot-spans-sidecar! cfg spans u32 lim dom)
+  (when (pair? spans)
+    (let* ((tpb (fxmax 1 (:- (kv-disk-config-tokens-per-block cfg) :fixnum)))
+           (full-toks (fx* (fxquotient lim tpb) tpb))
+           (rdir (:- (kv-disk-config-root-dir cfg) :string)))
+      (when (fx> full-toks 0)
+        (kv-disk-persist-cot-spans! rdir dom u32 full-toks spans)
+        (let ((max-end (let lp ((xs spans) (mx 0))
+                         (if (null? xs) mx (lp (cdr xs) (fxmax mx (:- (cdar xs) :fixnum)))))))
+          (let ((min-full (fx* (fxquotient (fx+ max-end tpb -1) tpb) tpb)))
+            (when (and (fx> min-full 0) (fx< min-full full-toks))
+              (kv-disk-persist-cot-spans! rdir dom u32 min-full spans)))))))
+  (void))
+
+;; Restores and attaches archived `<think>` spans onto a disk-hydrated `seq`.
+;; Returns `#f` (and releases `seq`!) fail-closed if the sidecar is corrupt/tampered.
+(def (%attach-hydrated-cot-spans! cfg seq u32 loaded-blks dom)
+  (let* ((tpb (fxmax 1 (:- (kv-disk-config-tokens-per-block cfg) :fixnum)))
+         (htoks (fx* loaded-blks tpb))
+         (rdir (:- (kv-disk-config-root-dir cfg) :string))
+         (res (kv-disk-load-cot-spans rdir dom u32 htoks)))
+    (cond
+      ((eq? res 'corrupt)
+       (emmu-seq-release-all! seq)
+       #f)
+      ((pair? res)
+       (let ((lay (create-block-isolated-kv-layout 0 '() audit-view?: #f)))
+         (for-each
+           (lambda (sp)
+             (block-isolated-begin-think-span! lay (:- (car sp) :fixnum))
+             (block-isolated-close-think-span! lay (:- (cdr sp) :fixnum))
+             (block-isolated-archive-think-span! lay))
+           res)
+         (attach-seq-block-isolated-layout! seq lay))
+       #t)
+      (else #t))))
+
 (def (kv-disk-persist-prefix! (seq : :t)
                               (pvec : :vector)
                               (n-tokens : :fixnum)
@@ -340,8 +386,10 @@
       (let* ((lim (fxmin n-tokens (vector-length pvec)))
              (u32 (%pvec->u32vector pvec lim))
              (dom (%full-domain-key cfg scope-key))
+             (spans (%seq-retracted-cot-spans seq))
              (n   (%persist-u32-with-optional-ssm! cfg seq u32 lim dom 4)))
         (when (fx>= n 0)
+          (%persist-cot-spans-sidecar! cfg spans u32 lim dom)
           (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
         (if (fx> n 0) n 0)))))
 
@@ -386,6 +434,7 @@
           (let* ((lim (fxmin n-tokens (vector-length pvec)))
                  (u32 (%pvec->u32vector pvec lim))
                  (dom (%full-domain-key cfg scope-key))
+                 (spans (%seq-retracted-cot-spans seq))
                  (done-b (make-atomic-fxbox 0))
                  (comp (make-completion 'kont-disk-persist-async))
                  (rec (vector comp done-b req-id)))
@@ -404,6 +453,7 @@
                     (lambda ()
                       (let ((n (fanout-disk-persist-prefix! ds snap u32 lim dom 4 4)))
                         (when (fx>= n 0)
+                          (%persist-cot-spans-sidecar! cfg spans u32 lim dom)
                           (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
                         (when (and cartridge? (fx> n 0))
                           (record-disk-cartridge-persist!))
@@ -517,8 +567,14 @@
                     (lambda ()
                       (let-values (((seq loaded)
                                     (fanout-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
-                        (atomic-box-set! res-box (cons seq loaded) (memory-order release))
-                        loaded))
+                        (if (and seq (fx> loaded 0)
+                                 (not (%attach-hydrated-cot-spans! cfg seq u32 loaded dom)))
+                          (begin
+                            (atomic-box-set! res-box (cons #f 0) (memory-order release))
+                            0)
+                          (begin
+                            (atomic-box-set! res-box (cons seq loaded) (memory-order release))
+                            loaded))))
                     (lambda ()
                       (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
                         (atomic-fxbox-fetch-add! *disk-hyd-bg-us* (fxmax 0 us) (memory-order relaxed)))
@@ -652,10 +708,12 @@
                       (%hydrate-u32-with-optional-ssm! cfg arena max-blocks u32 eff-n dom 4)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
-              (begin
-                (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
-                (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
-                (values seq loaded ms))
+              (if (%attach-hydrated-cot-spans! cfg seq u32 loaded dom)
+                (begin
+                  (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
+                  (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
+                  (values seq loaded ms))
+                (values #f 0 ms))
               (values #f 0 ms)))))))))
 
 ;; AOT Tier-3 SHA-256 KV-Cartridge Spine Pin (Charter Bench 2 / SGLang #53151):
@@ -705,10 +763,12 @@
                       (%hydrate-u32-with-optional-ssm! cfg arena max-blocks tok-u32 lim dom workers)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
-              (begin
-                (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
-                (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
-                (values seq loaded ms))
+              (if (%attach-hydrated-cot-spans! cfg seq tok-u32 loaded dom)
+                (begin
+                  (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
+                  (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
+                  (values seq loaded ms))
+                (values #f 0 ms))
               (values #f 0 ms)))))))))
 
 (def (kv-disk-store-metrics)
@@ -781,6 +841,7 @@
             ("floor_pressure_skips" (atomic-fxbox-ref *disk-floor-skips* (memory-order acquire)))
             ("dup_hydrate_skips" (atomic-fxbox-ref *disk-dup-hyd-skips* (memory-order acquire)))
             ("completion_wait_faults" (kv-disk-completion-wait-fault-count))
+            ("cot_span_sidecar" (kv-disk-cot-span-metrics-hash))
             ("restore_ms_total" (atom-deref *disk-restore-ms*))))))
 
 (defstruct kv-disk-store-adapter () final: #t)

@@ -23,6 +23,7 @@
         "virtual-prefix-cot-align"
         "forward-row-scratch"
         "forward-kernels"
+        "ssm-cot-clean-checkpoint"
         "model-formats"
         "batch-smp-pool"
         "batch-gqa-attention"
