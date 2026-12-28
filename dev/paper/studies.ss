@@ -290,7 +290,15 @@
           "stc2_ephemeral_cot_kv_zero_bleed_audit_recall_and_spine_subdepth_dominance"
           "stc3_multiturn_bucket1_e_univ_monotonic_staircase_and_taint_e_iso_firewall"
           "stc4_dred_and_tombstone_monotonic_join_instant_l0_decrystallization"
-          "stc5_selective_spacetime_cartridge_recertification_discharges_one_of_five"))
+          "stc5_selective_spacetime_cartridge_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/VirtualPrefixCotAlignmentAndMultiTurnLaw"
+          "vpa1_virtual_span_skip_achieves_zero_body_reprefill_and_rope_monotonicity"
+          "vpa_f1_refutes_linear_prefix_under_client_strip"
+          "vpa2_archived_think_persists_across_subsequent_turns"
+          "vpa2_all_prior_archived_spans_preserved_inductively"
+          "vpa_f2_refutes_single_slot_think_overwrite"
+          "vpa3_logprob_entropy_bounded_zero_wave_and_lossless_safe"
+          "vpa4_entropy_tuning_recertifies_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -309,7 +317,8 @@
         (quint-model "beyond_transformer_thinking_convergence_spec" "positiveThinkingConvergenceAndEphemeralCotKvTest")
         (quint-model "beyond_transformer_cot_pathology_spec" "runCotPathologyFullLifecycle")
         (quint-model "beyond_transformer_progressive_cut_failover_spec" "positiveBeyondTransformerProgressiveCutFailoverLifecycleTest")
-        (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest"))
+        (quint-model "beyond_transformer_spacetime_cartridge_governor_spec" "positiveBeyondTransformerSpacetimeCartridgeGovernorLifecycleTest")
+        (quint-model "beyond_transformer_virtual_prefix_cot_spec" "runClientStrippedThreeTurnVirtualPrefixAndAudit"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
@@ -340,7 +349,9 @@
        "reasoning/temporal-causality/think-convergence-governor.ss"
        "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"
        "runtime/inference-engine/block-isolated-kv-attention.ss"
+       "runtime/inference-engine/virtual-prefix-cot-align.ss"
        "server/epistemic-plane/think-convergence-plane.ss"
+       "server/epistemic-plane/cot-virtual-prefix-plane.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 

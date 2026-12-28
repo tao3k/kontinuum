@@ -20,6 +20,7 @@
         "plan-policy"
         "execution-engine-protos"
         "block-isolated-kv-attention"
+        "virtual-prefix-cot-align"
         "forward-row-scratch"
         "forward-kernels"
         "model-formats"

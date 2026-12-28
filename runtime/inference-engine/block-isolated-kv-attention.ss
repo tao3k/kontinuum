@@ -4,41 +4,24 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
 ;;; Module:    Runtime.InferenceEngine
-;;;
-;;; True Block-Isolated Prefill & Dual-View Block Visibility Control for
-;;; `EMUU-KV` (`< 200` LOC, zero C/FFI, zero OS mutexes, `0-ULP` exact):
-;;;   - Shared immutable system prefix `[0 .. shared-prefix-len)` is visible
-;;;     to every fact block and query.
-;;;   - Fact blocks `B_0 .. B_{k-1}` are prefilled with strict block-diagonal
-;;;     isolation (no block `B_i` attends to `B_j` for `i != j`), eliminating
-;;;     cross-block semantic ghosting when a block is later retracted.
-;;;   - Dual visibility bitmasks (`active-mask` vs `audit-mask`) decouple
-;;;     logical retraction (hidden from active queries, retained for `:OLD_VALUE:`
-;;;     change-audit views) from irreversible purge (`0` KV recomputation).
+;;; Block-Isolated Prefill, Multi-Turn Archived `<think>` Spans & Dual-View KV (`0-ULP`).
 
 (import :std/sync/atomic)
 
 (export
   (struct-out block-isolated-kv-layout)
   create-block-isolated-kv-layout
-  block-isolated-retract-block!
-  block-isolated-restore-block!
-  block-isolated-purge-block!
-  block-isolated-set-audit-view!
-  block-isolated-block-active?
-  block-isolated-block-auditable?
-  block-isolated-begin-think-span!
-  block-isolated-close-think-span!
-  block-isolated-retract-think-span!
-  block-isolated-restore-think-span!
+  block-isolated-retract-block! block-isolated-restore-block! block-isolated-purge-block!
+  block-isolated-set-audit-view! block-isolated-block-active? block-isolated-block-auditable?
+  block-isolated-begin-think-span! block-isolated-close-think-span!
+  block-isolated-retract-think-span! block-isolated-restore-think-span!
   block-isolated-think-span-retracted?
-  block-isolated-tombstone-branch-span!
-  block-isolated-dead-branch-count
+  block-isolated-tombstone-branch-span! block-isolated-dead-branch-count
   block-isolated-dead-branch-retracted-at?
-  block-isolated-clone-layout
-  block-isolated-allows-key?
-  attach-seq-block-isolated-layout!
-  detach-seq-block-isolated-layout!
+  block-isolated-archive-think-span! block-isolated-archived-think-count
+  block-isolated-retracted-think-spans
+  block-isolated-clone-layout block-isolated-allows-key?
+  attach-seq-block-isolated-layout! detach-seq-block-isolated-layout!
   seq-block-isolated-layout)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -61,7 +44,10 @@
    (think-audit-retained? : :boolean)
    (dead-branch-starts    : :s32vector)
    (dead-branch-ends      : :s32vector)
-   (dead-branch-count     : :fixnum))
+   (dead-branch-count     : :fixnum)
+   (archived-think-starts : :s32vector)
+   (archived-think-ends   : :s32vector)
+   (archived-think-count  : :fixnum))
   transparent: #t final: #t
   id: tao3k/kontinuum/runtime/inference-engine#block-isolated-kv-layout)
 
@@ -103,11 +89,13 @@
          (am    (make-u64vector nw 0))
          (hm    (make-u64vector nw 0))
          (dbs   (make-s32vector +bi-max-dead-branches+ 0))
-         (dbe   (make-s32vector +bi-max-dead-branches+ 0)))
+         (dbe   (make-s32vector +bi-max-dead-branches+ 0))
+         (ats   (make-s32vector +bi-max-dead-branches+ 0))
+         (ate   (make-s32vector +bi-max-dead-branches+ 0)))
     (let lp ((xs block-lengths) (i 0) (cur pref))
       (if (null? xs)
         (make-block-isolated-kv-layout
-          pref bs be nb cur am hm audit-view? -1 -1 #f #f #t dbs dbe 0)
+          pref bs be nb cur am hm audit-view? -1 -1 #f #f #t dbs dbe 0 ats ate 0)
         (let* ((len (fxmax 1 (:- (car xs) :fixnum)))
                (end (fx+ cur len)))
           (s32vector-set! bs i cur)
@@ -211,28 +199,68 @@
 (def (block-isolated-dead-branch-count (lay : block-isolated-kv-layout)) => :fixnum
   (block-isolated-kv-layout-dead-branch-count lay))
 
-(def (block-isolated-dead-branch-retracted-at? (lay : block-isolated-kv-layout)
-                                               (q-pos : :fixnum)
-                                               (k-pos : :fixnum)) => :boolean
-  (using (l lay :- block-isolated-kv-layout)
-    (let ((cnt l.dead-branch-count))
-      (if (##fx<= cnt 0)
-        #f
-        (let ((dbs l.dead-branch-starts)
-              (dbe l.dead-branch-ends))
-          (let lp ((i 0))
-            (cond
-              ((##fx>= i cnt) #f)
-              ((let ((bs (##s32vector-ref dbs i))
-                     (be (##s32vector-ref dbe i)))
-                 (and (##fx>= k-pos bs) (##fx< k-pos be) (##fx>= q-pos be)))
-               #t)
-              (else (lp (##fx+ i 1))))))))))
+(def (%span-array-retracted-at? (starts : :s32vector) (ends : :s32vector)
+                                (cnt : :fixnum) (q-pos : :fixnum) (k-pos : :fixnum)) => :boolean
+  (if (##fx<= cnt 0)
+    #f
+    (let lp ((i 0))
+      (cond
+        ((##fx>= i cnt) #f)
+        ((let ((bs (##s32vector-ref starts i)) (be (##s32vector-ref ends i)))
+           (and (##fx>= k-pos bs) (##fx< k-pos be) (##fx>= q-pos be)))
+         #t)
+        (else (lp (##fx+ i 1)))))))
 
-;; Deep-clones a layout for COW session fork / Turn-Boundary KV pinning so retracting
-;; Turn N's `<think>` for Turn N+1 never mutates Turn N's live sequence layout.
+(def (block-isolated-dead-branch-retracted-at? (lay : block-isolated-kv-layout)
+                                               (q-pos : :fixnum) (k-pos : :fixnum)) => :boolean
+  (using (l lay :- block-isolated-kv-layout)
+    (%span-array-retracted-at? l.dead-branch-starts l.dead-branch-ends l.dead-branch-count q-pos k-pos)))
+
+;; Archives Turn N's closed `<think>` span into the persistent multi-turn retracted
+;; table (`VPA-2`) and resets the active slot so Turn N+1 never clobbers Turn 1..N.
+(def (block-isolated-archive-think-span! (lay : block-isolated-kv-layout)) => :boolean
+  (using (l lay :- block-isolated-kv-layout)
+    (let ((s l.think-start) (e l.think-end) (cnt l.archived-think-count))
+      (if (and l.think-span-active? (fx>= s 0) (fx< s e) (fx< cnt +bi-max-dead-branches+))
+        (begin
+          (##s32vector-set! l.archived-think-starts cnt s)
+          (##s32vector-set! l.archived-think-ends cnt e)
+          (set! l.archived-think-count (fx+ cnt 1))
+          (set! l.think-start -1)
+          (set! l.think-end -1)
+          (set! l.think-span-active? #f)
+          (set! l.think-retracted? #f)
+          #t)
+        #f))))
+
+(def (block-isolated-archived-think-count (lay : block-isolated-kv-layout)) => :fixnum
+  (block-isolated-kv-layout-archived-think-count lay))
+
+;; Returns ascending list of `(start . end)` pairs for all archived & retracted `<think>` spans.
+(def (block-isolated-retracted-think-spans (lay : block-isolated-kv-layout)) => :list
+  (using (l lay :- block-isolated-kv-layout)
+    (let ((acc (let lp ((i (fx- l.archived-think-count 1)) (res '()))
+                 (if (fx< i 0) res
+                   (lp (fx- i 1)
+                       (cons (cons (s32vector-ref l.archived-think-starts i)
+                                   (s32vector-ref l.archived-think-ends i))
+                             res))))))
+      (if (and l.think-span-active? l.think-retracted?
+               (fx>= l.think-start 0) (fx> l.think-end l.think-start))
+        (append acc (list (cons l.think-start l.think-end)))
+        acc))))
+
+(def (%copy-s32! (dst : :s32vector) (src : :s32vector) (n : :fixnum)) => :void
+  (let lp ((i 0))
+    (when (fx< i n)
+      (s32vector-set! dst i (s32vector-ref src i))
+      (lp (fx+ i 1))))
+  (void))
+
+;; Deep-clones a layout for COW session fork / Turn-Boundary KV pinning (`VPA-2`).
 (def (block-isolated-clone-layout (lay : block-isolated-kv-layout)
-                                  retract-think?: (retract-think? : :boolean := #f))
+                                  retract-think?: (retract-think? : :boolean := #f)
+                                  archive-think?: (archive-think? : :boolean := #f))
   => block-isolated-kv-layout
   (using (l lay :- block-isolated-kv-layout)
     (let* ((nb  l.block-count)
@@ -242,27 +270,28 @@
            (am  (make-u64vector nw 0))
            (hm  (make-u64vector nw 0))
            (dbs (make-s32vector +bi-max-dead-branches+ 0))
-           (dbe (make-s32vector +bi-max-dead-branches+ 0)))
-      (let lp-b ((i 0))
-        (when (fx< i nb)
-          (s32vector-set! bs i (s32vector-ref l.block-starts i))
-          (s32vector-set! be i (s32vector-ref l.block-ends i))
-          (lp-b (fx+ i 1))))
+           (dbe (make-s32vector +bi-max-dead-branches+ 0))
+           (ats (make-s32vector +bi-max-dead-branches+ 0))
+           (ate (make-s32vector +bi-max-dead-branches+ 0)))
+      (%copy-s32! bs l.block-starts nb)
+      (%copy-s32! be l.block-ends nb)
       (let lp-w ((i 0))
         (when (fx< i nw)
           (u64vector-set! am i (u64vector-ref l.active-mask i))
           (u64vector-set! hm i (u64vector-ref l.audit-mask i))
           (lp-w (fx+ i 1))))
-      (let lp-d ((i 0))
-        (when (fx< i l.dead-branch-count)
-          (s32vector-set! dbs i (s32vector-ref l.dead-branch-starts i))
-          (s32vector-set! dbe i (s32vector-ref l.dead-branch-ends i))
-          (lp-d (fx+ i 1))))
-      (let ((ret? (if (and retract-think? l.think-span-active?) #t l.think-retracted?)))
-        (make-block-isolated-kv-layout
-          l.shared-prefix-len bs be nb l.total-fact-end am hm l.audit-view?
-          l.think-start l.think-end l.think-span-active? ret? l.think-audit-retained?
-          dbs dbe l.dead-branch-count)))))
+      (%copy-s32! dbs l.dead-branch-starts l.dead-branch-count)
+      (%copy-s32! dbe l.dead-branch-ends l.dead-branch-count)
+      (%copy-s32! ats l.archived-think-starts l.archived-think-count)
+      (%copy-s32! ate l.archived-think-ends l.archived-think-count)
+      (let* ((ret? (if (and retract-think? l.think-span-active?) #t l.think-retracted?))
+             (cloned (make-block-isolated-kv-layout
+                       l.shared-prefix-len bs be nb l.total-fact-end am hm l.audit-view?
+                       l.think-start l.think-end l.think-span-active? ret? l.think-audit-retained?
+                       dbs dbe l.dead-branch-count ats ate l.archived-think-count)))
+        (when archive-think?
+          (block-isolated-archive-think-span! cloned))
+        cloned))))
 
 (def (%find-block-for-pos (bs : :s32vector) (be : :s32vector) (nb : :fixnum) (pos : :fixnum))
   => :fixnum
@@ -285,8 +314,11 @@
     (cond
       ((##fx< k-pos l.shared-prefix-len) #t)
       ((and (##fx> l.dead-branch-count 0)
-            (block-isolated-dead-branch-retracted-at? lay q-pos k-pos))
+            (%span-array-retracted-at? l.dead-branch-starts l.dead-branch-ends l.dead-branch-count q-pos k-pos))
        l.audit-view?)
+      ((and (##fx> l.archived-think-count 0)
+            (%span-array-retracted-at? l.archived-think-starts l.archived-think-ends l.archived-think-count q-pos k-pos))
+       (and l.audit-view? l.think-audit-retained?))
       ((and l.think-span-active?
             (##fx>= k-pos l.think-start)
             (or (##fx< l.think-end 0) (##fx< k-pos l.think-end)))
@@ -327,14 +359,16 @@
           ((eq? (caar cur) seq) (cdar cur))
           (else (lp (cdr cur))))))))
 
+(def (%filter-out-seq (xs : :list) seq) => :list
+  (let lp ((cur xs) (acc '()))
+    (cond ((null? cur) (reverse acc))
+          ((eq? (caar cur) seq) (lp (cdr cur) acc))
+          (else (lp (cdr cur) (cons (car cur) acc))))))
+
 (def (attach-seq-block-isolated-layout! seq (lay : block-isolated-kv-layout)) => :void
   (let cas-lp ()
     (let* ((cur (atomic-box-ref %seq-block-layout-box (memory-order acquire)))
-           (flt (let lp ((xs cur) (acc '()))
-                  (cond ((null? xs) (reverse acc))
-                        ((eq? (caar xs) seq) (lp (cdr xs) acc))
-                        (else (lp (cdr xs) (cons (car xs) acc))))))
-           (nxt (cons (cons seq lay) flt)))
+           (nxt (cons (cons seq lay) (%filter-out-seq cur seq))))
       (unless (eq? (atomic-box-compare-and-swap!
                      %seq-block-layout-box cur nxt (memory-order acquire-release))
                    cur)
@@ -344,10 +378,7 @@
 (def (detach-seq-block-isolated-layout! seq) => :void
   (let cas-lp ()
     (let* ((cur (atomic-box-ref %seq-block-layout-box (memory-order acquire)))
-           (flt (let lp ((xs cur) (acc '()))
-                  (cond ((null? xs) (reverse acc))
-                        ((eq? (caar xs) seq) (lp (cdr xs) acc))
-                        (else (lp (cdr xs) (cons (car xs) acc)))))))
+           (flt (%filter-out-seq cur seq)))
       (unless (eq? (atomic-box-compare-and-swap!
                      %seq-block-layout-box cur flt (memory-order acquire-release))
                    cur)

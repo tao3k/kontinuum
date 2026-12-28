@@ -58,6 +58,7 @@ import BeyondTransformerEdvm.CotPathologyTurnBoundaryAndDeadBranchLaw
 import BeyondTransformerEdvm.ProgressiveCegarCutAndPingPongFailoverLaw
 import BeyondTransformerEdvm.LongThinkingCausalClauseSessionSoundness
 import BeyondTransformerEdvm.SpacetimeThinkingAndCartridgeSelfAccelLaw
+import BeyondTransformerEdvm.VirtualPrefixCotAlignmentAndMultiTurnLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

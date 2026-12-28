@@ -356,7 +356,8 @@
                                (eq? g.retract-policy 'immediate)))
                  (cloned (block-isolated-clone-layout
                            (:- g.bi-layout block-isolated-kv-layout)
-                           retract-think?: retract?)))
+                           retract-think?: retract?
+                           archive-think?: retract?)))
             (attach-seq-block-isolated-layout! forked-seq cloned)
             (when (eq? g.retract-policy 'turn-boundary)
               (set! g.turn-boundary-kv-retracted? #t)

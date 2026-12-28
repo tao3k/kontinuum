@@ -31,6 +31,7 @@ import QuintProjection.BeyondTransformerThinkingConvergenceSpec
 import QuintProjection.BeyondTransformerCotPathologySpec
 import QuintProjection.BeyondTransformerProgressiveCutFailoverSpec
 import QuintProjection.BeyondTransformerSpacetimeCartridgeGovernorSpec
+import QuintProjection.BeyondTransformerVirtualPrefixCotSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -178,6 +179,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_spacetime_cartridge_governor_spec.qnt"
       "beyond_transformer_spacetime_cartridge_governor_positive"
-      (fun _ => BeyondTransformerSpacetimeCartridgeGovernor.artifact) ]
+      (fun _ => BeyondTransformerSpacetimeCartridgeGovernor.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_virtual_prefix_cot_spec.qnt"
+      "beyond_transformer_virtual_prefix_cot_positive"
+      (fun _ => BeyondTransformerVirtualPrefixCot.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

@@ -13,6 +13,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
+        :tao3k/kontinuum/runtime/inference-engine/virtual-prefix-cot-align
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
@@ -31,6 +32,10 @@
 (export spec-disk-prefix-admissible?
         spec-disk-overhydrate-rejects
         spec-prefix-pressure-suppressions
+        spec-vpa-virtual-prefix-hits
+        spec-vpa-body-toks-saved
+        spec-vpa-skipped-think-toks
+        spec-vpa-reset-metrics!
         sweep-expired-sessions!
         admit-req!
         extract-stratum-prefix-entries
@@ -40,6 +45,24 @@
 (def %ascent-enqueue-seq (make-atomic-fxbox 0))
 (def *disk-overhydrate-rejects* (make-atomic-fxbox 0))
 (def *admit-pressure-suppressions* (make-atomic-fxbox 0))
+(def *vpa-virtual-prefix-hits* (make-atomic-fxbox 0))
+(def *vpa-body-toks-saved* (make-atomic-fxbox 0))
+(def *vpa-skipped-think-toks* (make-atomic-fxbox 0))
+
+(def (spec-vpa-virtual-prefix-hits) => :fixnum
+  (:- (atomic-fxbox-ref *vpa-virtual-prefix-hits* (memory-order acquire)) :fixnum))
+
+(def (spec-vpa-body-toks-saved) => :fixnum
+  (:- (atomic-fxbox-ref *vpa-body-toks-saved* (memory-order acquire)) :fixnum))
+
+(def (spec-vpa-skipped-think-toks) => :fixnum
+  (:- (atomic-fxbox-ref *vpa-skipped-think-toks* (memory-order acquire)) :fixnum))
+
+(def (spec-vpa-reset-metrics!) => :void
+  (atomic-fxbox-set! *vpa-virtual-prefix-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *vpa-body-toks-saved* 0 (memory-order release))
+  (atomic-fxbox-set! *vpa-skipped-think-toks* 0 (memory-order release))
+  (void))
 
 (def (spec-prefix-pressure-suppressions) => :fixnum
   (:- (atomic-fxbox-ref *admit-pressure-suppressions* (memory-order acquire)) :fixnum))
@@ -109,15 +132,17 @@
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (let* ((lcp-sess
-              (if (and reused
-                       (using (ps reused :- pinned-session)
-                         (and (< now ps.expire-ms)
-                              (let-values (((ok? rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #t)))
-                                (set! r.kv-admit-reason rsn)
-                                ok?)
-                              (or ps.offload
-                                  (and ps.seq (fx>= (radix-lookup s.radix ps.phash now) 0))))))
+      (let* ((sess-ok?
+              (and reused
+                   (using (ps reused :- pinned-session)
+                     (and (< now ps.expire-ms)
+                          (let-values (((ok? rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #t)))
+                            (set! r.kv-admit-reason rsn)
+                            ok?)
+                          (or ps.offload
+                              (and ps.seq (fx>= (radix-lookup s.radix ps.phash now) 0)))))))
+             (lcp-sess
+              (if sess-ok?
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
                 0))
              (lcp-glob
@@ -129,28 +154,74 @@
                                 ok?))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0))
-             (use-glob? (and (fx> lcp-glob 0) (fx> lcp-glob lcp-sess)))
-             (best-lcp (if use-glob? lcp-glob lcp-sess))
-             (best-ps (if use-glob? g-spine reused))
              (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
-             (decoupled-full-hit?
-              (and decoupled-ssm? best-ps
-                   (using (ps best-ps :- pinned-session)
-                     (and ps.seq
-                          (fx> best-lcp 0)
-                          (fx= best-lcp (vector-length ps.pvec))
-                          (fx< best-lcp r.plen)))))
-             (start-pos (cond
-                         (decoupled-ssm? (if decoupled-full-hit? best-lcp 0))
-                         ((fx> best-lcp 0) (model-prefix-align-pos s.model best-lcp r.plen))
-                         (else 0)))
-             (keep-blks (cond
-                         (decoupled-ssm?
-                          (if decoupled-full-hit?
-                            (using (ps best-ps :- pinned-session) (emmu-seq-block-count ps.seq))
-                            0))
-                         ((fx> start-pos 0) (model-prefix-keep-blocks s.model start-pos))
-                         (else 0)))
+             (lin-use-glob? (and (fx> lcp-glob 0) (fx> lcp-glob lcp-sess)))
+             (lin-best-lcp (if lin-use-glob? lcp-glob lcp-sess))
+             (lin-start-pos (if (and (not decoupled-ssm?) (fx> lin-best-lcp 0))
+                              (model-prefix-align-pos s.model lin-best-lcp r.plen)
+                              0)))
+        ;; Client-Stripped `<think>` Virtual-to-Physical Prefix Alignment (`VPA-1`):
+        ;; When a standard OpenAI/DeepSeek client strips Turn 1..K `<think>` from
+        ;; Turn K+1's messages, skip archived retracted `<think>` spans to recover
+        ;; 100% prior body KV reuse with exact RoPE monotonicity & 0-ULP zero bleed!
+        (let-values (((vpa-used? vpa-start-pos vpa-keep-blks vpa-virt-cached)
+                      (if (and sess-ok? (not decoupled-ssm?) (not lin-use-glob?) reused)
+                        (using (ps reused :- pinned-session)
+                          (let* ((play (and ps.seq (seq-block-isolated-layout ps.seq)))
+                                 (spans (if (block-isolated-kv-layout? play)
+                                          (block-isolated-retracted-think-spans
+                                            (:- play block-isolated-kv-layout))
+                                          '())))
+                            (if (null? spans)
+                              (values #f 0 0 0)
+                              (let-values (((ok? _mv mp sk le proj)
+                                            (virtual-prefix-align-skipping-retracted-spans
+                                              ps.pvec spans r.pvec s.max-seq-len)))
+                                (if (not (and ok? (vector? proj)))
+                                  (values #f 0 0 0)
+                                  (let* ((proj-len (vector-length (:- proj :vector)))
+                                         (apos (model-prefix-align-pos s.model mp proj-len))
+                                         (kblks (if (fx> apos 0)
+                                                  (model-prefix-keep-blocks s.model apos)
+                                                  0)))
+                                    (if (and (fx> apos le)
+                                             (fx> apos lin-start-pos)
+                                             (fx> kblks 0))
+                                      (let* ((sk-before (virtual-prefix-count-skipped-before spans apos))
+                                             (vcached (fxmax 0 (fx- apos sk-before))))
+                                        (set! r.pvec (:- proj :vector))
+                                        (set! r.plen proj-len)
+                                        (atomic-fxbox-fetch-add! *vpa-virtual-prefix-hits* 1 (memory-order relaxed))
+                                        (atomic-fxbox-fetch-add! *vpa-body-toks-saved*
+                                                                 (fxmax 0 (fx- vcached lcp-sess))
+                                                                 (memory-order relaxed))
+                                        (atomic-fxbox-fetch-add! *vpa-skipped-think-toks* sk (memory-order relaxed))
+                                        (values #t apos kblks vcached))
+                                      (values #f 0 0 0))))))))
+                        (values #f 0 0 0))))
+          (let* ((use-glob? (and (not vpa-used?) lin-use-glob?))
+                 (best-lcp (if use-glob? lcp-glob lcp-sess))
+                 (best-ps (if use-glob? g-spine reused))
+                 (decoupled-full-hit?
+                  (and decoupled-ssm? best-ps
+                       (using (ps best-ps :- pinned-session)
+                         (and ps.seq
+                              (fx> best-lcp 0)
+                              (fx= best-lcp (vector-length ps.pvec))
+                              (fx< best-lcp r.plen)))))
+                 (start-pos (cond
+                             (vpa-used? vpa-start-pos)
+                             (decoupled-ssm? (if decoupled-full-hit? best-lcp 0))
+                             ((fx> best-lcp 0) (model-prefix-align-pos s.model best-lcp r.plen))
+                             (else 0)))
+                 (keep-blks (cond
+                             (vpa-used? vpa-keep-blks)
+                             (decoupled-ssm?
+                              (if decoupled-full-hit?
+                                (using (ps best-ps :- pinned-session) (emmu-seq-block-count ps.seq))
+                                0))
+                             ((fx> start-pos 0) (model-prefix-keep-blocks s.model start-pos))
+                             (else 0)))
              (target-spine-toks
               (let ((lim (fx- r.plen 1))
                     (mx (if (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
@@ -244,7 +315,7 @@
                    (if (and ready? ps.seq)
                      (begin
                        (set! r.ttl-hit? #t)
-                       (set! r.ttl-cached start-pos)
+                       (set! r.ttl-cached (if vpa-used? vpa-virt-cached start-pos))
                        (set! r.dram-restored? from-dram?)
                        (set! r.dram-restore-ms rest-ms)
                        (set! r.global-spine-hit? use-glob?)
@@ -276,7 +347,7 @@
                    (begin
                      (set! r.seq (emmu-seq-create s.arena max-blks))
                      (set! r.prefill-pos 0))))))))
-        (bind-contract-watch-facts! s r))))
+        (bind-contract-watch-facts! s r))))))
   (void))
 
 ;; Hierarchical stratum prefix-tree boundary tokenizer (Zero-`:t` clean).

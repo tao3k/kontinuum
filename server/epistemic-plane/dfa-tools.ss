@@ -20,6 +20,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         "./think-convergence-plane.ss"
+        "./cot-virtual-prefix-plane.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export parse-dfa-and-tools-for-request
@@ -375,7 +376,8 @@
             fbs)
           base-bs)))))
 
-(def (req-thinking-channel-on-token! (st : server-state) (req : gen-req) (tok-id : :fixnum))
+(def (req-thinking-channel-on-token! (st : server-state) (req : gen-req) (tok-id : :fixnum)
+                                     (lp-entry #f))
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
@@ -384,11 +386,12 @@
       (let* ((cids  r.think-close-ids)
              (clen  (vector-length cids))
              (piece (or (and s.tok (c-kont-tok-decode-piece s.tok tok-id)) ""))
-             (pos-end (fx+ r.plen r.decode-step)))
+             (pos-end (fx+ r.plen r.decode-step))
+             (ent-mbits (logprob-entry->step-entropy-mbits lp-entry)))
         (when (fx= r.thinking-tokens-used 0)
           (req-thinking-governance-begin-span! r.id r.seq r.plen))
         (set! r.thinking-tokens-used (fx+ r.thinking-tokens-used 1))
-        (req-thinking-governance-observe-token! r.id tok-id piece #f #f pos-end -1)
+        (req-thinking-governance-observe-token! r.id tok-id piece #f #f pos-end ent-mbits)
         (let* ((lossl? (req-thinking-governance-explicit-lossless? r.id))
                (b-hit? (and (not lossl?) (fx> r.thinking-budget 0)
                             (fx>= r.thinking-tokens-used r.thinking-budget)))

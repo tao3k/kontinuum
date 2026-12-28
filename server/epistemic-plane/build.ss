@@ -8,6 +8,7 @@
   (.o spec:
       '("dag-compiler"
         "think-convergence-plane"
+        "cot-virtual-prefix-plane"
         "dfa-tools"
         "multi-choice"
         "program-verifiers"

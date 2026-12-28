@@ -61,6 +61,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-batch
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
+        :tao3k/kontinuum/server/epistemic-plane/cot-virtual-prefix-plane
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
@@ -259,6 +260,7 @@
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
             ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
+            ("virtual_prefix_cot_alignment" (cot-vpa-plane-metrics-hash))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
             ("c4_graph_kv" #t)
             ("agent_c4_shield" #t)
@@ -422,6 +424,7 @@
             ("byzantine_gossip_mesh" (byzantine-gossip-serving-telemetry-hash))
             ("mcone_stratum" (mcone-stratum-metrics-hash))
             ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
+            ("virtual_prefix_cot_alignment" (cot-vpa-plane-metrics-hash))
             ("std_telemetry_prometheus_lines"
              (length (build-std-telemetry-prometheus-metrics)))))))
 
