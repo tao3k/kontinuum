@@ -42,7 +42,7 @@
 (defstruct batch-smp-worker-scratch
   (cap-m cap-hdim cap-moed cap-shd
    gxbs gouts gate-v up-v act-v svx
-   sh-g sh-u sh-a sh-o row-sc mv-cell)
+   sh-g sh-u sh-a sh-o row-sc mv-cell seal-u32)
   transparent: #t
   final: #t)
 
@@ -52,7 +52,7 @@
    ff-gate-v ff-up-v ff-act-v ff-out-v lm-logits-v lm-outs-v
    q-v k-v v-v attn-o-v
    row-chosen row-wsum row-pinned row-banks row-eouts row-eout-bufs
-   serial-row-sc serial-mv-cell)
+   serial-row-sc serial-mv-cell serial-seal-u32)
   transparent: #t
   final: #t)
 
@@ -97,7 +97,8 @@
       (make-f32vector cs 0.0) (make-f32vector cs 0.0)
       (make-f32vector cs 0.0) (make-f32vector ch 0.0)
       (make-empty-forward-row-scratch)
-      (make-f64vector 25 0.0))))
+      (make-f64vector 25 0.0)
+      (make-u32vector 256 0))))
 
 (def (%ensure-worker-scratch! sc (m : :fixnum) (hdim : :fixnum) (moed : :fixnum) (shd : :fixnum))
   (using (s sc :- batch-smp-worker-scratch)
@@ -217,7 +218,10 @@
                        (make-empty-forward-row-scratch)))
              (scell  (if (batch-wave-scratch? cur)
                        (batch-wave-scratch-serial-mv-cell cur)
-                       (make-f64vector 25 0.0))))
+                       (make-f64vector 25 0.0)))
+             (su32   (if (batch-wave-scratch? cur)
+                       (batch-wave-scratch-serial-seal-u32 cur)
+                       (make-u32vector 256 0))))
         (let lp ((p 0))
           (when (fx< p nm)
             (vector-set! xb-v p (make-f32vector nh 0.0))
@@ -255,7 +259,7 @@
                     q-v k-v v-v ao-v
                     (make-vector nm '()) (make-f64vector nm 1.0)
                     (make-vector nm '()) (make-vector nm #f)
-                    (make-vector nm #f) rebufs rsc scell)))
+                    (make-vector nm #f) rebufs rsc scell su32)))
           (set! (batch-context-wave-scratch bc) ws)
           ws)))))
 

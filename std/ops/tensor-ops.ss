@@ -37,6 +37,7 @@
 
   ;; Core Zero-Alloc Unboxed FP32/FP64 Kernels (100% `defrules` Fusion-Emitted)
   dot-f32
+  dot-f32/cell
   l2-norm-sq-f32
   axpy-f32!
   scaled-add-f32!
@@ -72,17 +73,19 @@
   ;; Canonical Native POO Engine Prototype (Zero Wrapper Macros)
   TensorOps.)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 ;; ============================================================================
 ;; 1. Hygienic `defrules`-Emitted Unboxed Numerical Kernels (Zero Hand Loops)
 ;; ============================================================================
 
-;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`
-;; via left-associated 4x-unrolled unboxed 1-slot `f64vector` cell (0-ULP).
-(def (dot-f32 (a : :f32vector) (a-off : :fixnum)
-              (b : :f32vector) (b-off : :fixnum)
-              (n : :fixnum)) => :flonum
-  (let ((accv (make-f64vector 1 0.0))
-        (n4   (##fxand n -4)))
+;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)` into
+;; caller-supplied reusable 1-slot `f64vector` cell (`0-ULP`, zero allocation).
+(def (dot-f32/cell (a : :f32vector) (a-off : :fixnum)
+                   (b : :f32vector) (b-off : :fixnum)
+                   (n : :fixnum) (accv : :f64vector)) => :flonum
+  (let ((n4 (##fxand n -4)))
+    (##f64vector-set! accv 0 0.0)
     (let lp ((i 0))
       (when (##fx< i n4)
         (let ((ai (##fx+ a-off i)) (bi (##fx+ b-off i)))
@@ -103,6 +106,13 @@
                  (##fl* (##f32vector-ref a (##fx+ a-off i)) (##f32vector-ref b (##fx+ b-off i)))))
         (tlp (##fx+ i 1))))
     (##f64vector-ref accv 0)))
+
+;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`
+;; via left-associated 4x-unrolled unboxed 1-slot `f64vector` cell (0-ULP).
+(def (dot-f32 (a : :f32vector) (a-off : :fixnum)
+              (b : :f32vector) (b-off : :fixnum)
+              (n : :fixnum)) => :flonum
+  (dot-f32/cell a a-off b b-off n (make-f64vector 1 0.0)))
 
 ;; FP64-accumulated squared L2 norm over `a[a-off ..)`.
 (define-f32-fold-kernel (l2-norm-sq-f32 (a a-off) (b b-off) n)
@@ -218,18 +228,20 @@
         (%scale-slice-f32! out out-off out out-off n (fl/ 1.0 sum)))))
   (void))
 
-;; Lock-free cached RoPE inverse-frequency table (`inv[i] = 1 / theta^(2*i/head-dim)`),
-;; bit-exact with scalar `flexpt`, eliminating repeated `pow()` and flonum heap boxing.
+;; Lock-free cached RoPE inverse-frequency and `(pos -> cos/sin)` flat `f64vector`
+;; table (`inv[i] = 1 / theta^(2*i/head-dim)`), bit-exact `0-ULP` with scalar
+;; `flexpt`/`##flcos`/`##flsin`, eliminating repeated transcendental calls & boxing.
+(def +rope-trig-cache-max-pos+ 65536)
 (def %rope-inv-freq-cache (make-atomic-box '()))
 
-(def (%rope-get-inv-freq (half : :fixnum) (theta : :flonum)) => :f64vector
+(def (%rope-get-entry (half : :fixnum) (theta : :flonum))
   (let ((cur (atomic-box-ref %rope-inv-freq-cache (memory-order acquire))))
     (let lp ((xs cur))
       (if (pair? xs)
         (let ((e (car xs)))
           (if (and (##fx= (##vector-ref e 0) half)
                    (##fl= (##vector-ref e 1) theta))
-            (##vector-ref e 2)
+            e
             (lp (cdr xs))))
         (let* ((fdim (exact->inexact (##fxarithmetic-shift-left half 1)))
                (inv  (make-f64vector half 0.0)))
@@ -238,61 +250,139 @@
               (##f64vector-set! inv i
                 (fl/ 1.0 (flexpt theta (fl/ (exact->inexact (##fx* 2 i)) fdim))))
               (flp (##fx+ i 1))))
-          (let ((entry (vector half theta inv)))
+          (let ((entry (vector half theta inv (make-atomic-box #f))))
             (let cas ((old cur))
-              (unless (atomic-box-compare-and-swap! %rope-inv-freq-cache old (cons entry old)
-                                                    (memory-order release))
+              (if (atomic-box-compare-and-swap! %rope-inv-freq-cache old (cons entry old)
+                                                (memory-order release))
+                entry
                 (let ((fresh (atomic-box-ref %rope-inv-freq-cache (memory-order acquire))))
-                  (unless (let chk ((ys fresh))
-                            (and (pair? ys)
-                                 (or (and (##fx= (##vector-ref (car ys) 0) half)
-                                          (##fl= (##vector-ref (car ys) 1) theta))
-                                     (chk (cdr ys)))))
-                    (cas fresh))))))
-          inv)))))
+                  (let chk ((ys fresh))
+                    (if (pair? ys)
+                      (let ((y (car ys)))
+                        (if (and (##fx= (##vector-ref y 0) half)
+                                 (##fl= (##vector-ref y 1) theta))
+                          y
+                          (chk (cdr ys))))
+                      (cas fresh))))))))))))
+
+;; Monotonic lock-free copy-on-grow `(cos, sin)` flat `f64vector` snapshot `#(cap cos-t sin-t)`.
+(def (%rope-ensure-trig! entry (pos : :fixnum))
+  (let* ((half (##vector-ref entry 0))
+         (inv  (##vector-ref entry 2))
+         (tbox (##vector-ref entry 3))
+         (snap (atomic-box-ref tbox (memory-order acquire))))
+    (if (and snap (##fx< pos (##vector-ref snap 0)))
+      snap
+      (let grow ((cur snap))
+        (if (and cur (##fx< pos (##vector-ref cur 0)))
+          cur
+          (let* ((old-cap  (if cur (##vector-ref cur 0) 0))
+                 (req-cap  (##fx+ pos 1))
+                 (dbl-cap  (##fx* 2 (if (##fx< old-cap 16) 16 old-cap)))
+                 (new-cap0 (if (##fx> req-cap dbl-cap) req-cap dbl-cap))
+                 (new-cap  (if (##fx> new-cap0 +rope-trig-cache-max-pos+) +rope-trig-cache-max-pos+ new-cap0))
+                 (n-elems  (##fx* new-cap half))
+                 (cos-t    (make-f64vector n-elems 0.0))
+                 (sin-t    (make-f64vector n-elems 0.0)))
+            (when (and cur (##fx> old-cap 0))
+              (let ((copy-b (##fxarithmetic-shift-left (##fx* old-cap half) 3)))
+                (##subu8vector-move! (##vector-ref cur 1) 0 copy-b cos-t 0)
+                (##subu8vector-move! (##vector-ref cur 2) 0 copy-b sin-t 0)))
+            (let plp ((p old-cap))
+              (when (##fx< p new-cap)
+                (let ((fp   (exact->inexact p))
+                      (base (##fx* p half)))
+                  (let ilp ((i 0))
+                    (when (##fx< i half)
+                      (let ((ang (##fl* fp (##f64vector-ref inv i))))
+                        (##f64vector-set! cos-t (##fx+ base i) (##flcos ang))
+                        (##f64vector-set! sin-t (##fx+ base i) (##flsin ang)))
+                      (ilp (##fx+ i 1)))))
+                (plp (##fx+ p 1))))
+            (let ((next (vector new-cap cos-t sin-t)))
+              (if (atomic-box-compare-and-swap! tbox cur next (memory-order release))
+                next
+                (grow (atomic-box-ref tbox (memory-order acquire)))))))))))
 
 ;; GPT-NeoX half-split RoPE in-place/out-of-place on `head-dim` slice at `pos` (0-ULP, zero boxing).
 (def (rope-neox-f32! (x : :f32vector) (x-off : :fixnum)
                      (out : :f32vector) (out-off : :fixnum)
                      (head-dim : :fixnum) (pos : :fixnum)
                      (theta : :flonum := 10000.0)) => :void
-  (let* ((half (##fxarithmetic-shift-right head-dim 1))
-         (inv  (%rope-get-inv-freq half theta))
-         (fpos (exact->inexact pos)))
-    (let lp ((i 0))
-      (when (##fx< i half)
-        (let* ((ang (##fl* fpos (##f64vector-ref inv i)))
-               (c   (##flcos ang))
-               (s   (##flsin ang))
-               (x0  (##f32vector-ref x (##fx+ x-off i)))
-               (x1  (##f32vector-ref x (##fx+ (##fx+ x-off half) i))))
-          (##f32vector-set! out (##fx+ out-off i) (##fl- (##fl* x0 c) (##fl* x1 s)))
-          (##f32vector-set! out (##fx+ (##fx+ out-off half) i) (##fl+ (##fl* x0 s) (##fl* x1 c))))
-        (lp (##fx+ i 1)))))
+  (let* ((half  (##fxarithmetic-shift-right head-dim 1))
+         (entry (%rope-get-entry half theta)))
+    (if (and (##fx>= pos 0) (##fx< pos +rope-trig-cache-max-pos+))
+      (let* ((snap  (%rope-ensure-trig! entry pos))
+             (cos-t (##vector-ref snap 1))
+             (sin-t (##vector-ref snap 2))
+             (tbase (##fx* pos half)))
+        (let lp ((i 0))
+          (when (##fx< i half)
+            (let* ((ti (##fx+ tbase i))
+                   (c  (##f64vector-ref cos-t ti))
+                   (s  (##f64vector-ref sin-t ti))
+                   (x0 (##f32vector-ref x (##fx+ x-off i)))
+                   (x1 (##f32vector-ref x (##fx+ (##fx+ x-off half) i))))
+              (##f32vector-set! out (##fx+ out-off i) (##fl- (##fl* x0 c) (##fl* x1 s)))
+              (##f32vector-set! out (##fx+ (##fx+ out-off half) i) (##fl+ (##fl* x0 s) (##fl* x1 c))))
+            (lp (##fx+ i 1)))))
+      (let ((inv  (##vector-ref entry 2))
+            (fpos (exact->inexact pos)))
+        (let lp ((i 0))
+          (when (##fx< i half)
+            (let* ((ang (##fl* fpos (##f64vector-ref inv i)))
+                   (c   (##flcos ang))
+                   (s   (##flsin ang))
+                   (x0  (##f32vector-ref x (##fx+ x-off i)))
+                   (x1  (##f32vector-ref x (##fx+ (##fx+ x-off half) i))))
+              (##f32vector-set! out (##fx+ out-off i) (##fl- (##fl* x0 c) (##fl* x1 s)))
+              (##f32vector-set! out (##fx+ (##fx+ out-off half) i) (##fl+ (##fl* x0 s) (##fl* x1 c))))
+            (lp (##fx+ i 1)))))))
   (void))
 
-;; Multi-head in-place GPT-NeoX RoPE sharing `(cos, sin)` across all `n-heads` at `pos` (0-ULP).
+;; Multi-head in-place GPT-NeoX RoPE sharing cached `(cos, sin)` across all `n-heads` at `pos` (0-ULP).
 (def (rope-neox-multi-head-f32! (x : :f32vector) (base-off : :fixnum)
                                 (n-heads : :fixnum) (head-dim : :fixnum)
                                 (pos : :fixnum) (theta : :flonum := 10000.0)) => :void
-  (let* ((half (##fxarithmetic-shift-right head-dim 1))
-         (inv  (%rope-get-inv-freq half theta))
-         (fpos (exact->inexact pos)))
-    (let lp ((i 0))
-      (when (##fx< i half)
-        (let* ((ang (##fl* fpos (##f64vector-ref inv i)))
-               (c   (##flcos ang))
-               (s   (##flsin ang)))
-          (let hlp ((h 0) (ho base-off))
-            (when (##fx< h n-heads)
-              (let* ((p0 (##fx+ ho i))
-                     (p1 (##fx+ p0 half))
-                     (x0 (##f32vector-ref x p0))
-                     (x1 (##f32vector-ref x p1)))
-                (##f32vector-set! x p0 (##fl- (##fl* x0 c) (##fl* x1 s)))
-                (##f32vector-set! x p1 (##fl+ (##fl* x0 s) (##fl* x1 c))))
-              (hlp (##fx+ h 1) (##fx+ ho head-dim)))))
-        (lp (##fx+ i 1)))))
+  (let* ((half  (##fxarithmetic-shift-right head-dim 1))
+         (entry (%rope-get-entry half theta)))
+    (if (and (##fx>= pos 0) (##fx< pos +rope-trig-cache-max-pos+))
+      (let* ((snap  (%rope-ensure-trig! entry pos))
+             (cos-t (##vector-ref snap 1))
+             (sin-t (##vector-ref snap 2))
+             (tbase (##fx* pos half)))
+        (let hlp ((h 0) (ho base-off))
+          (when (##fx< h n-heads)
+            (let lp ((i 0))
+              (when (##fx< i half)
+                (let* ((ti (##fx+ tbase i))
+                       (c  (##f64vector-ref cos-t ti))
+                       (s  (##f64vector-ref sin-t ti))
+                       (p0 (##fx+ ho i))
+                       (p1 (##fx+ p0 half))
+                       (x0 (##f32vector-ref x p0))
+                       (x1 (##f32vector-ref x p1)))
+                  (##f32vector-set! x p0 (##fl- (##fl* x0 c) (##fl* x1 s)))
+                  (##f32vector-set! x p1 (##fl+ (##fl* x0 s) (##fl* x1 c))))
+                (lp (##fx+ i 1))))
+            (hlp (##fx+ h 1) (##fx+ ho head-dim)))))
+      (let ((inv  (##vector-ref entry 2))
+            (fpos (exact->inexact pos)))
+        (let lp ((i 0))
+          (when (##fx< i half)
+            (let* ((ang (##fl* fpos (##f64vector-ref inv i)))
+                   (c   (##flcos ang))
+                   (s   (##flsin ang)))
+              (let hlp ((h 0) (ho base-off))
+                (when (##fx< h n-heads)
+                  (let* ((p0 (##fx+ ho i))
+                         (p1 (##fx+ p0 half))
+                         (x0 (##f32vector-ref x p0))
+                         (x1 (##f32vector-ref x p1)))
+                    (##f32vector-set! x p0 (##fl- (##fl* x0 c) (##fl* x1 s)))
+                    (##f32vector-set! x p1 (##fl+ (##fl* x0 s) (##fl* x1 c))))
+                  (hlp (##fx+ h 1) (##fx+ ho head-dim)))))
+            (lp (##fx+ i 1)))))))
   (void))
 
 ;; Row-range FP32 matrix-vector multiply `out[lo .. hi) = W[w-off + r*cols ..) * x`.

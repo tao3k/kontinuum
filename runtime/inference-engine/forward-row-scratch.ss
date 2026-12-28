@@ -14,7 +14,7 @@
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  f32vector-blit-to-u8-le! u8-le-blit-to-f32vector!)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
-                 dot-f32 axpy-f32! softmax-f32!)
+                 dot-f32/cell axpy-f32! softmax-f32!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects)
@@ -24,6 +24,7 @@
         forward-row-scratch-ensure-gqa!
         forward-row-scratch-ensure-seq!
         forward-row-scratch-ensure-kv-slab!
+        forward-row-scratch-ensure-edvm-gqa!
         forward-row-scratch-ensure-ffn!
         forward-row-scratch-ensure-logits!
         forward-row-scratch-ensure-blk!
@@ -60,7 +61,7 @@
    (blk-u8 : :t)
    (cap-kv-slab : :fixnum)
    (k-slab : :t) (v-slab : :t) (k-loaded : :t)
-   (acc-cell : :t) (q-b : :t)
+   (acc-cell : :t) (q-b : :t) (k-rot : :t) (edvm-part-vec : :t)
    (reuse-hits : :fixnum))
   transparent: #t
   final: #t
@@ -74,7 +75,7 @@
     0 #f #f #f
     0 #f
     0 #f
-    0 #f #f #f (make-f64vector 2 0.0) #f
+    0 #f #f #f (make-f64vector 2 0.0) #f #f (make-vector 6 #f)
     0))
 
 (def (forward-row-scratch-ensure-gqa! (sc : forward-row-scratch)
@@ -121,7 +122,13 @@
           (set! s.pr-c   (make-f32vector nt 0.0))
           (set! s.vis-ts (make-s32vector nt 0))
           (set! s.vis-lp (make-s32vector nt 0))
-          (set! s.ac-idx (make-s32vector nt 0)))
+          (set! s.ac-idx (make-s32vector nt 0))
+          (let ((pv s.edvm-part-vec))
+            (vector-set! pv 1 (make-s32vector nt 0))
+            (vector-set! pv 2 (make-s32vector nt 0))
+            (vector-set! pv 3 (make-s32vector nt 0))
+            (vector-set! pv 4 (make-s32vector nt 0))
+            (vector-set! pv 5 (make-s32vector nt 0))))
         (set! s.reuse-hits (fx+ s.reuse-hits 1)))))
   sc)
 
@@ -144,6 +151,23 @@
         (set! s.q-b (make-f32vector rk 0.0)))
       (when (not (f64vector? s.acc-cell))
         (set! s.acc-cell (make-f64vector 2 0.0)))))
+  sc)
+
+(def (forward-row-scratch-ensure-edvm-gqa! (sc : forward-row-scratch)
+                                           (qdim : :fixnum) (kvdim : :fixnum)
+                                           (t-len : :fixnum)) => forward-row-scratch
+  (forward-row-scratch-ensure-kv-slab! sc t-len kvdim)
+  (using (s sc :- forward-row-scratch)
+    (let ((rq (fxmax 1 qdim))
+          (rk (fxmax 1 kvdim)))
+      (when (or (not (f32vector? s.q-rot)) (fx< (f32vector-length s.q-rot) rq))
+        (set! s.q-rot (make-f32vector rq 0.0)))
+      (when (or (not (f32vector? s.k-st)) (fx< (f32vector-length s.k-st) rk))
+        (set! s.k-st (make-f32vector rk 0.0)))
+      (when (or (not (f32vector? s.k-rot)) (fx< (f32vector-length s.k-rot) rk))
+        (let ((kr (make-f32vector rk 0.0)))
+          (set! s.k-rot kr)
+          (vector-set! s.edvm-part-vec 0 kr)))))
   sc)
 
 (def (forward-row-scratch-ensure-ffn! (sc : forward-row-scratch)
@@ -284,6 +308,7 @@
            (probs  (:- s.probs  :f32vector))
            (k-slab (:- s.k-slab :f32vector))
            (v-slab (:- s.v-slab :f32vector))
+           (accv   (:- s.acc-cell :f64vector))
            (scale  (fl/ 1.0 (flsqrt (exact->inexact hd)))))
       (if (and arena (##fx> sb 0))
         (let* ((bpb (emmu-slab-arena-bytes-per-block arena))
@@ -318,7 +343,7 @@
                      (koff (##fx* kvh hd)))
                 (let tlp ((i 0))
                   (when (##fx< i t-len)
-                    (let ((sc (##fl* (dot-f32 q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd) scale)))
+                    (let ((sc (##fl* (dot-f32/cell q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd accv) scale)))
                       (##f32vector-set! scores i (forward-softcap-f64 sc acap)))
                     (tlp (##fx+ i 1))))
                 (softmax-f32! scores 0 probs 0 t-len)
@@ -336,7 +361,7 @@
                 (let tlp ((i 0))
                   (when (##fx< i t-len)
                     (let ((sc (if (##fx= i last-i)
-                                (##fl* (dot-f32 q qoff k koff hd) scale)
+                                (##fl* (dot-f32/cell q qoff k koff hd accv) scale)
                                 0.0)))
                       (##f32vector-set! scores i (forward-softcap-f64 sc acap)))
                     (tlp (##fx+ i 1))))

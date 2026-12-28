@@ -228,16 +228,17 @@
                                                 (outs-vec : :vector) (m : :fixnum)
                                                 (act-fn : :procedure) (scratch-vx : :f32vector)
                                                 verify-seals?: (verify-seals? #f)
-                                                opt-cell: (opt-cell #f)) => :void
+                                                opt-cell: (opt-cell #f)
+                                                opt-seal-u32: (opt-seal-u32 #f)) => :void
   (using (st store :- physical-elastic-moe-store)
     (using (s sl :- physical-expert-slab)
       (if (or (eq? path 'fused-q2-eora) (eq? path 'fused-q2-warm))
         (begin
           (when verify-seals?
             (unless (and (q2-eora-matrix? s.q2-gate) (q2-eora-matrix? s.q2-up) (q2-eora-matrix? s.q2-down)
-                         (verify-q2-eora-matrix-seal? s.q2-gate)
-                         (verify-q2-eora-matrix-seal? s.q2-up)
-                         (verify-q2-eora-matrix-seal? s.q2-down))
+                         (verify-q2-eora-matrix-seal? s.q2-gate opt-seal-u32)
+                         (verify-q2-eora-matrix-seal? s.q2-up   opt-seal-u32)
+                         (verify-q2-eora-matrix-seal? s.q2-down opt-seal-u32))
               (error "physical-elastic-moe-exec-readonly-group!: fail-closed seal violation" s.layer s.eid)))
           (q2-eora-matvec-batch-f32! s.q2-gate xbs-vec gate-bs m scratch-vx opt-cell)
           (q2-eora-matvec-batch-f32! s.q2-up   xbs-vec up-bs   m scratch-vx opt-cell)

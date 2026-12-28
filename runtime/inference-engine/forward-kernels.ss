@@ -60,6 +60,8 @@
         model-attach-vocab-quotient!
         model-vocab-quotient-index)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 ;; ── GQA Attention Layer (with QK-Norm, V-Norm, Sliding Window, K=V, Softcap) ─
 
 ;; Per-sequence GQA core (QK-Norm, V-Norm, RoPE, KV slab/EDVM SDPA -> `attn-o`).
@@ -86,7 +88,7 @@
     (if edvm-mf
       (begin
         (when sc?
-          (forward-row-scratch-ensure-kv-slab! row-sc (fx+ pos 1) kvdim)
+          (forward-row-scratch-ensure-edvm-gqa! row-sc (fx* nh hd) kvdim (fx+ pos 1))
           (let ((ar (and (emmu-seq? seq) (emmu-seq-arena seq))))
             (when ar (forward-row-scratch-ensure-blk! row-sc (emmu-slab-arena-bytes-per-block ar)))))
         (exec-edvm-gqa-attention!
@@ -112,7 +114,8 @@
           (and sc? (forward-row-scratch-acc-cell row-sc))
           (and sc? (forward-row-scratch-q-b row-sc))
           (and sc? forward-read-block-into-u8!)
-          (and sc? forward-decode-vec-into!)))
+          (and sc? forward-decode-vec-into!)
+          (and sc? (forward-row-scratch-edvm-part-vec row-sc))))
       (let* ((arena  (and (emmu-seq? seq) (emmu-seq-arena seq)))
              (sb     (kv-slot-bytes kvdim kvdt))
              (half-b (quotient sb 2))

@@ -149,7 +149,7 @@
       (vector-set! gouts j (cdar xs))
       (lp (cdr xs) (fx+ j 1)))))
 
-(def (%run-par-job! job lw xb-v gxbs gouts gate-v up-v act-v svx hdim moed act-fn (opt-cell #f))
+(def (%run-par-job! job lw xb-v gxbs gouts gate-v up-v act-v svx hdim moed act-fn (opt-cell #f) (opt-su32 #f))
   (let ((tag (vector-ref job 0)))
     (cond
       ((eq? tag 'slab-ro)
@@ -160,7 +160,8 @@
               (vx (if (fx> need (f32vector-length svx)) (make-f32vector need 0.0) svx)))
          (%fill-group-io! ms xb-v gxbs gouts)
          (physical-elastic-moe-exec-readonly-group!
-           ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx verify-seals?: #t opt-cell: opt-cell)))
+           ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx
+           verify-seals?: #t opt-cell: opt-cell opt-seal-u32: opt-su32)))
       ((eq? tag 'exact-pinned)
        (let ((ps (vector-ref job 1)) (wg (vector-ref job 2)) (wu (vector-ref job 3))
              (wd (vector-ref job 4)) (ms (vector-ref job 5)) (gsz (vector-ref job 6)))
@@ -174,7 +175,7 @@
            (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
            (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz hdim moed act-fn opt-cell))))))
 
-(def (%exec-groups-pooled! bc pool eff-w l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc)
+(def (%exec-groups-pooled! bc pool eff-w l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc ser-su32)
   (let ((par-l '()) (cold-l '()) (ser-l '()) (pinned-slots '()))
     (for-each
       (lambda (g)
@@ -237,13 +238,13 @@
              (lambda (gi sc)
                (using (s sc :- batch-smp-worker-scratch)
                  (%run-par-job! (vector-ref par-v gi) lw xb-v
-                                s.gxbs s.gouts s.gate-v s.up-v s.act-v s.svx hdim moed act-fn s.mv-cell))))
+                                s.gxbs s.gouts s.gate-v s.up-v s.act-v s.svx hdim moed act-fn s.mv-cell s.seal-u32))))
            (set! (batch-context-smp-parallel-waves bc) (fx+ (batch-context-smp-parallel-waves bc) 1)))
           (else
            (let ((s-svx (make-f32vector 16 0.0)))
              (let slp ((i 0))
                (when (fx< i n-par)
-                 (%run-par-job! (vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v s-svx hdim moed act-fn ser-mc)
+                 (%run-par-job! (vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v s-svx hdim moed act-fn ser-mc ser-su32)
                  (slp (fx+ i 1)))))))
         (let tel ((i 0))
           (when (fx< i n-par)
@@ -516,7 +517,8 @@
                         (set! prev-by-bank curr-by-bank)
                         (%emit-live-layer-tape! bc l ordered-groups)
                         (%exec-groups-pooled!
-                          bc pool eff-w l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc))
+                          bc pool eff-w l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn
+                          ser-mc (batch-wave-scratch-serial-seal-u32 wsc)))
                       ;; Accumulate expert outputs per row in EXACT `chosen` order (0-ULP parity).
                       (let alp ((p 0))
                         (when (fx< p m)

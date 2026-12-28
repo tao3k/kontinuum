@@ -336,9 +336,10 @@
                              (lslot : :fixnum) (bi : :fixnum) (si : :fixnum)
                              (tpb : :fixnum) (nkv : :fixnum) (hd : :fixnum)
                              (k-canon : :f32vector) (v-vec : :f32vector)
-                             (p-ingest : :fixnum) (rtheta : :flonum)) => :void
+                             (p-ingest : :fixnum) (rtheta : :flonum)
+                             (opt-k-rot #f)) => :void
   (edvm-encode-head-block-env!
-    (edvm-seq-manifold-layer-envs mf) pol lslot bi si tpb nkv hd k-canon v-vec p-ingest rtheta))
+    (edvm-seq-manifold-layer-envs mf) pol lslot bi si tpb nkv hd k-canon v-vec p-ingest rtheta opt-k-rot))
 
 ;; Unidirectional consumer hook (`Runtime.Edvm -> Runtime.Jepa`):
 ;; Shares `Runtime.Jepa`'s `L0` Epistemic Morphism TLB with `edvm-seq-manifold` and

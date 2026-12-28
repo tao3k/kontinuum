@@ -193,15 +193,16 @@
          (fx+ (if (f32vector? m.eora-u) (fx* (f32vector-length m.eora-u) 4) 0)
               (if (f32vector? m.eora-v) (fx* (f32vector-length m.eora-v) 4) 0)))))
 
-(def (elastic-slab-q2-u8-seal (rows : :fixnum) (cols : :fixnum) (nb : :fixnum) (buf : :u8vector)) => :integer
+(def (elastic-slab-q2-u8-seal (rows : :fixnum) (cols : :fixnum) (nb : :fixnum) (buf : :u8vector)
+                              (opt-u32 #f)) => :integer
   (let* ((lo0 (%mix-u32-lane (%mix-u32-lane (%mix-u32-lane +seal-fnv32-lo-seed+ rows) cols) nb))
          (hi0 (%mix-u32-lane (%mix-u32-lane (%mix-u32-lane +seal-fnv32-hi-seed+ nb) cols) rows)))
-    (let-values (((lo hi) (elastic-slab-word-seal-lanes lo0 hi0 buf 0 (##u8vector-length buf))))
+    (let-values (((lo hi) (elastic-slab-word-seal-lanes lo0 hi0 buf 0 (##u8vector-length buf) opt-u32)))
       (bitwise-ior (arithmetic-shift hi 32) lo))))
 
-(def (verify-q2-eora-matrix-seal? (qm : q2-eora-matrix)) => :boolean
+(def (verify-q2-eora-matrix-seal? (qm : q2-eora-matrix) (opt-u32 #f)) => :boolean
   (using (m qm :- q2-eora-matrix)
-    (= (elastic-slab-q2-u8-seal m.rows m.cols m.n-blocks m.q2-u8) m.seal-u64)))
+    (= (elastic-slab-q2-u8-seal m.rows m.cols m.n-blocks m.q2-u8 opt-u32) m.seal-u64)))
 
 (def (pack-matrix-q2-0-emmu (w-f32 : :f32vector) (w-off : :fixnum)
                             (rows : :fixnum) (cols : :fixnum)) => q2-eora-matrix
