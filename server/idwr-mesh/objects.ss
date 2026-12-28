@@ -6,7 +6,7 @@
 
 (def module-name 'idwr-mesh)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("remote-moe-worker" "worker-session"))
+(def library-roots '("remote-moe-worker" "worker-session" "weave-epistemic-gateway" "weave-pareto-forest-governor"))
 (def formal-requirements
   '("REQ-IDWR-19" "REQ-IDWR-20" "REQ-IDWR-21" "REQ-IDWR-22" "REQ-IDWR-23"
     "REQ-IDWR-24" "REQ-IDWR-25" "REQ-IDWR-26" "REQ-IDWR-27" "REQ-IDWR-28"
@@ -25,4 +25,5 @@
     "REQ-APSC-1" "REQ-APSC-2" "REQ-APSC-3" "REQ-APSC-4" "REQ-APSC-5" "REQ-APSC-6"
     "REQ-CCMS-1" "REQ-CCMS-2" "REQ-CCMS-3" "REQ-CCMS-4" "REQ-CCMS-5" "REQ-CCMS-6"
     "REQ-IMSC-1" "REQ-IMSC-2" "REQ-IMSC-3" "REQ-IMSC-4" "REQ-IMSC-5" "REQ-IMSC-6"
-    "ADS-1" "ADS-2" "ADS-3" "ADS-4" "ADS-5" "ADS-6" "ADS-7" "ADS-8" "ADS-9"))
+    "ADS-1" "ADS-2" "ADS-3" "ADS-4" "ADS-5" "ADS-6" "ADS-7" "ADS-8" "ADS-9"
+    "REQ-EDVM-34" "REQ-EDVM-36"))

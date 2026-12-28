@@ -68,6 +68,7 @@
         "standard-serving-state"
         "universal-spectral-basis"
         "weave-epistemic-gateway"
+        "weave-pareto-forest-governor"
         "features/dynamical-stability/objects"
         "mesh-gateway-exec"
         "standard-serving-routes"

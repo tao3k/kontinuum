@@ -170,7 +170,9 @@
         "requirement <'REQ-EDVM-28'> SelfAcceleratingMultiTurnEpistemicSessionReq"
         "requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq"
         "requirement <'REQ-EDVM-33'> RouterKernelStileSuperwaveAndSubturnWeaveHandoffReq"
-        "requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq")
+        "requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq"
+        "requirement <'REQ-EDVM-35'> RouterWeaveZeroCopySplitMerkleSubturnStateMigrationReq"
+        "requirement <'REQ-EDVM-36'> WeaveMultiAgentQuotientForestAndQuiescentParetoSelfTuningReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
@@ -234,7 +236,13 @@
           "unified_hoisted_strictly_dominates_ffn_only"
           "persistent_smp_pool_strictly_fewer_spawns"
           "open_cascade_admits_appended_safe_regime"
-          "open_cascade_regime_extension_recertifies_one_of_five"))
+          "open_cascade_regime_extension_recertifies_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/WeaveSubturnMigrationAndParetoForestLaw"
+          "wsm1a_subturn_split_merkle_wire_strictly_dominates_monolithic_ship"
+          "wsm1b_srfi226_zero_copy_micro_quantum_hol_strictly_dominates_monolithic_and_copy"
+          "wsm2_cross_arch_blocks_e_iso_and_mounts_e_univ_zero_wave"
+          "wpf1a_multi_agent_single_flight_forest_strictly_dominates_uncoalesced_herd"
+          "wpf3_selective_weave_migration_pareto_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -245,12 +253,13 @@
         (quint-model "beyond_transformer_weave_router_speculative_plasticity_spec" "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest")
         (quint-model "beyond_transformer_router_kernel_weave_server_spec" "positiveBeyondTransformerRouterKernelWeaveServerLifecycleTest")
         (quint-model "beyond_transformer_hoisted_spec_tree_serving_spec" "positiveBeyondTransformerHoistedSpecTreeServingLifecycleTest")
-        (quint-model "beyond_transformer_unified_spec_tree_cascade_spec" "positiveUnifiedBatchedSpecTreeAndOpenCascadeTest"))
+        (quint-model "beyond_transformer_unified_spec_tree_cascade_spec" "positiveUnifiedBatchedSpecTreeAndOpenCascadeTest")
+        (quint-model "beyond_transformer_weave_migration_pareto_forest_spec" "positiveBeyondTransformerWeaveMigrationParetoForestLifecycleTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
         (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main") (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
-        (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main"))
+        (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main") (cbmc-harness "weave-subturn-migration-pareto-forest-c11" "int main"))
       "65" #f
       ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
        "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
@@ -264,7 +273,8 @@
        "server/http-plane/epistemic-cascade-turns.ss" "server/http-plane/epistemic-cascade-router.ss"
        "runtime/edvm/speculative-tree-batched-ops.ss" "runtime/edvm/speculative-epistemic-tree.ss" "runtime/edvm/online-jepa-epistemic-plasticity.ss"
        "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
-       "server/idwr-mesh/weave-epistemic-gateway.ss" "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
+       "router/weave-handoff/objects.ss" "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
+       "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
     (edvm-study

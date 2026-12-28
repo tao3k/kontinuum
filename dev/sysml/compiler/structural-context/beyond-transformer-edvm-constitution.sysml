@@ -290,6 +290,24 @@ package KontinuumBeyondTransformerEdvm {
              * in `0` neural waves, and cascade non-LIFO `DRed` premise retractions with `gatewayStaleL0Hits == 0`. */
     }
 
+    requirement <'REQ-EDVM-35'> RouterWeaveZeroCopySplitMerkleSubturnStateMigrationReq {
+        doc /* Kontinuum's `Router.weave-handoff` plane SHALL couple sub-turn `<think>` spectral drift verdicts directly to
+             * `Runtime.Edvm` zero-copy `Split-Merkle` `EMUU-KV` non-prefix delta-cut migration, decoupled `SSM` slot transfer,
+             * and `SRFI-226` one-shot continuation micro-quantum preemption (`subturnPreemptCopiedBytes == 0`,
+             * `subturnSplitMerkleWireBytes <= subturnMonolithicShipBytes`, `subturnInteractiveWaitUs <= subturnMonolithicWaitUs`)
+             * preserving bit-identical `0-ULP` post-handoff decode continuation, while blocking all cross-architecture `E_iso`
+             * raw KV transfers (`subturnCrossArchIsoLeaks == 0`) in favor of `0`-wave `E_univ` Lemma Cartridges. */
+    }
+
+    requirement <'REQ-EDVM-36'> WeaveMultiAgentQuotientForestAndQuiescentParetoSelfTuningReq {
+        doc /* Kontinuum's `WEAVE x Server` multi-agent quotient speculative forest governor SHALL strictly partition requests by
+             * `(tenantId, domainU64)` (`forestCrossTenantCoalesceLeaks == 0`), coalesce coherent `(spineDigest, plasticityEpoch,
+             * dredEpoch, subgoalHash)` speculative trees into single-flight `SRFI-226` waves with exact-once linear DMA custody
+             * (`forestSingleFlightBytes <= forestUncoalescedHerdBytes`, `forestLinearDmaDoubleFrees == 0`), and self-tune gateway
+             * policies via in-process `LeanPoo.FFI` (`0` marshaled bytes, `1/5` `closePending`) strictly at turn-quiescent
+             * boundaries under 4D Pareto dominance (`paretoMidwaveTearingFaults == 0`, `paretoRegressionCommits == 0`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -469,6 +487,21 @@ package KontinuumBeyondTransformerEdvm {
         attribute gatewayUncalibratedTreeSurvivedNodes : Integer;
     }
 
+    part def EdvmWeaveMigrationAndParetoForestContract {
+        attribute subturnSplitMerkleWireBytes : Integer;
+        attribute subturnMonolithicShipBytes : Integer;
+        attribute subturnPreemptCopiedBytes : Integer;
+        attribute subturnInteractiveWaitUs : Integer;
+        attribute subturnMonolithicWaitUs : Integer;
+        attribute subturnCrossArchIsoLeaks : Integer;
+        attribute forestSingleFlightBytes : Integer;
+        attribute forestUncoalescedHerdBytes : Integer;
+        attribute forestCrossTenantCoalesceLeaks : Integer;
+        attribute forestLinearDmaDoubleFrees : Integer;
+        attribute paretoMidwaveTearingFaults : Integer;
+        attribute paretoRegressionCommits : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -490,6 +523,7 @@ package KontinuumBeyondTransformerEdvm {
         in g : EdvmSelfAcceleratingAndFederatedRefinementContract;
         in r : EdvmWeaveRouterSpeculativeTreeAndOnlinePlasticityContract;
         in w : EdvmRouterKernelSuperwaveAndWeaveServerContract;
+        in z : EdvmWeaveMigrationAndParetoForestContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -586,6 +620,15 @@ package KontinuumBeyondTransformerEdvm {
             (w.gatewayRoutedToQuarantined == 0) and
             (w.gatewayCrossTenantLeaks == 0) and
             (w.gatewayStaleL0Hits == 0) and
-            (w.gatewayCalibratedTreeSurvivedNodes <= w.gatewayUncalibratedTreeSurvivedNodes);
+            (w.gatewayCalibratedTreeSurvivedNodes <= w.gatewayUncalibratedTreeSurvivedNodes) and
+            (z.subturnSplitMerkleWireBytes <= z.subturnMonolithicShipBytes) and
+            (z.subturnPreemptCopiedBytes == 0) and
+            (z.subturnInteractiveWaitUs <= z.subturnMonolithicWaitUs) and
+            (z.subturnCrossArchIsoLeaks == 0) and
+            (z.forestSingleFlightBytes <= z.forestUncoalescedHerdBytes) and
+            (z.forestCrossTenantCoalesceLeaks == 0) and
+            (z.forestLinearDmaDoubleFrees == 0) and
+            (z.paretoMidwaveTearingFaults == 0) and
+            (z.paretoRegressionCommits == 0);
     }
 }

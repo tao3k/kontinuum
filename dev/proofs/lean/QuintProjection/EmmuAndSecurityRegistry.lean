@@ -23,6 +23,7 @@ import QuintProjection.BeyondTransformerWeaveRouterSpeculativePlasticitySpec
 import QuintProjection.BeyondTransformerRouterKernelWeaveServerSpec
 import QuintProjection.BeyondTransformerHoistedSpecTreeServingSpec
 import QuintProjection.BeyondTransformerUnifiedSpecTreeCascadeSpec
+import QuintProjection.BeyondTransformerWeaveMigrationParetoForestSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -138,6 +139,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_unified_spec_tree_cascade_spec.qnt"
       "beyond_transformer_unified_spec_tree_cascade_positive"
-      (fun _ => BeyondTransformerUnifiedSpecTreeCascade.artifact) ]
+      (fun _ => BeyondTransformerUnifiedSpecTreeCascade.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_weave_migration_pareto_forest_spec.qnt"
+      "beyond_transformer_weave_migration_pareto_forest_positive"
+      (fun _ => BeyondTransformerWeaveMigrationParetoForest.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

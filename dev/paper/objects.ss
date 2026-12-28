@@ -219,6 +219,10 @@
   (display " (G_HoistTree=" out) (display (.@ ab live-hoisted-batch-tree-gain) out) (display ")" out)
   (display " | Unified Full-Wave GQA+MoE+LMHead Pool  " out) (write (.@ ab live-unified-batched-spec-tree-ok?) out)
   (display " (G_UnifiedFullWave=" out) (display (.@ ab live-unified-batched-spec-tree-gain) out) (display ")" out)
+  (display "\n  Live Sub-Turn WEAVE Split-Merkle 0-ULP  " out) (write (.@ ab live-weave-subturn-migration-0ulp?) out)
+  (display " (G_Subturn=" out) (display (.@ ab live-weave-subturn-handoff-gain) out) (display ")" out)
+  (display " | Quotient Forest & 4D Pareto  " out) (write (.@ ab live-weave-pareto-forest-ok?) out)
+  (display " (G_Forest=" out) (display (.@ ab live-weave-pareto-forest-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)
