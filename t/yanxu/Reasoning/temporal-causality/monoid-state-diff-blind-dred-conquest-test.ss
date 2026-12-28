@@ -413,14 +413,14 @@
         ;; Theorem 113b: Anchor digest is 100% invariant across distinct queries on the same domain!
         (check (string=? (ics-star-causal-projection-receipt-anchor-digest lme-kv1)
                          (ics-star-causal-projection-receipt-anchor-digest lme-kv2)) => #t)
-        ;; Theorem 112 & 117: Docked LeanPoo FormalProofKernelCap. certifies all 5 obligations (mask = 31, zero JSON)!
+        ;; Theorems 112, 117 & 137b: Docked LeanPoo FormalProofKernelCap. certifies all 6 obligations (mask = 63, zero JSON)!
         (check (ics-memory-arch-contract-receipt-admitted? cert-ok) => #t)
         (check (ics-memory-arch-contract-receipt-proof-kernel-docked? cert-ok) => #t)
-        (check (ics-memory-arch-contract-receipt-certified-mask cert-ok) => 31)
+        (check (ics-memory-arch-contract-receipt-certified-mask cert-ok) => +memory-arch-full-obligation-mask+)
         (check (ics-memory-arch-contract-receipt-core-epistemic-owned? cert-ok) => #t)
         (check (ics-memory-arch-contract-receipt-bench-violation-count cert-ok) => 0)
         (check (string=? (ics-memory-arch-contract-receipt-detail cert-ok)
-                         "leanpoo-aot-kernel-contract-certified") => #t)
+                         "leanpoo-aot-kernel-6bit-equivariance-certified") => #t)
         (check (fx> (string-length (ics-memory-arch-contract-receipt-attestation-digest cert-ok)) 0) => #t)
         ;; Fail-closed rejections: any broken obligation (including Bit 4 core-epistemic-owned?) drops certified-mask to 0!
         (let ((cert-no-epi (ics-certify-memory-architecture-contract

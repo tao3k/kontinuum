@@ -332,6 +332,8 @@
       ((or (string=? tok "alert") (string=? tok "alertdialog")
            (string=? tok "status") (string=? tok "dialog"))
        '(status-banner))
+      ((string=? tok "heading")
+       '(landmark-heading))
       (else '(other)))))
 
 (def (ics-lmev2-line-control-role (ln : :string)) => :symbol
@@ -398,6 +400,14 @@
                             (string=? ftok "statictext") (string=? ftok "label"))
                     (set-prio! f 5)
                     (lp-rg (fx+ f 1) (fx+ steps 1)))))))
+          ;; Theorem 134b: Preserve contiguous W3C ARIA `option`/`menuitem`/`listbox`
+          ;; children immediately following any matched `combobox`/`button`/`menu`!
+          (when (and hit? (or (memq 'dropdown-option rs) (memq 'toolbar-button rs)))
+            (let lp-opt ((f (fx+ i 1)) (steps 0))
+              (when (and (fx< f n) (fx< steps 16)
+                         (memq 'dropdown-option (vector-ref roles f)))
+                (set-prio! f 4)
+                (lp-opt (fx+ f 1) (fx+ steps 1)))))
           ;; Exact quoted/bracketed anchor hit: interactive ARIA controls get tier 4
           ;; (StaticText/'other gets tier 3 so prose cannot crowd out matched controls);
           ;; immediate +/-1 siblings get tier 3 (upgraded to tier 4 if sandwiched between
@@ -457,7 +467,7 @@
        priority-terms: (pterms : :list := '())) => :list
   (let ((target-roles (if (pair? q-roles)
                         q-roles
-                        '(dropdown-option checkbox-radio form-field column-header toolbar-button status-banner))))
+                        '(landmark-heading dropdown-option checkbox-radio form-field column-header toolbar-button status-banner))))
     (let lp ((rs target-roles) (acc '()))
       (if (null? rs)
         (reverse acc)
@@ -513,13 +523,14 @@
 
 (def (%role->inventory-header (r : :symbol)) => :string
   (case r
-    ((dropdown-option) "DROPDOWN_OPTIONS")
-    ((checkbox-radio)  "CHECKBOXES_AND_RADIOS")
-    ((form-field)      "FORM_FIELDS")
-    ((toolbar-button)  "BUTTONS")
-    ((column-header)   "COLUMN_HEADERS")
-    ((status-banner)   "STATUS_BANNERS")
-    (else              "CONTROLS")))
+    ((landmark-heading) "HEADINGS")
+    ((dropdown-option)  "DROPDOWN_OPTIONS")
+    ((checkbox-radio)   "CHECKBOXES_AND_RADIOS")
+    ((form-field)       "FORM_FIELDS")
+    ((toolbar-button)   "BUTTONS")
+    ((column-header)    "COLUMN_HEADERS")
+    ((status-banner)    "STATUS_BANNERS")
+    (else               "CONTROLS")))
 
 ;;; Renders structured observed inventory cleanly as plain lines (NO Org-heading `display`!).
 (def (ics-lmev2-render-observed-inventory (inv : :list)) => :string

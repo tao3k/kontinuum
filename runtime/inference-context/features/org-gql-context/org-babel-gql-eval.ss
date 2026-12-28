@@ -25,7 +25,12 @@
 (import (only-in :clan/poo/object .def .ref)
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim)
-        (only-in :gerbil-parser/graph-support/edit utf8-byte-slice)
+        (only-in :orgize/languages/org/modules/org-edit/func
+                 format-org-babel-results
+                 make-org-section-spec
+                 org-edit-append-section
+                 org-edit-upsert-babel-results
+                 org-apply-edit)
         (only-in :gerbil-parser/languages/gql/parser parse-gql)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
@@ -39,33 +44,29 @@
                  ics-gql-ast-parse-diagnostics)
         (only-in "./org-contract.ss"
                  ics-extract-org-element-sections-from-scanned)
-        (only-in "./org-babel-graph.ss"
-                 ics-org-babel-graph-admitted?
-                 ics-org-babel-graph-blocks
-                 ics-org-babel-block-name
-                 ics-org-babel-block-language
-                 ics-org-babel-block-header-args
-                 ics-org-babel-block-byte-end
-                 ics-org-babel-block-has-results?
-                 ics-org-babel-block-results-start
-                 ics-org-babel-block-results-end
-                 ics-extract-org-babel-graph))
+        "./org-babel-graph.ss"
+        "./open-ontology-gql-contract.ss")
 
 (export
+  (import: "./open-ontology-gql-contract.ss")
   OrgBabelGqlEvaluator.
   ics-org-babel-block-eval-admitted?
   ics-org-babel-split-gql-statements
   ics-org-babel-parse-gql-dml-stmt
   ics-org-babel-eval-gql-blocks
+  ics-org-babel-eval-gql-match-unfold
   ics-org-babel-extract-graph-for-org
   ics-org-babel-render-results-drawer
-  ics-org-babel-attach-results-to-org)
+  ics-org-babel-attach-results-to-org
+  ics-bitemporal-filter-materialized-deltas)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (.def OrgBabelGqlEvaluator.
   feature-name:                    'org-babel-gql-eval
   general-purpose-capability?:     #t
+  open-ontology-contract-driven?:  #t
+  supports-gql-match-unfold?:      #t
   paragraph-mutation-separated?:   #t
   uses-gerbil-parser-gql-iso?:     #t
   uses-org-babel-dag-scc0?:        #t
@@ -90,7 +91,13 @@
           (cond
             ((fx>= i (fx- n 1)) (get-output-string os))
             ((and (char=? (string-ref s i) #\\) (fx< (fx+ i 1) (fx- n 1)))
-             (write-char (string-ref s (fx+ i 1)) os)
+             (let ((nxt (string-ref s (fx+ i 1))))
+               (write-char (case nxt
+                             ((#\n) #\newline)
+                             ((#\t) #\tab)
+                             ((#\r) #\return)
+                             (else  nxt))
+                           os))
              (lp (fx+ i 2)))
             ((and (char=? (string-ref s i) q) (fx< (fx+ i 1) (fx- n 1))
                   (char=? (string-ref s (fx+ i 1)) q))
@@ -201,10 +208,16 @@
 ;; ============================================================================
 
 ;;; Walks `parse-gql` CST/AST events for a single accepted ISO GQL DML statement
-;;; and returns `(values facts deps rules changes deletions quotes)`.
-(def (%extract-dml-ops-from-gql-events (events : :list) (ts : :integer) (sid : :string))
+;;; strictly parameterized by `OpenOntologyGqlContract.` (`Theorem 135-136`,
+;;; ZERO hardcoded closed label/edge/property lists!) and returns
+;;; `(values facts deps rules changes deletions quotes)`.
+(def (%extract-dml-ops-from-gql-events
+       (events : :list)
+       (ts : :integer)
+       (sid : :string)
+       (ont : :t))
   (let ((facts '()) (deps '()) (rules '()) (chgs '()) (dels '()) (quotes '())
-        ;; Binding map from `MATCH (v:Label {id: '...'})` -> entity id
+        ;; Binding map from `MATCH (v:AnyLabel {prop: '...'})` -> entity id
         (var->id     (make-hash-table))
         (ctx         #f) ;; 'insert-node | 'insert-edge | 'match-node | 'set-item | 'delete-item
         (in-ins-path? #f)
@@ -222,55 +235,55 @@
         (set-prop    #f)
         (set-val     #f))
     (def (record-node-fact! lbl props)
-      (let ((eid  (%prop-lookup props '("id" "entity" "name" "slot")))
-            (val  (%prop-lookup props '("value" "val" "current" "content")))
-            (qtxt (%prop-lookup props '("text" "quote" "verbatim" "sentence"))))
-        (cond
-          ((and (string? lbl) (string-ci=? lbl "Quote") (string? eid) (string? (or qtxt val)))
-           (let ((t (string-trim (or qtxt val)))
-                 (k (%norm-id eid)))
-             (when (and (fx>= (string-length k) 2) (fx>= (string-length t) 4))
-               (set! quotes (cons (list k t ts sid) quotes)))))
-          ((and (string? eid) (string? val))
-           (let ((k (%norm-id eid)) (v (string-trim val)))
-             (when (and (fx>= (string-length k) 2) (fx>= (string-length v) 1))
-               (set! facts (cons (list k v ts sid) facts))))))))
+      (let ((nrole (ics-ontology-resolve-node-role ont lbl)))
+        (let-values (((eid val qtxt) (ics-ontology-resolve-node-props ont props)))
+          (cond
+            ((and (eq? nrole 'quote) (string? eid) (string? (or qtxt val)))
+             (let ((t (string-trim (or qtxt val)))
+                   (k (%norm-id eid)))
+               (when (and (fx>= (string-length k) 2) (fx>= (string-length t) 4))
+                 (set! quotes (cons (list k t ts sid) quotes)))))
+            ((and (string? eid) (string? val))
+             (let ((k (%norm-id eid)) (v (string-trim val)))
+               (when (and (fx>= (string-length k) 2) (fx>= (string-length v) 1))
+                 (set! facts (cons (list k v ts sid) facts)))))))))
     (def (flush-insert-path!)
       (let ((items (reverse path-items)))
-        ;; 1. Standalone node `INSERT (:Entity {id: ..., value: ...})` or `(:Quote ...)`
+        ;; 1. Standalone node `INSERT (:AnyLabel { ... })`
         (for-each
           (lambda (it)
             (when (eq? (car it) 'node)
               (record-node-fact! (caddr it) (cadddr it))))
           items)
-        ;; 2. Edge patterns `(a)-[e]->(b)` / `(a)<-[e]-(b)`
+        ;; 2. Open-Ontology edge patterns `(a)-[e]->(b)` / `(a)<-[e]-(b)`
         (let lp ((xs items))
           (when (and (pair? xs) (pair? (cdr xs)) (pair? (cddr xs)))
             (let ((a (car xs)) (e (cadr xs)) (b (caddr xs)))
               (when (and (eq? (car a) 'node) (eq? (car e) 'edge) (eq? (car b) 'node))
                 (let* ((dir   (cadr e))
-                       (lbl   (string-upcase (or (caddr e) "DEPENDS_ON")))
+                       (lbl   (caddr e))
                        (eprop (cadddr e))
                        (snode (if (eq? dir 'left) b a))
                        (dnode (if (eq? dir 'left) a b))
                        (sprop (cadddr snode))
-                       (dprop (cadddr dnode))
-                       (a-raw (or (%prop-lookup sprop '("id" "entity" "name" "slot")) (cadr snode)))
-                       (b-raw (or (%prop-lookup dprop '("id" "entity" "name" "slot")) (cadr dnode)))
-                       (nv    (%prop-lookup eprop '("new_value" "on_change" "on_change_value" "target_value" "then" "value" "replacement")))
-                       (dep-dir?    (or (string=? lbl "DEPENDS_ON") (string=? lbl "DETERMINED_BY") (string=? lbl "DERIVED_FROM")))
-                       (causal-dir? (or (string=? lbl "CASCADES_TO") (string=? lbl "CAUSES") (string=? lbl "AFFECTS")
-                                        (string=? lbl "DRIVES") (string=? lbl "INVALIDATES"))))
-                  (when (and (string? a-raw) (string? b-raw) (or dep-dir? causal-dir?))
-                    (let ((s (%norm-id (if dep-dir? b-raw a-raw)))
-                          (t (%norm-id (if dep-dir? a-raw b-raw))))
-                      (when (and (fx>= (string-length s) 2) (fx>= (string-length t) 2)
-                                 (not (string=? s t)))
-                        (set! deps (cons (cons s t) deps))
-                        (when (and (string? nv) (fx>= (string-length (string-trim nv)) 1))
-                          (let ((nvt (string-trim nv)))
-                            (unless (or (string-ci=? (%norm-id nvt) t) (string-ci=? (%norm-id nvt) s))
-                              (set! rules (cons (list s t nvt) rules))))))))))
+                       (dprop (cadddr dnode)))
+                  (let-values (((erole edir) (ics-ontology-resolve-edge-role ont lbl))
+                               ((s-eid _sv _sq) (ics-ontology-resolve-node-props ont sprop))
+                               ((d-eid _dv _dq) (ics-ontology-resolve-node-props ont dprop)))
+                    (let ((a-raw (or s-eid (cadr snode)))
+                          (b-raw (or d-eid (cadr dnode)))
+                          (nv    (ics-ontology-resolve-cascade-value ont eprop)))
+                      (when (and (string? a-raw) (string? b-raw)
+                                 (or (eq? erole 'propagate) (eq? erole 'invalidate)))
+                        (let ((s (%norm-id (if (eq? edir 'reverse) b-raw a-raw)))
+                              (t (%norm-id (if (eq? edir 'reverse) a-raw b-raw))))
+                          (when (and (fx>= (string-length s) 2) (fx>= (string-length t) 2)
+                                     (not (string=? s t)))
+                            (set! deps (cons (cons s t) deps))
+                            (when (and (string? nv) (fx>= (string-length (string-trim nv)) 1))
+                              (let ((nvt (string-trim nv)))
+                                (unless (or (string-ci=? (%norm-id nvt) t) (string-ci=? (%norm-id nvt) s))
+                                  (set! rules (cons (list s t nvt) rules))))))))))))
               (lp (cddr xs))))))
       (set! path-items '()))
     (for-each
@@ -314,7 +327,7 @@
                       (set! ctx #f)))
                    ((NodePattern)
                     (when (eq? ctx 'match-node)
-                      (let ((eid (%prop-lookup (reverse cur-props) '("id" "entity" "name" "slot"))))
+                      (let-values (((eid _v _q) (ics-ontology-resolve-node-props ont (reverse cur-props))))
                         (when (and (string? cur-var) (string? eid))
                           (hash-put! var->id cur-var (%norm-id eid))))
                       (set! ctx #f)))
@@ -366,9 +379,14 @@
             (reverse chgs) (reverse dels) (reverse quotes))))
 
 ;;; Validates and parses a single ISO/IEC 39075:2024 GQL DML statement via
-;;; `ics-gql-deterministic-auto-repair` + `parse-gql` AST.
+;;; `ics-gql-deterministic-auto-repair` + `parse-gql` AST under an Open-Ontology
+;;; Contract (`Theorems 135-136`).
 ;;; Returns `(values facts deps rules changes deletions quotes diags)`.
-(def (ics-org-babel-parse-gql-dml-stmt (stmt-raw : :string) (ts : :integer) (sid : :string))
+(def (ics-org-babel-parse-gql-dml-stmt
+       (stmt-raw : :string)
+       (ts : :integer)
+       (sid : :string)
+       ontology-contract: (ont : :t := (ics-make-default-open-ontology-contract)))
   (let ((s0 (string-trim stmt-raw)))
     (if (or (fx= (string-length s0) 0)
             (gql-str-prefix-ci? s0 "--")
@@ -381,24 +399,30 @@
                  (diags (ics-gql-ast-parse-diagnostics repaired art)))
             (if (and (eq? st 'accepted) (null? diags))
               (let ((evts (let ((p (assq 'events art))) (if p (cdr p) '()))))
-                (let-values (((lf ld lr lc ldel lq) (%extract-dml-ops-from-gql-events evts ts sid)))
+                (let-values (((lf ld lr lc ldel lq) (%extract-dml-ops-from-gql-events evts ts sid ont)))
                   (values lf ld lr lc ldel lq '())))
               (values '() '() '() '() '() '() diags))))))))
 
 ;; ============================================================================
-;; 3. Contract-Admitted Org-Babel Document Evaluator (`Theorems 127-128`)
+;; 3. Contract-Admitted Org-Babel Document Evaluator (`Theorems 127-128, 135-137`)
 ;; ============================================================================
 
 ;;; Evaluates ALL contract-admitted `#+BEGIN_SRC gql` Org-Babel blocks inside an
-;;; Org document string (ignoring pure natural-language paragraphs and `:eval no`
-;;; passive blocks, enforcing `SCC = 0` via `ics-extract-org-babel-graph`).
+;;; Org document string (auto-loading any inline `#+BEGIN_SRC scheme :org-ontology`
+;;; contract extensions in the same document, ignoring pure natural-language
+;;; paragraphs and `:eval no` passive blocks, enforcing `SCC = 0`).
 ;;; Returns `(values facts deps rules changes deletions quotes diags eval-blocks-count)`.
 (def (ics-org-babel-eval-gql-blocks
        (org-text : :string)
        (ts : :integer)
        (sid : :string)
-       source-path: (src-path : :string := "babel-eval.org"))
-  (let* ((stripped (string-trim (gql-strip-code-fences org-text))))
+       source-path:       (src-path : :string := "babel-eval.org")
+       ontology-contract: (ont-opt : :t := #f))
+  (let* ((stripped (string-trim (gql-strip-code-fences org-text)))
+         (base-ont (if (ics-gql-ontology-contract? ont-opt)
+                     ont-opt
+                     (ics-make-default-open-ontology-contract)))
+         (eff-ont  (ics-parse-org-ontology-contract stripped base: base-ont)))
     (if (or (fx= (string-length stripped) 0)
             (string-ci=? stripped "NONE")
             (string-ci=? stripped "NONE."))
@@ -407,7 +431,11 @@
                             (and (pair? ls) (fx> (string-length (string-trim (car ls))) 0)
                                  (char=? (string-ref (string-trim (car ls)) 0) #\*)))
                         stripped
-                        (string-append "* Org-Babel Eval Frame\n:PROPERTIES:\n:ID: babel_eval_frame\n:END:\n" stripped "\n")))
+                        (org-apply-edit ""
+                          (org-edit-append-section
+                            (make-org-section-spec 1 "Org-Babel Eval Frame"
+                              properties: '(("ID" . "babel_eval_frame"))
+                              body: stripped)))))
              (doc     (with-catch (lambda (_e) #f)
                         (lambda () (org-scan-projection-document wrapped '("ACTIVE" "HYPOTHESIS") '("RETRACTED")))))
              (secs    (if doc (ics-extract-org-element-sections-from-scanned doc src-path) '()))
@@ -456,7 +484,7 @@
                     (for-each
                       (lambda (stmt)
                         (let-values (((lf ld lr lc ldel lq ds)
-                                      (ics-org-babel-parse-gql-dml-stmt stmt ts sid)))
+                                      (ics-org-babel-parse-gql-dml-stmt stmt ts sid ontology-contract: eff-ont)))
                           (when (pair? lf)   (set! facts  (append facts lf)))
                           (when (pair? ld)   (set! deps   (append deps ld)))
                           (when (pair? lr)   (set! rules  (append rules lr)))
@@ -472,24 +500,25 @@
 ;; 4. Native Org-Babel `#+RESULTS:` Drawer Materializer (`Theorem 128`)
 ;; ============================================================================
 
-;;; Formats deterministic 4-Stratum DReD + AGM Tombstone outputs into a native
-;;; Org-Babel `#+RESULTS: <block-name>` drawer with zero raw headline concat and
-;;; `secretLeaks = 0` (`has-results? = #t` in `org-babel-graph.ss` -> L2 foldable!).
+(def (%format-results-table-body (rows : :list)) => :string
+  (string-join
+    (append
+      (list "| status | entity | value | lineage |"
+            "|--------+--------+-------+---------|")
+      (if (null? rows)
+        (list "| OK | - | no-delta | - |")
+        (map (lambda (r)
+               (string-join (list "" (car r) (cadr r) (caddr r) (cadddr r) "") " | "))
+             rows)))
+    "\n"))
+
+;;; Formats deterministic 4-Stratum DReD + AGM Tombstone outputs strictly via
+;;; `:orgize/languages/org/modules/org-edit/func` (`format-org-babel-results`)
+;;; (`has-results? = #t` in `org-babel-graph.ss` -> L2 foldable!).
 (def (ics-org-babel-render-results-drawer
        (block-name : :string)
        (rows : :list)) => :string
-  (let* ((hdr  (string-append "#+RESULTS: " block-name))
-         (tbl  (append
-                 (list ":RESULTS:"
-                       "| status | entity | value | lineage |"
-                       "|--------+--------+-------+---------|")
-                 (if (null? rows)
-                   (list "| OK | - | no-delta | - |")
-                   (map (lambda (r)
-                          (string-append "| " (car r) " | " (cadr r) " | " (caddr r) " | " (cadddr r) " |"))
-                        rows))
-                 (list ":END:"))))
-    (string-join (cons hdr tbl) "\n")))
+  (string-trim (format-org-babel-results block-name (%format-results-table-body rows))))
 
 (def (%header-arg-ref (header-args : :list) (key : :string))
   (let lp ((hs header-args))
@@ -516,16 +545,14 @@
          (bg   (ics-extract-org-babel-graph (list (cons src-path doc)) secs)))
     (values doc secs bg)))
 
-;;; Applies an `orgize`-parity `BabelEvalResultPatch` (`Insert` | `Replace` | `Noop`)
-;;; at exact UTF-8 byte offsets from `ics-extract-org-babel-graph`:
-;;;   - `:results silent|none|discard` -> `Noop` (leaves Org document untouched),
-;;;   - existing `#+RESULTS:` (`has-results? = #t`) -> `Replace` `[results-start, results-end]` in-place,
-;;;   - absent `#+RESULTS:` -> `Insert` directly after `block.byte-end`!
+;;; Applies a parser-verified `orgize` AST edit (`org-edit-upsert-babel-results`
+;;; via `org-apply-edit`) with `BabelEvalResultPatch` (`Insert` | `Replace` | `Noop`)
+;;; semantics — ZERO raw byte-slice or Org-syntax `string-append` splicing!
 (def (ics-org-babel-attach-results-to-org
        (org-doc : :string)
        (block-name : :string)
        (rows : :list)) => :string
-  (let* ((rendered (ics-org-babel-render-results-drawer block-name rows))
+  (let* ((body-txt (%format-results-table-body rows))
          (doc      (with-catch (lambda (_e) #f)
                      (lambda () (org-scan-projection-document org-doc '("ACTIVE" "HYPOTHESIS") '("RETRACTED")))))
          (secs     (if doc (ics-extract-org-element-sections-from-scanned doc "babel-patch.org") '()))
@@ -539,22 +566,133 @@
       ((and blk (%results-handling-silent? (ics-org-babel-block-header-args blk)))
        ;; `BabelEvalResultPatchKind::Noop`
        org-doc)
-      ((and blk doc)
-       (let* ((bytes (.ref doc 'bytes))
-              (total (u8vector-length bytes)))
-         (if (and (ics-org-babel-block-has-results? blk)
-                  (fx>= (ics-org-babel-block-results-start blk) 0)
-                  (fx>= (ics-org-babel-block-results-end blk) (ics-org-babel-block-results-start blk)))
-           ;; `BabelEvalResultPatchKind::Replace`
-           (let ((lo (ics-org-babel-block-results-start blk))
-                 (hi (ics-org-babel-block-results-end blk)))
-             (string-append (utf8-byte-slice bytes 0 lo)
-                            rendered
-                            (utf8-byte-slice bytes hi total)))
-           ;; `BabelEvalResultPatchKind::Insert` directly after `block.byte-end`
-           (let ((pos (min total (max 0 (ics-org-babel-block-byte-end blk)))))
-             (string-append (utf8-byte-slice bytes 0 pos)
-                            "\n\n" rendered "\n"
-                            (utf8-byte-slice bytes pos total))))))
+      (blk
+       ;; `BabelEvalResultPatchKind::Insert` / `Replace` via parser-verified `orgize` AST edit!
+       (org-apply-edit org-doc (org-edit-upsert-babel-results block-name body-txt)))
       (else
-       (string-append (string-trim org-doc) "\n\n" rendered "\n")))))
+       (org-apply-edit
+         org-doc
+         (org-edit-append-section
+           (make-org-section-spec 1 (string-append "Eval Results: " block-name)
+             properties: (list (cons "ID" (string-append "babel_results_" block-name)))
+             body: (ics-org-babel-render-results-drawer block-name rows))))))))
+
+;;; Model-Driven Org-Babel `MATCH ... RETURN` Unfold Evaluator (`Theorem 137a`):
+;;; Extracts contract-admitted `#+BEGIN_SRC gql :eval yes` `MATCH ... RETURN`
+;;; queries from `org-doc`, unfolds matching non-tombstoned active-tenant nodes
+;;; from `dred-records` + `dep-edges`, and materializes the unfolded table into
+;;; `#+RESULTS:` via `orgize`'s `org-edit-upsert-babel-results` AST edit!
+;;; Returns `(values org-with-results unfold-receipt)`.
+(def (ics-org-babel-eval-gql-match-unfold
+       (org-doc : :string)
+       (dred-records : :list)
+       (tombstone-keys : :list)
+       (dep-edges : :list)
+       block-name:        (bname : :string := "gql_match_unfold")
+       active-tenant:     (tenant : :string := "tenant_primary")
+       ontology-contract: (ont-opt : :t := #f))
+  (let* ((base-ont (if (ics-gql-ontology-contract? ont-opt) ont-opt (ics-make-default-open-ontology-contract)))
+         (eff-ont  (ics-parse-org-ontology-contract org-doc base: base-ont))
+         (doc      (with-catch (lambda (_e) #f)
+                     (lambda () (org-scan-projection-document org-doc '("ACTIVE" "HYPOTHESIS") '("RETRACTED")))))
+         (rows '()) (u-ids '()) (seen-id (make-hash-table))
+         (tomb-b 0) (for-b 0) (diags '()))
+    (when doc
+      (for-each
+        (lambda (sb)
+          (when (string-ci=? (or (.ref sb 'language) "") "gql")
+            (for-each
+              (lambda (stmt)
+                (when (gql-str-prefix-ci? (string-trim stmt) "MATCH ")
+                  (let ((rec (ics-gql-match-unfold-from-dred
+                               stmt dred-records tombstone-keys dep-edges
+                               active-tenant: tenant ontology-contract: eff-ont)))
+                    (set! rows   (append rows (ics-gql-match-unfold-receipt-matched-rows rec)))
+                    (set! tomb-b (fx+ tomb-b (ics-gql-match-unfold-receipt-tombstoned-filtered rec)))
+                    (set! for-b  (fx+ for-b  (ics-gql-match-unfold-receipt-foreign-tenant-denied rec)))
+                    (set! diags  (append diags (ics-gql-match-unfold-receipt-diagnostics rec)))
+                    (for-each (lambda (id)
+                                (unless (hash-key? seen-id id)
+                                  (hash-put! seen-id id #t)
+                                  (set! u-ids (cons id u-ids))))
+                              (ics-gql-match-unfold-receipt-unfolded-entity-ids rec)))))
+              (ics-org-babel-split-gql-statements (or (.ref sb 'raw-body) "")))))
+        (or (.ref doc 'src-blocks) '())))
+    (let* ((rec     (make-ics-gql-match-unfold-receipt rows (reverse u-ids) tomb-b for-b diags))
+           (out-doc (ics-org-babel-attach-results-to-org org-doc bname rows)))
+      (values out-doc rec))))
+
+;; ============================================================================
+;; 5. Bitemporal Same-Session Causal Change & Premature-Rule Filter (`Theorem 133a`)
+;; ============================================================================
+
+;;; Filters raw chronological `(base-facts chgs rules)` strictly by algebraic
+;;; bitemporal causality (`Theorem 133a`, zero NL hardcoding):
+;;;   1. A `SET` candidate `(e, v_new, _, ts_c, sid_c)` activates `changed(e)`
+;;;      ONLY if `e` already held a prior distinct value `v_old != v_new` in
+;;;      `chron-facts` (preventing same-value no-op `SET` or uninitialized
+;;;      same-session rule-target `SET` from prematurely firing cascades).
+;;;   2. For any conditional rule `(src dst new_value)` whose `src` is NOT in
+;;;      `active-chg-names`, if `dst` already has a distinct base value `v0 != nv`,
+;;;      any base fact `(dst, v)` matching `nv` is isolated as a premature
+;;;      future-rule consequence until `changed(src)` genuinely fires.
+;;; Returns `(values effective-facts active-chg-names)`.
+(def (ics-bitemporal-filter-materialized-deltas
+       (chron-facts : :list)
+       (chgs : :list)
+       (rules : :list))
+  (let ((distinct-vals-ht (make-hash-table))
+        (active-chg-ht    (make-hash-table))
+        (active-chgs      '()))
+    (for-each
+      (lambda (f)
+        (let* ((e   (car f))
+               (v   (cadr f))
+               (cur (hash-ref distinct-vals-ht e '())))
+          (unless (let lp ((xs cur))
+                    (and (pair? xs)
+                         (or (string-ci=? (car xs) v) (lp (cdr xs)))))
+            (hash-put! distinct-vals-ht e (cons v cur)))))
+      chron-facts)
+    ;; Law 133a-1: `SET` activates `changed(e)` iff `e` has a distinct prior value
+    ;; (`length(distinct_vals(e)) >= 2`) OR carries an explicit `old_value != new_value`
+    ;; witness, rejecting same-value no-ops and uninitialized same-session rule targets!
+    (for-each
+      (lambda (c)
+        (let* ((e     (car c))
+               (nv    (cadr c))
+               (oldv  (if (and (pair? (cddr c)) (string? (caddr c))) (string-trim (caddr c)) ""))
+               (vals  (hash-ref distinct-vals-ht e '()))
+               (has-old-witness?
+                (and (fx> (string-length oldv) 0)
+                     (not (string-ci=? oldv nv)))))
+          (when (and (or (fx>= (length vals) 2) has-old-witness?)
+                     (not (hash-key? active-chg-ht e)))
+            (hash-put! active-chg-ht e #t)
+            (set! active-chgs (cons e active-chgs)))))
+      chgs)
+    ;; Law 133a-2: Block premature conditional consequence `(dst, nv)` while
+    ;; upstream `src` is unchanged and `dst` already has another distinct value.
+    (let ((blocked-rule-vals (make-hash-table)))
+      (for-each
+        (lambda (r)
+          (let ((src (car r)) (dst (cadr r)) (nv (caddr r)))
+            (unless (hash-key? active-chg-ht src)
+              (let ((dvals (hash-ref distinct-vals-ht dst '())))
+                (when (let has-other? ((xs dvals))
+                        (and (pair? xs)
+                             (or (not (string-ci=? (car xs) nv))
+                                 (has-other? (cdr xs)))))
+                  (hash-put! blocked-rule-vals dst
+                    (cons nv (hash-ref blocked-rule-vals dst '()))))))))
+        rules)
+      (let ((eff-facts
+             (filter
+               (lambda (f)
+                 (let ((bvs (hash-ref blocked-rule-vals (car f) '())))
+                   (not (let lp ((xs bvs))
+                          (and (pair? xs)
+                               (or (string-ci=? (car xs) (cadr f))
+                                   (lp (cdr xs))))))))
+               chron-facts)))
+        (values eff-facts (reverse active-chgs))))))

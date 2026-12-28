@@ -208,7 +208,7 @@
                (reverse acc)
                (lp (cdr ts) (fx+ idx 1)
                    (cons (string-append "Turn " (number->string idx) ": "
-                                        (%clip-turn-for-ingest (car ts) 380))
+                                        (%clip-turn-for-ingest (car ts) 580))
                          acc)))))
          (specs
            (append
@@ -514,23 +514,24 @@
          (ver-facts   '())
          (chg-names   '())
          (tomb-names  '()))
-    (for-each
-      (lambda (f)
-        (let ((e (car f)) (v (cadr f)) (ts (caddr f)))
-          (unless (hash-key? base-ht e) (hash-put! base-ht e v))
-          (set! ver-facts (cons (list e v ts) ver-facts))))
-      chron-facts)
-    (hash-for-each (lambda (e v) (set! base-pairs (cons (cons e v) base-pairs))) base-ht)
-    (for-each (lambda (c) (unless (member (car c) chg-names) (set! chg-names (cons (car c) chg-names)))) chgs)
-    (for-each (lambda (d) (unless (member (car d) tomb-names) (set! tomb-names (cons (car d) tomb-names)))) tombs)
-    (let* ((dred-rec (ics-ascent-derive-stratified-fact-ledger
-                       deps base-pairs rules chg-names tomb-names))
-           (ver-rec  (ics-ascent-derive-bitemporal-version-lattice
-                       (reverse ver-facts)
-                       (max 999999999999 (ics-blind-dred-store-max-valid-ts st)))))
-      (ics-blind-dred-store-fact-dred-receipt-set! st dred-rec)
-      (ics-blind-dred-store-version-receipt-set! st ver-rec)
-      (values dred-rec ver-rec))))
+    (let-values (((eff-facts chg-names)
+                  (ics-bitemporal-filter-materialized-deltas chron-facts chgs rules)))
+      (for-each
+        (lambda (f)
+          (let ((e (car f)) (v (cadr f)) (ts (caddr f)))
+            (unless (hash-key? base-ht e) (hash-put! base-ht e v))
+            (set! ver-facts (cons (list e v ts) ver-facts))))
+        eff-facts)
+      (hash-for-each (lambda (e v) (set! base-pairs (cons (cons e v) base-pairs))) base-ht)
+      (for-each (lambda (d) (unless (member (car d) tomb-names) (set! tomb-names (cons (car d) tomb-names)))) tombs)
+      (let* ((dred-rec (ics-ascent-derive-stratified-fact-ledger
+                         deps base-pairs rules chg-names tomb-names))
+             (ver-rec  (ics-ascent-derive-bitemporal-version-lattice
+                         (reverse ver-facts)
+                         (max 999999999999 (ics-blind-dred-store-max-valid-ts st)))))
+        (ics-blind-dred-store-fact-dred-receipt-set! st dred-rec)
+        (ics-blind-dred-store-version-receipt-set! st ver-rec)
+        (values dred-rec ver-rec)))))
 
 ;; ============================================================================
 ;; 5. Stage-3 `orgize` AST Materialization over Extensible Org Template
@@ -573,9 +574,15 @@
     (for-each
       (lambda (f)
         (let ((e (car f)) (v (cadr f)))
-          (when (and (hash-key? tomb-ents e) (string? v) (fx>= (string-length v) 2)
-                     (not (hash-key? sec-ht v)))
-            (hash-put! sec-ht v #t) (set! out (cons v out)))))
+          (when (and (hash-key? tomb-ents e) (string? v) (fx>= (string-length v) 2))
+            (unless (hash-key? sec-ht v)
+              (hash-put! sec-ht v #t) (set! out (cons v out)))
+            ;; Theorem 133b: When a deleted entity's normalized key matches its
+            ;; own secret value (`id='TOK-ALPHA-9911'` -> `tok alpha 9911`),
+            ;; redact the normalized key too so neither raw nor normalized form leaks!
+            (when (and (string-ci=? e (ics-epistemic-normalize-key v))
+                       (not (hash-key? sec-ht e)))
+              (hash-put! sec-ht e #t) (set! out (cons e out))))))
       (ics-blind-dred-store-base-facts st))
     (reverse out)))
 
@@ -588,7 +595,7 @@
           (write-char c os))))
     (get-output-string os)))
 
-(def (%render-gql-relations-block (deps : :list) (rules : :list) (eval-rows : :list)) => :string
+(def (%render-gql-relations-block (deps : :list) (rules : :list)) => :string
   (let ((lines (list "#+NAME: epistemic_babel_eval"
                      "#+BEGIN_SRC gql :slot relations :dialect iso-39075 :eval yes :results drawer"
                      "-- Evaluated ISO GQL causal graph & state evolution (4-Stratum Ascent DReD):")))
@@ -609,10 +616,7 @@
                           "'})-[:CASCADES_TO {new_value: '" (%sanitize-gql-str (caddr r))
                           "'}]->(:Entity {id: '" (%sanitize-gql-str (cadr r)) "'});")))))
       rules)
-    (string-append
-      (string-join (append lines (list "#+END_SRC")) "\n")
-      "\n\n"
-      (ics-org-babel-render-results-drawer "epistemic_babel_eval" eval-rows))))
+    (string-join (append lines (list "#+END_SRC")) "\n")))
 
 ;;; Materializes the 4-Stratum Ascent DReD state directly into Org-mode native
 ;;; Agenda planning (`SCHEDULED:` / `CLOSED:`), `[#A/#B/#C]` authority cookies,
@@ -766,17 +770,21 @@
                      "dred_gql_relations"
                      "ORG-BABEL ISO GQL EVALUATION & RESULTS"
                      '()
-                     (list (%render-gql-relations-block deps rules eval-rows)))))
-      (let ((qs (reverse (ics-blind-dred-store-verbatim-quotes st))))
-        (push-sec! "ACTIVE" 3 '("@sediment" "verbatim")
-                   "dred_verbatim_quotes"
-                   "VERBATIM EXACT-RECALL QUOTES"
-                   '()
-                   (map (lambda (q) (string-append "- \"" (cadr q) "\"")) qs)))
-      (let* ((base-doc (if (and (string? tmpl-org) (fx> (string-length (string-trim tmpl-org)) 0))
-                         tmpl-org
-                         (if (fx= lvl 1)
-                           (epistemic-memory-seed-template-org)
-                           "")))
-             (rendered (%apply-org-appends base-doc (reverse specs))))
-        (ics-blind-dred-redact-text rendered secrets)))))
+                     (list (%render-gql-relations-block deps rules))))
+        (let ((qs (reverse (ics-blind-dred-store-verbatim-quotes st))))
+          (push-sec! "ACTIVE" 3 '("@sediment" "verbatim")
+                     "dred_verbatim_quotes"
+                     "VERBATIM EXACT-RECALL QUOTES"
+                     '()
+                     (map (lambda (q) (string-append "- \"" (cadr q) "\"")) qs)))
+        (let* ((base-doc (if (and (string? tmpl-org) (fx> (string-length (string-trim tmpl-org)) 0))
+                           tmpl-org
+                           (if (fx= lvl 1)
+                             (epistemic-memory-seed-template-org)
+                             "")))
+               (rendered0 (%apply-org-appends base-doc (reverse specs)))
+               ;; Attach `#+RESULTS: epistemic_babel_eval` strictly through `orgize` AST edit!
+               (rendered  (if (or (pair? deps) (pair? rules) (pair? eval-rows))
+                            (ics-org-babel-attach-results-to-org rendered0 "epistemic_babel_eval" eval-rows)
+                            rendered0)))
+          (ics-blind-dred-redact-text rendered secrets))))))

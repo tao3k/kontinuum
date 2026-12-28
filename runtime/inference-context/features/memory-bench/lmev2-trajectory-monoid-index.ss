@@ -392,16 +392,57 @@
 ;; 4. Unified BPE-Calibrated Multilingual Query Projector (`Theorems 124-126`)
 ;; ============================================================================
 
+(def (%slice-root-page-title (sl : ics-lmev2-state-slice)) => :string
+  (let lp ((ls (ics-lmev2-state-slice-ui-lines sl)))
+    (cond
+      ((null? ls)
+       (let ((u (ics-lmev2-state-slice-url sl)))
+         (if (fx> (string-length u) 0) (%clip-str-budget u 64) "")))
+      ((and (fx>= (string-length (car ls)) 11)
+            (string-ci=? (substring (car ls) 0 11) "RootWebArea"))
+       (%clip-str-budget (car ls) 72))
+      (else (lp (cdr ls))))))
+
+(def (%build-causal-transition-window (sht : :t) (tid : :string) (idx : :fixnum)) => :string
+  (let ((lines '()))
+    (let lp ((j (max 0 (fx- idx 1))))
+      (when (fx<= j (fx+ idx 2))
+        (let ((s (hash-ref sht (%slice-key tid j) #f)))
+          (when (ics-lmev2-state-slice? s)
+            (let* ((pg0   (%slice-root-page-title s))
+                   (act   (ics-lmev2-state-slice-action s))
+                   (nxt   (hash-ref sht (%slice-key tid (fx+ j 1)) #f))
+                   (pg1   (if (ics-lmev2-state-slice? nxt) (%slice-root-page-title nxt) ""))
+                   (napp  (if (ics-lmev2-state-slice? nxt) (length (ics-lmev2-state-slice-appeared nxt)) 0))
+                   (ndis  (if (ics-lmev2-state-slice? nxt) (length (ics-lmev2-state-slice-disappeared nxt)) 0))
+                   (th    (ics-lmev2-state-slice-thought s))
+                   (mark  (if (fx= j idx) "*" " "))
+                   (line  (string-append
+                            mark " s" (number->string j)
+                            (if (fx> (string-length pg0) 0) (string-append " [" pg0 "]") "")
+                            (if (fx> (string-length act) 0) (string-append " ACT=" (%clip-str-budget act 64)) "")
+                            (if (and (ics-lmev2-state-slice? nxt) (fx> (string-length pg1) 0))
+                              (string-append " -> [" pg1 "] (+" (number->string napp) "/-" (number->string ndis) ")")
+                              "")
+                            (if (and (fx>= j idx) (fx<= j (fx+ idx 1)) (fx> (string-length th) 0))
+                              (string-append " | THOUGHT: " (%clip-str-budget th 96))
+                              ""))))
+              (set! lines (cons line lines)))))
+        (lp (fx+ j 1))))
+    (if (null? lines)
+      ""
+      (string-append "CAUSAL_TRANSITION_CHAIN:\n" (string-join (reverse lines) "\n")))))
+
 (def (ics-lmev2-query-context
        (st : ics-lmev2-monoid-store)
        (question : :string)
-       ctx-budget: (budget : :integer := 2400)
+       ctx-budget: (budget : :integer := 3600)
        top-slices: (top-k : :fixnum := 3))
   (let* ((pyr        (%get-or-build-monoid-pyramid st))
          (q-toks     (epistemic-extract-multilingual-atoms question min-len: 3))
-         (eff-budget (min (:- budget :fixnum) 2400))
+         (eff-budget (min (:- budget :fixnum) 4000))
          (bpe-plan   (ics-project-bpe-calibrated-budget-plan eff-budget swa-win: 1024))
-         (prefix-cap (epistemic-bpe-budget-allocation-prefix-cap bpe-plan))
+         (prefix-cap (min (epistemic-bpe-budget-allocation-prefix-cap bpe-plan) 1400))
          (wit-floor  (epistemic-bpe-budget-allocation-witness-floor bpe-plan)))
     (let-values (((phrases ancs) (epistemic-extract-quoted-anchors question)))
       (let-values (((rec reranked q-ht anc-ht)
@@ -556,41 +597,56 @@
                                             (lp-h (fx+ step 1) ha))))))
                                    (all-ui (ics-lmev2-state-slice-ui-lines sl))
                                    (inv    (ics-lmev2-extract-observed-inventory
-                                             all-ui '() max-per-role: 12 priority-terms: pri-terms))
-                                   (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 16))
-                                   (parts  '())
-                                   (emitted (make-hash-table)))
-                              (set! parts (cons (string-append "GOAL: " (%clip-str-budget (ics-lmev2-state-slice-goal sl) 110)) parts))
-                              (when (fx> (string-length (ics-lmev2-state-slice-action sl)) 0)
-                                (set! parts (cons (string-append "ACTION: " (%clip-str-budget (ics-lmev2-state-slice-action sl) 90)) parts)))
-                              ;; Causal Post-Action Diff Horizon `[s+1..s+3]` FIRST
-                              (when (pair? horizon-appeared)
-                                (let ((napp (ics-lmev2-select-control-group-lines
-                                              horizon-appeared q-ht anc-ht '() 8)))
-                                  (when (pair? napp)
-                                    (set! parts (cons (string-append
-                                                        "POST_ACTION_DIFF (s" (number->string (fx+ idx 1)) "..s" (number->string (fx+ idx 3)) ") APPEARED:\n"
-                                                        (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 110))) napp) "\n"))
-                                                      parts)))))
-                              ;; DOM-Ordered High-Signal Control Snapshot SECOND (quoted anchors +/-1 siblings + radiogroups)
-                              (let ((app-sel (ics-lmev2-select-control-group-lines
-                                               (ics-lmev2-state-slice-appeared sl) q-ht anc-ht '() 6)))
-                                (when (pair? app-sel)
-                                  (for-each (lambda (x) (hash-put! emitted x #t)) app-sel)
-                                  (set! parts (cons (string-append
-                                                      "APPEARED_CONTROLS (s" (number->string idx) "):\n"
-                                                      (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 100))) app-sel) "\n"))
-                                                    parts))))
-                              (let ((ui-dedup (filter (lambda (x) (not (hash-key? emitted x))) ui)))
-                                (when (pair? ui-dedup)
-                                  (set! parts (cons (string-append
-                                                      "UI_CONTROLS_SNAPSHOT (DOM ORDER):\n"
-                                                      (string-join (map (lambda (x) (string-append "| " (%clip-str-budget x 100))) ui-dedup) "\n"))
-                                                    parts))))
-                              (when (pair? inv)
-                                (set! parts (cons (string-trim (ics-lmev2-render-observed-inventory inv)) parts)))
-                              (when (fx> (string-length (ics-lmev2-state-slice-thought sl)) 0)
-                                (set! parts (cons (string-append "THOUGHT: " (%clip-str-budget (ics-lmev2-state-slice-thought sl) 140)) parts)))
+                                             all-ui '() max-per-role: 14 priority-terms: pri-terms))
+                                   (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 22))
+                                   ;; Theorem 134a: Balanced 4-Part Sub-Budget Partition (28/34/22/16%)
+                                   ;; guarantees POST_ACTION_DIFF can NEVER starve UI_CONTROLS_SNAPSHOT,
+                                   ;; OBSERVED_UI_INVENTORY, or CAUSAL_TRANSITION_CHAIN!
+                                   (c-cap  (max 44 (fxquotient (fx* per-sl-bpe 28) 100)))
+                                   (u-cap  (max 54 (fxquotient (fx* per-sl-bpe 34) 100)))
+                                   (d-cap  (max 35 (fxquotient (fx* per-sl-bpe 22) 100)))
+                                   (i-cap  (max 25 (fxquotient (fx* per-sl-bpe 16) 100)))
+                                   (c-raw  (string-append
+                                             "GOAL: " (%clip-str-budget (ics-lmev2-state-slice-goal sl) 110) "\n"
+                                             (%build-causal-transition-window sht tid idx)))
+                                   (u-raw  (let ((app-sel (ics-lmev2-select-control-group-lines
+                                                            (ics-lmev2-state-slice-appeared sl) q-ht anc-ht '() 8))
+                                                 (emitted (make-hash-table))
+                                                 (uparts  '()))
+                                             (when (pair? app-sel)
+                                               (for-each (lambda (x) (hash-put! emitted x #t)) app-sel)
+                                               (set! uparts
+                                                 (cons (string-append
+                                                         "APPEARED_CONTROLS (s" (number->string idx) "):\n"
+                                                         (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 105))) app-sel) "\n"))
+                                                       uparts)))
+                                             (let ((ui-dedup (filter (lambda (x) (not (hash-key? emitted x))) ui)))
+                                               (when (pair? ui-dedup)
+                                                 (set! uparts
+                                                   (cons (string-append
+                                                           "UI_CONTROLS_SNAPSHOT (DOM ORDER):\n"
+                                                           (string-join (map (lambda (x) (string-append "| " (%clip-str-budget x 105))) ui-dedup) "\n"))
+                                                         uparts))))
+                                             (string-join (reverse uparts) "\n")))
+                                   (d-raw  (if (pair? horizon-appeared)
+                                             (let ((napp (ics-lmev2-select-control-group-lines
+                                                           horizon-appeared q-ht anc-ht '() 8)))
+                                               (if (pair? napp)
+                                                 (string-append
+                                                   "POST_ACTION_DIFF (s" (number->string (fx+ idx 1)) "..s" (number->string (fx+ idx 3)) ") APPEARED:\n"
+                                                   (string-join (map (lambda (x) (string-append "+ " (%clip-str-budget x 105))) napp) "\n"))
+                                                 ""))
+                                             ""))
+                                   (i-raw  (if (pair? inv) (string-trim (ics-lmev2-render-observed-inventory inv)) ""))
+                                   (parts  '()))
+                              (let-values (((c-txt _r1 _f1) (epistemic-truncate-to-calibrated-bpe c-raw c-cap))
+                                           ((u-txt _r2 _f2) (epistemic-truncate-to-calibrated-bpe u-raw u-cap))
+                                           ((d-txt _r3 _f3) (epistemic-truncate-to-calibrated-bpe d-raw d-cap))
+                                           ((i-txt _r4 _f4) (epistemic-truncate-to-calibrated-bpe i-raw i-cap)))
+                                (when (fx> (string-length c-txt) 0) (set! parts (cons c-txt parts)))
+                                (when (fx> (string-length u-txt) 0) (set! parts (cons u-txt parts)))
+                                (when (fx> (string-length d-txt) 0) (set! parts (cons d-txt parts)))
+                                (when (fx> (string-length i-txt) 0) (set! parts (cons i-txt parts))))
                               (let-values (((clipped _rb _fb)
                                             (epistemic-truncate-to-calibrated-bpe
                                               (string-join (reverse parts) "\n") per-sl-bpe)))

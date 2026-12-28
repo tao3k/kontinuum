@@ -255,16 +255,19 @@
          (last-rss (vector-ref h 5))
          (ncached  (if (fx>= (vector-length h) 8) (fxmin nprompt (fxmax 0 (vector-ref h 7))) 0))
          (frm      (%read-exact-bytes conn 64)))
-    (if (or (not frm) (not (= (%get-u32 frm 0) +full-rpc-magic+)))
-      (begin
+    (cond
+     ((not frm)
+      ;; Theorem 132: Fail-closed on unexpected worker TCP EOF before DONE frame;
+      ;; never fabricate a silent `done` receipt with `waves=0`!
+      (remote-moe-full-stream-close! h)
+      (error "remote-moe-full-stream-next!: unexpected worker TCP EOF before DONE frame"
+             emitted nprompt))
+     ((not (= (%get-u32 frm 0) +full-rpc-magic+))
+      (let ((bad-magic (%get-u32 frm 0)))
         (remote-moe-full-stream-close! h)
-        (cons 'done
-              `((vocab-size            . ,vs)
-                (prompt-tokens-encoded . ,nprompt)
-                (cached-prompt-tokens  . ,ncached)
-                (tokens-generated      . ,emitted)
-                (end-rss-mb            . ,last-rss)
-                (total-nan-inf         . 0))))
+        (error "remote-moe-full-stream-next!: invalid worker stream frame magic"
+               bad-magic emitted)))
+     (else
       (let ((st (%get-u32 frm 3)))
         (cond
          ((or (= st +stream-status-token+) (= st +stream-status-reasoning+))
@@ -306,7 +309,7 @@
               (error (string-append "remote-moe-full-stream-next!: worker stream error (status="
                                     (number->string st) ", code=" (number->string ecod) "): " emsg)
                      st ecod)
-              (error "remote-moe-full-stream-next!: worker stream error status" st ecod)))))))))
+              (error "remote-moe-full-stream-next!: worker stream error status" st ecod))))))))))
 
 (def (remote-moe-full-warm! client slot async?: (async? #f))
   (let* ((seq  (%client-next-seq! client))

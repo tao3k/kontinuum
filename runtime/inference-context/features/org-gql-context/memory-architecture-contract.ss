@@ -5,21 +5,20 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
 ;;;
 ;;; Executable Fail-Closed Structural & Algebraic Memory Architecture Contract
-;;; (`Theorems 112-117, 126`, ZERO JSON, ZERO hardcoded NL word/phrase blacklists!):
+;;; (`Theorems 112-117, 126, 135-137`, ZERO JSON, ZERO hardcoded NL word blacklists!):
 ;;;   Binds Kontinuum's memory architectural boundary laws directly to the Tier-1
 ;;;   in-process LeanPoo proof microkernel capability (`FormalProofKernelCap.`):
-;;;     - Bit 0 (1): `structural-boundary-purity` (modularity ceiling `<= 800` LOC,
-;;;       AST-only Org rendering in core `org-gql-context/` with ZERO raw `display`
-;;;       Org concatenation, ZERO reverse `memory-bench` imports in core)
-;;;     - Bit 1 (2): `core-policy-delegation` (mandatory delegation to
-;;;       `MemoryReasoningPolicy.` + `StarCausalOrgKvProjectionPolicy.`)
-;;;     - Bit 2 (4): `star-causal-emmu-kv-envelope` (live `org-layer-envelope.ss`
-;;;       proof of `:EMUU_STRATUM:` Star-Causal / arbitrary-depth canonical prefix
-;;;       residency in `EMKV2`)
-;;;     - Bit 3 (8): `zero-lossy-comp-and-blind` (`blind-ingest-only? = #t` and
-;;;       `oopp-comp-1-count = 0`)
-;;;     - Bit 4 (16): `core-epistemic-ownership` (core `org-gql-context` owns
-;;;       epistemic DReD & Org+GQL AST parsing; benchmark adapters delegate only)
+;;;     - Bit 0 (1):  `structural-boundary-purity` (`<= 800` LOC, AST-only Org,
+;;;       ZERO raw `display` Org concatenation, ZERO reverse `memory-bench` imports)
+;;;     - Bit 1 (2):  `core-policy-delegation` (`MemoryReasoningPolicy.` +
+;;;       `StarCausalOrgKvProjectionPolicy.`)
+;;;     - Bit 2 (4):  `star-causal-emmu-kv-envelope` (`:EMUU_STRATUM:` EMKV2)
+;;;     - Bit 3 (8):  `zero-lossy-comp-and-blind` (`blind-ingest-only?` & `oopp_comp = 0`)
+;;;     - Bit 4 (16): `core-epistemic-ownership` (core owns DReD & Org+GQL AST)
+;;;     - Bit 5 (32): `equivariance-and-open-ontology-verified` (`Theorems 135-137`:
+;;;       native Scheme S-expr AST anti-hardcoding audit + dynamic bijective
+;;;       metamorphic equivariance `F(pi(G)) == pi(F(G))` across ZH/JA/opaque-sym
+;;;       with custom `(ai-agentic-context +ontology)` extension & GQL `MATCH` unfold!)
 ;;;
 ;;; Strictly Layer-Pure `Runtime.InferenceContext`: ZERO hardcoded NL/domain
 ;;; string tables, ZERO C/FFI imports, ZERO `memory-bench` imports, ZERO JSON,
@@ -28,9 +27,11 @@
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        "./star-causal-org-kv-projector.ss")
+        "./star-causal-org-kv-projector.ss"
+        "./equivariance-ast-verifier.ss")
 
 (export
+  (import: "./equivariance-ast-verifier.ss")
   MemoryArchitectureContractPolicy.
   +memory-arch-full-obligation-mask+
   (struct-out ics-memory-arch-contract-receipt)
@@ -40,13 +41,15 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +memory-arch-full-obligation-mask+ 31) ;; bits 0..4 (`#b11111`)
+(def +memory-arch-full-obligation-mask+ 63) ;; bits 0..5 (`#b111111`)
 
 (.def MemoryArchitectureContractPolicy.
   policy-id:                    'memory-architecture-contract-policy
-  lean-submodule:               'MultilingualBpeBudgetAndUnifiedPipelineSafety
+  lean-submodule:               'ParametricEquivarianceOpenOntologySafety
   zero-json-proof-admission?:   #t
   zero-nl-blacklist-hardcode?:  #t
+  equivariance-bit5-enforced?:  #t
+  open-ontology-contract?:      #t
   formal-proof-kernel-bound?:   #t
   max-source-lines-per-file:    800
   fail-closed?:                 #t)
@@ -64,6 +67,7 @@
    (kv-envelope-admitted?   : :boolean)
    (zero-comp-and-blind?    : :boolean)
    (core-epistemic-owned?   : :boolean)
+   (equivariance-verified?  : :boolean)
    (detail                  : :string))
   transparent: #t
   final: #t)
@@ -184,8 +188,8 @@
     full-mask
     0))
 
-;;; Certifies all 5 structural & algebraic architectural obligations directly
-;;; through `FormalProofKernelCap.` (zero JSON, sub-20ns AOT kernel when docked).
+;;; Certifies all 6 structural, algebraic & equivariance architectural obligations
+;;; directly through `FormalProofKernelCap.` (zero JSON, sub-20ns AOT kernel when docked).
 (def (ics-certify-memory-architecture-contract
        bench-dir:              (bench-dir : :t := #f)
        core-policy-delegated?: (core-del? : :boolean := #t)
@@ -193,7 +197,8 @@
        system-prompt:          (sys-p : :string := "")
        strictly-blind?:        (blind? : :boolean := #t)
        oopp-comp-1-count:      (oopp1 : :fixnum := 0)
-       core-epistemic-owned?:  (core-epi-arg : :boolean := #t)) => ics-memory-arch-contract-receipt
+       core-epistemic-owned?:  (core-epi-arg : :boolean := #t)
+       verify-equivariance?:   (ver-eq? : :boolean := #t)) => ics-memory-arch-contract-receipt
   (let-values (((b-ok? b-viols _b-cnt b-epi-ok?)
                 (if (string? bench-dir)
                   (ics-audit-memory-bench-source-boundary bench-dir)
@@ -206,13 +211,33 @@
                        #t))
            (zb-ok?   (and blind? (fx= oopp1 0)))
            (epi-ok?  (and core-epi-arg b-epi-ok?))
+           ;; Bit 5 (32): Scheme S-expr AST anti-hardcoding audit + dynamic
+           ;; bijective metamorphic equivariance across ZH/JA/opaque-sym + custom ontology!
+           (ast-files (if (string? bench-dir)
+                        (let ((core-dir (path-expand "../org-gql-context" bench-dir)))
+                          (list (string-append core-dir "/open-ontology-gql-contract.ss")
+                                (string-append core-dir "/org-babel-gql-eval.ss")
+                                (string-append core-dir "/epistemic-dred-ledger.ss")
+                                (string-append core-dir "/star-causal-org-kv-projector.ss")))
+                        '()))
+           (eq-rec   (if ver-eq?
+                       (ics-verify-bitemporal-equivariance-contract audit-files: ast-files)
+                       #f))
+           (eq-ok?   (and ver-eq? (ics-equivariance-audit-receipt? eq-rec)
+                          (ics-equivariance-audit-receipt-passed? eq-rec)))
+           (all-viols (append b-viols
+                              (if (ics-equivariance-audit-receipt? eq-rec)
+                                (append (ics-equivariance-audit-receipt-ast-violations eq-rec)
+                                        (ics-equivariance-audit-receipt-equivariance-failures eq-rec))
+                                '())))
            (disch    (fxior (if b-ok? 1 0)
                             (if core-del? 2 0)
                             (if kv-ok? 4 0)
                             (if zb-ok? 8 0)
-                            (if epi-ok? 16 0)))
+                            (if epi-ok? 16 0)
+                            (if eq-ok? 32 0)))
            (docked?  (and (active-formal-proof-kernel-capability) #t))
-           (dep-msks '(1 2 4 8 16))
+           (dep-msks '(1 2 4 8 16 32))
            (pend     (if docked?
                        (formal-proof-kernel-pending-mask dep-msks +memory-arch-full-obligation-mask+)
                        +memory-arch-full-obligation-mask+))
@@ -234,7 +259,7 @@
                        (number->string (c4-fnv1a-64-string payload) 16))))
       (make-ics-memory-arch-contract-receipt
         admit? docked? cert pend disch digest
-        (length b-viols) b-viols core-del? kv-ok? zb-ok? epi-ok?
+        (length all-viols) all-viols core-del? kv-ok? zb-ok? epi-ok? eq-ok?
         (if admit?
-          (if docked? "leanpoo-aot-kernel-contract-certified" "pure-scheme-contract-certified")
+          (if docked? "leanpoo-aot-kernel-6bit-equivariance-certified" "pure-scheme-6bit-equivariance-certified")
           "memory-architecture-contract-rejected")))))

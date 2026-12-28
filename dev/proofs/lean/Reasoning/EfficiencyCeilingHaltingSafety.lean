@@ -4,7 +4,7 @@
 
   Umbrella Module for Kontinuum Composable Efficiency Ceiling & Epistemic
   Halting Safety Proofs (`dev/proofs/lean/Reasoning/EfficiencyCeilingHaltingSafety.lean`).
-  Modularized into twenty-nine cohesive submodules (< 800 LOC each):
+  Modularized into thirty-one cohesive submodules (< 800 LOC each):
     - `Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker` (Theorems 1-14)
     - `Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer`    (Theorems 15-21)
     - `Reasoning.EfficiencyCeilingHalting.ContextAndHaltCalculus`      (Theorems 22-28)
@@ -34,6 +34,8 @@
     - `Reasoning.EfficiencyCeilingHalting.MultilingualBpeBudgetAndUnifiedPipelineSafety` (Theorems 124-126)
     - `Reasoning.EfficiencyCeilingHalting.OrgBabelEvalMemoryEvolutionSafety` (Theorems 127-129)
     - `Reasoning.EfficiencyCeilingHalting.StructuredContextNaturalForkIsolationSafety` (Theorems 130-131)
+    - `Reasoning.EfficiencyCeilingHalting.BitemporalEvalAndCausalWitnessSafety` (Theorems 132-134)
+    - `Reasoning.EfficiencyCeilingHalting.ParametricEquivarianceOpenOntologySafety` (Theorems 135-137)
 -/
 import Reasoning.EfficiencyCeilingHalting.CoreBoundsAndCircuitBreaker
 import Reasoning.EfficiencyCeilingHalting.EvolutionLoopAndTransfer
@@ -64,3 +66,5 @@ import Reasoning.EfficiencyCeilingHalting.StateActionCausalMonoidAndPremiseRefut
 import Reasoning.EfficiencyCeilingHalting.MultilingualBpeBudgetAndUnifiedPipelineSafety
 import Reasoning.EfficiencyCeilingHalting.OrgBabelEvalMemoryEvolutionSafety
 import Reasoning.EfficiencyCeilingHalting.StructuredContextNaturalForkIsolationSafety
+import Reasoning.EfficiencyCeilingHalting.BitemporalEvalAndCausalWitnessSafety
+import Reasoning.EfficiencyCeilingHalting.ParametricEquivarianceOpenOntologySafety
