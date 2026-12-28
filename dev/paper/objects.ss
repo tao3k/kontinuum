@@ -211,6 +211,10 @@
   (display " | WEAVE JEPA DRed-Epoch Router  " out) (write (.@ ab live-weave-jepa-epoch-router-ok?) out)
   (display " (G_WeaveJepa=" out) (display (.@ ab live-weave-jepa-epoch-gain) out) (display ")" out)
   (display " | Atomic 4-Store DRed  " out) (write (.@ ab live-atomic-dred-4store-ok?) out)
+  (display "\n  Live Router-Kernel 256B Superwave  " out) (write (.@ ab live-router-kernel-superwave-ok?) out)
+  (display " (G_Superwave=" out) (display (.@ ab live-router-kernel-superwave-gain) out) (display ")" out)
+  (display " | WEAVE-Server Closed-Loop Gateway  " out) (write (.@ ab live-weave-epistemic-gateway-ok?) out)
+  (display " (G_GatewayL0=" out) (display (.@ ab live-weave-gateway-l0-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

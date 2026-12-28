@@ -379,6 +379,7 @@
     (endogenous-substrate)
     (reasoning-lifecycle)
     (weave-fabric)
+    (kernel-superwave)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

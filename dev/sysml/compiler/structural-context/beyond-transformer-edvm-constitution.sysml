@@ -273,6 +273,23 @@ package KontinuumBeyondTransformerEdvm {
              * (`jepaPostCalibrationMseMilli <= jepaPreCalibrationMseMilli`), and support exact non-LIFO `DRed` clause excision. */
     }
 
+    requirement <'REQ-EDVM-33'> RouterKernelStileSuperwaveAndSubturnWeaveHandoffReq {
+        doc /* Kontinuum's `Router.kernel-superwave` plane SHALL co-schedule tri-silicon `S-Tile-Lang` `0-ULP`-audited kernels
+             * across narrow `Vector/AMX` and wide interval-colored `Ping-Pong Matrix/Cube` superwaves with zero inter-stage HBM
+             * spill (`superwaveInterstageHbmSpillBytes == 0`), emit zero `256B` indirect tape records on corrupted slab seals
+             * (`unsealedSuperwaveTapeRecords == 0`), and execute zero-copy `Split-Merkle` `WEAVE` peer handoffs on mid-turn
+             * `<think>` spectral drift whenever remote `WEAVE` Shannon cost strictly beats local cold reload
+             * (`subturnWeaveHandoffBytes <= subturnLocalColdReloadBytes`). */
+    }
+
+    requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq {
+        doc /* Kontinuum's `WEAVE x Server` closed-loop epistemic gateway SHALL instantaneously isolate Byzantine-slashed workers
+             * (`gatewayRoutedToQuarantined == 0`) and cross-tenant requests (`gatewayCrossTenantLeaks == 0`), feed deep-spine
+             * verified speculative-tree transitions back into online Frobenius-clamped taint-immune `JEPA` calibration so
+             * calibrated branch pruning monotonically sharpens without `0-ULP` loss, short-circuit confirmed untainted subgoals
+             * in `0` neural waves, and cascade non-LIFO `DRed` premise retractions with `gatewayStaleL0Hits == 0`. */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -440,6 +457,18 @@ package KontinuumBeyondTransformerEdvm {
         attribute jepaPreCalibrationMseMilli : Integer;
     }
 
+    part def EdvmRouterKernelSuperwaveAndWeaveServerContract {
+        attribute superwaveInterstageHbmSpillBytes : Integer;
+        attribute unsealedSuperwaveTapeRecords : Integer;
+        attribute subturnWeaveHandoffBytes : Integer;
+        attribute subturnLocalColdReloadBytes : Integer;
+        attribute gatewayRoutedToQuarantined : Integer;
+        attribute gatewayCrossTenantLeaks : Integer;
+        attribute gatewayStaleL0Hits : Integer;
+        attribute gatewayCalibratedTreeSurvivedNodes : Integer;
+        attribute gatewayUncalibratedTreeSurvivedNodes : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -460,6 +489,7 @@ package KontinuumBeyondTransformerEdvm {
         in d : EdvmFullDuplexDirectorAndVectorSlabContract;
         in g : EdvmSelfAcceleratingAndFederatedRefinementContract;
         in r : EdvmWeaveRouterSpeculativeTreeAndOnlinePlasticityContract;
+        in w : EdvmRouterKernelSuperwaveAndWeaveServerContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -549,6 +579,13 @@ package KontinuumBeyondTransformerEdvm {
             (r.weaveSplitMerkleCostBytes <= r.vllmOneDimPrefixCostBytes) and
             (r.jepaTaintedWeightUpdates == 0) and
             (r.jepaFrobeniusNormBlowups == 0) and
-            (r.jepaPostCalibrationMseMilli <= r.jepaPreCalibrationMseMilli);
+            (r.jepaPostCalibrationMseMilli <= r.jepaPreCalibrationMseMilli) and
+            (w.superwaveInterstageHbmSpillBytes == 0) and
+            (w.unsealedSuperwaveTapeRecords == 0) and
+            (w.subturnWeaveHandoffBytes <= w.subturnLocalColdReloadBytes) and
+            (w.gatewayRoutedToQuarantined == 0) and
+            (w.gatewayCrossTenantLeaks == 0) and
+            (w.gatewayStaleL0Hits == 0) and
+            (w.gatewayCalibratedTreeSurvivedNodes <= w.gatewayUncalibratedTreeSurvivedNodes);
     }
 }

@@ -3,12 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/physical-elastic-moe-backing
-;;; Module:    Runtime.Edvm (Beyond-Transformer Epistemic Dynamical Virtual Machine)
-;;;
-;;; Physical Elastic MoE Contract Prototype, Lock-Free 128B `still` Telemetry,
-;;; Typed Slab/Store Records, and Word-Wide Sealed `HostBlockDeviceCap.` Direct-Ring
-;;; Cold Backing (< 400 LOC).
-
+;;; Physical Elastic MoE Prototype, `still` Telemetry, Slab Records & Sealed Cold Backing (< 400 LOC).
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .@ force-object)
         (only-in :clan/poo/object/slot-observation without-observation)

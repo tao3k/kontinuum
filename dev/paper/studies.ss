@@ -5,104 +5,11 @@
 ;;; Declarative Beyond-Transformer EDVM Paper Monograph and Four-Plane Study Registry
 ;;; (`dev/paper/studies.ss`: SysML v2 <-> Lean 4 <-> Quint <-> CBMC <-> Live Crucible).
 
-(import (only-in :clan/poo/object .o .@))
+(import "./study-dsl.ss")
 
 (export
   ideas
-  reference
-  process-check
-  crucible-check)
-
-(def (reference file anchors)
-  (.o path: file declarations: anchors))
-
-(def (sysml-contract file . anchors)
-  (reference (string-append "dev/sysml/" file ".sysml") anchors))
-
-(def (lean-proof file . names)
-  (reference (string-append "dev/proofs/lean/" file ".lean")
-             (map (lambda (n) (string-append "theorem " n)) names)))
-
-(def (quint-model file . names)
-  (reference (string-append "dev/proofs/quint/" file ".qnt")
-             (map (lambda (n) (string-append "run " n)) names)))
-
-(def (cbmc-harness dir . decls)
-  (reference (string-append "dev/proofs/cbmc/" dir "/harness.c") decls))
-
-(def (process-check sid command expected)
-  (.o kind: 'process study-id: sid argv: command markers: expected))
-
-(def (crucible-check sid expected)
-  (.o kind: 'empirical-crucible study-id: sid argv: [] markers: expected))
-
-(def (milestone stage-sym paths gates)
-  (.o stage: stage-sym artifacts: paths checks: gates))
-
-(def (as-ref-list x)
-  (if (list? x) x [x]))
-
-(def (modeled-stage study-id sys package)
-  (def sp (.@ sys path))
-  (milestone 'modeled [sp]
-    [(process-check study-id
-       ["sysml" "-strict" "-no-record-cache" "-validate" sp]
-       [(string-append "package " package) "no errors"])]))
-
-(def (cbmc-command-for path unwind-str floatbv?)
-  (append ["cbmc"]
-          (if floatbv? ["--floatbv"] [])
-          ["--bounds-check" "--signed-overflow-check"
-           "--unwind" unwind-str "--unwinding-assertions" path]))
-
-(def (formal-stage study-id lean-refs quint-refs cbmc-refs cbmc-unwind floatbv?)
-  (def ls (as-ref-list lean-refs))
-  (def qs (as-ref-list quint-refs))
-  (def cs (as-ref-list cbmc-refs))
-  (milestone 'formally-verified
-    (append (map (lambda (r) (.@ r path)) ls)
-            (map (lambda (r) (.@ r path)) qs)
-            (map (lambda (r) (.@ r path)) cs))
-    (append
-      (map (lambda (r)
-             (process-check study-id
-               ["bash" "dev/formal-dispatch.sh" "lean-suite" (.@ r path)]
-               ["LEAN_SUITE_OK"]))
-           ls)
-      (map (lambda (r)
-             (process-check study-id
-               ["quint" "typecheck" (.@ r path)]
-               []))
-           qs)
-      (map (lambda (r)
-             (process-check study-id
-               (cbmc-command-for (.@ r path) cbmc-unwind floatbv?)
-               ["VERIFICATION SUCCESSFUL"]))
-           cs))))
-
-(def (implemented-stage study-id monograph-path runtime-artifacts markers)
-  (milestone 'implemented
-    (cons monograph-path runtime-artifacts)
-    [(crucible-check study-id markers)]))
-
-(def (edvm-study
-       key study-title study-url mono-path question scope pending
-       sys sys-pkg lean-refs quint-refs cbmc-refs
-       cbmc-unwind floatbv? runtime-artifacts expected-markers)
-  (.o id:         key
-      title:      study-title
-      source:     study-url
-      monograph:  mono-path
-      claim:      question
-      coverage:   scope
-      next:       pending
-      sysml:      sys
-      lean:       lean-refs
-      quint:      quint-refs
-      cbmc:       cbmc-refs
-      milestones: [(modeled-stage key sys sys-pkg)
-                   (formal-stage key lean-refs quint-refs cbmc-refs cbmc-unwind floatbv?)
-                   (implemented-stage key mono-path runtime-artifacts expected-markers)]))
+  (import: "./study-dsl.ss"))
 
 (def ideas
   (list
@@ -261,7 +168,9 @@
         "requirement <'REQ-EDVM-26'> FullDuplexEpistemicDirectorAndMultiHopAscentFirewallReq"
         "requirement <'REQ-EDVM-27'> VectorizedQuadLutElasticSlabAndGenerationGuardedRefinementReq"
         "requirement <'REQ-EDVM-28'> SelfAcceleratingMultiTurnEpistemicSessionReq"
-        "requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq")
+        "requirement <'REQ-EDVM-29'> ConcurrentAbaFencedEoRARefinementAndDualTrackFederationReq"
+        "requirement <'REQ-EDVM-33'> RouterKernelStileSuperwaveAndSubturnWeaveHandoffReq"
+        "requirement <'REQ-EDVM-34'> WeaveServerZeroTrustSelfSharpeningGatewayReq")
       "KontinuumBeyondTransformerEdvm"
       (list
         (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
@@ -306,7 +215,8 @@
         (lean-proof "BeyondTransformerEdvm/SpeculativeTreeAndOnlinePlasticityLaw"
           "set1b_matched_two_level_tree_yields_three_exact_0ulp_tokens"
           "ojp1a_frobenius_ball_clamp_never_exceeds_lipschitz_cap"
-          "ojp1d_non_lifo_dred_excision_exact_orthogonal_parity" "set_ojp3_selective_spec_plasticity_policy_recertification")
+          "ojp1d_non_lifo_dred_excision_exact_orthogonal_parity"
+          "set_ojp3_selective_spec_plasticity_policy_recertification")
         (lean-proof "BeyondTransformerEdvm/JepaCausalMonoidAndPyramidalLandmarkLaw"
           "jepa_causal_monoid_rollout_eliminates_refuted_counterfactuals_and_forbids_spurious_unknown"
           "pyramidal_fwht_bounding_box_monoid_zero_false_negatives_and_paraphrase_recall"
@@ -315,7 +225,13 @@
         (lean-proof "BeyondTransformerEdvm/ClosedLoopJepaSpecTreeAndWeaveEpochLaw"
           "clj1_premise_gated_calibrated_spec_tree_strictly_dominates_open_loop"
           "clj2_weave_jepa_landmark_affinity_strictly_dominates_block_blind_and_vllm"
-          "clj3_atomic_multi_store_dred_epoch_revocation_zero_zombies" "clj4_closed_loop_selective_recertification_one_of_five"))
+          "clj3_atomic_multi_store_dred_epoch_revocation_zero_zombies" "clj4_closed_loop_selective_recertification_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/RouterKernelSuperwaveAndWeaveServerLaw"
+          "rks1b_pingpong_superwave_eliminates_interstage_hbm_spill"
+          "rks2_subturn_weave_handoff_dominance_and_tenant_isolation"
+          "wgs1_byzantine_quarantine_and_tenant_firewall_zero_leak"
+          "wgs2a_self_sharpening_calibrated_jepa_prunes_strictly_more_ood_distractors"
+          "wgs3_selective_router_kernel_weave_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
         (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -323,14 +239,16 @@
         (quint-model "beyond_transformer_duplex_director_slab_spec" "positiveBeyondTransformerDuplexDirectorSlabLifecycleTest")
         (quint-model "beyond_transformer_self_accelerating_federation_spec" "positiveBeyondTransformerSelfAcceleratingFederationLifecycleTest")
         (quint-model "beyond_transformer_jepa_duplex_spec" "positiveBeyondTransformerJepaDuplexLifecycleTest")
-        (quint-model "beyond_transformer_weave_router_speculative_plasticity_spec" "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest"))
+        (quint-model "beyond_transformer_weave_router_speculative_plasticity_spec" "positiveBeyondTransformerWeaveRouterSpeculativePlasticityLifecycleTest")
+        (quint-model "beyond_transformer_router_kernel_weave_server_spec" "positiveBeyondTransformerRouterKernelWeaveServerLifecycleTest"))
       (list
         (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main")
         (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
         (cbmc-harness "elastic-slab-vector-kernel-c11" "int main")
         (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
         (cbmc-harness "self-accelerating-session-and-federated-refinement-c11" "int main")
-        (cbmc-harness "weave-router-speculative-plasticity-c11" "int main"))
+        (cbmc-harness "weave-router-speculative-plasticity-c11" "int main")
+        (cbmc-harness "router-kernel-superwave-weave-server-c11" "int main"))
       "65" #f
       ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss"
        "runtime/edvm/holographic-evolution.ss" "runtime/edvm/actor-epistemic-mesh.ss"
@@ -342,7 +260,9 @@
        "runtime/jepa/causal-premise-rollout.ss" "runtime/jepa/pyramidal-landmark-tree.ss"
        "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
        "server/speculative-plane/jepa-speculative-cascade.ss" "runtime/edvm/speculative-epistemic-tree.ss"
-       "runtime/edvm/online-jepa-epistemic-plasticity.ss" "router/weave-fabric/objects.ss" "router/weave-fabric/jepa-epistemic-affinity.ss"
+       "runtime/edvm/online-jepa-epistemic-plasticity.ss" "router/weave-fabric/objects.ss"
+       "router/weave-fabric/jepa-epistemic-affinity.ss" "router/kernel-superwave/objects.ss"
+       "server/idwr-mesh/weave-epistemic-gateway.ss"
        "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
       ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
@@ -383,10 +303,7 @@
         "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
       (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
       "8" #t
-      ["std/contracts/shannon-channel.ss"
-       "runtime/edvm/silicon-channel.ss"
-       "runtime/edvm/shannon-channel-ablation.ss"
-       "std/algorithms/epistemic-federation.ss"
-       "runtime/edvm/federation.ss"
-       "runtime/edvm/cartridge-graduation.ss"]
+      ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
+       "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"
+       "runtime/edvm/federation.ss" "runtime/edvm/cartridge-graduation.ss"]
       ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

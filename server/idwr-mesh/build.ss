@@ -67,6 +67,7 @@
         "packstore-observability-quota"
         "standard-serving-state"
         "universal-spectral-basis"
+        "weave-epistemic-gateway"
         "features/dynamical-stability/objects"
         "mesh-gateway-exec"
         "standard-serving-routes"
