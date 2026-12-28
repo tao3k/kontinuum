@@ -373,7 +373,7 @@
                          cluster-workers: workers oestm-runtime: oestm-opt consumer-manifold: cmf-opt)))
            (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
            (values txt fin wakes phys saved mOut)))
-        ((weave-progressive-cut weave-sigkill-failover weave-spacetime-think weave-cartridge-self-accel)
+        (else
          (let-values (((txt fin wakes phys saved mOut)
                        (execute-http-weave-progressive-or-failover-ingress!
                          mode pl meta session-id: sid session-state: cst cluster-registry: reg
@@ -383,7 +383,4 @@
                          vq-index: vq-idx lmhead-weights: lmh-w
                          oestm-runtime: oestm-opt cartridge-hub: hub-opt)))
            (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
-           (values txt fin wakes phys saved mOut)))
-        (else
-         (hash-put! meta "ingress_mode" "unsupported")
-         (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))
+           (values txt fin wakes phys saved mOut)))))))

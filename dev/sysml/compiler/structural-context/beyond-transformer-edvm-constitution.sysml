@@ -358,6 +358,27 @@ package KontinuumBeyondTransformerEdvm {
              * and write-ahead session eviction tombstones (`postDredOrTombstoneStaleL0Hits == 0`). */
     }
 
+    requirement <'REQ-EDVM-43'> CausalClauseFilteredSplitMerkleAndAdaptiveSuper32PrefetchReq {
+        doc /* Kontinuum's down-dispatched `(emmu-kv +dual-view-isolation)` and `(oopp +prefill +block-isolated-attention)`
+             * features consumed via `prefix-in` by `Router.causal-clause-bitplane-governor` SHALL fold closed `<think>`
+             * clauses at turn boundaries with zero Turn-Next body re-prefill (`turnNextReprefillWaves == 0`), transport
+             * dead-branch and folded `<think>` blocks as `8B` tombstone-elided stubs strictly below unfiltered progressive
+             * cuts (`clauseFilteredWireBytes < unfilteredProgressiveWireBytes`) with zero dead-clause resurrection
+             * (`resurrectedDeadClauseLeaks == 0`), and fault back `Zone-0`-anchored outward-interval `Super32` `SGPT x CEGAR`
+             * progressive bitplanes with zero delayed-needle drops, zero `DRed` zombie mounts, and zero narrow-margin winner
+             * flips (`super32DelayedNeedleDrops == 0`, `super32DredZombieMounts == 0`, `cegarBitplaneWinnerFlips == 0`). */
+    }
+
+    requirement <'REQ-EDVM-44'> HardwareCounterClosedLoopQuiescentParetoSuperwaveReq {
+        doc /* Kontinuum's `Router.causal-clause-bitplane-governor` and `Server.HttpPlane` (`weave-causal-bitplane-pareto-ingress`)
+             * SHALL sample lock-free hardware performance-counter windows (`waitUs`, `dramBytes`, `energyUj`, `riskMilliNats`,
+             * `parityOk`, `nanInfCount`), stage strictly 4D-Pareto-dominant `LeanPoo.FFI`-certified `S-Tile-Lang` Super-Wave
+             * champions during active waves with zero mid-turn snapshot tearing (`midturnCounterChampionTornReads == 0`),
+             * promote and epoch-flush superwave caches on quiescent turn drain, and trip an irreversible anomaly circuit-breaker
+             * rolling back to baseline and blocking re-promotion on parity/thermal regressions
+             * (`quarantinedCounterChampionRepromotions == 0`). */
+    }
+
     // =========================================================================
     // 2. Strongly-Typed Cross-Plane Contract Parts
     // =========================================================================
@@ -587,6 +608,18 @@ package KontinuumBeyondTransformerEdvm {
         attribute postDredOrTombstoneStaleL0Hits : Integer;
     }
 
+    part def EdvmCausalBitplaneAndCounterParetoContract {
+        attribute clauseFilteredWireBytes : Integer;
+        attribute unfilteredProgressiveWireBytes : Integer;
+        attribute turnNextReprefillWaves : Integer;
+        attribute resurrectedDeadClauseLeaks : Integer;
+        attribute super32DelayedNeedleDrops : Integer;
+        attribute super32DredZombieMounts : Integer;
+        attribute cegarBitplaneWinnerFlips : Integer;
+        attribute midturnCounterChampionTornReads : Integer;
+        attribute quarantinedCounterChampionRepromotions : Integer;
+    }
+
     // =========================================================================
     // 3. Executable Admission Predicates
     // =========================================================================
@@ -612,6 +645,7 @@ package KontinuumBeyondTransformerEdvm {
         in v : EdvmQuiescentSuperwaveAndHttpWeaveForestContract;
         in x : EdvmProgressiveCutAndPingPongFailoverContract;
         in y : EdvmSpacetimeThinkingAndCartridgeGovernorContract;
+        in ccb : EdvmCausalBitplaneAndCounterParetoContract;
         return ok : Boolean =
             (u.conformalRiskMilliNats <= u.tauCertMilliNats) and
             ((s.gramResidualEnergy * s.vMaxBound <= s.deltaTol) or
@@ -739,6 +773,14 @@ package KontinuumBeyondTransformerEdvm {
             (y.steadyStateCartridgeWakes == 0) and
             (y.crossArchEisoCartridgeLeaks == 0) and
             (y.taintedCartridgeGraduations == 0) and
-            (y.postDredOrTombstoneStaleL0Hits == 0);
+            (y.postDredOrTombstoneStaleL0Hits == 0) and
+            (ccb.clauseFilteredWireBytes < ccb.unfilteredProgressiveWireBytes) and
+            (ccb.turnNextReprefillWaves == 0) and
+            (ccb.resurrectedDeadClauseLeaks == 0) and
+            (ccb.super32DelayedNeedleDrops == 0) and
+            (ccb.super32DredZombieMounts == 0) and
+            (ccb.cegarBitplaneWinnerFlips == 0) and
+            (ccb.midturnCounterChampionTornReads == 0) and
+            (ccb.quarantinedCounterChampionRepromotions == 0);
     }
 }

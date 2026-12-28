@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
-        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/dual-view-mask emuu-kv.)
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane)
 
@@ -70,7 +70,7 @@
       (let-values (((t6a _l6a fnv6a) (forward-row-step! m seq1 6 37 #f #t 0 nl sc1))
                    ((t6b _l6b fnv6b) (forward-row-step! m seq2 6 37 #f #t 0 nl sc2)))
         (let ((cp2-ok? (and (fx= t6a t6b) (= fnv6a fnv6b)
-                            (fx>= (block-isolated-dead-branch-count (seq-block-isolated-layout seq1)) 1))))
+                            (fx>= (emuu-kv.dead-branch-count (emuu-kv.seq-layout seq1)) 1))))
           ;; Divergent surviving think token at pos=7 so Turn-1 body distinguishes seq1 vs seq2
           (forward-row-step! m seq1 7 41 #f #f 0 nl sc1)
           (forward-row-step! m seq2 7 2  #f #f 0 nl sc2)
@@ -86,7 +86,7 @@
                 ;; CP-1: Turn-2 COW fork sees 0-ULP zero Turn-1 `<think>` bleed + exact audit recall!
                 (let-values (((t2a _l2a fnv-t2a) (forward-row-step! m pin1 8 47 #f #t 0 nl sc1))
                              ((t2b _l2b fnv-t2b) (forward-row-step! m pin2 8 47 #f #t 0 nl sc2)))
-                  (block-isolated-set-audit-view! (seq-block-isolated-layout pin1) #t)
+                  (emuu-kv.set-audit-view! (emuu-kv.seq-layout pin1) #t)
                   (let-values (((_ta _la fnv-aud) (forward-row-step! m pin1 8 47 #f #t 0 nl sc1)))
                     (and cp2-ok?
                          (not (= fnv-t1a fnv-t1b))
@@ -94,8 +94,8 @@
                          (= fnv-t2a fnv-t2b)
                          (not (= fnv-aud fnv-t2a)))))
                 (finally
-                  (detach-seq-block-isolated-layout! pin1)
-                  (detach-seq-block-isolated-layout! pin2)
+                  (emuu-kv.detach-seq-layout! pin1)
+                  (emuu-kv.detach-seq-layout! pin2)
                   (emmu-seq-release-all! pin1)
                   (emmu-seq-release-all! pin2)))))))
       (finally

@@ -31,7 +31,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-stagnation-and-branch-governor
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
-        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/layout emuu-kv.)
+        (prefix-in :tao3k/kontinuum/runtime/oopp/features/block-isolated-attention/attention oopp-attn.)
         :tao3k/kontinuum/runtime/edvm/manifold-state
         :tao3k/kontinuum/runtime/edvm/latent-loop-controller
         :tao3k/kontinuum/runtime/edvm/two-sided-spacetime
@@ -146,8 +147,8 @@
   (let ((pseq (if (seq-edvm-manifold seq)
                 (edvm-seq-fork-with-manifold seq)
                 (emmu-seq-fork seq))))
-    (when (block-isolated-kv-layout? lay)
-      (attach-seq-block-isolated-layout! pseq (block-isolated-clone-layout lay)))
+    (when (emuu-kv.dual-view-layout? lay)
+      (emuu-kv.attach-seq-layout! pseq (emuu-kv.clone-layout lay)))
     pseq))
 
 (def (%probe-answer-fnv64 m (seq : emmu-seq) lay (pos : :fixnum) (ans-tok : :fixnum)) => :integer
@@ -157,8 +158,8 @@
       (let-values (((_wt _lg fnv) (forward-row-step! m pseq pos ans-tok #f #t 0 nl #f)))
         fnv)
       (finally
-        (when (seq-block-isolated-layout pseq)
-          (detach-seq-block-isolated-layout! pseq))
+        (when (emuu-kv.seq-layout pseq)
+          (emuu-kv.detach-seq-layout! pseq))
         (emmu-seq-release-all! pseq)))))
 
 (def (%unpack-think-step item)
@@ -219,38 +220,38 @@
                        min-think-budget: min-b
                        stagnation-window: stagnation-window))
          (sst        (create-think-stagnation-state spol))
-         (owns-lay?  (and isolate-kv? (not (seq-block-isolated-layout seq))))
+         (owns-lay?  (and isolate-kv? (not (emuu-kv.seq-layout seq))))
          (lay        (cond
-                       ((seq-block-isolated-layout seq) => values)
+                       ((emuu-kv.seq-layout seq) => values)
                        (isolate-kv?
-                        (let ((l (create-block-isolated-kv-layout (fx+ base-pos 1) '() audit-view?: #f)))
-                          (attach-seq-block-isolated-layout! seq l)
+                        (let ((l (emuu-kv.create-layout (fx+ base-pos 1) '() audit-view?: #f)))
+                          (emuu-kv.attach-seq-layout! seq l)
                           l))
                        (else #f))))
     (try
       ;; 1. Prefill user prompt anchor at `base-pos`.
       (forward-row-step! m seq base-pos prompt-tok #f #f 0 nl #f)
       (let ((think-start (fx+ base-pos 1)))
-        (when (block-isolated-kv-layout? lay)
-          (block-isolated-begin-think-span! lay think-start))
+        (when (emuu-kv.dual-view-layout? lay)
+          (emuu-kv.begin-think-span! lay think-start))
         (think-branch-open! sst think-start)
         ;; 2. Execute bounded/governed `<think>` span with dead-branch tombstoning & Ascent closure.
         (let lp ((xs think-steps) (cur-pos think-start) (emitted 0) (facts '()) (rsn 'natural-close) (dead-cnt 0))
           (if (null? xs)
             (let* ((think-end cur-pos)
-                   (_close-sp (when (block-isolated-kv-layout? lay)
-                                (block-isolated-close-think-span! lay think-end retract?: #f)))
+                   (_close-sp (when (emuu-kv.dual-view-layout? lay)
+                                (emuu-kv.close-think-span! lay think-end retract?: #f)))
                    (aud-fnv   (%probe-answer-fnv64 m seq lay think-end answer-tok))
-                   (do-ret?   (and (block-isolated-kv-layout? lay) retract-kv? (not lossless?)))
+                   (do-ret?   (and (emuu-kv.dual-view-layout? lay) retract-kv? (not lossless?)))
                    (_ret-sp   (when do-ret?
-                                (block-isolated-retract-think-span! lay)
+                                (emuu-kv.retract-think-span! lay)
                                 (%rscg-tel! 3 1)))
                    (act-fnv   (%probe-answer-fnv64 m seq lay think-end answer-tok))
-                   (aud-chk   (if (and do-ret? (block-isolated-kv-layout? lay))
+                   (aud-chk   (if (and do-ret? (emuu-kv.dual-view-layout? lay))
                                 (begin
-                                  (block-isolated-set-audit-view! lay #t)
+                                  (emuu-kv.set-audit-view! lay #t)
                                   (let ((af (%probe-answer-fnv64 m seq lay think-end answer-tok)))
-                                    (block-isolated-set-audit-view! lay #f)
+                                    (emuu-kv.set-audit-view! lay #f)
                                     af))
                                 aud-fnv)))
               ;; 3. Coordinate-pinned `gdnRoMode = 1` Bellman latent loop at `think-end`.
@@ -311,9 +312,9 @@
               (let ((next-dead
                      (if (and refute? (not lossless?))
                        (let-values (((ref? b0 b1) (think-branch-refute-active! sst (fx+ cur-pos 1))))
-                         (if (and ref? (block-isolated-kv-layout? lay))
+                         (if (and ref? (emuu-kv.dual-view-layout? lay))
                            (begin
-                             (block-isolated-tombstone-branch-span! lay b0 b1)
+                             (emuu-kv.tombstone-branch-span! lay b0 b1)
                              (fx+ dead-cnt 1))
                            dead-cnt))
                        dead-cnt)))
@@ -344,4 +345,4 @@
                     (lp (cdr xs) (fx+ cur-pos 1) (fx+ emitted 1) all-f rsn next-dead))))))))
       (finally
         (when owns-lay?
-          (detach-seq-block-isolated-layout! seq))))))
+          (emuu-kv.detach-seq-layout! seq))))))

@@ -26,7 +26,8 @@
         :tao3k/kontinuum/router/weave-handoff/types
         :tao3k/kontinuum/router/spacetime-cartridge-governor/types
         :tao3k/kontinuum/router/spacetime-cartridge-governor/objects
-        "./jepa-cluster-session-registry.ss")
+        "./jepa-cluster-session-registry.ss"
+        "./weave-causal-bitplane-pareto-ingress.ss")
 
 (export
   http-weave-spacetime-cartridge-metrics
@@ -120,7 +121,7 @@
      (values 'weave-spacetime-think (%hg req-obj "weave_spacetime_think")))
     ((hash-table? (%hg req-obj "weave_cartridge_self_accel"))
      (values 'weave-cartridge-self-accel (%hg req-obj "weave_cartridge_self_accel")))
-    (else (values #f #f))))
+    (else (weave-causal-bitplane-pareto-payload req-obj))))
 
 (def (weave-spacetime-cartridge-zero-gpu-ready? (mode : :t) pl) => :boolean
   (if (cond
@@ -132,7 +133,7 @@
                (string=? act "dred_retract")
                (string=? act "serve_peer_l0")
                (eq? (%hg pl "expect_l0_crystal") #t))))
-        (else #f))
+        (else (weave-causal-bitplane-pareto-zero-gpu-ready? mode pl)))
     #t #f))
 
 (def (execute-http-weave-spacetime-or-cartridge-ingress!
@@ -141,6 +142,7 @@
        session-state:    (cst #f)
        cluster-registry: (reg #f)
        model:            (model #f)
+       src-arena:        (src-arena #f)
        base-seq:         (base-seq #f)
        base-pos:         (base-pos : :fixnum := 0)
        peer-endpoints:   (peer-eps : :list := '())
@@ -360,5 +362,6 @@
                           (else "stop"))
                     wakes phys (max 0 (- logb phys)) meta))))))
     (else
-     (hash-put! meta "ingress_mode" "unsupported")
-     (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))
+     (execute-http-weave-causal-bitplane-or-pareto-ingress!
+       mode pl meta session-id: sid session-state: cst cluster-registry: reg
+       src-arena: src-arena base-seq: base-seq peer-endpoints: peer-eps))))

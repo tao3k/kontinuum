@@ -365,12 +365,9 @@
                                   (symbol->string (router-pingpong-failover-receipt-standby-worker-id frcp)))
                               (if adm? "stop" "sigkill_failover_rejected")
                               (length wtoks) fwb (if adm? (* 64 1024) 0) meta)))))))))))
-    ((weave-spacetime-think weave-cartridge-self-accel)
+    (else
      (execute-http-weave-spacetime-or-cartridge-ingress!
        mode pl meta session-id: sid session-state: cst cluster-registry: reg
-       model: model base-seq: base-seq base-pos: base-pos
+       model: model src-arena: src-arena base-seq: base-seq base-pos: base-pos
        peer-endpoints: peer-eps tx-federation-rt: tx-fed
-       fence: fnc oestm-runtime: oestm-opt cartridge-hub: hub-opt))
-    (else
-     (hash-put! meta "ingress_mode" "unsupported")
-     (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))
+       fence: fnc oestm-runtime: oestm-opt cartridge-hub: hub-opt))))

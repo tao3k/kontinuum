@@ -113,4 +113,5 @@
               protocol-registry
               kv-scope
               graph-kv-session
-              prompt-prefix-cache))
+              prompt-prefix-cache
+              dual-view-isolation))

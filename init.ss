@@ -206,7 +206,8 @@
       +protocol-registry
       +kv-scope
       +graph-kv-session
-      +prompt-prefix-cache)
+      +prompt-prefix-cache
+      +dual-view-isolation)
     (edvm)
     (recurrent-state)
     (inference-engine
@@ -227,6 +228,9 @@
       +probationary-distiller)
     (epistemic-attention)
     (oopp-prefill)
+    (oopp
+      +prefill
+      +block-isolated-attention)
     (residency
       +execution-residency
       +wave-arbiter
@@ -384,6 +388,7 @@
     (quiescent-superwave)
     (progressive-cut-failover)
     (spacetime-cartridge-governor)
+    (causal-clause-bitplane-governor)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

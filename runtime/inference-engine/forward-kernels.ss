@@ -25,7 +25,8 @@
                  vocab-quotient-step-result-full-lmhead-bytes)
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/layout emuu-kv.)
+        (prefix-in :tao3k/kontinuum/runtime/oopp/features/block-isolated-attention/attention oopp-attn.)
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/edvm/forward-manifold
         :tao3k/kontinuum/runtime/edvm/ssm-manifold
@@ -166,13 +167,13 @@
                           (begin (vector-set! k-hist idx k) (vector-set! v-hist idx v))))
                       (tlp (fx+ t 1)))))
                 (begin (vector-set! k-hist (- t-len 1) k) (vector-set! v-hist (- t-len 1) v)))
-              (let ((bi-lay (seq-block-isolated-layout seq)))
+              (let ((bi-lay (emuu-kv.seq-layout seq)))
                 (let hlp ((h 0))
                   (when (fx< h nh)
                     (let* ((qoff (fx* h hd)) (kvh (fxquotient h grp)) (koff (fx* kvh hd)))
                       (let tlp ((i 0))
                         (when (fx< i t-len)
-                          (let ((s (if (and bi-lay (not (block-isolated-allows-key? bi-lay pos (fx+ t-lo i))))
+                          (let ((s (if (and bi-lay (not (oopp-attn.allows-key? bi-lay pos (fx+ t-lo i))))
                                      -1e30
                                      (let ((kt (vector-ref k-hist i)))
                                        (forward-softcap-f64

@@ -13,7 +13,7 @@
 ;;; Zero C/FFI, zero OS mutexes (128B `still` telemetry sink), strictly typed, `< 340` LOC.
 
 (import :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/layout emuu-kv.)
         "./manifold-state.ss"
         "./intent-moe-bank-core.ss"
         "./precision-tier-gate.ss")
@@ -145,7 +145,7 @@
     (edvm-manifold-set-force-exact-precision! mf #t)
     (%eth-tel! 0 1)
     (make-edvm-thinking-session
-      pol mf (and (block-isolated-kv-layout? bi-lay) bi-lay)
+      pol mf (and (emuu-kv.dual-view-layout? bi-lay) bi-lay)
       #f #f #f 'idle
       0 1 0 anc par '() '()
       0 (make-s32vector +edvm-think-spin-ring-cap+ -1) 0 0 0 0 0
@@ -196,8 +196,8 @@
     (set! s.closed? #f)
     (set! s.folded? #f)
     (set! s.close-reason 'active)
-    (when (block-isolated-kv-layout? s.bi-layout)
-      (block-isolated-begin-think-span! s.bi-layout start-pos))
+    (when (emuu-kv.dual-view-layout? s.bi-layout)
+      (emuu-kv.begin-think-span! s.bi-layout start-pos))
     (let ((cid (edvm-thinking-open-clause! sess 0 phase: 'thinking predicted-experts: preds)))
       (set! s.think-root-clause cid)
       cid)))
@@ -321,8 +321,8 @@
       (error "edvm-thinking-refute-clause!: cannot refute root or unknown clause" cid))
     (if (edvm-manifold-clause-retracted? s.manifold cid)
       #f
-      (let* ((ok? (edvm-manifold-dred-retract-clause! s.manifold cid discharged-mask: discharged))
-             (unl (edvm-manifold-fold-think-unload! s.manifold cid))
+      (let* ((unl (edvm-manifold-fold-think-unload! s.manifold cid))
+             (ok? (edvm-manifold-dred-retract-clause! s.manifold cid discharged-mask: discharged))
              (fallback (if (and (fx>= resume-cid 0) (fx< resume-cid s.next-clause-id)
                                 (not (edvm-manifold-clause-retracted? s.manifold resume-cid)))
                          resume-cid
@@ -348,16 +348,16 @@
         (set! s.in-thinking? #f)
         (set! s.closed? #t)
         (set! s.close-reason reason)
-        (when (block-isolated-kv-layout? s.bi-layout)
-          (block-isolated-close-think-span! s.bi-layout end-pos retract?: do-fold?))
+        (when (emuu-kv.dual-view-layout? s.bi-layout)
+          (emuu-kv.close-think-span! s.bi-layout end-pos retract?: do-fold?))
         (when do-fold?
           (set! s.folded? #t)
           (%eth-tel! 7 1)
           (for-each
             (lambda (cid)
+              (set! unloaded (fx+ unloaded (edvm-manifold-fold-think-unload! s.manifold cid)))
               (when (and (fx> cid 0) (not (edvm-manifold-clause-retracted? s.manifold cid)))
-                (edvm-manifold-dred-retract-clause! s.manifold cid discharged-mask: discharged))
-              (set! unloaded (fx+ unloaded (edvm-manifold-fold-think-unload! s.manifold cid))))
+                (edvm-manifold-dred-retract-clause! s.manifold cid discharged-mask: discharged)))
             s.think-clauses))
         (set! s.moe-unloads-total (fx+ s.moe-unloads-total unloaded))
         (edvm-thinking-switch-clause! sess 0 phase: 'answer)
@@ -365,8 +365,8 @@
 
 (def (edvm-thinking-set-audit-view! (sess : edvm-thinking-session) (on? : :boolean)) => :boolean
   (using (s sess :- edvm-thinking-session)
-    (if (block-isolated-kv-layout? s.bi-layout)
-      (begin (block-isolated-set-audit-view! s.bi-layout on?) #t)
+    (if (emuu-kv.dual-view-layout? s.bi-layout)
+      (begin (emuu-kv.set-audit-view! s.bi-layout on?) #t)
       #f)))
 
 (def (edvm-thinking-session-stats (sess : edvm-thinking-session)) => :list

@@ -249,6 +249,10 @@
   (display " (G_SpacetimeThink=" out) (display (.@ ab live-spacetime-thinking-governor-gain) out) (display ")" out)
   (display " | HTTP Bucket-1 E_univ 0-Wave Cartridge  " out) (write (.@ ab live-http-bucket1-cartridge-l0-ok?) out)
   (display " (G_Bucket1L0=" out) (display (.@ ab live-http-bucket1-cartridge-l0-gain) out) (display ")" out)
+  (display "\n  Live EMUU-KV x OOPP Causal-Bitplane Cut  " out) (write (.@ ab live-causal-clause-bitplane-cut-ok?) out)
+  (display " (G_ClauseWire=" out) (display (.@ ab live-causal-clause-bitplane-wire-gain) out) (display ")" out)
+  (display " | HTTP Counter-Pareto Superwave  " out) (write (.@ ab live-http-counter-pareto-superwave-ok?) out)
+  (display " (G_CounterWait=" out) (display (.@ ab live-http-counter-pareto-wait-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)
