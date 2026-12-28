@@ -15,7 +15,8 @@
 
 (import (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/telemetry/objects
-        "./whitebox-leverage-compiler.ss")
+        "./whitebox-leverage-compiler.ss"
+        "./relational-motif-solver.ss")
 
 (export
   L0MotifDistillerProto. (struct-out edvm-l0-distiller)
@@ -259,9 +260,16 @@
                        (%try-solve-coupled-linear low nums)
                        (%try-solve-combinatorics low nums)
                        (%try-solve-modpow low nums)
-                       (%try-solve-sexpr prompt-text))))
-        (if (not sol)
-          (begin (%l0d-tel! 4 1) (values #f #f))
+                       (%try-solve-sexpr prompt-text)
+                       (edvm-try-solve-relational-motif low))))
+        (cond
+         ((eq? sol 'cycle-rejected)
+          (%l0d-tel! 2 1)
+          (values #f #f))
+         ((not sol)
+          (%l0d-tel! 4 1)
+          (values #f #f))
+         (else
           (let* ((tag (list-ref sol 0))
                  (ans (list-ref sol 1))
                  (prf (list-ref sol 2))
@@ -284,4 +292,4 @@
                         (hash-put! ht dig
                           (vector (edvm-l0-distiller-live-dred-epoch dist) 0 em)))
                       (%l0d-tel! 1 1)
-                      (values em #f))))))))))))
+                      (values em #f)))))))))))))

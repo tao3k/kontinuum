@@ -47,6 +47,7 @@
         "open-weight-leverage"
         "hessian-eora-calibration"
         "whitebox-leverage-compiler"
+        "relational-motif-solver"
         "l0-motif-distiller"
         "ssm-algebra"
         "ssm-manifold"

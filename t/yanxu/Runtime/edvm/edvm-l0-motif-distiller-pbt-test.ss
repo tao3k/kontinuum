@@ -77,4 +77,39 @@
           (check em2 => #f) (check hit2? => #f))
         ;; Unsafe non-arithmetic S-expr must fail closed!
         (let-values (((em3 hit3?) (edvm-l0-distiller-resolve-or-distill! dist "(system \"rm -rf /\")")))
-          (check em3 => #f) (check hit3? => #f))))))
+          (check em3 => #f) (check hit3? => #f))))
+
+    (test-case "Self-checked relational Horn-clause & acyclic transitive order distillation with cycle fail-closed"
+      (reset-l0-motif-distiller-metrics!)
+      (let ((dist (create-edvm-l0-distiller dred-epoch: 1)))
+        (for-each
+          (lambda (case-rec)
+            (let ((prompt (car case-rec)) (exp (cdr case-rec)))
+              (let-values (((em hit?) (edvm-l0-distiller-resolve-or-distill! dist prompt)))
+                (check hit? => #f)
+                (check (whitebox-l0-dfa-emission? em) => #t)
+                (check (whitebox-l0-dfa-emission-dfa-bound? em) => #t)
+                (check (whitebox-l0-dfa-emission-risk-mnats em) => 0)
+                (check (whitebox-l0-dfa-emission-verified-answer em) => exp))
+              (let-values (((em2 hit2?) (edvm-l0-distiller-resolve-or-distill! dist prompt)))
+                (check hit2? => #t)
+                (check (whitebox-l0-dfa-emission-verified-answer em2) => exp))))
+          '(("Given facts: alpha, beta. Rules: alpha -> gamma; gamma and beta -> delta; delta -> omega. Query: omega?" . "true")
+            ("Given facts: alpha. Rules: alpha -> gamma; gamma and beta -> delta. Query: delta?" . "false")
+            ("If p implies q, q implies r, r implies s, and p is true, does s hold?" . "true")
+            ("Alice is taller than Bob, Bob is taller than Carol, Carol is taller than Dave. Is Alice taller than Dave?" . "true")
+            ("Alice is taller than Bob, Bob is taller than Carol, Carol is taller than Dave. Is Dave taller than Alice?" . "false")
+            ("x > y, y > z, z > w. Is x > w?" . "true")))
+        ;; Contradictory cyclic partial order must fail closed and increment residual-rejects!
+        (let ((rej0 (cdr (assoc 'residual-rejects (l0-motif-distiller-metrics)))))
+          (let-values (((em-cyc hit-cyc?)
+                        (edvm-l0-distiller-resolve-or-distill!
+                          dist "Alice is taller than Bob, Bob is taller than Carol, Carol is taller than Alice. Is Alice taller than Carol?")))
+            (check em-cyc => #f)
+            (check hit-cyc? => #f)
+            (check (> (cdr (assoc 'residual-rejects (l0-motif-distiller-metrics))) rej0) => #t)))
+        ;; DRed premise retraction invalidates relational conclusions immediately (0 zombies)!
+        (let ((rq "Given facts: alpha, beta. Rules: alpha -> gamma; gamma and beta -> delta; delta -> omega. Query: omega?"))
+          (check (whitebox-l0-dfa-emission? (edvm-l0-distiller-lookup dist rq)) => #t)
+          (check (edvm-l0-distiller-retract-epoch! dist) => 2)
+          (check (edvm-l0-distiller-lookup dist rq) => #f))))))

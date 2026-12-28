@@ -9,6 +9,8 @@
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
@@ -19,18 +21,22 @@
 (export
   +max-repulsion-retries-cap+
   +max-mcone-batch-width+
+  +max-gdn-tree-mcone-width+
   mtl-graph-inspect-residual-layers
   mtl-graph-find-lmhead-val-buf
   mtl-graph-session-record-dead-basin!
   mtl-graph-session-rewind-with-orthogonal-repulsion!
   mtl-graph-session-bounded-repulsion-escape!
   mtl-graph-session-eval-mcone-batch!
+  mtl-graph-build-mcone-tree-plan
+  mtl-graph-session-eval-mcone-tree!
   mtl-graph-session-compile-uma-circuit)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +max-repulsion-retries-cap+ 4)
 (def +max-mcone-batch-width+     16)
+(def +max-gdn-tree-mcone-width+  8)
 
 ;; Model-agnostically inspect any compiled Metal `gpu-program` tape to locate
 ;; the residual stream buffer `x-buf` and exact `[start-op . end-op)` range
@@ -250,6 +256,107 @@
                         (lp (fx+ i 1) (cons tk-i pt) (cons vl-i tv)
                             (if (fl> vl-i bv) i bi)
                             (if (fl> vl-i bv) vl-i bv))))))))))))))
+
+;; Build & verify an `EMUU-KV` `1120B` branching tree plan (`is_tree = 1`) from
+;; `root-tok` (node 0) plus `>= 2` independent multi-step `branch-lists`.
+;; Fail-closed enforces `n-nodes <= 8` on Hybrid GDN (`gdn-ro-mode = 2`) and
+;; `<= 16` on pure attention, and verifies `sibling-cross-bits == 0`.
+;; Returns `(values ok? tree-state n-nodes branch-indices sibling-cross-bits)`.
+(def (mtl-graph-build-mcone-tree-plan (root-tok : :fixnum) (branch-lists : :list)
+                                      (spine-pos : :fixnum) (max-seq : :fixnum)
+                                      (is-recurrent? : :boolean))
+  (let* ((cap (if is-recurrent? +max-gdn-tree-mcone-width+ +max-mcone-batch-width+))
+         (nb  (length branch-lists))
+         (ok-br? (and (fx>= nb 2)
+                      (let chk ((xs branch-lists))
+                        (or (null? xs)
+                            (and (pair? (car xs)) (chk (cdr xs)))))))
+         (tot (if ok-br?
+                (let lp ((xs branch-lists) (a 1))
+                  (if (null? xs) a (lp (cdr xs) (fx+ a (length (car xs))))))
+                0)))
+    (if (or (not ok-br?) (fx< tot 2) (fx> tot cap) (fx>= (fx+ spine-pos tot) max-seq))
+      (values #f #f tot '() -1)
+      (let* ((st    (make-emmu-kv-tree max-seq))
+             (vtoks (make-s32vector tot 0))
+             (vpars (make-s32vector tot -1))
+             (b-of  (make-s32vector tot -1))
+             (b-idx '()))
+        (s32vector-set! vtoks 0 root-tok)
+        (let blp ((bs branch-lists) (bi 0) (cur 1))
+          (when (pair? bs)
+            (let ilp ((ts (car bs)) (k 0) (idx cur) (ids '()))
+              (if (null? ts)
+                (begin (set! b-idx (cons (reverse ids) b-idx))
+                       (blp (cdr bs) (fx+ bi 1) idx))
+                (begin
+                  (s32vector-set! vtoks idx (car ts))
+                  (s32vector-set! vpars idx (if (fx= k 0) 0 (fx- idx 1)))
+                  (s32vector-set! b-of idx bi)
+                  (ilp (cdr ts) (fx+ k 1) (fx+ idx 1) (cons idx ids)))))))
+        (if (or (not (emmu-kv-stage-tree! st spine-pos vtoks vpars tot #f #f #f))
+                (emmu-kv-tree-state-is-chain? st))
+          (values #f #f tot '() -1)
+          (let* ((am (emmu-kv-tree-state-ancestor-masks st))
+                 (xb 0))
+            (do ((i 1 (fx+ i 1))) ((fx>= i tot))
+              (do ((j 1 (fx+ j 1))) ((fx>= j tot))
+                (when (and (not (fx= (s32vector-ref b-of i) (s32vector-ref b-of j)))
+                           (not (zero? (bitwise-and (u64vector-ref am j) (arithmetic-shift 1 i)))))
+                  (set! xb (fx+ xb 1)))))
+            (values (fx= xb 0) st tot (reverse b-idx) xb)))))))
+
+;; Execute `>= 2` independent multi-step reasoning branches in ONE Metal GPU wave
+;; using `EMUU-KV` `is_tree = 1` (`gdn-ro-mode = 2` on Hybrid GDN) with zero
+;; cross-branch sibling contamination and atomic `GDN+KV` lineage restoration.
+;; Returns `(values rc n-nodes ro-mode cross-bits branch-indices pred-toks top-vals best-branch-idx wave-ms pre-pos post-pos)`.
+(def (mtl-graph-session-eval-mcone-tree!
+       sess (slot-id : :fixnum) (unified-floor : :fixnum) (branch-lists : :list))
+  (unless (mtl-graph-session-vector? sess)
+    (error "mtl-graph-session-eval-mcone-tree!: invalid session vector" sess))
+  (let* ((g     (vector-ref sess 2))
+         (tenc  (vector-ref sess 14))
+         (pool  (mtl-graph-session-gdn-pool sess))
+         (has-r? (and (gpu-prog-has-recurrent? g) #t)))
+    (let-values (((rc0 pre-pos _ep0 rtok0) (gdn-pool-restore-slot! pool slot-id unified-floor)))
+      (if (not (fx= rc0 0))
+        (values rc0 0 0 -1 '() '() '() -1 0.0 pre-pos pre-pos)
+        (let-values (((ok? st tot b-idx xb)
+                      (mtl-graph-build-mcone-tree-plan
+                        rtok0 branch-lists pre-pos (gpu-prog-max-seq g) has-r?)))
+          (if (not ok?)
+            (values -4 tot 0 xb '() '() '() -1 0.0 pre-pos pre-pos)
+            (let* ((nops (gpu-prog-op-count g))
+                   (vbuf (mtl-graph-find-lmhead-val-buf g))
+                   (cout (make-s32vector tot -1))
+                   (st4  (make-u32vector 4 0))
+                   (vout (make-f32vector tot 0.0))
+                   (t0   (host-clock-now-s))
+                   (r0   (gpu-prog-begin-wave!
+                           g (emmu-kv-tree-state-eff-tokens st) tot 0
+                           (emmu-kv-tree-state-plan-u8 st)))
+                   (ro-m (gpu-program-wave-gdn-readonly? g))
+                   (tk   (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops tot pre-pos 1 0) -1))
+                   (r1   (if (fx>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                   (r2   (if (fx= r1 0) (gpu-prog-end-wave! g tot 1 0 cout st4) -1))
+                   (wms  (fl* 1000.0 (fl- (host-clock-now-s) t0))))
+              (when (and (fx= r2 0) (fx>= vbuf 0)) (gpu-prog-read-f32! g vbuf 0 vout tot))
+              (set! (gpu-program-wave-gdn-readonly? g) 0)
+              (let-values (((rc1 post-pos _ep1 rtok1) (gdn-pool-restore-slot! pool slot-id unified-floor)))
+                (vector-set! sess 7 rtok1) (vector-set! sess 8 #t) (vector-set! sess 9 #f)
+                (if (not (and (fx= r2 0) (fx= rc1 0) (or (not has-r?) (fx= ro-m 2))))
+                  (values (if (not (fx= r2 0)) r2 (if (not (fx= rc1 0)) rc1 -5))
+                          tot ro-m xb b-idx '() '() -1 wms pre-pos post-pos)
+                  (let* ((pt (let lp ((i 0) (a '())) (if (fx>= i tot) (reverse a) (lp (fx+ i 1) (cons (s32vector-ref cout i) a)))))
+                         (tv (let lp ((i 0) (a '())) (if (fx>= i tot) (reverse a) (lp (fx+ i 1) (cons (f32vector-ref vout i) a)))))
+                         (bi (let lp ((bs b-idx) (k 0) (best 0) (bv -1.0e30))
+                               (if (null? bs) best
+                                 (let* ((leaf (car (reverse (car bs))))
+                                        (lv   (f32vector-ref vout leaf)))
+                                   (lp (cdr bs) (fx+ k 1)
+                                       (if (fl> lv bv) k best)
+                                       (if (fl> lv bv) lv bv)))))))
+                    (values 0 tot ro-m xb b-idx pt tv bi wms pre-pos post-pos)))))))))))
 
 ;; Compile a live `nd13` topic-sediment file into a certified UMA-bounded
 ;; `:clan/poo` `DynamicConfig` task-circuit plan.

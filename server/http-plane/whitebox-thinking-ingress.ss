@@ -164,6 +164,7 @@
        req-obj
        live-session: (sess #f)
        mcone-eval-fn: (mcone-fn #f)
+       mcone-tree-fn: (mcone-tree-fn #f)
        repulsion-fn: (repel-fn #f))
   (let ((pl (%whitebox-payload req-obj)))
     (if (not pl)
@@ -289,6 +290,44 @@
               (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
               (values #t "" "session_unmounted" 0 0 0 meta)))))
 
+         ((string=? act "mcone_tree_probe")
+          (let* ((blists (let ((b (%hg pl "branch_token_lists"))) (if (list? b) b '())))
+                 (nb     (length blists))
+                 (t-unit (%flo (%hg pl "unit_wave_ms") 19.11)))
+            (cond
+             ((fx< nb 2)
+              (%put*! meta `(("admitted" . #f) ("branch_count" . ,nb) ("reason" . "invalid_mcone_tree_branches")))
+              (values #t "" "invalid_mcone_tree_branches" 0 0 0 meta))
+             ((or (procedure? mcone-tree-fn) (mtl-graph-session-vector? sess))
+              (let-values (((rc tot ro-m xb b-idx ptoks tvals bi wms pre-p post-p)
+                            (if (procedure? mcone-tree-fn)
+                              (mcone-tree-fn blists)
+                              (mtl-graph-session-eval-mcone-tree!
+                                sess (%fx (%hg pl "slot_id") 0)
+                                (%fx (%hg pl "unified_floor") 0) blists))))
+                (let-values (((dom? gain)
+                              (edvm-plan-single-wave-batch-leverage tot t-unit (flmax 0.001 wms))))
+                  (let ((ok? (and (fx= rc 0) (fx= xb 0) (fx= pre-p post-p))))
+                    (when ok? (%wti-tel! 6 1))
+                    (%put*! meta `(("admitted" . ,ok?) ("tree_masked" . #t)
+                                   ("node_count" . ,tot) ("branch_count" . ,nb)
+                                   ("gdn_ro_mode" . ,ro-m) ("sibling_cross_bits" . ,xb)
+                                   ("gpu_wakes" . 1) ("wave_ms" . ,wms)
+                                   ("single_wave_dominates" . ,dom?) ("effective_speedup" . ,gain)
+                                   ("best_branch_index" . ,bi) ("branch_node_indices" . ,b-idx)
+                                   ("predicted_tokens" . ,ptoks) ("top_logits" . ,tvals)
+                                   ("pre_probe_pos" . ,pre-p) ("post_probe_pos" . ,post-p)
+                                   ("lineage_conserved" . ,(fx= pre-p post-p))))
+                    (values #t
+                            (if (and ok? (fx>= bi 0) (fx< bi (length b-idx)))
+                              (number->string (list-ref ptoks (car (reverse (list-ref b-idx bi)))))
+                              "")
+                            (if ok? "mcone_tree_single_wave_ok" "mcone_tree_probe_failed")
+                            1 0 (if ok? (fx* (fx- tot 1) 16384) 0) meta)))))
+             (else
+              (%put*! meta '(("admitted" . #f) ("reason" . "no_mcone_session_mounted")))
+              (values #t "" "session_unmounted" 0 0 0 meta)))))
+
          (else
           (%put*! meta '(("admitted" . #f) ("reason" . "unknown_action")))
           (values #f "" "unknown_action" 0 0 0 meta)))))))
@@ -300,6 +339,7 @@
        zero-gpu-only?: (zero-gpu-only? : :boolean := #f)
        live-session: (sess #f)
        mcone-eval-fn: (mcone-fn #f)
+       mcone-tree-fn: (mcone-tree-fn #f)
        repulsion-fn: (repel-fn #f)
        begin-sse-fn: (begin-sse-fn : :procedure := begin-sse-stream!)
        write-json-fn: (write-json-fn : :procedure := write-json-response!))
@@ -310,7 +350,8 @@
       #f
       (let-values (((handled? out-txt fin-reason wakes _risk _saved meta)
                     (execute-http-whitebox-thinking-request!
-                      req-obj live-session: sess mcone-eval-fn: mcone-fn repulsion-fn: repel-fn)))
+                      req-obj live-session: sess mcone-eval-fn: mcone-fn
+                      mcone-tree-fn: mcone-tree-fn repulsion-fn: repel-fn)))
         (if (or (not handled?) (and zero-gpu-only? (fx> wakes 0)))
           #f
           (begin

@@ -6,6 +6,8 @@
 ;;; Thinking Serving Ingress (`server/http-plane/whitebox-thinking-ingress.ss`).
 
 (import :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/models/mtl-graph/whitebox-repulsion-session
         :tao3k/kontinuum/server/http-plane/whitebox-thinking-ingress)
 
 (export whitebox-thinking-ingress-pbt-test)
@@ -200,4 +202,67 @@
         (check (try-serve-openai-whitebox-thinking-request!
                  'mock-resp gpu-req #t #f "chatcmpl-wb-2" "openjev-4b"
                  zero-gpu-only?: #t)
-               => #f)))))
+               => #f)))
+
+    (test-case "EMUU-KV 1120B tree-masked M-Cone builder enforces sibling isolation, GDN B<=8 cap, and HTTP ingress wiring"
+      ;; Valid 7-node multi-step tree (root + 3 independent 2-step branches) on Hybrid GDN
+      (let-values (((ok? st tot b-idx xb)
+                    (mtl-graph-build-mcone-tree-plan 42 '((10 11) (20 21) (30 31)) 43 512 #t)))
+        (check ok? => #t)
+        (check tot => 7)
+        (check xb => 0)
+        (check b-idx => '((1 2) (3 4) (5 6)))
+        (let ((plan-u8 (emmu-kv-tree-state-plan-u8 st)))
+          (check (u8vector-length plan-u8) => +emmu-kv-plan-bytes+)
+          (check (u8vector-ref plan-u8 +emmu-kv-off-is-tree+) => 1)))
+      ;; Fail-closed Hybrid GDN width cap: 9 nodes (> 8) MUST be rejected on recurrent models
+      (let-values (((ok-gdn? _s1 tot1 _b1 _x1)
+                    (mtl-graph-build-mcone-tree-plan 42 '((1 2) (3 4) (5 6) (7 8)) 43 512 #t)))
+        (check ok-gdn? => #f)
+        (check tot1 => 9))
+      ;; Same 9-node tree IS admissible on pure-attention models (<= 16) with 0 sibling cross-bits
+      (let-values (((ok-att? _s2 tot2 _b2 xb2)
+                    (mtl-graph-build-mcone-tree-plan 42 '((1 2) (3 4) (5 6) (7 8)) 43 512 #f)))
+        (check ok-att? => #t)
+        (check tot2 => 9)
+        (check xb2 => 0))
+      ;; HTTP mcone_tree_probe action: admitted when xb=0, ro-mode=2, lineage conserved
+      (let ((tree-req (hash ("session_id" "sess-mcone-tree")
+                            ("whitebox_thinking"
+                              (hash ("action" "mcone_tree_probe")
+                                    ("branch_token_lists" '((10 11) (20 21) (30 31)))
+                                    ("unit_wave_ms" 19.11))))))
+        (let-values (((h txt fin w r s m)
+                      (execute-http-whitebox-thinking-request!
+                        tree-req
+                        mcone-tree-fn: (lambda (bls)
+                                         (check (length bls) => 3)
+                                         (values 0 7 2 0 '((1 2) (3 4) (5 6))
+                                                 '(100 101 102 201 202 301 302)
+                                                 '(1.0 2.0 3.1 2.2 5.4 1.8 2.9)
+                                                 1 33.4 43 43)))))
+          (check h => #t)
+          (check txt => "202")
+          (check fin => "mcone_tree_single_wave_ok")
+          (check w => 1)
+          (check r => 0)
+          (check (> s 0) => #t)
+          (check (hash-ref m "tree_masked") => #t)
+          (check (hash-ref m "gdn_ro_mode") => 2)
+          (check (hash-ref m "sibling_cross_bits") => 0)
+          (check (hash-ref m "lineage_conserved") => #t)))
+      ;; Fail-closed HTTP rejection if sibling_cross_bits > 0
+      (let ((bad-tree-req (hash ("session_id" "sess-mcone-tree")
+                                ("whitebox_thinking"
+                                  (hash ("action" "mcone_tree_probe")
+                                        ("branch_token_lists" '((10 11) (20 21))))))))
+        (let-values (((h2 _t2 fin2 _w2 _r2 _s2 m2)
+                      (execute-http-whitebox-thinking-request!
+                        bad-tree-req
+                        mcone-tree-fn: (lambda (_bls)
+                                         (values 0 5 2 2 '((1 2) (3 4))
+                                                 '(1 2 3 4 5) '(1.0 1.0 1.0 1.0 1.0)
+                                                 0 30.0 43 43)))))
+          (check h2 => #t)
+          (check fin2 => "mcone_tree_probe_failed")
+          (check (hash-ref m2 "admitted") => #f))))))
