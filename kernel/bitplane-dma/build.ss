@@ -18,4 +18,8 @@
         "features/cxl-ub-chained-dma/types"
         "features/cxl-ub-chained-dma/chained-dma"
         "features/cxl-ub-chained-dma/objects"
-        "features/cxl-ub-chained-dma/interface")))
+        "features/cxl-ub-chained-dma/interface"
+        "features/vocab-centroid-epilogue/types"
+        "features/vocab-centroid-epilogue/centroid-epilogue"
+        "features/vocab-centroid-epilogue/objects"
+        "features/vocab-centroid-epilogue/interface")))

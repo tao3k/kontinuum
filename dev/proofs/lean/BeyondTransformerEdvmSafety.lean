@@ -83,6 +83,7 @@ import BeyondTransformerEdvm.SuperblockCommandCoalescingLaw
 import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 import BeyondTransformerEdvm.MconeLeadingSpineZeroCompactionSoundness
 import BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
+import BeyondTransformerEdvm.VocabCentroidEpilogueAndTriFabricSchedulerLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

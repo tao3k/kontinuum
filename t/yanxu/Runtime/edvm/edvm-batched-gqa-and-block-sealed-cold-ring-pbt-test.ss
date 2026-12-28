@@ -197,7 +197,8 @@
       ;; 1. Standard GQA+MoE+Shared-FFN with EDVM manifold (qdim != kvdim, B=8, 4 workers & 1 worker)
       (let ((m-moe (model-create-gqa-moe 2 64 8 2 1 8 2 64 32 64 16 7001)))
         (check (batch-layer-gqa-eligible? m-moe (vector-ref (model-prop m-moe 'layers) 0) 8) => #t)
-        (check (batch-layer-gqa-eligible? m-moe (vector-ref (model-prop m-moe 'layers) 0) 1) => #f)
+        (check (batch-layer-gqa-eligible? m-moe (vector-ref (model-prop m-moe 'layers) 0) 1) => #t)
+        (check (batch-layer-gqa-eligible? m-moe (vector-ref (model-prop m-moe 'layers) 0) 0) => #f)
         (%verify-batch-vs-oracle! m-moe 8 3 4 #t)
         (%verify-batch-vs-oracle! m-moe 5 2 1 #f))
       ;; 2. GQA with k-eq-v=1 (wv=#f) + QK-Norm + V-Norm + Post-Attn-Norm + Softcap

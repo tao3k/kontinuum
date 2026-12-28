@@ -27,7 +27,8 @@
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/cxl-ub-chained-dma/chained-dma cxl.)
         :tao3k/kontinuum/router/weave-handoff/types
         :tao3k/kontinuum/router/disaggregated-failover/types
-        :tao3k/kontinuum/router/disaggregated-failover/objects)
+        :tao3k/kontinuum/router/disaggregated-failover/objects
+        "./weave-epistemic-fabric-epilogue-ingress.ss")
 
 (export
   http-weave-cxl-ub-chained-failover-metrics
@@ -135,11 +136,12 @@
      (values 'weave-cxl-ub-chained-dma-pack (%hg req-obj "weave_cxl_ub_chained_dma_pack")))
     ((hash-table? (%hg req-obj "weave_bucket3_disaggregated_failover"))
      (values 'weave-bucket3-disaggregated-failover (%hg req-obj "weave_bucket3_disaggregated_failover")))
-    (else (values #f #f))))
+    (else (weave-epistemic-fabric-epilogue-payload req-obj))))
 
 (def (weave-cxl-ub-chained-failover-zero-gpu-ready? (mode : :t) pl) => :boolean
-  (if (and (memq mode '(weave-cxl-ub-chained-dma-pack weave-bucket3-disaggregated-failover))
-           (eq? (%hg pl "premise_refuted") #t))
+  (if (or (and (memq mode '(weave-cxl-ub-chained-dma-pack weave-bucket3-disaggregated-failover))
+               (eq? (%hg pl "premise_refuted") #t))
+          (weave-epistemic-fabric-epilogue-zero-gpu-ready? mode pl))
     #t #f))
 
 (def (execute-http-weave-cxl-ub-chained-or-failover-ingress!
@@ -308,5 +310,4 @@
                          (fxmax 256 sgb) (if adm? (fxmax 0 (fx- dnsb sgb)) 0) meta))))))
 
         (else
-         (hash-put! meta "ingress_mode" "unsupported")
-         (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))
+         (execute-http-weave-epistemic-fabric-epilogue-ingress! mode pl meta))))))

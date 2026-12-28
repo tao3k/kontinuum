@@ -126,16 +126,22 @@
       "https://arxiv.org/abs/2611.22191"
       "dev/paper/edvm-concept-quotient-and-bellman-spacetime.org"
       "When can decode prune cold LM-Head clusters with strict 0-ULP argmax identity, loop continuously in latent space without desynchronizing GDN/RoPE coordinates, and recover mid-denoising multi-hop drift in block diffusion?"
-      "See dev/paper/edvm-concept-quotient-and-bellman-spacetime.org. Outward-rounded IEEE-754 Cauchy-Schwarz cluster bounds prune > 70% cold LM-Head rows with 100% 0-ULP argmax parity including rare cold symbols; gdnRoMode=1 pins kvPos == gdnSteps == ropePos up to the division-free Bellman knee; certificate-gated SGPT x DFlash faults delta blocks on mid-step drift; plasticityEpoch-fenced L0 TLB short-circuits verified morphisms at 0 GPU wakes."
-      "Synthesize hardware-fused centroid-bound registers inside persistent LM-Head tile pipelines across quantized safetensors and GGUF strata."
-      (sysml-contract
-        "compiler/structural-context/beyond-transformer-edvm-constitution"
-        "requirement <'REQ-EDVM-3'> CoordinatePinnedLatentLoopAndThreeRegimeSpacetimeReq"
-        "requirement <'REQ-EDVM-4'> PlasticityFencedL0AndCompoundMemoryLendingReq"
-        "requirement <'REQ-EDVM-8'> TypedUnitsTwoSidedSpineDepthAndBellmanDflashReq"
-        "requirement <'REQ-EDVM-11'> MultiRateConceptManifoldAndExactVocabQuotientReq"
-        "requirement <'REQ-EDVM-24'> ConformalSpacetimeElasticMoeAndHeterogeneousCartridgeReq")
-      "KontinuumBeyondTransformerEdvm"
+      "See dev/paper/edvm-concept-quotient-and-bellman-spacetime.org. Outward-rounded IEEE-754 Cauchy-Schwarz cluster bounds prune > 70% cold LM-Head rows with 100% 0-ULP argmax parity including rare cold symbols, now fused inside Kernel.bitplane-dma (+vocab-centroid-epilogue) 256B GF(2) rotl60 sealed tile descriptors with DFA 0-LMHead span coalescing; gdnRoMode=1 pins kvPos == gdnSteps == ropePos up to the division-free Bellman knee; certificate-gated SGPT x DFlash faults delta blocks on mid-step drift; plasticityEpoch-fenced L0 TLB short-circuits verified morphisms at 0 GPU wakes."
+      "Lower sealed 256B +vocab-centroid-epilogue descriptors directly into persistent Metal 3, CUDA, and Ascend Cube/Vector LM-Head wavefront shaders."
+      (list
+        (sysml-contract
+          "compiler/structural-context/beyond-transformer-edvm-constitution"
+          "requirement <'REQ-EDVM-3'> CoordinatePinnedLatentLoopAndThreeRegimeSpacetimeReq"
+          "requirement <'REQ-EDVM-4'> PlasticityFencedL0AndCompoundMemoryLendingReq"
+          "requirement <'REQ-EDVM-8'> TypedUnitsTwoSidedSpineDepthAndBellmanDflashReq"
+          "requirement <'REQ-EDVM-11'> MultiRateConceptManifoldAndExactVocabQuotientReq"
+          "requirement <'REQ-EDVM-24'> ConformalSpacetimeElasticMoeAndHeterogeneousCartridgeReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-vocab-centroid-epilogue-and-tri-fabric-scheduler"
+          "requirement <'REQ-EDVM-49'> KernelOutwardCauchySchwarz256bVocabCentroidEpilogueReq"
+          "calc def VocabCentroidEpilogueAndTriFabricAdmitted"))
+      (list "KontinuumBeyondTransformerEdvm"
+            "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler")
       (list
         (lean-proof "BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient"
           "certified_zero_entropy_span_coalescing_exact_and_dominant"
@@ -158,19 +164,28 @@
           "gdn_ro_neural_latent_loop_preserves_causal_coordinates_and_commits_once"
           "unfrozen_latent_loop_corrupts_causal_recurrent_coordinates_refuted"
           "spine_preserving_moe_subdepth_preserves_spine_and_saves_moe_dram"
-          "naive_layerskip_desynchronizes_upper_recurrent_spine_refuted"))
+          "naive_layerskip_desynchronizes_upper_recurrent_spine_refuted")
+        (lean-proof "BeyondTransformerEdvm/VocabCentroidEpilogueAndTriFabricSchedulerLaw"
+          "vce1_outward_cauchy_schwarz_0ulp_argmax_and_dram_dominance"
+          "vce_f1_inward_rounded_centroid_pruning_flips_rare_cold_winner_refuted"
+          "vce_tfs4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_evm_concept_spec"
           "positiveBeyondTransformerEvmConceptLifecycleTest")
         (quint-model "beyond_transformer_deep_dive_spec"
-          "positiveBeyondTransformerDeepDiveLifecycleTest"))
+          "positiveBeyondTransformerDeepDiveLifecycleTest")
+        (quint-model "beyond_transformer_vocab_centroid_tri_fabric_spec"
+          "positiveBeyondTransformerVocabCentroidTriFabricLifecycleTest"))
       (list
         (cbmc-harness "vocab-quotient-maxwell-demon-c11" "int main")
         (cbmc-harness "latent-loop-bellman-dflash-c11" "int main")
         (cbmc-harness "compositional-forward-manifold-c11" "int main")
-        (cbmc-harness "spacetime-cartridge-and-actor-mesh-c11" "int main"))
+        (cbmc-harness "spacetime-cartridge-and-actor-mesh-c11" "int main")
+        (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main"))
       "8" #t
       ["std/algorithms/vocab-quotient-index.ss"
+       "kernel/bitplane-dma/features/vocab-centroid-epilogue/centroid-epilogue.ss"
+       "server/http-plane/weave-epistemic-fabric-epilogue-ingress.ss"
        "runtime/inference-engine/forward-kernels.ss"
        "runtime/edvm/compositional-serving.ss"
        "runtime/edvm/latent-loop-controller.ss"

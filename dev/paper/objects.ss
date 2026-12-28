@@ -267,6 +267,10 @@
   (display " (G_CxlChain=" out) (display (.@ ab live-cxl-ub-chained-dma-gain) out) (display ")" out)
   (display " | HTTP Bucket-3 Disaggregated Failover  " out) (write (.@ ab live-bucket3-disaggregated-failover-ok?) out)
   (display " (G_B3Failover=" out) (display (.@ ab live-bucket3-disaggregated-failover-gain) out) (display ")" out)
+  (display "\n  Live Outward Cauchy-Schwarz 256B Vocab Epilogue  " out) (write (.@ ab live-vocab-centroid-epilogue-ok?) out)
+  (display " (G_VocabEpi=" out) (display (.@ ab live-vocab-centroid-epilogue-gain) out) (display ")" out)
+  (display " | HTTP Tri-Fabric TB5/RoCEv2/HIXL Scheduler  " out) (write (.@ ab live-tri-fabric-scheduler-ok?) out)
+  (display " (G_TriFabric=" out) (display (.@ ab live-tri-fabric-scheduler-gain) out) (display ")" out)
   (display "\n  Cumulative Shannon Ablation Ladder:" out)
   (for-each
     (lambda (r)

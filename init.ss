@@ -374,7 +374,8 @@
     (tile-crucible)
     (bitplane-dma
       +super32-scatter-gather
-      +cxl-ub-chained-dma)
+      +cxl-ub-chained-dma
+      +vocab-centroid-epilogue)
 
   ;; ── Substrate-Native Epistemic & WEAVE Cluster Router Plane (Beyond vllm-router) ──
   :load-modules "./router"
@@ -394,6 +395,7 @@
     (causal-clause-bitplane-governor)
     (federated-counter-gossip)
     (disaggregated-failover)
+    (epistemic-fabric-scheduler)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

@@ -40,6 +40,7 @@ import QuintProjection.BeyondTransformerTiledAttentionAndSmpDecodeSpec
 import QuintProjection.BeyondTransformerCxlUbChainedDmaFailoverSpec
 import QuintProjection.BeyondTransformerResidentMetalUmaDataplaneSpec
 import QuintProjection.BeyondTransformerSuperblockCommandCoalescingSpec
+import QuintProjection.BeyondTransformerVocabCentroidTriFabricSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -223,6 +224,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_superblock_command_coalescing_spec.qnt"
       "beyond_transformer_superblock_command_coalescing_positive"
-      (fun _ => BeyondTransformerSuperblockCommandCoalescing.artifact) ]
+      (fun _ => BeyondTransformerSuperblockCommandCoalescing.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_vocab_centroid_tri_fabric_spec.qnt"
+      "beyond_transformer_vocab_centroid_tri_fabric_positive"
+      (fun _ => BeyondTransformerVocabCentroidTriFabric.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
