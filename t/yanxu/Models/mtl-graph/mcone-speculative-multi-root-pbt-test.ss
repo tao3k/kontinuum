@@ -12,6 +12,7 @@
         (only-in :clan/poo/object .@ .cc object?)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/models/mtl-graph/func
+        :tao3k/kontinuum/models/mtl-graph/mcone-autonomous-search
         :tao3k/kontinuum/models/mtl-graph/features/mcone/interface)
 
 (export mcone-speculative-multi-root-pbt-test)
@@ -129,4 +130,101 @@
           (let-values (((r5 _c5 _d5) (mcone-certify-speculative-round 1 4 4 8 #t 0 #t #t #t 0 0 0 0 2 #f 150 0 #t #t 22 2 24 2 0 d0)))
             (check r5 => #f))
           (let-values (((r6 _c6 _d6) (mcone-certify-speculative-round 1 4 4 8 #t 0 #t #t #t 0 0 0 1 2 #t 150 2 #t #t 22 2 24 0 0 d0)))
-            (check r6 => #f)))))))
+            (check r6 => #f))
+          ;; Adaptive depth-4 certification (`committed-len = 4 <= max-prefix-depth = 4`)
+          (let-values (((ok4 cm4 d4)
+                        (mcone-certify-speculative-round
+                          2 4 4 8 #t 0 #t #t #t 0 0 0 0 2 #f 150 0 #t #t 24 4 28 0 0 d0
+                          policy: MconeAdaptiveTreePolicy. max-prefix-depth: 4)))
+            (check ok4 => #t) (check cm4 => fm) (check (> (string-length d4) 0) => #t))
+          ;; Reject overcommitting beyond `max-prefix-depth`
+          (let-values (((r7 _c7 _d7)
+                        (mcone-certify-speculative-round
+                          2 4 4 8 #t 0 #t #t #t 0 0 0 0 2 #f 150 0 #t #t 24 5 29 0 0 d0
+                          policy: MconeAdaptiveTreePolicy. max-prefix-depth: 4)))
+            (check r7 => #f)))))
+
+    (test-case "hierarchical-draft-predictor-and-all-node-wave-learning"
+      (let ((ds (new-mcone-draft-state)))
+        (mcone-draft-seed-tokens! ds '(10 20 30 40 50 60))
+        ;; 4-gram hit: (10 20 30) -> 40
+        (let-values (((p1 s1) (mcone-draft-predict-next ds 10 20 30)))
+          (check p1 => 40) (check s1 => 'quad))
+        ;; Trigram hit when p2 differs: (99 20 30) -> 40
+        (let-values (((p2 s2) (mcone-draft-predict-next ds 99 20 30)))
+          (check p2 => 40) (check s2 => 'tri))
+        ;; Multi-step chain rollout from (10, 20, 30) -> (40 50 60)
+        (check (mcone-draft-propose-chain ds 10 20 30 3) => '(40 50 60))
+        ;; Multi-candidate bigram fan-out keeps 2 distinct recent candidates
+        (mcone-draft-learn-transition! ds -1 -1 30 44)
+        (check (mcone-draft-propose-fanout ds -1 -1 30 99) => '(44 40))
+        ;; All-node wave learning ingests all 4 roots in 1 wave
+        (let ((ntoks (s32vector 100 200 300 400))
+              (npars (s32vector -1 -1 -1 -1))
+              (cout  (s32vector 101 201 301 401)))
+          (mcone-draft-learn-wave! ds 10 20 ntoks npars cout 4)
+          (check (mcone-draft-state-wave-learned ds) => 4)
+          (let-values (((p3 _s3) (mcone-draft-predict-next ds 10 20 300)))
+            (check p3 => 301)))))
+
+    (test-case "entropy-adaptive-deep-spine-and-fanout-tree-verification"
+      (let ((ds (new-mcone-draft-state)))
+        (mcone-draft-seed-tokens! ds '(1 2 10 11 12 13))
+        ;; High margin (3.5 >= 2.5) -> deep-spine depth 4 inside <= 8 Hybrid-GDN slots
+        (let-values (((ok? plan)
+                      (mcone-build-adaptive-tree-plan
+                        '(10 20 30 40) '(9.5 6.0 5.0 4.0) 3.5 1 2 ds 24 256 #t
+                        policy: MconeAdaptiveTreePolicy.)))
+          (check ok? => #t)
+          (check (mcone-adaptive-tree-plan-mode-tag plan) => 'adaptive-deep-spine)
+          (check (mcone-adaptive-tree-plan-root-count plan) => 4)
+          (check (mcone-adaptive-tree-plan-primary-depth plan) => 4)
+          (check (<= (mcone-adaptive-tree-plan-total-nodes plan) 8) => #t)
+          (check (mcone-adaptive-tree-plan-cross-bits plan) => 0)
+          ;; Full 4-token chain match: cout[0]=11, cout[4]=12, cout[5]=13, cout[6]=14
+          (let ((cout (s32vector 11 21 31 41 12 13 14 22)))
+            (let-values (((acc ptoks leaf nxt) (mcone-verify-winning-subtree-prefix plan 0 cout)))
+              (check acc => '(0 4 5 6))
+              (check ptoks => '(10 11 12 13))
+              (check leaf => 6)
+              (check nxt => 14)
+              (let-values (((pok? nacc ncmp?) (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan) acc 24)))
+                (check pok? => #t) (check nacc => 4) (check ncmp? => #t))))
+          ;; Partial 2-token prefix match when depth-2 mismatches: cout[4]=999
+          (let ((cout2 (s32vector 11 21 31 41 999 13 14 22)))
+            (let-values (((acc2 ptoks2 leaf2 nxt2) (mcone-verify-winning-subtree-prefix plan 0 cout2)))
+              (check acc2 => '(0 4))
+              (check ptoks2 => '(10 11))
+              (check leaf2 => 4)
+              (check nxt2 => 999))))
+        ;; Medium margin (1.5 in [1.2, 2.5)) -> 2-candidate fan-out under root 0
+        (mcone-draft-learn-transition! ds -1 -1 10 99)
+        (let-values (((okf planf)
+                      (mcone-build-adaptive-tree-plan
+                        '(10 20 30 40) '(7.5 6.0 5.0 4.0) 1.5 -1 -1 ds 24 256 #t
+                        policy: MconeAdaptiveTreePolicy.)))
+          (check okf => #t)
+          (check (mcone-adaptive-tree-plan-mode-tag planf) => 'adaptive-fanout)
+          (check (mcone-adaptive-tree-plan-primary-fanout planf) => 2)
+          (check (mcone-adaptive-tree-plan-cross-bits planf) => 0)
+          ;; Root 0 predicts 2nd fan-out child (11) -> still hits and commits 2 tokens!
+          (let ((coutf (s32vector 11 21 31 41 88 77 66 55)))
+            (let-values (((accf ptoksf _lf nxtf) (mcone-verify-winning-subtree-prefix planf 0 coutf)))
+              (check (length accf) => 2)
+              (check ptoksf => '(10 11))
+              (check nxtf => 77))))))
+
+    (test-case "unboxed-threshold-pruned-topk-bit-exact-equivalence"
+      (let ((vals (f32vector -3.5 1.2 4.8 4.8 9.1 2.0 9.1 7.3 -0.1 8.5 7.3 10.2 3.3))
+            (idxs (u32vector   10  20  30  31  40  50  40  60   70  80  60   90  10))
+            (bt   (make-s32vector 16 -1))
+            (bv   (make-f32vector 16 -1.0e30)))
+        (for-each
+         (lambda (excl)
+           (let-values (((ok-r ts-r vs-r mg-r) (mtl-graph-select-topk-from-blocks vals idxs 13 200 4 excl))
+                        ((ok-f ts-f vs-f mg-f) (mcone-select-topk-unboxed! vals idxs 13 200 4 excl bt bv)))
+             (check ok-f => ok-r)
+             (check ts-f => ts-r)
+             (check vs-f => vs-r)
+             (check (fl= mg-f mg-r) => #t)))
+         (list '() '(90) '(40 80)))))))

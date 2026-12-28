@@ -16,6 +16,8 @@
         "mcone-autonomous-search"
         "mcone-multi-root-plan"
         "features/mcone/types"
+        "features/mcone/draft"
+        "features/mcone/scratch"
         "features/mcone/func"
         "features/mcone/objects"
         "features/mcone/interface"

@@ -77,6 +77,7 @@ import BeyondTransformerEdvm.TiledOnlineAttentionAndSmpDecodeLaw
 import BeyondTransformerEdvm.MconeZeroSeedFrontierForwardingSoundness
 import BeyondTransformerEdvm.CxlUbChainedDmaAndBucket3FailoverLaw
 import BeyondTransformerEdvm.MconeSpeculativeMultiRootAndLazyCheckpointSoundness
+import BeyondTransformerEdvm.MconeAdaptiveTreeAndZeroAllocFrontierSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

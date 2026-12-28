@@ -98,6 +98,10 @@
          (awarm? (not (eq? (hash-get-default pl "allow_warm_entry") #f)))
          (lazy?  (not (eq? (hash-get-default pl "lazy_checkpoint") #f)))
          (prew?  (not (eq? (hash-get-default pl "prewarm_compaction") #f)))
+         (adapt? (not (eq? (hash-get-default pl "adaptive_tree") #f)))
+         (fast?  (not (eq? (hash-get-default pl "use_fast_topk") #f)))
+         (max-d  (as-fixnum-or  (hash-get-default pl "max_spec_depth") (if adapt? 4 2)))
+         (seeds  (let ((s (hash-get-default pl "seed_tokens"))) (if (list? s) s '())))
          (excl   (let ((e (hash-get-default pl "exclude_tokens"))) (if (list? e) e '())))
          (t-unit (as-flonum-or  (hash-get-default pl "unit_wave_ms") 20.17)))
     (cond
@@ -106,17 +110,19 @@
                               ("reason" . "invalid_speculative_multi_root_params")))
       (values #t "" "invalid_speculative_multi_root_params" 0 0 0 meta))
      ((or (procedure? mcone-spec-fn) (mtl-graph-session-vector? sess))
-      (let* ((policy (.cc MconeSpeculativeDepth2Policy.
+      (let* ((base-p (if adapt? MconeAdaptiveTreePolicy. MconeSpeculativeDepth2Policy.))
+             (policy (.cc base-p
                           rounds: nr root-width: rw max-repulsions: mrep steer-layer: slay
                           repulsion-alpha: alpha gamma: gamma rep-penalty: rpen
                           warm-row-idx: wrow allow-warm-entry?: awarm?
-                          lazy-checkpoint?: lazy? prewarm-compaction?: prew?))
+                          lazy-checkpoint?: lazy? prewarm-compaction?: prew?
+                          adaptive-tree?: adapt? use-fast-topk?: fast? max-spec-depth: max-d))
              (out (if (procedure? mcone-spec-fn)
                     (mcone-spec-fn policy)
                     (mcone-run-speculative-multi-root-search!
                       sess (as-fixnum-or (hash-get-default pl "slot_id") 0)
                       (as-fixnum-or (hash-get-default pl "unified_floor") 0)
-                      policy: policy exclude-toks: excl)))
+                      policy: policy exclude-toks: excl seed-tokens: seeds)))
              (rc     (mcone-spec-search-outcome-rc out))
              (r-exec (mcone-spec-search-outcome-rounds-executed out))
              (r-cert (mcone-spec-search-outcome-certified-rounds out))

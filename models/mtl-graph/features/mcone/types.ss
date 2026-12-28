@@ -7,8 +7,9 @@
 ;;;
 ;;; Sealed `:clan/poo` policy prototype hierarchy, feature scope contract, and
 ;;; typed immutable result records for zero-seed multi-root search, lazy
-;;; copy-on-repulsion checkpointing, compaction PSO pre-warm, and depth-2
-;;; speculative tree expansion (`4x2 = 8/8` Hybrid-GDN / `8x2 = 16/16` attn).
+;;; copy-on-repulsion checkpointing, compaction PSO pre-warm, entropy-adaptive
+;;; variable-depth speculative trees (`<= 8` Hybrid-GDN / `<= 16` attn),
+;;; hierarchical suffix draft prediction, and zero-allocation scratch workspaces.
 
 (import (only-in :clan/poo/object .def .@ .slot? object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/objects
@@ -18,18 +19,31 @@
   MconeSearchPolicyBase.
   MconeZeroSeedPolicy.
   MconeSpeculativeDepth2Policy.
+  MconeDraftPredictorPolicy.
+  MconeAdaptiveTreePolicy.
   MconeFeatureContract
   (struct-out mcone-depth2-eval-outcome)
   (struct-out mcone-spec-search-outcome)
+  (struct-out mcone-adaptive-tree-plan)
+  (struct-out mcone-scratch-workspace)
   mcone-policy-slot-cap
+  mcone-policy-depth-cap
   mcone-policy-valid?
   mcone-types-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 ;; ============================================================================
-;; 1. `:clan/poo` M-Cone Search Policy Prototype Hierarchy
+;; 1. `:clan/poo` M-Cone Search & Draft Predictor Policy Prototype Hierarchy
 ;; ============================================================================
+
+(.def (MconeDraftPredictorPolicy. self [])
+  policy-id:              'mcone-hierarchical-draft
+  enable-4gram?:          #t
+  enable-trigram?:        #t
+  enable-all-node-learn?: #t
+  enable-prompt-seed?:    #t
+  max-chain-depth:        4)
 
 (.def (MconeSearchPolicyBase. self [])
   policy-id:            'mcone-search-base
@@ -43,8 +57,11 @@
   allow-warm-entry?:    #t
   lazy-checkpoint?:     #t
   prewarm-compaction?:  #t
+  use-fast-topk?:       #t
   gdn-slot-cap:         8
   attn-slot-cap:        16
+  gdn-depth-cap:        4
+  attn-depth-cap:       6
   cert-mask:            #xFF
   genesis-digest:       "mcone-spec-multi-root-genesis-v1")
 
@@ -58,12 +75,60 @@
 (.def (MconeSpeculativeDepth2Policy. self [MconeSearchPolicyBase.])
   policy-id:            'mcone-speculative-depth2
   root-width:           4
+  adaptive-tree?:       #f
+  deep-margin-thresh:   2.5
+  fanout-margin-thresh: 1.2
+  max-spec-depth:       2
   lazy-checkpoint?:     #t
-  prewarm-compaction?:  #t)
+  prewarm-compaction?:  #t
+  draft-policy:         MconeDraftPredictorPolicy.)
+
+(.def (MconeAdaptiveTreePolicy. self [MconeSpeculativeDepth2Policy.])
+  policy-id:            'mcone-adaptive-tree
+  root-width:           4
+  adaptive-tree?:       #t
+  deep-margin-thresh:   2.5
+  fanout-margin-thresh: 1.2
+  max-spec-depth:       4
+  use-fast-topk?:       #t
+  draft-policy:         MconeDraftPredictorPolicy.)
 
 ;; ============================================================================
-;; 2. Typed Immutable Result Structures
+;; 2. Typed Result & Workspace Structures
 ;; ============================================================================
+
+(defstruct mcone-adaptive-tree-plan
+  ((st             : :t)
+   (root-count     : :fixnum)
+   (primary-depth  : :fixnum)
+   (primary-fanout : :fixnum)
+   (total-nodes    : :fixnum)
+   (cross-bits     : :fixnum)
+   (mode-tag       : :symbol)
+   (root-tokens    : :list)
+   (node-tokens    : :s32vector)
+   (node-parents   : :s32vector))
+  final: #t)
+
+(defstruct mcone-scratch-workspace
+  ((bv-buf          : :fixnum)
+   (bi-buf          : :fixnum)
+   (vbuf            : :fixnum)
+   (vocab-size      : :fixnum)
+   (prewarmed?      : :boolean)
+   (prewarmed-count : :fixnum)
+   (nb-cap          : :fixnum)
+   (vals-buf        : :f32vector)
+   (idxs-buf        : :u32vector)
+   (bt-buf          : :s32vector)
+   (bv-buf-k        : :f32vector)
+   (cout-buf        : :s32vector)
+   (vout-buf        : :f32vector)
+   (st4-buf         : :u32vector)
+   (tree-st         : :t)
+   (op-scans        : :fixnum)
+   (warm-reuses     : :fixnum))
+  final: #t)
 
 (defstruct mcone-depth2-eval-outcome
   ((rc               : :fixnum)
@@ -125,6 +190,9 @@
 (def (mcone-policy-slot-cap (policy :~ object?) (is-recurrent? : :boolean)) => :fixnum
   (:- (if is-recurrent? (.@ policy gdn-slot-cap) (.@ policy attn-slot-cap)) :fixnum))
 
+(def (mcone-policy-depth-cap (policy :~ object?) (is-recurrent? : :boolean)) => :fixnum
+  (:- (if is-recurrent? (.@ policy gdn-depth-cap) (.@ policy attn-depth-cap)) :fixnum))
+
 (def (mcone-policy-valid? (policy :~ object?)) => :boolean
   (and (object? policy)
        (.slot? policy 'policy-id)
@@ -138,11 +206,15 @@
        (fx=  (:- (.@ policy attn-slot-cap) :fixnum) 16)))
 
 (for-each force-object
-          (list MconeSearchPolicyBase.
+          (list MconeDraftPredictorPolicy.
+                MconeSearchPolicyBase.
                 MconeZeroSeedPolicy.
-                MconeSpeculativeDepth2Policy.))
+                MconeSpeculativeDepth2Policy.
+                MconeAdaptiveTreePolicy.))
 
 (def (mcone-types-sealed?) => :boolean
-  (and (mcone-policy-valid? MconeSearchPolicyBase.)
+  (and (object? MconeDraftPredictorPolicy.)
+       (mcone-policy-valid? MconeSearchPolicyBase.)
        (mcone-policy-valid? MconeZeroSeedPolicy.)
-       (mcone-policy-valid? MconeSpeculativeDepth2Policy.)))
+       (mcone-policy-valid? MconeSpeculativeDepth2Policy.)
+       (mcone-policy-valid? MconeAdaptiveTreePolicy.)))
