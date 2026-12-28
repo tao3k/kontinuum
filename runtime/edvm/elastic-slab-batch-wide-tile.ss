@@ -21,11 +21,14 @@
        (x0 : :f32vector) (x1 : :f32vector) (x2 : :f32vector) (x3 : :f32vector)
        (x4 : :f32vector) (x5 : :f32vector) (x6 : :f32vector) (x7 : :f32vector)
        (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector) (o3 : :f32vector)
-       (o4 : :f32vector) (o5 : :f32vector) (o6 : :f32vector) (o7 : :f32vector)) => :void
+       (o4 : :f32vector) (o5 : :f32vector) (o6 : :f32vector) (o7 : :f32vector)
+       (r-lo : :fixnum := 0) (r-hi : :fixnum := -1) (opt-cell #f)) => :void
   (let ((f16l +elastic-f16-to-f32-lut+) (qlut +elastic-sym2-quad-lut+)
-        (cell (make-f64vector 25 0.0)))
-    (let rlp ((r 0))
-      (when (##fx< r rows)
+        (hi   (if (##fx< r-hi 0) rows r-hi))
+        (cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 25))
+                opt-cell (make-f64vector 25 0.0))))
+    (let rlp ((r r-lo))
+      (when (##fx< r hi)
         (let ((b0 (##fx* r bpr)))
           (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0)
           (##f64vector-set! cell 2 0.0) (##f64vector-set! cell 3 0.0)

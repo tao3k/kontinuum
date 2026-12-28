@@ -97,7 +97,7 @@
       (make-f32vector cs 0.0) (make-f32vector cs 0.0)
       (make-f32vector cs 0.0) (make-f32vector ch 0.0)
       (make-empty-forward-row-scratch)
-      (make-f64vector 12 0.0))))
+      (make-f64vector 25 0.0))))
 
 (def (%ensure-worker-scratch! sc (m : :fixnum) (hdim : :fixnum) (moed : :fixnum) (shd : :fixnum))
   (using (s sc :- batch-smp-worker-scratch)
@@ -217,7 +217,7 @@
                        (make-empty-forward-row-scratch)))
              (scell  (if (batch-wave-scratch? cur)
                        (batch-wave-scratch-serial-mv-cell cur)
-                       (make-f64vector 12 0.0))))
+                       (make-f64vector 25 0.0))))
         (let lp ((p 0))
           (when (fx< p nm)
             (vector-set! xb-v p (make-f32vector nh 0.0))

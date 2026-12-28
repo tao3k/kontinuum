@@ -22,7 +22,8 @@
 ;;;     over `(TensorOpProto., DTypeProto.)` delegates to self-bound POO slots
 ;;;     while preserving open external `.defmethod` extensibility.
 
-(import (only-in :clan/poo/object .def .@ .call .cc)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .@ .call .cc)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/objects
@@ -49,6 +50,7 @@
   swiglu-f32!
   softmax-f32!
   rope-neox-f32!
+  rope-neox-multi-head-f32!
   matvec-rows-f32!
   matvec-offset-f32!
   matvec-f32!
@@ -216,19 +218,82 @@
         (%scale-slice-f32! out out-off out out-off n (fl/ 1.0 sum)))))
   (void))
 
-;; GPT-NeoX half-split RoPE in-place/out-of-place on `head-dim` slice at `pos`.
-(define-f32-pair-kernel!
-  (rope-neox-f32! (x x-off) (out out-off) head-dim
-                  (pos : :fixnum) (theta : :flonum := 10000.0))
-  ((fpos (exact->inexact pos))
-   (fdim (exact->inexact head-dim)))
-  (half i x0 x1 store!)
-  (let* ((freq (fl/ 1.0 (flexpt theta (fl/ (exact->inexact (##fx* 2 i)) fdim))))
-         (ang  (fl* fpos freq))
-         (c    (flcos ang))
-         (s    (flsin ang)))
-    (store! (##fl- (##fl* x0 c) (##fl* x1 s))
-            (##fl+ (##fl* x0 s) (##fl* x1 c)))))
+;; Lock-free cached RoPE inverse-frequency table (`inv[i] = 1 / theta^(2*i/head-dim)`),
+;; bit-exact with scalar `flexpt`, eliminating repeated `pow()` and flonum heap boxing.
+(def %rope-inv-freq-cache (make-atomic-box '()))
+
+(def (%rope-get-inv-freq (half : :fixnum) (theta : :flonum)) => :f64vector
+  (let ((cur (atomic-box-ref %rope-inv-freq-cache (memory-order acquire))))
+    (let lp ((xs cur))
+      (if (pair? xs)
+        (let ((e (car xs)))
+          (if (and (##fx= (##vector-ref e 0) half)
+                   (##fl= (##vector-ref e 1) theta))
+            (##vector-ref e 2)
+            (lp (cdr xs))))
+        (let* ((fdim (exact->inexact (##fxarithmetic-shift-left half 1)))
+               (inv  (make-f64vector half 0.0)))
+          (let flp ((i 0))
+            (when (##fx< i half)
+              (##f64vector-set! inv i
+                (fl/ 1.0 (flexpt theta (fl/ (exact->inexact (##fx* 2 i)) fdim))))
+              (flp (##fx+ i 1))))
+          (let ((entry (vector half theta inv)))
+            (let cas ((old cur))
+              (unless (atomic-box-compare-and-swap! %rope-inv-freq-cache old (cons entry old)
+                                                    (memory-order release))
+                (let ((fresh (atomic-box-ref %rope-inv-freq-cache (memory-order acquire))))
+                  (unless (let chk ((ys fresh))
+                            (and (pair? ys)
+                                 (or (and (##fx= (##vector-ref (car ys) 0) half)
+                                          (##fl= (##vector-ref (car ys) 1) theta))
+                                     (chk (cdr ys)))))
+                    (cas fresh))))))
+          inv)))))
+
+;; GPT-NeoX half-split RoPE in-place/out-of-place on `head-dim` slice at `pos` (0-ULP, zero boxing).
+(def (rope-neox-f32! (x : :f32vector) (x-off : :fixnum)
+                     (out : :f32vector) (out-off : :fixnum)
+                     (head-dim : :fixnum) (pos : :fixnum)
+                     (theta : :flonum := 10000.0)) => :void
+  (let* ((half (##fxarithmetic-shift-right head-dim 1))
+         (inv  (%rope-get-inv-freq half theta))
+         (fpos (exact->inexact pos)))
+    (let lp ((i 0))
+      (when (##fx< i half)
+        (let* ((ang (##fl* fpos (##f64vector-ref inv i)))
+               (c   (##flcos ang))
+               (s   (##flsin ang))
+               (x0  (##f32vector-ref x (##fx+ x-off i)))
+               (x1  (##f32vector-ref x (##fx+ (##fx+ x-off half) i))))
+          (##f32vector-set! out (##fx+ out-off i) (##fl- (##fl* x0 c) (##fl* x1 s)))
+          (##f32vector-set! out (##fx+ (##fx+ out-off half) i) (##fl+ (##fl* x0 s) (##fl* x1 c))))
+        (lp (##fx+ i 1)))))
+  (void))
+
+;; Multi-head in-place GPT-NeoX RoPE sharing `(cos, sin)` across all `n-heads` at `pos` (0-ULP).
+(def (rope-neox-multi-head-f32! (x : :f32vector) (base-off : :fixnum)
+                                (n-heads : :fixnum) (head-dim : :fixnum)
+                                (pos : :fixnum) (theta : :flonum := 10000.0)) => :void
+  (let* ((half (##fxarithmetic-shift-right head-dim 1))
+         (inv  (%rope-get-inv-freq half theta))
+         (fpos (exact->inexact pos)))
+    (let lp ((i 0))
+      (when (##fx< i half)
+        (let* ((ang (##fl* fpos (##f64vector-ref inv i)))
+               (c   (##flcos ang))
+               (s   (##flsin ang)))
+          (let hlp ((h 0) (ho base-off))
+            (when (##fx< h n-heads)
+              (let* ((p0 (##fx+ ho i))
+                     (p1 (##fx+ p0 half))
+                     (x0 (##f32vector-ref x p0))
+                     (x1 (##f32vector-ref x p1)))
+                (##f32vector-set! x p0 (##fl- (##fl* x0 c) (##fl* x1 s)))
+                (##f32vector-set! x p1 (##fl+ (##fl* x0 s) (##fl* x1 c))))
+              (hlp (##fx+ h 1) (##fx+ ho head-dim)))))
+        (lp (##fx+ i 1)))))
+  (void))
 
 ;; Row-range FP32 matrix-vector multiply `out[lo .. hi) = W[w-off + r*cols ..) * x`.
 ;; Uses a single thread-local 1-slot `f64vector` cell with left-associated 4x unrolling

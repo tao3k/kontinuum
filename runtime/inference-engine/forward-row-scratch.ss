@@ -12,7 +12,9 @@
 ;;; `0-ULP` bit-exact equivalence to fresh allocation.
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 f32vector-blit-to-u8-le!)
+                 f32vector-blit-to-u8-le! u8-le-blit-to-f32vector!)
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops
+                 dot-f32 axpy-f32! softmax-f32!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects)
@@ -21,6 +23,7 @@
         make-empty-forward-row-scratch
         forward-row-scratch-ensure-gqa!
         forward-row-scratch-ensure-seq!
+        forward-row-scratch-ensure-kv-slab!
         forward-row-scratch-ensure-ffn!
         forward-row-scratch-ensure-logits!
         forward-row-scratch-ensure-blk!
@@ -30,10 +33,13 @@
         forward-sigmoid-f64
         forward-ensure-seq-blocks!
         forward-read-block-u8
+        forward-read-block-into-u8!
         forward-write-block-u8!
         forward-layer-kv-offset
         forward-encode-vec-into!
-        forward-decode-vec-from)
+        forward-decode-vec-from
+        forward-decode-vec-into!
+        forward-gqa-slab-sdpa!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -52,6 +58,9 @@
    (logits : :t)
    (cap-blk : :fixnum)
    (blk-u8 : :t)
+   (cap-kv-slab : :fixnum)
+   (k-slab : :t) (v-slab : :t) (k-loaded : :t)
+   (acc-cell : :t) (q-b : :t)
    (reuse-hits : :fixnum))
   transparent: #t
   final: #t
@@ -65,6 +74,7 @@
     0 #f #f #f
     0 #f
     0 #f
+    0 #f #f #f (make-f64vector 2 0.0) #f
     0))
 
 (def (forward-row-scratch-ensure-gqa! (sc : forward-row-scratch)
@@ -113,6 +123,27 @@
           (set! s.vis-lp (make-s32vector nt 0))
           (set! s.ac-idx (make-s32vector nt 0)))
         (set! s.reuse-hits (fx+ s.reuse-hits 1)))))
+  sc)
+
+(def (forward-row-scratch-ensure-kv-slab! (sc : forward-row-scratch)
+                                          (t-len : :fixnum) (kvdim : :fixnum)) => forward-row-scratch
+  (forward-row-scratch-ensure-seq! sc t-len)
+  (using (s sc :- forward-row-scratch)
+    (let* ((rt   (fxmax 1 t-len))
+           (rk   (fxmax 1 kvdim))
+           (need (fx* s.cap-t rk)))
+      (if (or (fx< s.cap-kv-slab need) (not (f32vector? s.k-slab)))
+        (let ((nc (fxmax need (fx* 2 (fxmax 256 s.cap-kv-slab)))))
+          (set! s.cap-kv-slab nc)
+          (set! s.k-slab (make-f32vector nc 0.0))
+          (set! s.v-slab (make-f32vector nc 0.0)))
+        (set! s.reuse-hits (fx+ s.reuse-hits 1)))
+      (when (or (not (u8vector? s.k-loaded)) (fx< (u8vector-length s.k-loaded) s.cap-t))
+        (set! s.k-loaded (make-u8vector s.cap-t 0)))
+      (when (or (not (f32vector? s.q-b)) (fx< (f32vector-length s.q-b) rk))
+        (set! s.q-b (make-f32vector rk 0.0)))
+      (when (not (f64vector? s.acc-cell))
+        (set! s.acc-cell (make-f64vector 2 0.0)))))
   sc)
 
 (def (forward-row-scratch-ensure-ffn! (sc : forward-row-scratch)
@@ -191,6 +222,12 @@
     (emmu-slab-read-bytes! arena bid buf 0 bpb)
     buf))
 
+(def (forward-read-block-into-u8! arena bid (buf : :u8vector)) => :u8vector
+  (let ((bpb (emmu-slab-arena-bytes-per-block arena)))
+    (if (fx>= (u8vector-length buf) bpb)
+      (begin (emmu-slab-read-bytes! arena bid buf 0 bpb) buf)
+      (forward-read-block-u8 arena bid))))
+
 (def (forward-write-block-u8! arena bid buf)
   (emmu-slab-write-bytes! arena bid buf 0 (u8vector-length buf)))
 
@@ -220,3 +257,90 @@
 
 (def (forward-decode-vec-from u8 u8-off n dt)
   (decode-u8-matrix-f32 u8 u8-off dt 1 n))
+
+(def (forward-decode-vec-into! (u8 : :u8vector) (u8-off : :fixnum)
+                               (dst : :f32vector) (dst-off : :fixnum)
+                               (n : :fixnum) (dt : :fixnum)) => :void
+  (if (##fx= dt +dtype-f32+)
+    (let ((fit (##fxquotient (fxmax 0 (##fx- (##u8vector-length u8) u8-off)) 4)))
+      (u8-le-blit-to-f32vector! u8 u8-off dst dst-off (fxmin n fit)))
+    (let ((dec (decode-u8-matrix-f32 u8 u8-off dt 1 n)))
+      (let lp ((i 0))
+        (when (##fx< i n)
+          (##f32vector-set! dst (##fx+ dst-off i) (##f32vector-ref dec i))
+          (lp (##fx+ i 1))))))
+  (void))
+
+;; Zero-allocation flat-slab GQA KV history gather + SDPA (`0-ULP` bit-exact).
+(def (forward-gqa-slab-sdpa! arena seq (pos : :fixnum) (t-lo : :fixnum) (t-len : :fixnum)
+                             (lbase : :fixnum) (sb : :fixnum) (half-b : :fixnum)
+                             (tpb : :fixnum) (kvdim : :fixnum) (kvdt : :fixnum)
+                             (nh : :fixnum) (hd : :fixnum) (grp : :fixnum) (acap : :flonum)
+                             (q : :f32vector) (k : :f32vector) (v : :f32vector)
+                             (attn-o : :f32vector) (row-sc : forward-row-scratch)) => :void
+  (forward-row-scratch-ensure-kv-slab! row-sc t-len kvdim)
+  (using (s row-sc :- forward-row-scratch)
+    (let* ((scores (:- s.scores :f32vector))
+           (probs  (:- s.probs  :f32vector))
+           (k-slab (:- s.k-slab :f32vector))
+           (v-slab (:- s.v-slab :f32vector))
+           (scale  (fl/ 1.0 (flsqrt (exact->inexact hd)))))
+      (if (and arena (##fx> sb 0))
+        (let* ((bpb (emmu-slab-arena-bytes-per-block arena))
+               (buf (forward-row-scratch-ensure-blk! row-sc bpb))
+               (blen (##u8vector-length buf)))
+          (let tlp ((t t-lo) (last-bid -1) (have-buf? #f))
+            (when (##fx<= t pos)
+              (let* ((bi   (##fxquotient t tpb))
+                     (si   (##fxmodulo t tpb))
+                     (bid  (emmu-seq-block-at seq bi))
+                     (okb? (cond
+                             ((##fx< bid 0) #f)
+                             ((and have-buf? (##fx= bid last-bid)) #t)
+                             (else (emmu-slab-read-bytes! arena bid buf 0 bpb) #t)))
+                     (nbid (if okb? bid -1))
+                     (off  (##fx+ lbase (##fx* si sb)))
+                     (idx  (##fx- t t-lo))
+                     (dst  (##fx* idx kvdim)))
+                (if (and okb? (##fx<= (##fx+ off sb) blen))
+                  (begin
+                    (forward-decode-vec-into! buf off k-slab dst kvdim kvdt)
+                    (forward-decode-vec-into! buf (##fx+ off half-b) v-slab dst kvdim kvdt))
+                  (let ((nb (##fxarithmetic-shift-left kvdim 2))
+                        (db (##fxarithmetic-shift-left dst 2)))
+                    (##subu8vector-move! k 0 nb k-slab db)
+                    (##subu8vector-move! v 0 nb v-slab db)))
+                (tlp (##fx+ t 1) nbid okb?))))
+          (let hlp ((h 0))
+            (when (##fx< h nh)
+              (let* ((qoff (##fx* h hd))
+                     (kvh  (##fxquotient h grp))
+                     (koff (##fx* kvh hd)))
+                (let tlp ((i 0))
+                  (when (##fx< i t-len)
+                    (let ((sc (##fl* (dot-f32 q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd) scale)))
+                      (##f32vector-set! scores i (forward-softcap-f64 sc acap)))
+                    (tlp (##fx+ i 1))))
+                (softmax-f32! scores 0 probs 0 t-len)
+                (let tlp ((i 0))
+                  (when (##fx< i t-len)
+                    (axpy-f32! (##f32vector-ref probs i) v-slab (##fx+ (##fx* i kvdim) koff) attn-o qoff hd)
+                    (tlp (##fx+ i 1)))))
+              (hlp (##fx+ h 1)))))
+        (let ((last-i (##fx- t-len 1)))
+          (let hlp ((h 0))
+            (when (##fx< h nh)
+              (let* ((qoff (##fx* h hd))
+                     (kvh  (##fxquotient h grp))
+                     (koff (##fx* kvh hd)))
+                (let tlp ((i 0))
+                  (when (##fx< i t-len)
+                    (let ((sc (if (##fx= i last-i)
+                                (##fl* (dot-f32 q qoff k koff hd) scale)
+                                0.0)))
+                      (##f32vector-set! scores i (forward-softcap-f64 sc acap)))
+                    (tlp (##fx+ i 1))))
+                (softmax-f32! scores 0 probs 0 t-len)
+                (axpy-f32! (##f32vector-ref probs last-i) v koff attn-o qoff hd))
+              (hlp (##fx+ h 1))))))))
+  (void))

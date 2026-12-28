@@ -121,12 +121,15 @@
   (void))
 
 (def (q2-eora-matvec-1-aligned! (rows : :fixnum) (bpr : :fixnum) (buf : :u8vector)
-                                (x0 : :f32vector) (o0 : :f32vector)) => :void
+                                (x0 : :f32vector) (o0 : :f32vector)
+                                (r-lo : :fixnum := 0) (r-hi : :fixnum := -1) (opt-cell #f)) => :void
   (let ((f16l +elastic-f16-to-f32-lut+)
         (qlut +elastic-sym2-quad-lut+)
-        (cell (make-f64vector 2 0.0)))
-    (let rlp ((r 0))
-      (when (##fx< r rows)
+        (hi   (if (##fx< r-hi 0) rows r-hi))
+        (cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 2))
+                opt-cell (make-f64vector 2 0.0))))
+    (let rlp ((r r-lo))
+      (when (##fx< r hi)
         (let ((b0 (##fx* r bpr)))
           (##f64vector-set! cell 0 0.0)
           (let blp ((bi 0))

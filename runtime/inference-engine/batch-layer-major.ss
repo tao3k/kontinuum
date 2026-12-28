@@ -15,6 +15,7 @@
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
         :tao3k/kontinuum/runtime/inference-engine/batch-gqa-attention
+        :tao3k/kontinuum/runtime/inference-engine/batch-moe-row-shard
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index
                  vocab-quotient-index?)
@@ -159,7 +160,7 @@
               (vx (if (fx> need (f32vector-length svx)) (make-f32vector need 0.0) svx)))
          (%fill-group-io! ms xb-v gxbs gouts)
          (physical-elastic-moe-exec-readonly-group!
-           ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx verify-seals?: #t)))
+           ps sl path gxbs gate-v up-v act-v gouts gsz act-fn vx verify-seals?: #t opt-cell: opt-cell)))
       ((eq? tag 'exact-pinned)
        (let ((ps (vector-ref job 1)) (wg (vector-ref job 2)) (wu (vector-ref job 3))
              (wd (vector-ref job 4)) (ms (vector-ref job 5)) (gsz (vector-ref job 6)))
@@ -173,7 +174,7 @@
            (layer-weights-moe-w-gate lw) (layer-weights-moe-w-up lw)
            (layer-weights-moe-w-down lw) eid gxbs gate-v up-v act-v gouts gsz hdim moed act-fn opt-cell))))))
 
-(def (%exec-groups-pooled! bc pool l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn)
+(def (%exec-groups-pooled! bc pool eff-w l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc)
   (let ((par-l '()) (cold-l '()) (ser-l '()) (pinned-slots '()))
     (for-each
       (lambda (g)
@@ -226,19 +227,24 @@
           (reverse miss-l)))
       (let* ((par-v (list->vector (reverse par-l)))
              (n-par (vector-length par-v)))
-        (if (and (batch-smp-pool? pool) (fx>= n-par 2))
-          (begin
-            (batch-pool-dispatch! bc pool n-par
-              (lambda (gi sc)
-                (using (s sc :- batch-smp-worker-scratch)
-                  (%run-par-job! (vector-ref par-v gi) lw xb-v
-                                 s.gxbs s.gouts s.gate-v s.up-v s.act-v s.svx hdim moed act-fn s.mv-cell))))
-            (set! (batch-context-smp-parallel-waves bc) (fx+ (batch-context-smp-parallel-waves bc) 1)))
-          (let ((s-svx (make-f32vector 16 0.0)))
-            (let slp ((i 0))
-              (when (fx< i n-par)
-                (%run-par-job! (vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v s-svx hdim moed act-fn)
-                (slp (fx+ i 1))))))
+        (cond
+          ((and (batch-smp-pool? pool) (fx>= eff-w 2) (fx> n-par 0) (fx< n-par eff-w))
+           (batch-exec-skewed-moe-groups!
+             bc pool eff-w lw par-v n-par xb-v gxbs gouts gate-v up-v act-v hdim moed act-fn ser-mc)
+           (set! (batch-context-smp-parallel-waves bc) (fx+ (batch-context-smp-parallel-waves bc) 1)))
+          ((and (batch-smp-pool? pool) (fx>= n-par 2))
+           (batch-pool-dispatch! bc pool n-par
+             (lambda (gi sc)
+               (using (s sc :- batch-smp-worker-scratch)
+                 (%run-par-job! (vector-ref par-v gi) lw xb-v
+                                s.gxbs s.gouts s.gate-v s.up-v s.act-v s.svx hdim moed act-fn s.mv-cell))))
+           (set! (batch-context-smp-parallel-waves bc) (fx+ (batch-context-smp-parallel-waves bc) 1)))
+          (else
+           (let ((s-svx (make-f32vector 16 0.0)))
+             (let slp ((i 0))
+               (when (fx< i n-par)
+                 (%run-par-job! (vector-ref par-v i) lw xb-v gxbs gouts gate-v up-v act-v s-svx hdim moed act-fn ser-mc)
+                 (slp (fx+ i 1)))))))
         (let tel ((i 0))
           (when (fx< i n-par)
             (let* ((job (vector-ref par-v i)) (tag (vector-ref job 0)))
@@ -510,7 +516,7 @@
                         (set! prev-by-bank curr-by-bank)
                         (%emit-live-layer-tape! bc l ordered-groups)
                         (%exec-groups-pooled!
-                          bc pool l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn))
+                          bc pool eff-w l lw ordered-groups xb-v gate-v up-v act-v gxbs gouts m hdim moed act-fn ser-mc))
                       ;; Accumulate expert outputs per row in EXACT `chosen` order (0-ULP parity).
                       (let alp ((p 0))
                         (when (fx< p m)

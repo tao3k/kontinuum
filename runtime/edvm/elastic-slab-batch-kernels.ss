@@ -14,16 +14,20 @@
 
 (export
   (import: "./elastic-slab-batch-wide-tile.ss")
+  q2-eora-matvec-rows-batch-f32!
   q2-eora-matvec-batch-f32!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def (%apply-eora-epilogue-batch! (m : q2-eora-matrix) (xs-vec : :vector)
                                   (outs-vec : :vector) (bsz : :fixnum)
-                                  (scratch-vx : :f32vector)) => :void
+                                  (scratch-vx : :f32vector)
+                                  (r-lo : :fixnum := 0) (r-hi : :fixnum := -1)
+                                  (opt-cell #f)) => :void
   (using (qm m :- q2-eora-matrix)
     (when (and (##fx> qm.rank 0) (f32vector? qm.eora-u) (f32vector? qm.eora-v))
-      (let* ((rows qm.rows) (cols qm.cols) (rk qm.rank)
+      (let* ((rows qm.rows) (hi (if (##fx< r-hi 0) rows r-hi))
+             (cols qm.cols) (rk qm.rank)
              (um qm.eora-u) (vm qm.eora-v) (ustr (##fxquotient (##f32vector-length um) rows))
              (need (##fx* bsz rk))
              (vx-all (if (and (f32vector? scratch-vx) (##fx>= (##f32vector-length scratch-vx) need))
@@ -40,8 +44,8 @@
             (klp (##fx+ k 1))))
         (cond
           ((##fx= rk 1)
-           (let rlp ((r 0))
-             (when (##fx< r rows)
+           (let rlp ((r r-lo))
+             (when (##fx< r hi)
                (let ((u0 (##f32vector-ref um (##fx* r ustr))))
                  (let jlp ((j 0))
                    (when (##fx< j bsz)
@@ -52,9 +56,10 @@
                      (jlp (##fx+ j 1)))))
                (rlp (##fx+ r 1)))))
           ((##fx= rk 2)
-           (let ((ucell (make-f64vector 2 0.0)))
-             (let rlp ((r 0))
-               (when (##fx< r rows)
+           (let ((ucell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 2))
+                          opt-cell (make-f64vector 2 0.0))))
+             (let rlp ((r r-lo))
+               (when (##fx< r hi)
                  (let ((uo (##fx* r ustr)))
                    (##f64vector-set! ucell 0 (##f32vector-ref um uo))
                    (##f64vector-set! ucell 1 (##f32vector-ref um (##fx+ uo 1)))
@@ -69,9 +74,10 @@
                        (jlp (##fx+ j 1)))))
                  (rlp (##fx+ r 1))))))
           (else
-           (let ((accv (make-f64vector 1 0.0)))
-             (let rlp ((r 0))
-               (when (##fx< r rows)
+           (let ((accv (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 1))
+                         opt-cell (make-f64vector 1 0.0))))
+             (let rlp ((r r-lo))
+               (when (##fx< r hi)
                  (let ((uo (##fx* r ustr)))
                    (let jlp ((j 0))
                      (when (##fx< j bsz)
@@ -92,11 +98,14 @@
 
 (def (%q2-matvec-2! (rows : :fixnum) (bpr : :fixnum) (buf : :u8vector)
                     (x0 : :f32vector) (x1 : :f32vector)
-                    (o0 : :f32vector) (o1 : :f32vector)) => :void
+                    (o0 : :f32vector) (o1 : :f32vector)
+                    (r-lo : :fixnum := 0) (r-hi : :fixnum := -1) (opt-cell #f)) => :void
   (let ((f16l +elastic-f16-to-f32-lut+) (qlut +elastic-sym2-quad-lut+)
-        (cell (make-f64vector 13 0.0)))
-    (let rlp ((r 0))
-      (when (##fx< r rows)
+        (hi   (if (##fx< r-hi 0) rows r-hi))
+        (cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 13))
+                opt-cell (make-f64vector 13 0.0))))
+    (let rlp ((r r-lo))
+      (when (##fx< r hi)
         (let ((b0 (##fx* r bpr)))
           (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0)
           (let blp ((bi 0))
@@ -153,11 +162,14 @@
 
 (def (%q2-matvec-3! (rows : :fixnum) (bpr : :fixnum) (buf : :u8vector)
                     (x0 : :f32vector) (x1 : :f32vector) (x2 : :f32vector)
-                    (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector)) => :void
+                    (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector)
+                    (r-lo : :fixnum := 0) (r-hi : :fixnum := -1) (opt-cell #f)) => :void
   (let ((f16l +elastic-f16-to-f32-lut+) (qlut +elastic-sym2-quad-lut+)
-        (cell (make-f64vector 15 0.0)))
-    (let rlp ((r 0))
-      (when (##fx< r rows)
+        (hi   (if (##fx< r-hi 0) rows r-hi))
+        (cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 15))
+                opt-cell (make-f64vector 15 0.0))))
+    (let rlp ((r r-lo))
+      (when (##fx< r hi)
         (let ((b0 (##fx* r bpr)))
           (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0) (##f64vector-set! cell 2 0.0)
           (let blp ((bi 0))
@@ -226,11 +238,14 @@
 
 (def (%q2-matvec-4! (rows : :fixnum) (bpr : :fixnum) (buf : :u8vector)
                     (x0 : :f32vector) (x1 : :f32vector) (x2 : :f32vector) (x3 : :f32vector)
-                    (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector) (o3 : :f32vector)) => :void
+                    (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector) (o3 : :f32vector)
+                    (r-lo : :fixnum := 0) (r-hi : :fixnum := -1) (opt-cell #f)) => :void
   (let ((f16l +elastic-f16-to-f32-lut+) (qlut +elastic-sym2-quad-lut+)
-        (cell (make-f64vector 17 0.0)))
-    (let rlp ((r 0))
-      (when (##fx< r rows)
+        (hi   (if (##fx< r-hi 0) rows r-hi))
+        (cell (if (and (f64vector? opt-cell) (##fx>= (##f64vector-length opt-cell) 17))
+                opt-cell (make-f64vector 17 0.0))))
+    (let rlp ((r r-lo))
+      (when (##fx< r hi)
         (let ((b0 (##fx* r bpr)))
           (##f64vector-set! cell 0 0.0) (##f64vector-set! cell 1 0.0)
           (##f64vector-set! cell 2 0.0) (##f64vector-set! cell 3 0.0)
@@ -311,53 +326,72 @@
         (rlp (##fx+ r 1)))))
   (void))
 
+(def (q2-eora-matvec-rows-batch-f32! (qm : q2-eora-matrix) (xs-vec : :vector)
+                                     (outs-vec : :vector) (bsz : :fixnum)
+                                     (r-lo : :fixnum) (r-hi : :fixnum)
+                                     (scratch-vx : :f32vector) (opt-cell #f)) => :void
+  (when (and (##fx> bsz 0) (##fx< r-lo r-hi))
+    (using (m qm :- q2-eora-matrix)
+      (let ((hi (fxmin r-hi m.rows)))
+        (when (and (##fx< r-lo hi) (##fx= (##fxand m.cols 31) 0))
+          (let ((bpr (##fxarithmetic-shift-right m.cols 5)))
+            (let tile ((off 0))
+              (let ((rem (##fx- bsz off)))
+                (cond
+                  ((##fx>= rem 8)
+                   (q2-eora-matvec-8-aligned!
+                     m.rows bpr m.q2-u8
+                     (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
+                     (##vector-ref xs-vec (##fx+ off 2)) (##vector-ref xs-vec (##fx+ off 3))
+                     (##vector-ref xs-vec (##fx+ off 4)) (##vector-ref xs-vec (##fx+ off 5))
+                     (##vector-ref xs-vec (##fx+ off 6)) (##vector-ref xs-vec (##fx+ off 7))
+                     (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
+                     (##vector-ref outs-vec (##fx+ off 2)) (##vector-ref outs-vec (##fx+ off 3))
+                     (##vector-ref outs-vec (##fx+ off 4)) (##vector-ref outs-vec (##fx+ off 5))
+                     (##vector-ref outs-vec (##fx+ off 6)) (##vector-ref outs-vec (##fx+ off 7))
+                     r-lo hi opt-cell)
+                   (tile (##fx+ off 8)))
+                  ((##fx>= rem 4)
+                   (%q2-matvec-4! m.rows bpr m.q2-u8
+                                  (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
+                                  (##vector-ref xs-vec (##fx+ off 2)) (##vector-ref xs-vec (##fx+ off 3))
+                                  (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
+                                  (##vector-ref outs-vec (##fx+ off 2)) (##vector-ref outs-vec (##fx+ off 3))
+                                  r-lo hi opt-cell)
+                   (tile (##fx+ off 4)))
+                  ((##fx= rem 3)
+                   (%q2-matvec-3! m.rows bpr m.q2-u8
+                                  (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
+                                  (##vector-ref xs-vec (##fx+ off 2))
+                                  (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
+                                  (##vector-ref outs-vec (##fx+ off 2))
+                                  r-lo hi opt-cell))
+                  ((##fx= rem 2)
+                   (%q2-matvec-2! m.rows bpr m.q2-u8
+                                  (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
+                                  (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
+                                  r-lo hi opt-cell))
+                  ((##fx= rem 1)
+                   (q2-eora-matvec-1-aligned! m.rows bpr m.q2-u8
+                                              (##vector-ref xs-vec off) (##vector-ref outs-vec off)
+                                              r-lo hi opt-cell)))))
+            (%apply-eora-epilogue-batch! qm xs-vec outs-vec bsz scratch-vx r-lo hi opt-cell))))))
+  (void))
+
 (def (q2-eora-matvec-batch-f32! (qm : q2-eora-matrix) (xs-vec : :vector)
                                 (outs-vec : :vector) (bsz : :fixnum)
-                                (scratch-vx : :f32vector)) => :void
+                                (scratch-vx : :f32vector) (opt-cell #f)) => :void
   (cond
     ((##fx<= bsz 0) (void))
     ((##fx= bsz 1)
-     (q2-eora-matvec-f32! qm (##vector-ref xs-vec 0) (##vector-ref outs-vec 0) scratch-vx))
+     (using (m qm :- q2-eora-matrix)
+       (if (##fx= (##fxand m.cols 31) 0)
+         (q2-eora-matvec-rows-batch-f32! qm xs-vec outs-vec 1 0 m.rows scratch-vx opt-cell)
+         (q2-eora-matvec-scalar-ref-f32! qm (##vector-ref xs-vec 0) (##vector-ref outs-vec 0) scratch-vx))))
     (else
      (using (m qm :- q2-eora-matrix)
        (if (##fx= (##fxand m.cols 31) 0)
-         (let ((bpr (##fxarithmetic-shift-right m.cols 5)))
-           (let tile ((off 0))
-             (let ((rem (##fx- bsz off)))
-               (cond
-                 ((##fx>= rem 8)
-                  (q2-eora-matvec-8-aligned!
-                    m.rows bpr m.q2-u8
-                    (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
-                    (##vector-ref xs-vec (##fx+ off 2)) (##vector-ref xs-vec (##fx+ off 3))
-                    (##vector-ref xs-vec (##fx+ off 4)) (##vector-ref xs-vec (##fx+ off 5))
-                    (##vector-ref xs-vec (##fx+ off 6)) (##vector-ref xs-vec (##fx+ off 7))
-                    (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
-                    (##vector-ref outs-vec (##fx+ off 2)) (##vector-ref outs-vec (##fx+ off 3))
-                    (##vector-ref outs-vec (##fx+ off 4)) (##vector-ref outs-vec (##fx+ off 5))
-                    (##vector-ref outs-vec (##fx+ off 6)) (##vector-ref outs-vec (##fx+ off 7)))
-                  (tile (##fx+ off 8)))
-                 ((##fx>= rem 4)
-                  (%q2-matvec-4! m.rows bpr m.q2-u8
-                                 (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
-                                 (##vector-ref xs-vec (##fx+ off 2)) (##vector-ref xs-vec (##fx+ off 3))
-                                 (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
-                                 (##vector-ref outs-vec (##fx+ off 2)) (##vector-ref outs-vec (##fx+ off 3)))
-                  (tile (##fx+ off 4)))
-                 ((##fx= rem 3)
-                  (%q2-matvec-3! m.rows bpr m.q2-u8
-                                 (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
-                                 (##vector-ref xs-vec (##fx+ off 2))
-                                 (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))
-                                 (##vector-ref outs-vec (##fx+ off 2))))
-                 ((##fx= rem 2)
-                  (%q2-matvec-2! m.rows bpr m.q2-u8
-                                 (##vector-ref xs-vec off) (##vector-ref xs-vec (##fx+ off 1))
-                                 (##vector-ref outs-vec off) (##vector-ref outs-vec (##fx+ off 1))))
-                 ((##fx= rem 1)
-                  (q2-eora-matvec-1-aligned! m.rows bpr m.q2-u8
-                                             (##vector-ref xs-vec off) (##vector-ref outs-vec off))))))
-           (%apply-eora-epilogue-batch! qm xs-vec outs-vec bsz scratch-vx))
+         (q2-eora-matvec-rows-batch-f32! qm xs-vec outs-vec bsz 0 m.rows scratch-vx opt-cell)
          (let jlp ((j 0))
            (when (##fx< j bsz)
              (q2-eora-matvec-scalar-ref-f32! qm (##vector-ref xs-vec j) (##vector-ref outs-vec j) scratch-vx)

@@ -24,6 +24,7 @@
         "model-formats"
         "batch-smp-pool"
         "batch-gqa-attention"
+        "batch-moe-row-shard"
         "batch-layer-major"
         "execution-engine-batch"
         "execution-engine"
