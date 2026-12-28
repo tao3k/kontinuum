@@ -39,6 +39,7 @@ import QuintProjection.BeyondTransformerKernelBitplaneFederatedCounterSpec
 import QuintProjection.BeyondTransformerTiledAttentionAndSmpDecodeSpec
 import QuintProjection.BeyondTransformerCxlUbChainedDmaFailoverSpec
 import QuintProjection.BeyondTransformerResidentMetalUmaDataplaneSpec
+import QuintProjection.BeyondTransformerSuperblockCommandCoalescingSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -218,6 +219,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_resident_metal_uma_dataplane_spec.qnt"
       "beyond_transformer_resident_metal_uma_dataplane_positive"
-      (fun _ => BeyondTransformerResidentMetalUmaDataplane.artifact) ]
+      (fun _ => BeyondTransformerResidentMetalUmaDataplane.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_superblock_command_coalescing_spec.qnt"
+      "beyond_transformer_superblock_command_coalescing_positive"
+      (fun _ => BeyondTransformerSuperblockCommandCoalescing.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

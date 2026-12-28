@@ -259,7 +259,7 @@
          "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
          "reasoning/temporal-causality/think-convergence-governor.ss" "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"
          "runtime/inference-engine/block-isolated-kv-attention.ss" "runtime/inference-engine/virtual-prefix-cot-align.ss"
-         "runtime/inference-engine/ssm-cot-clean-checkpoint.ss" "runtime/inference-engine/tiled-online-attention.ss" "runtime/inference-engine/tiled-causal-gqa-chunk.ss" "runtime/inference-engine/batch-causal-prefill.ss" "runtime/inference-engine/batch-causal-ssm.ss" "runtime/inference-engine/metal-resident-kernels-ast.ss" "runtime/inference-engine/metal-resident-executor.ss"
+         "runtime/inference-engine/ssm-cot-clean-checkpoint.ss" "runtime/inference-engine/tiled-online-attention.ss" "runtime/inference-engine/tiled-causal-gqa-chunk.ss" "runtime/inference-engine/batch-causal-prefill.ss" "runtime/inference-engine/batch-causal-ssm.ss" "runtime/inference-engine/metal-resident-kernels-ast.ss" "runtime/inference-engine/metal-resident-executor.ss" "runtime/inference-engine/metal-resident-superblocks.ss"
          "runtime/residency/features/kv-disk-store/cot-span-sidecar.ss"
          "server/epistemic-plane/think-convergence-plane.ss" "server/epistemic-plane/cot-virtual-prefix-plane.ss"
          "kernel/bitplane-dma/objects.ss" "kernel/bitplane-dma/interface.ss"

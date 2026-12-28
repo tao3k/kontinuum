@@ -22,6 +22,8 @@
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/tiled-causal-gqa-chunk
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-superblocks
+                 metal-resident-pre-attn-qkv! metal-resident-post-attn-norm!)
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state seq-edvm-manifold))
 
 (export batch-rows-causal-chunk-admissible?
@@ -209,7 +211,8 @@
         (flush-blk!)))))
 
 (def (batch-exec-causal-gqa-layer!
-       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc)
+       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc
+       (h-v #f) (pre-qkv-done? #f) (defer-post-attn? #f) (h-res-box #f))
   (let* ((hdim   (model-hidden-dim model))
          (nh     (model-prop model 'n-heads))
          (nkv    (model-prop model 'n-kv-heads))
@@ -242,11 +245,18 @@
          (groups (batch-group-indices-by-seq rows p-idxs m))
          (ng     (vector-length groups))
          (edvm?  (batch-any-edvm-manifold? rows p-idxs m)))
-    ;; 1. Weight-shared Pre-Attn RMSNorm + single-barrier fused Q/K/V projections (`1x` DRAM read!).
-    (batch-pool-dispatch! bc pool m
-      (lambda (p _sc)
-        (rmsnorm-f32! (vector-ref hrows (vector-ref p-idxs p)) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5)))
-    (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc)
+    ;; 1. Pre-Attn RMSNorm + QKV: 1-CB Metal Super-Block (`SBF-1`) or SMP CPU fallback.
+    (unless pre-qkv-done?
+      (if (and h-v (metal-resident-pre-attn-qkv!
+                     rms-a wq wk wv k-eq-v h-v q-v k-v v-v m qdim kvdim hdim
+                     (and (box? h-res-box) (unbox h-res-box))))
+        (when (box? h-res-box) (set-box! h-res-box #t))
+        (begin
+          (when (box? h-res-box) (set-box! h-res-box #f))
+          (batch-pool-dispatch! bc pool m
+            (lambda (p _sc)
+              (rmsnorm-f32! (vector-ref hrows (vector-ref p-idxs p)) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5)))
+          (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc))))
     ;; 2. Causal per-seq state update + read-only parallel SDPA (`0-ULP` bit-exact!).
     (if edvm?
       ;; EDVM manifold mutates per-token virtual-memory state -> step per-seq in order, parallel across seqs.
@@ -299,14 +309,21 @@
         (tiled-online-causal-gqa-chunk!
           bc pool eff-w groups ng rows p-idxs q-v k-v v-v ao-v
           lbase sb half-b tpb kvdim kvdt nh nkv hd grp sw acap ser-sc)))
-    ;; 3. Weight-shared `wo` + Post-Attn Norm + Residual + FFN RMSNorm.
-    (batch-dispatch-row-block-matvec! bc pool eff-w wo 0 ao-v xb2-v m hdim qdim ser-mc)
-    (batch-pool-dispatch! bc pool m
-      (lambda (p _sc)
-        (let ((x   (vector-ref hrows (vector-ref p-idxs p)))
-              (xb  (vector-ref xb-v p))
-              (xb2 (vector-ref xb2-v p)))
-          (when panorm (rmsnorm-f32! xb2 0 panorm 0 xb2 0 hdim 1e-5))
-          (axpy-f32! 1.0 xb2 0 x 0 hdim)
-          (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5))))
+    ;; 3. Post-Attn `wo` + Norm + Residual + FFN RMSNorm (deferred when dense super-block chains FFN).
+    (unless defer-post-attn?
+      (if (and h-v (metal-resident-post-attn-norm!
+                     wo panorm rms-f ao-v h-v xb-v m hdim qdim
+                     (and (box? h-res-box) (unbox h-res-box)) #t))
+        (when (box? h-res-box) (set-box! h-res-box #t))
+        (begin
+          (when (box? h-res-box) (set-box! h-res-box #f))
+          (batch-dispatch-row-block-matvec! bc pool eff-w wo 0 ao-v xb2-v m hdim qdim ser-mc)
+          (batch-pool-dispatch! bc pool m
+            (lambda (p _sc)
+              (let ((x   (vector-ref hrows (vector-ref p-idxs p)))
+                    (xb  (vector-ref xb-v p))
+                    (xb2 (vector-ref xb2-v p)))
+                (when panorm (rmsnorm-f32! xb2 0 panorm 0 xb2 0 hdim 1e-5))
+                (axpy-f32! 1.0 xb2 0 x 0 hdim)
+                (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5)))))))
     (void)))

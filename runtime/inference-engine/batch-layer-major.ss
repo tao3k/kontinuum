@@ -16,6 +16,8 @@
         (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
                  current-metal-resident-ctx metal-resident-fused-ffn!
                  metal-resident-record-firewall-skip! metal-resident-roofline-mac-floor)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-superblocks
+                 metal-resident-post-attn-dense-chain! metal-resident-final-lm-head!)
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
@@ -466,7 +468,22 @@
          (row-banks  (batch-wave-scratch-row-banks wsc))
          (row-eouts  (batch-wave-scratch-row-eouts wsc))
          (row-eout-bufs (batch-wave-scratch-row-eout-bufs wsc))
-         (distinct-banks '()) (syncs 0) (wrap-la-stores '()) (any-exact? #f))
+         (distinct-banks '()) (syncs 0) (wrap-la-stores '()) (any-exact? #f)
+         (any-edvm? (batch-any-edvm-manifold? rows p-idxs m))
+         (h-v (let ((v (make-vector m #f)))
+                (let hlp ((p 0))
+                  (when (##fx< p m)
+                    (##vector-set! v p (##vector-ref hrows (##vector-ref p-idxs p)))
+                    (hlp (##fx+ p 1))))
+                v))
+         (h-res-box (box #f))
+         (pre-qkv-done? #f)
+         (final-lm-done? #f)
+         (chain-ev-lo #f)
+         (q-v  (batch-wave-scratch-q-v wsc))
+         (k-v  (batch-wave-scratch-k-v wsc))
+         (v-v  (batch-wave-scratch-v-v wsc))
+         (ao-v (batch-wave-scratch-attn-o-v wsc)))
     ;; Prewave coexistence sync once per distinct `intent-moe-bank` across the whole wave,
     ;; tracking per-bank `any-row-force-exact?` for heterogeneous async Exact-Window lookahead.
     (let slp ((p 0))
@@ -502,21 +519,98 @@
     ;; overlaps Final RMSNorm + LM-Head and always commits quiescently before return.
     ;; Precision firewall: force FP64 CPU execution if any row escalated exact precision.
     (parameterize ((current-metal-resident-ctx (if any-exact? #f (current-metal-resident-ctx))))
-     (try
-      (let ((prev-by-bank '()))
-        (let llp ((l sl-s))
-          (when (fx< l sl-e)
-            (let* ((lw         (vector-ref lvec l))
-                   (next-l     (and (fx> nexp 0) (%lookahead-target-layer sl-s sl-e nl-phys l)))
-                   (wrap-step? (and (fixnum? next-l) (fx= next-l 0) (fx> l 0)))
-                   (la-stores  (if (fixnum? next-l)
-                                 (%start-next-layer-async-lookahead! distinct-banks next-l)
-                                 '())))
-              (try
-                ;; Weight-shared batched GQA/SSM (or causal/parallel fallback) + Post-Attn Residual + FFN RMSNorm.
-                (batch-exec-layer-attn-and-ffn-norm!
-                  model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc same-seq?)
-                ;; Zero FFN outputs and run Dense FFN or Expert-Grouped Multi-Row MoE + Shared FFN.
+     (let* ((par-lm-ok? (not (vocab-quotient-index? (model-prop model 'vocab-quotient-index #f))))
+            (lm-head-w  (model-prop model 'lm-head #f))
+            (rms-fin-w  (model-prop model 'rms-final #f))
+            (fcap-w     (model-final-logit-softcap model))
+            (all-eval?  (and (fx>= sl-e nl-phys)
+                             (let el ((p 0))
+                               (or (fx>= p m)
+                                   (and (or (not row-eval?) (vector-ref row-eval? (vector-ref p-idxs p)))
+                                        (el (fx+ p 1)))))))
+            (can-term-lm? (and all-eval? par-lm-ok? (f32vector? lm-head-w) (f32vector? rms-fin-w) (fx> vsz 0))))
+      (try
+       (let ((prev-by-bank '()))
+         (let llp ((l sl-s))
+           (when (fx< l sl-e)
+             (let* ((lw         (vector-ref lvec l))
+                    (next-l     (and (fx> nexp 0) (%lookahead-target-layer sl-s sl-e nl-phys l)))
+                    (wrap-step? (and (fixnum? next-l) (fx= next-l 0) (fx> l 0)))
+                    (la-stores  (if (fixnum? next-l)
+                                  (%start-next-layer-async-lookahead! distinct-banks next-l)
+                                  '()))
+                    (dense-chain?
+                      (and (current-metal-resident-ctx)
+                           (not any-edvm?)
+                           (fx<= nexp 0) (fx> ffnd 0)
+                           (batch-layer-gqa-eligible? model lw m)
+                           (f32vector? (layer-weights-w-gate lw))
+                           (f32vector? (layer-weights-w-up lw))
+                           (f32vector? (layer-weights-w-down lw)))))
+               (try
+                 ;; Weight-shared batched GQA/SSM (or causal/parallel fallback) + Post-Attn Residual + FFN RMSNorm.
+                 (batch-exec-layer-attn-and-ffn-norm!
+                   model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc
+                   same-seq? h-v pre-qkv-done? dense-chain? h-res-box)
+                 (set! pre-qkv-done? #f)
+                 (let ((chain-ok?
+                         (and dense-chain?
+                              (let* ((wq-l   (layer-weights-wq lw))
+                                     (qdim-l (if (fx> hdim 0) (fxquotient (f32vector-length wq-l) hdim) (fx* nh-m hd-m)))
+                                     (next-chain?
+                                       (and (fx< (fx+ l 1) sl-e)
+                                            (batch-layer-gqa-eligible? model (vector-ref lvec (fx+ l 1)) m)))
+                                     (term-chain?
+                                       (and (not next-chain?) (fx= (fx+ l 1) sl-e) can-term-lm?))
+                                     (tail-kind (cond (next-chain? 'next-qkv) (term-chain? 'final-lm) (else 'none)))
+                                     (tail-args
+                                       (cond
+                                         (next-chain?
+                                          (let* ((lw2  (vector-ref lvec (fx+ l 1)))
+                                                 (wq2  (layer-weights-wq lw2)) (wk2 (layer-weights-wk lw2))
+                                                 (wv2  (layer-weights-wv lw2))
+                                                 (kev2 (or (not (fx= (model-attention-k-eq-v model) 0)) (not (f32vector? wv2))))
+                                                 (qd2  (if (fx> hdim 0) (fxquotient (f32vector-length wq2) hdim) (fx* nh-m hd-m)))
+                                                 (kvd2 (if (fx> hdim 0) (fxquotient (f32vector-length wk2) hdim) (fx* nkv-m hd-m))))
+                                            (vector (layer-weights-rms-att lw2) wq2 wk2 wv2 kev2 q-v k-v v-v qd2 kvd2)))
+                                         (term-chain?
+                                          (let ((lo (make-vector m #f)))
+                                            (let flp ((p 0))
+                                              (when (fx< p m)
+                                                (let ((idx (vector-ref p-idxs p)))
+                                                  (vector-set! lo p (if (vector-ref row-wl? idx) (make-f32vector vsz 0.0) (vector-ref lm-lv p))))
+                                                (flp (fx+ p 1))))
+                                            (set! chain-ev-lo lo)
+                                            (vector rms-fin-w lm-head-w fcap-w lo vsz)))
+                                         (else #f))))
+                                (and (metal-resident-post-attn-dense-chain!
+                                       (layer-weights-wo lw) (layer-weights-post-attn-norm lw)
+                                       (layer-weights-rms-ffn lw)
+                                       (layer-weights-w-gate lw) (layer-weights-w-up lw) (layer-weights-w-down lw)
+                                       act-k (layer-weights-post-ffn-norm lw)
+                                       ao-v h-v m hdim qdim-l ffnd (unbox h-res-box) tail-kind tail-args)
+                                     (begin
+                                       (set-box! h-res-box #t)
+                                       (when next-chain? (set! pre-qkv-done? #t))
+                                       (when term-chain? (set! final-lm-done? #t))
+                                       #t))))))
+                  (unless chain-ok?
+                    (when dense-chain?
+                      ;; Roofline skip fallback: execute deferred Post-Attn `WO` + Norm + Residual + FFN RMSNorm.
+                      (set-box! h-res-box #f)
+                      (let* ((wq-l (layer-weights-wq lw))
+                             (qdim-l (if (fx> hdim 0) (fxquotient (f32vector-length wq-l) hdim) (fx* nh-m hd-m)))
+                             (panorm (layer-weights-post-attn-norm lw))
+                             (rms-f  (layer-weights-rms-ffn lw)))
+                        (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-wo lw) 0 ao-v xb2-v m hdim qdim-l ser-mc)
+                        (batch-pool-dispatch! bc pool m
+                          (lambda (p _sc)
+                            (let ((x (vector-ref hrows (vector-ref p-idxs p)))
+                                  (xb (vector-ref xb-v p)) (xb2 (vector-ref xb2-v p)))
+                              (when panorm (rmsnorm-f32! xb2 0 panorm 0 xb2 0 hdim 1e-5))
+                              (axpy-f32! 1.0 xb2 0 x 0 hdim)
+                              (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5))))))
+                    ;; Zero FFN outputs and run Dense FFN or Expert-Grouped Multi-Row MoE + Shared FFN.
                 (let zlp ((p 0))
                   (when (fx< p m)
                     (let ((ob (vector-ref xb2-v p)))
@@ -687,6 +781,7 @@
                     (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx)))
                       (forward-row-layer-ffn-epilogue!
                         model l (batch-row-seq r) (vector-ref xb-v p) (vector-ref xb2-v p) (vector-ref hrows idx)))))
+                (set-box! h-res-box #f)))
                 (finally
                   (when (pair? la-stores)
                     (if wrap-step?
@@ -721,21 +816,36 @@
                   (rms-fin (model-prop model 'rms-final #f))
                   (fcap    (model-final-logit-softcap model)))
               (if (and par-lm? (fx>= n-eval 1) (f32vector? lm-head) (f32vector? rms-fin) (fx> vsz 0))
-                (let ((ev-xb (make-vector n-eval #f))
-                      (ev-lo (make-vector n-eval #f)))
-                  (batch-pool-dispatch! bc pool n-eval
-                    (lambda (ep sc)
-                      (let* ((p    (vector-ref eval-ps ep))
-                             (idx  (vector-ref p-idxs p))
-                             (xbp  (vector-ref xb-v p))
-                             (cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
-                        (rmsnorm-f32/cell! (vector-ref hrows idx) 0 rms-fin 0 xbp 0 hdim 1e-5 cell)
-                        (vector-set! ev-xb ep xbp)
-                        (vector-set! ev-lo ep
-                          (if (vector-ref row-wl? idx)
-                            (make-f32vector vsz 0.0)
-                            (vector-ref lm-lv p))))))
-                  (batch-dispatch-row-block-matvec! bc pool eff-w lm-head 0 ev-xb ev-lo n-eval vsz hdim ser-mc)
+                (let* ((ev-lo (if (and final-lm-done? (vector? chain-ev-lo))
+                                chain-ev-lo
+                                (let ((lo (make-vector n-eval #f)))
+                                  (let flp ((ep 0))
+                                    (when (fx< ep n-eval)
+                                      (let* ((p (vector-ref eval-ps ep)) (idx (vector-ref p-idxs p)))
+                                        (vector-set! lo ep (if (vector-ref row-wl? idx) (make-f32vector vsz 0.0) (vector-ref lm-lv p))))
+                                      (flp (fx+ ep 1))))
+                                  lo)))
+                       (gpu-lm?
+                         (or final-lm-done?
+                             (let ((ev-h (make-vector n-eval #f)))
+                               (let hlp ((ep 0))
+                                 (when (fx< ep n-eval)
+                                   (vector-set! ev-h ep (vector-ref hrows (vector-ref p-idxs (vector-ref eval-ps ep))))
+                                   (hlp (fx+ ep 1))))
+                               (metal-resident-final-lm-head!
+                                 rms-fin lm-head fcap ev-h ev-lo n-eval vsz hdim
+                                 (and (fx= n-eval m) (unbox h-res-box)))))))
+                  (unless gpu-lm?
+                    (let ((ev-xb (make-vector n-eval #f)))
+                      (batch-pool-dispatch! bc pool n-eval
+                        (lambda (ep sc)
+                          (let* ((p    (vector-ref eval-ps ep))
+                                 (idx  (vector-ref p-idxs p))
+                                 (xbp  (vector-ref xb-v p))
+                                 (cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
+                            (rmsnorm-f32/cell! (vector-ref hrows idx) 0 rms-fin 0 xbp 0 hdim 1e-5 cell)
+                            (vector-set! ev-xb ep xbp))))
+                      (batch-dispatch-row-block-matvec! bc pool eff-w lm-head 0 ev-xb ev-lo n-eval vsz hdim ser-mc)))
                   (batch-pool-dispatch! bc pool n-eval
                     (lambda (ep _sc)
                       (let* ((p      (vector-ref eval-ps ep))
@@ -743,7 +853,7 @@
                              (r      (vector-ref rows idx))
                              (logits (vector-ref ev-lo ep))
                              (wl?    (vector-ref row-wl? idx)))
-                        (when (fl> fcap 0.0)
+                        (when (and (not gpu-lm?) (fl> fcap 0.0))
                           (let clp ((i 0))
                             (when (fx< i vsz)
                               (f32vector-set! logits i (forward-softcap-f64 (f32vector-ref logits i) fcap))
@@ -801,4 +911,4 @@
                   (clp (fx+ ep 1))))))))
       (finally
         (when (pair? wrap-la-stores)
-          (%await-next-layer-async-lookahead! wrap-la-stores)))))))
+          (%await-next-layer-async-lookahead! wrap-la-stores))))))))

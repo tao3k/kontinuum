@@ -173,6 +173,8 @@
       (check (>= (.@ ablation live-tiled-kv-read-reduction-gain) 10.0) => #t)
       (check (.@ ablation live-metal-resident-uma-dataplane-ok?) => #t)
       (check (>= (.@ ablation live-metal-resident-weight-reuse-gain) 4.0) => #t)
+      (check (.@ ablation live-metal-superblock-coalescing-ok?) => #t)
+      (check (>= (.@ ablation live-metal-superblock-cb-collapse-gain) 2.3) => #t)
       (check (> (.@ ablation live-progressive-cegar-cut-gain) 2.0) => #t)
       (check (> (.@ ablation live-http-pingpong-epilogue-gain) 3.0) => #t)
       (check (> (.@ ablation live-spacetime-thinking-governor-gain) 3.5) => #t)

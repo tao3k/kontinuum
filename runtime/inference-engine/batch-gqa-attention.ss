@@ -19,6 +19,8 @@
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-ssm
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-superblocks
+                 metal-resident-pre-attn-qkv! metal-resident-post-attn-norm!)
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state seq-edvm-manifold)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
                  axpy-f32! rmsnorm-f32! rope-neox-f32!))
@@ -37,17 +39,19 @@
        (f32vector? (layer-weights-wo lw))))
 
 (def (batch-exec-layer-attn-and-ffn-norm!
-       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc (same-seq? #f)) => :void
+       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc
+       (same-seq? #f) (h-v #f) (pre-qkv-done? #f) (defer-post-attn? #f) (h-res-box #f)) => :void
   (let ((xb-v  (batch-wave-scratch-xb-v wsc))
         (xb2-v (batch-wave-scratch-xb2-v wsc)))
     (cond
       ((batch-layer-ssm-batch-eligible? model lw m rows p-idxs)
        (batch-exec-causal-ssm-layer!
-         model bc pool eff-w l lw rows p-idxs hrows wsc m ser-mc))
+         model bc pool eff-w l lw rows p-idxs hrows wsc m ser-mc h-v h-res-box))
       ((and same-seq? (batch-layer-gqa-eligible? model lw m))
        (batch-exec-causal-gqa-layer!
-         model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc))
+         model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc h-v pre-qkv-done? defer-post-attn? h-res-box))
       ((not (batch-layer-gqa-eligible? model lw m))
+       (when (box? h-res-box) (set-box! h-res-box #f))
        (if same-seq?
          (let* ((groups (batch-group-indices-by-seq rows p-idxs m))
                 (ng     (vector-length groups)))
@@ -93,13 +97,19 @@
              (k-v    (batch-wave-scratch-k-v wsc))
              (v-v    (batch-wave-scratch-v-v wsc))
              (ao-v   (batch-wave-scratch-attn-o-v wsc)))
-        ;; Pre-Attn RMSNorm in parallel across all `m` disjoint rows.
-        (batch-pool-dispatch! bc pool m
-          (lambda (p _sc)
-            (let ((idx (vector-ref p-idxs p)))
-              (rmsnorm-f32! (vector-ref hrows idx) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5))))
-        ;; Single-barrier fused Q/K/V projection across `eff-w` cores (Amdahl work-floor).
-        (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc)
+        ;; Pre-Attn RMSNorm + QKV: 1-CB Metal Super-Block (`SBF-1`) or SMP CPU fallback.
+        (unless pre-qkv-done?
+          (if (and h-v (metal-resident-pre-attn-qkv!
+                         rms-a wq wk wv k-eq-v h-v q-v k-v v-v m qdim kvdim hdim
+                         (and (box? h-res-box) (unbox h-res-box))))
+            (when (box? h-res-box) (set-box! h-res-box #t))
+            (begin
+              (when (box? h-res-box) (set-box! h-res-box #f))
+              (batch-pool-dispatch! bc pool m
+                (lambda (p _sc)
+                  (let ((idx (vector-ref p-idxs p)))
+                    (rmsnorm-f32! (vector-ref hrows idx) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5))))
+              (batch-dispatch-fused-qkv! bc pool eff-w wq wk wv k-eq-v xb-v q-v k-v v-v m qdim kvdim hdim ser-mc))))
         ;; Disjoint per-sequence QK-Norm, V-Norm, RoPE, KV slab/EDVM SDPA -> `ao-v[p]`.
         ;; For `m == 1` non-EDVM interactive decode, run KV-head-parallel (`det=1`)
         ;; or Split-KV parallel online decode (`det=0`) across `eff-w` P-cores!
@@ -166,15 +176,21 @@
                   model lw l (batch-row-seq r) (batch-row-pos r)
                   (vector-ref q-v p) (vector-ref k-v p) (vector-ref v-v p) ao
                   nh nkv hd kvdim grp tpb kvdt sw acap rtheta rsc)))))
-        ;; Weight-shared 64B cache-line-aligned SMP output-row-block `wo` projection.
-        (batch-dispatch-row-block-matvec! bc pool eff-w wo 0 ao-v xb2-v m hdim qdim ser-mc)
-        ;; Post-Attn norm + residual add + FFN RMSNorm in parallel across all `m` disjoint rows.
-        (batch-pool-dispatch! bc pool m
-          (lambda (p _sc)
-            (let ((x   (vector-ref hrows (vector-ref p-idxs p)))
-                  (xb  (vector-ref xb-v p))
-                  (xb2 (vector-ref xb2-v p)))
-              (when panorm (rmsnorm-f32! xb2 0 panorm 0 xb2 0 hdim 1e-5))
-              (axpy-f32! 1.0 xb2 0 x 0 hdim)
-              (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5))))))))
+        ;; Post-Attn `WO` + Norm + Residual + FFN RMSNorm (deferred when dense super-block chains FFN).
+        (unless defer-post-attn?
+          (if (and h-v (metal-resident-post-attn-norm!
+                         wo panorm rms-f ao-v h-v xb-v m hdim qdim
+                         (and (box? h-res-box) (unbox h-res-box)) #t))
+            (when (box? h-res-box) (set-box! h-res-box #t))
+            (begin
+              (when (box? h-res-box) (set-box! h-res-box #f))
+              (batch-dispatch-row-block-matvec! bc pool eff-w wo 0 ao-v xb2-v m hdim qdim ser-mc)
+              (batch-pool-dispatch! bc pool m
+                (lambda (p _sc)
+                  (let ((x   (vector-ref hrows (vector-ref p-idxs p)))
+                        (xb  (vector-ref xb-v p))
+                        (xb2 (vector-ref xb2-v p)))
+                    (when panorm (rmsnorm-f32! xb2 0 panorm 0 xb2 0 hdim 1e-5))
+                    (axpy-f32! 1.0 xb2 0 x 0 hdim)
+                    (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5)))))))))))
   (void))

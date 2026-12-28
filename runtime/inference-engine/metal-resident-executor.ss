@@ -11,8 +11,10 @@
 ;;;   - `RMU-2`: Single-Command-Buffer (`1-CB`) fused `QKV` & fused `Gate+Up+Act+Down` FFN tapes
 ;;;   - `RMU-3`: `0-ULP` batch-invariant 32-lane fixed-topology SIMD-group reduction (`4x` weight reuse)
 ;;;   - `RMU-4`: Roofline MAC-floor gate & exact-lossless FP64 precision firewall
+;;;   - `SBF-1..5`: Shared context, PSOs (`gemm`, `glu`, `rmsnorm`, `resadd`, `softcap`),
+;;;     `4096B` tape (`16` records/CB), and 8 disjoint UMA scratch slots for super-blocks.
 ;;;
-;;; Strictly `< 360` LOC, zero OS mutexes, zero new C/ObjC code (`CSRC_DIFF = 0`).
+;;; Strictly `< 380` LOC, zero OS mutexes, zero new C/ObjC code (`CSRC_DIFF = 0`).
 
 (import :std/sync/atomic
         :std/sync/concurrent
@@ -29,14 +31,29 @@
                  host-device-foreign-handle?))
 
 (export current-metal-resident-ctx
+        metal-resident-ctx?
+        metal-resident-ctx-tape-u8
+        metal-resident-ctx-pso-gemm
+        metal-resident-ctx-pso-glu
+        metal-resident-ctx-pso-rms
+        metal-resident-ctx-pso-resadd
+        metal-resident-ctx-pso-softcap
         metal-resident-roofline-mac-floor
         metal-resident-set-roofline-mac-floor!
         metal-resident-telemetry-reset!
         metal-resident-telemetry-snapshot
         metal-resident-record-firewall-skip!
+        metal-resident-record-superblock-telemetry!
         metal-resident-acquire-for-owner!
         metal-resident-reclaim-owner!
         metal-resident-release-owner!
+        metal-resident-run-locked!
+        metal-resident-ensure-weight-buf!
+        metal-resident-ensure-slot!
+        metal-resident-pack-in!
+        metal-resident-read-out!
+        metal-resident-submit-and-wait!
+        metal-resident-ceil4
         metal-resident-matvec-batch!
         metal-resident-fused-qkv!
         metal-resident-fused-ffn!)
@@ -49,6 +66,11 @@
 (def *mr-fused-qkv-cbs*         (make-atomic-fxbox 0))
 (def *mr-fused-ffn-cbs*         (make-atomic-fxbox 0))
 (def *mr-gemm-cbs*              (make-atomic-fxbox 0))
+(def *mr-superblock-cbs*        (make-atomic-fxbox 0))
+(def *mr-chained-layer-cbs*     (make-atomic-fxbox 0))
+(def *mr-terminal-lm-cbs*       (make-atomic-fxbox 0))
+(def *mr-ssm-pre-cbs*           (make-atomic-fxbox 0))
+(def *mr-cbs-eliminated*        (make-atomic-fxbox 0))
 (def *mr-weight-hits*           (make-atomic-fxbox 0))
 (def *mr-weight-misses*         (make-atomic-fxbox 0))
 (def *mr-weight-upload-bytes*   (make-atomic-fxbox 0))
@@ -65,9 +87,27 @@
 (def (metal-resident-record-firewall-skip!) => :void
   (atomic-fxbox-fetch-add! *mr-firewall-skips* 1 (memory-order relaxed)) (void))
 
+(def (metal-resident-record-superblock-telemetry! kind (elim : :fixnum)) => :void
+  (atomic-fxbox-fetch-add! *mr-gpu-dispatches* 1 (memory-order relaxed))
+  (atomic-fxbox-fetch-add! *mr-superblock-cbs* 1 (memory-order relaxed))
+  (when (fx> elim 0) (atomic-fxbox-fetch-add! *mr-cbs-eliminated* elim (memory-order relaxed)))
+  (cond
+    ((eq? kind 'pre-qkv)    (atomic-fxbox-fetch-add! *mr-fused-qkv-cbs* 1 (memory-order relaxed)))
+    ((eq? kind 'ssm-pre)    (atomic-fxbox-fetch-add! *mr-ssm-pre-cbs* 1 (memory-order relaxed)))
+    ((eq? kind 'chain-next) (atomic-fxbox-fetch-add! *mr-chained-layer-cbs* 1 (memory-order relaxed))
+                            (atomic-fxbox-fetch-add! *mr-fused-ffn-cbs* 1 (memory-order relaxed))
+                            (atomic-fxbox-fetch-add! *mr-fused-qkv-cbs* 1 (memory-order relaxed)))
+    ((eq? kind 'chain-lm)   (atomic-fxbox-fetch-add! *mr-terminal-lm-cbs* 1 (memory-order relaxed))
+                            (atomic-fxbox-fetch-add! *mr-fused-ffn-cbs* 1 (memory-order relaxed)))
+    ((eq? kind 'dense-ffn)  (atomic-fxbox-fetch-add! *mr-fused-ffn-cbs* 1 (memory-order relaxed)))
+    ((eq? kind 'final-lm)   (atomic-fxbox-fetch-add! *mr-terminal-lm-cbs* 1 (memory-order relaxed))))
+  (void))
+
 (def (metal-resident-telemetry-reset!) => :void
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
             (list *mr-gpu-dispatches* *mr-fused-qkv-cbs* *mr-fused-ffn-cbs* *mr-gemm-cbs*
+                  *mr-superblock-cbs* *mr-chained-layer-cbs* *mr-terminal-lm-cbs*
+                  *mr-ssm-pre-cbs* *mr-cbs-eliminated*
                   *mr-weight-hits* *mr-weight-misses* *mr-weight-upload-bytes*
                   *mr-roofline-skips* *mr-firewall-skips* *mr-reclaim-passes*))
   (void))
@@ -78,6 +118,11 @@
     (cons 'fused_qkv_cbs       (atomic-fxbox-ref *mr-fused-qkv-cbs* (memory-order acquire)))
     (cons 'fused_ffn_cbs       (atomic-fxbox-ref *mr-fused-ffn-cbs* (memory-order acquire)))
     (cons 'gemm_cbs            (atomic-fxbox-ref *mr-gemm-cbs* (memory-order acquire)))
+    (cons 'superblock_cbs      (atomic-fxbox-ref *mr-superblock-cbs* (memory-order acquire)))
+    (cons 'chained_layer_cbs   (atomic-fxbox-ref *mr-chained-layer-cbs* (memory-order acquire)))
+    (cons 'terminal_lm_cbs     (atomic-fxbox-ref *mr-terminal-lm-cbs* (memory-order acquire)))
+    (cons 'ssm_pre_cbs         (atomic-fxbox-ref *mr-ssm-pre-cbs* (memory-order acquire)))
+    (cons 'cbs_eliminated      (atomic-fxbox-ref *mr-cbs-eliminated* (memory-order acquire)))
     (cons 'weight_cache_hits   (atomic-fxbox-ref *mr-weight-hits* (memory-order acquire)))
     (cons 'weight_cache_misses (atomic-fxbox-ref *mr-weight-misses* (memory-order acquire)))
     (cons 'weight_upload_bytes (atomic-fxbox-ref *mr-weight-upload-bytes* (memory-order acquire)))
@@ -94,10 +139,11 @@
         (atomic-box-set! *mr-compiled-msl-src* src (memory-order release))
         src)))
 
-;; Scratch slot indices: 0=X, 1=Y0, 2=Y1, 3=Y2, 4=Act.
+;; Scratch slots: 0=X, 1=Y0, 2=Y1, 3=Y2, 4=Act, 5=H(resident), 6=O, 7=Y3/AO.
 (defstruct metal-resident-ctx
-  (gate closed-box dev wake-idev wake-dbuf pso-gemm pso-glu weight-tbl tape-u8
-   sbufs scaps hvecs)
+  (gate closed-box dev wake-idev wake-dbuf
+   pso-gemm pso-glu pso-rms pso-resadd pso-softcap
+   weight-tbl tape-u8 sbufs scaps hvecs)
   final: #t)
 
 (def +mr-owner-table+ (make-concurrent-table 16 eq? eq?-hash))
@@ -120,14 +166,17 @@
         (if (not dev) #f
           (let* ((lrc  (blind-gpu-dev-load-library! dev 0 (%mr-msl-source!) 0))
                  (pg   (and (fx>= lrc 0) (blind-gpu-dev-resolve-pso! dev 0 "kont_res_gemm_f32" 0 0 0 0)))
-                 (pglu (and (fixnum? pg) (fx>= pg 0)
-                            (blind-gpu-dev-resolve-pso! dev 0 "kont_res_fused_glu_act_f32" 0 0 0 0))))
-            (if (and (fixnum? pg) (fx>= pg 0) (fixnum? pglu) (fx>= pglu 0))
+                 (pglu (and (fixnum? pg) (fx>= pg 0) (blind-gpu-dev-resolve-pso! dev 0 "kont_res_fused_glu_act_f32" 0 0 0 0)))
+                 (prms (and (fixnum? pglu) (fx>= pglu 0) (blind-gpu-dev-resolve-pso! dev 0 "kont_res_rmsnorm_f32" 0 0 0 0)))
+                 (pres (and (fixnum? prms) (fx>= prms 0) (blind-gpu-dev-resolve-pso! dev 0 "kont_res_resadd_f32" 0 0 0 0)))
+                 (pcap (and (fixnum? pres) (fx>= pres 0) (blind-gpu-dev-resolve-pso! dev 0 "kont_res_softcap_f32" 0 0 0 0))))
+            (if (and (fixnum? pcap) (fx>= pcap 0))
               (let-values (((idev dbuf) (%mr-attach-wake-pipe! dev)))
                 (make-metal-resident-ctx
                   (make-completion-fifo-gate 'metal-resident-ctx) (make-atomic-fxbox 0)
-                  dev idev dbuf pg pglu (make-hash-table-eq) (make-u8vector 1024 0)
-                  (make-s32vector 5 -1) (make-s32vector 5 0) (make-vector 4 #f)))
+                  dev idev dbuf pg pglu prms pres pcap
+                  (make-hash-table-eq) (make-u8vector 4096 0)
+                  (make-s32vector 8 -1) (make-s32vector 8 0) (make-vector 6 #f)))
               (begin (blind-gpu-dev-close! dev) #f))))))))
 
 (def (metal-resident-acquire-for-owner! owner)
@@ -172,7 +221,7 @@
             (set! (metal-resident-ctx-wake-idev ctx) #f))))))
   (void))
 
-(def (%mr-ensure-weight-buf! ctx (w : :f32vector))
+(def (metal-resident-ensure-weight-buf! ctx (w : :f32vector))
   (let* ((wt (metal-resident-ctx-weight-tbl ctx)) (len (f32vector-length w)) (hit (hash-get wt w)))
     (if (and (vector? hit) (fx= (vector-ref hit 1) len))
       (begin (atomic-fxbox-fetch-add! *mr-weight-hits* 1 (memory-order relaxed)) (vector-ref hit 0))
@@ -187,7 +236,7 @@
               (atomic-fxbox-fetch-add! *mr-weight-upload-bytes* nb (memory-order relaxed))
               bid)))))))
 
-(def (%mr-ensure-slot! ctx (slot : :fixnum) (need-bytes : :fixnum))
+(def (metal-resident-ensure-slot! ctx (slot : :fixnum) (need-bytes : :fixnum))
   (let* ((sbufs (metal-resident-ctx-sbufs ctx)) (scaps (metal-resident-ctx-scaps ctx))
          (cur (s32vector-ref sbufs slot)) (cap (s32vector-ref scaps slot)))
     (if (and (fx>= cur 0) (fx>= cap need-bytes)) cur
@@ -203,7 +252,7 @@
     (if (and (f32vector? cur) (fx>= (f32vector-length cur) need)) cur
       (let ((nv (make-f32vector need 0.0))) (vector-set! hv hslot nv) nv))))
 
-(def (%mr-pack-in! ctx rows-vec (m : :fixnum) (d : :fixnum))
+(def (metal-resident-pack-in! ctx rows-vec (m : :fixnum) (d : :fixnum))
   (if (fx= m 1) (vector-ref rows-vec 0)
     (let ((dst (%mr-host-slot! ctx 0 (fx* m d))))
       (let plp ((p 0))
@@ -214,7 +263,7 @@
           (plp (##fx+ p 1))))
       dst)))
 
-(def (%mr-read-out! ctx (dev-buf : :fixnum) (hslot : :fixnum) outs-vec (m : :fixnum) (d : :fixnum))
+(def (metal-resident-read-out! ctx (dev-buf : :fixnum) (hslot : :fixnum) outs-vec (m : :fixnum) (d : :fixnum))
   (let ((nb (fx* m d 4)))
     (if (fx= m 1)
       (blind-gpu-dev-read-buf! (metal-resident-ctx-dev ctx) dev-buf 0 (vector-ref outs-vec 0) nb)
@@ -227,7 +276,7 @@
                 (when (##fx< k d) (##f32vector-set! dst k (##f32vector-ref src (##fx+ off k))) (klp (##fx+ k 1)))))
             (plp (##fx+ p 1))))))))
 
-(def (%mr-submit-and-wait! ctx (n-disp : :fixnum)) => :boolean
+(def (metal-resident-submit-and-wait! ctx (n-disp : :fixnum)) => :boolean
   (let* ((dev (metal-resident-ctx-dev ctx))
          (tk  (blind-gpu-dev-submit-tape! dev (metal-resident-ctx-tape-u8 ctx) n-disp)))
     (if (fx< tk 0) #f
@@ -244,9 +293,9 @@
           (blind-gpu-dev-release-tickets! dev)
           (fx>= rc 0))))))
 
-(def (%mr-ceil4 (n : :fixnum)) => :fixnum (fxquotient (fx+ n 3) 4))
+(def (metal-resident-ceil4 (n : :fixnum)) => :fixnum (fxquotient (fx+ n 3) 4))
 
-(def (%mr-run-locked ctx macs fn) => :boolean
+(def (metal-resident-run-locked! ctx macs fn) => :boolean
   (if (not (metal-resident-ctx? ctx)) #f
     (if (< macs (metal-resident-roofline-mac-floor))
       (begin (atomic-fxbox-fetch-add! *mr-roofline-skips* 1 (memory-order relaxed)) #f)
@@ -258,21 +307,21 @@
 
 (def (metal-resident-matvec-batch! w (w-off : :fixnum) xbs-vec outs-vec (m : :fixnum) (rows : :fixnum) (cols : :fixnum)) => :boolean
   (if (or (not (f32vector? w)) (fx<= m 0) (fx<= rows 0) (fx<= cols 0)) #f
-    (%mr-run-locked (current-metal-resident-ctx) (* rows cols m)
+    (metal-resident-run-locked! (current-metal-resident-ctx) (* rows cols m)
       (lambda (ctx dev)
-        (let* ((bw (%mr-ensure-weight-buf! ctx w))
-               (bx (%mr-ensure-slot! ctx 0 (fx* m cols 4)))
-               (by (%mr-ensure-slot! ctx 1 (fx* m rows 4))))
+        (let* ((bw (metal-resident-ensure-weight-buf! ctx w))
+               (bx (metal-resident-ensure-slot! ctx 0 (fx* m cols 4)))
+               (by (metal-resident-ensure-slot! ctx 1 (fx* m rows 4))))
           (if (or (fx< bw 0) (fx< bx 0) (fx< by 0)) #f
             (begin
-              (blind-gpu-dev-write-buf! dev bx 0 (%mr-pack-in! ctx xbs-vec m cols) (fx* m cols 4))
+              (blind-gpu-dev-write-buf! dev bx 0 (metal-resident-pack-in! ctx xbs-vec m cols) (fx* m cols 4))
               (tape-pack-dispatch! GpuTapeOps. (metal-resident-ctx-tape-u8 ctx) 0 0
-                (metal-resident-ctx-pso-gemm ctx) (%mr-ceil4 rows) (%mr-ceil4 m) 1 32 4 1
+                (metal-resident-ctx-pso-gemm ctx) (metal-resident-ceil4 rows) (metal-resident-ceil4 m) 1 32 4 1
                 (list (list 0 bw 0) (list 1 bx 0) (list 2 by 0))
                 (list (list 3 (u32s->u8v-le (list rows cols m w-off)))))
-              (and (%mr-submit-and-wait! ctx 1)
+              (and (metal-resident-submit-and-wait! ctx 1)
                    (begin
-                     (%mr-read-out! ctx by 1 outs-vec m rows)
+                     (metal-resident-read-out! ctx by 1 outs-vec m rows)
                      (atomic-fxbox-fetch-add! *mr-gpu-dispatches* 1 (memory-order relaxed))
                      (atomic-fxbox-fetch-add! *mr-gemm-cbs* 1 (memory-order relaxed))
                      #t)))))))))
@@ -280,35 +329,35 @@
 (def (metal-resident-fused-qkv! wq wk wv k-eq-v xbs-vec q-v k-v v-v (m : :fixnum) (qdim : :fixnum) (kvdim : :fixnum) (hdim : :fixnum)) => :boolean
   (if (or (not (f32vector? wq)) (not (f32vector? wk)) (and (not k-eq-v) (not (f32vector? wv)))
           (fx<= m 0) (fx<= qdim 0) (fx<= kvdim 0) (fx<= hdim 0)) #f
-    (%mr-run-locked (current-metal-resident-ctx) (* (+ qdim kvdim (if k-eq-v 0 kvdim)) hdim m)
+    (metal-resident-run-locked! (current-metal-resident-ctx) (* (+ qdim kvdim (if k-eq-v 0 kvdim)) hdim m)
       (lambda (ctx dev)
-        (let* ((bwq (%mr-ensure-weight-buf! ctx wq)) (bwk (%mr-ensure-weight-buf! ctx wk))
-               (bwv (if k-eq-v 0 (%mr-ensure-weight-buf! ctx wv)))
-               (bx (%mr-ensure-slot! ctx 0 (fx* m hdim 4)))
-               (bq (%mr-ensure-slot! ctx 1 (fx* m qdim 4)))
-               (bk (%mr-ensure-slot! ctx 2 (fx* m kvdim 4)))
-               (bv (if k-eq-v 0 (%mr-ensure-slot! ctx 3 (fx* m kvdim 4)))))
+        (let* ((bwq (metal-resident-ensure-weight-buf! ctx wq)) (bwk (metal-resident-ensure-weight-buf! ctx wk))
+               (bwv (if k-eq-v 0 (metal-resident-ensure-weight-buf! ctx wv)))
+               (bx (metal-resident-ensure-slot! ctx 0 (fx* m hdim 4)))
+               (bq (metal-resident-ensure-slot! ctx 1 (fx* m qdim 4)))
+               (bk (metal-resident-ensure-slot! ctx 2 (fx* m kvdim 4)))
+               (bv (if k-eq-v 0 (metal-resident-ensure-slot! ctx 3 (fx* m kvdim 4)))))
           (if (or (fx< bwq 0) (fx< bwk 0) (fx< bwv 0) (fx< bx 0) (fx< bq 0) (fx< bk 0) (fx< bv 0)) #f
             (let ((tape (metal-resident-ctx-tape-u8 ctx))
-                  (pso  (metal-resident-ctx-pso-gemm ctx)) (gm (%mr-ceil4 m)))
-              (blind-gpu-dev-write-buf! dev bx 0 (%mr-pack-in! ctx xbs-vec m hdim) (fx* m hdim 4))
-              (tape-pack-dispatch! GpuTapeOps. tape 0 0 pso (%mr-ceil4 qdim) gm 1 32 4 1
+                  (pso  (metal-resident-ctx-pso-gemm ctx)) (gm (metal-resident-ceil4 m)))
+              (blind-gpu-dev-write-buf! dev bx 0 (metal-resident-pack-in! ctx xbs-vec m hdim) (fx* m hdim 4))
+              (tape-pack-dispatch! GpuTapeOps. tape 0 0 pso (metal-resident-ceil4 qdim) gm 1 32 4 1
                 (list (list 0 bwq 0) (list 1 bx 0) (list 2 bq 0)) (list (list 3 (u32s->u8v-le (list qdim hdim m 0)))))
-              (tape-pack-dispatch! GpuTapeOps. tape 1 0 pso (%mr-ceil4 kvdim) gm 1 32 4 1
+              (tape-pack-dispatch! GpuTapeOps. tape 1 0 pso (metal-resident-ceil4 kvdim) gm 1 32 4 1
                 (list (list 0 bwk 0) (list 1 bx 0) (list 2 bk 0)) (list (list 3 (u32s->u8v-le (list kvdim hdim m 0)))))
               (unless k-eq-v
-                (tape-pack-dispatch! GpuTapeOps. tape 2 0 pso (%mr-ceil4 kvdim) gm 1 32 4 1
+                (tape-pack-dispatch! GpuTapeOps. tape 2 0 pso (metal-resident-ceil4 kvdim) gm 1 32 4 1
                   (list (list 0 bwv 0) (list 1 bx 0) (list 2 bv 0)) (list (list 3 (u32s->u8v-le (list kvdim hdim m 0))))))
-              (and (%mr-submit-and-wait! ctx (if k-eq-v 2 3))
+              (and (metal-resident-submit-and-wait! ctx (if k-eq-v 2 3))
                    (begin
-                     (%mr-read-out! ctx bq 1 q-v m qdim) (%mr-read-out! ctx bk 2 k-v m kvdim)
+                     (metal-resident-read-out! ctx bq 1 q-v m qdim) (metal-resident-read-out! ctx bk 2 k-v m kvdim)
                      (if k-eq-v
                        (let plp ((p 0))
                          (when (##fx< p m)
                            (let ((kp (vector-ref k-v p)) (vp (vector-ref v-v p)))
                              (let clp ((i 0)) (when (##fx< i kvdim) (##f32vector-set! vp i (##f32vector-ref kp i)) (clp (##fx+ i 1)))))
                            (plp (##fx+ p 1))))
-                       (%mr-read-out! ctx bv 3 v-v m kvdim))
+                       (metal-resident-read-out! ctx bv 3 v-v m kvdim))
                      (atomic-fxbox-fetch-add! *mr-gpu-dispatches* 1 (memory-order relaxed))
                      (atomic-fxbox-fetch-add! *mr-fused-qkv-cbs* 1 (memory-order relaxed))
                      #t)))))))))
@@ -317,25 +366,25 @@
                                 (act-kind : :fixnum) xbs-vec outs-vec (m : :fixnum) (fdim : :fixnum) (hdim : :fixnum)) => :boolean
   (if (or (not (f32vector? wg)) (not (f32vector? wu)) (not (f32vector? wd))
           (fx<= m 0) (fx<= fdim 0) (fx<= hdim 0)) #f
-    (%mr-run-locked (current-metal-resident-ctx) (* 3 fdim hdim m)
+    (metal-resident-run-locked! (current-metal-resident-ctx) (* 3 fdim hdim m)
       (lambda (ctx dev)
-        (let* ((bwg (%mr-ensure-weight-buf! ctx wg)) (bwu (%mr-ensure-weight-buf! ctx wu))
-               (bwd (%mr-ensure-weight-buf! ctx wd))
-               (bx (%mr-ensure-slot! ctx 0 (fx* m hdim 4)))
-               (ba (%mr-ensure-slot! ctx 4 (fx* m fdim 4)))
-               (by (%mr-ensure-slot! ctx 1 (fx* m hdim 4))))
+        (let* ((bwg (metal-resident-ensure-weight-buf! ctx wg)) (bwu (metal-resident-ensure-weight-buf! ctx wu))
+               (bwd (metal-resident-ensure-weight-buf! ctx wd))
+               (bx (metal-resident-ensure-slot! ctx 0 (fx* m hdim 4)))
+               (ba (metal-resident-ensure-slot! ctx 4 (fx* m fdim 4)))
+               (by (metal-resident-ensure-slot! ctx 1 (fx* m hdim 4))))
           (if (or (fx< bwg 0) (fx< bwu 0) (fx< bwd 0) (fx< bx 0) (fx< ba 0) (fx< by 0)) #f
-            (let ((tape (metal-resident-ctx-tape-u8 ctx)) (gm (%mr-ceil4 m)))
-              (blind-gpu-dev-write-buf! dev bx 0 (%mr-pack-in! ctx xbs-vec m hdim) (fx* m hdim 4))
-              (tape-pack-dispatch! GpuTapeOps. tape 0 0 (metal-resident-ctx-pso-glu ctx) (%mr-ceil4 fdim) gm 1 32 4 1
+            (let ((tape (metal-resident-ctx-tape-u8 ctx)) (gm (metal-resident-ceil4 m)))
+              (blind-gpu-dev-write-buf! dev bx 0 (metal-resident-pack-in! ctx xbs-vec m hdim) (fx* m hdim 4))
+              (tape-pack-dispatch! GpuTapeOps. tape 0 0 (metal-resident-ctx-pso-glu ctx) (metal-resident-ceil4 fdim) gm 1 32 4 1
                 (list (list 0 bwg 0) (list 1 bwu 0) (list 2 bx 0) (list 3 ba 0))
                 (list (list 4 (u32s->u8v-le (list fdim hdim m act-kind wg-off wu-off)))))
-              (tape-pack-dispatch! GpuTapeOps. tape 1 0 (metal-resident-ctx-pso-gemm ctx) (%mr-ceil4 hdim) gm 1 32 4 1
+              (tape-pack-dispatch! GpuTapeOps. tape 1 0 (metal-resident-ctx-pso-gemm ctx) (metal-resident-ceil4 hdim) gm 1 32 4 1
                 (list (list 0 bwd 0) (list 1 ba 0) (list 2 by 0))
                 (list (list 3 (u32s->u8v-le (list hdim fdim m wd-off)))))
-              (and (%mr-submit-and-wait! ctx 2)
+              (and (metal-resident-submit-and-wait! ctx 2)
                    (begin
-                     (%mr-read-out! ctx by 1 outs-vec m hdim)
+                     (metal-resident-read-out! ctx by 1 outs-vec m hdim)
                      (atomic-fxbox-fetch-add! *mr-gpu-dispatches* 1 (memory-order relaxed))
                      (atomic-fxbox-fetch-add! *mr-fused-ffn-cbs* 1 (memory-order relaxed))
                      #t)))))))))

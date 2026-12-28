@@ -3,17 +3,19 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Hygienic Scheme GPU-DSL AST Synthesizer for Resident Metal/CUDA UMA
-;;; Dataplane Kernels (`runtime/inference-engine/metal-resident-kernels-ast.ss`).
+;;; Dataplane & Super-Block Kernels (`runtime/inference-engine/metal-resident-kernels-ast.ss`).
 ;;;
 ;;; Strictly ZERO raw `(string-append ...)` shader strings: lowers declarative
 ;;; `gpu-dsl-unit` S-expression ASTs directly through Kontinuum's unified
 ;;; `compiler/abi/c/tree.ss` CST + `c-tree-validate!` + `c-tree-audit-0ulp-report`
 ;;; (`Audit0ULP` clean) into Metal MSL (`cuda? = #f`) or CUDA (`cuda? = #t`).
 ;;;
-;;; Both `kont_res_gemm_f32` and `kont_res_fused_glu_act_f32` use `float4`
-;;; 128-bit coalesced loads with a fixed 32-lane SIMD-group partition and
-;;; 5-step `warp-shfl-down` binary reduction tree (`0-ULP` batch invariance
-;;; across all `M >= 1` + `4x` weight-bandwidth reuse for `M >= 4`).
+;;; Kernels synthesized:
+;;;   1. `kont_res_gemm_f32`: `float4` coalesced fixed-32-lane SIMD-group GEMM/GEMV (`4x` weight reuse)
+;;;   2. `kont_res_fused_glu_act_f32`: `float4` fused `Gate + Up + SwiGLU/GeGLU` (`0` intermediate host xfer)
+;;;   3. `kont_res_rmsnorm_f32`: `float4` fixed-32-lane `warp-shfl-down` + `warp-bcast` RMSNorm (in-place safe)
+;;;   4. `kont_res_resadd_f32`: `0-ULP` elementwise residual accumulation `X += Delta`
+;;;   5. `kont_res_softcap_f32`: `0-ULP` elementwise logit softcap `cap * tanh(L / cap)`
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
@@ -54,6 +56,8 @@
           (gpu-dsl-unit portable cuda?
             (struct GemmParams (uint N) (uint K) (uint M) (uint w_off))
             (struct GluParams  (uint N) (uint K) (uint M) (uint act_kind) (uint wg_off) (uint wu_off))
+            (struct RmsParams  (uint M) (uint D) (float eps))
+            (struct VecParams  (uint N) (float scalar))
 
             (inline-fn float kont_glu_act ((float g) (float u) (uint ak))
               (when (== ak (u 1))
@@ -77,10 +81,8 @@
               (decl uint K    (field p K))
               (decl ulong wbase (+ (call ulong (field p w_off)) (* (call ulong r) (call ulong K))))
               (decl (device const float*) wr (+ W wbase))
-              (decl float a0 (f 0.0))
-              (decl float a1 (f 0.0))
-              (decl float a2 (f 0.0))
-              (decl float a3 (f 0.0))
+              (decl float a0 (f 0.0)) (decl float a1 (f 0.0))
+              (decl float a2 (f 0.0)) (decl float a3 (f 0.0))
               (if (and (== (bit-and K (u 3)) (u 0))
                        (== (bit-and (field p w_off) (u 3)) (u 0)))
                 ((decl uint K4 (shr K (u 2)))
@@ -157,7 +159,70 @@
                 (set! (ref Act (+ (* (call ulong p0) (call ulong (field p N))) (call ulong r))) (call kont_glu_act g0 u0 (field p act_kind)))
                 (when (> rows (u 1)) (set! (ref Act (+ (* (call ulong (+ p0 (u 1))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act g1 u1 (field p act_kind))))
                 (when (> rows (u 2)) (set! (ref Act (+ (* (call ulong (+ p0 (u 2))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act g2 u2 (field p act_kind))))
-                (when (> rows (u 3)) (set! (ref Act (+ (* (call ulong (+ p0 (u 3))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act g3 u3 (field p act_kind)))))))))
+                (when (> rows (u 3)) (set! (ref Act (+ (* (call ulong (+ p0 (u 3))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act g3 u3 (field p act_kind))))))
+
+            (kernel kont_res_rmsnorm_f32
+              (((device const float*) X (buffer 0))
+               ((device const float*) W (buffer 1))
+               ((device float*)       Y (buffer 2))
+               ((constant RmsParams&) p (buffer 3))
+               (uint2 tid thread_position_in_threadgroup)
+               (uint2 gid threadgroup_position_in_grid))
+              (decl uint row  (field gid x))
+              (decl uint lane (field tid x))
+              (when (>= row (field p M)) (return))
+              (decl uint D (field p D))
+              (decl ulong base (* (call ulong row) (call ulong D)))
+              (decl (device const float*) xr (+ X base))
+              (decl (device float*) yr (+ Y base))
+              (decl float ss (f 0.0))
+              (if (== (bit-and D (u 3)) (u 0))
+                ((decl uint D4 (shr D (u 2)))
+                 (decl (device const float4*) x4 (cast (device const float4*) xr))
+                 (for (decl uint k4 lane) (< k4 D4) (+= k4 (u 32))
+                   (decl float4 v (ref x4 k4))
+                   ,(%emit-float4-fma cuda? 'ss 'v 'v)))
+                ((for (decl uint k lane) (< k D) (+= k (u 32))
+                   (decl float v (ref xr k))
+                   (set! ss (fma v v ss)))))
+              ,@(%emit-fixed-simd32-reduce cuda? '((ss . 1)))
+              (decl float total_ss (warp-bcast ss (u 0)))
+              (decl float inv (rsqrt (fadd-rn (/ total_ss (cast float D)) (field p eps))))
+              (if (== (bit-and D (u 3)) (u 0))
+                ((decl uint D4 (shr D (u 2)))
+                 (decl (device const float4*) x4 (cast (device const float4*) xr))
+                 (decl (device const float4*) w4 (cast (device const float4*) W))
+                 (decl (device float4*)       y4 (cast (device float4*) yr))
+                 (for (decl uint k4 lane) (< k4 D4) (+= k4 (u 32))
+                   (decl float4 v (ref x4 k4))
+                   (decl float4 w (ref w4 k4))
+                   (set! (ref y4 k4)
+                     (vec4 (* (* (field v x) inv) (field w x))
+                           (* (* (field v y) inv) (field w y))
+                           (* (* (field v z) inv) (field w z))
+                           (* (* (field v w) inv) (field w w))))))
+                ((for (decl uint k lane) (< k D) (+= k (u 32))
+                   (set! (ref yr k) (* (* (ref xr k) inv) (ref W k)))))))
+
+            (kernel kont_res_resadd_f32
+              (((device float*)       X (buffer 0))
+               ((device const float*) D (buffer 1))
+               ((constant VecParams&) p (buffer 2))
+               (uint2 tid thread_position_in_threadgroup)
+               (uint2 gid threadgroup_position_in_grid))
+              (decl uint i (+ (* (field gid x) (u 128)) (field tid x)))
+              (when (>= i (field p N)) (return))
+              (set! (ref X i) (fadd-rn (ref X i) (ref D i))))
+
+            (kernel kont_res_softcap_f32
+              (((device float*)       L (buffer 0))
+               ((constant VecParams&) p (buffer 1))
+               (uint2 tid thread_position_in_threadgroup)
+               (uint2 gid threadgroup_position_in_grid))
+              (decl uint i (+ (* (field gid x) (u 128)) (field tid x)))
+              (when (>= i (field p N)) (return))
+              (decl float cap (field p scalar))
+              (set! (ref L i) (* cap (call tanh (/ (ref L i) cap))))))))
     (c-tree-validate! cst)
     (let ((viols (c-tree-audit-0ulp-report cst)))
       (unless (null? viols)

@@ -21,7 +21,9 @@
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
-        :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill)
+        :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-superblocks
+                 metal-resident-ssm-pre-proj! metal-resident-post-attn-norm!))
 
 (export batch-layer-ssm-batch-eligible?
         batch-exec-causal-ssm-layer!)
@@ -177,7 +179,7 @@
        (not (batch-any-edvm-manifold? rows p-idxs m))))
 
 (def (batch-exec-causal-ssm-layer!
-       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-mc)
+       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-mc (h-v #f) (h-res-box #f))
   (let* ((hdim   (model-hidden-dim model))
          (snh    (fxmax 1 (model-ssm-n-heads model)))
          (shk    (fxmax 1 (model-ssm-head-k-dim model)))
@@ -209,15 +211,23 @@
          (qacts  (batch-ssm-scratch-qkv-acts ssc))
          (yhs    (batch-ssm-scratch-yhs ssc))
          (rcells (batch-ssm-scratch-rms-cells ssc)))
-    ;; 1. Weight-shared Pre-Attn RMSNorm + SMP row-block SSM input projections (`m >= 1`!).
-    (batch-pool-dispatch! bc pool m
-      (lambda (p sc)
-        (let ((cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
-          (rmsnorm-f32/cell! (vector-ref hrows (vector-ref p-idxs p)) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5 cell))))
-    (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wqkv lw) 0 xb-v qkv-v m dqkv hdim ser-mc)
-    (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wz lw)   0 xb-v z-v   m dv   hdim ser-mc)
-    (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wa lw)   0 xb-v a-v   m snh  hdim ser-mc)
-    (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wb lw)   0 xb-v b-v   m snh  hdim ser-mc)
+    ;; 1. Pre-Attn RMSNorm + SSM input projections: 1-CB Super-Block (`SBF-4`, `4 -> 1` CB) or SMP fallback.
+    (if (and h-v (metal-resident-ssm-pre-proj!
+                   rms-a (layer-weights-ssm-wqkv lw) (layer-weights-ssm-wz lw)
+                   (layer-weights-ssm-wa lw) (layer-weights-ssm-wb lw)
+                   h-v qkv-v z-v a-v b-v m dqkv dv snh hdim
+                   (and (box? h-res-box) (unbox h-res-box))))
+      (when (box? h-res-box) (set-box! h-res-box #t))
+      (begin
+        (when (box? h-res-box) (set-box! h-res-box #f))
+        (batch-pool-dispatch! bc pool m
+          (lambda (p sc)
+            (let ((cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
+              (rmsnorm-f32/cell! (vector-ref hrows (vector-ref p-idxs p)) 0 rms-a 0 (vector-ref xb-v p) 0 hdim 1e-5 cell))))
+        (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wqkv lw) 0 xb-v qkv-v m dqkv hdim ser-mc)
+        (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wz lw)   0 xb-v z-v   m dv   hdim ser-mc)
+        (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wa lw)   0 xb-v a-v   m snh  hdim ser-mc)
+        (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-ssm-wb lw)   0 xb-v b-v   m snh  hdim ser-mc)))
     ;; 2. Chunk-hot causal Conv1D + Gated DeltaNet scan (parallel across `snh` heads when `ng=1, m=1`!).
     (if (and (fx= ng 1) (fx= m 1) (batch-smp-pool? pool) (fx>= eff-w 2) (fx>= snh 2))
       (let* ((cell    (vector-ref groups 0))
@@ -280,15 +290,21 @@
                     (forward-write-ssm-state! model l seq pos state)))
                 (slp (cdr xs))))
             (forward-write-ssm-state! model l seq last-pos state)))))
-    ;; 3. Weight-shared SMP row-block `wo` + Post-Attn Norm + Residual + FFN RMSNorm.
-    (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-wo lw) 0 y-v xb2-v m hdim dv ser-mc)
-    (batch-pool-dispatch! bc pool m
-      (lambda (p sc)
-        (let ((x    (vector-ref hrows (vector-ref p-idxs p)))
-              (xb   (vector-ref xb-v p))
-              (xb2  (vector-ref xb2-v p))
-              (cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
-          (when panorm (rmsnorm-f32/cell! xb2 0 panorm 0 xb2 0 hdim 1e-5 cell))
-          (axpy-f32! 1.0 xb2 0 x 0 hdim)
-          (rmsnorm-f32/cell! x 0 rms-f 0 xb 0 hdim 1e-5 cell))))
+    ;; 3. Post-Attn `wo` + Norm + Residual + FFN RMSNorm: 1-CB Super-Block (`SBF-2a`) or SMP fallback.
+    (if (and h-v (metal-resident-post-attn-norm!
+                   (layer-weights-wo lw) panorm rms-f y-v h-v xb-v m hdim dv
+                   (and (box? h-res-box) (unbox h-res-box)) #t))
+      (when (box? h-res-box) (set-box! h-res-box #t))
+      (begin
+        (when (box? h-res-box) (set-box! h-res-box #f))
+        (batch-dispatch-row-block-matvec! bc pool eff-w (layer-weights-wo lw) 0 y-v xb2-v m hdim dv ser-mc)
+        (batch-pool-dispatch! bc pool m
+          (lambda (p sc)
+            (let ((x    (vector-ref hrows (vector-ref p-idxs p)))
+                  (xb   (vector-ref xb-v p))
+                  (xb2  (vector-ref xb2-v p))
+                  (cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
+              (when panorm (rmsnorm-f32/cell! xb2 0 panorm 0 xb2 0 hdim 1e-5 cell))
+              (axpy-f32! 1.0 xb2 0 x 0 hdim)
+              (rmsnorm-f32/cell! x 0 rms-f 0 xb 0 hdim 1e-5 cell))))))
     (void)))

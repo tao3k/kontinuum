@@ -39,6 +39,7 @@
         "./causal-prefill-and-thinking-throughput-crucible.ss"
         "./tiled-online-attention-and-smp-m1-crucible.ss"
         "./metal-resident-uma-dataplane-crucible.ss"
+        "./metal-superblock-coalescing-crucible.ss"
         "./progressive-cut-pingpong-failover-crucible.ss"
         "./spacetime-thinking-cartridge-crucible.ss"
         "./causal-bitplane-counter-pareto-crucible.ss"
@@ -116,7 +117,7 @@
          (jspec-ok? #f) (jcryst-ok? #f) (st-ok? #f) (rw-ok? #f) (ojp-ok? #f)
          (jcroll-ok? #f) (jpyr-ok? #f) (clsp-ok? #f) (wvje-ok? #f) (adred-ok? #f)
          (rks-ok? #f) (wgw-ok? #f) (hb-ok? #f) (ub-ok? #f) (wsm-ok? #f) (wpf-ok? #f)
-         (pa-ok? #f) (mft-ok? #f) (qse-ok? #f) (hwf-ok? #f) (tcc-ok? #f) (cpr-ok? #f) (vpa-ok? #f) (ssm-cot-ok? #f) (ccp-ok? #f) (toa-ok? #f) (rmu-ok? #f) (pcf-ok? #f) (wpff-ok? #f)
+         (pa-ok? #f) (mft-ok? #f) (qse-ok? #f) (hwf-ok? #f) (tcc-ok? #f) (cpr-ok? #f) (vpa-ok? #f) (ssm-cot-ok? #f) (ccp-ok? #f) (toa-ok? #f) (rmu-ok? #f) (sbf-ok? #f) (pcf-ok? #f) (wpff-ok? #f)
          (stg-ok? #f) (bcl-ok? #f) (ccb-ok? #f) (hcp-ok? #f) (kbd-ok? #f) (fcg-ok? #f) (cxl-ok? #f) (b3f-ok? #f)
          (cfms-gain 1.0) (sm-gain 1.0) (jepa-gain 1.0) (jepa-cem-g 1.0)
          (csg-gain 1.0) (mesh-gain 1.0) (ddir-gain 1.0) (sas-gain 1.0) (eora-pct 0.0)
@@ -124,7 +125,7 @@
          (st-gain 1.0) (wv-gain 1.0) (ojp-pct 0.0) (jcroll-gain 1.0)
          (clsp-gain 1.0) (wvje-gain 1.0) (clsp-drop 0.0)
          (rks-gain 1.0) (wgw-gain 1.0) (hb-gain 1.0) (ub-gain 1.0) (wsm-gain 1.0) (wpf-gain 1.0)
-         (pa-gain 1.0) (mft-gain 1.0) (qse-gain 1.0) (hwf-gain 1.0) (tcc-gain 1.0) (cpr-gain 1.0) (vpa-gain 1.0) (ssm-cot-gain 1.0) (ccp-gain 1.0) (toa-gain 1.0) (rmu-gain 1.0) (pcf-gain 1.0) (wpff-gain 1.0)
+         (pa-gain 1.0) (mft-gain 1.0) (qse-gain 1.0) (hwf-gain 1.0) (tcc-gain 1.0) (cpr-gain 1.0) (vpa-gain 1.0) (ssm-cot-gain 1.0) (ccp-gain 1.0) (toa-gain 1.0) (rmu-gain 1.0) (sbf-gain 1.0) (pcf-gain 1.0) (wpff-gain 1.0)
          (stg-gain 1.0) (bcl-gain 1.0) (ccb-gain 1.0) (hcp-gain 1.0) (kbd-gain 1.0) (fcg-gain 1.0) (cxl-gain 1.0) (b3f-gain 1.0))
     (with-formal-proof-kernel-capability cap
       (lambda ()
@@ -184,6 +185,8 @@
                       (run-live-tiled-online-attention-and-smp-m1-crucible!))
                      ((rmu-r-ok? rmu-r-g _rmu-ub)
                       (run-live-metal-resident-uma-dataplane-crucible!))
+                     ((sbf-r-ok? sbf-r-g _sbf-el)
+                      (run-live-metal-superblock-coalescing-crucible!))
                      ((pc-ok? pc-g pf-ok? pf-g)
                       (run-live-progressive-cut-and-pingpong-failover-crucible))
                      ((st-r-ok? st-r-g cg-r-ok? cg-r-g)
@@ -228,6 +231,7 @@
           (set! ccp-ok? ccp-r-ok?) (set! ccp-gain ccp-r-g)
           (set! toa-ok? toa-r-ok?) (set! toa-gain toa-r-g)
           (set! rmu-ok? rmu-r-ok?) (set! rmu-gain rmu-r-g)
+          (set! sbf-ok? sbf-r-ok?) (set! sbf-gain sbf-r-g)
           (set! pcf-ok? pc-ok?) (set! pcf-gain pc-g)
           (set! wpff-ok? pf-ok?) (set! wpff-gain pf-g)
           (set! stg-ok? st-r-ok?) (set! stg-gain st-r-g)
@@ -325,6 +329,7 @@
           live-causal-prefill-think-0ulp?: ccp-ok?
           live-tiled-online-attn-smp-m1-0ulp?: toa-ok?
           live-metal-resident-uma-dataplane-ok?: rmu-ok?
+          live-metal-superblock-coalescing-ok?: sbf-ok?
           live-progressive-cegar-cut-ok?:  pcf-ok?
           live-http-pingpong-failover-ok?: wpff-ok?
           live-spacetime-thinking-governor-ok?: stg-ok?
@@ -381,6 +386,7 @@
           live-http-federated-counter-wait-gain: fcg-gain
           live-cxl-ub-chained-dma-gain: cxl-gain
           live-bucket3-disaggregated-failover-gain: b3f-gain
+          live-metal-superblock-cb-collapse-gain: sbf-gain
           peak-shannon-coding-gain:        peak-gain
           conformal-risk-mnats:            (shannon-ablation-row-conformal-risk-mnats last-row)
           tau-cert-mnats:                  (.@ cfg tau-cert-mnats)

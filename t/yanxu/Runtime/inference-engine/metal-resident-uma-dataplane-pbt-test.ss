@@ -71,7 +71,7 @@
                   (check (> (%snap-get sn0 'gpu_dispatches) 0) => #t)
                   (check (> (%snap-get sn0 'fused_qkv_cbs) 0) => #t)
                   (check (> (%snap-get sn0 'fused_ffn_cbs) 0) => #t)
-                  (check (> (%snap-get sn0 'gemm_cbs) 0) => #t)
+                  (check (> (+ (%snap-get sn0 'gemm_cbs) (%snap-get sn0 'superblock_cbs)) 0) => #t)
                   (check (> (%snap-get sn0 'weight_cache_misses) 0) => #t)
                   (check (> (%snap-get sn0 'weight_upload_bytes) 0) => #t)
                   (emmu-seq-release-all! s0)

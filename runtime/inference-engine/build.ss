@@ -27,6 +27,7 @@
         "model-formats"
         "metal-resident-kernels-ast"
         "metal-resident-executor"
+        "metal-resident-superblocks"
         "batch-smp-pool"
         "tiled-online-attention"
         "tiled-causal-gqa-chunk"
