@@ -14,7 +14,7 @@
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  f32vector-blit-to-u8-le! u8-le-blit-to-f32vector!)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
-                 dot-f32/cell axpy-f32! softmax-f32!)
+                 dot-f32/cell! axpy-f32/slice! softmax-f32/cell!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/model-objects
@@ -76,7 +76,7 @@
     0 #f #f #f
     0 #f
     0 #f
-    0 #f #f #f (make-f64vector 2 0.0) #f #f (make-vector 6 #f)
+    0 #f #f #f (make-f64vector 8 0.0) #f #f (make-vector 6 #f)
     0))
 
 (def (forward-row-scratch-ensure-gqa! (sc : forward-row-scratch)
@@ -150,8 +150,8 @@
         (set! s.k-loaded (make-u8vector s.cap-t 0)))
       (when (or (not (f32vector? s.q-b)) (fx< (f32vector-length s.q-b) rk))
         (set! s.q-b (make-f32vector rk 0.0)))
-      (when (not (f64vector? s.acc-cell))
-        (set! s.acc-cell (make-f64vector 2 0.0)))))
+      (when (or (not (f64vector? s.acc-cell)) (fx< (f64vector-length s.acc-cell) 8))
+        (set! s.acc-cell (make-f64vector 8 0.0)))))
   sc)
 
 (def (forward-row-scratch-ensure-edvm-gqa! (sc : forward-row-scratch)
@@ -210,25 +210,33 @@
 
 ;; ── Extra Activations & Softcap (shared by forward kernels) ──────────────────
 
-(def (forward-gelu-tanh-f64 x)
+(def (forward-gelu-tanh-f64 (x : :flonum)) => :flonum
+  (declare (not safe))
   (let* ((k 0.7978845608028654) ;; sqrt(2/pi)
-         (z (fl* k (fl+ x (fl* 0.044715 (fl* x (fl* x x)))))))
-    (fl* 0.5 (fl* x (fl+ 1.0 (fltanh z))))))
+         (z (##fl* k (##fl+ x (##fl* 0.044715 (##fl* x (##fl* x x)))))))
+    (##fl* 0.5 (##fl* x (##fl+ 1.0 (##fltanh z))))))
 
-(def (forward-geglu-f32! gate up out n)
+(def (forward-geglu-f32! (gate : :f32vector) (up : :f32vector) (out : :f32vector) (n : :fixnum)) => :void
+  (declare (not safe))
   (let lp ((i 0))
     (when (##fx< i n)
-      (##f32vector-set! out i (fl* (forward-gelu-tanh-f64 (##f32vector-ref gate i))
-                                   (##f32vector-ref up i)))
-      (lp (##fx+ i 1)))))
+      (let* ((x (##f32vector-ref gate i))
+             (z (##fl* 0.7978845608028654 (##fl+ x (##fl* 0.044715 (##fl* x (##fl* x x)))))))
+        (##f32vector-set! out i
+          (##fl* (##fl* 0.5 (##fl* x (##fl+ 1.0 (##fltanh z))))
+                 (##f32vector-ref up i))))
+      (lp (##fx+ i 1))))
+  (void))
 
-(def (forward-softcap-f64 x cap)
-  (if (fl> cap 0.0)
-    (fl* cap (fltanh (fl/ x cap)))
+(def (forward-softcap-f64 (x : :flonum) (cap : :flonum)) => :flonum
+  (declare (not safe))
+  (if (##fl> cap 0.0)
+    (##fl* cap (##fltanh (##fl/ x cap)))
     x))
 
-(def (forward-sigmoid-f64 x)
-  (fl/ 1.0 (fl+ 1.0 (flexp (fl- 0.0 x)))))
+(def (forward-sigmoid-f64 (x : :flonum)) => :flonum
+  (declare (not safe))
+  (##fl/ 1.0 (##fl+ 1.0 (##flexp (##fl- 0.0 x)))))
 
 ;; ── KV / MLA / SSM Slab Byte Helpers directly on `emmu-slab-arena` ───────────
 
@@ -338,6 +346,31 @@
                     (##subu8vector-move! k 0 nb k-slab db)
                     (##subu8vector-move! v 0 nb v-slab db)))
                 (tlp (##fx+ t 1) nbid okb?))))
+          (let ((cap? (##fl> acap 0.0)))
+            (let hlp ((h 0))
+              (when (##fx< h nh)
+                (let* ((qoff (##fx* h hd))
+                       (kvh  (##fxquotient h grp))
+                       (koff (##fx* kvh hd)))
+                  (let tlp ((i 0))
+                    (when (##fx< i t-len)
+                      (if (and bi-lay (not (block-isolated-allows-key? bi-lay pos (##fx+ t-lo i))))
+                        (##f32vector-set! scores i -1e30)
+                        (begin
+                          (dot-f32/cell! q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd accv)
+                          (##f32vector-set! scores i
+                            (if cap?
+                              (##fl* acap (##fltanh (##fl/ (##fl* (##f64vector-ref accv 0) scale) acap)))
+                              (##fl* (##f64vector-ref accv 0) scale)))))
+                      (tlp (##fx+ i 1))))
+                  (softmax-f32/cell! scores 0 probs 0 t-len accv)
+                  (let tlp ((i 0))
+                    (when (##fx< i t-len)
+                      (axpy-f32/slice! probs i v-slab (##fx+ (##fx* i kvdim) koff) attn-o qoff hd)
+                      (tlp (##fx+ i 1)))))
+                (hlp (##fx+ h 1))))))
+        (let ((last-i (##fx- t-len 1))
+              (cap?   (##fl> acap 0.0)))
           (let hlp ((h 0))
             (when (##fx< h nh)
               (let* ((qoff (##fx* h hd))
@@ -345,33 +378,16 @@
                      (koff (##fx* kvh hd)))
                 (let tlp ((i 0))
                   (when (##fx< i t-len)
-                    (let ((sc (if (and bi-lay (not (block-isolated-allows-key? bi-lay pos (##fx+ t-lo i))))
-                                -1e30
-                                (forward-softcap-f64
-                                  (##fl* (dot-f32/cell q qoff k-slab (##fx+ (##fx* i kvdim) koff) hd accv) scale)
-                                  acap))))
-                      (##f32vector-set! scores i sc))
+                    (if (##fx= i last-i)
+                      (begin
+                        (dot-f32/cell! q qoff k koff hd accv)
+                        (##f32vector-set! scores i
+                          (if cap?
+                            (##fl* acap (##fltanh (##fl/ (##fl* (##f64vector-ref accv 0) scale) acap)))
+                            (##fl* (##f64vector-ref accv 0) scale))))
+                      (##f32vector-set! scores i 0.0))
                     (tlp (##fx+ i 1))))
-                (softmax-f32! scores 0 probs 0 t-len)
-                (let tlp ((i 0))
-                  (when (##fx< i t-len)
-                    (axpy-f32! (##f32vector-ref probs i) v-slab (##fx+ (##fx* i kvdim) koff) attn-o qoff hd)
-                    (tlp (##fx+ i 1)))))
-              (hlp (##fx+ h 1)))))
-        (let ((last-i (##fx- t-len 1)))
-          (let hlp ((h 0))
-            (when (##fx< h nh)
-              (let* ((qoff (##fx* h hd))
-                     (kvh  (##fxquotient h grp))
-                     (koff (##fx* kvh hd)))
-                (let tlp ((i 0))
-                  (when (##fx< i t-len)
-                    (let ((sc (if (##fx= i last-i)
-                                (##fl* (dot-f32/cell q qoff k koff hd accv) scale)
-                                0.0)))
-                      (##f32vector-set! scores i (forward-softcap-f64 sc acap)))
-                    (tlp (##fx+ i 1))))
-                (softmax-f32! scores 0 probs 0 t-len)
-                (axpy-f32! (##f32vector-ref probs last-i) v koff attn-o qoff hd))
+                (softmax-f32/cell! scores 0 probs 0 t-len accv)
+                (axpy-f32/slice! probs last-i v koff attn-o qoff hd))
               (hlp (##fx+ h 1))))))))
   (void))

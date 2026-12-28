@@ -94,6 +94,7 @@
    (def (fn-name (a : :f32vector) (a-off : :fixnum)
                  (b : :f32vector) (b-off : :fixnum)
                  (n : :fixnum) extra ...) => :flonum
+     (declare (not safe))
      (let ((%cell (make-f64vector 1 init-expr)))
        (let lp ((i 0))
          (if (##fx>= i n)
@@ -108,6 +109,7 @@
 (defrules define-f32-unary-fold-kernel ()
   ((_ (fn-name (x x-off) n extra ...) init-expr (acc vx) step-expr)
    (def (fn-name (x : :f32vector) (x-off : :fixnum) (n : :fixnum) extra ...) => :flonum
+     (declare (not safe))
      (let ((%cell (make-f64vector 1 init-expr)))
        (let lp ((i 0))
          (if (##fx>= i n)
@@ -136,6 +138,7 @@
    (def (fn-name (x : :f32vector) (x-off : :fixnum)
                  (out : :f32vector) (out-off : :fixnum)
                  (n : :fixnum) extra ...) => :void
+     (declare (not safe))
      (let lp ((i 0))
        (when (##fx< i n)
          (let ((vx (##f32vector-ref x (##fx+ x-off i))))
@@ -149,6 +152,7 @@
    (def (fn-name (x : :f32vector) (x-off : :fixnum)
                  (out : :f32vector) (out-off : :fixnum)
                  (n : :fixnum) extra ...) => :flonum
+     (declare (not safe))
      (let ((%cell (make-f64vector 1 init-expr)))
        (let lp ((i 0))
          (if (##fx>= i n)
@@ -167,6 +171,7 @@
                  (b : :f32vector) (b-off : :fixnum)
                  (out : :f32vector) (out-off : :fixnum)
                  (n : :fixnum) extra ...) => :void
+     (declare (not safe))
      (let lp ((i 0))
        (when (##fx< i n)
          (let ((va (##f32vector-ref a (##fx+ a-off i)))
@@ -219,9 +224,9 @@
   ((_ v (relu2))
    (let* ((%x v) (%r (if (##fl> %x 0.0) %x 0.0))) (##fl* %r %r)))
   ((_ v (silu))
-   (let ((%x v)) (fl/ %x (fl+ 1.0 (flexp (fl- 0.0 %x))))))
+   (let ((%x v)) (##fl/ %x (##fl+ 1.0 (##flexp (##fl- 0.0 %x))))))
   ((_ v (tanh))
-   (fltanh v))
+   (##fltanh v))
   ((_ v (scale a))
    (##fl* v a))
   ((_ v (bias b))
@@ -230,9 +235,9 @@
    (let ((%cap c))
      (if (##fl<= %cap 0.0)
        0.0
-       (let* ((%s  (fl/ v %cap))
+       (let* ((%s  (##fl/ v %cap))
               (%cl (if (##fl< %s -20.0) -20.0 (if (##fl> %s 20.0) 20.0 %s))))
-         (##fl* %cap (fltanh %cl))))))
+         (##fl* %cap (##fltanh %cl))))))
   ((_ v (clamp lo hi))
    (let ((%x v)) (if (##fl< %x lo) lo (if (##fl> %x hi) hi %x)))))
 

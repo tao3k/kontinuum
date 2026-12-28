@@ -46,6 +46,7 @@
                    (x0 : :f32vector) (o0 : :f32vector)
                    (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
                    (cell : :f64vector)) => :void
+  (declare (not safe))
   (let ((c4 (##fxand cols -4)))
     (let rlp ((r row-lo))
       (when (##fx< r row-hi)
@@ -76,6 +77,7 @@
                    (o0 : :f32vector) (o1 : :f32vector)
                    (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
                    (cell : :f64vector)) => :void
+  (declare (not safe))
   (let ((c4 (##fxand cols -4)))
     (let rlp ((r row-lo))
       (when (##fx< r row-hi)
@@ -107,6 +109,7 @@
                    (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector)
                    (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
                    (cell : :f64vector)) => :void
+  (declare (not safe))
   (let ((c4 (##fxand cols -4)))
     (let rlp ((r row-lo))
       (when (##fx< r row-hi)
@@ -141,6 +144,7 @@
                    (o0 : :f32vector) (o1 : :f32vector) (o2 : :f32vector) (o3 : :f32vector)
                    (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
                    (cell : :f64vector)) => :void
+  (declare (not safe))
   (let ((c4 (##fxand cols -4)))
     (let rlp ((r row-lo))
       (when (##fx< r row-hi)
@@ -181,6 +185,7 @@
                    (o4 : :f32vector) (o5 : :f32vector) (o6 : :f32vector) (o7 : :f32vector)
                    (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)
                    (cell : :f64vector)) => :void
+  (declare (not safe))
   (let ((c4 (##fxand cols -4)))
     (let rlp ((r row-lo))
       (when (##fx< r row-hi)

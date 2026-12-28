@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index
                  vocab-quotient-index?)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
-                 axpy-f32! argmax-f32 rmsnorm-f32! matvec-f32! matvec-offset-f32!
+                 axpy-f32! argmax-f32 rmsnorm-f32! rmsnorm-f32/cell! matvec-f32! matvec-offset-f32!
                  matvec-batch-f32! matvec-offset-batch-f32! softmax-f32!)
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
                  seq-edvm-manifold edvm-seq-manifold-moe-residency-bank
@@ -586,9 +586,10 @@
           (if (and par-lm? (fx>= m 2) (f32vector? lm-head) (f32vector? rms-fin) (fx> vsz 0))
             (begin
               (batch-pool-dispatch! bc pool m
-                (lambda (p _sc)
-                  (let ((idx (vector-ref p-idxs p)))
-                    (rmsnorm-f32! (vector-ref hrows idx) 0 rms-fin 0 (vector-ref xb-v p) 0 hdim 1e-5)
+                (lambda (p sc)
+                  (let ((idx  (vector-ref p-idxs p))
+                        (cell (if sc (batch-smp-worker-scratch-mv-cell sc) ser-mc)))
+                    (rmsnorm-f32/cell! (vector-ref hrows idx) 0 rms-fin 0 (vector-ref xb-v p) 0 hdim 1e-5 cell)
                     (vector-set! lm-ov p
                       (if (vector-ref row-wl? idx)
                         (make-f32vector vsz 0.0)

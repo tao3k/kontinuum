@@ -38,17 +38,22 @@
   ;; Core Zero-Alloc Unboxed FP32/FP64 Kernels (100% `defrules` Fusion-Emitted)
   dot-f32
   dot-f32/cell
+  dot-f32/cell!
   l2-norm-sq-f32
   axpy-f32!
+  axpy-f32/slice!
   scaled-add-f32!
   argmax-f32
+  rmsnorm-f32/cell!
   rmsnorm-f32!
   rmsnorm-rows-f32!
   rmsnorm-rows-f32
+  rmsnorm-unit-f32/cell!
   rmsnorm-unit-f32!
   rmsnorm-unit-rows-f32!
   silu-f64
   swiglu-f32!
+  softmax-f32/cell!
   softmax-f32!
   rope-neox-f32!
   rope-neox-multi-head-f32!
@@ -79,11 +84,12 @@
 ;; 1. Hygienic `defrules`-Emitted Unboxed Numerical Kernels (Zero Hand Loops)
 ;; ============================================================================
 
-;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)` into
-;; caller-supplied reusable 1-slot `f64vector` cell (`0-ULP`, zero allocation).
-(def (dot-f32/cell (a : :f32vector) (a-off : :fixnum)
-                   (b : :f32vector) (b-off : :fixnum)
-                   (n : :fixnum) (accv : :f64vector)) => :flonum
+;; Void-return FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`
+;; into `accv[0]` (`0-ULP`, `0.00` bytes allocated across call boundary).
+(def (dot-f32/cell! (a : :f32vector) (a-off : :fixnum)
+                    (b : :f32vector) (b-off : :fixnum)
+                    (n : :fixnum) (accv : :f64vector)) => :void
+  (declare (not safe))
   (let ((n4 (##fxand n -4)))
     (##f64vector-set! accv 0 0.0)
     (let lp ((i 0))
@@ -104,8 +110,16 @@
         (##f64vector-set! accv 0
           (##fl+ (##f64vector-ref accv 0)
                  (##fl* (##f32vector-ref a (##fx+ a-off i)) (##f32vector-ref b (##fx+ b-off i)))))
-        (tlp (##fx+ i 1))))
-    (##f64vector-ref accv 0)))
+        (tlp (##fx+ i 1)))))
+  (void))
+
+;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)` into
+;; caller-supplied reusable 1-slot `f64vector` cell (`0-ULP`, zero inner-loop allocation).
+(def (dot-f32/cell (a : :f32vector) (a-off : :fixnum)
+                   (b : :f32vector) (b-off : :fixnum)
+                   (n : :fixnum) (accv : :f64vector)) => :flonum
+  (dot-f32/cell! a a-off b b-off n accv)
+  (##f64vector-ref accv 0))
 
 ;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`
 ;; via left-associated 4x-unrolled unboxed 1-slot `f64vector` cell (0-ULP).
@@ -122,10 +136,20 @@
 (def (silu-f64 (v : :flonum)) => :flonum
   (f64-transform-step v (silu)))
 
-;; Fused SwiGLU: `out[i] = silu(gate[i]) * up[i]`.
-(define-f32-zip-map-kernel! (swiglu-f32! (gate g-off) (up u-off) (out out-off) n)
-  (vg vu)
-  (##fl* (f64-transform-step vg (silu)) vu))
+;; Fused SwiGLU: `out[i] = silu(gate[i]) * up[i]` (zero live flonum across `##flexp`, 0.00 B/call).
+(def (swiglu-f32! (gate : :f32vector) (g-off : :fixnum)
+                  (up : :f32vector) (u-off : :fixnum)
+                  (out : :f32vector) (out-off : :fixnum)
+                  (n : :fixnum)) => :void
+  (declare (not safe))
+  (let lp ((i 0))
+    (when (##fx< i n)
+      (let ((vg (##f32vector-ref gate (##fx+ g-off i))))
+        (##f32vector-set! out (##fx+ out-off i)
+          (##fl* (##fl/ vg (##fl+ 1.0 (##flexp (##fl- 0.0 vg))))
+                 (##f32vector-ref up (##fx+ u-off i)))))
+      (lp (##fx+ i 1))))
+  (void))
 
 ;; Fused linear combination: `out[i] = alpha * a[i] + beta * b[i]`.
 (define-f32-zip-map-kernel! (scaled-add-f32! (a a-off) (b b-off) (out out-off) n
@@ -166,6 +190,22 @@
                 (n : :fixnum)) => :void
   (%axpy-core-f32! x x-off y y-off y y-off n alpha))
 
+;; Zero-box slice-indexed scale `y[y-off + i] += alpha-vec[alpha-idx] * x[x-off + i]`.
+(def (axpy-f32/slice! (alpha-vec : :f32vector) (alpha-idx : :fixnum)
+                      (x : :f32vector) (x-off : :fixnum)
+                      (y : :f32vector) (y-off : :fixnum)
+                      (n : :fixnum)) => :void
+  (declare (not safe))
+  (let lp ((i 0))
+    (when (##fx< i n)
+      (let ((yi (##fx+ y-off i)))
+        (##f32vector-set! y yi
+          (##fl+ (##f32vector-ref y yi)
+                 (##fl* (##f32vector-ref alpha-vec alpha-idx)
+                        (##f32vector-ref x (##fx+ x-off i))))))
+      (lp (##fx+ i 1))))
+  (void))
+
 ;; Deterministic finite smallest-index argmax over `x[off .. off + n)` (`-1` if none finite).
 (define-f32-indexed-fold-kernel (argmax-f32 (x off) n) => :fixnum
   ((best-idx -1) (best-val -inf.0)) (i v next)
@@ -174,24 +214,46 @@
     (next best-idx best-val))
   best-idx)
 
+;; Zero-allocation cell-register RMSNorm: `out[i] = x[i] * inv_rms * w[i]` (`cell` >= 2 slots).
+(def (rmsnorm-f32/cell! (x : :f32vector) (x-off : :fixnum)
+                        (w : :f32vector) (w-off : :fixnum)
+                        (out : :f32vector) (out-off : :fixnum)
+                        (n : :fixnum) (eps : :flonum) (cell : :f64vector)) => :void
+  (declare (not safe))
+  (when (##fx> n 0)
+    (##f64vector-set! cell 0 0.0)
+    (let lp ((i 0))
+      (when (##fx< i n)
+        (let ((v (##f32vector-ref x (##fx+ x-off i))))
+          (##f64vector-set! cell 0 (##fl+ (##f64vector-ref cell 0) (##fl* v v))))
+        (lp (##fx+ i 1))))
+    (##f64vector-set! cell 1
+      (##fl/ 1.0 (##flsqrt (##fl+ (##fl/ (##f64vector-ref cell 0) (##fixnum->flonum n)) eps))))
+    (let lp ((i 0))
+      (when (##fx< i n)
+        (##f32vector-set! out (##fx+ out-off i)
+          (##fl* (##fl* (##f32vector-ref x (##fx+ x-off i)) (##f64vector-ref cell 1))
+                 (##f32vector-ref w (##fx+ w-off i))))
+        (lp (##fx+ i 1)))))
+  (void))
+
 ;; In-place / out-of-place RMSNorm: `out[i] = x[i] * inv_rms * w[i]`.
 (def (rmsnorm-f32! (x : :f32vector) (x-off : :fixnum)
                    (w : :f32vector) (w-off : :fixnum)
                    (out : :f32vector) (out-off : :fixnum)
                    (n : :fixnum) (eps : :flonum := 1e-5)) => :void
-  (when (fx> n 0)
-    (let* ((ss      (l2-norm-sq-f32 x x-off x x-off n))
-           (inv-rms (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact n)) eps)))))
-      (%rmsnorm-scale-f32! x x-off w w-off out out-off n inv-rms)))
-  (void))
+  (rmsnorm-f32/cell! x x-off w w-off out out-off n eps (make-f64vector 2 0.0)))
 
 ;; Batched row-wise RMSNorm over `rows` contiguous rows of width `dim`.
-(define-f32-row-batch-kernel!
-  (rmsnorm-rows-f32! (x : :f32vector) (w : :f32vector) (out : :f32vector)
-                     (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-5))
-  (b 0 rows)
-  (let ((base (##fx* b dim)))
-    (rmsnorm-f32! x base w 0 out base dim eps)))
+(def (rmsnorm-rows-f32! (x : :f32vector) (w : :f32vector) (out : :f32vector)
+                        (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-5)) => :void
+  (let ((cell (make-f64vector 2 0.0)))
+    (let rlp ((b 0))
+      (when (##fx< b rows)
+        (let ((base (##fx* b dim)))
+          (rmsnorm-f32/cell! x base w 0 out base dim eps cell))
+        (rlp (##fx+ b 1)))))
+  (void))
 
 (def (rmsnorm-rows-f32 (x : :f32vector) (w : :f32vector)
                        (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-5)) => :f32vector
@@ -199,34 +261,79 @@
     (rmsnorm-rows-f32! x w out rows dim eps)
     out))
 
+;; Zero-allocation cell-register unit-weight RMSNorm (`cell` >= 2 slots).
+(def (rmsnorm-unit-f32/cell! (x : :f32vector) (x-off : :fixnum)
+                             (out : :f32vector) (out-off : :fixnum)
+                             (n : :fixnum) (eps : :flonum) (cell : :f64vector)) => :void
+  (declare (not safe))
+  (when (##fx> n 0)
+    (##f64vector-set! cell 0 0.0)
+    (let lp ((i 0))
+      (when (##fx< i n)
+        (let ((v (##f32vector-ref x (##fx+ x-off i))))
+          (##f64vector-set! cell 0 (##fl+ (##f64vector-ref cell 0) (##fl* v v))))
+        (lp (##fx+ i 1))))
+    (##f64vector-set! cell 1
+      (##fl/ 1.0 (##flsqrt (##fl+ (##fl/ (##f64vector-ref cell 0) (##fixnum->flonum n)) eps))))
+    (let lp ((i 0))
+      (when (##fx< i n)
+        (##f32vector-set! out (##fx+ out-off i)
+          (##fl* (##f32vector-ref x (##fx+ x-off i)) (##f64vector-ref cell 1)))
+        (lp (##fx+ i 1)))))
+  (void))
+
 ;; Unit-weight RMSNorm (`w = 1.0`): `out[i] = x[i] / sqrt(mean(x^2) + eps)`.
 (def (rmsnorm-unit-f32! (x : :f32vector) (x-off : :fixnum)
                         (out : :f32vector) (out-off : :fixnum)
                         (n : :fixnum) (eps : :flonum := 1e-6)) => :void
-  (when (fx> n 0)
-    (let* ((ss      (l2-norm-sq-f32 x x-off x x-off n))
-           (inv-rms (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact n)) eps)))))
-      (%scale-slice-f32! x x-off out out-off n inv-rms)))
-  (void))
+  (rmsnorm-unit-f32/cell! x x-off out out-off n eps (make-f64vector 2 0.0)))
 
 ;; Batched unit-weight row-wise RMSNorm over `rows` contiguous rows of width `dim`.
-(define-f32-row-batch-kernel!
-  (rmsnorm-unit-rows-f32! (x : :f32vector) (out : :f32vector)
-                          (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-6))
-  (b 0 rows)
-  (let ((base (##fx* b dim)))
-    (rmsnorm-unit-f32! x base out base dim eps)))
+(def (rmsnorm-unit-rows-f32! (x : :f32vector) (out : :f32vector)
+                             (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-6)) => :void
+  (let ((cell (make-f64vector 2 0.0)))
+    (let rlp ((b 0))
+      (when (##fx< b rows)
+        (let ((base (##fx* b dim)))
+          (rmsnorm-unit-f32/cell! x base out base dim eps cell))
+        (rlp (##fx+ b 1)))))
+  (void))
+
+;; Zero-allocation cell-register numerically stable Softmax (`cell` >= 4 slots:
+;; `cell[0]=mx`, `cell[1]=sum`, `cell[2]=inv-sum`, `cell[3]=exp-tmp`).
+(def (softmax-f32/cell! (x : :f32vector) (x-off : :fixnum)
+                        (out : :f32vector) (out-off : :fixnum)
+                        (n : :fixnum) (cell : :f64vector)) => :void
+  (declare (not safe))
+  (when (##fx> n 0)
+    (##f64vector-set! cell 0 -inf.0)
+    (let lp ((i 0))
+      (when (##fx< i n)
+        (when (##fl> (##f32vector-ref x (##fx+ x-off i)) (##f64vector-ref cell 0))
+          (##f64vector-set! cell 0 (##f32vector-ref x (##fx+ x-off i))))
+        (lp (##fx+ i 1))))
+    (##f64vector-set! cell 1 0.0)
+    (let lp ((i 0))
+      (when (##fx< i n)
+        (##f64vector-set! cell 3
+          (##flexp (##fl- (##f32vector-ref x (##fx+ x-off i)) (##f64vector-ref cell 0))))
+        (##f32vector-set! out (##fx+ out-off i) (##f64vector-ref cell 3))
+        (##f64vector-set! cell 1 (##fl+ (##f64vector-ref cell 1) (##f64vector-ref cell 3)))
+        (lp (##fx+ i 1))))
+    (when (##fl> (##f64vector-ref cell 1) 0.0)
+      (##f64vector-set! cell 2 (##fl/ 1.0 (##f64vector-ref cell 1)))
+      (let lp ((i 0))
+        (when (##fx< i n)
+          (let ((oi (##fx+ out-off i)))
+            (##f32vector-set! out oi (##fl* (##f32vector-ref out oi) (##f64vector-ref cell 2))))
+          (lp (##fx+ i 1))))))
+  (void))
 
 ;; Numerically stable Softmax over `x[x-off .. x-off + n)` -> `out[out-off .. out-off + n)`.
 (def (softmax-f32! (x : :f32vector) (x-off : :fixnum)
                    (out : :f32vector) (out-off : :fixnum)
                    (n : :fixnum)) => :void
-  (when (fx> n 0)
-    (let* ((mx  (%slice-max-f32 x x-off n))
-           (sum (%exp-shift-sum-f32! x x-off out out-off n mx)))
-      (when (fl> sum 0.0)
-        (%scale-slice-f32! out out-off out out-off n (fl/ 1.0 sum)))))
-  (void))
+  (softmax-f32/cell! x x-off out out-off n (make-f64vector 4 0.0)))
 
 ;; Lock-free cached RoPE inverse-frequency and `(pos -> cos/sin)` flat `f64vector`
 ;; table (`inv[i] = 1 / theta^(2*i/head-dim)`), bit-exact `0-ULP` with scalar
@@ -309,6 +416,7 @@
                      (out : :f32vector) (out-off : :fixnum)
                      (head-dim : :fixnum) (pos : :fixnum)
                      (theta : :flonum := 10000.0)) => :void
+  (declare (not safe))
   (let* ((half  (##fxarithmetic-shift-right head-dim 1))
          (entry (%rope-get-entry half theta)))
     (if (and (##fx>= pos 0) (##fx< pos +rope-trig-cache-max-pos+))
@@ -319,12 +427,16 @@
         (let lp ((i 0))
           (when (##fx< i half)
             (let* ((ti (##fx+ tbase i))
-                   (c  (##f64vector-ref cos-t ti))
-                   (s  (##f64vector-ref sin-t ti))
-                   (x0 (##f32vector-ref x (##fx+ x-off i)))
-                   (x1 (##f32vector-ref x (##fx+ (##fx+ x-off half) i))))
-              (##f32vector-set! out (##fx+ out-off i) (##fl- (##fl* x0 c) (##fl* x1 s)))
-              (##f32vector-set! out (##fx+ (##fx+ out-off half) i) (##fl+ (##fl* x0 s) (##fl* x1 c))))
+                   (p0 (##fx+ x-off i))
+                   (p1 (##fx+ p0 half))
+                   (x0 (##f32vector-ref x p0))
+                   (x1 (##f32vector-ref x p1)))
+              (##f32vector-set! out (##fx+ out-off i)
+                (##fl- (##fl* x0 (##f64vector-ref cos-t ti))
+                       (##fl* x1 (##f64vector-ref sin-t ti))))
+              (##f32vector-set! out (##fx+ (##fx+ out-off half) i)
+                (##fl+ (##fl* x0 (##f64vector-ref sin-t ti))
+                       (##fl* x1 (##f64vector-ref cos-t ti)))))
             (lp (##fx+ i 1)))))
       (let ((inv  (##vector-ref entry 2))
             (fpos (exact->inexact pos)))
@@ -344,6 +456,7 @@
 (def (rope-neox-multi-head-f32! (x : :f32vector) (base-off : :fixnum)
                                 (n-heads : :fixnum) (head-dim : :fixnum)
                                 (pos : :fixnum) (theta : :flonum := 10000.0)) => :void
+  (declare (not safe))
   (let* ((half  (##fxarithmetic-shift-right head-dim 1))
          (entry (%rope-get-entry half theta)))
     (if (and (##fx>= pos 0) (##fx< pos +rope-trig-cache-max-pos+))
@@ -356,14 +469,16 @@
             (let lp ((i 0))
               (when (##fx< i half)
                 (let* ((ti (##fx+ tbase i))
-                       (c  (##f64vector-ref cos-t ti))
-                       (s  (##f64vector-ref sin-t ti))
                        (p0 (##fx+ ho i))
                        (p1 (##fx+ p0 half))
                        (x0 (##f32vector-ref x p0))
                        (x1 (##f32vector-ref x p1)))
-                  (##f32vector-set! x p0 (##fl- (##fl* x0 c) (##fl* x1 s)))
-                  (##f32vector-set! x p1 (##fl+ (##fl* x0 s) (##fl* x1 c))))
+                  (##f32vector-set! x p0
+                    (##fl- (##fl* x0 (##f64vector-ref cos-t ti))
+                           (##fl* x1 (##f64vector-ref sin-t ti))))
+                  (##f32vector-set! x p1
+                    (##fl+ (##fl* x0 (##f64vector-ref sin-t ti))
+                           (##fl* x1 (##f64vector-ref cos-t ti)))))
                 (lp (##fx+ i 1))))
             (hlp (##fx+ h 1) (##fx+ ho head-dim)))))
       (let ((inv  (##vector-ref entry 2))
@@ -391,6 +506,7 @@
 (def (%matvec-rows-offset-f32! (w : :f32vector) (w-off : :fixnum)
                                (x : :f32vector) (out : :f32vector)
                                (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)) => :void
+  (declare (not safe))
   (let ((accv (make-f64vector 1 0.0))
         (c4   (##fxand cols -4)))
     (let rlp ((r row-lo))
