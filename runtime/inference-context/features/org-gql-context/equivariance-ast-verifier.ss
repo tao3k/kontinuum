@@ -136,22 +136,79 @@
                (else (lp (cdr xs))))))
     #t #f))
 
+(def (%is-inline-org-template-string-append? form) => :boolean
+  (and (pair? form)
+       (eq? (car form) 'string-append)
+       (let ((markers 0))
+         (for-each
+           (lambda (arg)
+             (when (string? arg)
+               (when (or (string-prefix? ":PROPERTIES:" arg)
+                         (string-prefix? "#+title:" arg)
+                         (string-prefix? "#+TODO:" arg)
+                         (string-prefix? "#+BEGIN_SRC" arg)
+                         (string-prefix? "#+begin_src" arg)
+                         (string-prefix? ":CONTRACT_ID:" arg))
+                 (set! markers (fx+ markers 1)))))
+           (cdr form))
+         (fx>= markers 3))))
+
+(def (%is-string-typo-bandage-call? form) => :boolean
+  (and (pair? form)
+       (symbol? (car form))
+       (let ((nm (string-downcase (symbol->string (car form)))))
+         (or (string=? nm "%replace-substr")
+             (string=? nm "string-subst")
+             (string=? nm "gql-str-prefix-ci?")))
+       (let lp ((args (cdr form)))
+         (and (pair? args)
+              (or (and (string? (car args))
+                       (member (car args)
+                               '("{id '" ", value '" ", text '" ", new_value '"
+                                 "#+BEGIN_SRC_gql" "#+BEGIN_SRC gqldialect"
+                                 "'});'}" "'});'})")))
+                  (lp (cdr args)))))))
+
+(def (%is-benchmark-modality-leak-literal? form (source-label : :string)) => :boolean
+  (and (let ((low (string-downcase source-label)))
+         ;; Enforce strictly inside core `org-gql-context/` modules (adapters live outside core!)
+         (let scan ((i 0) (n (string-length low)))
+           (and (fx<= (fx+ i 15) n)
+                (or (string=? (substring low i (fx+ i 15)) "org-gql-context")
+                    (scan (fx+ i 1) n)))))
+       (or (and (string? form)
+                (member form '("AXTREE=" "RootWebArea" "trajectory_meta")))
+           (and (symbol? form)
+                (memq form '(has-lmev2-trajs? ics-blind-memory-state-has-lmev2-trajs?))))))
+
 ;;; Walks an arbitrary Scheme S-expression AST (`form`) and returns a list of
 ;;; structural anti-hardcoding violations (`'()` when clean):
 ;;;   - `RAW_ORG_DISPLAY`: raw `(display "* ...")` / `(display "#+...")`
+;;;   - `INLINE_ORG_TEMPLATE_STRING_APPEND`: duplicated `.org` templates via
+;;;     `(string-append ...)` instead of on-disk `.org` SSOT files (`Theorem 152b`)
 ;;;   - `CORE_HARDCODED_PROMPT_LITERAL`: hardcoded `>= 120`-char NL prompt prose
 ;;;     embedded directly in core `make-org-section-spec body:` instead of `$LAB`
 ;;;     declarative Org templates (`Theorem 139`)
+;;;   - `STRING_TYPO_BANDAGE_TABLE`: reactive string-patch literals for specific
+;;;     LLM syntax typos instead of `parse-gql` Tier-3 AST self-repair (`Theorem 152c`)
+;;;   - `BENCHMARK_MODALITY_COUPLED_CORE`: dataset/ARIA-specific modality hooks
+;;;     inside core `org-gql-context/` modules (`Theorem 152c`)
 ;;;   - `MULTI_BRANCH_NL_PHRASE_TABLE`: `or`/`cond` branching on `>= 3`
 ;;;     multi-word natural-language substring literals!
 (def (ics-audit-scheme-sexpr-anti-hardcoding form (source-label : :string := "<sexpr>")) => :list
   (let ((viols '()))
     (def (walk x)
+      (when (%is-benchmark-modality-leak-literal? x source-label)
+        (set! viols (cons (string-append "BENCHMARK_MODALITY_COUPLED_CORE: " source-label) viols)))
       (when (pair? x)
         (when (%is-raw-org-display-form? x)
           (set! viols (cons (string-append "RAW_ORG_DISPLAY: " source-label) viols)))
+        (when (%is-inline-org-template-string-append? x)
+          (set! viols (cons (string-append "INLINE_ORG_TEMPLATE_STRING_APPEND: " source-label) viols)))
         (when (%is-core-hardcoded-prompt-literal? x)
           (set! viols (cons (string-append "CORE_HARDCODED_PROMPT_LITERAL: " source-label) viols)))
+        (when (%is-string-typo-bandage-call? x)
+          (set! viols (cons (string-append "STRING_TYPO_BANDAGE_TABLE: " source-label) viols)))
         (when (memq (car x) '(or cond))
           (let ((nl-branches
                  (let lp ((bs (cdr x)) (k 0))

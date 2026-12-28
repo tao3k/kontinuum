@@ -3,24 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-eval
-;;;
-;;; General-Purpose Org-Babel ISO GQL `EVAL` Runtime (`Theorems 127-129`):
-;;;   Foundational Org-Babel evaluation capability shared across ALL inference-context
-;;;   consumers (reasoning traces, epistemic memory, workflows, and graph evolution):
-;;;   - Enforces strict Paragraph-Mutation Separation (`Theorem 127a`):
-;;;     natural-language Org paragraphs remain pure context prose and NEVER mutate state.
-;;;   - Evaluates ONLY contract-admitted Org-Babel `#+BEGIN_SRC gql` blocks
-;;;     (`:eval` not `no`/`never`, `SCC = 0` via `org-babel-graph.ss`, tenant-isolated)
-;;;     strictly through OpenGQL 1.9.0 ISO/IEC 39075:2024 `parse-gql` CST/AST events:
-;;;       1. `INSERT (:Entity {id: '...', value: '...'})` -> active fact
-;;;       2. `INSERT (:Quote {id: '...', text: '...'})`   -> verbatim quote
-;;;       3. `INSERT (:Entity {id: 'u'})-[:CASCADES_TO {new_value: 'v'}]->(:Entity {id: 'd'})`
-;;;          or `(:Entity {id: 'd'})-[:DEPENDS_ON]->(:Entity {id: 'u'})` -> causal edge/rule
-;;;       4. `MATCH (n:Entity {id: '...'}) SET n.value = '...'` -> belief revision change
-;;;       5. `MATCH (s:Entity {id: '...'}) [DETACH] DELETE s`   -> AGM first-class tombstone
-;;;   - Materializes deterministic Org-Babel `#+RESULTS: <name>` drawers (`Theorem 128`)
-;;;     with `secretLeaks = 0`, enabling lossless L2 source-body folding via
-;;;     `org-babel-gql-compress-core.ss` and `O(blast_radius)` EMUU-KV invalidation.
+;;; General-Purpose Org-Babel ISO GQL `EVAL` Runtime (`Theorems 127-129, 135-137, 149-150`).
+;;; Paragraph-mutation separated, OpenGQL 1.9.0 CST/AST backed, `#+RESULTS:` native.
 
 (import (only-in :clan/poo/object .def .ref)
         (only-in :std/list/list filter)
@@ -225,6 +209,8 @@
         ;; Binding maps from `MATCH (v:AnyLabel {prop: '...'})` & `WHERE v.prop = '...'`
         (var->id     (make-hash-table))
         (var->val    (make-hash-table))
+        (last-mid    #f)
+        (last-mval   "")
         (ctx         #f) ;; 'insert-node | 'insert-edge | 'match-node | 'set-item | 'delete-item
         (in-where?   #f)
         (w-var       #f)
@@ -248,17 +234,19 @@
         (set-prop    #f)
         (set-val     #f))
     (def (bind-matched-props! vname props)
-      (when (and (string? vname) (pair? props))
+      (when (pair? props)
         (let-values (((eid val _q) (ics-ontology-resolve-node-props ont props)))
-          (let ((canon-from-val (%resolve-val->canonical-key val value->key-ht)))
-            (when (string? val) (hash-put! var->val vname (string-trim val)))
-            (cond
-              ((string? canon-from-val)
-               (hash-put! var->id vname canon-from-val))
-              ((string? eid)
-               (hash-put! var->id vname (%norm-id eid)))
-              ((string? val)
-               (hash-put! var->id vname (%norm-id val))))))))
+          (let* ((canon-from-val (%resolve-val->canonical-key val value->key-ht))
+                 (resolved-id (cond ((string? canon-from-val) canon-from-val)
+                                    ((string? eid) (%norm-id eid))
+                                    ((string? val) (%norm-id val))
+                                    (else #f))))
+            (when (string? val)
+              (set! last-mval (string-trim val))
+              (when (string? vname) (hash-put! var->val vname (string-trim val))))
+            (when (string? resolved-id)
+              (set! last-mid resolved-id)
+              (when (string? vname) (hash-put! var->id vname resolved-id)))))))
     (def (record-node-fact! lbl props)
       (let ((nrole (ics-ontology-resolve-node-role ont lbl)))
         (let-values (((eid val qtxt) (ics-ontology-resolve-node-props ont props)))
@@ -367,7 +355,7 @@
                       (set! ctx #f)))
                    ((SetPropertyItem)
                     (when (eq? ctx 'set-item)
-                      (let ((eid (and (string? set-var) (hash-ref var->id set-var #f))))
+                      (let ((eid (or (and (string? set-var) (hash-ref var->id set-var #f)) last-mid)))
                         (when (and (string? eid) (string? set-val)
                                    (fx>= (string-length eid) 2)
                                    (fx>= (string-length (string-trim set-val)) 1))
@@ -377,8 +365,8 @@
                       (set! ctx #f)))
                    ((DeleteItem)
                     (when (eq? ctx 'delete-item)
-                      (let ((eid (and (string? cur-var) (hash-ref var->id cur-var #f)))
-                            (dv  (or (and (string? cur-var) (hash-ref var->val cur-var #f)) "")))
+                      (let ((eid (or (and (string? cur-var) (hash-ref var->id cur-var #f)) last-mid))
+                            (dv  (or (and (string? cur-var) (hash-ref var->val cur-var #f)) last-mval)))
                         (when (and (string? eid) (fx>= (string-length eid) 2))
                           (set! dels (cons (list eid dv ts sid) dels))))
                       (set! ctx #f)))
@@ -460,11 +448,6 @@
 ;; 3. Contract-Admitted Org-Babel Document Evaluator (`Theorems 127-128, 135-137`)
 ;; ============================================================================
 
-;;; Evaluates ALL contract-admitted `#+BEGIN_SRC gql` Org-Babel blocks inside an
-;;; Org document string (auto-loading any inline `#+BEGIN_SRC scheme :org-ontology`
-;;; contract extensions in the same document, ignoring pure natural-language
-;;; paragraphs and `:eval no` passive blocks, enforcing `SCC = 0`).
-;;; Returns `(values facts deps rules changes deletions quotes diags eval-blocks-count)`.
 (def (ics-org-babel-eval-gql-blocks
        (org-text : :string)
        (ts : :integer)
@@ -555,6 +538,18 @@
 ;; 4. Native Org-Babel `#+RESULTS:` Drawer Materializer (`Theorem 128`)
 ;; ============================================================================
 
+(def (%sanitize-table-cell (s : :string)) => :string
+  (let* ((n (string-length s)) (os (open-output-string)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (let ((ch (string-ref s i)))
+          (cond ((char=? ch #\return) (void))
+                ((char=? ch #\newline) (display " ; " os))
+                ((char=? ch #\|) (display "/" os))
+                (else (write-char ch os))))
+        (lp (fx+ i 1))))
+    (get-output-string os)))
+
 (def (%format-results-table-body (rows : :list)) => :string
   (string-join
     (append
@@ -563,7 +558,14 @@
       (if (null? rows)
         (list "| OK | - | no-delta | - |")
         (map (lambda (r)
-               (string-join (list "" (car r) (cadr r) (caddr r) (cadddr r) "") " | "))
+               (string-join
+                 (list ""
+                       (%sanitize-table-cell (car r))
+                       (%sanitize-table-cell (cadr r))
+                       (%sanitize-table-cell (caddr r))
+                       (%sanitize-table-cell (cadddr r))
+                       "")
+                 " | "))
              rows)))
     "\n"))
 
@@ -623,21 +625,26 @@
        org-doc)
       (blk
        ;; `BabelEvalResultPatchKind::Insert` / `Replace` via parser-verified `orgize` AST edit!
-       (org-apply-edit org-doc (org-edit-upsert-babel-results block-name body-txt)))
+       (with-catch
+         (lambda (_e)
+           (string-append (string-trim org-doc) "\n\n" (ics-org-babel-render-results-drawer block-name rows)))
+         (lambda ()
+           (org-apply-edit org-doc (org-edit-upsert-babel-results block-name body-txt)))))
       (else
-       (org-apply-edit
-         org-doc
-         (org-edit-append-section
-           (make-org-section-spec 1 (string-append "Eval Results: " block-name)
-             properties: (list (cons "ID" (string-append "babel_results_" block-name)))
-             body: (ics-org-babel-render-results-drawer block-name rows))))))))
+       (with-catch
+         (lambda (_e)
+           (string-append (string-trim org-doc) "\n\n" (ics-org-babel-render-results-drawer block-name rows)))
+         (lambda ()
+           (org-apply-edit
+             org-doc
+             (org-edit-append-section
+               (make-org-section-spec 1 (string-append "Eval Results: " block-name)
+                 properties: (list (cons "ID" (string-append "babel_results_" block-name)))
+                 body: (ics-org-babel-render-results-drawer block-name rows))))))))))
 
-;;; Model-Driven Org-Babel `MATCH ... RETURN` Unfold Evaluator (`Theorem 137a`):
-;;; Extracts contract-admitted `#+BEGIN_SRC gql :eval yes` `MATCH ... RETURN`
-;;; queries from `org-doc`, unfolds matching non-tombstoned active-tenant nodes
-;;; from `dred-records` + `dep-edges`, and materializes the unfolded table into
-;;; `#+RESULTS:` via `orgize`'s `org-edit-upsert-babel-results` AST edit!
-;;; Returns `(values org-with-results unfold-receipt)`.
+;;; Model-Driven Org-Babel `MATCH ... RETURN` Unfold Evaluator (`Theorem 137a`).
+;;; Optional `attach-results?: #f` skips premature unbounded table formatting
+;;; when the caller (`epistemic-dred-unfold-bridge`) packs rows to budget first!
 (def (ics-org-babel-eval-gql-match-unfold
        (org-doc : :string)
        (dred-records : :list)
@@ -645,7 +652,8 @@
        (dep-edges : :list)
        block-name:        (bname : :string := "gql_match_unfold")
        active-tenant:     (tenant : :string := "tenant_primary")
-       ontology-contract: (ont-opt : :t := #f))
+       ontology-contract: (ont-opt : :t := #f)
+       attach-results?:   (attach? : :boolean := #t))
   (let* ((base-ont (if (ics-gql-ontology-contract? ont-opt) ont-opt (ics-make-default-open-ontology-contract)))
          (eff-ont  (ics-parse-org-ontology-contract org-doc base: base-ont))
          (doc      (with-catch (lambda (_e) #f)
@@ -675,23 +683,12 @@
               (ics-org-babel-split-gql-statements (or (.ref sb 'raw-body) "")))))
         (or (.ref doc 'src-blocks) '())))
     (let* ((rec     (make-ics-gql-match-unfold-receipt rows (reverse u-ids) tomb-b for-b diags))
-           (out-doc (ics-org-babel-attach-results-to-org org-doc bname rows)))
+           (out-doc (if attach?
+                      (ics-org-babel-attach-results-to-org org-doc bname rows)
+                      org-doc)))
       (values out-doc rec))))
 
-;; ============================================================================
-;; 5. Bitemporal Same-Session Causal Change & Premature-Rule Filter (`Theorem 133a`)
-;; ============================================================================
-
-;;; Filters raw chronological `(base-facts chgs rules)` strictly by algebraic
-;;; bitemporal causality (`Theorem 133a`, zero NL hardcoding):
-;;;   1. A `SET` candidate `(e, v_new, _, ts_c, sid_c)` activates `changed(e)`
-;;;      ONLY if `e` already held a prior distinct value `v_old != v_new` in
-;;;      `chron-facts` (preventing same-value no-op `SET` or uninitialized
-;;;      same-session rule-target `SET` from prematurely firing cascades).
-;;;   2. For any conditional rule `(src dst new_value)` whose `src` is NOT in
-;;;      `active-chg-names`, if `dst` already has a distinct base value `v0 != nv`,
-;;;      any base fact `(dst, v)` matching `nv` is isolated as a premature
-;;;      future-rule consequence until `changed(src)` genuinely fires.
+;;; Bitemporal Causal Change & Premature-Rule Filter (`Theorems 133a, 149b`):
 ;;; Returns `(values effective-facts active-chg-names)`.
 (def (ics-bitemporal-filter-materialized-deltas
        (chron-facts : :list)

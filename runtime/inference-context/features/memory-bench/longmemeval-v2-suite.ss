@@ -30,6 +30,8 @@
         (only-in :std/list/list filter find)
         (only-in :std/string/misc string-trim)
         (only-in :std/encoding/json read-json JSONReadOptions)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
+                 epistemic-memory-reader-template-org)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
                  make-iso-gql-edge-ast
                  iso-gql-edge-ast->insert-source)
@@ -584,17 +586,8 @@
 
 (def (lme-v2-reader-system-prompt (_domain : :string)) => :string
   (string-append
-    "You are an experienced epistemic colleague answering strictly from the provided "
-    "Org-Mode memory sections (workflow summaries, observed UI inventories, exact state diffs, "
-    "outcome notes, and closed-world premise verification receipts). "
-    "Respond in the same language as the Question. "
-    "CRITICAL FORMAT: Put ONLY your bare final answer (e.g., a single choice letter, True/False, "
-    "number, or exact short label/list) FIRST on Line 1 inside \\boxed{...} with NO preamble or "
-    "explanation inside the box, followed AFTER \\boxed{...} by at most 2 concise supporting sentences. "
-    "CRITICAL PREMISE-AWARENESS RULE: If the Question asks about a control, option, field, status, "
-    "or behavior that does NOT exist or is unsupported in the observed evidence for that environment "
-    "or workflow, put a concise 1-sentence explanation of the flawed or absent premise DIRECTLY "
-    "inside \\boxed{...} instead of a bare placeholder word."))
+    (epistemic-memory-reader-template-org)
+    "\n\nOUTPUT FORMAT: Put ONLY your bare final answer (e.g., a single choice letter, True/False, number, exact short label/list, or concise 1-sentence absent-premise explanation) FIRST on Line 1 inside \\boxed{...}, followed AFTER the box by at most 2 concise supporting sentences."))
 
 (def (lme-v2-reader-user-prompt
        (truncated-context : :string)

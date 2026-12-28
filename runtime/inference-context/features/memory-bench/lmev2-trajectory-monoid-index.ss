@@ -231,21 +231,25 @@
          (bits (/ (log (/ num den)) (log 2.0))))
     (max 1 (inexact->exact (floor (* 16.0 bits))))))
 
+;;; Theorem 151a: Build query Shannon-IDF table and select top-12 IN-CORPUS
+;;; (`df > 0`) highest-information routing probes (eliminating `df == 0` noise!).
 (def (%build-query-idf-table (st : ics-lmev2-monoid-store) (q-toks : :list) (ancs : :list))
   (let* ((n-docs (max 1 (length (ics-lmev2-monoid-store-leaves st))))
          (dfht   (ics-lmev2-monoid-store-df-table st))
          (idf-ht (make-hash-table))
-         (pairs  '()))
+         (in-corpus-pairs '()))
     (for-each
       (lambda (t)
         (unless (hash-key? idf-ht t)
-          (let ((w (%shannon-idf-weight n-docs (hash-ref dfht t 0))))
+          (let* ((df (hash-ref dfht t 0))
+                 (w  (%shannon-idf-weight n-docs df)))
             (hash-put! idf-ht t w)
-            (set! pairs (cons (cons t w) pairs)))))
+            (when (fx> df 0)
+              (set! in-corpus-pairs (cons (cons t w) in-corpus-pairs))))))
       (append ancs q-toks))
-    (let* ((sorted (c4-stable-sort pairs (lambda (a b) (fx> (cdr a) (cdr b)))))
+    (let* ((sorted (c4-stable-sort in-corpus-pairs (lambda (a b) (fx> (cdr a) (cdr b)))))
            (probes (let lp ((xs sorted) (k 0) (acc '()))
-                     (if (or (null? xs) (fx>= k 8)) (reverse acc)
+                     (if (or (null? xs) (fx>= k 12)) (reverse acc)
                          (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))))))
       (values idf-ht probes))))
 
@@ -484,19 +488,29 @@
                      (idx  (ics-lmev2-state-slice-state-index sl))
                      (env  (ics-lmev2-state-slice-environment sl))
                      (outc (ics-lmev2-state-slice-outcome sl))
-                     (app  (let lp ((xs (ics-lmev2-state-slice-appeared sl)) (k 0) (acc '()))
-                             (if (or (null? xs) (fx>= k 12)) (reverse acc)
-                                 (lp (cdr xs) (fx+ k 1) (cons (ics-lmev2-compact-aria-line (car xs) max-len: 80) acc)))))
-                     ;; Prioritize interactive W3C-ARIA controls (status-banner, checkbox-radio,
-                     ;; dropdown-option, toolbar-button, form-field, heading) in unfolded slices!
+                     (app  (let* ((post-app
+                                    (apply append
+                                           (map (lambda (d)
+                                                  (let ((ns (hash-ref sht (%slice-key tid (fx+ idx d)) #f)))
+                                                    (if (ics-lmev2-state-slice? ns)
+                                                      (filter (lambda (ln)
+                                                                (memq (ics-lmev2-line-control-role ln)
+                                                                      '(status-banner checkbox-radio dropdown-option heading)))
+                                                              (ics-lmev2-state-slice-appeared ns))
+                                                      '())))
+                                                '(1 2 3))))
+                                  (comb (append (ics-lmev2-state-slice-appeared sl) post-app)))
+                             (let lp ((xs comb) (k 0) (acc '()))
+                               (if (or (null? xs) (fx>= k 10)) (reverse acc)
+                                   (lp (cdr xs) (fx+ k 1) (cons (ics-lmev2-compact-aria-line (car xs) max-len: 76) acc))))))
                      (raw-ui (ics-lmev2-state-slice-ui-lines sl))
                      (pri-ui (append
-                               (filter (lambda (ln) (not (eq? (ics-lmev2-line-control-role ln) 'other))) raw-ui)
-                               (filter (lambda (ln) (eq? (ics-lmev2-line-control-role ln) 'other)) raw-ui)))
+                               (filter (lambda (ln) (memq (ics-lmev2-line-control-role ln) '(status-banner checkbox-radio dropdown-option toolbar-button form-field heading))) raw-ui)
+                               (filter (lambda (ln) (not (eq? (ics-lmev2-line-control-role ln) 'other))) raw-ui)))
                      (uis  (let lp ((xs pri-ui) (k 0) (acc '()))
-                             (if (or (null? xs) (fx>= k 32)) (reverse acc)
-                                 (lp (cdr xs) (fx+ k 1) (cons (ics-lmev2-compact-aria-line (car xs) max-len: 80) acc)))))
-                     (th   (%clip-str-budget (ics-lmev2-state-slice-thought sl) 110))
+                             (if (or (null? xs) (fx>= k 18)) (reverse acc)
+                                 (lp (cdr xs) (fx+ k 1) (cons (ics-lmev2-compact-aria-line (car xs) max-len: 72) acc)))))
+                     (th   (%clip-str-budget (ics-lmev2-state-slice-thought sl) 96))
                      (val  (string-append
                              "url=" (%clip-str-budget (ics-lmev2-state-slice-url sl) 72)
                              " act=" (%clip-str-budget (ics-lmev2-state-slice-action sl) 72)
@@ -619,33 +633,24 @@
                                     "wf_summaries_compact"
                                     "RETRIEVED WORKFLOW SUMMARIES"
                                     wf-txt 50 '()))))))
-                     ;; Core Reasoning Closed-World Premise-Refutation Verifier (`Theorem 122`)
-                     (obs-toks
-                      (let ((acc '()))
-                        (for-each
-                          (lambda (pr)
-                            (let ((sl (ics-monoid-leaf-payload (car pr))))
-                              (for-each (lambda (t) (set! acc (cons t acc)))
-                                        (epistemic-extract-multilingual-atoms (ics-lmev2-state-slice-goal sl) min-len: 3))
-                              (for-each (lambda (ln)
-                                          (for-each (lambda (t) (set! acc (cons t acc)))
-                                                    (epistemic-extract-multilingual-atoms ln min-len: 3)))
-                                        (ics-lmev2-state-slice-ui-lines sl))))
-                          chosen)
-                        acc))
-                     (cw-rec    (epistemic-verify-closed-world-premise
-                                  (list corpus-tag) ancs
-                                  (if (pair? chosen) (list corpus-tag) '())
-                                  obs-toks))
-                     (cw-secs   (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
-                                         (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
-                                  (list (make-ics-star-causal-section-input
-                                          "closed_world_premise_audit"
-                                          "CLOSED-WORLD PREMISE VERIFICATION"
-                                          (string-append "VERDICT: premise-refuted\nABSENT_QUERY_ATOMS_IN_OBSERVED_SCOPE: "
-                                                         (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
-                                          900 '()))
-                                  '()))
+                     ;; Theorem 122 + 151b: Corpus-wide closed-world check (`df == 0`)
+                     (dfht    (ics-lmev2-monoid-store-df-table st))
+                     (cw-reqs (filter (lambda (a)
+                                        (and (fx>= (string-length a) 3)
+                                             (not (let has-b? ((i 0))
+                                                    (and (fx< i (string-length a))
+                                                         (or (char=? (string-ref a i) #\{) (char=? (string-ref a i) #\}) (has-b? (fx+ i 1))))))))
+                                      ancs))
+                     (cw-obs  (filter (lambda (a) (fx> (hash-ref dfht a 0) 0)) cw-reqs))
+                     (cw-rec  (epistemic-verify-closed-world-premise (list corpus-tag) cw-reqs (if (fx> (hash-length dfht) 0) (list corpus-tag) '()) cw-obs))
+                     (cw-secs (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
+                                       (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
+                                (list (make-ics-star-causal-section-input
+                                        "closed_world_premise_audit" "CLOSED-WORLD PREMISE VERIFICATION"
+                                        (string-append "VERDICT: premise-refuted\nABSENT_QUERY_ATOMS_IN_ENTIRE_CORPUS: "
+                                                       (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
+                                        900 '()))
+                                '()))
                      ;; Exact Theorem 125 + 148 BPE Conservation with accurate drawer overhead
                      ;; (`~38` BPE/slice) so Stratum-2 slices get ~230-260 BPE each inside SWA!
                      (sec-hdr-bpe 38)
@@ -681,10 +686,10 @@
                                    (idx    (ics-lmev2-state-slice-state-index sl))
                                    (wt     (if (fx< sl-idx (length sl-weights)) (list-ref sl-weights sl-idx) 20))
                                    (per-sl-bpe (max 120 (fxquotient (fx* rem-bpe wt) 100)))
-                                   ;; Bounded Causal Post-Action Diff Horizon `[idx+1 .. idx+3]`
+                                   ;; Bounded Causal Post-Action Diff Horizon `[idx+1 .. idx+4]`
                                    (horizon-appeared
                                     (let lp-h ((step 1) (ha '()))
-                                      (if (fx> step 3)
+                                      (if (fx> step 4)
                                         (reverse ha)
                                         (let ((ns (hash-ref sht (%slice-key tid (fx+ idx step)) #f)))
                                           (if (ics-lmev2-state-slice? ns)
@@ -695,11 +700,10 @@
                                    (inv    (ics-lmev2-extract-observed-inventory
                                              all-ui '() max-per-role: 14 priority-terms: pri-terms))
                                    (ui     (ics-lmev2-select-control-group-lines all-ui q-ht anc-ht '() 28 idf-ht: idf-ht))
-                                   ;; Theorem 148a: Base 16/62/14/8% partition with slack redistribution
-                                   ;; into U, and IDF-ranked UI_CONTROLS_SNAPSHOT strictly FIRST!
+                                   ;; Theorem 148a: 16/54/22/8% partition (unused D/I/C slack spills to U)
                                    (c-cap  (max 34 (fxquotient (fx* per-sl-bpe 16) 100)))
-                                   (u-base (max 88 (fxquotient (fx* per-sl-bpe 62) 100)))
-                                   (d-cap  (max 24 (fxquotient (fx* per-sl-bpe 14) 100)))
+                                   (u-base (max 82 (fxquotient (fx* per-sl-bpe 54) 100)))
+                                   (d-cap  (max 36 (fxquotient (fx* per-sl-bpe 22) 100)))
                                    (i-cap  (max 18 (fxquotient (fx* per-sl-bpe 8) 100)))
                                    (c-raw  (string-append
                                              "GQL_HANDLE: id='" tid "#" (number->string idx) "' traj_id='" tid "'\n"

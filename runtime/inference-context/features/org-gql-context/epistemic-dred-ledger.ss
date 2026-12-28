@@ -39,7 +39,8 @@
                  epistemic-memory-gate-template-org)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
-                 epistemic-normalize-multilingual-key)
+                 epistemic-normalize-multilingual-key
+                 epistemic-estimate-calibrated-bpe-tokens)
         (only-in "../../causal-mvcc-ascent.ss"
                  ics-ascent-fact-dred-receipt?
                  ics-ascent-fact-dred-receipt-cascaded-atoms
@@ -52,6 +53,7 @@
                  epistemic-org-format-timestamp
                  epistemic-org-build-planning-pairs)
         (only-in "./gql-ast-contract-validator.ss"
+                 make-ics-gql-ast-diagnostic
                  ics-gql-ast-diagnostic-message
                  ics-gql-ast-diagnostic-caret-snippet)
         "./org-babel-gql-eval.ss"
@@ -114,11 +116,31 @@
 (def (%apply-org-appends (base-org : :string) (specs : :list)) => :string
   (if (null? specs)
     base-org
-    (let* ((ops (map org-edit-append-section specs))
-           (upd (org-apply-edits base-org ops
-                                 todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                 done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
-      (if (string? upd) upd (.ref upd 'output)))))
+    (with-catch
+      (lambda (_e)
+        ;; Rare `orgize` lexer fallback on untrusted raw user text (e.g. `https://..._...`
+        ;; in ShareGPT web-search filler): flatten newlines in untrusted spec bodies and retry `orgize` AST!
+        (let* ((safe-specs
+                (map (lambda (sp)
+                       (let ((b (.ref sp 'body)))
+                         (if (string? b)
+                           (make-org-section-spec
+                             (.ref sp 'level) (.ref sp 'title)
+                             properties: (or (.ref sp 'properties) '())
+                             body: (string-append "#+BEGIN_EXAMPLE\n" b "\n#+END_EXAMPLE"))
+                           sp)))
+                     specs))
+               (ops (map org-edit-append-section safe-specs))
+               (upd (org-apply-edits base-org ops
+                                     todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                     done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+          (if (string? upd) upd (.ref upd 'output))))
+      (lambda ()
+        (let* ((ops (map org-edit-append-section specs))
+               (upd (org-apply-edits base-org ops
+                                     todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                     done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+          (if (string? upd) upd (.ref upd 'output)))))))
 
 ;; ============================================================================
 ;; 2. Mutable Blind Epistemic Store (Strictly Populated Via Model or Typed API)
@@ -136,6 +158,7 @@
    (epistemic-session-ids : :t)      ;; hash-table: sid -> #t (sessions producing >= 1 delta)
    (fact-dred-receipt     : :t)      ;; cached `ics-ascent-fact-dred-receipt`
    (version-receipt       : :t)      ;; cached `ics-ascent-bitemporal-version-receipt`
+   (active-change-names   : :list)   ;; cached `Theorem 150a` active changed root names
    (babel-eval-docs       : :list)   ;; chronological `(list sid block-name org-with-results)`
    (max-valid-ts          : :integer)
    (ingest-llm-calls      : :fixnum))
@@ -144,16 +167,24 @@
 (def (make-fresh-blind-dred-store) => ics-blind-dred-store
   (make-ics-blind-dred-store
     '() '() '() '() '() '()
-    (make-hash-table) (make-hash-table) (make-hash-table) #f #f '() 0 0))
+    (make-hash-table) (make-hash-table) (make-hash-table) #f #f '() '() 0 0))
 
 ;; ============================================================================
 ;; 3. Declarative Org-Template Ingest Prompt via `orgize` (`0` `display` Org!)
 ;; ============================================================================
 
+(def (%sanitize-org-turn-text (txt : :string)) => :string
+  (let ((n (string-length txt)) (os (open-output-string)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((c (string-ref txt i)))
+        (unless (char=? c #\return) (write-char c os))))
+    (get-output-string os)))
+
 (def (%clip-turn-for-ingest (txt : :string) (max-chars : :fixnum := 320)) => :string
-  (if (fx<= (string-length txt) max-chars)
-    txt
-    (string-append (substring txt 0 max-chars) "...")))
+  (let ((clean (%sanitize-org-turn-text txt)))
+    (if (fx<= (string-length clean) max-chars)
+      clean
+      (string-append (substring clean 0 max-chars) "..."))))
 
 ;;; Builds a compact Stratum-0 Org persistence-gate prompt strictly by
 ;;; instantiating `$LAB`'s declarative `epistemic-memory-gate-template-org`
@@ -225,14 +256,14 @@
            (map (lambda (k)
                   (let ((v (hash-ref val-ht k #f)))
                     (if (and (string? v) (fx> (string-length v) 0) (not (hash-key? tomb-ht k)))
-                      (string-append k " = " (%clip-turn-for-ingest v 64))
+                      (string-append k " [current: " (%clip-turn-for-ingest v 64) "]")
                       k)))
                 known))
          (specs
            (append
              (if (pair? known-desc)
                (list (make-org-section-spec
-                       1 "KNOWN ENTITIES"
+                       1 "KNOWN ENTITIES (reuse exact id ONLY for updates/deletes/edges; NEVER re-insert unchanged facts)"
                        properties: '(("ID" . "epistemic_known_entities")
                                      ("EMUU_STRATUM" . "1")
                                      ("C4_RANK" . "10"))
@@ -410,17 +441,42 @@
   (let ((t (string-trim raw)))
     (and (fx> (string-length t) 0) (char=? (string-ref t 0) #\{))))
 
-(def (%chunk-list (xs : :list) (chunk-size : :fixnum)) => :list
-  (if (or (null? xs) (fx<= chunk-size 0))
+;;; BPE-bounded session-level consolidation packer: keeps an entire normal
+;;; conversation session together in 1 cohesive consolidation pass (preventing
+;;; cross-chunk entity-ID fragmentation!) while splitting oversized filler
+;;; sessions strictly below `max-chunk-bpe` and `max-turns`.
+(def (%pack-turns-by-bpe (xs : :list) (max-turns : :fixnum) (max-bpe : :fixnum)) => :list
+  (if (or (null? xs) (fx<= max-turns 0))
     '()
-    (let lp ((rest xs) (cur '()) (k 0) (acc '()))
-      (cond
-        ((null? rest)
-         (reverse (if (pair? cur) (cons (reverse cur) acc) acc)))
-        ((fx>= k chunk-size)
-         (lp rest '() 0 (cons (reverse cur) acc)))
-        (else
-         (lp (cdr rest) (cons (car rest) cur) (fx+ k 1) acc))))))
+    (let lp ((rest xs) (cur '()) (k 0) (bpe 0) (acc '()))
+      (if (null? rest)
+        (reverse (if (pair? cur) (cons (reverse cur) acc) acc))
+        (let* ((t   (car rest))
+               (tb  (max 8 (epistemic-estimate-calibrated-bpe-tokens t))))
+          (if (and (pair? cur)
+                   (or (fx>= k max-turns)
+                       (fx> (fx+ bpe tb) max-bpe)))
+            (lp rest '() 0 0 (cons (reverse cur) acc))
+            (lp (cdr rest) (cons t cur) (fx+ k 1) (fx+ bpe tb) acc)))))))
+
+(def (%has-ci-marker? (hay : :string) (needle : :string)) => :boolean
+  (let* ((h (string-downcase hay)) (n (string-downcase needle))
+         (hl (string-length h)) (nl (string-length n)))
+    (if (fx= nl 0)
+      #t
+      (let lp ((i 0))
+        (cond ((fx> (fx+ i nl) hl) #f)
+              ((string=? (substring h i (fx+ i nl)) n) #t)
+              (else (lp (fx+ i 1))))))))
+
+(def (%looks-like-unparsed-babel-attempt? (s : :string)) => :boolean
+  (let ((tr (string-trim s)))
+    (and (fx> (string-length tr) 6)
+         (not (string-ci=? tr "NONE"))
+         (not (string-ci=? tr "NONE."))
+         (or (%has-ci-marker? tr "BEGIN_SRC")
+             (%has-ci-marker? tr "INSERT ")
+             (%has-ci-marker? tr "MATCH ")))))
 
 (def (%format-gql-repair-diagnostics (diags : :list)) => :string
   (string-join
@@ -441,7 +497,8 @@
        ingest-llm-fn:       (llm-fn : :t := #f)
        gate-llm-fn:         (gate-fn : :t := #f)
        ingest-template-org: (tmpl-org : :t := #f)
-       max-turns-per-chunk: (chunk-sz : :fixnum := 2))
+       max-turns-per-chunk: (chunk-sz : :fixnum := 12)
+       max-chunk-bpe:       (chunk-bpe : :fixnum := 1800))
   (let ((ts  (ics-memory-bench-session-valid-from-ts sess))
         (sid (ics-memory-bench-session-session-id sess)))
     (ics-blind-dred-store-max-valid-ts-set!
@@ -461,7 +518,7 @@
                        (reverse acc)
                        (let ((t (car ts)))
                          (lp (cdr ts) (if (string-ci=? (car t) "user") (cons (cdr t) acc) acc))))))
-                 (chunks (%chunk-list user-turns (max 1 chunk-sz))))
+                 (chunks (%pack-turns-by-bpe user-turns (max 1 chunk-sz) (max 256 chunk-bpe))))
             (for-each
               (lambda (chunk-turns)
                 (let* ((prompt (ics-blind-dred-build-ingest-prompt
@@ -484,56 +541,83 @@
                                 (if (string? raw1) raw1 s0))
                               s0)))
                       (ics-epistemic-ledger-apply-json! st final sid: sid ts: ts))
-                    ;; Org-Babel EVAL path (`Theorems 127-128`): evaluate `#+BEGIN_SRC gql :eval yes`
-                    ;; directly via `ics-blind-dred-eval-babel-document!` -> `#+RESULTS:`, with
-                    ;; bounded 1-step Tier-3 GQL AST repair (`Theorem 76`).
+                    ;; Org-Babel EVAL path (`Theorems 127-128, 152c`): evaluate `#+BEGIN_SRC gql`
+                    ;; strictly via `parse-gql` AST -> 4-Stratum Ascent DReD, escalating ANY
+                    ;; header or OpenGQL syntax diagnostics to bounded Tier-3 LLM Self-Repair
+                    ;; (`Theorem 76`, ZERO hardcoded string-typo patch tables!).
                     (let* ((pre-n (fx+ (length (ics-blind-dred-store-base-facts st))
                                        (length (ics-blind-dred-store-changed-entities st))
                                        (length (ics-blind-dred-store-tombstones st))
                                        (length (ics-blind-dred-store-verbatim-quotes st)))))
-                      (let-values (((_doc0 gql-diags n-ev0)
+                      (let-values (((_doc0 gql-diags0 n-ev0)
                                     (ics-blind-dred-eval-babel-document!
                                       st s0 block-name: (string-append "mem_eval_" sid) sid: sid ts: ts)))
-                        (let ((post-n (fx+ (length (ics-blind-dred-store-base-facts st))
+                        (let ((gql-diags gql-diags0)
+                              (post-n (fx+ (length (ics-blind-dred-store-base-facts st))
                                            (length (ics-blind-dred-store-changed-entities st))
                                            (length (ics-blind-dred-store-tombstones st))
                                            (length (ics-blind-dred-store-verbatim-quotes st)))))
-                          ;; Only fall back to legacy explicit-TODO parser when the Babel block had 0 DML mutations
+                          (when (and (fx= n-ev0 0) (%looks-like-unparsed-babel-attempt? s0))
+                            (set! gql-diags
+                              (cons (make-ics-gql-ast-diagnostic
+                                      "ORG-BABEL-HEADER-INVALID" 'parse-rejected 'invalid-header
+                                      "Expected exact Org-Babel block '#+NAME: mem_eval_delta' followed by '#+BEGIN_SRC gql' and '#+END_SRC' containing valid ISO/IEC 39075:2024 GQL DML."
+                                      0 'header (if (fx> (string-length s0) 80) (substring s0 0 80) s0)
+                                      '("#+BEGIN_SRC gql" "#+END_SRC")
+                                      (if (fx> (string-length s0) 120) (substring s0 0 120) s0))
+                                    gql-diags)))
+                          ;; Only fall back to legacy explicit-TODO parser when the Babel block had 0 DML mutations & 0 diagnostics
                           (when (and (fx= post-n pre-n) (null? gql-diags))
-                            (set! gql-diags (ics-epistemic-ledger-apply-org-gql! st s0 sid: sid ts: ts))))
-                        (when (pair? gql-diags)
-                          (let* ((diag-prompt
-                                   (string-append
-                                     prompt
-                                     "\nORG-CONTRACT ISO GQL AST REPAIR DIAGNOSTIC:\n"
-                                     (%format-gql-repair-diagnostics gql-diags)
-                                     "\nRe-emit ONLY the repaired Org-Babel block using valid ISO/IEC 39075:2024 GQL DML:\n"
-                                     "#+NAME: mem_eval_delta\n"
-                                     "#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\n"
-                                     "INSERT (:Entity {id: '<attr>', value: '<val>'});\n"
-                                     "INSERT (:Entity {id: '<dep>'})-[:DEPENDS_ON]->(:Entity {id: '<up>'});\n"
-                                     "INSERT (:Entity {id: '<dep>'})-[:DEPENDS_ON {on_change: '<future val>'}]->(:Entity {id: '<up>'});\n"
-                                     "MATCH (n:Entity {id: '<attr>'}) SET n.value = '<new_val>';\n"
-                                     "MATCH (s:Entity {id: '<attr>'}) DETACH DELETE s;\n"
-                                     "#+END_SRC\n"
-                                     "Prior output:\n" s0 "\nRepaired ORG_BABEL_GQL:\n"))
-                                 (raw1 (llm-fn diag-prompt)))
-                            (ics-blind-dred-store-ingest-llm-calls-set!
-                              st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
-                            (when (and (string? raw1) (not (%looks-like-json-reply? raw1)))
-                              (let-values (((_doc1 _d1 n-ev1)
-                                            (ics-blind-dred-eval-babel-document!
-                                              st raw1 block-name: (string-append "mem_eval_" sid "_repair") sid: sid ts: ts)))
-                                (when (fx= n-ev1 0)
-                                  (ics-epistemic-ledger-apply-org-gql! st raw1 sid: sid ts: ts)))))))))))
+                            (set! gql-diags (ics-epistemic-ledger-apply-org-gql! st s0 sid: sid ts: ts)))
+                          ;; Bounded 2-round Tier-3 Org-Contract AST Self-Repair (`Theorem 76c`)
+                          (let repair-lp ((round 0) (cur-diags gql-diags) (cur-raw s0))
+                            (when (and (pair? cur-diags) (fx< round 2))
+                              (let* ((diag-prompt
+                                       (string-append
+                                         prompt
+                                         "\nORG-CONTRACT ISO GQL AST REPAIR DIAGNOSTIC (round "
+                                         (number->string (fx+ round 1)) "/2):\n"
+                                         (%format-gql-repair-diagnostics cur-diags)
+                                         "\nRe-emit ONLY the repaired single Org-Babel block with exact header `#+BEGIN_SRC gql` and valid ISO/IEC 39075:2024 GQL DML (bind variable `n`/`s` in every `MATCH`, use `:` in every `{id: '...', value: '...'}`, double interior quotes `''`):\n"
+                                         "Prior output:\n" cur-raw "\nRepaired ORG_BABEL_GQL:\n"))
+                                     (raw1 (llm-fn diag-prompt))
+                                     (s1   (if (string? raw1) raw1 "")))
+                                (ics-blind-dred-store-ingest-llm-calls-set!
+                                  st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
+                                (when (and (fx> (string-length (string-trim s1)) 0)
+                                           (not (%looks-like-json-reply? s1)))
+                                  (let-values (((_doc1 d1 n-ev1)
+                                                (ics-blind-dred-eval-babel-document!
+                                                  st s1 block-name: (string-append "mem_eval_" sid "_repair_" (number->string round)) sid: sid ts: ts)))
+                                    (let ((next-diags
+                                           (if (and (fx= n-ev1 0) (%looks-like-unparsed-babel-attempt? s1))
+                                             (cons (make-ics-gql-ast-diagnostic
+                                                     "ORG-BABEL-HEADER-INVALID" 'parse-rejected 'invalid-header
+                                                     "Expected exact '#+BEGIN_SRC gql' ... '#+END_SRC' block."
+                                                     0 'header "#+BEGIN_SRC" '("#+BEGIN_SRC gql") "#+BEGIN_SRC gql")
+                                                   d1)
+                                             d1)))
+                                      (repair-lp (fx+ round 1) next-diags s1)))))))))))))
               chunks)))))))
+
+(def (%dedup-latest-rules (rules : :list)) => :list
+  (let ((seen (make-hash-table)) (out '()))
+    ;; Iterate newest-first (`reverse`) so the latest rule for `(src, dst)` wins cleanly!
+    (for-each
+      (lambda (r)
+        (let ((rk (string-append (car r) "\t" (cadr r))))
+          (unless (hash-key? seen rk)
+            (hash-put! seen rk #t)
+            (set! out (cons r out)))))
+      (reverse rules))
+    out))
 
 (def (ics-blind-dred-materialize! (st : ics-blind-dred-store))
   (let* ((chron-facts (reverse (ics-blind-dred-store-base-facts st)))
          (chgs        (reverse (ics-blind-dred-store-changed-entities st)))
          (tombs       (reverse (ics-blind-dred-store-tombstones st)))
          (deps        (reverse (ics-blind-dred-store-dep-edges st)))
-         (rules       (reverse (ics-blind-dred-store-cond-rules st)))
+         (rules       (%dedup-latest-rules (reverse (ics-blind-dred-store-cond-rules st))))
          (base-ht     (make-hash-table))
          (base-pairs  '())
          (ver-facts   '())
@@ -556,6 +640,7 @@
                          (max 999999999999 (ics-blind-dred-store-max-valid-ts st)))))
         (ics-blind-dred-store-fact-dred-receipt-set! st dred-rec)
         (ics-blind-dred-store-version-receipt-set! st ver-rec)
+        (ics-blind-dred-store-active-change-names-set! st chg-names)
         (values dred-rec ver-rec)))))
 
 ;; ============================================================================
@@ -583,5 +668,6 @@
       (ics-blind-dred-store-cond-rules st)
       (ics-blind-dred-store-verbatim-quotes st)
       (ics-blind-dred-store-max-valid-ts st)
+      active-changes: (ics-blind-dred-store-active-change-names st)
       memory-template-org: tmpl-org
       section-level: lvl)))

@@ -44,7 +44,7 @@
         (check (string? tpl) => #t)
         (check (and (string-contains tpl "context.epistemic.memory.ingest.v1") #t) => #t)
         (check (and (string-contains tpl "MATCH (n:Entity") #t) => #t)
-        (check (and (string-contains tpl "traj_id") #t) => #t))
+        (check (and (string-contains tpl "doc_id") #t) => #t))
       (let-values (((pol doc) (make-epistemic-memory-base-layers template-kind: 'unfold)))
         (check (not (not pol)) => #t)
         (check (not (not doc)) => #t))

@@ -363,10 +363,11 @@
               (write-char (string-ref s i) os)
               (lp (fx+ i 1)))))))))
 
-;;; Escapes unescaped interior apostrophes inside single-quoted GQL string literals
-;;; (e.g. `'Zefiro's Kitchen'` -> `'Zefiro''s Kitchen'`) when flanked by word chars,
-;;; preserving SQL/ISO-GQL doubled `''` escapes and all delimiter quotes cleanly.
-(def (%escape-interior-apostrophes (s : :string))
+;;; Converts C-style backslash-escaped single quotes `\'` and intra-word
+;;; apostrophes (`<alpha>'<alpha>`, e.g. `Zefiro's`, `l'homme`) inside
+;;; single-quoted GQL string literals into ISO SQL/GQL doubled `''` without
+;;; altering delimiter or closing quotes (ZERO syntax-typo bandage tables!).
+(def (%normalize-backslash-single-quotes (s : :string))
   (let ((n (string-length s))
         (os (open-output-string))
         (changed? #f))
@@ -383,18 +384,17 @@
             (in-sq?
              (cond
                ((and (char=? c #\\) (fx< (fx+ i 1) n))
-                (write-char c os) (write-char (string-ref s (fx+ i 1)) os)
-                (lp (fx+ i 2) #t #f))
+                (let ((nxt (string-ref s (fx+ i 1))))
+                  (if (char=? nxt #\')
+                    (begin (write-char #\' os) (write-char #\' os) (set! changed? #t) (lp (fx+ i 2) #t #f))
+                    (begin (write-char c os) (write-char nxt os) (lp (fx+ i 2) #t #f)))))
                ((and (char=? c #\') (fx< (fx+ i 1) n) (char=? (string-ref s (fx+ i 1)) #\'))
-                ;; Already doubled ISO GQL escape `''`
                 (write-char #\' os) (write-char #\' os)
                 (lp (fx+ i 2) #t #f))
                ((and (char=? c #\')
                      (fx> i 0) (fx< (fx+ i 1) n)
-                     (let ((prev (string-ref s (fx- i 1)))
-                           (next (string-ref s (fx+ i 1))))
-                       (and (or (char-alphabetic? prev) (char-numeric? prev))
-                            (char-alphabetic? next))))
+                     (char-alphabetic? (string-ref s (fx- i 1)))
+                     (char-alphabetic? (string-ref s (fx+ i 1))))
                 (write-char #\' os) (write-char #\' os)
                 (set! changed? #t)
                 (lp (fx+ i 1) #t #f))
@@ -411,7 +411,9 @@
             (else
              (write-char c os) (lp (fx+ i 1) #f #f))))))))
 
-;;; Tier-2 deterministic basic syntax auto-repair pipeline (never executes LLM).
+;;; Tier-2 deterministic standard ISO dialect auto-repair pipeline (never executes
+;;; LLM; ZERO reactive string-typo bandage tables — syntax errors escalate cleanly
+;;; to Tier-3 `parse-gql` AST Org-Contract Self-Repair!).
 (def (ics-gql-deterministic-auto-repair (raw : :string))
   (let* ((s0    (string-trim raw))
          (s1    (string-trim (gql-strip-code-fences s0)))
@@ -422,8 +424,8 @@
                     (begin (set! notes (append notes '(stripped-trailing-semicolon)))
                            (string-trim (substring s1 0 (fx- l 1))))
                     s1))))
-    (let-values (((s2b ch-apos?) (%escape-interior-apostrophes s2)))
-      (when ch-apos? (set! notes (append notes '(escaped-interior-apostrophe))))
+    (let-values (((s2b ch-bsq?) (%normalize-backslash-single-quotes s2)))
+      (when ch-bsq? (set! notes (append notes '(normalized-backslash-single-quote))))
       (let-values (((s3 ch-prop?) (%normalize-bracket-props s2b)))
         (when ch-prop? (set! notes (append notes '(normalized-iso-dotted-property))))
         (let-values (((s4 ch-hop?) (%normalize-cypher-hops s3)))

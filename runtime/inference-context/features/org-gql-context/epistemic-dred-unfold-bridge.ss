@@ -24,7 +24,8 @@
                  org-apply-edits)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
-                 epistemic-estimate-calibrated-bpe-tokens)
+                 epistemic-estimate-calibrated-bpe-tokens
+                 epistemic-truncate-to-calibrated-bpe)
         (only-in "../../causal-mvcc-ascent.ss"
                  ics-ascent-fact-dred-receipt?
                  ics-ascent-fact-dred-receipt-active-atoms
@@ -69,11 +70,54 @@
   transparent: #t
   final: #t)
 
-(def (%apply-org-section-append (base-org : :string) (spec : :t)) => :string
-  (let ((upd (org-apply-edits base-org (list (org-edit-append-section spec))
-                              todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                              done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
-    (if (string? upd) upd (.ref upd 'output))))
+(def (%find-substr (hay : :string) (needle : :string))
+  (let ((hn (string-length hay)) (nn (string-length needle)))
+    (if (fx= nn 0) 0
+        (let lp ((i 0))
+          (cond ((fx> (fx+ i nn) hn) #f)
+                ((string=? (substring hay i (fx+ i nn)) needle) i)
+                (else (lp (fx+ i 1))))))))
+
+(def (%replace-once (hay : :string) (needle : :string) (rep : :string)) => :string
+  (let ((idx (%find-substr hay needle)))
+    (if (not idx)
+      hay
+      (string-append
+        (substring hay 0 idx)
+        rep
+        (substring hay (fx+ idx (string-length needle)) (string-length hay))))))
+
+(def (%apply-org-section-append
+       (base-org : :string)
+       (lvl : :fixnum)
+       (ttl : :string)
+       (props : :list)
+       (body : :string)) => :string
+  (let* ((spec (make-org-section-spec lvl ttl properties: props body: body))
+         (render-spec-safe
+          (lambda ()
+            ;; Render heading & :PROPERTIES: strictly via `orgize` using an ASCII
+            ;; placeholder body, then substitute verbatim UTF-8 body cleanly.
+            (let* ((marker "__ORGIZE_UTF8_BODY_SLOT__")
+                   (shell  (make-org-section-spec lvl ttl properties: props body: marker))
+                   (s      (org-apply-edits "" (list (org-edit-append-section shell))
+                                            todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                            done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE")))
+                   (txt    (if (string? s) s (.ref s 'output))))
+              (%replace-once txt marker body)))))
+    (with-catch
+      (lambda (_e)
+        (let* ((sec-txt (render-spec-safe))
+               (n       (string-length base-org))
+               (sep     (if (and (fx> n 0) (char=? (string-ref base-org (fx- n 1)) #\newline))
+                          ""
+                          "\n")))
+          (string-append base-org sep sec-txt)))
+      (lambda ()
+        (let ((upd (org-apply-edits base-org (list (org-edit-append-section spec))
+                                    todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                    done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+          (if (string? upd) upd (.ref upd 'output)))))))
 
 ;;; Converts the materialized 4-Stratum Ascent DReD store into canonical
 ;;; 5-tuple unfold records `(list status key value origin tenant)` + tombstone list.
@@ -123,16 +167,32 @@
             tombs
             (ics-blind-dred-store-dep-edges st))))
 
+;;; Non-Vacuous Budget-Conserving Row Packer (`Theorem 151c`):
+;;; Never silently drops an oversized matched row to `()`; whenever `remaining >= 48`,
+;;; truncates the row's payload (`caddr r`) cleanly to fit strictly within `budget`.
 (def (%pack-rows-within-budget (rows : :list) (budget : :fixnum))
   (let lp ((xs rows) (used 0) (acc '()))
     (if (null? xs)
       (values (reverse acc) used)
       (let* ((r    (car xs))
              (line (string-join (map (lambda (x) (if (string? x) x "")) r) " | "))
-             (cost (max 1 (epistemic-estimate-calibrated-bpe-tokens line))))
-        (if (fx<= (fx+ used cost) budget)
-          (lp (cdr xs) (fx+ used cost) (cons r acc))
-          (lp (cdr xs) used acc))))))
+             (cost (max 1 (epistemic-estimate-calibrated-bpe-tokens line)))
+             (rem  (fx- budget used)))
+        (cond
+          ((fx<= (fx+ used cost) budget)
+           (lp (cdr xs) (fx+ used cost) (cons r acc)))
+          ((and (fx>= rem 48) (fx>= (length r) 4) (string? (caddr r)))
+           (let* ((meta-cost (max 8 (epistemic-estimate-calibrated-bpe-tokens
+                                      (string-append (car r) " | " (cadr r) " | " (cadddr r)))))
+                  (val-cap   (max 24 (fx- rem meta-cost))))
+             (let-values (((clipped _rb _fb)
+                           (epistemic-truncate-to-calibrated-bpe (caddr r) val-cap)))
+               (let* ((nr    (list (car r) (cadr r) clipped (cadddr r)))
+                      (nline (string-join nr " | "))
+                      (ncost (min rem (max 1 (epistemic-estimate-calibrated-bpe-tokens nline)))))
+                 (lp (cdr xs) (fx+ used ncost) (cons nr acc))))))
+          (else
+           (lp (cdr xs) used acc)))))))
 
 ;;; Generic prefix-conserving Stratum-2 GQL `MATCH ... RETURN` unfold engine
 ;;; over ANY canonical 5-tuple record stream (DReD stores, LME-V2 trajectory
@@ -154,20 +214,23 @@
                     query-org records tombs dep-edges
                     block-name: bname
                     active-tenant: tenant
-                    ontology-contract: ont-opt)))
+                    ontology-contract: ont-opt
+                    attach-results?: #f)))
       (let-values (((bounded-rows used-toks)
                     (%pack-rows-within-budget
                       (ics-gql-match-unfold-receipt-matched-rows mrec)
                       budget)))
         (let* ((bounded-doc (ics-org-babel-attach-results-to-org query-org bname bounded-rows))
-               (sec-spec    (make-org-section-spec
-                              1 (string-append "GQL MATCH Unfold Results (" bname ")")
-                              properties: `(("ID" . ,(string-append "stratum2_unfold_" bname))
-                                            ("EMUU_STRATUM" . "2")
-                                            ("TENANT_DOMAIN" . ,tenant)
-                                            ("UNFOLD_TOKENS" . ,(number->string used-toks)))
-                              body: (string-trim bounded-doc)))
-               (updated-org (%apply-org-section-append base-context-org sec-spec))
+               (closure-hdr (string-append
+                              "UNFOLD_COMPLETE (FINAL TURN — DO NOT EMIT ANOTHER GQL BLOCK):\n"
+                              "Use the unfolded L1/L2 evidence below together with the context above to output ONLY your final grounded answer now.\n\n"))
+               (sec-ttl     (string-append "GQL MATCH Unfold Results (" bname ")"))
+               (sec-props   `(("ID" . ,(string-append "stratum2_unfold_" bname))
+                              ("EMUU_STRATUM" . "2")
+                              ("TENANT_DOMAIN" . ,tenant)
+                              ("UNFOLD_TOKENS" . ,(number->string used-toks))))
+               (sec-body    (string-append closure-hdr (string-trim bounded-doc)))
+               (updated-org (%apply-org-section-append base-context-org 1 sec-ttl sec-props sec-body))
                (pfx-after   (if (fx>= (string-length updated-org) pfx-len)
                               (substring updated-org 0 pfx-len)
                               ""))

@@ -123,26 +123,45 @@
           (write-char c os))))
     (get-output-string os)))
 
-(def (%render-gql-relations-block (deps : :list) (rules : :list)) => :string
+;;; Renders the evaluated ISO GQL causal graph (`Theorem 150c`, Strict Latent
+;;; Causal Rule Isolation): emits `CASCADES_TO {new_value: '...'}` ONLY when
+;;; upstream `src` is ALREADY in `active-chg-ht` (i.e. the cascade has actually
+;;; fired!). Unactivated latent rules emit ONLY passive structural `DEPENDS_ON`
+;;; edges so future replacement values NEVER leak into `BEFORE` active state!
+(def (%render-gql-relations-block (deps : :list) (rules : :list) (active-chg-ht : :t)) => :string
   (let ((lines (list "#+NAME: epistemic_babel_eval"
                      "#+BEGIN_SRC gql :slot relations :dialect iso-39075 :eval yes :results drawer"
-                     "-- Evaluated ISO GQL causal graph & state evolution (4-Stratum Ascent DReD):")))
+                     "-- Evaluated ISO GQL causal graph & state evolution (4-Stratum Ascent DReD):"))
+        (emitted-dep (make-hash-table)))
     (for-each
       (lambda (d)
-        (set! lines
-          (append lines
-                  (list (string-append
-                          "INSERT (:Entity {id: '" (%sanitize-gql-str (cdr d))
-                          "'})-[:DEPENDS_ON]->(:Entity {id: '" (%sanitize-gql-str (car d)) "'});")))))
+        (let ((dk (string-append (cdr d) "\t" (car d))))
+          (unless (hash-key? emitted-dep dk)
+            (hash-put! emitted-dep dk #t)
+            (set! lines
+              (append lines
+                      (list (string-append
+                              "INSERT (:Entity {id: '" (%sanitize-gql-str (cdr d))
+                              "'})-[:DEPENDS_ON]->(:Entity {id: '" (%sanitize-gql-str (car d)) "'});")))))))
       deps)
     (for-each
       (lambda (r)
-        (set! lines
-          (append lines
-                  (list (string-append
-                          "INSERT (:Entity {id: '" (%sanitize-gql-str (car r))
-                          "'})-[:CASCADES_TO {new_value: '" (%sanitize-gql-str (caddr r))
-                          "'}]->(:Entity {id: '" (%sanitize-gql-str (cadr r)) "'});")))))
+        (let ((src (car r)) (dst (cadr r)) (nv (caddr r)))
+          (if (and (hash-table? active-chg-ht) (hash-key? active-chg-ht src))
+            (set! lines
+              (append lines
+                      (list (string-append
+                              "INSERT (:Entity {id: '" (%sanitize-gql-str src)
+                              "'})-[:CASCADES_TO {new_value: '" (%sanitize-gql-str nv)
+                              "'}]->(:Entity {id: '" (%sanitize-gql-str dst) "'});"))))
+            (let ((dk (string-append dst "\t" src)))
+              (unless (hash-key? emitted-dep dk)
+                (hash-put! emitted-dep dk #t)
+                (set! lines
+                  (append lines
+                          (list (string-append
+                                  "INSERT (:Entity {id: '" (%sanitize-gql-str dst)
+                                  "'})-[:DEPENDS_ON]->(:Entity {id: '" (%sanitize-gql-str src) "'});")))))))))
       rules)
     (string-join (append lines (list "#+END_SRC")) "\n")))
 
@@ -158,6 +177,7 @@
        (cond-rules : :list)
        (verbatim-quotes : :list)
        (max-vt : :integer)
+       active-changes:      (act-chgs : :list := '())
        memory-template-org: (tmpl-org : :t := #f)
        section-level:       (lvl : :fixnum := 2)) => :string
   (let* ((secrets  (ics-dred-collect-deleted-secrets tombstones base-facts))
@@ -173,14 +193,21 @@
          (lat-ht   (let ((h (make-hash-table)))
                      (for-each (lambda (t) (hash-put! h (car t) (cadr t)))
                                (ics-ascent-bitemporal-version-receipt-latest-versions ver)) h))
-         ;; Theorem 149b: ONLY promote a root change into `chg-ht` if it survived
-         ;; `ics-bitemporal-filter-materialized-deltas` and matches `lat-ht`!
+         ;; Theorems 149b & 150a (Root-Update Conservation): promote BOTH surviving
+         ;; `SET` changes AND cross-timestamp `INSERT` `active-changes` via `lat-ht`
+         ;; so no non-tombstoned changed root entity ever vanishes from `UPDATED`!
          (chg-ht   (let ((h (make-hash-table)))
                      (for-each (lambda (c)
                                  (let ((lv (hash-ref lat-ht (car c) #f)))
                                    (when (and (string? lv) (string-ci=? lv (cadr c)))
                                      (hash-put! h (car c) (cadr c)))))
-                               (reverse changed-entities)) h))
+                               (reverse changed-entities))
+                     (for-each (lambda (e)
+                                 (let ((lv (hash-ref lat-ht e #f)))
+                                   (when (and (string? lv) (not (hash-key? h e)))
+                                     (hash-put! h e lv))))
+                               act-chgs)
+                     h))
          (cas-ht   (let ((h (make-hash-table))) (for-each (lambda (p) (hash-put! h (car p) (cdr p))) cas) h))
          (tomb-ht  (let ((h (make-hash-table))) (for-each (lambda (e) (hash-put! h e #t)) tomb) h))
          (abs-ht   (let ((h (make-hash-table))) (for-each (lambda (e) (hash-put! h e #t)) absn) h))
@@ -295,11 +322,15 @@
                                  (list "ACTIVE" e (hash-ref lat-ht e (cdr p)) "sediment"))))
                            (c4-stable-sort act (lambda (a b) (string<? (car a) (car b)))))))))
       (when (or (pair? deps) (pair? rules) (pair? eval-rows))
-        (push-sec! "ACTIVE" 2 '("causal")
-                   "dred_gql_relations"
-                   "ORG-BABEL ISO GQL EVALUATION & RESULTS"
-                   '()
-                   (list (%render-gql-relations-block deps rules))))
+        (let ((act-chg-ht (let ((h (make-hash-table)))
+                            (for-each (lambda (e) (hash-put! h e #t)) act-chgs)
+                            (hash-for-each (lambda (k _v) (hash-put! h k #t)) chg-ht)
+                            h)))
+          (push-sec! "ACTIVE" 2 '("causal")
+                     "dred_gql_relations"
+                     "ORG-BABEL ISO GQL EVALUATION & RESULTS"
+                     '()
+                     (list (%render-gql-relations-block deps rules act-chg-ht)))))
       (let ((qs (reverse verbatim-quotes)))
         (push-sec! "ACTIVE" 3 '("@sediment" "verbatim")
                    "dred_verbatim_quotes"

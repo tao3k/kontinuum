@@ -105,8 +105,8 @@
                              "s2" "2026/12/28" 200 3 "tenant_primary" '() "u"
                              '(("user" . "Check status")) #f 'none))
                (iprompt (ics-blind-dred-build-ingest-prompt st dummy-sess)))
-          (check (%contains? iprompt "framework = Synthari") => #t)
-          (check (%contains? iprompt "project docs = github.com/aurora-team/docs") => #t)
+          (check (%contains? iprompt "framework [current: Synthari]") => #t)
+          (check (%contains? iprompt "project docs [current: github.com/aurora-team/docs]") => #t)
           (check (%contains? iprompt "Zefiro's Kitchen") => #t))
         ;; Step 2: MATCH-bound INSERT edge (`T7`) + premature SET on rule target (`Theorem 149b`)
         (let-values (((_doc2 d2 n2)

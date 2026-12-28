@@ -202,14 +202,65 @@
         "knowledge slabs governed by bitemporal Ascent DReD and Org Contract invariance. "
         "Answer strictly from the active non-redacted evidence sections below without fabricating unsupported facts."))))
 
-(def (%apply-org-section-appends (base-org : :string) (specs : :list)) => :string
-  (if (null? specs)
+(def (%find-substr-sc (hay : :string) (needle : :string))
+  (let ((hn (string-length hay)) (nn (string-length needle)))
+    (if (fx= nn 0) 0
+        (let lp ((i 0))
+          (cond ((fx> (fx+ i nn) hn) #f)
+                ((string=? (substring hay i (fx+ i nn)) needle) i)
+                (else (lp (fx+ i 1))))))))
+
+(def (%replace-once-sc (hay : :string) (needle : :string) (rep : :string)) => :string
+  (let ((idx (%find-substr-sc hay needle)))
+    (if (not idx)
+      hay
+      (string-append
+        (substring hay 0 idx)
+        rep
+        (substring hay (fx+ idx (string-length needle)) (string-length hay))))))
+
+(def (%render-org-spec-safe (lvl : :fixnum) (ttl : :string) (props : :list) (body : :string)) => :string
+  (with-catch
+    (lambda (_e)
+      ;; ASCII-placeholder `orgize` render -> verbatim UTF-8 body splice so multibyte
+      ;; glyphs never trip `orgize` byte-vs-char `apply-span-edits/verified` assertions.
+      (let* ((marker "__ORGIZE_UTF8_BODY_SLOT__")
+             (shell  (make-org-section-spec lvl ttl properties: props body: marker))
+             (s      (org-apply-edits "" (list (org-edit-append-section shell))
+                                      todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                      done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE")))
+             (txt    (if (string? s) s (.ref s 'output))))
+        (%replace-once-sc txt marker body)))
+    (lambda ()
+      (let* ((sp (make-org-section-spec lvl ttl properties: props body: body))
+             (s  (org-apply-edits "" (list (org-edit-append-section sp))
+                                  todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                  done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+        (if (string? s) s (.ref s 'output))))))
+
+(def (%apply-org-section-appends (base-org : :string) (spec-rows : :list)) => :string
+  (if (null? spec-rows)
     base-org
-    (let* ((ops (map org-edit-append-section specs))
-           (upd (org-apply-edits base-org ops
-                                 todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                 done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
-      (if (string? upd) upd (.ref upd 'output)))))
+    (let ((specs (map (lambda (r)
+                        (make-org-section-spec (car r) (cadr r)
+                          properties: (caddr r) body: (cadddr r)))
+                      spec-rows)))
+      (with-catch
+        (lambda (_e)
+          (let lp ((rs spec-rows) (cur base-org))
+            (if (null? rs)
+              cur
+              (let* ((r   (car rs))
+                     (sec (%render-org-spec-safe (car r) (cadr r) (caddr r) (cadddr r)))
+                     (n   (string-length cur))
+                     (sep (if (and (fx> n 0) (char=? (string-ref cur (fx- n 1)) #\newline)) "" "\n")))
+                (lp (cdr rs) (string-append cur sep sec))))))
+        (lambda ()
+          (let* ((ops (map org-edit-append-section specs))
+                 (upd (org-apply-edits base-org ops
+                                       todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                       done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+            (if (string? upd) upd (.ref upd 'output))))))))
 
 (def (%build-query-tail-section-spec (question : :string) (instr : :string))
   (let* ((q-clean (ics-sanitize-org-section-body (string-trim question)))
@@ -221,11 +272,9 @@
                       (if (fx> (string-length i-clean) 0) (list i-clean) '())
                       (list "Respond in the same language as the Question in plain text (no Org headings; preserve exact active values; if the asked predicate is REMOVED FROM MEMORY, state it was deleted without substituting any other fact):"))
                     "\n")))
-    (make-org-section-spec
-      1 "Active Query"
-      properties: '(("ID" . "active_query")
-                    ("EMUU_STRATUM" . "2"))
-      body: body)))
+    (list 1 "Active Query"
+          '(("ID" . "active_query") ("EMUU_STRATUM" . "2"))
+          body)))
 
 ;;; Projects a stable Stratum-0 Anchor and a list of `ics-star-causal-section-input`
 ;;; Stratum-1 siblings into a canonical `context.inference.emmu-kv` Org document
@@ -293,13 +342,12 @@
             (let* ((root-hdr (string-append
                                "#+EMUU_VERIFY_TRACK: " vtrack "\n"
                                "#+TODO: ACTIVE HYPOTHESIS | SUPERSEDED RETRACTED UNCERTAIN\n"))
-                   (anc-spec (make-org-section-spec
-                               1 (string-trim anchor-title)
-                               properties: (list (cons "ID" aid)
-                                                 (cons "EMUU_STRATUM" "0")
-                                                 (cons "EMUU_VERIFY_TRACK" vtrack)
-                                                 (cons "TENANT_DOMAIN" tdom))
-                               body: abody)))
+                   (anc-spec (list 1 (string-trim anchor-title)
+                                   (list (cons "ID" aid)
+                                         (cons "EMUU_STRATUM" "0")
+                                         (cons "EMUU_VERIFY_TRACK" vtrack)
+                                         (cons "TENANT_DOMAIN" tdom))
+                                   abody)))
               (%apply-org-section-appends root-hdr (list anc-spec)))))
          (seen-id (let ((h (make-hash-table))) (hash-put! h aid #t) h))
          (build-specs
@@ -323,10 +371,9 @@
                                       (list (cons "DEPENDS_ON"
                                                   (string-join (map %sanitize-id-token s.dep-ids) " ")))
                                       '())))
-                         (spec    (make-org-section-spec
-                                    1 (string-trim s.title)
-                                    properties: props
-                                    body: (ics-sanitize-org-section-body s.body))))
+                         (spec    (list 1 (string-trim s.title)
+                                        props
+                                        (ics-sanitize-org-section-body s.body))))
                     (hash-put! seen-id sid #t)
                     (lp (cdr rem) (fx+ idx 1) (cons spec acc))))))))
          (sib-specs
