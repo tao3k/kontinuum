@@ -19,7 +19,8 @@
                  closed-world-premise-receipt-missing-witnesses)
         "./star-causal-org-kv-projector.ss"
         "./epistemic-dred-org-renderer.ss"
-        (prefix-in "./memory-math-kernel.ss" math.))
+        (prefix-in "./memory-math-kernel.ss" math.)
+        (prefix-in "./reasoning-lineage-evidence-memory.ss" rle.))
 
 (export
   UnifiedOrgFoldMemory.
@@ -43,46 +44,25 @@
 ;; 1. Universal Lossless 3-Level Org-Fold Data Model (`L0 -> L1 -> L2`)
 
 (defstruct ics-org-fold-section
-  ((doc-id      : :string)
-   (sec-idx     : :fixnum)
-   (heading     : :string)  ;; e.g. speaker/role, step action, section title, function name
-   (anchor      : :string)  ;; e.g. date/timestamp, URL/page title, file path
-   (lines       : :list)    ;; exact unmodified L2 lossless lines
-   (appeared    : :list)    ;; optional structural diff additions vs previous section
-   (disappeared : :list)    ;; optional structural diff removals vs previous section
-   (note        : :string)) ;; optional structured annotation / thought / metadata
-  transparent: #t
-  final: #t)
+  ((doc-id : :string) (sec-idx : :fixnum) (heading : :string) (anchor : :string)
+   (lines : :list) (appeared : :list) (disappeared : :list) (note : :string))
+  transparent: #t final: #t)
 
 (defstruct ics-org-fold-document
-  ((doc-id     : :string)
-   (title      : :string)   ;; L0 concise headline summary
-   (timestamp  : :integer)  ;; monotonic temporal causality key
-   (date-str   : :string)
-   (tenant     : :string)
-   (domain     : :string)   ;; workspace / environment / source kind
-   (tags       : :list)     ;; arbitrary Org tags (e.g. outcome, category)
-   (sections   : :list)     ;; ordered list of `ics-org-fold-section`
-   (est-tokens : :integer))
-  transparent: #t
-  final: #t)
+  ((doc-id : :string) (title : :string) (timestamp : :integer) (date-str : :string)
+   (tenant : :string) (domain : :string) (tags : :list) (sections : :list) (est-tokens : :integer))
+  transparent: #t final: #t)
 
 (defstruct ics-unified-org-fold-store
-  ((documents      : :list)     ;; reverse-chronological list of `ics-org-fold-document`
-   (doc-by-id      : :t)        ;; hash-table: doc-id -> `ics-org-fold-document`
-   (section-by-key : :t)        ;; hash-table: "doc-id#idx" -> `ics-org-fold-section`
-   (sec-atoms-ht   : :t)        ;; hash-table: "doc-id#idx" -> list of unique atoms
-   (inv-sec-by-atom : :t)       ;; hash-table: atom -> list of "doc-id#idx"
-   (df-table       : :t)        ;; hash-table: atom -> corpus section frequency `df`
-   (total-sections : :fixnum)
-   (total-tokens   : :integer)
-   (l0-atlas-cache : :t))       ;; hash-table: cap-key -> (list l0-secs covered-ht bpe)
+  ((documents : :list) (doc-by-id : :t) (section-by-key : :t) (sec-atoms-ht : :t)
+   (inv-sec-by-atom : :t) (df-table : :t) (doc-df-table : :t)
+   (total-sections : :fixnum) (total-tokens : :integer) (l0-atlas-cache : :t))
   transparent: #t)
 
 (def (make-fresh-unified-org-fold-store) => ics-unified-org-fold-store
   (make-ics-unified-org-fold-store
     '() (make-hash-table) (make-hash-table) (make-hash-table)
-    (make-hash-table) (make-hash-table) 0 0 (make-hash-table)))
+    (make-hash-table) (make-hash-table) (make-hash-table) 0 0 (make-hash-table)))
 
 (def (%sec-key (doc-id : :string) (idx : :fixnum)) => :string
   (string-append doc-id "#" (number->string idx)))
@@ -117,12 +97,15 @@
 ;;; Index each L2 section strictly by its OWN content (`heading`, `anchor`, `note`,
 ;;; `lines`) — NEVER copy parent `doc.title` into every child section (which would
 ;;; let short 5-word greetings inherit rare document-level atoms and hijack BM25!).
-(def (%section-searchable-blob (_doc : ics-org-fold-document) (sec : ics-org-fold-section)) => :string
-  (string-append
-    (ics-org-fold-section-heading sec) "\n"
-    (ics-org-fold-section-anchor sec) "\n"
-    (ics-org-fold-section-note sec) "\n"
-    (string-join (ics-org-fold-section-lines sec) "\n")))
+(def (%section-searchable-blob (doc : ics-org-fold-document) (sec : ics-org-fold-section)) => :string
+  (let* ((anc  (ics-org-fold-section-anchor sec))
+         (dstr (ics-org-fold-document-date-str doc))
+         (use-anc? (and (fx> (string-length anc) 0) (not (string=? anc dstr)))))
+    (string-append
+      (ics-org-fold-section-heading sec) "\n"
+      (if use-anc? (string-append anc "\n") "")
+      (ics-org-fold-section-note sec) "\n"
+      (string-join (ics-org-fold-section-lines sec) "\n"))))
 
 ;;; Losslessly ingests ANY `ics-org-fold-document` into the 3-level Org-Fold
 ;;; hierarchy and updates the inverted section index + corpus DF table.
@@ -134,7 +117,9 @@
         (sht   (ics-unified-org-fold-store-section-by-key st))
         (saht  (ics-unified-org-fold-store-sec-atoms-ht st))
         (inv   (ics-unified-org-fold-store-inv-sec-by-atom st))
-        (dfht  (ics-unified-org-fold-store-df-table st)))
+        (dfht  (ics-unified-org-fold-store-df-table st))
+        (ddht  (ics-unified-org-fold-store-doc-df-table st))
+        (doc-seen-atoms (make-hash-table)))
     (hash-put! dht did doc)
     (ics-unified-org-fold-store-documents-set!
       st (cons doc (ics-unified-org-fold-store-documents st)))
@@ -153,7 +138,10 @@
           (for-each
             (lambda (w)
               (hash-put! dfht w (fx+ 1 (hash-ref dfht w 0)))
-              (hash-put! inv w (cons sk (hash-ref inv w '()))))
+              (hash-put! inv w (cons sk (hash-ref inv w '())))
+              (unless (hash-key? doc-seen-atoms w)
+                (hash-put! doc-seen-atoms w #t)
+                (hash-put! ddht w (fx+ 1 (hash-ref ddht w 0)))))
             atoms)))
       (ics-org-fold-document-sections doc))
     (ics-unified-org-fold-store-l0-atlas-cache-set! st (make-hash-table))
@@ -187,13 +175,13 @@
             (c4-stable-sort in-c (lambda (a b) (fx> (cdr a) (cdr b)))))))
 
 ;;; Pure information-theoretic routing over ALL ingested sections (`L1/L2`) +
-;;; 1-hop rare-atom structural co-occurrence expansion (`ZERO` NL hardcoding!):
-;;; Returns `(values ranked-docs ranked-secs idf-ht phrases ancs)`.
-(def (ics-unified-org-fold-route
+;;; 3-Pillar Reasoning Causal Lineage Frontier (`Theorems 93, 155, 157a-b`, ZERO NL hardcoding!):
+;;; Internal helper returning `(values ranked-docs ranked-secs idf-ht phrases ancs lin-rec)`.
+(def (%unified-org-fold-route-with-lineage
        (st : ics-unified-org-fold-store)
        (question : :string)
-       top-docs:    (top-d : :fixnum := 4)
-       top-secs:    (top-s : :fixnum := 8)
+       top-docs:     (top-d : :fixnum := 4)
+       top-secs:     (top-s : :fixnum := 8)
        expand-1hop?: (hop1? : :boolean := #t))
   (let* ((q-atoms (epistemic-extract-multilingual-atoms question min-len: 3))
          (n-secs  (max 1 (ics-unified-org-fold-store-total-sections st)))
@@ -279,92 +267,52 @@
                       (when (fx> bonus 0)
                         (hash-put! sec-scores sk (fx+ (hash-ref sec-scores sk 0) bonus)))))))
               top-cands))
-          ;; Stage C (Theorem 153a): Partitioned Direct Seeds (Set D) + 1-Hop Temporal-Causal (Set T)
+          ;; Stage C (Theorems 93, 153a, 155, 157a-b): Partitioned Direct Seeds (Set D) +
+          ;; 3-Pillar Reasoning Causal Lineage Frontier (Set T: Bayesian 1/2-hop + Outcome-Contrast!)
           (let* ((direct-secs
                   (let ((xs '()))
                     (hash-for-each (lambda (k v) (set! xs (cons (cons k v) xs))) sec-scores)
                     (c4-stable-sort xs (lambda (a b) (fx> (cdr a) (cdr b))))))
                  (top1-sc-all (if (pair? direct-secs) (max 1 (cdr (car direct-secs))) 1))
-                 (rare-df-cap (max 6 (fxquotient n-secs 16)))
-                 (hop1-bonus  (make-hash-table)))
-            (when (and hop1? (pair? direct-secs))
-              ;; Expand 1-hop ONLY from top-2 high-confidence direct seeds (>= 50% of top-1)
-              ;; so low-scoring background matches never pollute causal expansion!
-              (let ((seeds (let lp ((xs direct-secs) (k 0) (acc '()))
-                             (if (or (null? xs) (fx>= k 2))
-                               (reverse acc)
-                               (if (or (fx= k 0)
-                                       (fx>= (fx* (cdar xs) 100) (fx* top1-sc-all 50)))
-                                 (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))
-                                 (reverse acc)))))
-                    (seed-docs (make-hash-table))
-                    (dep-ht    (make-hash-table)))
-                (for-each
-                  (lambda (sk)
-                    (let ((s (hash-ref sht sk #f)))
-                      (when s (hash-put! seed-docs (ics-org-fold-section-doc-id s) #t))))
-                  seeds)
-                (for-each
-                  (lambda (sk)
-                    (let* ((seed-sec (hash-ref sht sk #f))
-                           (seed-doc (and seed-sec (hash-ref dht (ics-org-fold-section-doc-id seed-sec) #f)))
-                           (seed-did (and seed-doc (ics-org-fold-document-doc-id seed-doc)))
-                           (seed-ts  (if seed-doc (ics-org-fold-document-timestamp seed-doc) 0))
-                           (atoms    (hash-ref saht sk '()))
-                           (rares    (c4-stable-sort
-                                       (filter (lambda (a)
-                                                 (let ((df (hash-ref dfht a 0)))
-                                                   (and (fx>= df 2) (fx<= df rare-df-cap))))
-                                               atoms)
-                                       (lambda (a b) (fx< (hash-ref dfht a 999) (hash-ref dfht b 999)))))
-                           (top-r    (let lp ((xs rares) (k 0) (acc '()))
-                                       (if (or (null? xs) (fx>= k 16)) (reverse acc)
-                                           (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))))
-                      (for-each
-                        (lambda (ra)
-                          (let ((rw (%shannon-idf n-secs (hash-ref dfht ra 2))))
-                            (for-each
-                              (lambda (nbr-sk)
-                                (unless (string=? nbr-sk sk)
-                                  (let* ((ns   (hash-ref sht nbr-sk #f))
-                                         (nd   (and ns (ics-org-fold-section-doc-id ns)))
-                                         (ndoc (and nd (hash-ref dht nd #f))))
-                                    (when (and nd ndoc (not (hash-key? seed-docs nd)))
-                                      (let* ((later? (> (ics-org-fold-document-timestamp ndoc) seed-ts))
-                                             (eff-w  (if later? (fx* rw 2) (fxquotient rw 2))))
-                                        (when (and later? seed-did)
-                                          (let ((ps (hash-ref dep-ht nd '())))
-                                            (unless (member seed-did ps)
-                                              (hash-put! dep-ht nd (cons seed-did ps)))))
-                                        (hash-put! hop1-bonus nbr-sk
-                                          (fx+ eff-w (hash-ref hop1-bonus nbr-sk 0))))))))
-                              (hash-ref inv ra '()))))
-                        top-r)))
-                  seeds)
-                ;; Theorem 155: Certified transitive causal impact cone
-                (when (fx> (hash-length dep-ht) 0)
-                  (let* ((s-dids  (hash-keys seed-docs))
-                         (d-alist (append (map list s-dids)
-                                          (map (lambda (kv) (cons (car kv) (cdr kv))) (hash->list dep-ht)))))
-                    (let-values (((impacted _nat?) (math.causal-impact-cone s-dids d-alist)))
-                      (for-each
-                        (lambda (idid)
-                          (unless (hash-key? seed-docs idid)
-                            (let ((idoc (hash-ref dht idid #f)))
-                              (when (and idoc (pair? (ics-org-fold-document-sections idoc)))
-                                (let ((sk0 (%sec-key idid (ics-org-fold-section-sec-idx
-                                                            (car (ics-org-fold-document-sections idoc))))))
-                                  (hash-put! hop1-bonus sk0 (fx+ 24 (hash-ref hop1-bonus sk0 0))))))))
-                        impacted))))))
-            ;; Partition slots: `direct-slots` from Set D FIRST, then `hop1-slots` from Set T!
+                 (lin-rec
+                  (if (and hop1? (pair? direct-secs))
+                    ;; Expand causal lineage from top-3 high-confidence direct seeds (>= 40% of top-1)
+                    (let ((seeds (let lp ((xs direct-secs) (k 0) (acc '()))
+                                   (if (or (null? xs) (fx>= k 3))
+                                     (reverse acc)
+                                     (if (or (fx= k 0)
+                                             (fx>= (fx* (cdar xs) 100) (fx* top1-sc-all 40)))
+                                       (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))
+                                       (reverse acc))))))
+                      (rle.derive-chronological-lineage-frontier
+                        seeds sht dht saht inv
+                        (ics-unified-org-fold-store-doc-df-table st)
+                        (max 1 (hash-length dht))
+                        sec-dfht: dfht
+                        sec-doc-id-fn: ics-org-fold-section-doc-id
+                        doc-id-fn: ics-org-fold-document-doc-id
+                        doc-ts-fn: ics-org-fold-document-timestamp
+                        doc-domain-fn: ics-org-fold-document-domain
+                        doc-tags-fn: ics-org-fold-document-tags
+                        doc-secs-fn: ics-org-fold-document-sections
+                        sec-key-fn: (lambda (did sec)
+                                      (%sec-key did (ics-org-fold-section-sec-idx sec)))))
+                    #f))
+                 (hop1-bonus  (if (rle.ics-reasoning-lineage-receipt? lin-rec)
+                                (rle.ics-reasoning-lineage-receipt-hop-scores-ht lin-rec)
+                                (make-hash-table))))
+            ;; Partition slots: `direct-slots` from Set D FIRST, then `hop1-slots` (1-2) from Set T!
             (let* ((hop1-secs
                     (let ((xs '()))
                       (hash-for-each (lambda (k v) (set! xs (cons (cons k v) xs))) hop1-bonus)
                       (c4-stable-sort xs (lambda (a b) (fx> (cdr a) (cdr b))))))
                    (top1-sc      top1-sc-all)
-                   (direct-slots (if (and hop1? (pair? hop1-secs) (fx>= top-s 4))
-                                   (fx- top-s 1)
-                                   top-s))
+                   (hop1-reserve (cond
+                                   ((not (and hop1? (pair? hop1-secs))) 0)
+                                   ((and (fx>= top-s 6) (pair? (cdr hop1-secs))) 2)
+                                   ((fx>= top-s 4) 1)
+                                   (else 0)))
+                   (direct-slots (fx- top-s hop1-reserve))
                    (seen-sk      (make-hash-table))
                    (doc-cnt      (make-hash-table))
                    (hop1-picked  '())
@@ -396,24 +344,34 @@
                   (when (fx< (length picked) direct-slots)
                     (pick-one! pr)))
                 direct-secs)
-              ;; 2) Dedicated Temporal-Causal 1-hop slot(s) from Set T (preferring unseen docs!)
+              ;; 2) Dedicated Temporal-Causal Lineage slot(s) from Set T (preferring unseen docs,
+              ;;    and allowing a 2nd strong Bayesian causal successor in a high-confidence doc!)
               (for-each
                 (lambda (pr)
                   (let* ((sec (hash-ref sht (car pr) #f))
                          (did (and sec (ics-org-fold-section-doc-id sec))))
                     (when (and did (fx= (hash-ref doc-cnt did 0) 0) (fx< (length picked) top-s))
-                      ;; Scale score to 65% of top-1 so it gets solid L2 share without starving Slot #1
-                      (let ((scaled (cons (car pr) (max 1 (fxquotient (fx* top1-sc 65) 100)))))
+                      ;; Scale score to 72% of top-1 so causal updates receive solid L2 share
+                      (let ((scaled (cons (car pr) (max 1 (fxquotient (fx* top1-sc 72) 100)))))
                         (set! hop1-picked (cons scaled hop1-picked))
                         (pick-one! scaled)))))
                 hop1-secs)
               (for-each
                 (lambda (pr)
+                  (when (and (fx< (length picked) top-s)
+                             (fx>= (cdr pr) 400))
+                    (let ((scaled (cons (car pr) (max 1 (fxquotient (fx* top1-sc 60) 100)))))
+                      (set! hop1-picked (cons scaled hop1-picked))
+                      (pick-one! scaled))))
+                hop1-secs)
+              (for-each
+                (lambda (pr)
                   (when (fx< (length picked) top-s) (pick-one! pr)))
                 direct-secs)
-              ;; Ensure L1 `doc-ord` reserves 1 doc slot for Set T when hop-1 fired (`Theorem 153a`).
+              ;; Ensure L1 `doc-ord` reserves 1-2 doc slots for Set T when causal lineage fired (`Theorem 153a`).
               (let* ((chosen-secs (reverse picked))
-                     (hop1-d-cap  (if (and (pair? hop1-picked) (fx>= top-d 2)) (fx- top-d 1) top-d))
+                     (hop1-d-res  (min (length hop1-picked) (if (fx>= top-d 4) 2 1)))
+                     (hop1-d-cap  (max 1 (fx- top-d hop1-d-res)))
                      (doc-ord '()) (doc-seen (make-hash-table))
                      (add-docs! (lambda (lst cap)
                                   (for-each
@@ -427,7 +385,18 @@
                 (add-docs! chosen-secs hop1-d-cap)
                 (add-docs! (reverse hop1-picked) top-d)
                 (add-docs! direct-secs top-d)
-                (values (reverse doc-ord) chosen-secs idf-ht phrases ancs)))))))))
+                (values (reverse doc-ord) chosen-secs idf-ht phrases ancs lin-rec)))))))))
+
+(def (ics-unified-org-fold-route
+       (st : ics-unified-org-fold-store)
+       (question : :string)
+       top-docs:     (top-d : :fixnum := 4)
+       top-secs:     (top-s : :fixnum := 8)
+       expand-1hop?: (hop1? : :boolean := #t))
+  (let-values (((rdocs rsecs idf phs ancs _lin)
+                (%unified-org-fold-route-with-lineage
+                  st question top-docs: top-d top-secs: top-s expand-1hop?: hop1?)))
+    (values rdocs rsecs idf phs ancs)))
 
 ;; 4. Lossless L0 / L1 / L2 Rendering Helpers (ZERO Magic Ratio Arrays!)
 
@@ -608,20 +577,21 @@
 (def (ics-unified-org-fold-query
        (st : ics-unified-org-fold-store)
        (question : :string)
-       ctx-budget:       (budget : :integer := 2400)
+       ctx-budget:       (budget : :integer := 2800)
        top-docs:         (top-d : :fixnum := 4)
-       top-secs:         (top-s : :fixnum := 5)
+       top-secs:         (top-s : :fixnum := 6)
        l0-cap-bpe:       (l0-cap : :fixnum := 520)
-       stratum2-cap-bpe: (s2-cap : :fixnum := 640)
+       stratum2-cap-bpe: (s2-cap : :fixnum := 1150)
        dred-ctx-opt:     (dred-ctx : :t := #f)
        scrub-secrets:    (secrets : :list := '()))
-  (let* ((eff-bud (max 1000 (min (:- budget :fixnum) 8000)))
+  (let* ((eff-bud (max 1400 (min (:- budget :fixnum) 8000)))
          (eff-l0  (min l0-cap (max 280 (fx- eff-bud (fx+ s2-cap 200)))))
          (dht     (ics-unified-org-fold-store-doc-by-id st))
          (sht     (ics-unified-org-fold-store-section-by-key st))
          (dfht    (ics-unified-org-fold-store-df-table st)))
-    (let-values (((ranked-docs ranked-secs idf-ht phrases ancs)
-                  (ics-unified-org-fold-route st question top-docs: top-d top-secs: top-s expand-1hop?: #t)))
+    (let-values (((ranked-docs ranked-secs idf-ht phrases ancs lin-rec)
+                  (%unified-org-fold-route-with-lineage
+                    st question top-docs: top-d top-secs: top-s expand-1hop?: #t)))
       (let-values (((l0-secs _l0-cov l0-used) (%build-l0-corpus-directory st eff-l0)))
         (let* ((ret-dids (map car ranked-docs))
                ;; Sort matched documents chronologically so temporal evolution reads naturally!
@@ -634,14 +604,15 @@
                       (if (= ta tb)
                         (string<? (ics-org-fold-document-doc-id a) (ics-org-fold-document-doc-id b))
                         (< ta tb))))))
-               ;; Corpus-wide closed-world check (`Theorem 151b`: `df == 0` across ENTIRE store!)
+               ;; Corpus-wide closed-world check (`Theorem 151b`: `df == 0` across ENTIRE store!),
+               ;; excluding code/template placeholders (`_`, `{`, `}`) so variables never poison answers!
                (cw-reqs (filter (lambda (a)
-                                  (and (fx>= (string-length a) 3)
-                                       (not (let has-b? ((i 0))
+                                  (and (fx>= (string-length a) 4)
+                                       (not (let has-ph? ((i 0))
                                               (and (fx< i (string-length a))
-                                                   (or (char=? (string-ref a i) #\{)
-                                                       (char=? (string-ref a i) #\})
-                                                       (has-b? (fx+ i 1))))))))
+                                                   (let ((c (string-ref a i)))
+                                                     (or (char=? c #\{) (char=? c #\}) (char=? c #\_)
+                                                         (has-ph? (fx+ i 1)))))))))
                                 ancs))
                (cw-obs  (filter (lambda (a) (fx> (hash-ref dfht a 0) 0)) cw-reqs))
                (cw-rec  (epistemic-verify-closed-world-premise
@@ -657,12 +628,12 @@
                                                  (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
                                   900 '()))
                           '()))
-               ;; Consolidate Stratum-2 into 2 Org sections (`l1_matched_outlines` + `l2_matched_evidence`)
-               (var-bud (max 420 (fx- (min s2-cap (max 480 (fx- eff-bud (fx+ l0-used 120)))) 76)))
-               (l1-bud  (min 96 (fxquotient (fx* var-bud 16) 100)))
-               (l2-bud  (max 340 (fx- var-bud l1-bud)))
+               ;; Generous un-starved Stratum-2 allocation (`l1-bud <= 220`, `l2-bud >= 680`)
+               (var-bud (max 760 (fx- (min s2-cap (max 840 (fx- eff-bud (fx+ l0-used 120)))) 64)))
+               (l1-bud  (min 220 (fxquotient (fx* var-bud 20) 100)))
+               (l2-bud  (max 560 (fx- var-bud l1-bud)))
                (n-docs  (max 1 (length chron-docs)))
-               (per-l1  (max 36 (fxquotient l1-bud n-docs)))
+               (per-l1  (max 48 (fxquotient l1-bud n-docs)))
                (l1-secs
                 (let ((blocks '()))
                   (for-each
@@ -678,8 +649,9 @@
                             (string-join (reverse blocks) "\n---\n")
                             50 '()))
                     '())))
-               ;; Theorem 154a: Water-Filling Min-Floor Allocation guarantees non-starvation
-               ;; (`alloc_i >= floor`, `sum <= l2-bud`), then emits leaves chronologically!
+               ;; Theorem 154a: Squared-Relevance Water-Filling Min-Floor Allocation
+               ;; guarantees Slot #1 receives generous unclipped share while Set-T causal
+               ;; lineage updates never starve (`alloc_i >= floor`, `sum <= l2-bud`)!
                (scored-ds
                 (filter (lambda (t) (and (car t) (cadr t)))
                         (map (lambda (pr)
@@ -688,31 +660,46 @@
                                  (list doc sec (max 1 (cdr pr)))))
                              ranked-secs)))
                (chron-secs (map (lambda (t) (cons (car t) (cadr t))) scored-ds))
+               (lin-hdr (if (rle.ics-reasoning-lineage-receipt? lin-rec)
+                          (rle.render-lineage-evidence-header lin-rec)
+                          ""))
+               (lin-bpe (if (fx> (string-length lin-hdr) 0)
+                          (min 64 (epistemic-estimate-calibrated-bpe-tokens lin-hdr))
+                          0))
+               (l2-eff  (max 460 (fx- l2-bud lin-bpe)))
                (l2-secs
-                (let-values (((allocs _wf-fl _wf-tot)
-                              (math.waterfill-allocate-budget l2-bud (map caddr scored-ds) floor-target: 84)))
-                  (let ((rendered
-                         (map (lambda (t share)
-                                (list (car t) (cadr t)
-                                      (%select-l2-section-body (car t) (cadr t) idf-ht phrases (max 48 share))))
-                              scored-ds allocs)))
-                    (let ((chron-rendered
-                           (c4-stable-sort
-                             rendered
-                             (lambda (a b)
-                               (let ((ta (ics-org-fold-document-timestamp (car a)))
-                                     (tb (ics-org-fold-document-timestamp (car b))))
-                                 (if (= ta tb)
-                                   (fx< (ics-org-fold-section-sec-idx (cadr a))
-                                        (ics-org-fold-section-sec-idx (cadr b)))
-                                   (< ta tb)))))))
-                      (if (pair? chron-rendered)
-                        (list (make-ics-star-causal-section-input
-                                "l2_matched_evidence"
-                                "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL)"
-                                (string-join (map caddr chron-rendered) "\n---\n")
-                                200 '()))
-                        '())))))
+                (let* ((sq-wts (map (lambda (t)
+                                      (let ((s (min 1000 (max 1 (caddr t)))))
+                                        (max 1 (fxquotient (fx* s s) 100))))
+                                    scored-ds)))
+                  (let-values (((allocs _wf-fl _wf-tot)
+                                (math.waterfill-allocate-budget l2-eff sq-wts floor-target: 110)))
+                    (let ((rendered
+                           (map (lambda (t share)
+                                  (list (car t) (cadr t)
+                                        (%select-l2-section-body (car t) (cadr t) idf-ht phrases (max 64 share))))
+                                scored-ds allocs)))
+                      (let ((chron-rendered
+                             (c4-stable-sort
+                               rendered
+                               (lambda (a b)
+                                 (let ((ta (ics-org-fold-document-timestamp (car a)))
+                                       (tb (ics-org-fold-document-timestamp (car b))))
+                                   (if (= ta tb)
+                                     (fx< (ics-org-fold-section-sec-idx (cadr a))
+                                          (ics-org-fold-section-sec-idx (cadr b)))
+                                     (< ta tb)))))))
+                        (if (pair? chron-rendered)
+                          (let ((l2-body
+                                 (if (fx> (string-length lin-hdr) 0)
+                                   (string-append lin-hdr "\n---\n"
+                                                  (string-join (map caddr chron-rendered) "\n---\n"))
+                                   (string-join (map caddr chron-rendered) "\n---\n"))))
+                            (list (make-ics-star-causal-section-input
+                                    "l2_matched_evidence"
+                                    "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL + CAUSAL LINEAGE)"
+                                    l2-body 200 '())))
+                          '()))))))
                (dred-secs (if (and (string? dred-ctx) (fx> (string-length (string-trim dred-ctx)) 0))
                             (list (make-ics-star-causal-section-input
                                     "dred_epistemic_overlay"
@@ -744,6 +731,13 @@
                           (cons 'matched-docs (length chron-docs))
                           (cons 'matched-sections (length chron-secs))
                           (cons 'oopp-comp-1-count 0)
+                          (cons 'lineage-dag-valid?
+                                (and (rle.ics-reasoning-lineage-receipt? lin-rec)
+                                     (rle.ics-reasoning-lineage-receipt-lineage-dag-valid? lin-rec)))
+                          (cons 'evidence-seal
+                                (if (rle.ics-reasoning-lineage-receipt? lin-rec)
+                                  (rle.ics-reasoning-lineage-receipt-evidence-seal lin-rec)
+                                  ""))
                           (cons 'unified-org-fold? #t)))))))))
 
 ;;; Exports BOTH complete L1 document outlines (`DOC`) AND complete lossless L2

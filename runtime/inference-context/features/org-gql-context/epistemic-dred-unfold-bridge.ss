@@ -89,37 +89,28 @@
         rep
         (substring hay (fx+ idx (string-length needle)) (string-length hay))))))
 
+;;; Byte-Exact Orgize Stratum-2 Append (`Theorem 158`):
+;;; Renders the new Stratum-2 section independently via `orgize` on `""` and
+;;; appends it strictly AFTER `base-org` — NEVER re-normalizing trailing
+;;; newlines inside `base-org`, guaranteeing 100% byte-identical `[0, |base|)`
+;;; EMUU-KV prefix conservation (`pfx_ok = #t`) across ALL strings & UTF-8!
 (def (%apply-org-section-append
        (base-org : :string)
        (lvl : :fixnum)
        (ttl : :string)
        (props : :list)
        (body : :string)) => :string
-  (let* ((spec (make-org-section-spec lvl ttl properties: props body: body))
-         (render-spec-safe
-          (lambda ()
-            ;; Render heading & :PROPERTIES: strictly via `orgize` using an ASCII
-            ;; placeholder body, then substitute verbatim UTF-8 body cleanly.
-            (let* ((marker "__ORGIZE_UTF8_BODY_SLOT__")
-                   (shell  (make-org-section-spec lvl ttl properties: props body: marker))
-                   (s      (org-apply-edits "" (list (org-edit-append-section shell))
-                                            todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                            done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE")))
-                   (txt    (if (string? s) s (.ref s 'output))))
-              (%replace-once txt marker body)))))
-    (with-catch
-      (lambda (_e)
-        (let* ((sec-txt (render-spec-safe))
-               (n       (string-length base-org))
-               (sep     (if (and (fx> n 0) (char=? (string-ref base-org (fx- n 1)) #\newline))
-                          ""
-                          "\n")))
-          (string-append base-org sep sec-txt)))
-      (lambda ()
-        (let ((upd (org-apply-edits base-org (list (org-edit-append-section spec))
-                                    todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                    done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
-          (if (string? upd) upd (.ref upd 'output)))))))
+  (let* ((marker "__ORGIZE_UTF8_BODY_SLOT__")
+         (shell  (make-org-section-spec lvl ttl properties: props body: marker))
+         (s      (org-apply-edits "" (list (org-edit-append-section shell))
+                                  todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
+                                  done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE")))
+         (sec-txt (%replace-once (if (string? s) s (.ref s 'output)) marker body))
+         (n       (string-length base-org))
+         (sep     (if (and (fx> n 0) (char=? (string-ref base-org (fx- n 1)) #\newline))
+                    ""
+                    "\n")))
+    (string-append base-org sep sec-txt)))
 
 ;;; Converts the materialized 4-Stratum Ascent DReD store into canonical
 ;;; 5-tuple unfold records `(list status key value origin tenant)` + tombstone list.

@@ -107,14 +107,20 @@
                         secs))
                 (set! prev-ls ui)))
             (lp (cdr ss) (fx+ idx 1))))
-        (make-ics-org-fold-document
-          sid
-          (string-append "[" (if (fx> (string-length outc) 0) outc "trace") "] " goal)
-          ts dstr ten
-          (if (fx> (string-length env) 0) env "workspace")
-          tags
-          (reverse secs)
-          toks))
+        (let* ((outc-tag (if (fx> (string-length outc) 0)
+                           (string-append "outcome_" (string-downcase outc))
+                           #f))
+               (eff-tags (if (and outc-tag (not (member outc-tag tags)))
+                           (cons outc-tag tags)
+                           tags)))
+          (make-ics-org-fold-document
+            sid
+            (string-append "[" (if (fx> (string-length outc) 0) outc "trace") "] " goal)
+            ts dstr ten
+            (if (fx> (string-length env) 0) env "workspace")
+            eff-tags
+            (reverse secs)
+            toks)))
       ;; General conversational / document / code / log adapter (100% lossless exact lines!)
       (let* ((secs
               (let lp ((xs turns) (idx 0) (acc '()))

@@ -62,6 +62,7 @@
         "features/org-gql-context/epistemic-dred-org-renderer"
         "features/org-gql-context/epistemic-dred-ledger"
         "features/org-gql-context/memory-math-kernel"
+        "features/org-gql-context/reasoning-lineage-evidence-memory"
         "features/org-gql-context/epistemic-dred-unfold-bridge"
         "features/org-gql-context/unified-org-fold-memory"
         "features/org-gql-context/interactive-gql-unfold-controller"

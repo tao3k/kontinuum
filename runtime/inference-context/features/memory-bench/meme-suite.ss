@@ -755,15 +755,25 @@
 ;; Official MEME Prompts (`Figure 17` Unified Answer Prompt & `Figures 18-24`)
 ;; ============================================================================
 
-(def (meme-build-unified-answer-prompt (context-text : :string) (question : :string)) => :string
+(def (meme-build-unified-answer-prompt
+       (context-text : :string)
+       (question : :string)
+       interactive-unfold?: (unfold-turn1? : :boolean := #f)) => :string
   (let* ((agg-q? (or (bench-ci-contains? question "everything")
                      (bench-ci-contains? question "list all")
                      (bench-ci-contains? question "what do you know about")
                      (bench-ci-contains? question "how does our team")
                      (bench-ci-contains? question "what are our")))
-         (instr  (if agg-q?
+         (base-i (if agg-q?
                    "Answer based ONLY on the context above. List EVERY relevant active current fact from the context, separated by commas. Do not omit any related active item."
-                   "Answer based ONLY on the context above with ONLY the exact value. If not present, say you don't have that information. Do not explain or add context.")))
+                   "Answer based ONLY on the context above with ONLY the exact current value (honoring chronological updates, causal consequences, deletions, and uncertainties). Do not explain or add context."))
+         (instr  (if unfold-turn1?
+                   (string-append
+                     base-i
+                     " If the needed fact, timeline, or later change is missing or truncated in L2 but a relevant entry appears in the L0 Directory, emit ONLY ONE #+BEGIN_SRC gql unfold block using its exact doc_id instead of guessing.")
+                   (string-append
+                     base-i
+                     " If not present in the context, say you don't have that information."))))
     ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO wrapper prefix!
     (if (bench-ci-contains? context-text ":EMUU_STRATUM:")
       (ics-append-star-causal-query-tail context-text question instruction: instr)
