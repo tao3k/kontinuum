@@ -157,23 +157,23 @@
              (rof    (if (and (s32vector? opt-rof) (fx>= (s32vector-length opt-rof) cap))
                        opt-rof (make-s32vector cap 0)))
              (r0     (car root-toks))
-             (fb     (cadr root-toks))
-             (ext-ch (if (and (procedure? spine-fn) (fx>= dcap 2))
-                       (let ((raw (spine-fn r0 (fx- dcap 1) ctx-p2 ctx-p1 margin)))
-                         (if (and (list? raw) (pair? raw) (all-nonneg-fixnums? raw))
-                           (take-up-to raw (fx- dcap 1)) '()))
-                       '()))
-             (chain  (cond
-                      ((pair? ext-ch) ext-ch)
-                      ((and adaptive? (mcone-draft-state? dcache) (fx>= dcap 3))
-                       (mcone-draft-propose-chain dcache ctx-p2 ctx-p1 r0 (fx- dcap 1) policy: dpol))
-                      (else '())))
-             (fan2   (if (and adaptive? (mcone-draft-state? dcache))
-                       (mcone-draft-propose-fanout dcache ctx-p2 ctx-p1 r0 fb policy: dpol)
-                       '()))
-             (deep?  (or (and (pair? ext-ch) (fx>= (length ext-ch) 1))
-                         (and adaptive? (fl>= margin deep-thr) (fx>= (length chain) 2))))
-             (fan?   (and adaptive? (not deep?) (fl>= margin fan-thr) (fx>= (length fan2) 2))))
+             (fb     (cadr root-toks)))
+        (let-values (((ext-ch ext-forks)
+                      (if (and (procedure? spine-fn) (fx>= dcap 2))
+                        (mcone-unpack-spine-proposal
+                          (spine-fn r0 (fx- dcap 1) ctx-p2 ctx-p1 margin) (fx- dcap 1))
+                        (values '() '()))))
+          (let* ((chain  (cond
+                          ((pair? ext-ch) ext-ch)
+                          ((and adaptive? (mcone-draft-state? dcache) (fx>= dcap 3))
+                           (mcone-draft-propose-chain dcache ctx-p2 ctx-p1 r0 (fx- dcap 1) policy: dpol))
+                          (else '())))
+                 (fan2   (if (and adaptive? (mcone-draft-state? dcache))
+                           (mcone-draft-propose-fanout dcache ctx-p2 ctx-p1 r0 fb policy: dpol)
+                           '()))
+                 (deep?  (or (and (pair? ext-ch) (fx>= (length ext-ch) 1))
+                             (and adaptive? (fl>= margin deep-thr) (fx>= (length chain) 2))))
+                 (fan?   (and adaptive? (not deep?) (fl>= margin fan-thr) (fx>= (length fan2) 2))))
         (if (not (or deep? fan?))
           (let* ((k-use (fxmin nr (quotient cap 2)))
                  (rts   (take-up-to root-toks k-use))
@@ -197,6 +197,7 @@
           (if lead?
             (mcone-build-leading-spine-adaptive-plan
               root-toks chain fan2 deep? ctx-p1 fb dcache pre-pos max-seq is-recurrent? cap dpol
+              neural-forks: ext-forks
               reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)
             (let* ((chain-len (if deep? (fxmin (length chain) (fx- cap 2)) 0))
                    (k-use     (if deep?
@@ -244,7 +245,7 @@
                 (values (fx= xb 0)
                         (and (fx= xb 0)
                              (make-mcone-adaptive-tree-plan
-                               st k-use p-depth p-fan idx xb mtag rts (iota k-use) toks-v pars-v)))))))))))
+                               st k-use p-depth p-fan idx xb mtag rts (iota k-use) toks-v pars-v)))))))))))))
 
 ;; Exact lossless prefix verification on any adaptive tree:
 ;; walks strictly monotonic descendants `c > cur` where `parent[c] == cur` and

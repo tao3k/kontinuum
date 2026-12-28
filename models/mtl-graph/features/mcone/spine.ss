@@ -32,6 +32,7 @@
 (export
   mcone-verify-cross-tree-bits
   mcone-score-best-root-at-indices
+  mcone-unpack-spine-proposal
   mcone-build-leading-spine-depth2-plan
   mcone-build-leading-spine-adaptive-plan
   mcone-harvest-frontier-secondary!
@@ -125,14 +126,28 @@
                            st nr 2 1 tot xb 'balanced-depth2
                            root-toks ridxs toks-v pars-v)))))))))
 
+;; Unpack a `spine-draft-fn` proposal: accepts either a plain chain list
+;; `(t1 t2 ...)` or `#(chain forks)` where `forks` is `((parent-slot . alt-tok) ...)`.
+(def (mcone-unpack-spine-proposal raw (max-ch : :fixnum))
+  (cond
+   ((and (vector? raw) (fx>= (vector-length raw) 2)
+         (list? (vector-ref raw 0)) (pair? (vector-ref raw 0))
+         (all-nonneg-fixnums? (vector-ref raw 0)))
+    (values (take-up-to (vector-ref raw 0) max-ch)
+            (if (list? (vector-ref raw 1)) (vector-ref raw 1) '())))
+   ((and (list? raw) (pair? raw) (all-nonneg-fixnums? raw))
+    (values (take-up-to raw max-ch) '()))
+   (else (values '() '()))))
+
 ;; Leading-Spine Entropy-Adaptive Tree Builder (`adaptive-deep-spine` / `adaptive-fanout`):
 ;; Primary root `r_0` + primary speculative chain ALWAYS occupy contiguous slots
-;; `[0, 1, ..., primary-depth - 1]`; secondary fanout & competing roots follow.
+;; `[0, 1, ..., primary-depth - 1]`; optional dark-slot neural forks & competing roots follow.
 (def (mcone-build-leading-spine-adaptive-plan
        (root-toks : :list) (chain : :list) (fan2 : :list)
        (deep? : :boolean) (ctx-p1 : :fixnum) (fb : :fixnum)
        dcache (pre-pos : :fixnum) (max-seq : :fixnum) (is-recurrent? : :boolean)
        (cap : :fixnum) (dpol :~ object?)
+       neural-forks: (nforks : :list := '())
        reuse-st: (opt-st #f) rof-buf: (opt-rof #f) sm-buf: (opt-sm #f))
   (let* ((st     (if (emmu-kv-tree-state? opt-st) opt-st (make-emmu-kv-tree max-seq)))
          (toks-v (emmu-kv-tree-state-eff-tokens st))
@@ -176,7 +191,8 @@
           ;; Secondary fan-out child placed right after leading spine (`par = 0`)
           (when (fx< (fx+ idx 1) cap)
             (add-node! (cadr fan2) 0 0)))))
-    ;; 2. Competing roots `r = 1 .. k-use - 1` placed at disjoint slots `>= p-depth`
+    ;; 2. Competing roots `r = 1 .. k-use - 1` placed FIRST after leading spine
+    ;;    (preserves identical `K` competing roots without multi-root starvation).
     (let* ((rem-slots (fx- cap idx))
            (k-use     (fxmin nr (fx+ 1 (fxmax 1 rem-slots))))
            (rts       (take-up-to root-toks k-use))
@@ -189,6 +205,20 @@
            (eff-k     (fx+ 1 (length comp-ridxs)))
            (eff-rts   (take-up-to rts eff-k))
            (ridxs     (cons 0 comp-ridxs)))
+      ;; 2b. True dark-slot neural Top-2 forks grafted into slots remaining AFTER all
+      ;;     `K` competing roots (`par < p-depth - 1`, `alt != primary-child`, `root-of = 0`).
+      (when (and deep? (pair? nforks))
+        (let lp ((fs nforks))
+          (when (and (pair? fs) (fx< idx cap))
+            (let ((e (car fs)))
+              (when (and (pair? e) (fixnum? (car e)) (fixnum? (cdr e)))
+                (let ((par (car e)) (alt (cdr e)))
+                  (when (and (fx>= par 0) (fx< (fx+ par 1) p-depth)
+                             (fx>= alt 0)
+                             (not (fx= alt (s32vector-ref toks-v (fx+ par 1)))))
+                    (add-node! alt par 0)
+                    (set! p-fan (fxmax p-fan 2))))))
+            (lp (cdr fs)))))
       ;; 3. Optional depth-2 children for competing roots while slots remain
       (for ((r (in-range 1 eff-k)) (rs (in-list comp-ridxs)))
         (when (fx< idx cap)

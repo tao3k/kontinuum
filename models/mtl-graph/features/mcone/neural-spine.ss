@@ -28,6 +28,7 @@
 (export
   (struct-out mcone-neural-spine-handle)
   mcone-neural-spine-horizon-budget
+  mcone-neural-spine-extract-forks
   mcone-reset-neural-spine-cache!
   mcone-neural-spine-wrap-dflash
   mcone-neural-spine-attach-dflash!
@@ -53,6 +54,7 @@
    (proposals          : :fixnum)
    (prefetch-hits      : :fixnum)
    (fallbacks          : :fixnum)
+   (fork-proposals     : :fixnum)
    (max-depth-proposed : :fixnum)
    (draft-ms-total     : :flonum)
    (policy             : :t))
@@ -82,6 +84,50 @@
             (else (fxmin 4 dcap)))))
     (fxmax 2 (fxmin tier-cap raw))))
 
+;; Extract validated post-spine dark-slot neural Top-2 forks `((parent-slot . alt-tok) ...)`
+;; directly from `DFlash`'s already-computed `host-toks` and `host-meta` (`0` extra GPU work).
+;; Mirrors `neuralForkEntryAdmissible` in `MconeConcurrentRecurrenceAndNeuralForkSoundness.lean`.
+(def (mcone-neural-spine-extract-forks
+       (host-toks : :u32vector) (host-meta : :f32vector)
+       (chain : :list) (slot-cap : :fixnum)
+       policy: (policy :~ object? := MconeNeuralSpinePolicy.)) => :list
+  (let* ((en?     (if (.slot? policy 'enable-neural-forks?)
+                    (and (.@ policy enable-neural-forks?) #t) #t))
+         (max-f   (if (.slot? policy 'max-neural-forks)
+                    (as-fixnum-or (.@ policy max-neural-forks) 2) 2))
+         (min-p2  (if (.slot? policy 'fork-min-p2-bps)
+                    (as-fixnum-or (.@ policy fork-min-p2-bps) 1200) 1200))
+         (min-pp1 (if (.slot? policy 'fork-min-parent-p1-bps)
+                    (as-fixnum-or (.@ policy fork-min-parent-p1-bps) 4000) 4000))
+         (p-depth (fx+ 1 (length chain)))
+         (spare   (fxmax 0 (fx- (fx- slot-cap p-depth) 1)))
+         (budget  (fxmin max-f spare))
+         (tlen    (u32vector-length host-toks))
+         (mlen    (f32vector-length host-meta)))
+    (if (or (not en?) (fx<= budget 0) (null? chain))
+      '()
+      (let* ((ch-v (list->vector chain))
+             (clen (vector-length ch-v))
+             (p1-1 (if (fx> mlen 4)
+                     (clamp-fixnum (inexact->exact (round (fl* (f32vector-ref host-meta 4) 10000.0))) 0 10000)
+                     0)))
+        (let lp ((d 1) (acc '()) (cnt 0))
+          (if (or (fx>= cnt budget) (fx> d clen) (fx> d 2))
+            (reverse acc)
+            (let* ((ti   (fx+ (fx* d 2) 1))
+                   (mi   (fx+ (fx* d 4) 1))
+                   (par  (fx- d 1))
+                   (prim (vector-ref ch-v par)))
+              (if (and (fx< ti tlen) (fx< mi mlen))
+                (let* ((alt (u32vector-ref host-toks ti))
+                       (p2  (clamp-fixnum (inexact->exact (round (fl* (f32vector-ref host-meta mi) 10000.0))) 0 10000)))
+                  (if (and (fx>= alt 0) (not (fx= alt prim))
+                           (fx>= p2 min-p2)
+                           (or (fx= par 0) (fx>= p1-1 min-pp1)))
+                    (lp (fx+ d 1) (cons (cons par alt) acc) (fx+ cnt 1))
+                    (lp (fx+ d 1) acc cnt)))
+                (lp (fx+ d 1) acc cnt)))))))))
+
 ;; Wrap an already-loaded `dflash-block-engine` in a zero-alloc neural-spine handle.
 (def (mcone-neural-spine-wrap-dflash
        df (is-recurrent? : :boolean)
@@ -90,7 +136,7 @@
   (make-mcone-neural-spine-handle
     df path is-recurrent?
     (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
-    0 0 0 0 0.0 policy))
+    0 0 0 0 0 0.0 policy))
 
 ;; Lazily load (or retrieve cached) `dflash-block-engine` for `(sess, dflash-path)`,
 ;; install its target tap hook, and return a ready `mcone-neural-spine-handle` (or `#f`).
@@ -169,10 +215,22 @@
                           (fx+ (mcone-neural-spine-handle-prefetch-hits h) 1)))
                   (when (fx> td (mcone-neural-spine-handle-max-depth-proposed h))
                     (set! (mcone-neural-spine-handle-max-depth-proposed h) td))
-                  (let lp ((i 1) (acc '()))
-                    (if (fx> i keep-n)
-                      (reverse acc)
-                      (lp (fx+ i 1) (cons (s32vector-ref dtok i) acc)))))))))))))
+                  (let* ((chain (let lp ((i 1) (acc '()))
+                                  (if (fx> i keep-n)
+                                    (reverse acc)
+                                    (lp (fx+ i 1) (cons (s32vector-ref dtok i) acc)))))
+                         (htoks (dflash-block-engine-host-toks df))
+                         (hmeta (dflash-block-engine-host-meta df))
+                         (forks (if (and (u32vector? htoks) (f32vector? hmeta))
+                                  (mcone-neural-spine-extract-forks
+                                    htoks hmeta chain (mcone-policy-slot-cap pol rec?) policy: pol)
+                                  '())))
+                    (if (pair? forks)
+                      (begin
+                        (set! (mcone-neural-spine-handle-fork-proposals h)
+                              (fx+ (mcone-neural-spine-handle-fork-proposals h) (length forks)))
+                        (vector chain forks))
+                      chain)))))))))))
 
 ;; Build zero-allocation `on-commit-fn:` closure triggering 1-CB fused async ground + prefetch.
 (def (mcone-neural-spine-commit-fn (h : mcone-neural-spine-handle))
@@ -193,6 +251,7 @@
           ("proposals"          (mcone-neural-spine-handle-proposals h))
           ("prefetch_hits"      (mcone-neural-spine-handle-prefetch-hits h))
           ("fallbacks"          (mcone-neural-spine-handle-fallbacks h))
+          ("fork_proposals"     (mcone-neural-spine-handle-fork-proposals h))
           ("max_depth_proposed" (mcone-neural-spine-handle-max-depth-proposed h))
           ("draft_ms_total"     (mcone-neural-spine-handle-draft-ms-total h))
           ("dflash_ctx_len"     (if (dflash-block-engine? df) (dflash-block-engine-ctx-len df) 0)))))

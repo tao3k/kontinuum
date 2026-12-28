@@ -122,17 +122,21 @@
   calibrator-policy:    MconeCalibratorPolicy.)
 
 (.def (MconeNeuralSpinePolicy. self [MconeStreamPolicy.])
-  policy-id:            'mcone-neural-spine
-  neural-spine?:        #t
-  leading-spine?:       #t
-  max-spec-depth:       7
-  high-p1-bps:          7500
-  mid-p1-bps:           5000
-  high-margin-bps:      3000
-  mid-margin-bps:       1500
-  min-ewma-expand-bps:  3500
-  dflash-block-size:    8
-  dflash-max-frspec-k:  8192)
+  policy-id:              'mcone-neural-spine
+  neural-spine?:          #t
+  leading-spine?:         #t
+  max-spec-depth:         7
+  high-p1-bps:            7500
+  mid-p1-bps:             5000
+  high-margin-bps:        3000
+  mid-margin-bps:         1500
+  min-ewma-expand-bps:    3500
+  enable-neural-forks?:   #t
+  fork-min-p2-bps:        1200
+  fork-min-parent-p1-bps: 4000
+  max-neural-forks:       2
+  dflash-block-size:      8
+  dflash-max-frspec-k:    8192)
 
 ;; ============================================================================
 ;; 2. Typed Result & Workspace Structures

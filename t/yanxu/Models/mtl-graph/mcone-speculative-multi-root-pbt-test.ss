@@ -375,4 +375,83 @@
         (check (mcone-stream-contiguous? st #f) => #f)
         (check (hash-ref (mcone-stream-stats st) "turns_executed") => 0)
         (mcone-stream-reset! st seed-tokens: '(5 6 7))
-        (check (mcone-stream-state-rolling-history st) => '(5 6 7))))))
+        (check (mcone-stream-state-rolling-history st) => '(5 6 7))))
+
+    (test-case "dark-slot-neural-fork-grafting-preserves-zero-compact-and-rescues-misses"
+      ;; 1. Extract Top-2 dark-slot forks from DFlash host-toks & host-meta
+      (let ((ht (make-u32vector 16 0))
+            (hm (make-f32vector 32 0.0)))
+        ;; depth 1: top1=11 (p1=0.55), top2=91 (p2=0.28)
+        (u32vector-set! ht 2 11) (u32vector-set! ht 3 91)
+        (f32vector-set! hm 4 0.55) (f32vector-set! hm 5 0.28)
+        ;; depth 2: top1=12 (p1=0.60), top2=92 (p2=0.22)
+        (u32vector-set! ht 4 12) (u32vector-set! ht 5 92)
+        (f32vector-set! hm 8 0.60) (f32vector-set! hm 9 0.22)
+        ;; D = 5 (chain len 4) on 8-slot GDN: spare = 8 - 5 - 1 = 2 -> extracts both (0 . 91) & (1 . 92)
+        (check (mcone-neural-spine-extract-forks ht hm '(11 12 13 14) 8 policy: MconeNeuralSpinePolicy.)
+               => '((0 . 91) (1 . 92)))
+        ;; D = 6 (chain len 5): spare = 1 -> extracts only (0 . 91)
+        (check (mcone-neural-spine-extract-forks ht hm '(11 12 13 14 15) 8 policy: MconeNeuralSpinePolicy.)
+               => '((0 . 91)))
+        ;; D = 7 (chain len 6): spare = 0 -> extracts '() so competing root r_1 is strictly reserved
+        (check (mcone-neural-spine-extract-forks ht hm '(11 12 13 14 15 16) 8 policy: MconeNeuralSpinePolicy.)
+               => '())
+        ;; Duplicate sibling (alt == primary) is rejected
+        (u32vector-set! ht 3 11)
+        (check (mcone-neural-spine-extract-forks ht hm '(11 12 13 14) 8 policy: MconeNeuralSpinePolicy.)
+               => '((1 . 92))))
+      ;; 2. Competing-roots-first true dark-slot fork grafting (`D = 4`, `K = 4`):
+      ;;    slots 0..3 = leading spine, 4..6 = competing roots (K=4 preserved!), 7 = fork 91 (par=0)
+      (let-values (((ok? plan)
+                    (mcone-build-adaptive-tree-plan
+                      '(10 20 30 40) '(9.0 6.0 5.0 4.0) 1.0 1 2 (new-mcone-draft-state) 24 256 #t
+                      policy: MconeNeuralSpinePolicy.
+                      spine-draft-fn: (lambda (_r0 _m _p2 _p1 _mg)
+                                        (vector '(11 12 13) '((0 . 91) (1 . 92)))))))
+        (check ok? => #t)
+        (check (mcone-adaptive-tree-plan-primary-depth plan) => 4)
+        (check (mcone-adaptive-tree-plan-primary-fanout plan) => 2)
+        (check (mcone-adaptive-tree-plan-root-count plan) => 4)
+        (check (mcone-adaptive-tree-plan-total-nodes plan) => 8)
+        (check (mcone-adaptive-tree-plan-cross-bits plan) => 0)
+        (check (mcone-adaptive-tree-plan-root-indices plan) => '(0 4 5 6))
+        (let ((toks (mcone-adaptive-tree-plan-node-tokens plan))
+              (pars (mcone-adaptive-tree-plan-node-parents plan)))
+          (check (s32vector-ref toks 4) => 20) (check (s32vector-ref pars 4) => -1)
+          (check (s32vector-ref toks 7) => 91) (check (s32vector-ref pars 7) => 0))
+        ;; Case A: Primary spine hit (0 1 2) -> needs-compact? = #f
+        (let ((cout-prim (s32vector 11 12 999 0 0 0 0 0)))
+          (let-values (((acc _ct _fr _nt) (mcone-verify-winning-subtree-prefix plan 0 cout-prim)))
+            (check acc => '(0 1 2))
+            (let-values (((pok? na ncmp?)
+                          (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan) acc 24)))
+              (check pok? => #t) (check na => 3) (check ncmp? => #f))))
+        ;; Case B: Depth-1 miss rescued by neural fork 91 at true dark slot 7 -> acc = (0 7), needs-compact? = #t
+        (let ((cout-f1 (s32vector 91 0 0 0 0 0 0 777)))
+          (let-values (((acc ctoks frow nt) (mcone-verify-winning-subtree-prefix plan 0 cout-f1)))
+            (check acc => '(0 7)) (check ctoks => '(10 91)) (check frow => 7) (check nt => 777)
+            (let-values (((pok? na ncmp?)
+                          (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan) acc 24)))
+              (check pok? => #t) (check na => 2) (check ncmp? => #t))
+            (let-values (((cok? rcm _dig)
+                          (mcone-certify-speculative-round
+                            0 4 4 8 #t 0 #t #f #t 0 0 0 0 2 #f 150 0 #t #t 24 2 26 0 0 "gen"
+                            policy: MconeNeuralSpinePolicy. max-prefix-depth: 4)))
+              (check cok? => #t) (check rcm => #xFF)))))
+      ;; 3. Two-fork dark-slot grafting when K = 2 (`D = 5`, slot 5 = r_1, slots 6..7 = forks 91, 92)
+      (let-values (((ok2? plan2)
+                    (mcone-build-adaptive-tree-plan
+                      '(10 20) '(9.0 6.0) 2.0 1 2 (new-mcone-draft-state) 24 256 #t
+                      policy: MconeNeuralSpinePolicy.
+                      spine-draft-fn: (lambda (_r0 _m _p2 _p1 _mg)
+                                        (vector '(11 12 13 14) '((0 . 91) (1 . 92)))))))
+        (check ok2? => #t)
+        (check (mcone-adaptive-tree-plan-root-count plan2) => 2)
+        (check (mcone-adaptive-tree-plan-root-indices plan2) => '(0 5))
+        (check (mcone-adaptive-tree-plan-cross-bits plan2) => 0)
+        (let ((cout-f2 (s32vector 11 92 0 0 0 0 0 888)))
+          (let-values (((acc ctoks frow nt) (mcone-verify-winning-subtree-prefix plan2 0 cout-f2)))
+            (check acc => '(0 1 7)) (check ctoks => '(10 11 92)) (check frow => 7) (check nt => 888)
+            (let-values (((pok? na ncmp?)
+                          (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan2) acc 24)))
+              (check pok? => #t) (check na => 3) (check ncmp? => #t))))))))

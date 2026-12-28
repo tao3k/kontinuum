@@ -717,7 +717,11 @@
   (set! (gpu-program-oopp-compacted? prog) #f)
   (set! (gpu-program-last-plan-linear? prog) #f)
   (set! (gpu-program-recur-inputs-saved? prog) #f)
-  (hash-clear! (gpu-program-recur-tape-cache prog))
+  (let* ((cache (gpu-program-recur-tape-cache prog))
+         (y-scr (hash-get cache 'recur-y-scratch)))
+    (when (and (vector? y-scr) (>= (vector-length y-scr) 4) (>= (vector-ref y-scr 3) 0))
+      (gpu-prog-free-buf! prog (vector-ref y-scr 3)))
+    (hash-clear! cache))
   (let ((ple (gpu-program-ple prog)))
     (when ple
       (let ((eos (ple-host-state-eos-id ple)))

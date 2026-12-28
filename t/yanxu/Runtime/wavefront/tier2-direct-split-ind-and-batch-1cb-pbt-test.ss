@@ -226,5 +226,30 @@
       (check (recur-replay-stage4-concurrent-admissible? 30 2 4 #t) => #t)
       (check (recur-replay-stage4-concurrent-admissible? 30 4 4 #t) => #t)
       (check (recur-replay-stage4-concurrent-admissible? 30 5 4 #t) => #f)
+      (check (recur-replay-stage4-concurrent-admissible? 30 5 8 #t) => #t)
+      (check (recur-replay-stage4-concurrent-admissible? 30 7 8 #t) => #t)
+      (check (recur-replay-stage4-concurrent-admissible? 30 8 8 #t) => #t)
+      (check (recur-replay-stage4-concurrent-admissible? 30 9 8 #t) => #f)
       (check (recur-replay-stage4-concurrent-admissible? 30 2 4 #f) => #f)
-      (check (recur-replay-stage4-concurrent-admissible? 0 1 4 #t) => #f))))
+      (check (recur-replay-stage4-concurrent-admissible? 0 1 4 #t) => #f))
+
+    (test-case "Demand-driven dyadic adaptive recurrent scratch width (zero hardcoded caps)"
+      ;; 24L OpenJEV-4B on 4 MiB unified budget (`plat-cap = 8`): dyadic 0->1->2->4->8, 9->0
+      (check (recur-replay-adaptive-scratch-width 0 1 8 24 16384 4194304) => 1)
+      (check (recur-replay-adaptive-scratch-width 1 2 8 24 16384 4194304) => 2)
+      (check (recur-replay-adaptive-scratch-width 2 3 8 24 16384 4194304) => 4)
+      (check (recur-replay-adaptive-scratch-width 4 5 8 24 16384 4194304) => 8)
+      (check (recur-replay-adaptive-scratch-width 8 4 8 24 16384 4194304) => 8)
+      (check (recur-replay-adaptive-scratch-width 8 9 8 24 16384 4194304) => 0)
+      ;; 30L Qwen4-35B on 4 MiB unified budget (`plat-cap = 8`): 5..8 fits (3.75 MiB <= 4 MiB)
+      (check (recur-replay-adaptive-scratch-width 0 5 8 30 16384 4194304) => 8)
+      ;; 64L large model on 4 MiB unified budget: auto-capped to mem-cap = 4, fail-closed on 5
+      (check (recur-replay-adaptive-scratch-width 0 4 8 64 16384 4194304) => 4)
+      (check (recur-replay-adaptive-scratch-width 4 5 8 64 16384 4194304) => 0)
+      ;; Discrete 16 MiB HBM GPU (`plat-cap = 16`): auto-scales beyond 8 to 16
+      (check (recur-replay-adaptive-scratch-width 0 12 16 24 16384 16777216) => 16)
+      ;; CPU-SIMD (`plat-cap = 4`): auto-capped by platform capability
+      (check (recur-replay-adaptive-scratch-width 0 5 4 24 16384 4194304) => 0)
+      ;; Zero/invalid geometry fails closed
+      (check (recur-replay-adaptive-scratch-width 0 0 8 24 16384 4194304) => 0)
+      (check (recur-replay-adaptive-scratch-width 0 2 8 0 16384 4194304) => 0))))

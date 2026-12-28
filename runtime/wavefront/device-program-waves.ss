@@ -8,12 +8,16 @@
 ;;; Companion wave-execution layer over `runtime/wavefront/device-program.ss`
 ;;; talking to hardware strictly through `csrc/ffi-gpu-device.ss`.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+(import (only-in :clan/poo/object .@ .has?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! pack-gpu-dispatch-256b!
                  pack-gpu-blit-copy-256b!
                  pack-gpu-barrier-256b!
                  tape-record-set-concurrent!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
+        (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
+                 active-execution-platform
+                 platform-max-parallel-holes)
         "ple-host-gather.ss"
         "device-program.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
@@ -21,6 +25,7 @@
 (export
   recur-replay-kernel-kind
   recur-replay-stage4-concurrent-admissible?
+  recur-replay-adaptive-scratch-width
   gpu-prog-begin-wave!
   gpu-prog-end-wave!
   gpu-prog-compact-emuu-kv-plan!
@@ -65,33 +70,81 @@
        (has-scratch-buf? : :boolean)) => :boolean
   (and has-scratch-buf? (fx> n-gdn 0) (fx>= n-acc 1) (fx<= n-acc max-scratch-b)))
 
-;; Lazily allocate one compact disjoint per-layer scratch `y_out` buffer (`<= 4` width,
-;; `< 2 MiB` total on 30-layer GDN) stored inside `recur-tape-cache` under `'recur-y-scratch`
-;; so Stage-4 `mg_gdn_recurrence_{b1,narrow_b}` dispatches execute concurrently with 0 WAW.
+;; Pure Lean-bound adaptive dyadic recurrent scratch-width planner:
+;;   - Derives effective width ceiling `eff-cap = min(plat-cap, floor(byte-budget / (n-gdn * row-bytes)))`
+;;     dynamically from the active `:clan/poo` platform capability & model layer geometry
+;;     (zero hardcoded width constants).
+;;   - Fails closed (`0`) whenever `n-acc > eff-cap` or geometry is invalid.
+;;   - Retains `cur-width` when `n-acc <= cur-width <= eff-cap` (zero reallocation / tape churn).
+;;   - Otherwise grows dyadically (`next-pow2(n-acc)` clamped to `eff-cap`), bounding lifetime
+;;     reallocations to `<= ceil(log2(eff-cap))` and total footprint strictly `<= byte-budget`.
+(def (%next-pow2-fixnum (x : :fixnum)) => :fixnum
+  (let lp ((p 1))
+    (if (fx>= p x) p (lp (fxarithmetic-shift-left p 1)))))
+
+(def (recur-replay-adaptive-scratch-width
+       (cur-width : :fixnum) (n-acc : :fixnum) (plat-cap : :fixnum)
+       (n-gdn : :fixnum) (row-bytes : :fixnum) (byte-budget : :fixnum)) => :fixnum
+  (if (or (fx<= n-acc 0) (fx<= plat-cap 0) (fx<= n-gdn 0)
+          (fx<= row-bytes 0) (fx<= byte-budget 0))
+    0
+    (let* ((per-step (* n-gdn row-bytes))
+           (mem-cap  (quotient byte-budget per-step))
+           (eff-cap  (fxmin plat-cap mem-cap)))
+      (cond
+        ((fx> n-acc eff-cap) 0)
+        ((and (fx>= cur-width n-acc) (fx<= cur-width eff-cap)) cur-width)
+        (else (fxmin eff-cap (%next-pow2-fixnum n-acc)))))))
+
+(def (%platform-recur-scratch-budget-bytes) => :fixnum
+  (let ((plat (active-execution-platform)))
+    (cond
+      ((and plat (.has? plat recur-scratch-budget-bytes))
+       (let ((v (.@ plat recur-scratch-budget-bytes)))
+         (if (fixnum? v) (fxmax 0 v) 4194304)))
+      ((and plat (.@ plat unified-memory?))
+       4194304)
+      (else
+       16777216))))
+
+;; Demand-driven dyadic allocator for disjoint per-layer recurrent `y_out` scratch
+;; stored inside `recur-tape-cache` under `'recur-y-scratch` as `#(handle y-str width bid)`.
+;; Dynamically adapts to `(active-execution-platform)` capabilities, model layer count,
+;; and observed commit width `n-acc`; whenever the scratch grows, stale cached replay tapes
+;; referencing the previous buffer handle are evicted and the old device buffer is freed.
 (def (%ensure-recur-replay-y-scratch! prog gdn-rec-ops (n-acc : :fixnum))
   (let* ((cache (gpu-program-recur-tape-cache prog))
-         (hit   (hash-get cache 'recur-y-scratch)))
-    (if (vector? hit)
-      hit
-      (let* ((n-gdn (length gdn-rec-ops))
-             (max-b 4))
-        (if (or (fx<= n-gdn 0) (fx> n-acc max-b))
-          #f
-          (let* ((max-row (let lp ((xs gdn-rec-ops) (m 0))
-                            (if (null? xs) m
-                              (let* ((op (cdar xs))
-                                     (rb (* (u32vector-ref op 26) (u32vector-ref op 27) 4)))
-                                (lp (cdr xs) (max m rb))))))
-                 (y-str   (* max-row max-b))
-                 (tot     (* n-gdn y-str)))
-            (if (<= tot 0)
-              #f
-              (let ((bid (gpu-prog-alloc-raw-buf! prog tot 1)))
-                (if (< bid 0)
-                  #f
-                  (let ((v (vector (bitwise-ior +dev-buf-device+ bid) y-str max-b)))
-                    (hash-put! cache 'recur-y-scratch v)
-                    v))))))))))
+         (hit   (hash-get cache 'recur-y-scratch))
+         (n-gdn (length gdn-rec-ops)))
+    (if (or (fx<= n-gdn 0) (fx<= n-acc 0))
+      #f
+      (let* ((cur-b   (if (vector? hit) (vector-ref hit 2) 0))
+             (old-bid (if (and (vector? hit) (>= (vector-length hit) 4)) (vector-ref hit 3) -1))
+             (max-row (let lp ((xs gdn-rec-ops) (m 0))
+                        (if (null? xs) m
+                          (let* ((op (cdar xs))
+                                 (rb (* (u32vector-ref op 26) (u32vector-ref op 27) 4)))
+                            (lp (cdr xs) (max m rb))))))
+             (plat    (active-execution-platform))
+             (p-cap   (platform-max-parallel-holes #t plat))
+             (budget  (%platform-recur-scratch-budget-bytes))
+             (tgt-b   (recur-replay-adaptive-scratch-width cur-b n-acc p-cap n-gdn max-row budget)))
+        (cond
+          ((fx<= tgt-b 0) #f)
+          ((and (vector? hit) (fx= tgt-b cur-b)) hit)
+          (else
+           (let* ((y-str (* max-row tgt-b))
+                  (tot   (* n-gdn y-str))
+                  (bid   (if (> tot 0) (gpu-prog-alloc-raw-buf! prog tot 1) -1)))
+             (if (< bid 0)
+               #f
+               (begin
+                 (when (>= old-bid 0)
+                   (hash-clear! cache)
+                   (gpu-prog-free-buf! prog old-bid))
+                 (let ((v (vector (bitwise-ior +dev-buf-device+ bid) y-str tgt-b bid)))
+                   (hash-put! cache 'recur-y-scratch v)
+                   v))))))))))
 
 ;; Stage-batched concurrent GDN replay emitter:
 ;;   Stage 1 (concurrent, `cmp?` only): all per-layer `qkv` + `ba` row compacts -> 1 barrier
