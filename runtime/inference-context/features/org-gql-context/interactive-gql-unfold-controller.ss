@@ -17,7 +17,7 @@
 ;;;     Stratum-0/1 canonical `EMUU-KV` prefix and hits `gqa-rewind` (`Theorem 144b`).
 
 (import (only-in :clan/poo/object .def .ref)
-        (only-in :std/string/misc string-trim)
+        (only-in :std/string/misc string-trim string-join)
         (only-in :gerbil-parser/languages/gql/parser parse-gql)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
                  epistemic-memory-unfold-template-org)
@@ -123,12 +123,55 @@
              (else (skip-hdr (fx+ j 1))))))
         (else (find-open (fx+ i 1)))))))
 
-;;; Pure AST-native classifier for Turn-1 model outputs (`Theorems 144a, 153c`):
+;;; Pure `parse-gql`-backed scanner for bare unfenced ISO GQL `MATCH ... RETURN`
+;;; lines (`Theorem 160`, ZERO regex!): catches raw GQL queries emitted without
+;;; `#+BEGIN_SRC gql` or Markdown fences so raw GQL NEVER leaks as a final answer!
+;;; Returns `(values kind payload-org diag-msg)` where `kind` is:
+;;;   - `'valid-unfold` (auto-wrapped into canonical Org-Babel block)
+;;;   - `'invalid-gql-block` (malformed bare `MATCH ... RETURN` -> Tier-3 AST Self-Repair)
+;;;   - `'none` (ordinary natural-language answer).
+(def (%inspect-bare-gql-match (txt : :string))
+  (let ((lines (string-split txt #\newline))
+        (valid-stmts '())
+        (first-err   "")
+        (saw-match?  #f))
+    (for-each
+      (lambda (raw-ln)
+        (let ((s (string-trim raw-ln)))
+          (when (and (gql-str-prefix-ci? s "MATCH ")
+                     (%has-ci-sub? s "return"))
+            (set! saw-match? #t)
+            (let-values (((rep _notes) (ics-gql-deterministic-auto-repair s)))
+              (let* ((art   (parse-gql rep))
+                     (st    (let ((p (assq 'status art))) (and p (cdr p))))
+                     (diags (ics-gql-ast-parse-diagnostics rep art)))
+                (if (and (eq? st 'accepted) (null? diags))
+                  (set! valid-stmts (cons rep valid-stmts))
+                  (when (and (fx= (string-length first-err) 0) (pair? diags))
+                    (set! first-err (ics-gql-ast-diagnostic-message (car diags))))))))))
+      lines)
+    (cond
+      ((pair? valid-stmts)
+       (let ((wrapped (string-append
+                        "#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\n"
+                        (string-join (reverse valid-stmts) "\n")
+                        "\n#+END_SRC")))
+         (values 'valid-unfold wrapped "")))
+      (saw-match?
+       (values 'invalid-gql-block txt
+               (if (fx> (string-length first-err) 0)
+                 first-err
+                 "Bare malformed MATCH query detected. Emit exact Org-Babel syntax: #+BEGIN_SRC gql ... MATCH (n:Entity {id: '<exact-id>'}) RETURN n; #+END_SRC")))
+      (else
+       (values 'none #f "")))))
+
+;;; Pure AST-native classifier for Turn-1 model outputs (`Theorems 144a, 153c, 160`):
 ;;; Returns `(values kind payload-org diag-msg)`:
 ;;;   - `'valid-unfold`: contains a `parse-gql`-accepted ISO `MATCH ... RETURN` Org-Babel block
-;;;   - `'invalid-gql-block`: attempted a `#+BEGIN_SRC gql` block that failed strict `parse-gql`
-;;;     validation -> escalates cleanly to bounded Tier-3 AST Self-Repair (NEVER leaks raw broken
-;;;     GQL as the final answer, ZERO string-replace bandages!)
+;;;     (or a `parse-gql`-accepted bare `MATCH ... RETURN` query auto-wrapped structurally!)
+;;;   - `'invalid-gql-block`: attempted a `#+BEGIN_SRC gql`, Markdown fence, or bare `MATCH`
+;;;     that failed strict `parse-gql` validation -> escalates cleanly to bounded Tier-3 AST
+;;;     Self-Repair (NEVER leaks raw GQL as the final answer, ZERO regex!)
 ;;;   - `'no-unfold`: direct grounded final answer.
 (def (ics-inspect-gql-unfold-turn (model-output : :string))
   (let* ((trimmed (string-trim model-output))
@@ -138,34 +181,43 @@
                            (org-scan-projection-document
                              trimmed '("ACTIVE" "HYPOTHESIS") '("RETRACTED")))))))
     (if (not doc)
-      (cond
-        ((%has-ci-sub? trimmed "#+BEGIN_SRC")
-         (values 'invalid-gql-block trimmed
-                 "Malformed Org-Babel GQL block. Use exact '#+BEGIN_SRC gql' ... '#+END_SRC' containing: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;"))
-        ((%has-markdown-fenced-gql? trimmed)
-         (values 'invalid-gql-block trimmed
-                 "Markdown triple-backtick code fence detected around ISO GQL query. Do NOT use ``` fences; emit exact Org-Babel syntax: #+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer ... #+END_SRC"))
-        (else
-         (values 'no-unfold #f "")))
+      (let-values (((bk bp berr) (%inspect-bare-gql-match trimmed)))
+        (cond
+          ((%has-ci-sub? trimmed "#+BEGIN_SRC")
+           (values 'invalid-gql-block trimmed
+                   "Malformed Org-Babel GQL block. Use exact '#+BEGIN_SRC gql' ... '#+END_SRC' containing: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;"))
+          ((%has-markdown-fenced-gql? trimmed)
+           (values 'invalid-gql-block trimmed
+                   "Markdown triple-backtick code fence detected around ISO GQL query. Do NOT use ``` fences; emit exact Org-Babel syntax: #+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer ... #+END_SRC"))
+          ((eq? bk 'valid-unfold) (values 'valid-unfold bp ""))
+          ((eq? bk 'invalid-gql-block)
+           (values 'invalid-gql-block trimmed berr))
+          (else
+           (values 'no-unfold #f ""))))
       (let ((saw-gql-block? #f)
             (first-err      ""))
         (let lp ((sbs (or (.ref doc 'src-blocks) '())))
           (if (null? sbs)
-            (cond
-              ((or saw-gql-block? (%has-ci-sub? trimmed "#+BEGIN_SRC gql"))
-               (values 'invalid-gql-block trimmed
-                       (if (fx> (string-length first-err) 0)
-                         first-err
-                         "Unfold block must contain a valid ISO/IEC 39075:2024 query: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;")))
-              ((%has-markdown-fenced-gql? trimmed)
-               (values 'invalid-gql-block trimmed
-                       "Markdown triple-backtick code fence detected around ISO GQL query. Do NOT use ``` fences; emit exact Org-Babel syntax: #+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer ... #+END_SRC"))
-              (else
-               (values 'no-unfold #f "")))
+            (let-values (((bk bp berr) (%inspect-bare-gql-match trimmed)))
+              (cond
+                ((or saw-gql-block? (%has-ci-sub? trimmed "#+BEGIN_SRC gql"))
+                 (values 'invalid-gql-block trimmed
+                         (if (fx> (string-length first-err) 0)
+                           first-err
+                           "Unfold block must contain a valid ISO/IEC 39075:2024 query: MATCH (n:Entity {id: '<exact-id>'}) RETURN n;")))
+                ((%has-markdown-fenced-gql? trimmed)
+                 (values 'invalid-gql-block trimmed
+                         "Markdown triple-backtick code fence detected around ISO GQL query. Do NOT use ``` fences; emit exact Org-Babel syntax: #+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer ... #+END_SRC"))
+                ((eq? bk 'valid-unfold) (values 'valid-unfold bp ""))
+                ((eq? bk 'invalid-gql-block)
+                 (values 'invalid-gql-block trimmed berr))
+                (else
+                 (values 'no-unfold #f ""))))
             (let* ((sb   (car sbs))
-                   (lang (or (.ref sb 'language) ""))
+                   (lang (string-trim (or (.ref sb 'language) "")))
                    (body (string-trim (or (.ref sb 'raw-body) ""))))
-              (if (and (string-ci=? lang "gql") (fx> (string-length body) 0))
+              (if (and (or (string-ci=? lang "gql") (gql-str-prefix-ci? lang "gql "))
+                       (fx> (string-length body) 0))
                 (begin
                   (set! saw-gql-block? #t)
                   (let ((stmts (ics-org-babel-split-gql-statements body)))

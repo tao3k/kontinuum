@@ -766,11 +766,11 @@
                      (bench-ci-contains? question "what are our")))
          (base-i (if agg-q?
                    "Answer based ONLY on the context above. List EVERY relevant active current fact from the context, separated by commas. Do not omit any related active item."
-                   "Answer based ONLY on the context above with ONLY the exact current value (honoring chronological updates, causal consequences, deletions, and uncertainties). Do not explain or add context."))
+                   "Answer based ONLY on the context above with ONLY the exact current value (no explanation or extra context). If deleted/removed, reply ONLY 'The information has been deleted/removed.' without repeating the old value. If an earlier value's dependency changed with no confirmed replacement, state briefly that it is uncertain because its dependency changed."))
          (instr  (if unfold-turn1?
                    (string-append
                      base-i
-                     " If the needed fact, timeline, or later change is missing or truncated in L2 but a relevant entry appears in the L0 Directory, emit ONLY ONE #+BEGIN_SRC gql unfold block using its exact doc_id instead of guessing.")
+                     " If any needed fact, timeline item, or later change is missing in L2 but relevant doc_ids appear in L0 Directory topics, emit ONLY ONE #+BEGIN_SRC gql block containing one or more MATCH (n:Entity {doc_id: '<doc_id>'}) RETURN n; lines instead of guessing.")
                    (string-append
                      base-i
                      " If not present in the context, say you don't have that information."))))

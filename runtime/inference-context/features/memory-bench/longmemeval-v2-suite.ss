@@ -594,8 +594,8 @@
        (question : :string)
        interactive-unfold?: (unfold-turn1? : :boolean := #f)) => :string
   (let ((inst (if unfold-turn1?
-                "If complete evidence is present, put ONLY your concise final answer inside \\boxed{...}. If a needed control, option, step, or banner is missing or truncated in the shown slice, emit ONLY ONE #+BEGIN_SRC gql unfold block using an exact GQL_HANDLE id or traj_id (NO \\boxed{...} on this turn)."
-                "Respond concisely (at most 2 short sentences) and put ONLY your bare final answer FIRST inside \\boxed{...} (explanation AFTER the box).")))
+                "If complete evidence is present, put ONLY your bare final answer FIRST on Line 1 inside \\boxed{...} (explanation AFTER the box). If a needed control, option, step, or banner is missing or truncated in the shown slice, emit ONLY ONE #+BEGIN_SRC gql block using an exact GQL_HANDLE id or traj_id (NO \\boxed{...} on this turn)."
+                "Respond concisely (at most 2 short sentences) and put ONLY your bare final answer FIRST on Line 1 inside \\boxed{...} (explanation AFTER the box).")))
     ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!
     (if (bench-ci-contains? truncated-context ":EMUU_STRATUM:")
       (ics-append-star-causal-query-tail truncated-context question instruction: inst)
