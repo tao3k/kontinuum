@@ -342,7 +342,9 @@
                                 (when (and r.stream? (not r.contract)) (set! streamed? #t))
                                 (set! cur-active
                                       (scheduler-apply-decode-result!
-                                        s r idx nt lp-entry dc-ms first-step? eos cur-active batch-emit?: #t))))))
+                                        s r idx nt lp-entry dc-ms first-step? eos cur-active
+                                        batch-emit?: #t
+                                        greedy-ent-mbits: (c-kont-batch-result-entropy-mbits s.bctx idx)))))))
                         (res-loop (fx+ idx 1) (cdr ws)))))
                   (lambda ()
                     (when streamed? (fanout-post-egress-flush-signal! s))))))))

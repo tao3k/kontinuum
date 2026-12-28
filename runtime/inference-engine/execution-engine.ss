@@ -125,6 +125,9 @@
         batch-push-probe-ex!
         batch-exec!
         batch-result-token
+        batch-result-entropy-mbits
+        batch-lm-head-skips
+        batch-causal-chunk-waves
         batch-spec-op-dispatches
         batch-looped-prelude-skips
         batch-l0-short-circuits

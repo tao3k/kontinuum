@@ -14,6 +14,8 @@
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
+        :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
+        :tao3k/kontinuum/runtime/inference-engine/batch-causal-ssm
         (only-in :tao3k/kontinuum/std/ops/tensor-ops
                  axpy-f32! rmsnorm-f32!))
 
@@ -31,18 +33,39 @@
        (f32vector? (layer-weights-wo lw))))
 
 (def (batch-exec-layer-attn-and-ffn-norm!
-       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc) => :void
+       model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc (same-seq? #f)) => :void
   (let ((xb-v  (batch-wave-scratch-xb-v wsc))
         (xb2-v (batch-wave-scratch-xb2-v wsc)))
-    (if (not (batch-layer-gqa-eligible? model lw m))
-      (batch-pool-dispatch! bc pool m
-        (lambda (p sc)
-          (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx))
-                 (rsc (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc)))
-            (forward-row-layer-attn-and-ffn-norm!
-              model l l (batch-row-seq r) (batch-row-pos r)
-              (vector-ref hrows idx) (vector-ref xb-v p) (vector-ref xb2-v p) #f rsc))))
-      (let* ((hdim   (model-hidden-dim model))
+    (cond
+      ((batch-layer-ssm-batch-eligible? model lw m rows p-idxs)
+       (batch-exec-causal-ssm-layer!
+         model bc pool eff-w l lw rows p-idxs hrows wsc m ser-mc))
+      ((and same-seq? (batch-layer-gqa-eligible? model lw m))
+       (batch-exec-causal-gqa-layer!
+         model bc pool eff-w l lw rows p-idxs hrows wsc m ser-sc ser-mc))
+      ((not (batch-layer-gqa-eligible? model lw m))
+       (if same-seq?
+         (let* ((groups (batch-group-indices-by-seq rows p-idxs m))
+                (ng     (vector-length groups)))
+           (batch-pool-dispatch! bc pool ng
+             (lambda (gi sc)
+               (let ((rsc (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc)))
+                 (for-each
+                   (lambda (p)
+                     (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx)))
+                       (forward-row-layer-attn-and-ffn-norm!
+                         model l l (batch-row-seq r) (batch-row-pos r)
+                         (vector-ref hrows idx) (vector-ref xb-v p) (vector-ref xb2-v p) #f rsc)))
+                   (cdr (vector-ref groups gi)))))))
+         (batch-pool-dispatch! bc pool m
+           (lambda (p sc)
+             (let* ((idx (vector-ref p-idxs p)) (r (vector-ref rows idx))
+                    (rsc (if sc (batch-smp-worker-scratch-row-sc sc) ser-sc)))
+               (forward-row-layer-attn-and-ffn-norm!
+                 model l l (batch-row-seq r) (batch-row-pos r)
+                 (vector-ref hrows idx) (vector-ref xb-v p) (vector-ref xb2-v p) #f rsc))))))
+      (else
+       (let* ((hdim   (model-hidden-dim model))
              (nh     (model-prop model 'n-heads))
              (nkv    (model-prop model 'n-kv-heads))
              (wq     (layer-weights-wq lw))
@@ -107,5 +130,5 @@
                   (xb2 (vector-ref xb2-v p)))
               (when panorm (rmsnorm-f32! xb2 0 panorm 0 xb2 0 hdim 1e-5))
               (axpy-f32! 1.0 xb2 0 x 0 hdim)
-              (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5)))))))
+              (rmsnorm-f32! x 0 rms-f 0 xb 0 hdim 1e-5))))))))
   (void))

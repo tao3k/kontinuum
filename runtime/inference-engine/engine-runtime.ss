@@ -131,6 +131,9 @@
         c-kont-batch-push-unmasked-ex
         c-kont-batch-exec
         c-kont-batch-result-token
+        c-kont-batch-result-entropy-mbits
+        c-kont-batch-lm-head-skips
+        c-kont-batch-causal-chunk-waves
         c-kont-batch-spec-op-dispatches
         c-kont-batch-looped-prelude-skips
         c-kont-batch-set-layer-slice-plan
@@ -303,6 +306,9 @@
 (def c-kont-batch-push-unmasked-ex                 batch-push-unmasked-ex!)
 (def c-kont-batch-exec                             batch-exec!)
 (def c-kont-batch-result-token                     batch-result-token)
+(def c-kont-batch-result-entropy-mbits             batch-result-entropy-mbits)
+(def c-kont-batch-lm-head-skips                    batch-lm-head-skips)
+(def c-kont-batch-causal-chunk-waves               batch-causal-chunk-waves)
 (def c-kont-batch-spec-op-dispatches               batch-spec-op-dispatches)
 (def c-kont-batch-looped-prelude-skips             batch-looped-prelude-skips)
 (def c-kont-batch-set-layer-slice-plan             batch-set-layer-slice-plan!)

@@ -9,6 +9,7 @@
 
 (import :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
+        :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
         :tao3k/kontinuum/runtime/inference-engine/batch-layer-major
         (only-in :tao3k/kontinuum/runtime/edvm/manifold-state
                  seq-edvm-manifold edvm-seq-manifold-dred-epoch
@@ -38,6 +39,9 @@
         batch-exec-rows-core!
         batch-exec!
         batch-result-token
+        batch-result-entropy-mbits
+        batch-lm-head-skips
+        batch-causal-chunk-waves
         batch-spec-op-dispatches
         batch-looped-prelude-skips
         batch-l0-short-circuits
@@ -80,6 +84,8 @@
         (make-vector max-batch #f)
         (make-u64vector max-batch 0)
         hrows
+        (make-s32vector max-batch -1)
+        0 0
         0 0
         0 0 0
         0 0
@@ -129,6 +135,13 @@
 (def (batch-result-token bc idx)
   (if (and (batch-context? bc) (fx>= idx 0) (fx< idx (batch-context-max-batch bc)))
     (s32vector-ref (batch-context-results bc) idx) -1))
+
+(def (batch-result-entropy-mbits bc idx)
+  (if (and (batch-context? bc) (fx>= idx 0) (fx< idx (batch-context-max-batch bc)))
+    (s32vector-ref (batch-context-step-entropy-mbits bc) idx) -1))
+
+(def (batch-lm-head-skips bc) (if (batch-context? bc) (batch-context-lm-head-skips bc) 0))
+(def (batch-causal-chunk-waves bc) (if (batch-context? bc) (batch-context-causal-chunk-waves bc) 0))
 
 (def (batch-spec-op-dispatches bc) (if (batch-context? bc) (batch-context-spec-op-dispatches bc) 0))
 (def (batch-looped-prelude-skips bc) (if (batch-context? bc) (batch-context-looped-prelude-skips bc) 0))
@@ -233,12 +246,6 @@
        (or (eq? (batch-row-seq r1) (batch-row-seq r2))
            (and (batch-row-read-only? r1) (batch-row-read-only? r2)))))
 
-(def (%rows-distinct-seqs? rows pend)
-  (let lp ((ps pend) (seen '()))
-    (if (null? ps) #t
-      (let ((s (batch-row-seq (vector-ref rows (car ps)))))
-        (if (memq s seen) #f (lp (cdr ps) (cons s seen)))))))
-
 (def (batch-exec-rows-core! model bc compute-logits on-row-logits)
   (let* ((n       (batch-context-count bc))
          (rows    (batch-context-rows bc))
@@ -254,7 +261,10 @@
          (row-pep (make-vector n 0))
          (row-dep (make-vector n 0))
          (row-ret (make-vector n 0))
+         (row-ev? (make-vector n #f))
          (row-wl? (make-vector n #f))
+         (ent-v   (batch-context-step-entropy-mbits bc))
+         (vsz     (model-vocab-size model))
          (done?   (make-vector n #f))
          (l0-hits 0)
          (pending-idxs '()))
@@ -262,8 +272,12 @@
     (let lp ((i 0))
       (when (fx< i n)
         (let* ((r   (vector-ref rows i))
-               (wl? (or (not (fx= compute-logits 0)) (not (fx= (batch-row-want-logits r) 0)))))
+               (ev? (batch-row-needs-lm-eval? compute-logits (batch-row-want-logits r)))
+               (wl? (batch-row-needs-dense-logits? compute-logits (batch-row-want-logits r))))
+          (vector-set! row-ev? i ev?)
           (vector-set! row-wl? i wl?)
+          (when (and (s32vector? ent-v) (fx< i (s32vector-length ent-v)))
+            (s32vector-set! ent-v i -1))
           (let-values (((pep dep ret tlb) (%row-manifold-epochs (batch-row-seq r))))
             (vector-set! row-pep i pep)
             (vector-set! row-dep i dep)
@@ -317,30 +331,45 @@
                         (flp (cdr ls))))))))
             pend)
           (if (not has-dup?)
-            (if (and (fx> m 1) (not cap?) (fx> sl-e sl-s)
-                     (not (and (model-prop model 'loop-adapter #f) (> (model-loop-passes model) 1)))
-                     (%rows-distinct-seqs? rows pend))
-              (exec-layer-major-batch! model bc rows pend m row-wl? sl-s sl-e nl-phys res lrows lfnv on-row-logits)
-              (for-each
-                (lambda (i)
-                  (let* ((r    (vector-ref rows i))
-                         (cvec (and cap? (< i (batch-context-ssm-ring-cap bc))
-                                    (let ((v (make-vector (max 1 nl) #f)))
-                                      (vector-set! (batch-context-ssm-ring bc) i v)
-                                      v)))
-                         (wl?  (vector-ref row-wl? i))
-                         (hbuf (vector-ref (batch-context-hidden-rows bc) i)))
-                    (let-values (((nt logits fnv)
-                                  (forward-row-step! model (batch-row-seq r) (batch-row-pos r)
-                                                     (batch-row-tok r) (batch-row-mask r)
-                                                     wl? sl-s sl-e cvec hbuf)))
-                      (when (fx>= sl-e nl-phys)
-                        (s32vector-set! res i nt)
-                        (vector-set! lrows i logits)
-                        (u64vector-set! lfnv i fnv)
-                        (when (procedure? on-row-logits)
-                          (on-row-logits i logits fnv))))))
-                pend))
+            (let-values (((causal-ok? same-seq?) (batch-rows-causal-chunk-admissible? rows pend)))
+              (if (and (fx> m 1) (not cap?) (fx> sl-e sl-s)
+                       (not (and (model-prop model 'loop-adapter #f) (> (model-loop-passes model) 1)))
+                       causal-ok?)
+                (begin
+                  (when same-seq?
+                    (set! (batch-context-causal-chunk-waves bc)
+                      (fx+ (batch-context-causal-chunk-waves bc) 1)))
+                  (exec-layer-major-batch!
+                    model bc rows pend m row-wl? sl-s sl-e nl-phys res lrows lfnv on-row-logits
+                    row-ev? same-seq?))
+                (for-each
+                  (lambda (i)
+                    (let* ((r    (vector-ref rows i))
+                           (cvec (and cap? (< i (batch-context-ssm-ring-cap bc))
+                                      (let ((v (make-vector (max 1 nl) #f)))
+                                        (vector-set! (batch-context-ssm-ring bc) i v)
+                                        v)))
+                           (ev?  (vector-ref row-ev? i))
+                           (wl?  (vector-ref row-wl? i))
+                           (hbuf (vector-ref (batch-context-hidden-rows bc) i)))
+                      (unless ev?
+                        (set! (batch-context-lm-head-skips bc)
+                          (fx+ (batch-context-lm-head-skips bc) 1)))
+                      (let-values (((nt logits fnv)
+                                    (forward-row-step/eval!
+                                      model (batch-row-seq r) (batch-row-pos r)
+                                      (batch-row-tok r) (batch-row-mask r)
+                                      wl? sl-s sl-e cvec hbuf #f ev?)))
+                        (when (fx>= sl-e nl-phys)
+                          (s32vector-set! res i nt)
+                          (vector-set! lrows i logits)
+                          (u64vector-set! lfnv i fnv)
+                          (when (and ev? (f32vector? logits) (s32vector? ent-v) (fx< i (s32vector-length ent-v)))
+                            (let-values (((_t em) (batch-logits-argmax-and-entropy-mbits logits vsz (batch-row-mask r))))
+                              (s32vector-set! ent-v i em)))
+                          (when (and ev? (procedure? on-row-logits))
+                            (on-row-logits i logits fnv))))))
+                  pend)))
             (let* ((pool (linear-dma-pool-create (fxmax 1 next-g)))
                    (wbytes (fxmax 64 (model-kv-block-bytes model)))
                    (reqs

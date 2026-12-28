@@ -588,7 +588,9 @@
            (dfa-start (if cdfa (byte-dfa-start-state cdfa) -1))
            (eff-tb (if enable-thinking? (fxmax 0 thinking-budget) 0))
            (close-ids (if enable-thinking?
-                        (encode-to-vector s.tok "</think>\n")
+                        (let* ((arch (if s.model (c-kont-model-arch-name s.model) ""))
+                               (tcs  (resolve-thinking-channel-spec arch)))
+                          (encode-to-vector s.tok (thinking-channel-spec-close-force tcs)))
                         '#()))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe scope-key) producer-key

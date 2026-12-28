@@ -232,7 +232,8 @@
                                      (first-step? : :boolean)
                                      (eos : :fixnum)
                                      (active : :list)
-                                     batch-emit?: (batch-emit? : :boolean := #f))
+                                     batch-emit?: (batch-emit? : :boolean := #f)
+                                     greedy-ent-mbits: (greedy-ent-mbits : :fixnum := -1))
   => :list
   (using ((s st :- server-state)
           (r req :- gen-req))
@@ -292,7 +293,7 @@
           (set! r.logprob-entries (cons lp-entry r.logprob-entries)))
         (set! r.last-tok nt)
         (set! r.decode-step (fx+ r.decode-step 1))
-        (req-thinking-channel-on-token! s r nt lp-entry)
+        (req-thinking-channel-on-token! s r nt lp-entry greedy-ent-mbits)
         (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
                (hit-stop? (and (pair? r.stop-seqs)
                                (gen-ids-hit-stop-tail? s.tok r.gen-ids r.stop-seqs)))
@@ -467,13 +468,15 @@
                                 (let apply-lp ((idx 0 :- :fixnum) (xs valid-active :- :list))
                                   (when (pair? xs)
                                     (let ((r (car xs))
-                                          (nt (c-kont-batch-result-token s.bctx idx)))
+                                          (nt (c-kont-batch-result-token s.bctx idx))
+                                          (ge (c-kont-batch-result-entropy-mbits s.bctx idx)))
                                       (using (rr r :- gen-req)
                                         (when (and rr.stream? (not rr.contract))
                                           (set! streamed? #t)))
                                       (set! next-act
                                             (scheduler-apply-decode-result!
-                                              s r idx nt #f dc-ms #f eos next-act batch-emit?: #t)))
+                                              s r idx nt #f dc-ms #f eos next-act
+                                              batch-emit?: #t greedy-ent-mbits: ge)))
                                     (apply-lp (fx+ idx 1) (cdr xs)))))
                               (lambda ()
                                 (when streamed? (fanout-post-egress-flush-signal! s))))))

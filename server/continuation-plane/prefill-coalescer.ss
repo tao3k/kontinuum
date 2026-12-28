@@ -30,6 +30,7 @@
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation)
@@ -684,6 +685,8 @@
                         (set! rr.gen-ids (cons nt rr.gen-ids))
                         (set! rr.last-tok nt)
                         (set! rr.decode-step (fx+ rr.decode-step 1))
+                        (req-thinking-channel-on-token!
+                          s rr nt #f (c-kont-batch-result-entropy-mbits s.bctx-pf fin-row))
                         (when rr.stream?
                           (fanout-post-emit-token! s rr nt))
                         (when (fx>= rr.decode-step rr.max-tokens)

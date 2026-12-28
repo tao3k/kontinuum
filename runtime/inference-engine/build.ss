@@ -26,6 +26,8 @@
         "ssm-cot-clean-checkpoint"
         "model-formats"
         "batch-smp-pool"
+        "batch-causal-prefill"
+        "batch-causal-ssm"
         "batch-gqa-attention"
         "batch-moe-row-shard"
         "batch-layer-major"

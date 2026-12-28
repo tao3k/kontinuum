@@ -63,6 +63,7 @@ import BeyondTransformerEdvm.AdaptivePrecisionTieringAndZeroGcControlPlaneSoundn
 import BeyondTransformerEdvm.SsmCotCleanCheckpointAndDiskSpanLaw
 import BeyondTransformerEdvm.OpenWeightDynamicConfigLeverageSoundness
 import BeyondTransformerEdvm.HessianEoraAndTightenedSgptEnvelopeSoundness
+import BeyondTransformerEdvm.CausalChunkedPrefillAndZeroWaveEntropyLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -33,6 +33,7 @@ import QuintProjection.BeyondTransformerProgressiveCutFailoverSpec
 import QuintProjection.BeyondTransformerSpacetimeCartridgeGovernorSpec
 import QuintProjection.BeyondTransformerVirtualPrefixCotSpec
 import QuintProjection.BeyondTransformerSsmCotAndDiskSpanSpec
+import QuintProjection.BeyondTransformerCausalPrefillAndThinkThroughputSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -188,6 +189,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_ssm_cot_and_disk_span_spec.qnt"
       "beyond_transformer_ssm_cot_and_disk_span_positive"
-      (fun _ => BeyondTransformerSsmCotAndDiskSpan.artifact) ]
+      (fun _ => BeyondTransformerSsmCotAndDiskSpan.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_causal_prefill_and_think_throughput_spec.qnt"
+      "beyond_transformer_causal_prefill_and_think_throughput_positive"
+      (fun _ => BeyondTransformerCausalPrefillAndThinkThroughput.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

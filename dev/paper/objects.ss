@@ -239,6 +239,8 @@
   (display " (G_VpaReuse=" out) (display (.@ ab live-virtual-prefix-cot-align-gain) out) (display ")" out)
   (display "\n  Live Hybrid-SSM Pre-<think> Clean Checkpoint & Disk Sidecar 0-ULP  " out) (write (.@ ab live-ssm-cot-and-disk-span-ok?) out)
   (display " (G_SsmCotReuse=" out) (display (.@ ab live-ssm-cot-and-disk-span-gain) out) (display ")" out)
+  (display " | Causal Chunked Prefill & Zero-Wave Entropy 0-ULP  " out) (write (.@ ab live-causal-prefill-think-0ulp?) out)
+  (display " (G_LmElide=" out) (display (.@ ab live-causal-prefill-lm-elision-gain) out) (display ")" out)
   (display "\n  Live Progressive CEGAR Split-Merkle Cut  " out) (write (.@ ab live-progressive-cegar-cut-ok?) out)
   (display " (G_ProgCut=" out) (display (.@ ab live-progressive-cegar-cut-gain) out) (display ")" out)
   (display " | HTTP Bucket-3 Failover & Fused Epilogue  " out) (write (.@ ab live-http-pingpong-failover-ok?) out)

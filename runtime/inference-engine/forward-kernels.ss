@@ -48,6 +48,7 @@
                  jepa-world-coalesce-staged-continuations!))
 
 (export forward-row-step!
+        forward-row-step/eval!
         forward-row-embed!
         forward-row-gqa-core-from-qkv!
         forward-row-layer-attn-and-ffn-norm!
@@ -57,6 +58,8 @@
         forward-row-sigmoid-f64
         forward-row-exec-dense-ffn!
         forward-jepa-coalesced-continuations!
+        forward-read-ssm-state
+        forward-write-ssm-state!
         commit-ssm-state-to-seq!
         model-attach-vocab-quotient!
         model-vocab-quotient-index)
@@ -473,6 +476,12 @@
       (vector-set! capture-vec lslot state))
     (matvec-f32! (layer-weights-wo lw) y-out out-buf hdim dv)))))
 
+(def (forward-read-ssm-state m lslot seq pos)
+  (%read-ssm-state m lslot seq pos))
+
+(def (forward-write-ssm-state! m lslot seq pos state)
+  (%write-ssm-state! m lslot seq pos state))
+
 ;; Commit captured speculative SSM snapshot back into `seq` at `blk-idx`
 (def (commit-ssm-state-to-seq! m seq blk-idx cap-vec)
   (if (or (not (model-instance? m)) (not (emmu-seq? seq)) (not (vector? cap-vec)))
@@ -694,6 +703,12 @@
 
 (def (forward-row-step! m seq pos tok mask-or-u64 want-logits? slice-start slice-end capture-ssm-vec
                         (hidden-io #f) (moe-exit-layer #f))
+  (forward-row-step/eval!
+    m seq pos tok mask-or-u64 want-logits? slice-start slice-end capture-ssm-vec
+    hidden-io moe-exit-layer #t))
+
+(def (forward-row-step/eval! m seq pos tok mask-or-u64 want-logits? slice-start slice-end capture-ssm-vec
+                             hidden-io moe-exit-layer eval-logits?)
   (let* ((hdim   (model-hidden-dim m)) (nl (model-n-layers m))
          (lvec   (model-prop m 'layers))
          (ad     (model-prop m 'loop-adapter #f))
@@ -734,7 +749,9 @@
           (looped-cd-hidden-eval-f32! x s-ref x 1 hdim (looped-adapter-loop-cd-omega ad) 1))
         (let dlp ((l cend)) (when (fx< l nl) (run-layer! l (+ l (* (- passes 1) ncore))) (dlp (fx+ l 1)))))
       (let lp ((l 0)) (when (fx< l nl) (run-layer! l l) (lp (fx+ l 1)))))
-    (if (fx< slice-end nl) (values 0 #f 0) (forward-row-finalize-logits! m x xb mask-or-u64 want-logits?))))
+    (if (or (fx< slice-end nl) (not eval-logits?))
+      (values 0 #f 0)
+      (forward-row-finalize-logits! m x xb mask-or-u64 want-logits?))))
 (def (model-vocab-quotient-index m)
   (and (model-instance? m) (model-prop m 'vocab-quotient-index #f)))
 

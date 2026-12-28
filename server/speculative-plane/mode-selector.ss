@@ -308,7 +308,7 @@
                            (ple-qcap (if (and s.model (fx= (c-kont-model-state-kind s.model) 2)) 16 0))
                            (dfa-cap (compute-dfa-auto-spec-cap rem-cap rem-cap ple-qcap 4))
                            (dfa-avail
-                            (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0) (fx> dfa-cap 0))
+                            (if (and r.dfa (not r.in-thinking?) s.tok (fx> V 0) (fx>= r.dfa-state 0) (fx> dfa-cap 0))
                               (dfa-jump-forward-spec-drafts!
                                 r.dfa s.tok V r.dfa-state dfa-cap *dfa-stage-tmp* ple-qcap 4)
                               0)))

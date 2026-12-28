@@ -63,7 +63,7 @@
 
 (defstruct batch-context
   (model max-batch max-seq tpb rows count results logits-rows logits-fnv64
-   hidden-rows
+   hidden-rows step-entropy-mbits lm-head-skips causal-chunk-waves
    spec-op-dispatches looped-prelude-skips
    l0-short-circuits sf-leader-waves sf-coalesced-followers
    layer-major-waves prewave-syncs

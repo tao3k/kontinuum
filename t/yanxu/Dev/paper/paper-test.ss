@@ -206,6 +206,7 @@
       (check (and (string-contains ablation-out "COT_PATHOLOGY_TURN_BOUNDARY_AND_DEAD_BRANCH_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "VIRTUAL_PREFIX_COT_ALIGNMENT_AND_MULTITURN_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "SSM_COT_CLEAN_CHECKPOINT_BPE_RESYNC_AND_DISK_SPAN_0ULP") #t) => #t)
+      (check (and (string-contains ablation-out "CAUSAL_CHUNKED_PREFILL_SELECTIVE_LMHEAD_AND_ZERO_WAVE_ENTROPY_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "PROGRESSIVE_CEGAR_SPLIT_MERKLE_CUT_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "HTTP_PINGPONG_TOMBSTONE_FAILOVER_0ULP") #t) => #t)
       (check (and (string-contains ablation-out "ROUTER_SPACETIME_BELLMAN_COT_KV_0ULP") #t) => #t)

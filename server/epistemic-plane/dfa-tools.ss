@@ -336,22 +336,51 @@
     (when (and r.dfa (fx>= r.dfa-state 0))
       (set! r.dfa-state (emmu-dfa-step-token r.dfa s.tok r.dfa-state tok-id)))))
 
-(def (%tail-has-think-close? (txt : :string)) => :boolean
-  (let ((tlen (string-length txt)) (clen (string-length +m19-close-tag+)))
-    (if (fx< tlen clen)
-      #f
-      (let lp ((i (fxmax 0 (fx- tlen (fx+ clen 16)))))
-        (cond
-          ((fx> (fx+ i clen) tlen) #f)
-          ((string=? (substring txt i (fx+ i clen)) +m19-close-tag+) #t)
-          (else (lp (fx+ i 1))))))))
+(def %req-think-tail-box (make-atomic-box '()))
 
-;; Two-phase `<think>` / Body DFA channel gate:
-;;  - While inside `<think>` and within `thinking-budget` (and not convergence-triggered):
+(def (%think-tail-append-and-match! req-id piece close-tag)
+  (let* ((prev (let lp ((xs (atomic-box-ref %req-think-tail-box (memory-order acquire))))
+                 (cond ((null? xs) "")
+                       ((string=? (caar xs) req-id) (cdar xs))
+                       (else (lp (cdr xs))))))
+         (cat  (string-append prev piece))
+         (clen (string-length cat))
+         (keep (if (fx> clen 32) (substring cat (fx- clen 32) clen) cat))
+         (hit? (or (string-contains? keep close-tag)
+                   (and (not (string=? close-tag +m19-close-tag+))
+                        (string-contains? keep +m19-close-tag+)))))
+    (let cas-lp ()
+      (let* ((cur (atomic-box-ref %req-think-tail-box (memory-order acquire)))
+             (flt (let lp ((xs cur) (acc '()))
+                    (cond ((null? xs) (reverse acc))
+                          ((string=? (caar xs) req-id) (lp (cdr xs) acc))
+                          (else (lp (cdr xs) (cons (car xs) acc))))))
+             (nxt (if hit? flt (cons (cons req-id keep) flt))))
+        (unless (eq? (atomic-box-compare-and-swap!
+                       %req-think-tail-box cur nxt (memory-order acquire-release))
+                     cur)
+          (cas-lp))))
+    hit?))
+
+(def (%think-tail-clear! req-id)
+  (let cas-lp ()
+    (let* ((cur (atomic-box-ref %req-think-tail-box (memory-order acquire)))
+           (flt (let lp ((xs cur) (acc '()))
+                  (cond ((null? xs) (reverse acc))
+                        ((string=? (caar xs) req-id) (lp (cdr xs) acc))
+                        (else (lp (cdr xs) (cons (car xs) acc)))))))
+      (unless (eq? (atomic-box-compare-and-swap!
+                     %req-think-tail-box cur flt (memory-order acquire-release))
+                   cur)
+        (cas-lp)))))
+
+;; Two-phase dialect-aware `<think>` / `<|channel>thought` & Body DFA channel gate:
+;;  - While inside thinking and within `thinking-budget` (and not convergence-triggered):
 ;;    suspends body `r.dfa`.
 ;;  - When `thinking-tokens-used >= thinking-budget` (unless explicit `exact-lossless`)
 ;;    OR `think-convergence-plane` certifies early closure (`ascent-goal-certified` /
-;;    `spin-loop-collapsed`): deterministically forces `</think>\n` via reusable bitset.
+;;    `spin-loop-collapsed` / stagnation): deterministically forces the model's
+;;    dialect close delimiter (`</think>\n` for Qwen3.5, `<channel|>\n` for Gemma-4).
 ;;  - Once closed (`in-thinking? = #f`): arms body `r.dfa` cleanly from state 0.
 (def (req-thinking-channel-step-bitset! (st : server-state) (req : gen-req) base-bs)
   (using ((s st :- server-state)
@@ -378,17 +407,21 @@
           base-bs)))))
 
 (def (req-thinking-channel-on-token! (st : server-state) (req : gen-req) (tok-id : :fixnum)
-                                     (lp-entry #f))
+                                     (lp-entry #f) (greedy-ent-mbits : :fixnum := -1))
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
     (if (not r.in-thinking?)
       (advance-req-dfa! s r tok-id)
-      (let* ((cids  r.think-close-ids)
-             (clen  (vector-length cids))
-             (piece (or (and s.tok (c-kont-tok-decode-piece s.tok tok-id)) ""))
-             (pos-end (fx+ r.plen r.decode-step))
-             (ent-mbits (logprob-entry->step-entropy-mbits lp-entry)))
+      (let* ((cids      r.think-close-ids)
+             (clen      (vector-length cids))
+             (piece     (or (and s.tok (c-kont-tok-decode-piece s.tok tok-id)) ""))
+             (pos-end   (fx+ r.plen r.decode-step))
+             (lp-ent    (logprob-entry->step-entropy-mbits lp-entry))
+             (ent-mbits (if (fx>= lp-ent 0) lp-ent greedy-ent-mbits))
+             (tcs       (resolve-thinking-channel-spec
+                          (if s.model (c-kont-model-arch-name s.model) "")))
+             (close-tag (thinking-channel-spec-close-tag tcs)))
         (when (fx= r.thinking-tokens-used 0)
           (req-thinking-governance-begin-span! r.id r.seq r.plen)
           (when (fx= (c-kont-model-ssm-decoupled s.model) 1)
@@ -408,19 +441,16 @@
              (let ((next-i (fx+ r.think-close-idx 1)))
                (set! r.think-close-idx next-i)
                (when (fx>= next-i clen)
+                 (%think-tail-clear! r.id)
                  (set! r.in-thinking? #f)
                  (req-thinking-governance-on-closed! r.id pos-end #t)
                  (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))))
-            ((let* ((recent (let lp ((xs r.gen-ids) (k 0) (acc '()))
-                              (if (or (null? xs) (fx>= k 6)) acc
-                                (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))
-                    (tail (apply string-append
-                                 (map (lambda (id) (or (and s.tok (c-kont-tok-decode-piece s.tok id)) "")) recent))))
-               (%tail-has-think-close? tail))
+            ((%think-tail-append-and-match! r.id piece close-tag)
              (set! r.in-thinking? #f)
              (req-thinking-governance-on-closed! r.id pos-end #f)
              (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))
             ((and (or b-hit? g-hit?) (fx= clen 0))
+             (%think-tail-clear! r.id)
              (set! r.in-thinking? #f)
              (req-thinking-governance-on-closed! r.id pos-end #t)
              (when r.dfa (set! r.dfa-state (byte-dfa-start-state r.dfa))))))))))

@@ -364,13 +364,16 @@
                                                         ((string? raw-prompt) raw-prompt)
                                                         (else "")))
                                  (base-prompt
-                                  (let ((sup "<think>\n\n</think>\n\n"))
+                                  (let* ((tcs (resolve-thinking-channel-spec arch-name))
+                                         (sup (thinking-channel-spec-empty-suppress tcs))
+                                         (opn (thinking-channel-spec-open-prefix tcs)))
                                     (if (and enable-thinking?
-                                             (string-suffix? sup raw-base-prompt))
+                                             (fx> (string-length sup) 0)
+                                             (string-suffix? raw-base-prompt sup))
                                       (string-append
                                         (substring raw-base-prompt 0
                                                    (fx- (string-length raw-base-prompt) (string-length sup)))
-                                        "<think>\n")
+                                        opn)
                                       raw-base-prompt)))
                                  (_at-attached
                                   (when enable-thinking?

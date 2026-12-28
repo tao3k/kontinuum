@@ -159,10 +159,7 @@
                         'none))
          (iso-kv?     (and enable-thinking? (not (eq? ret-pol 'none))))
          (explicit-lossless? (eq? raw-mode 'exact-lossless))
-         (use-cert?   (and enable-thinking?
-                           (not explicit-lossless?)
-                           (or (eq? raw-mode 'certified-shortcircuit)
-                               (ascent-think-spec? ascent-spec))))
+         (use-cert?   (and enable-thinking? (not explicit-lossless?)))
          (pol         (if use-cert?
                         (make-certified-convergence-policy
                           min-think-budget: min-b

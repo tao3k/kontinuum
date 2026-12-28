@@ -61,8 +61,14 @@
         (struct-out chat-dialect)
         +chat-dialect-chatml+
         +chat-dialect-llama3+
+        +chat-dialect-gemma4+
         register-chat-dialect!
         resolve-chat-dialect
+        (struct-out thinking-channel-spec)
+        +thinking-channel-standard+
+        +thinking-channel-gemma4+
+        register-thinking-channel-spec!
+        resolve-thinking-channel-spec
         resolve-chat-dialect-gen-suffix
         format-chat-prompt
         HttpJsonWire.
@@ -508,28 +514,85 @@
 (def +chat-dialect-llama3+
   (make-chat-dialect "llama3" "<|begin_of_text|>" "<|start_header_id|>" "<|end_header_id|>\n\n" "<|eot_id|>" "ipython" "<tool_response>\n" "\n</tool_response>"))
 
+(def +chat-dialect-gemma4+
+  (make-chat-dialect "gemma4" "<bos>" "<start_of_turn>" "\n" "<end_of_turn>\n" "user" "<tool_response>\n" "\n</tool_response>"))
+
 ;; Atomic-COW per-dialect assistant generation prefix (data-driven, zero raw
 ;; unsynchronized mutable sidecar hash tables, zero hardcoded branches).
 (def *chat-dialect-gen-suffix-box*
   (make-atomic-box
     (let ((ht (make-hash-table size: 4)))
       (hash-put! ht "qwen35" "<think>\n\n</think>\n\n")
+      (hash-put! ht "gemma4" "<|channel>thought\n<channel|>")
       ht)))
 
 (def (resolve-chat-dialect-gen-suffix (dialect-name : :string)) => :string
   (let ((hit (atomic-cow-hash-get *chat-dialect-gen-suffix-box* dialect-name #f)))
     (if (string? hit) hit "")))
 
+;; Data-driven Thinking Channel descriptor for Qwen3.5 (`<think>...</think>`)
+;; and Gemma-4-26B (`<|channel>thought\n...<channel|>`).
+(defstruct thinking-channel-spec
+  ((name           : :string)
+   (open-prefix    : :string)
+   (close-tag      : :string)
+   (close-force    : :string)
+   (empty-suppress : :string))
+  final: #t)
+
+(def +thinking-channel-standard+
+  (make-thinking-channel-spec
+    "standard" "<think>\n" "</think>" "</think>\n" "<think>\n\n</think>\n\n"))
+
+(def +thinking-channel-gemma4+
+  (make-thinking-channel-spec
+    "gemma4" "<|channel>thought\n" "<channel|>" "<channel|>\n" "<|channel>thought\n<channel|>"))
+
+(def *thinking-channel-registry*
+  (make-atomic-box
+    (let ((ht (make-hash-table)))
+      (hash-put! ht "chatml"        +thinking-channel-standard+)
+      (hash-put! ht "qwen2"         +thinking-channel-standard+)
+      (hash-put! ht "qwen3"         +thinking-channel-standard+)
+      (hash-put! ht "qwen35"        +thinking-channel-standard+)
+      (hash-put! ht "deepseek2"     +thinking-channel-standard+)
+      (hash-put! ht "gemma4"        +thinking-channel-gemma4+)
+      (hash-put! ht "gemma-4"       +thinking-channel-gemma4+)
+      (hash-put! ht "gemma-4-26b"   +thinking-channel-gemma4+)
+      (hash-put! ht "gemma-4-26b-a4b" +thinking-channel-gemma4+)
+      ht)))
+
+(def (register-thinking-channel-spec! (arch-key : :string) (spec : thinking-channel-spec))
+  => :void
+  (when (fx= (string-length arch-key) 0)
+    (error "register-thinking-channel-spec!: arch-key must be non-empty" arch-key))
+  (atomic-cow-hash-put! *thinking-channel-registry* arch-key spec)
+  (void))
+
+(def (resolve-thinking-channel-spec arch-name)
+  => thinking-channel-spec
+  (let ((found (and (string? arch-name)
+                    (fx> (string-length arch-name) 0)
+                    (atomic-cow-hash-get *thinking-channel-registry* arch-name #f))))
+    (cond
+      ((thinking-channel-spec? found) found)
+      ((and (string? arch-name) (string-contains? arch-name "gemma")) +thinking-channel-gemma4+)
+      (else +thinking-channel-standard+))))
+
 (def *chat-dialect-registry*
   (make-atomic-box
     (let ((ht (make-hash-table)))
-      (hash-put! ht "chatml"    +chat-dialect-chatml+)
-      (hash-put! ht "qwen2"     +chat-dialect-chatml+)
-      (hash-put! ht "qwen3"     +chat-dialect-chatml+)
-      (hash-put! ht "qwen35"    +chat-dialect-qwen35+)
-      (hash-put! ht "deepseek2" +chat-dialect-chatml+)
-      (hash-put! ht "llama"     +chat-dialect-llama3+)
-      (hash-put! ht "llama3"    +chat-dialect-llama3+)
+      (hash-put! ht "chatml"          +chat-dialect-chatml+)
+      (hash-put! ht "qwen2"           +chat-dialect-chatml+)
+      (hash-put! ht "qwen3"           +chat-dialect-chatml+)
+      (hash-put! ht "qwen35"          +chat-dialect-qwen35+)
+      (hash-put! ht "deepseek2"       +chat-dialect-chatml+)
+      (hash-put! ht "llama"           +chat-dialect-llama3+)
+      (hash-put! ht "llama3"          +chat-dialect-llama3+)
+      (hash-put! ht "gemma4"          +chat-dialect-gemma4+)
+      (hash-put! ht "gemma-4"         +chat-dialect-gemma4+)
+      (hash-put! ht "gemma-4-26b"     +chat-dialect-gemma4+)
+      (hash-put! ht "gemma-4-26b-a4b" +chat-dialect-gemma4+)
       ht)))
 
 (def (register-chat-dialect! (arch-key : :string) (dialect : chat-dialect))
