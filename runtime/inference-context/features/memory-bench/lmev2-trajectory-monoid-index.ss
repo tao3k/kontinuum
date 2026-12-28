@@ -55,6 +55,7 @@
   ics-lmev2-compute-ui-diff
   ics-lmev2-extract-question-anchors
   ics-lmev2-ingest-session!
+  ics-lmev2-monoid-store->unfold-records
   ics-lmev2-query-context)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -433,16 +434,71 @@
       ""
       (string-append "CAUSAL_TRANSITION_CHAIN:\n" (string-join (reverse lines) "\n")))))
 
+;;; Projects a folded 3-Stratum Trajectory Monoid Store into canonical 5-tuple
+;;; unfold records `(list status key value origin tenant)` + causal step edges
+;;; (`Theorem 141a`), enabling unified ISO GQL `MATCH ... RETURN` unfold over
+;;; both conversational DReD AND long-horizon agent trajectory corpora!
+(def (ics-lmev2-monoid-store->unfold-records
+       (st : ics-lmev2-monoid-store)
+       tenant:        (tenant : :string := "tenant_primary")
+       extra-records: (extras : :list := '()))
+  (let* ((wht   (ics-lmev2-monoid-store-workflow-by-tid st))
+         (sht   (ics-lmev2-monoid-store-slice-by-key st))
+         (rows  '())
+         (edges '()))
+    (let ((tids (c4-stable-sort (hash-keys wht) string<?)))
+      (for-each
+        (lambda (tid)
+          (let ((wf (hash-ref wht tid #f)))
+            (when (ics-lmev2-workflow-summary? wf)
+              (let* ((env  (ics-lmev2-workflow-summary-environment wf))
+                     (outc (ics-lmev2-workflow-summary-outcome wf))
+                     (val  (string-append
+                             "env=" env " outcome=" outc " goal="
+                             (%clip-str-budget (ics-lmev2-workflow-summary-goal wf) 110)
+                             (if (fx> (string-length (ics-lmev2-workflow-summary-actions-brief wf)) 0)
+                               (string-append " actions=" (%clip-str-budget (ics-lmev2-workflow-summary-actions-brief wf) 120))
+                               ""))))
+                (set! rows (cons (list "WORKFLOW" tid val (string-append env "/" outc) tenant) rows))))))
+        tids))
+    (let ((skeys (c4-stable-sort (hash-keys sht) string<?)))
+      (for-each
+        (lambda (sk)
+          (let ((sl (hash-ref sht sk #f)))
+            (when (ics-lmev2-state-slice? sl)
+              (let* ((tid  (ics-lmev2-state-slice-traj-id sl))
+                     (idx  (ics-lmev2-state-slice-state-index sl))
+                     (env  (ics-lmev2-state-slice-environment sl))
+                     (outc (ics-lmev2-state-slice-outcome sl))
+                     (app  (let lp ((xs (ics-lmev2-state-slice-appeared sl)) (k 0) (acc '()))
+                             (if (or (null? xs) (fx>= k 5)) (reverse acc)
+                                 (lp (cdr xs) (fx+ k 1) (cons (%clip-str-budget (car xs) 64) acc)))))
+                     (val  (string-append
+                             "url=" (%clip-str-budget (ics-lmev2-state-slice-url sl) 72)
+                             " act=" (%clip-str-budget (ics-lmev2-state-slice-action sl) 72)
+                             (if (pair? app)
+                               (string-append " appeared=[" (string-join app "; ") "]")
+                               ""))))
+                (set! rows (cons (list "SLICE" sk val (string-append env "/" outc) tenant) rows))
+                (set! edges (cons (cons sk tid) edges))
+                (when (fx> idx 0)
+                  (set! edges (cons (cons sk (%slice-key tid (fx- idx 1))) edges)))))))
+        skeys))
+    (values (append (reverse rows) extras) '() (reverse edges))))
+
 (def (ics-lmev2-query-context
        (st : ics-lmev2-monoid-store)
        (question : :string)
-       ctx-budget: (budget : :integer := 3600)
-       top-slices: (top-k : :fixnum := 3))
+       ctx-budget:     (budget : :integer := 3600)
+       top-slices:     (top-k : :fixnum := 3)
+       swa-ring-slack: (swa-slack : :t := #f))
   (let* ((pyr        (%get-or-build-monoid-pyramid st))
          (q-toks     (epistemic-extract-multilingual-atoms question min-len: 3))
          (eff-budget (min (:- budget :fixnum) 4000))
          (bpe-plan   (ics-project-bpe-calibrated-budget-plan eff-budget swa-win: 1024))
-         (prefix-cap (min (epistemic-bpe-budget-allocation-prefix-cap bpe-plan) 1400))
+         (prefix-cap (if (and (fixnum? swa-slack) (fx> swa-slack 128))
+                       (min 1600 (max 1100 (fx- eff-budget swa-slack)))
+                       (min (epistemic-bpe-budget-allocation-prefix-cap bpe-plan) 1400)))
          (wit-floor  (epistemic-bpe-budget-allocation-witness-floor bpe-plan)))
     (let-values (((phrases ancs) (epistemic-extract-quoted-anchors question)))
       (let-values (((rec reranked q-ht anc-ht)
@@ -572,8 +628,16 @@
                                     0))
                      (anc-tot-bpe (fx+ 90 (epistemic-estimate-calibrated-bpe-tokens anc-body)))
                      (fixed-bpe   (fx+ anc-tot-bpe atlas-bpe wf-tot-bpe cw-tot-bpe (fx* n-chosen sec-hdr-bpe) 30))
-                     (rem-bpe     (max (fx* n-chosen 160) (fx- eff-budget fixed-bpe)))
-                     (per-sl-bpe  (max 160 (fxquotient rem-bpe n-chosen)))
+                     ;; Theorem 141b (SWA Ring-Slack Zero-Cold-Prefill Law):
+                     ;; When `swa-ring-slack` is specified (e.g. 920 on Gemma-4 SWA=1024),
+                     ;; bound the dynamic Stratum-2 witness delta strictly inside `swa-slack`
+                     ;; so `gqa-rewind` ALWAYS reuses the entire Stratum-0/1 canonical prefix!
+                     (raw-rem-bpe (max (fx* n-chosen 160) (fx- eff-budget fixed-bpe)))
+                     (swa-rem-cap (if (and (fixnum? swa-slack) (fx> swa-slack 240))
+                                    (max 240 (fx- swa-slack (fx+ wf-tot-bpe cw-tot-bpe (fx* n-chosen sec-hdr-bpe) 140)))
+                                    raw-rem-bpe))
+                     (rem-bpe     (min raw-rem-bpe swa-rem-cap))
+                     (per-sl-bpe  (max 96 (fxquotient rem-bpe n-chosen)))
                      (pri-terms   (append phrases ancs))
                      (sl-secs
                       (let ((acc '()) (rk 100))

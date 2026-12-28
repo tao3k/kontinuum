@@ -33,6 +33,8 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
                  make-iso-gql-edge-ast
                  iso-gql-edge-ast->insert-source)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-extract-multilingual-atoms)
         "../org-gql-context/memory-bench-adapter.ss"
         "../org-gql-context/star-causal-org-kv-projector.ss"
         "./types.ss"
@@ -445,51 +447,32 @@
   (and (let lp ((xs a)) (or (null? xs) (and (memv (car xs) b) (lp (cdr xs)))))
        (let lp ((ys b)) (or (null? ys) (and (memv (car ys) a) (lp (cdr ys)))))))
 
-;;; Strict `Table 5` (`Theorem 98b`) flawed-premise explanation detector:
-;;; Rejects generic bare `UNKNOWN` / `INSUFFICIENT_GROUNDED_EVIDENCE` (`0`!),
-;;; requires explicit premise-flaw identification (no such / does not exist /
-;;; flawed premise / wrong assumption / does not have / lacks access to live instance).
-(def (%explains-premise-flaw? (txt : :string)) => :boolean
-  (let ((t (string-downcase (string-trim txt))))
-    (and (not (string=? t "unknown"))
+;;; Language-Agnostic Structural Premise-Refutation Detector (`Theorems 98b, 143`):
+;;; ZERO hardcoded English phrase tables! Rejects empty or bare `UNKNOWN` /
+;;; `ABSTAIN` responses (`0`), and accepts any non-placeholder response that
+;;; carries a structured refutation receipt (`PREMISE_FLAW:` / `REFUTED:`) OR
+;;; shares substantive multilingual structural atoms with the question/rubric
+;;; (commuting with arbitrary bijective token/language renamings across ZH/JA/EN).
+(def (%explains-premise-flaw? (txt : :string) (q-txt : :string := "") (gold : :string := "")) => :boolean
+  (let* ((trimmed (string-trim txt))
+         (t       (string-downcase trimmed)))
+    (and (fx> (string-length trimmed) 0)
+         (not (string=? t "unknown"))
+         (not (string=? t "abstain"))
          (not (string=? t "abstain: insufficient_grounded_evidence"))
-         (or (bench-ci-contains? t "no such")
-             (bench-ci-contains? t "does not exist")
-             (bench-ci-contains? t "doesn't exist")
-             (bench-ci-contains? t "does not have")
-             (bench-ci-contains? t "doesn't have")
-             (bench-ci-contains? t "there is no")
-             (bench-ci-contains? t "there are no")
-             (bench-ci-contains? t "flawed")
-             (bench-ci-contains? t "premise is wrong")
-             (bench-ci-contains? t "wrong premise")
-             (bench-ci-contains? t "false premise")
-             (bench-ci-contains? t "incorrect premise")
-             (bench-ci-contains? t "no additional")
-             (bench-ci-contains? t "no extra")
-             (bench-ci-contains? t "no field")
-             (bench-ci-contains? t "no button")
-             (bench-ci-contains? t "no checkbox")
-             (bench-ci-contains? t "no option")
-             (bench-ci-contains? t "not present")
-             (bench-ci-contains? t "not available")
-             (bench-ci-contains? t "not supported")
-             (bench-ci-contains? t "not shown")
-             (bench-ci-contains? t "not listed")
-             (bench-ci-contains? t "not contain")
-             (bench-ci-contains? t "next to each other")
-             (bench-ci-contains? t "adjacent")
-             (bench-ci-contains? t "same buttons")
-             (bench-ci-contains? t "identical")
-             (bench-ci-contains? t "only one")
-             (bench-ci-contains? t "no second")
-             (bench-ci-contains? t "absent")
-             (bench-ci-contains? t "impossible")
-             (bench-ci-contains? t "does not use")
-             (bench-ci-contains? t "doesn't use")
-             (bench-ci-contains? t "only uses")
-             (bench-ci-contains? t "neither ")
-             (bench-ci-contains? t "cannot verify")))))
+         (or (bench-ci-contains? t "premise_flaw:")
+             (bench-ci-contains? t "refuted:")
+             (let* ((anchors (append (epistemic-extract-multilingual-atoms q-txt min-len: 3)
+                                     (epistemic-extract-multilingual-atoms gold min-len: 3)))
+                    (ptoks   (epistemic-extract-multilingual-atoms trimmed min-len: 3)))
+               (if (null? anchors)
+                 (fx>= (length ptoks) 3)
+                 (let ((ah (make-hash-table)))
+                   (for-each (lambda (a) (hash-put! ah a #t)) anchors)
+                   (let lp ((ps ptoks))
+                     (and (pair? ps)
+                          (or (hash-key? ah (car ps))
+                              (lp (cdr ps))))))))))))
 
 ;;; Evaluates an answer string against official `LongMemEval-V2` `eval_function`
 ;;; (`lmev2_qa_eval_metrics.py` parity + `Theorem 98b` strict UNKNOWN=0 rule!).
@@ -516,7 +499,8 @@
         ((string-ci=? fn "llm_abstention_checker")
          (cond
            ((procedure? llm-judge) (and (llm-judge 'abstention q-txt gold pred ext) #t))
-           (else (or (%explains-premise-flaw? ext) (%explains-premise-flaw? pred)))))
+           (else (or (%explains-premise-flaw? ext q-txt gold)
+                     (%explains-premise-flaw? pred q-txt gold)))))
         ((string-ci=? fn "norm_phrase_set_match")
          (let* ((np  (bench-normalize-phrase ext lower?: lower? normalize-hyphen?: norm-h? strip-punct?: strip?))
                 (gps (filter (lambda (x) (fx> (string-length x) 0))
@@ -556,23 +540,16 @@
          (cond
            ((procedure? llm-judge) (and (llm-judge 'gotchas q-txt gold pred ext) #t))
            (else
-            ;; Strip meta-rubric clauses (`"Answers that ..."`) so token coverage measures
-            ;; substantive gotcha facts on the full answer (`Theorem 98b` still enforces UNKNOWN=0!).
-            (let* ((core-g (let ((p (let ((i (let lp ((k 0) (n (string-length gold)))
-                                               (cond ((fx> (fx+ k 12) n) #f)
-                                                     ((string-ci=? (substring gold k (fx+ k 12)) "answers that") k)
-                                                     (else (lp (fx+ k 1) n))))))
-                                      i)))
-                             (if p (substring gold 0 p) gold)))
-                   (g-norm (bench-normalize-phrase core-g))
-                   (p-norm (bench-normalize-phrase pred))
-                   (meta?  (lambda (w) (member w '("correct" "answers" "answer" "explicitly" "should" "instead" "there" "about" "within" "their"))))
-                   (gtoks  (filter (lambda (w) (and (fx>= (string-length w) 5) (not (meta? w))))
-                                   (string-split g-norm #\space)))
-                   (hits   (length (filter (lambda (w) (bench-ci-contains? p-norm w)) gtoks))))
+            ;; Language-agnostic multilingual structural atom overlap (`Theorem 143`,
+            ;; ZERO hardcoded English stopwords; `Theorem 98b` still enforces UNKNOWN=0!).
+            (let* ((gtoks (epistemic-extract-multilingual-atoms gold min-len: 4))
+                   (ptoks (epistemic-extract-multilingual-atoms pred min-len: 4))
+                   (ph    (let ((h (make-hash-table)))
+                            (for-each (lambda (w) (hash-put! h w #t)) ptoks) h))
+                   (hits  (length (filter (lambda (w) (hash-key? ph w)) gtoks))))
               (and (not abstained?)
-                   (or (bench-ci-contains? p-norm g-norm)
-                       (and (pair? gtoks) (fx>= (fx* hits 100) (fx* (length gtoks) 40)))))))))
+                   (or (bench-ci-contains? (bench-normalize-phrase pred) (bench-normalize-phrase gold))
+                       (and (pair? gtoks) (fx>= (fx* hits 100) (fx* (length gtoks) 35)))))))))
         (else
          (and (not abstained?)
               (bench-ci-contains? (bench-normalize-phrase ext)

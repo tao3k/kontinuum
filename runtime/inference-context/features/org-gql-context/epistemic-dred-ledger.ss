@@ -55,6 +55,7 @@
                  ics-gql-ast-diagnostic-message
                  ics-gql-ast-diagnostic-caret-snippet)
         "./org-babel-gql-eval.ss"
+        "./epistemic-dred-org-renderer.ss"
         "./org-gql-delta-ast-parser.ss"
         "./memory-bench-adapter.ss"
         "./memory-reasoning-policy.ss")
@@ -357,7 +358,9 @@
     (when (fx> n-eval 0)
       (%record-deltas! st sid lf ld lr lc ldel lq))
     (let-values (((dred _ver) (ics-blind-dred-materialize! st)))
-      (let* ((secrets (%collect-all-deleted-secrets st))
+      (let* ((secrets (ics-dred-collect-deleted-secrets
+                        (ics-blind-dred-store-tombstones st)
+                        (ics-blind-dred-store-base-facts st)))
              (tomb    (c4-stable-sort (ics-ascent-fact-dred-receipt-tombstoned-entities dred) string<?))
              (cas     (c4-stable-sort (ics-ascent-fact-dred-receipt-cascaded-atoms dred)
                                       (lambda (a b) (string<? (car a) (car b)))))
@@ -536,95 +539,11 @@
         (values dred-rec ver-rec)))))
 
 ;; ============================================================================
-;; 5. Stage-3 `orgize` AST Materialization over Extensible Org Template
+;; 5. Stage-3 `orgize` AST Materialization (Delegated to Modular Renderer)
 ;; ============================================================================
 
-(def (ics-blind-dred-redact-text (txt : :string) (secrets : :list)) => :string
-  (if (or (null? secrets) (fx= (string-length txt) 0))
-    txt
-    (let lp ((cur txt) (ss secrets))
-      (if (null? ss)
-        cur
-        (let* ((sec (car ss))
-               (sn  (if (string? sec) (string-length sec) 0)))
-          (if (fx< sn 2)
-            (lp cur (cdr ss))
-            (let* ((low-c (string-downcase cur))
-                   (low-s (string-downcase sec))
-                   (cn    (string-length cur))
-                   (os    (open-output-string)))
-              (let scan ((i 0))
-                (cond
-                  ((fx>= i cn) (lp (get-output-string os) (cdr ss)))
-                  ((and (fx<= (fx+ i sn) cn)
-                        (string=? (substring low-c i (fx+ i sn)) low-s))
-                   (display "[REDACTED:TOMBSTONED_DELETED]" os)
-                   (scan (fx+ i sn)))
-                  (else
-                   (write-char (string-ref cur i) os)
-                   (scan (fx+ i 1))))))))))))
-
-(def (%collect-all-deleted-secrets (st : ics-blind-dred-store)) => :list
-  (let ((tomb-ents (make-hash-table)) (sec-ht (make-hash-table)) (out '()))
-    (for-each
-      (lambda (d)
-        (let ((e (car d)) (dv (cadr d)))
-          (hash-put! tomb-ents e #t)
-          (when (and (string? dv) (fx>= (string-length dv) 2) (not (hash-key? sec-ht dv)))
-            (hash-put! sec-ht dv #t) (set! out (cons dv out)))))
-      (ics-blind-dred-store-tombstones st))
-    (for-each
-      (lambda (f)
-        (let ((e (car f)) (v (cadr f)))
-          (when (and (hash-key? tomb-ents e) (string? v) (fx>= (string-length v) 2))
-            (unless (hash-key? sec-ht v)
-              (hash-put! sec-ht v #t) (set! out (cons v out)))
-            ;; Theorem 133b: When a deleted entity's normalized key matches its
-            ;; own secret value (`id='TOK-ALPHA-9911'` -> `tok alpha 9911`),
-            ;; redact the normalized key too so neither raw nor normalized form leaks!
-            (when (and (string-ci=? e (ics-epistemic-normalize-key v))
-                       (not (hash-key? sec-ht e)))
-              (hash-put! sec-ht e #t) (set! out (cons e out))))))
-      (ics-blind-dred-store-base-facts st))
-    (reverse out)))
-
-(def (%sanitize-gql-str (s : :string)) => :string
-  (let ((n (string-length s)) (os (open-output-string)))
-    (do ((i 0 (fx+ i 1))) ((fx>= i n))
-      (let ((c (string-ref s i)))
-        (if (or (char=? c #\') (char=? c #\\))
-          (begin (write-char #\\ os) (write-char c os))
-          (write-char c os))))
-    (get-output-string os)))
-
-(def (%render-gql-relations-block (deps : :list) (rules : :list)) => :string
-  (let ((lines (list "#+NAME: epistemic_babel_eval"
-                     "#+BEGIN_SRC gql :slot relations :dialect iso-39075 :eval yes :results drawer"
-                     "-- Evaluated ISO GQL causal graph & state evolution (4-Stratum Ascent DReD):")))
-    (for-each
-      (lambda (d)
-        (set! lines
-          (append lines
-                  (list (string-append
-                          "INSERT (:Entity {id: '" (%sanitize-gql-str (cdr d))
-                          "'})-[:DEPENDS_ON]->(:Entity {id: '" (%sanitize-gql-str (car d)) "'});")))))
-      deps)
-    (for-each
-      (lambda (r)
-        (set! lines
-          (append lines
-                  (list (string-append
-                          "INSERT (:Entity {id: '" (%sanitize-gql-str (car r))
-                          "'})-[:CASCADES_TO {new_value: '" (%sanitize-gql-str (caddr r))
-                          "'}]->(:Entity {id: '" (%sanitize-gql-str (cadr r)) "'});")))))
-      rules)
-    (string-join (append lines (list "#+END_SRC")) "\n")))
-
-;;; Materializes the 4-Stratum Ascent DReD state directly into Org-mode native
-;;; Agenda planning (`SCHEDULED:` / `CLOSED:`), `[#A/#B/#C]` authority cookies,
-;;; hierarchical `:tags:`, `:LOGBOOK:` version evolution, and a first-class
-;;; `#+BEGIN_SRC gql` ISO GQL relational slot strictly via `orgize` AST editing
-;;; (`ZERO` `display` Org concatenation, `ZERO` ad-hoc `:PROPERTIES:` relations!):
+;;; Delegates Stage-3 Org AST materialization and dual-form AGM tombstone
+;;; redaction to `:org-gql-context/epistemic-dred-org-renderer` (`Theorem 142`).
 (def (ics-blind-dred-render-context
        (st : ics-blind-dred-store)
        memory-template-org: (tmpl-org : :t := #f)
@@ -635,158 +554,14 @@
                   (values (ics-blind-dred-store-fact-dred-receipt st)
                           (ics-blind-dred-store-version-receipt st))
                   (ics-blind-dred-materialize! st))))
-    (let* ((secrets  (%collect-all-deleted-secrets st))
-           (cas      (c4-stable-sort (ics-ascent-fact-dred-receipt-cascaded-atoms dred)
-                                     (lambda (a b) (string<? (car a) (car b)))))
-           (act      (ics-ascent-fact-dred-receipt-active-atoms dred))
-           (absn     (c4-stable-sort (ics-ascent-fact-dred-receipt-absent-entities dred) string<?))
-           (tomb     (c4-stable-sort (ics-ascent-fact-dred-receipt-tombstoned-entities dred) string<?))
-           (deps     (reverse (ics-blind-dred-store-dep-edges st)))
-           (rules    (reverse (ics-blind-dred-store-cond-rules st)))
-           (max-vt   (ics-blind-dred-store-max-valid-ts st))
-           (ts-act   (if (> max-vt 100000000) (epistemic-org-format-timestamp max-vt active?: #t) #f))
-           (ts-inact (if (> max-vt 100000000) (epistemic-org-format-timestamp max-vt active?: #f) #f))
-           (chg-ht   (let ((h (make-hash-table)))
-                       (for-each (lambda (c) (hash-put! h (car c) (cadr c)))
-                                 (reverse (ics-blind-dred-store-changed-entities st))) h))
-           (cas-ht   (let ((h (make-hash-table))) (for-each (lambda (p) (hash-put! h (car p) (cdr p))) cas) h))
-           (tomb-ht  (let ((h (make-hash-table))) (for-each (lambda (e) (hash-put! h e #t)) tomb) h))
-           (abs-ht   (let ((h (make-hash-table))) (for-each (lambda (e) (hash-put! h e #t)) absn) h))
-           (lat-ht   (let ((h (make-hash-table)))
-                       (for-each (lambda (t) (hash-put! h (car t) (cadr t)))
-                                 (ics-ascent-bitemporal-version-receipt-latest-versions ver)) h))
-           (specs    '())
-           (push-sec!
-            (lambda (todo-kw auth tags sid title planning-pairs body-lines)
-              (when (pair? body-lines)
-                (set! specs
-                  (cons (make-org-section-spec
-                          lvl title
-                          todo:       todo-kw
-                          priority:   (epistemic-org-authority->priority auth)
-                          tags:       tags
-                          planning:   planning-pairs
-                          properties: (list (cons "ID" sid))
-                          body:       (string-join body-lines "\n"))
-                        specs))))))
-      ;; Theorem 115: First-Class AGM Tombstones emitted FIRST with native Org
-      ;; `RETRACTED [#A] :@tombstone:noexport:` + `CLOSED: [ts]` planning!
-      (push-sec! "RETRACTED" 3 '("@tombstone" "noexport")
-                 "dred_retracted_tombstones"
-                 "EXPLICITLY DELETED FROM MEMORY (AGM TOMBSTONES)"
-                 (epistemic-org-build-planning-pairs #f #f ts-inact)
-                 (map (lambda (e)
-                        (string-append "- " e " = [REMOVED FROM MEMORY — deleted by user; do NOT substitute any other active fact]"))
-                      tomb))
-      (push-sec! "UNCERTAIN" 2 '("causal")
-                 "dred_uncertain_entities"
-                 "INVALIDATED / UNCERTAIN ENTITIES"
-                 (epistemic-org-build-planning-pairs #f #f ts-inact)
-                 (map (lambda (e)
-                        (string-append "- " e " = UNCERTAIN (invalidated by upstream change)"))
-                      absn))
-      (push-sec! "ACTIVE" 3 '("@sediment" "causal")
-                 "dred_cascaded_values"
-                 "CASCADED CURRENT VALUES"
-                 (epistemic-org-build-planning-pairs ts-act #f #f)
-                 (let lp ((xs cas) (acc '()))
-                   (if (null? xs) (reverse acc)
-                       (let ((p (car xs)))
-                         (if (hash-key? tomb-ht (car p))
-                           (lp (cdr xs) acc)
-                           (lp (cdr xs) (cons (string-append "- " (car p) " = " (cdr p)) acc)))))))
-      (let ((chg-keys (c4-stable-sort (hash-keys chg-ht) string<?)))
-        (push-sec! "ACTIVE" 3 '("@sediment")
-                   "dred_updated_roots"
-                   "UPDATED ROOT ENTITY VALUES"
-                   (epistemic-org-build-planning-pairs ts-act #f #f)
-                   (let lp ((xs chg-keys) (acc '()))
-                     (if (null? xs) (reverse acc)
-                         (let ((e (car xs)))
-                           (if (hash-key? tomb-ht e)
-                             (lp (cdr xs) acc)
-                             (lp (cdr xs) (cons (string-append "- " e " = " (hash-ref chg-ht e "")) acc))))))))
-      (let ((active-lines '()))
-        (for-each
-          (lambda (p)
-            (let ((e (car p)))
-              (unless (or (hash-key? cas-ht e) (hash-key? chg-ht e)
-                          (hash-key? tomb-ht e) (hash-key? abs-ht e))
-                (set! active-lines (cons (cons e (hash-ref lat-ht e (cdr p))) active-lines)))))
-          act)
-        (push-sec! "ACTIVE" 3 '("@sediment")
-                   "dred_active_facts"
-                   "ACTIVE CURRENT FACTS"
-                   (epistemic-org-build-planning-pairs ts-act #f #f)
-                   (map (lambda (p) (string-append "- " (car p) " = " (cdr p)))
-                        (c4-stable-sort active-lines (lambda (a b) (string<? (car a) (car b)))))))
-      ;; Native Org `:LOGBOOK:` Bitemporal Version Lineage
-      (let ((groups (make-hash-table)) (order '()))
-        (for-each
-          (lambda (t)
-            (let ((e (car t)) (v (cadr t)))
-              (unless (or (hash-key? tomb-ht e) (hash-key? cas-ht e) (hash-key? abs-ht e))
-                (unless (hash-key? groups e)
-                  (set! order (cons e order)) (hash-put! groups e '()))
-                (let ((cur (hash-ref groups e '())))
-                  (unless (and (pair? cur) (string-ci=? (car cur) v))
-                    (hash-put! groups e (cons v cur)))))))
-          (ics-ascent-bitemporal-version-receipt-visible-versions ver))
-        (let ((multi (c4-stable-sort
-                       (filter (lambda (e) (fx>= (length (hash-ref groups e '())) 2)) (reverse order))
-                       string<?)))
-          (when (pair? multi)
-            (push-sec! "ACTIVE" 2 '("@sediment")
-                       "dred_version_history"
-                       "CHRONOLOGICAL VERSION HISTORY (earliest -> latest)"
-                       '()
-                       (append
-                         (list ":LOGBOOK:")
-                         (map (lambda (e)
-                                (string-append "- " e ": " (string-join (reverse (hash-ref groups e '())) " -> ")))
-                              multi)
-                         (list ":END:"))))))
-      ;; First-Class Org-Babel EVAL Block + Materialized `#+RESULTS: epistemic_babel_eval` Drawer!
-      ;; (`Theorems 127-128`: `has-results? = #t` -> L2 lossless folding via `org-babel-gql-compress-core.ss`)
-      (let* ((eval-rows
-              (append
-                (map (lambda (e) (list "RETRACTED" e "[REMOVED FROM MEMORY]" "agm-tombstone")) tomb)
-                (map (lambda (e) (list "UNCERTAIN" e "UNCERTAIN" "dred-invalidated")) absn)
-                (filter (lambda (x) x)
-                        (map (lambda (p) (if (hash-key? tomb-ht (car p)) #f
-                                             (list "CASCADED" (car p) (cdr p) "ascent-dred"))) cas))
-                (filter (lambda (x) x)
-                        (map (lambda (e) (if (hash-key? tomb-ht e) #f
-                                             (list "UPDATED" e (hash-ref chg-ht e "") "root-update")))
-                             (c4-stable-sort (hash-keys chg-ht) string<?)))
-                (filter (lambda (x) x)
-                        (map (lambda (p)
-                               (let ((e (car p)))
-                                 (if (or (hash-key? cas-ht e) (hash-key? chg-ht e)
-                                         (hash-key? tomb-ht e) (hash-key? abs-ht e))
-                                   #f
-                                   (list "ACTIVE" e (hash-ref lat-ht e (cdr p)) "sediment"))))
-                             (c4-stable-sort act (lambda (a b) (string<? (car a) (car b)))))))))
-        (when (or (pair? deps) (pair? rules) (pair? eval-rows))
-          (push-sec! "ACTIVE" 2 '("causal")
-                     "dred_gql_relations"
-                     "ORG-BABEL ISO GQL EVALUATION & RESULTS"
-                     '()
-                     (list (%render-gql-relations-block deps rules))))
-        (let ((qs (reverse (ics-blind-dred-store-verbatim-quotes st))))
-          (push-sec! "ACTIVE" 3 '("@sediment" "verbatim")
-                     "dred_verbatim_quotes"
-                     "VERBATIM EXACT-RECALL QUOTES"
-                     '()
-                     (map (lambda (q) (string-append "- \"" (cadr q) "\"")) qs)))
-        (let* ((base-doc (if (and (string? tmpl-org) (fx> (string-length (string-trim tmpl-org)) 0))
-                           tmpl-org
-                           (if (fx= lvl 1)
-                             (epistemic-memory-seed-template-org)
-                             "")))
-               (rendered0 (%apply-org-appends base-doc (reverse specs)))
-               ;; Attach `#+RESULTS: epistemic_babel_eval` strictly through `orgize` AST edit!
-               (rendered  (if (or (pair? deps) (pair? rules) (pair? eval-rows))
-                            (ics-org-babel-attach-results-to-org rendered0 "epistemic_babel_eval" eval-rows)
-                            rendered0)))
-          (ics-blind-dred-redact-text rendered secrets))))))
+    (ics-dred-render-org-context-from-state
+      dred ver
+      (ics-blind-dred-store-tombstones st)
+      (ics-blind-dred-store-base-facts st)
+      (ics-blind-dred-store-changed-entities st)
+      (ics-blind-dred-store-dep-edges st)
+      (ics-blind-dred-store-cond-rules st)
+      (ics-blind-dred-store-verbatim-quotes st)
+      (ics-blind-dred-store-max-valid-ts st)
+      memory-template-org: tmpl-org
+      section-level: lvl)))

@@ -176,7 +176,9 @@
                                                     leaks))))
                               disp-pats)
                             (lp (fx+ lno 1)))))))))))
-          '("epistemic-dred-ledger.ss"
+          '("epistemic-dred-org-renderer.ss"
+            "epistemic-dred-ledger.ss"
+            "epistemic-dred-unfold-bridge.ss"
             "star-causal-org-kv-projector.ss")))
       (values (null? leaks) (reverse leaks) checked (null? cog-leaks)))))
 
@@ -217,6 +219,7 @@
                         (let ((core-dir (path-expand "../org-gql-context" bench-dir)))
                           (list (string-append core-dir "/open-ontology-gql-contract.ss")
                                 (string-append core-dir "/org-babel-gql-eval.ss")
+                                (string-append core-dir "/epistemic-dred-org-renderer.ss")
                                 (string-append core-dir "/epistemic-dred-ledger.ss")
                                 (string-append core-dir "/epistemic-dred-unfold-bridge.ss")
                                 (string-append core-dir "/star-causal-org-kv-projector.ss")

@@ -38,6 +38,7 @@
   EpistemicDredUnfoldBridge.
   (struct-out ics-dred-gql-unfold-context-receipt)
   ics-dred-store->unfold-records
+  ics-eval-gql-match-unfold-records-into-context
   ics-dred-eval-gql-match-unfold-into-context)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -133,6 +134,60 @@
           (lp (cdr xs) (fx+ used cost) (cons r acc))
           (lp (cdr xs) used acc))))))
 
+;;; Generic prefix-conserving Stratum-2 GQL `MATCH ... RETURN` unfold engine
+;;; over ANY canonical 5-tuple record stream (DReD stores, LME-V2 trajectory
+;;; monoid stores, or custom open-ontology corpora, `Theorems 138a-b, 141a`).
+(def (ics-eval-gql-match-unfold-records-into-context
+       (records : :list)
+       (tombs : :list)
+       (dep-edges : :list)
+       (base-context-org : :string)
+       (query-org : :string)
+       block-name:        (bname : :string := "gql_match_unfold")
+       active-tenant:     (tenant : :string := "tenant_primary")
+       unfold-budget:     (budget : :fixnum := 1200)
+       ontology-contract: (ont-opt : :t := #f))
+  (let* ((pfx-len   (string-length base-context-org))
+         (pfx-hash0 (c4-fnv1a-64-string base-context-org)))
+    (let-values (((_eval-doc mrec)
+                  (ics-org-babel-eval-gql-match-unfold
+                    query-org records tombs dep-edges
+                    block-name: bname
+                    active-tenant: tenant
+                    ontology-contract: ont-opt)))
+      (let-values (((bounded-rows used-toks)
+                    (%pack-rows-within-budget
+                      (ics-gql-match-unfold-receipt-matched-rows mrec)
+                      budget)))
+        (let* ((bounded-doc (ics-org-babel-attach-results-to-org query-org bname bounded-rows))
+               (sec-spec    (make-org-section-spec
+                              1 (string-append "GQL MATCH Unfold Results (" bname ")")
+                              properties: `(("ID" . ,(string-append "stratum2_unfold_" bname))
+                                            ("EMUU_STRATUM" . "2")
+                                            ("TENANT_DOMAIN" . ,tenant)
+                                            ("UNFOLD_TOKENS" . ,(number->string used-toks)))
+                              body: (string-trim bounded-doc)))
+               (updated-org (%apply-org-section-append base-context-org sec-spec))
+               (pfx-after   (if (fx>= (string-length updated-org) pfx-len)
+                              (substring updated-org 0 pfx-len)
+                              ""))
+               (pfx-hash1   (c4-fnv1a-64-string pfx-after))
+               (conserved?  (and (= pfx-hash0 pfx-hash1)
+                                 (string=? pfx-after base-context-org)))
+               (bud-ok?     (fx<= used-toks budget))
+               (u-ids       (map cadr bounded-rows)))
+          (values updated-org
+                  (make-ics-dred-gql-unfold-context-receipt
+                    conserved? pfx-hash0 pfx-hash1
+                    bounded-rows u-ids
+                    (ics-gql-match-unfold-receipt-tombstoned-filtered mrec)
+                    (ics-gql-match-unfold-receipt-foreign-tenant-denied mrec)
+                    used-toks budget bud-ok?
+                    (ics-gql-match-unfold-receipt-diagnostics mrec)
+                    (if (and conserved? bud-ok?)
+                      "theorem-138-emuu-kv-prefix-conserving-gql-unfold-verified"
+                      "gql-unfold-prefix-or-budget-violation"))))))))
+
 ;;; Evaluates a model-authored Org-Babel `MATCH ... RETURN` query (`query-org`)
 ;;; against `st` under `active-tenant` & optional `ontology-contract`, packs
 ;;; matched rows within `unfold-budget`, and appends the AST-native Stratum-2
@@ -150,43 +205,9 @@
        extra-records:     (extras : :list := '()))
   (let-values (((records tombs dep-edges)
                 (ics-dred-store->unfold-records st tenant: tenant extra-records: extras)))
-    (let* ((pfx-len   (string-length base-context-org))
-           (pfx-hash0 (c4-fnv1a-64-string base-context-org)))
-      (let-values (((_eval-doc mrec)
-                    (ics-org-babel-eval-gql-match-unfold
-                      query-org records tombs dep-edges
-                      block-name: bname
-                      active-tenant: tenant
-                      ontology-contract: ont-opt)))
-        (let-values (((bounded-rows used-toks)
-                      (%pack-rows-within-budget
-                        (ics-gql-match-unfold-receipt-matched-rows mrec)
-                        budget)))
-          (let* ((bounded-doc (ics-org-babel-attach-results-to-org query-org bname bounded-rows))
-                 (sec-spec    (make-org-section-spec
-                                1 (string-append "GQL MATCH Unfold Results (" bname ")")
-                                properties: `(("ID" . ,(string-append "stratum2_unfold_" bname))
-                                              ("EMUU_STRATUM" . "2")
-                                              ("TENANT_DOMAIN" . ,tenant)
-                                              ("UNFOLD_TOKENS" . ,(number->string used-toks)))
-                                body: (string-trim bounded-doc)))
-                 (updated-org (%apply-org-section-append base-context-org sec-spec))
-                 (pfx-after   (if (fx>= (string-length updated-org) pfx-len)
-                                (substring updated-org 0 pfx-len)
-                                ""))
-                 (pfx-hash1   (c4-fnv1a-64-string pfx-after))
-                 (conserved?  (and (= pfx-hash0 pfx-hash1)
-                                   (string=? pfx-after base-context-org)))
-                 (bud-ok?     (fx<= used-toks budget))
-                 (u-ids       (map cadr bounded-rows)))
-            (values updated-org
-                    (make-ics-dred-gql-unfold-context-receipt
-                      conserved? pfx-hash0 pfx-hash1
-                      bounded-rows u-ids
-                      (ics-gql-match-unfold-receipt-tombstoned-filtered mrec)
-                      (ics-gql-match-unfold-receipt-foreign-tenant-denied mrec)
-                      used-toks budget bud-ok?
-                      (ics-gql-match-unfold-receipt-diagnostics mrec)
-                      (if (and conserved? bud-ok?)
-                        "theorem-138-emuu-kv-prefix-conserving-gql-unfold-verified"
-                        "gql-unfold-prefix-or-budget-violation")))))))))
+    (ics-eval-gql-match-unfold-records-into-context
+      records tombs dep-edges base-context-org query-org
+      block-name: bname
+      active-tenant: tenant
+      unfold-budget: budget
+      ontology-contract: ont-opt)))

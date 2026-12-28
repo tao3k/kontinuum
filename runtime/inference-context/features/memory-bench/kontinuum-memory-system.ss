@@ -131,6 +131,7 @@
   system-id:          'kontinuum-org-gql-blind-pyramid
   blind-ingest-only?: #t
   default-ctx-budget: 200000
+  swa-ring-slack:     #f
   branching-factor:   6
   fold-limit-bpe:     640
   max-witness-sessions: 8
@@ -145,14 +146,16 @@
        gate-llm-fn:          (glfn : :t := #f)
        branching-factor:     (bf : :fixnum := 6)
        max-witness-sessions: (mws : :fixnum := 8)
-       ctx-budget:           (bud : :integer := 200000))
+       ctx-budget:           (bud : :integer := 200000)
+       swa-ring-slack:       (swa : :t := #f))
   (.mix (.o state: (%make-fresh-blind-state)
             reader-fn: rfn
             ingest-llm-fn: ilfn
             gate-llm-fn: glfn
             branching-factor: bf
             max-witness-sessions: mws
-            default-ctx-budget: bud)
+            default-ctx-budget: bud
+            swa-ring-slack: swa)
         KontinuumOrgGqlMemorySystem.))
 
 (def (%ensure-state sys) => ics-blind-memory-state
@@ -246,9 +249,11 @@
         pyr)))
 
 (.defmethod (mem-sys-query (sys (prototype KontinuumOrgGqlMemorySystem.)) question query-opts)
-  (let* ((st     (%ensure-state sys))
-         (budget (let ((p (and (list? query-opts) (assq 'ctx-budget query-opts))))
-                   (if p (cdr p) (.@ sys default-ctx-budget)))))
+  (let* ((st        (%ensure-state sys))
+         (budget    (let ((p (and (list? query-opts) (assq 'ctx-budget query-opts))))
+                      (if p (cdr p) (.@ sys default-ctx-budget))))
+         (swa-slack (let ((p (and (list? query-opts) (assq 'swa-ring-slack query-opts))))
+                      (if p (cdr p) (.@ sys swa-ring-slack)))))
     (if (ics-blind-memory-state-has-lmev2-trajs? st)
       ;; Lever 2 Path: 240-Bit Monoid Pyramid State-Slice & Exact Transition-Diff Routing!
       (let-values (((ctx ret-tids tel)
@@ -256,7 +261,8 @@
                       (ics-blind-memory-state-lmev2-store st)
                       question
                       ctx-budget: (min budget 4000)
-                      top-slices: 4)))
+                      top-slices: (if (and (fixnum? swa-slack) (fx<= swa-slack 1024)) 3 4)
+                      swa-ring-slack: swa-slack)))
         (let ((ft (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
               (kv-rec (ics-verify-star-causal-org-envelope ctx)))
           (ics-blind-memory-state-total-query-tokens-set!
@@ -416,9 +422,11 @@
       (rfn question context-text reader-opts)
       (values "\\boxed{UNKNOWN}" #t '((answer-tokens . 2))))))
 
-;;; Unified Model-Driven GQL `MATCH ... RETURN` Unfold Entrypoint (`Theorem 138`):
-;;; Appends bounded, tenant-isolated, tombstone-scrubbed `#+RESULTS:` strictly
-;;; in Stratum-2 via `orgize` while preserving Stratum-0/1 `EMUU-KV` prefix!
+;;; Unified Model-Driven GQL `MATCH ... RETURN` Unfold Entrypoint (`Theorems 138, 141a`):
+;;; Works seamlessly across BOTH conversational 4-Stratum Ascent DReD stores AND
+;;; folded LME-V2 Trajectory Monoid stores, appending bounded, tenant-isolated,
+;;; tombstone-scrubbed `#+RESULTS:` strictly in Stratum-2 via `orgize` while
+;;; preserving byte-identical Stratum-0/1 `EMUU-KV` prefixes!
 (def (ics-memory-system-unfold-gql
        (sys : :t)
        (base-context-org : :string)
@@ -429,14 +437,26 @@
        ontology-contract: (ont-opt : :t := #f)
        extra-records:     (extras : :list := '()))
   (let ((st (%ensure-state sys)))
-    (ics-dred-eval-gql-match-unfold-into-context
-      (ics-blind-memory-state-dred-store st)
-      base-context-org query-org
-      block-name: bname
-      active-tenant: tenant
-      unfold-budget: budget
-      ontology-contract: ont-opt
-      extra-records: extras)))
+    (if (ics-blind-memory-state-has-lmev2-trajs? st)
+      (let-values (((t-recs t-tombs t-edges)
+                    (ics-lmev2-monoid-store->unfold-records
+                      (ics-blind-memory-state-lmev2-store st)
+                      tenant: tenant
+                      extra-records: extras)))
+        (ics-eval-gql-match-unfold-records-into-context
+          t-recs t-tombs t-edges base-context-org query-org
+          block-name: bname
+          active-tenant: tenant
+          unfold-budget: budget
+          ontology-contract: ont-opt))
+      (ics-dred-eval-gql-match-unfold-into-context
+        (ics-blind-memory-state-dred-store st)
+        base-context-org query-org
+        block-name: bname
+        active-tenant: tenant
+        unfold-budget: budget
+        ontology-contract: ont-opt
+        extra-records: extras))))
 
 ;; ============================================================================
 ;; 4. Official Comparative Baselines (`In-Context` & `No-Retrieval`)

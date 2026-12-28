@@ -59,6 +59,7 @@
         "features/org-gql-context/org-elements-gql-factor-enricher"
         "features/org-gql-context/memory-reasoning-policy"
         "features/org-gql-context/org-gql-delta-ast-parser"
+        "features/org-gql-context/epistemic-dred-org-renderer"
         "features/org-gql-context/epistemic-dred-ledger"
         "features/org-gql-context/epistemic-dred-unfold-bridge"
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
