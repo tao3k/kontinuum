@@ -603,19 +603,20 @@
           (when (string-ci=? (or (.ref sb 'language) "") "gql")
             (for-each
               (lambda (stmt)
-                (when (gql-str-prefix-ci? (string-trim stmt) "MATCH ")
-                  (let ((rec (ics-gql-match-unfold-from-dred
-                               stmt dred-records tombstone-keys dep-edges
-                               active-tenant: tenant ontology-contract: eff-ont)))
-                    (set! rows   (append rows (ics-gql-match-unfold-receipt-matched-rows rec)))
-                    (set! tomb-b (fx+ tomb-b (ics-gql-match-unfold-receipt-tombstoned-filtered rec)))
-                    (set! for-b  (fx+ for-b  (ics-gql-match-unfold-receipt-foreign-tenant-denied rec)))
-                    (set! diags  (append diags (ics-gql-match-unfold-receipt-diagnostics rec)))
-                    (for-each (lambda (id)
-                                (unless (hash-key? seen-id id)
-                                  (hash-put! seen-id id #t)
-                                  (set! u-ids (cons id u-ids))))
-                              (ics-gql-match-unfold-receipt-unfolded-entity-ids rec)))))
+                (let ((tr (string-trim stmt)))
+                  (when (fx> (string-length tr) 0)
+                    (let ((rec (ics-gql-match-unfold-from-dred
+                                 tr dred-records tombstone-keys dep-edges
+                                 active-tenant: tenant ontology-contract: eff-ont)))
+                      (set! rows   (append rows (ics-gql-match-unfold-receipt-matched-rows rec)))
+                      (set! tomb-b (fx+ tomb-b (ics-gql-match-unfold-receipt-tombstoned-filtered rec)))
+                      (set! for-b  (fx+ for-b  (ics-gql-match-unfold-receipt-foreign-tenant-denied rec)))
+                      (set! diags  (append diags (ics-gql-match-unfold-receipt-diagnostics rec)))
+                      (for-each (lambda (id)
+                                  (unless (hash-key? seen-id id)
+                                    (hash-put! seen-id id #t)
+                                    (set! u-ids (cons id u-ids))))
+                                (ics-gql-match-unfold-receipt-unfolded-entity-ids rec))))))
               (ics-org-babel-split-gql-statements (or (.ref sb 'raw-body) "")))))
         (or (.ref doc 'src-blocks) '())))
     (let* ((rec     (make-ics-gql-match-unfold-receipt rows (reverse u-ids) tomb-b for-b diags))

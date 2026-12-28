@@ -45,6 +45,7 @@
         "../org-gql-context/star-causal-org-kv-projector.ss"
         "../org-gql-context/memory-architecture-contract.ss"
         "../org-gql-context/epistemic-dred-ledger.ss"
+        "../org-gql-context/epistemic-dred-unfold-bridge.ss"
         "./types.ss"
         "./suite-protocol.ss"
         "./lmev2-trajectory-monoid-index.ss")
@@ -57,7 +58,8 @@
   make-kontinuum-blind-memory-system
   make-in-context-baseline-system
   make-no-retrieval-baseline-system
-  ics-blind-structural-tokens)
+  ics-blind-structural-tokens
+  ics-memory-system-unfold-gql)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -253,7 +255,7 @@
                     (ics-lmev2-query-context
                       (ics-blind-memory-state-lmev2-store st)
                       question
-                      ctx-budget: (min budget 2600)
+                      ctx-budget: (min budget 4000)
                       top-slices: 4)))
         (let ((ft (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
               (kv-rec (ics-verify-star-causal-org-envelope ctx)))
@@ -413,6 +415,28 @@
     (if (procedure? rfn)
       (rfn question context-text reader-opts)
       (values "\\boxed{UNKNOWN}" #t '((answer-tokens . 2))))))
+
+;;; Unified Model-Driven GQL `MATCH ... RETURN` Unfold Entrypoint (`Theorem 138`):
+;;; Appends bounded, tenant-isolated, tombstone-scrubbed `#+RESULTS:` strictly
+;;; in Stratum-2 via `orgize` while preserving Stratum-0/1 `EMUU-KV` prefix!
+(def (ics-memory-system-unfold-gql
+       (sys : :t)
+       (base-context-org : :string)
+       (query-org : :string)
+       block-name:        (bname : :string := "gql_match_unfold")
+       active-tenant:     (tenant : :string := "tenant_primary")
+       unfold-budget:     (budget : :fixnum := 1200)
+       ontology-contract: (ont-opt : :t := #f)
+       extra-records:     (extras : :list := '()))
+  (let ((st (%ensure-state sys)))
+    (ics-dred-eval-gql-match-unfold-into-context
+      (ics-blind-memory-state-dred-store st)
+      base-context-org query-org
+      block-name: bname
+      active-tenant: tenant
+      unfold-budget: budget
+      ontology-contract: ont-opt
+      extra-records: extras)))
 
 ;; ============================================================================
 ;; 4. Official Comparative Baselines (`In-Context` & `No-Retrieval`)

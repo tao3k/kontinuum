@@ -121,9 +121,27 @@
                       (lp (cdr args))))))
     #t #f))
 
+(def (%is-core-hardcoded-prompt-literal? form) => :boolean
+  (if (and (pair? form)
+           (eq? (car form) 'make-org-section-spec)
+           (let lp ((xs (cdr form)))
+             (cond
+               ((or (null? xs) (null? (cdr xs))) #f)
+               ((and (keyword? (car xs))
+                     (string=? (keyword->string (car xs)) "body")
+                     (string? (cadr xs))
+                     (fx>= (string-length (cadr xs)) 120)
+                     (%string-is-multiword-prose-literal? (cadr xs)))
+                #t)
+               (else (lp (cdr xs))))))
+    #t #f))
+
 ;;; Walks an arbitrary Scheme S-expression AST (`form`) and returns a list of
 ;;; structural anti-hardcoding violations (`'()` when clean):
 ;;;   - `RAW_ORG_DISPLAY`: raw `(display "* ...")` / `(display "#+...")`
+;;;   - `CORE_HARDCODED_PROMPT_LITERAL`: hardcoded `>= 120`-char NL prompt prose
+;;;     embedded directly in core `make-org-section-spec body:` instead of `$LAB`
+;;;     declarative Org templates (`Theorem 139`)
 ;;;   - `MULTI_BRANCH_NL_PHRASE_TABLE`: `or`/`cond` branching on `>= 3`
 ;;;     multi-word natural-language substring literals!
 (def (ics-audit-scheme-sexpr-anti-hardcoding form (source-label : :string := "<sexpr>")) => :list
@@ -132,6 +150,8 @@
       (when (pair? x)
         (when (%is-raw-org-display-form? x)
           (set! viols (cons (string-append "RAW_ORG_DISPLAY: " source-label) viols)))
+        (when (%is-core-hardcoded-prompt-literal? x)
+          (set! viols (cons (string-append "CORE_HARDCODED_PROMPT_LITERAL: " source-label) viols)))
         (when (memq (car x) '(or cond))
           (let ((nl-branches
                  (let lp ((bs (cdr x)) (k 0))

@@ -35,7 +35,8 @@
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
                  EpistemicMemoryTemplateCatalog.
                  epistemic-memory-seed-template-org
-                 epistemic-memory-ingest-template-org)
+                 epistemic-memory-ingest-template-org
+                 epistemic-memory-gate-template-org)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-normalize-multilingual-key)
@@ -153,11 +154,17 @@
     txt
     (string-append (substring txt 0 max-chars) "...")))
 
-;;; Builds a compact Stratum-0 Org persistence-gate prompt strictly via `orgize`
-;;; (`0 display` Org!) so a 1-token `YES`/`NO` gate can skip pure non-persistent
-;;; Q&A/code/essay filler sessions without hardcoding any domain/site rules.
-(def (ics-blind-dred-build-gate-prompt (sess : ics-memory-bench-session)) => :string
-  (let* ((u-lines
+;;; Builds a compact Stratum-0 Org persistence-gate prompt strictly by
+;;; instantiating `$LAB`'s declarative `epistemic-memory-gate-template-org`
+;;; (or a model-extended `gate-template-org:`) through `orgize` (`Theorem 139`,
+;;; ZERO hardcoded core prompt prose, ZERO `display` Org concatenation!).
+(def (ics-blind-dred-build-gate-prompt
+       (sess : ics-memory-bench-session)
+       gate-template-org: (tmpl-org : :t := #f)) => :string
+  (let* ((base-tmpl (if (and (string? tmpl-org) (fx> (string-length (string-trim tmpl-org)) 0))
+                      tmpl-org
+                      (epistemic-memory-gate-template-org)))
+         (u-lines
            (let lp ((ts (ics-memory-bench-session-turns sess)) (k 0) (acc '()))
              (if (or (null? ts) (fx>= k 10))
                (reverse acc)
@@ -170,16 +177,11 @@
                    (lp (cdr ts) k acc))))))
          (specs
            (list (make-org-section-spec
-                   1 "Persistent State Gate"
-                   properties: '(("ID" . "epistemic_gate_anchor")
-                                 ("EMUU_STRATUM" . "0"))
-                   body: "Does ANY user turn below state a concrete personal/project fact, name, habit, schedule, preference, update, dependency, quote to remember, or deletion request about the user or their team/project? (Reply NO only for generic Q&A, coding exercises, translations, essays, or general knowledge with no persistent user/project state.) Reply ONLY YES or NO.")
-                 (make-org-section-spec
                    1 "USER TURNS"
                    properties: '(("ID" . "epistemic_gate_turns")
                                  ("EMUU_STRATUM" . "2"))
                    body: (string-join u-lines "\n")))))
-    (%apply-org-appends "" specs)))
+    (%apply-org-appends base-tmpl specs)))
 
 ;;; Instantiates the declarative `memory-ingest-template.org` (or a model-extended
 ;;; child ingest template passed via `ingest-template-org:`) strictly through
