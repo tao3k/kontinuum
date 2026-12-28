@@ -45,6 +45,7 @@
         "thinking-session"
         "gguf-real-submodel"
         "open-weight-leverage"
+        "hessian-eora-calibration"
         "ssm-algebra"
         "ssm-manifold"
         "two-sided-spacetime"

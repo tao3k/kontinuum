@@ -31,21 +31,6 @@
       (##fl* (##f64vector-ref accv 0) scale)))
   (void))
 
-;; Void-return unboxed SGPT upper-bound dot into `accv[0]`.
-(def (%sgpt-upper-dot! (q : :f32vector) (qoff : :fixnum)
-                       (kmin : :f32vector) (kmax : :f32vector)
-                       (hd : :fixnum) (accv : :f64vector)) => :void
-  (declare (not safe))
-  (##f64vector-set! accv 0 0.0)
-  (let lp ((d 0))
-    (when (##fx< d hd)
-      (let* ((qd (##f32vector-ref q (##fx+ qoff d)))
-             (p1 (##fl* qd (##f32vector-ref kmin d)))
-             (p2 (##fl* qd (##f32vector-ref kmax d))))
-        (##f64vector-set! accv 0 (##fl+ (##f64vector-ref accv 0) (if (##fl>= p1 p2) p1 p2))))
-      (lp (##fx+ d 1))))
-  (void))
-
 ;; Void-return unboxed 4-bit MSB dot into `accv[0]`, scaled by `scales[si]`.
 (def (%dot-q-q4! (q : :f32vector) (qoff : :fixnum)
                  (q4 : :s8vector) (soff : :fixnum) (scales : :f32vector) (si : :fixnum)
@@ -275,10 +260,7 @@
                                      (qb-v (or q-b q-rot)) (qb-o (if q-b 0 qoff)))
                                 (cond
                                   ((and env unif?)
-                                   (%sgpt-upper-dot! qb-v qb-o (sgpt-head-block-env-k-min env) (sgpt-head-block-env-k-max env) hd acc-cell)
-                                   (##f64vector-set! acc-cell 0
-                                     (##fl+ (##f64vector-ref acc-cell 0)
-                                            (##fl* 1.0e-4 (##fl* (##f64vector-ref acc-cell 2) (sgpt-head-block-env-max-k-norm env)))))
+                                   (edvm-sgpt-dual-upper-dot/cell! qb-v qb-o env hd acc-cell)
                                    (%apply-softcap-cell0! acc-cell scale acap))
                                   (env
                                    (##f64vector-set! acc-cell 0 (##fl* (##f64vector-ref acc-cell 2) (sgpt-head-block-env-max-k-norm env)))

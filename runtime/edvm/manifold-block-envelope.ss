@@ -27,6 +27,7 @@
         reset-edvm-manifold-telemetry!
         edvm-manifold-global-metrics
         %edvm-vec-l2-norm
+        edvm-sgpt-dual-upper-dot/cell!
         edvm-encode-head-block-env!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -110,6 +111,8 @@
   ((populated-mask : :fixnum)
    (k-min          : :f32vector)
    (k-max          : :f32vector)
+   (k-center       : :f32vector)
+   (k-radius       : :flonum)
    (max-k-norm     : :flonum)
    (msb-k-q4       : :s8vector)
    (msb-k-scales   : :f32vector)
@@ -123,8 +126,37 @@
   (using (env e :- sgpt-head-block-env)
     (make-sgpt-head-block-env
       env.populated-mask (f32vector-copy env.k-min) (f32vector-copy env.k-max)
+      (f32vector-copy env.k-center) env.k-radius
       env.max-k-norm (s8vector-copy env.msb-k-q4) (f32vector-copy env.msb-k-scales)
       (f32vector-copy env.lsb-k-err-l2) (s8vector-copy env.msb-v-q4) (f32vector-copy env.msb-v-scales))))
+
+;; Dual-bound SGPT upper bound: `min(U_box(q), U_ball(q))` with outward FP32 safety pad.
+;; Expects `acc-cell[2]` to hold `||q||_2` and writes the sound upper bound into `acc-cell[0]`.
+(def (edvm-sgpt-dual-upper-dot/cell! (q : :f32vector) (qoff : :fixnum)
+                                     (env : sgpt-head-block-env) (hd : :fixnum)
+                                     (acc-cell : :f64vector)) => :void
+  (declare (not safe))
+  (using (e env :- sgpt-head-block-env)
+    (if (##fx= e.populated-mask 0)
+      (##f64vector-set! acc-cell 0 +inf.0)
+      (let ((kmin e.k-min) (kmax e.k-max) (kctr e.k-center))
+        (##f64vector-set! acc-cell 0 0.0)
+        (##f64vector-set! acc-cell 6 0.0)
+        (let lp ((d 0))
+          (when (##fx< d hd)
+            (let* ((qd (##f32vector-ref q (##fx+ qoff d)))
+                   (p1 (##fl* qd (##f32vector-ref kmin d)))
+                   (p2 (##fl* qd (##f32vector-ref kmax d))))
+              (##f64vector-set! acc-cell 0 (##fl+ (##f64vector-ref acc-cell 0) (if (##fl>= p1 p2) p1 p2)))
+              (##f64vector-set! acc-cell 6 (##fl+ (##f64vector-ref acc-cell 6) (##fl* qd (##f32vector-ref kctr d)))))
+            (lp (##fx+ d 1))))
+        (let* ((qn    (##f64vector-ref acc-cell 2))
+               (ubox  (##f64vector-ref acc-cell 0))
+               (uball (##fl+ (##f64vector-ref acc-cell 6) (##fl* qn e.k-radius)))
+               (udual (if (##fl< uball ubox) uball ubox)))
+          (##f64vector-set! acc-cell 0
+            (##fl+ udual (##fl* 1.0e-4 (##fl* qn (##fl+ e.max-k-norm e.k-radius)))))))))
+  (void))
 
 (def (%edvm-vec-l2-norm (v : :f32vector) (off : :fixnum) (n : :fixnum)) => :flonum
   (flsqrt (flmax 0.0 (dot-f32 v off v off n))))
@@ -187,17 +219,46 @@
                  (key (fx+ (fx* bi nkv) h))
                  (env (or (hash-ref ht key #f)
                           (let ((ne (make-sgpt-head-block-env
-                                      0 (make-f32vector hd +inf.0) (make-f32vector hd -inf.0) 0.0
+                                      0 (make-f32vector hd +inf.0) (make-f32vector hd -inf.0)
+                                      (make-f32vector hd 0.0) 0.0 0.0
                                       (make-s8vector (fx* tpb hd) 0) (make-f32vector tpb 0.0)
                                       (make-f32vector tpb 0.0) (make-s8vector (fx* tpb hd) 0)
                                       (make-f32vector tpb 0.0))))
                             (hash-put! ht key ne) ne))))
             (using (e env :- sgpt-head-block-env)
-              (set! e.populated-mask (fxior e.populated-mask sbit))
-              (dot-f32/cell! k-canon off k-canon off hd cell)
-              (let* ((kn0 (##flsqrt (if (##fl> (##f64vector-ref cell 0) 0.0) (##f64vector-ref cell 0) 0.0)))
-                     (kn  (##fl+ (##fl* kn0 (##fl+ 1.0 p.outward-rel-pad)) p.outward-abs-pad)))
-                (when (##fl> kn e.max-k-norm) (set! e.max-k-norm kn)))
+              (let ((was-empty? (##fx= e.populated-mask 0)))
+                (set! e.populated-mask (fxior e.populated-mask sbit))
+                (dot-f32/cell! k-canon off k-canon off hd cell)
+                (let* ((kn0 (##flsqrt (if (##fl> (##f64vector-ref cell 0) 0.0) (##f64vector-ref cell 0) 0.0)))
+                       (kn  (##fl+ (##fl* kn0 (##fl+ 1.0 p.outward-rel-pad)) p.outward-abs-pad)))
+                  (when (##fl> kn e.max-k-norm) (set! e.max-k-norm kn))
+                  (if was-empty?
+                    (begin
+                      (let clp ((d 0))
+                        (when (##fx< d hd)
+                          (##f32vector-set! e.k-center d (##f32vector-ref k-rot (##fx+ off d)))
+                          (clp (##fx+ d 1))))
+                      (set! e.k-radius (##fl+ (##fl* kn0 p.outward-rel-pad) p.outward-abs-pad)))
+                    (begin
+                      (##f64vector-set! cell 6 0.0)
+                      (let distlp ((d 0))
+                        (when (##fx< d hd)
+                          (let ((df (##fl- (##f32vector-ref k-rot (##fx+ off d)) (##f32vector-ref e.k-center d))))
+                            (##f64vector-set! cell 6 (##fl+ (##f64vector-ref cell 6) (##fl* df df))))
+                          (distlp (##fx+ d 1))))
+                      (let ((dist (##flsqrt (##f64vector-ref cell 6))))
+                        (when (##fl> dist e.k-radius)
+                          (let* ((new-r (##fl* 0.5 (##fl+ e.k-radius dist)))
+                                 (step  (if (##fl> dist 1.0e-12) (##fl/ (##fl- dist e.k-radius) (##fl* 2.0 dist)) 0.0)))
+                            (let shlp ((d 0))
+                              (when (##fx< d hd)
+                                (let ((c (##f32vector-ref e.k-center d)))
+                                  (##f32vector-set! e.k-center d
+                                    (##fl+ c (##fl* step (##fl- (##f32vector-ref k-rot (##fx+ off d)) c)))))
+                                (shlp (##fx+ d 1))))
+                            (set! e.k-radius
+                              (##fl+ new-r (##fl+ (##fl* p.outward-rel-pad (##fl+ new-r e.max-k-norm))
+                                                  p.outward-abs-pad))))))))))
               (let dlp ((d 0))
                 (when (##fx< d hd)
                   (let* ((kv  (##f32vector-ref k-rot (##fx+ off d)))

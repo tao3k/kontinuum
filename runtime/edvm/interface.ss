@@ -28,6 +28,7 @@
         (prefix-in "thinking-session.ss" ths.)
         (prefix-in "gguf-real-submodel.ss" grs.)
         (prefix-in "open-weight-leverage.ss" owl.)
+        (prefix-in "hessian-eora-calibration.ss" hec.)
         (prefix-in "ssm-manifold.ss" sm.)
         (prefix-in "two-sided-spacetime.ss" tsp.)
         (prefix-in "cartridge-graduation.ss" cgr.)
@@ -186,7 +187,7 @@
           edvm-manifold-bind-intent! edvm-manifold-enter-reasoning-phase!
           edvm-manifold-fold-think-unload! edvm-manifold-dred-retract-clause!
           edvm-manifold-sync-oestm-dred! edvm-manifold-bind-jepa-runtime! edvm-manifold-stats)
-        (export-impl-slots fm. exec-edvm-gqa-attention!)
+        (export-impl-slots fm. exec-edvm-gqa-attention! edvm-sgpt-dual-upper-dot/cell!)
         (export-impl-slots ths.
           create-edvm-thinking-policy create-edvm-thinking-session
           edvm-thinking-enter-think! edvm-thinking-open-clause!
@@ -206,6 +207,10 @@
           edvm-waterfill-eora-ranks edvm-calibrate-open-weight-sgpt-cutoff
           edvm-profile-open-weight-model edvm-synthesize-open-weight-dynamic-config
           edvm-apply-open-weight-dynamic-config! edvm-recertify-open-weight-dynamic-config!)
+        (export-impl-slots hec.
+          HessianEoraCalibrationProto. edvm-hessian-eora-output-error-sq
+          fit-eora-hessian-residual! edvm-collect-open-weight-layer-activations
+          edvm-calibrate-store-hessian-eora!)
         (export-impl-slots sm. exec-edvm-ssm-layer! edvm-ssm-restitch-excised-chain!)
         (export-impl-slots tsp.
           EdvmTwoSidedSpacetimeProto. edvm-estimate-logits-shannon-stats
