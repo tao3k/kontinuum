@@ -31,6 +31,7 @@
         "./tiled-online-attention-and-smp-m1-crucible.ss"
         "./metal-resident-uma-dataplane-crucible.ss"
         "./metal-superblock-coalescing-crucible.ss"
+        "./metal-whole-model-1cb-crucible.ss"
         "./progressive-cut-pingpong-failover-crucible.ss"
         "./spacetime-thinking-cartridge-crucible.ss"
         "./causal-bitplane-counter-pareto-crucible.ss"
@@ -84,6 +85,7 @@
                  ((toa-r-ok? toa-r-g _toa-sv) (run-live-tiled-online-attention-and-smp-m1-crucible!))
                  ((rmu-r-ok? rmu-r-g _rmu-ub) (run-live-metal-resident-uma-dataplane-crucible!))
                  ((sbf-r-ok? sbf-r-g _sbf-el) (run-live-metal-superblock-coalescing-crucible!))
+                 ((wm1-r-ok? wm1-r-g _wm1-el) (run-live-metal-whole-model-1cb-crucible!))
                  ((pc-ok? pc-g pf-ok? pf-g) (run-live-progressive-cut-and-pingpong-failover-crucible))
                  ((st-r-ok? st-r-g cg-r-ok? cg-r-g) (run-live-spacetime-thinking-and-cartridge-crucible))
                  ((cb-r-ok? cb-r-g cp-r-ok? cp-r-g) (run-live-causal-bitplane-and-counter-pareto-crucible))
@@ -113,6 +115,7 @@
           (vpa-ok? . ,vpa-r-ok?) (vpa-gain . ,vpa-r-g) (ssm-cot-ok? . ,ssm-c-ok?) (ssm-cot-gain . ,ssm-c-g)
           (ccp-ok? . ,ccp-r-ok?) (ccp-gain . ,ccp-r-g) (toa-ok? . ,toa-r-ok?) (toa-gain . ,toa-r-g)
           (rmu-ok? . ,rmu-r-ok?) (rmu-gain . ,rmu-r-g) (sbf-ok? . ,sbf-r-ok?) (sbf-gain . ,sbf-r-g)
+          (wm1-ok? . ,wm1-r-ok?) (wm1-gain . ,wm1-r-g)
           (pcf-ok? . ,pc-ok?) (pcf-gain . ,pc-g) (wpff-ok? . ,pf-ok?) (wpff-gain . ,pf-g)
           (stg-ok? . ,st-r-ok?) (stg-gain . ,st-r-g) (bcl-ok? . ,cg-r-ok?) (bcl-gain . ,cg-r-g)
           (ccb-ok? . ,cb-r-ok?) (ccb-gain . ,cb-r-g) (hcp-ok? . ,cp-r-ok?) (hcp-gain . ,cp-r-g)
@@ -128,7 +131,7 @@
              hj-ok? jm-ok? jsp-ok? jcr-ok? sp-ok? wr-ok? jp-ok? jcr-r-ok? jpd-ok?
              cl-ok? wje-ok? ad-ok? rk-ok? wg-ok? hb-r-ok? ub-r-ok? ws-ok? wf-ok?
              pa-r-ok? mft-r-ok? qs-ok? hf-ok? tcc-r-ok? cpr-r-ok? vpa-r-ok? ssm-c-ok?
-             ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
+             ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? wm1-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
              cb-r-ok? cp-r-ok? kb-r-ok? fc-r-ok? cx-r-ok? bf-r-ok? vc-r-ok? tf-r-ok?
              wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok?))
       res)))

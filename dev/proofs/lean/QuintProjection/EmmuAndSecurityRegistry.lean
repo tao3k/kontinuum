@@ -44,6 +44,7 @@ import QuintProjection.BeyondTransformerVocabCentroidTriFabricSpec
 import QuintProjection.BeyondTransformerWavefrontFabricOrchestratorSpec
 import QuintProjection.BeyondTransformerSpecTreeRiskGovernorSpec
 import QuintProjection.BeyondTransformerSuperblockCompoundAutotunerSpec
+import QuintProjection.BeyondTransformerWholeModelOneCbAttentionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -243,6 +244,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_superblock_compound_autotuner_spec.qnt"
       "beyond_transformer_superblock_compound_autotuner_positive"
-      (fun _ => BeyondTransformerSuperblockCompoundAutotuner.artifact) ]
+      (fun _ => BeyondTransformerSuperblockCompoundAutotuner.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_whole_model_one_cb_attention_spec.qnt"
+      "beyond_transformer_whole_model_one_cb_attention_positive"
+      (fun _ => BeyondTransformerWholeModelOneCbAttention.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

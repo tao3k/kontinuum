@@ -94,8 +94,8 @@
                            (sn3    (metal-resident-telemetry-snapshot))
                            (all-ok?
                              (and ast-ok? b-ok? (fx= tok1 tok-c) (= fw-fnv fw-ref)
-                                  (fx> (%ms sn0 'fused_qkv_cbs) 0)
-                                  (fx> (%ms sn0 'fused_ffn_cbs) 0)
+                                  (fx> (fx+ (%ms sn0 'fused_qkv_cbs) (%ms sn0 'whole_model_1cb_waves)) 0)
+                                  (fx> (fx+ (%ms sn0 'fused_ffn_cbs) (%ms sn0 'whole_model_1cb_waves)) 0)
                                   (fx> miss0 0) (fx> bytes0 0)
                                   (fx= (%ms sn1 'weight_cache_misses) miss0)
                                   (fx= (%ms sn1 'weight_upload_bytes) bytes0)

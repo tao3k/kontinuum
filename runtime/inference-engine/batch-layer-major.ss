@@ -18,6 +18,8 @@
                  metal-resident-record-firewall-skip! metal-resident-roofline-mac-floor)
         (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-superblocks
                  metal-resident-post-attn-dense-chain! metal-resident-final-lm-head!)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-whole-model
+                 metal-resident-exec-whole-model-1cb!)
         :tao3k/kontinuum/runtime/inference-engine/batch-smp-pool
         :tao3k/kontinuum/runtime/inference-engine/tiled-online-attention
         :tao3k/kontinuum/runtime/inference-engine/batch-causal-prefill
@@ -530,6 +532,14 @@
                                         (el (fx+ p 1)))))))
             (can-term-lm? (and all-eval? par-lm-ok? (f32vector? lm-head-w) (f32vector? rms-fin-w) (fx> vsz 0))))
       (try
+       (let-values (((wm-ran? wm-lm-done? wm-ev-lo)
+                     (metal-resident-exec-whole-model-1cb!
+                       model rows p-idxs m sl-s sl-e nl-phys h-v max-q max-kv
+                       any-edvm? row-eval? row-wl? lm-lv ser-sc)))
+        (when wm-lm-done?
+          (set! final-lm-done? #t)
+          (when (vector? wm-ev-lo) (set! chain-ev-lo wm-ev-lo)))
+        (unless wm-ran?
        (let ((prev-by-bank '()))
          (let llp ((l sl-s))
            (when (fx< l sl-e)
@@ -787,7 +797,7 @@
                     (if wrap-step?
                       (set! wrap-la-stores la-stores)
                       (%await-next-layer-async-lookahead! la-stores))))))
-            (llp (fx+ l 1)))))
+            (llp (fx+ l 1)))))))
       ;; Finalize norm + Selective LM-Head (`SLM-1`) + Zero-Wave Top-2 Margin Entropy (`ZWE-1`)
       ;; strictly on rows requesting logits/argmax while wave-wrap Layer-0 cold I/O overlaps.
       (when (fx>= sl-e nl-phys)
