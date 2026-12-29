@@ -8,8 +8,8 @@
 ;;;      + Shared-Memory `X` Broadcast GEMV/GEMM (`Audit0ULP` clean)
 ;;;   2. `kont_cuda_vce_centroid_filter_f32`: `VCE-1` Shannon Vocab Centroid
 ;;;      Cauchy-Schwarz `0-ULP` Cluster Filter (breaks physical GDDR6 wall!)
-;;;   3. `kont_cuda_flash_decode_splitk_f32` & `kont_cuda_flash_decode_merge_f32`:
-;;;      FlashDecoding Split-KV parallel across all physical SMs (`0-ULP`)
+;;;   3. `kont_cuda_oopp_sparse_kv_split_f32` & `kont_cuda_oopp_sparse_kv_merge_f32`:
+;;;      Native `OOPP x EMMU-KV` Block-Masked Split-KV Attention across all SMs (`0-ULP`)
 ;;;   4. `kont_cuda_gated_deltanet_step_f32`: GPU-resident `Gated DeltaNet`
 ;;;      Hybrid-SSM (`Qwen3.5-35B-A3B`) fused recurrence in `1-CB` (`Audit0ULP`)
 ;;; (`runtime/inference-engine/cuda-shannon-ceiling-breaker-ast.ss`).
@@ -57,8 +57,9 @@
           (gpu-dsl-unit portable #t
             (struct F16U4Params    (uint N) (uint K) (uint M) (uint w_off))
             (struct VceFilterP     (uint C) (uint D) (uint top_keep) (float tighten))
-            (struct SplitKvP       (uint nh) (uint nkv) (uint hd) (uint kvdim)
-                                   (uint pos) (uint n_parts) (uint kv_layer_off) (float scale))
+            (struct OoppSplitKvP   (uint nh) (uint nkv) (uint hd) (uint kvdim)
+                                   (uint pos) (uint n_parts) (uint kv_layer_off) (float scale)
+                                   (uint block_size))
             (struct DeltaNetStepP  (uint nh) (uint dk) (uint dv) (uint k_conv) (float eps))
 
             ;; 1. 128-bit `uint4` (`8xFP16`) Coalesced + Shared-Memory `X` Broadcast GEMV/GEMM
@@ -199,14 +200,16 @@
               (when (== lane (u 0))
                 (set! (ref SurvCount (u 0)) surv)))
 
-            ;; 3a. FlashDecoding Split-KV Stage 1: `grid = (n_parts, nh, 1)` saturates all 58 SMs!
-            (kernel kont_cuda_flash_decode_splitk_f32
-              (((device const float*) Q       (buffer 0))
-               ((device const float*) K_cache (buffer 1))
-               ((device const float*) V_cache (buffer 2))
-               ((device float*)       PartO   (buffer 3))
-               ((device float*)       PartML  (buffer 4))
-               ((constant SplitKvP&)  p       (buffer 5))
+            ;; 3a. Native `OOPP x EMMU-KV` Decode Block-Masked Split-KV Stage 1:
+            ;;     Skips every pruned/retracted KV block (`BlockMask[t / block_size] == 0`) at `0` HBM cost!
+            (kernel kont_cuda_oopp_sparse_kv_split_f32
+              (((device const float*) Q         (buffer 0))
+               ((device const float*) K_cache   (buffer 1))
+               ((device const float*) V_cache   (buffer 2))
+               ((device const uint*)  BlockMask (buffer 3))
+               ((device float*)       PartO     (buffer 4))
+               ((device float*)       PartML    (buffer 5))
+               ((constant OoppSplitKvP&) p      (buffer 6))
                (uint2 tid thread_position_in_threadgroup)
                (uint2 gid threadgroup_position_in_grid))
               (decl uint part (field gid x))
@@ -214,6 +217,7 @@
               (decl uint lane (field tid x))
               (when (or (>= part (field p n_parts)) (>= h (field p nh))) (return))
               (decl uint hd    (field p hd))
+              (decl uint bsz   (field p block_size))
               (decl uint total (+ (field p pos) (u 1)))
               (decl uint chunk (/ (+ total (- (field p n_parts) (u 1))) (field p n_parts)))
               (decl uint t0    (* part chunk))
@@ -232,6 +236,11 @@
               (decl ulong kvh_off (+ (call ulong (field p kv_layer_off)) (* (call ulong kvh) (call ulong hd))))
               (decl ulong kv_st   (call ulong (field p kvdim)))
               (for (decl uint t t0) (< t t1) (+= t (u 1))
+                (when (> bsz (u 0))
+                  (decl uint blk (/ t bsz))
+                  (when (== (ref BlockMask blk) (u 0))
+                    (set! t (- (* (+ blk (u 1)) bsz) (u 1)))
+                    (continue)))
                 (decl ulong koff (+ kvh_off (* (call ulong t) kv_st)))
                 (decl float dp (f 0.0))
                 (for (decl uint j (u 0)) (< j n_el) (+= j (u 1))
@@ -240,7 +249,7 @@
                 ,@(%emit-warp-sum 'dp)
                 (decl float s     (* (warp-bcast dp (u 0)) (field p scale)))
                 (decl float nm    (?: (> s m_max) s m_max))
-                (decl float alpha (?: (== t t0) (f 0.0) (expf (- m_max nm))))
+                (decl float alpha (?: (> l_sum (f 0.0)) (expf (- m_max nm)) (f 0.0)))
                 (decl float w     (expf (- s nm)))
                 (set! l_sum (fma l_sum alpha w))
                 (set! m_max nm)
@@ -256,12 +265,12 @@
                 (set! (ref PartML (shl pslot (u 1))) m_max)
                 (set! (ref PartML (+ (shl pslot (u 1)) (u 1))) l_sum)))
 
-            ;; 3b. FlashDecoding Split-KV Stage 2: Associative Online-Softmax Merge (`0-ULP`)
-            (kernel kont_cuda_flash_decode_merge_f32
-              (((device const float*) PartO  (buffer 0))
-               ((device const float*) PartML (buffer 1))
-               ((device float*)       AO     (buffer 2))
-               ((constant SplitKvP&)  p      (buffer 3))
+            ;; 3b. Native `OOPP x EMMU-KV` Split-KV Stage 2: Associative Online-Softmax Merge (`0-ULP`)
+            (kernel kont_cuda_oopp_sparse_kv_merge_f32
+              (((device const float*)   PartO  (buffer 0))
+               ((device const float*)   PartML (buffer 1))
+               ((device float*)         AO     (buffer 2))
+               ((constant OoppSplitKvP&) p     (buffer 3))
                (uint2 tid thread_position_in_threadgroup)
                (uint2 gid threadgroup_position_in_grid))
               (decl uint h    (field gid x))

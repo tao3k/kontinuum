@@ -80,6 +80,7 @@
   c-continue
   c-break
   c-expr-stmt
+  c-ptx-mma-m16n8k16
   c-translation-unit
   ;; Generic Unparser
   c-tree->string)
@@ -578,6 +579,15 @@
 (def (c-continue) => c-node (%node 'ContinueStmt (list (c-tok-ident 'continue) (c-tok-punct ";"))))
 (def (c-break) => c-node    (%node 'BreakStmt (list (c-tok-ident 'break) (c-tok-punct ";"))))
 (def (c-expr-stmt (e : c-node)) => c-node (%node 'ExprStmt (list (%fld 'expr (list e)) (c-tok-punct ";"))))
+(def (c-ptx-mma-m16n8k16 (d0 : c-node) (d1 : c-node) (d2 : c-node) (d3 : c-node)
+                         (a0 : c-node) (a1 : c-node) (a2 : c-node) (a3 : c-node)
+                         (b0 : c-node) (b1 : c-node)
+                         (c0 : c-node) (c1 : c-node) (c2 : c-node) (c3 : c-node)) => c-node
+  (%node 'PtxMmaM16N8K16Stmt
+         (list (%fld 'dst-regs (list d0 d1 d2 d3))
+               (%fld 'a-regs   (list a0 a1 a2 a3))
+               (%fld 'b-regs   (list b0 b1))
+               (%fld 'c-regs   (list c0 c1 c2 c3)))))
 (def (c-translation-unit (items : :list)) => c-node (%node 'TranslationUnit items))
 
 ;;; =========================================================================
@@ -705,6 +715,29 @@
          (display "while (" out) (when cf (%emit-inline (c-field-children cf) out)) (display ") " out)
          (when bf (for-each (lambda (b) (%emit-node b depth out)) (c-field-children bf)))
          (newline out)))
+      ((PtxMmaM16N8K16Stmt)
+       (let ((ds (c-field-children (c-find-field cs 'dst-regs)))
+             (as (c-field-children (c-find-field cs 'a-regs)))
+             (bs (c-field-children (c-find-field cs 'b-regs)))
+             (xs (c-field-children (c-find-field cs 'c-regs))))
+         (display pad out)
+         (display "asm volatile(\"mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{%10,%11,%12,%13};\" : " out)
+         (let lp ((rs ds) (first? #t))
+           (when (pair? rs)
+             (unless first? (display ", " out))
+             (display "\"=f\"(" out) (%emit-inline (list (car rs)) out) (display ")" out)
+             (lp (cdr rs) #f)))
+         (display " : " out)
+         (let lp ((rs (append as bs)) (first? #t))
+           (when (pair? rs)
+             (unless first? (display ", " out))
+             (display "\"r\"(" out) (%emit-inline (list (car rs)) out) (display ")" out)
+             (lp (cdr rs) #f)))
+         (let lp ((rs xs))
+           (when (pair? rs)
+             (display ", \"f\"(" out) (%emit-inline (list (car rs)) out) (display ")" out)
+             (lp (cdr rs))))
+         (display ");\n" out)))
       (else (display pad out) (%emit-inline (list node) out)))))
 
 (def (c-tree->string (node : c-node)) => :string

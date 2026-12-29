@@ -5,7 +5,7 @@
 ;;; Property-Based Test Suite for Zero-Shackle Thin CUDA Actuator,
 ;;; Hardware-Ceiling Pure-Scheme `uint4`/`dp4a` Kernels (`Q4_0`, `Q4_1`, `Q4_K`,
 ;;; `Q6_K`, `FP16`) & Shannon Source-Channel Ceiling-Breaker Kernels (`VCE-1`
-;;; Cauchy-Schwarz `0-ULP` Filter, FlashDecoding Split-KV, `Gated DeltaNet`
+;;; Cauchy-Schwarz `0-ULP` Filter, OOPP x EMMU-KV Sparse Split-KV, `Gated DeltaNet`
 ;;; Hybrid-SSM `1-CB`, `REQ-EDVM-61..62`).
 
 (import :std/test
@@ -68,8 +68,8 @@
         (check (%str-contains? s2 "kont_cuda_gemm_f16w_uint4_f32") => #t)
         (check (%str-contains? s2 "kont_cuda_vce_centroid_score_f32") => #t)
         (check (%str-contains? s2 "kont_cuda_vce_centroid_mask_f32") => #t)
-        (check (%str-contains? s2 "kont_cuda_flash_decode_splitk_f32") => #t)
-        (check (%str-contains? s2 "kont_cuda_flash_decode_merge_f32") => #t)
+        (check (%str-contains? s2 "kont_cuda_oopp_sparse_kv_split_f32") => #t)
+        (check (%str-contains? s2 "kont_cuda_oopp_sparse_kv_merge_f32") => #t)
         (check (%str-contains? s2 "kont_cuda_gated_deltanet_step_f32") => #t)))
 
     (test-case "Scheme-directed 256B tape packs dynamic shared memory & explicit CUgraph flags cleanly"
@@ -96,7 +96,7 @@
                 (check (%str-contains? txt "pthread") => #f))))
           files)))
 
-    (test-case "Live Linux CUDA execution: Q8_1+dp4a Q4_0, VCE-1 Filter, FlashDecoding, Gated DeltaNet & L2+CUgraph"
+    (test-case "Live Linux CUDA execution: Q8_1+dp4a Q4_0, VCE-1 Filter, OOPP Sparse Split-KV, Gated DeltaNet & L2+CUgraph"
       (cond-expand
         (linux
          (dock-blind-gpu-device-capability!)

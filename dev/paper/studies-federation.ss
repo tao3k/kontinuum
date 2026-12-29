@@ -33,10 +33,20 @@
           "compiler/structural-context/edvm-cuda-blind-tape-and-dynamic-shannon-probe"
           "requirement <'REQ-EDVM-59'> CudaZeroGraphBlindDispatchTapeActuatorReq"
           "requirement <'REQ-EDVM-60'> DynamicCudaSiliconRegisterShannonProbeReq"
-          "calc def CudaBlindTapeAndDynamicShannonProbeAdmitted"))
+          "calc def CudaBlindTapeAndDynamicShannonProbeAdmitted")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-hardware-ceiling-and-shannon-breakthrough"
+          "requirement <'REQ-EDVM-61'> CudaZeroShackleThinActuatorAndHardwareCeilingReq"
+          "requirement <'REQ-EDVM-62'> ShannonHardwareCeilingBreakthroughLawReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-tensorcore-oopp-and-whole-model-graph"
+          "requirement <'REQ-EDVM-63'> CudaDynamicTensorCoreAndOoppBlockSparseReq"
+          "requirement <'REQ-EDVM-64'> CudaWholeModelOneCbCuGraphAndAsyncDoubleBufReq"))
       (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
             "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler"
-            "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe")
+            "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe"
+            "KontinuumEdvmCudaHardwareCeilingAndShannonBreakthrough"
+            "KontinuumEdvmCudaTensorCoreOoppAndWholeModelGraph")
       (list
         (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
           "shannon_source_channel_subsumes_degenerate_roofline"
@@ -65,18 +75,36 @@
           "cbt_f1_naive_hardcoded_sm_or_extra_ffi_actuator_refuted"
           "dsp1_zero_hardcoding_64b_register_probe_and_shannon_channel_soundness"
           "dsp_f1_naive_hardcoded_sku_table_or_unvalidated_magic_refuted"
-          "cbt_dsp4_selective_recertification_discharges_one_of_five"))
+          "cbt_dsp4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaHardwareCeilingAndShannonBreakthroughLaw"
+          "hcs1_zero_shackle_thin_actuator_and_dp4a_hardware_ceiling_dominance"
+          "scb1_shannon_vce_spec_tree_shatters_physical_dram_wall"
+          "scb_f1_roofline_g1_trapped_at_hardware_wall"
+          "hcs_scb4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaTensorCoreOoppAndWholeModelGraphLaw"
+          "tcp1_dynamic_tc_mma_and_oopp_block_sparse_dominates_simt_and_dense_tc"
+          "tcp_f1a_dense_flash_attention_cannot_prune_kv_blocks"
+          "tcp_f1b_dense_flash_attention_or_fp16_accum_refuted"
+          "wmg1_zero_pytorch_in_vram_cugraph_and_async_double_buffer_dominance"
+          "wmg_f1_pytorch_vram_tax_oom_refuted"
+          "tcp_wmg4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_frontier_falsification_spec"
           "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
         (quint-model "beyond_transformer_vocab_centroid_tri_fabric_spec"
           "positiveBeyondTransformerVocabCentroidTriFabricLifecycleTest")
         (quint-model "beyond_transformer_cuda_blind_tape_spec"
-          "positiveBeyondTransformerCudaBlindTapeLifecycleTest"))
+          "positiveBeyondTransformerCudaBlindTapeLifecycleTest")
+        (quint-model "beyond_transformer_cuda_ceiling_breakthrough_spec"
+          "positiveBeyondTransformerCudaCeilingBreakthroughLifecycleTest")
+        (quint-model "beyond_transformer_cuda_tensorcore_oopp_spec"
+          "positiveBeyondTransformerCudaTensorCoreOoppLifecycleTest"))
       (list
         (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
         (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main")
-        (cbmc-harness "cuda-blind-tape-shannon-probe-c11" "int main"))
+        (cbmc-harness "cuda-blind-tape-shannon-probe-c11" "int main")
+        (cbmc-harness "cuda-ceiling-shannon-breakthrough-c11" "int main")
+        (cbmc-harness "cuda-tensorcore-oopp-whole-model-graph-c11" "int main"))
       "8" #t
       ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"

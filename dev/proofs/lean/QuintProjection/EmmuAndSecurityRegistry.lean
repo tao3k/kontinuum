@@ -55,6 +55,7 @@ import QuintProjection.PhysicalRooflineAndInRamCleanMmapSpec
 import QuintProjection.BeyondTransformerMultiLayerPolicyPipelineSpec
 import QuintProjection.BeyondTransformerCudaBlindTapeSpec
 import QuintProjection.BeyondTransformerCudaCeilingBreakthroughSpec
+import QuintProjection.BeyondTransformerCudaTensorCoreOoppSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -298,6 +299,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_ceiling_breakthrough_spec.qnt"
       "beyond_transformer_cuda_ceiling_breakthrough_positive"
-      (fun _ => BeyondTransformerCudaCeilingBreakthrough.artifact) ]
+      (fun _ => BeyondTransformerCudaCeilingBreakthrough.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_tensorcore_oopp_spec.qnt"
+      "beyond_transformer_cuda_tensorcore_oopp_positive"
+      (fun _ => BeyondTransformerCudaTensorCoreOopp.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

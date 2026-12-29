@@ -36,7 +36,7 @@ package KontinuumEdvmCudaHardwareCeilingAndShannonBreakthrough {
              * Kontinuum's Shannon Source-Channel compound mechanisms (`VCE-1`
              * Cauchy-Schwarz `0-ULP` vocab pruning, shared-weight `M`-token
              * speculative-tree `dp4a` reuse, `48 MiB` L2 persistence pinning,
-             * FlashDecoding Split-KV, and GPU-resident `Gated DeltaNet` `1-CB`)
+             * `OOPP x EMMU-KV` Sparse Split-KV, and GPU-resident `Gated DeltaNet` `1-CB`)
              * SHALL achieve compound factor `etaPermille * gShannonPermille >
              * 1000000`, strictly breaking past `100%` of physical GDDR/HBM peak
              * bandwidth (`shannonEquivBwGbps > peakHwBwGbps`) while preserving
