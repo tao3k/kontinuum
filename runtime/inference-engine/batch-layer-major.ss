@@ -10,6 +10,7 @@
 ;;; Zero C/FFI imports, zero raw mutexes, `final: #t` typed records.
 
 (import :tao3k/kontinuum/std/lease/emmu-slab-arena
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-le u8-ref-f32-le)
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
@@ -483,6 +484,7 @@
          (pre-qkv-done? #f)
          (final-lm-done? #f)
          (chain-ev-lo #f)
+         (chain-ev-epi #f)
          (q-v  (batch-wave-scratch-q-v wsc))
          (k-v  (batch-wave-scratch-k-v wsc))
          (v-v  (batch-wave-scratch-v-v wsc))
@@ -533,13 +535,14 @@
                                         (el (fx+ p 1)))))))
             (can-term-lm? (and all-eval? par-lm-ok? (f32vector? lm-head-w) (f32vector? rms-fin-w) (fx> vsz 0))))
       (try
-       (let-values (((wm-ran? wm-lm-done? wm-ev-lo)
+       (let-values (((wm-ran? wm-lm-done? wm-ev-lo wm-ev-epi)
                      (metal-resident-exec-whole-model-1cb!
                        model rows p-idxs m sl-s sl-e nl-phys h-v max-q max-kv
                        any-edvm? row-eval? row-wl? lm-lv ser-sc)))
         (when wm-lm-done?
           (set! final-lm-done? #t)
-          (when (vector? wm-ev-lo) (set! chain-ev-lo wm-ev-lo)))
+          (when (vector? wm-ev-lo) (set! chain-ev-lo wm-ev-lo))
+          (when (u8vector? wm-ev-epi) (set! chain-ev-epi wm-ev-epi)))
         (unless wm-ran?
        ;; Ensure any deferred GPU-resident KV is flushed to `emmu-slab-arena` before CPU/SBF/FP64 execution.
        (let flp ((p 0))
@@ -831,6 +834,23 @@
                   (lm-head (model-prop model 'lm-head #f))
                   (rms-fin (model-prop model 'rms-final #f))
                   (fcap    (model-final-logit-softcap model)))
+              (if (and final-lm-done? (u8vector? chain-ev-epi))
+                (let elp ((ep 0))
+                  (when (fx< ep n-eval)
+                    (let* ((p    (vector-ref eval-ps ep))
+                           (idx  (vector-ref p-idxs p))
+                           (off  (fx* ep 16))
+                           (nt   (u8-ref-u32-le chain-ev-epi off))
+                           (b1   (u8-ref-f32-le chain-ev-epi (fx+ off 4)))
+                           (b2   (u8-ref-f32-le chain-ev-epi (fx+ off 8)))
+                           (has2 (u8-ref-u32-le chain-ev-epi (fx+ off 12)))
+                           (emb  (if (fx> has2 0) (margin->entropy-mbits (fl- b1 b2)) 0)))
+                      (s32vector-set! res idx nt)
+                      (vector-set! lrows idx #f)
+                      (u64vector-set! lfnv idx 0)
+                      (when (and (s32vector? ent-v) (fx< idx (s32vector-length ent-v)))
+                        (s32vector-set! ent-v idx emb)))
+                    (elp (fx+ ep 1))))
               (if (and par-lm? (fx>= n-eval 1) (f32vector? lm-head) (f32vector? rms-fin) (fx> vsz 0))
                 (let* ((ev-lo (if (and final-lm-done? (vector? chain-ev-lo))
                                 chain-ev-lo
@@ -918,7 +938,7 @@
                                 (let-values (((_t em) (batch-logits-argmax-and-entropy-mbits lg vsz (batch-row-mask r))))
                                   (s32vector-set! ent-v idx em))
                                 (s32vector-set! ent-v idx -1))))))
-                      (flp (fx+ ep 1)))))))
+                      (flp (fx+ ep 1))))))))
             (when (procedure? on-row-logits)
               (let clp ((ep 0))
                 (when (fx< ep n-eval)

@@ -91,6 +91,7 @@ import BeyondTransformerEdvm.SpecTreeWaveAndRiskGovernorLaw
 import BeyondTransformerEdvm.SuperblockTapeAndCompoundAutotunerLaw
 import BeyondTransformerEdvm.WholeModelOneCbResidentAttentionLaw
 import BeyondTransformerEdvm.DeferredKvAndFp16WeightBandwidthLaw
+import BeyondTransformerEdvm.PrebakedTapeVectorFp16AndGpuArgmaxLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

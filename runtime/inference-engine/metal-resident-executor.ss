@@ -30,23 +30,29 @@
 
 (export current-metal-resident-ctx metal-resident-ctx?
         metal-resident-ctx-tape-u8 metal-resident-ctx-kv-tbl
+        metal-resident-ctx-dev metal-resident-ctx-sbufs
+        metal-resident-ctx-weight-tbl metal-resident-ctx-weight-f16-tbl
         metal-resident-ctx-pso-gemm metal-resident-ctx-pso-glu metal-resident-ctx-pso-rms
         metal-resident-ctx-pso-resadd metal-resident-ctx-pso-softcap
         metal-resident-ctx-pso-attn-prep metal-resident-ctx-pso-sdpa
         metal-resident-ctx-pso-gemm-f16 metal-resident-ctx-pso-glu-f16
+        metal-resident-ctx-pso-argmax-top2
         metal-resident-roofline-mac-floor metal-resident-set-roofline-mac-floor!
         metal-resident-weight-dtype metal-resident-set-weight-dtype!
         metal-resident-register-kv-flush-hook!
+        metal-resident-register-tape-invalidate-hook!
         metal-resident-telemetry-reset! metal-resident-telemetry-snapshot
         metal-resident-record-firewall-skip! metal-resident-record-superblock-telemetry!
         metal-resident-record-whole-model-telemetry!
         metal-resident-record-kv-deferred! metal-resident-record-kv-flush!
         metal-resident-record-bh-elided! metal-resident-record-fp16-dispatches!
+        metal-resident-record-tape-hit! metal-resident-record-tape-miss!
+        metal-resident-record-gpu-argmax!
         metal-resident-acquire-for-owner! metal-resident-reclaim-owner! metal-resident-release-owner!
         metal-resident-run-locked! metal-resident-run-locked-raw!
         metal-resident-retire-buf! metal-resident-ensure-tape!
         metal-resident-ensure-weight-buf! metal-resident-ensure-weight-f16-buf!
-        metal-resident-ensure-slot!
+        metal-resident-ensure-slot! metal-resident-submit-tape-and-wait!
         metal-resident-pack-in! metal-resident-read-out! metal-resident-submit-and-wait!
         metal-resident-ceil4 metal-resident-matvec-batch! metal-resident-fused-qkv! metal-resident-fused-ffn!)
 
@@ -56,14 +62,17 @@
 (def *mr-roofline-mac-floor*    (make-atomic-fxbox 131072))
 (def *mr-weight-dtype*          (make-atomic-box 'f32))
 (def *mr-kv-flush-hook*         (make-atomic-box #f))
+(def *mr-tape-inv-hook*         (make-atomic-box #f))
 
-;; Compact lock-free telemetry counter bank (`26` `AtomicFxBox` slots).
+;; Compact lock-free telemetry counter bank (`31` `AtomicFxBox` slots).
 (def +mr-tkeys+
   '#(gpu_dispatches fused_qkv_cbs fused_ffn_cbs gemm_cbs superblock_cbs chained_layer_cbs
      terminal_lm_cbs ssm_pre_cbs whole_model_1cb_waves gpu_sdpa_dispatches gpu_kv_hits
      gpu_kv_hydrations cbs_eliminated weight_cache_hits weight_cache_misses weight_upload_bytes
      roofline_cpu_skips firewall_cpu_skips reclaim_passes kv_sync_deferred kv_sync_flushes
-     bh_readbacks_elided weight_f16_hits weight_f16_misses weight_f16_bytes fp16_gemm_dispatches))
+     bh_readbacks_elided weight_f16_hits weight_f16_misses weight_f16_bytes fp16_gemm_dispatches
+     tape_cache_hits tape_cache_misses tape_in_place_patches gpu_argmax_epilogues
+     logit_readback_bytes_saved))
 
 (def +mr-tboxes+
   (let* ((n (vector-length +mr-tkeys+)) (v (make-vector n #f)))
@@ -74,18 +83,19 @@
 (def (%mr-get (idx : :fixnum)) (atomic-fxbox-ref (vector-ref +mr-tboxes+ idx) (memory-order acquire)))
 
 (def (metal-resident-roofline-mac-floor) => :fixnum (atomic-fxbox-ref *mr-roofline-mac-floor* (memory-order acquire)))
-(def (metal-resident-set-roofline-mac-floor! (n : :fixnum)) => :void
-  (atomic-fxbox-set! *mr-roofline-mac-floor* (fxmax 0 n) (memory-order release)) (void))
+(def (metal-resident-set-roofline-mac-floor! (n : :fixnum)) => :void (atomic-fxbox-set! *mr-roofline-mac-floor* (fxmax 0 n) (memory-order release)) (void))
 (def (metal-resident-weight-dtype) (atomic-box-ref *mr-weight-dtype* (memory-order acquire)))
-(def (metal-resident-set-weight-dtype! dt) => :void
-  (atomic-box-set! *mr-weight-dtype* (if (eq? dt 'f16) 'f16 'f32) (memory-order release)) (void))
-(def (metal-resident-register-kv-flush-hook! fn) => :void
-  (atomic-box-set! *mr-kv-flush-hook* (if (procedure? fn) fn #f) (memory-order release)) (void))
+(def (metal-resident-set-weight-dtype! dt) => :void (atomic-box-set! *mr-weight-dtype* (if (eq? dt 'f16) 'f16 'f32) (memory-order release)) (void))
+(def (metal-resident-register-kv-flush-hook! fn) => :void (atomic-box-set! *mr-kv-flush-hook* (if (procedure? fn) fn #f) (memory-order release)) (void))
+(def (metal-resident-register-tape-invalidate-hook! fn) => :void (atomic-box-set! *mr-tape-inv-hook* (if (procedure? fn) fn #f) (memory-order release)) (void))
 (def (metal-resident-record-firewall-skip!) => :void (%mr-inc! 17) (void))
 (def (metal-resident-record-kv-deferred! (n : :fixnum := 1)) => :void (%mr-inc! 19 n) (void))
 (def (metal-resident-record-kv-flush! (n : :fixnum := 1)) => :void (%mr-inc! 20 n) (void))
 (def (metal-resident-record-bh-elided! (n : :fixnum := 1)) => :void (%mr-inc! 21 n) (void))
 (def (metal-resident-record-fp16-dispatches! (n : :fixnum := 1)) => :void (%mr-inc! 25 n) (void))
+(def (metal-resident-record-tape-hit! (p : :fixnum)) => :void (%mr-inc! 26) (%mr-inc! 28 p) (void))
+(def (metal-resident-record-tape-miss!) => :void (%mr-inc! 27) (void))
+(def (metal-resident-record-gpu-argmax! (r : :fixnum) (bs : :fixnum)) => :void (%mr-inc! 29 r) (%mr-inc! 30 bs) (void))
 (def (metal-resident-record-superblock-telemetry! kind (elim : :fixnum)) => :void
   (%mr-inc! 0) (%mr-inc! 4) (%mr-inc! 12 elim)
   (cond ((eq? kind 'pre-qkv) (%mr-inc! 1)) ((eq? kind 'ssm-pre) (%mr-inc! 7))
@@ -115,7 +125,7 @@
 (defstruct metal-resident-ctx
   (gate closed-box dev wake-idev wake-dbuf
    pso-gemm pso-glu pso-rms pso-resadd pso-softcap pso-attn-prep pso-sdpa
-   pso-cast-f16 pso-gemm-f16 pso-glu-f16
+   pso-cast-f16 pso-gemm-f16 pso-glu-f16 pso-argmax-top2
    weight-tbl weight-f16-tbl kv-tbl tape-u8 cast-tape sbufs scaps hvecs)
   final: #t)
 
@@ -145,12 +155,13 @@
                  (prms (res pglu 0 "kont_res_rmsnorm_f32")) (pres (res prms 0 "kont_res_resadd_f32"))
                  (pcap (res pres 0 "kont_res_softcap_f32")) (papr (res pcap 1 "kont_res_qk_norm_rope_kv_append_f32"))
                  (psdp (res papr 1 "kont_res_online_sdpa_f32")) (pc16 (res psdp 2 "kont_res_cast_f32_to_f16"))
-                 (pg16 (res pc16 2 "kont_res_gemm_f16w_f32")) (pl16 (res pg16 2 "kont_res_fused_glu_act_f16w_f32")))
-            (if (and (fixnum? pl16) (fx>= pl16 0))
+                 (pg16 (res pc16 2 "kont_res_gemm_f16w_f32")) (pl16 (res pg16 2 "kont_res_fused_glu_act_f16w_f32"))
+                 (parg (res pl16 2 "kont_res_argmax_top2_f32")))
+            (if (and (fixnum? parg) (fx>= parg 0))
               (let-values (((idev dbuf) (%mr-attach-wake-pipe! dev)))
                 (make-metal-resident-ctx
                   (make-completion-fifo-gate 'metal-resident-ctx) (make-atomic-fxbox 0)
-                  dev idev dbuf pg pglu prms pres pcap papr psdp pc16 pg16 pl16
+                  dev idev dbuf pg pglu prms pres pcap papr psdp pc16 pg16 pl16 parg
                   (make-hash-table-eq) (make-hash-table-eq) (make-hash-table-eq)
                   (make-u8vector 4096 0) (make-u8vector 256 0)
                   (make-s32vector 8 -1) (make-s32vector 8 0) (make-vector 6 #f)))
@@ -169,14 +180,13 @@
   (when (and dev (fixnum? bid) (fx>= bid 0)) (blind-gpu-dev-alloc-buf! dev 0 bid)))
 
 (def (%mr-invoke-kv-flush-locked! ctx dev)
-  (let ((fn (atomic-box-ref *mr-kv-flush-hook* (memory-order acquire))))
+  (let ((fn (atomic-box-ref *mr-kv-flush-hook* (memory-order acquire)))
+        (tf (atomic-box-ref *mr-tape-inv-hook* (memory-order acquire))))
+    (when (procedure? tf) (tf ctx))
     (when (procedure? fn) (fn ctx dev))))
 
 (def (%mr-clear-tbl! dev tbl two?)
-  (hash-for-each (lambda (_k e)
-                   (when (vector? e)
-                     (metal-resident-retire-buf! dev (vector-ref e 0))
-                     (when two? (metal-resident-retire-buf! dev (vector-ref e 1))))) tbl)
+  (hash-for-each (lambda (_k e) (when (vector? e) (metal-resident-retire-buf! dev (vector-ref e 0)) (when two? (metal-resident-retire-buf! dev (vector-ref e 1))))) tbl)
   (hash-clear! tbl))
 
 (def (metal-resident-reclaim-owner! owner)
@@ -189,8 +199,7 @@
             (%mr-clear-tbl! dev (metal-resident-ctx-weight-tbl ctx) #f)
             (%mr-clear-tbl! dev (metal-resident-ctx-weight-f16-tbl ctx) #f)
             (%mr-clear-tbl! dev (metal-resident-ctx-kv-tbl ctx) #t))
-          (%mr-inc! 18)))))
-  (void))
+          (%mr-inc! 18))))) (void))
 
 (def (metal-resident-release-owner! owner)
   (let ((ctx (concurrent-table-ref +mr-owner-table+ owner #f)))
@@ -210,8 +219,7 @@
                   (blind-gpu-dev-bind-file-range! dev "" #xFFFFFFFF (bitwise-ior #x0200000000000000 3))
                   (host-wake-pipe-close! idev))))
             (blind-gpu-dev-close! dev)
-            (set! (metal-resident-ctx-dev ctx) #f) (set! (metal-resident-ctx-wake-idev ctx) #f))))))
-  (void))
+            (set! (metal-resident-ctx-dev ctx) #f) (set! (metal-resident-ctx-wake-idev ctx) #f)))))) (void))
 
 (def (metal-resident-ensure-tape! ctx (need-recs : :fixnum)) => :u8vector
   (let* ((nb (fxmax 4096 (fx* need-recs 256))) (cur (metal-resident-ctx-tape-u8 ctx)))
@@ -231,7 +239,7 @@
               (hash-put! wt w (vector bid len))
               (%mr-inc! 14) (%mr-inc! 15 nb) bid)))))))
 
-(def (%mr-submit-tape-and-wait! ctx tape (n-disp : :fixnum)) => :boolean
+(def (metal-resident-submit-tape-and-wait! ctx tape (n-disp : :fixnum)) => :boolean
   (let* ((dev (metal-resident-ctx-dev ctx))
          (tk  (blind-gpu-dev-submit-tape! dev tape n-disp)))
     (if (fx< tk 0) #f
@@ -248,7 +256,7 @@
           (blind-gpu-dev-release-tickets! dev) (fx>= rc 0))))))
 
 (def (metal-resident-submit-and-wait! ctx (n-disp : :fixnum)) => :boolean
-  (%mr-submit-tape-and-wait! ctx (metal-resident-ctx-tape-u8 ctx) n-disp))
+  (metal-resident-submit-tape-and-wait! ctx (metal-resident-ctx-tape-u8 ctx) n-disp))
 
 ;; On-device `f32 -> f16` (`ushort`) weight compression (`2x` lower UMA bytes, uses isolated `cast-tape`).
 (def (metal-resident-ensure-weight-f16-buf! ctx (w : :f32vector))
@@ -268,7 +276,7 @@
                            (fxquotient (fx+ len 127) 128) 1 1 128 1 1
                            (list (list 0 bstg 0) (list 1 b16 0))
                            (list (list 2 (u32s->u8v-le (list len 0)))))
-                         (%mr-submit-tape-and-wait! ctx ct 1)))))
+                         (metal-resident-submit-tape-and-wait! ctx ct 1)))))
             (metal-resident-retire-buf! dev bstg)
             (if (not ok?)
               (begin (metal-resident-retire-buf! dev b16) -1)
@@ -299,8 +307,7 @@
         (when (##fx< p m)
           (let ((src (##vector-ref rows-vec p)) (off (##fx* p d)))
             (let klp ((k 0)) (when (##fx< k d) (##f32vector-set! dst (##fx+ off k) (##f32vector-ref src k)) (klp (##fx+ k 1)))))
-          (plp (##fx+ p 1))))
-      dst)))
+          (plp (##fx+ p 1)))) dst)))
 
 (def (metal-resident-read-out! ctx (dev-buf : :fixnum) (hslot : :fixnum) outs-vec (m : :fixnum) (d : :fixnum))
   (let ((nb (fx* m d 4)))
@@ -315,20 +322,15 @@
             (plp (##fx+ p 1))))))))
 
 (def (metal-resident-ceil4 (n : :fixnum)) => :fixnum (fxquotient (fx+ n 3) 4))
-
 (def (metal-resident-run-locked-raw! ctx fn) => :boolean
   (if (not (metal-resident-ctx? ctx)) #f
     (if (with-completion-fifo-gate (metal-resident-ctx-gate ctx)
           (if (not (fx= (atomic-fxbox-ref (metal-resident-ctx-closed-box ctx) (memory-order acquire)) 0))
-            #f (fn ctx (metal-resident-ctx-dev ctx))))
-      #t #f)))
-
+            #f (fn ctx (metal-resident-ctx-dev ctx)))) #t #f)))
 (def (metal-resident-run-locked! ctx macs fn) => :boolean
   (if (not (metal-resident-ctx? ctx)) #f
-    (if (< macs (metal-resident-roofline-mac-floor))
-      (begin (%mr-inc! 16) #f)
+    (if (< macs (metal-resident-roofline-mac-floor)) (begin (%mr-inc! 16) #f)
       (metal-resident-run-locked-raw! ctx fn))))
-
 (def (%mr-pack-gemm! tape rec pso bw bx by rows cols m woff)
   (tape-pack-dispatch! GpuTapeOps. tape rec 0 pso (metal-resident-ceil4 rows) (metal-resident-ceil4 m) 1 32 4 1
     (list (list 0 bw 0) (list 1 bx 0) (list 2 by 0)) (list (list 3 (u32s->u8v-le (list rows cols m woff))))))
@@ -373,7 +375,6 @@
                            (plp (##fx+ p 1))))
                        (metal-resident-read-out! ctx bv 3 v-v m kvdim))
                      (%mr-inc! 0) (%mr-inc! 1) #t)))))))))
-
 (def (metal-resident-fused-ffn! wg (wg-off : :fixnum) wu (wu-off : :fixnum) wd (wd-off : :fixnum)
                                 (act-kind : :fixnum) xbs-vec outs-vec (m : :fixnum) (fdim : :fixnum) (hdim : :fixnum)) => :boolean
   (if (or (not (f32vector? wg)) (not (f32vector? wu)) (not (f32vector? wd)) (fx<= m 0) (fx<= fdim 0) (fx<= hdim 0)) #f
@@ -381,8 +382,7 @@
       (lambda (ctx dev)
         (let* ((bwg (metal-resident-ensure-weight-buf! ctx wg)) (bwu (metal-resident-ensure-weight-buf! ctx wu))
                (bwd (metal-resident-ensure-weight-buf! ctx wd))
-               (bx (metal-resident-ensure-slot! ctx 0 (fx* m hdim 4)))
-               (ba (metal-resident-ensure-slot! ctx 4 (fx* m fdim 4)))
+               (bx (metal-resident-ensure-slot! ctx 0 (fx* m hdim 4))) (ba (metal-resident-ensure-slot! ctx 4 (fx* m fdim 4)))
                (by (metal-resident-ensure-slot! ctx 1 (fx* m hdim 4))))
           (if (or (fx< bwg 0) (fx< bwu 0) (fx< bwd 0) (fx< bx 0) (fx< ba 0) (fx< by 0)) #f
             (let ((tape (metal-resident-ctx-tape-u8 ctx)))

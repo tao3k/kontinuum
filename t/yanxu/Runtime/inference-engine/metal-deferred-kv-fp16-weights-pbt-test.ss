@@ -299,7 +299,7 @@
                                    " max_abs_diff=" (number->string max-mad)))
                       (check (%sg sn-st 'gpu_dispatches) => 5)
                       (check (%sg sn-st 'weight_f16_misses) => 0)
-                      (check (> (%sg sn-st 'weight_f16_hits) 0) => #t)
+                      (check (> (fx+ (%sg sn-st 'weight_f16_hits) (%sg sn-st 'tape_cache_hits)) 0) => #t)
                       (check (%sg sn-st 'kv_sync_flushes) => 0))
                     ;; Exact 0-ULP batch invariance under FP16 weights (`M=4, 7, 16 == M=1`)!
                     (for-each

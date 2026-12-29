@@ -31,6 +31,7 @@
         batch-row-needs-dense-logits?
         batch-group-indices-by-seq
         batch-any-edvm-manifold?
+        margin->entropy-mbits
         batch-logits-argmax-and-entropy-mbits
         batch-exec-causal-gqa-layer!)
 
@@ -125,6 +126,9 @@
          (let* ((h-bits (fl* (fl- 0.0 (fl+ (fl* p1 (fllog p1)) (fl* p2 (fllog p2)))) inv-ln2))
                 (mb     (inexact->exact (round (fl* h-bits 1000.0)))))
            (fxmax 0 (fxmin 1000 mb))))))))
+
+(def (margin->entropy-mbits delta)
+  (%margin->entropy-mbits delta))
 
 ;; Single-pass argmax + top-2 margin entropy over `logits[0..vsz)` honoring `mask-or-u64`.
 ;; Returns `(values winner-tok entropy-mbits)`.

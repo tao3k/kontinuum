@@ -2,9 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Hygienic Scheme GPU-DSL AST Synthesizer for `FP16` (`ushort4 -> float4`)
-;;; Resident Weight Bandwidth Compression (`runtime/inference-engine/metal-resident-fp16-weights-ast.ss`,
-;;; `DKF-3`).
+;;; Hygienic Scheme GPU-DSL AST Synthesizer for Vector `FP16` (`half4 -> float4`)
+;;; Resident Weight Bandwidth Compression (`VFP-2`) & GPU-Resident Deterministic
+;;; Argmax + Top-2 Margin Entropy Epilogue (`GEP-3`)
+;;; (`runtime/inference-engine/metal-resident-fp16-weights-ast.ss`).
 ;;;
 ;;; Strictly ZERO raw `(string-append ...)` shader strings: lowers declarative
 ;;; `gpu-dsl-unit` S-expression ASTs through Kontinuum's unified
@@ -14,8 +15,9 @@
 ;;;
 ;;; Kernels synthesized (`lib_slot = 2`):
 ;;;   1. `kont_res_cast_f32_to_f16`: Bit-exact IEEE-754 RNE `uint32 -> uint16` GPU weight quantization
-;;;   2. `kont_res_gemm_f16w_f32`: `ushort4` coalesced `2x`-bandwidth GEMM/GEMV with FP32 accumulators
-;;;   3. `kont_res_fused_glu_act_f16w_f32`: `ushort4` coalesced fused Gate+Up+SwiGLU/GeGLU (FP32 accum)
+;;;   2. `kont_res_gemm_f16w_f32`: Vector `half4 -> float4` coalesced `2x`-bandwidth GEMM/GEMV (FP32 accum)
+;;;   3. `kont_res_fused_glu_act_f16w_f32`: Vector `half4 -> float4` fused Gate+Up+SwiGLU/GeGLU (FP32 accum)
+;;;   4. `kont_res_argmax_top2_f32`: Fixed-32-lane lower-index-wins Argmax + Top-2 epilogue (`16B/row`)
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
@@ -40,15 +42,54 @@
                 acc-specs))
          '(16 8 4 2 1))))
 
-(def (%emit-w4-fma (cuda? : :boolean) (acc : :symbol) (wx : :symbol) (wy : :symbol)
-                   (wz : :symbol) (ww : :symbol) (v-sym : :symbol))
-  (let ((a (c-ident acc)) (x (c-ident wx)) (y (c-ident wy))
-        (z (c-ident wz)) (w (c-ident ww)) (v (c-ident v-sym)))
+(def (%emit-float4-fma (cuda? : :boolean) (acc : :symbol) (w-sym : :symbol) (v-sym : :symbol))
+  (let ((a (c-ident acc)) (w (c-ident w-sym)) (v (c-ident v-sym)))
     (gpu-dsl-stmt cuda?
-      (set! ,a (fma ,w (field ,v w)
-                 (fma ,z (field ,v z)
-                   (fma ,y (field ,v y)
-                     (fma ,x (field ,v x) ,a))))))))
+      (set! ,a (fma (field ,w w) (field ,v w)
+                 (fma (field ,w z) (field ,v z)
+                   (fma (field ,w y) (field ,v y)
+                     (fma (field ,w x) (field ,v x) ,a))))))))
+
+(def (%emit-top2-simd32-reduce (cuda? : :boolean)) => :list
+  (map (lambda (d)
+         (gpu-dsl-stmt cuda?
+           (scope
+             (decl float ob1   (warp-shfl-down b1   (u ,d)))
+             (decl float ob2   (warp-shfl-down b2   (u ,d)))
+             (decl uint  oi1   (warp-shfl-down i1   (u ,d)))
+             (decl uint  ohas1 (warp-shfl-down has1 (u ,d)))
+             (decl uint  ohas2 (warp-shfl-down has2 (u ,d)))
+             (when (and (< (+ lane (u ,d)) (u 32)) (!= ohas1 (u 0)))
+               (if (or (== has1 (u 0)) (> ob1 b1) (and (== ob1 b1) (< oi1 i1)))
+                 ((decl float nb2 b1)
+                  (decl uint  nh2 has1)
+                  (when (and (!= ohas2 (u 0)) (or (== nh2 (u 0)) (> ob2 nb2)))
+                    (set! nb2 ob2)
+                    (set! nh2 (u 1)))
+                  (set! b1 ob1)
+                  (set! i1 oi1)
+                  (set! has1 (u 1))
+                  (set! b2 nb2)
+                  (set! has2 nh2))
+                 ((when (or (== has2 (u 0)) (> ob1 b2))
+                    (set! b2 ob1)
+                    (set! has2 (u 1)))))))))
+       '(16 8 4 2 1)))
+
+(def (%emit-u16x4-unpack-body (cuda? : :boolean)) => :list
+  (if cuda?
+    (gpu-dsl-stmts cuda?
+      (decl float2 lo (call __half22float2
+                        (call __halves2half2
+                          (call __ushort_as_half (field wh x))
+                          (call __ushort_as_half (field wh y)))))
+      (decl float2 hi (call __half22float2
+                        (call __halves2half2
+                          (call __ushort_as_half (field wh z))
+                          (call __ushort_as_half (field wh w)))))
+      (return (vec4 (field lo x) (field lo y) (field hi x) (field hi y))))
+    (gpu-dsl-stmts cuda?
+      (return (call float4 (call-t as_type (half4) wh))))))
 
 (def (build-resident-fp16-weights-cst (cuda? : :boolean := #f))
   (let ((cst
@@ -56,6 +97,8 @@
             (struct CastF16Params (uint N) (uint pad))
             (struct GemmF16Params (uint N) (uint K) (uint M) (uint w_off))
             (struct GluF16Params  (uint N) (uint K) (uint M) (uint act_kind) (uint wg_off) (uint wu_off))
+            (struct ArgmaxParams  (uint M) (uint V))
+            (struct ArgmaxOut     (uint best_idx) (float best1) (float best2) (uint has2))
 
             (inline-fn float kont_glu_act_f16 ((float g) (float u) (uint ak))
               (when (== ak (u 1))
@@ -63,6 +106,9 @@
                 (decl float t (call tanh (* (f 0.7978845608) (+ g (* (f 0.044715) g3)))))
                 (return (* (* (* (f 0.5) g) (+ (f 1.0) t)) u)))
               (return (* (/ g (+ (f 1.0) (expf (neg g)))) u)))
+
+            (inline-fn float4 kont_u16x4_to_f32x4 ((ushort4 wh))
+              ,@(%emit-u16x4-unpack-body cuda?))
 
             (inline-fn ushort kont_u32_f32_to_f16_rne ((uint bits))
               (decl uint sign (bit-and (shr bits (u 16)) (u 32768)))
@@ -127,16 +173,12 @@
                  (decl (device const float4*)  x2  (?: (> rows (u 2)) (cast (device const float4*) (+ X (* (call ulong (+ p0 (u 2))) (call ulong K)))) x0))
                  (decl (device const float4*)  x3  (?: (> rows (u 3)) (cast (device const float4*) (+ X (* (call ulong (+ p0 (u 3))) (call ulong K)))) x0))
                  (for (decl uint k4 lane) (< k4 K4) (+= k4 (u 32))
-                   (decl ushort4 wh (ref wr4 k4))
-                   (decl float wx (f16-bits-to-f32 (field wh x)))
-                   (decl float wy (f16-bits-to-f32 (field wh y)))
-                   (decl float wz (f16-bits-to-f32 (field wh z)))
-                   (decl float ww (f16-bits-to-f32 (field wh w)))
+                   (decl float4 w  (call kont_u16x4_to_f32x4 (ref wr4 k4)))
                    (decl float4 v0 (ref x0 k4))
-                   ,(%emit-w4-fma cuda? 'a0 'wx 'wy 'wz 'ww 'v0)
-                   (when (> rows (u 1)) (decl float4 v1 (ref x1 k4)) ,(%emit-w4-fma cuda? 'a1 'wx 'wy 'wz 'ww 'v1))
-                   (when (> rows (u 2)) (decl float4 v2 (ref x2 k4)) ,(%emit-w4-fma cuda? 'a2 'wx 'wy 'wz 'ww 'v2))
-                   (when (> rows (u 3)) (decl float4 v3 (ref x3 k4)) ,(%emit-w4-fma cuda? 'a3 'wx 'wy 'wz 'ww 'v3))))
+                   ,(%emit-float4-fma cuda? 'a0 'w 'v0)
+                   (when (> rows (u 1)) (decl float4 v1 (ref x1 k4)) ,(%emit-float4-fma cuda? 'a1 'w 'v1))
+                   (when (> rows (u 2)) (decl float4 v2 (ref x2 k4)) ,(%emit-float4-fma cuda? 'a2 'w 'v2))
+                   (when (> rows (u 3)) (decl float4 v3 (ref x3 k4)) ,(%emit-float4-fma cuda? 'a3 'w 'v3))))
                 ((for (decl uint k lane) (< k K) (+= k (u 32))
                    (decl float w (f16-bits-to-f32 (ref wr k)))
                    (set! a0 (fma w (ref X (+ (* (call ulong p0) (call ulong K)) (call ulong k))) a0))
@@ -179,16 +221,13 @@
                  (decl (device const float4*)  x2  (?: (> rows (u 2)) (cast (device const float4*) (+ X (* (call ulong (+ p0 (u 2))) (call ulong K)))) x0))
                  (decl (device const float4*)  x3  (?: (> rows (u 3)) (cast (device const float4*) (+ X (* (call ulong (+ p0 (u 3))) (call ulong K)))) x0))
                  (for (decl uint k4 lane) (< k4 K4) (+= k4 (u 32))
-                   (decl ushort4 wgh (ref wg4 k4)) (decl ushort4 wuh (ref wu4 k4))
-                   (decl float gx (f16-bits-to-f32 (field wgh x))) (decl float gy (f16-bits-to-f32 (field wgh y)))
-                   (decl float gz (f16-bits-to-f32 (field wgh z))) (decl float gw (f16-bits-to-f32 (field wgh w)))
-                   (decl float ux (f16-bits-to-f32 (field wuh x))) (decl float uy (f16-bits-to-f32 (field wuh y)))
-                   (decl float uz (f16-bits-to-f32 (field wuh z))) (decl float uw (f16-bits-to-f32 (field wuh w)))
+                   (decl float4 wg (call kont_u16x4_to_f32x4 (ref wg4 k4)))
+                   (decl float4 wu (call kont_u16x4_to_f32x4 (ref wu4 k4)))
                    (decl float4 v0 (ref x0 k4))
-                   ,(%emit-w4-fma cuda? 'g0 'gx 'gy 'gz 'gw 'v0) ,(%emit-w4-fma cuda? 'u0 'ux 'uy 'uz 'uw 'v0)
-                   (when (> rows (u 1)) (decl float4 v1 (ref x1 k4)) ,(%emit-w4-fma cuda? 'g1 'gx 'gy 'gz 'gw 'v1) ,(%emit-w4-fma cuda? 'u1 'ux 'uy 'uz 'uw 'v1))
-                   (when (> rows (u 2)) (decl float4 v2 (ref x2 k4)) ,(%emit-w4-fma cuda? 'g2 'gx 'gy 'gz 'gw 'v2) ,(%emit-w4-fma cuda? 'u2 'ux 'uy 'uz 'uw 'v2))
-                   (when (> rows (u 3)) (decl float4 v3 (ref x3 k4)) ,(%emit-w4-fma cuda? 'g3 'gx 'gy 'gz 'gw 'v3) ,(%emit-w4-fma cuda? 'u3 'ux 'uy 'uz 'uw 'v3))))
+                   ,(%emit-float4-fma cuda? 'g0 'wg 'v0) ,(%emit-float4-fma cuda? 'u0 'wu 'v0)
+                   (when (> rows (u 1)) (decl float4 v1 (ref x1 k4)) ,(%emit-float4-fma cuda? 'g1 'wg 'v1) ,(%emit-float4-fma cuda? 'u1 'wu 'v1))
+                   (when (> rows (u 2)) (decl float4 v2 (ref x2 k4)) ,(%emit-float4-fma cuda? 'g2 'wg 'v2) ,(%emit-float4-fma cuda? 'u2 'wu 'v2))
+                   (when (> rows (u 3)) (decl float4 v3 (ref x3 k4)) ,(%emit-float4-fma cuda? 'g3 'wg 'v3) ,(%emit-float4-fma cuda? 'u3 'wu 'v3))))
                 ((for (decl uint k lane) (< k K) (+= k (u 32))
                    (decl float wg (f16-bits-to-f32 (ref wgr k)))
                    (decl float wu (f16-bits-to-f32 (ref wur k)))
@@ -203,11 +242,59 @@
                 (set! (ref Act (+ (* (call ulong p0) (call ulong (field p N))) (call ulong r))) (call kont_glu_act_f16 g0 u0 (field p act_kind)))
                 (when (> rows (u 1)) (set! (ref Act (+ (* (call ulong (+ p0 (u 1))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act_f16 g1 u1 (field p act_kind))))
                 (when (> rows (u 2)) (set! (ref Act (+ (* (call ulong (+ p0 (u 2))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act_f16 g2 u2 (field p act_kind))))
-                (when (> rows (u 3)) (set! (ref Act (+ (* (call ulong (+ p0 (u 3))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act_f16 g3 u3 (field p act_kind)))))))))
+                (when (> rows (u 3)) (set! (ref Act (+ (* (call ulong (+ p0 (u 3))) (call ulong (field p N))) (call ulong r))) (call kont_glu_act_f16 g3 u3 (field p act_kind))))))
+
+            (kernel kont_res_argmax_top2_f32
+              (((device const float*)    L   (buffer 0))
+               ((device ArgmaxOut*)      Out (buffer 1))
+               ((constant ArgmaxParams&) p   (buffer 2))
+               (uint2 tid thread_position_in_threadgroup)
+               (uint2 gid threadgroup_position_in_grid))
+              (decl uint row  (field gid x))
+              (decl uint lane (field tid x))
+              (when (>= row (field p M)) (return))
+              (decl uint V (field p V))
+              (decl (device const float*) lr (+ L (* (call ulong row) (call ulong V))))
+              (decl float b1 (f 0.0))
+              (decl float b2 (f 0.0))
+              (decl uint  i1 (u 0))
+              (decl uint  has1 (u 0))
+              (decl uint  has2 (u 0))
+              (decl uint V4 (shr V (u 2)))
+              (decl (device const float4*) lr4 (cast (device const float4*) lr))
+              (for (decl uint k4 lane) (< k4 V4) (+= k4 (u 32))
+                (decl float4 vv (ref lr4 k4))
+                (decl uint base (shl k4 (u 2)))
+                ,@(map (lambda (slot off)
+                         (gpu-dsl-stmt cuda?
+                           (scope
+                             (decl float v (field vv ,slot))
+                             (decl uint  j (+ base (u ,off)))
+                             (when (== (- v v) (f 0.0))
+                               (if (or (== has1 (u 0)) (> v b1) (and (== v b1) (< j i1)))
+                                 ((when (!= has1 (u 0)) (set! b2 b1) (set! has2 (u 1)))
+                                  (set! b1 v) (set! i1 j) (set! has1 (u 1)))
+                                 ((when (or (== has2 (u 0)) (> v b2))
+                                    (set! b2 v) (set! has2 (u 1)))))))))
+                       '(x y z w) '(0 1 2 3)))
+              (for (decl uint j (+ (shl V4 (u 2)) lane)) (< j V) (+= j (u 32))
+                (decl float v (ref lr j))
+                (when (== (- v v) (f 0.0))
+                  (if (or (== has1 (u 0)) (> v b1) (and (== v b1) (< j i1)))
+                    ((when (!= has1 (u 0)) (set! b2 b1) (set! has2 (u 1)))
+                     (set! b1 v) (set! i1 j) (set! has1 (u 1)))
+                    ((when (or (== has2 (u 0)) (> v b2))
+                       (set! b2 v) (set! has2 (u 1)))))))
+              ,@(%emit-top2-simd32-reduce cuda?)
+              (when (== lane (u 0))
+                (set! (field (ref Out row) best_idx) (?: (!= has1 (u 0)) i1 (u 0)))
+                (set! (field (ref Out row) best1)    b1)
+                (set! (field (ref Out row) best2)    b2)
+                (set! (field (ref Out row) has2)     has2))))))
     (c-tree-validate! cst)
     (let ((viols (c-tree-audit-0ulp-report cst)))
       (unless (null? viols)
-        (error "Resident FP16-Weight GPU-DSL CST failed Audit0ULP structural check" viols)))
+        (error "Resident FP16-Weight/Argmax GPU-DSL CST failed Audit0ULP structural check" viols)))
     cst))
 
 (def (render-resident-fp16-weights-source (cuda? : :boolean := #f)) => :string

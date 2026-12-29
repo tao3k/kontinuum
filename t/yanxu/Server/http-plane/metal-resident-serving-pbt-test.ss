@@ -81,7 +81,7 @@
                     (let ((hf (metal-resident-dataplane-metrics-hash)))
                       (check (>= (hash-ref hf "kv_sync_flushes" 0) 1) => #t))
                     (emmu-seq-release-all! fk)))
-                ;; 2c. Live FP16 (`ushort4`) serving mode exports `weight_f16_*` & `fp16_gemm_dispatches`
+                ;; 2c. Live FP16 (`half4`) serving mode + pre-baked tape hits + compact `16B/row` GPU argmax epilogue
                 (let ((prev-dt (c-kont-metal-resident-weight-dtype)))
                   (unwind-protect
                     (begin
@@ -90,10 +90,21 @@
                       (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
                       (c-kont-batch-reset bc) (c-kont-batch-push-unmasked-ex bc s1 18 22 1)
                       (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
+                      ;; Compact token-only decode (`want-logits=0`): hits GPU argmax+top2 epilogue + pre-baked tape!
+                      (c-kont-batch-reset bc) (c-kont-batch-push-unmasked-ex bc s1 19 23 0)
+                      (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
+                      (c-kont-batch-reset bc) (c-kont-batch-push-unmasked-ex bc s1 20 24 0)
+                      (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
                       (let ((h16 (metal-resident-dataplane-metrics-hash)))
                         (check (> (hash-ref h16 "weight_f16_bytes" 0) 0) => #t)
                         (check (> (hash-ref h16 "weight_f16_misses" 0) 0) => #t)
-                        (check (> (hash-ref h16 "weight_f16_hits" 0) 0) => #t)
+                        (check (> (fx+ (hash-ref h16 "weight_f16_hits" 0)
+                                       (hash-ref h16 "tape_cache_hits" 0)) 0) => #t)
+                        (check (>= (hash-ref h16 "tape_cache_hits" 0) 2) => #t)
+                        (check (>= (hash-ref h16 "tape_cache_misses" 0) 3) => #t)
+                        (check (>= (hash-ref h16 "tape_in_place_patches" 0) 4) => #t)
+                        (check (>= (hash-ref h16 "gpu_argmax_epilogues" 0) 2) => #t)
+                        (check (>= (hash-ref h16 "logit_readback_bytes_saved" 0) (fx* 2 (fx- (fx* 1024 4) 16))) => #t)
                         (check (> (hash-ref h16 "fp16_gemm_dispatches" 0) 0) => #t)))
                     (c-kont-metal-resident-set-weight-dtype! prev-dt)))
                 ;; 3. Exact-Lossless FP64 firewall request MUST bypass Metal and increment firewall_cpu_skips

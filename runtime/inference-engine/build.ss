@@ -31,6 +31,7 @@
         "metal-resident-executor"
         "metal-resident-superblocks"
         "batch-smp-pool"
+        "metal-resident-tape-cache"
         "metal-resident-kv-mirror"
         "metal-resident-whole-model"
         "tiled-online-attention"
