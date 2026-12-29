@@ -151,6 +151,8 @@
                      (mcone-neural-spine-propose-fn nsh calibrator: cal policy: turn-pol)))
            (cfn (and (mcone-neural-spine-handle? nsh)
                      (mcone-neural-spine-commit-fn nsh)))
+           (yfn (and (mcone-neural-spine-handle? nsh)
+                     (mcone-neural-spine-sync-fn nsh)))
            (out (mcone-run-speculative-multi-root-search!
                   sess slot-arg unified-floor
                   policy: turn-pol exclude-toks: excl
@@ -158,7 +160,7 @@
                   initial-frontier: init-fr
                   draft-cache: d calibrator: cal frontier-out: fout
                   skip-draft-seed?: #t
-                  spine-draft-fn: sfn on-commit-fn: cfn
+                  spine-draft-fn: sfn on-commit-fn: cfn on-sync-fn: yfn
                   basin-trigger-fn: basin-fn))
            (ok? (and (fx= (mcone-spec-search-outcome-rc out) 0)
                      (not (mcone-spec-search-outcome-rolled-back? out)))))

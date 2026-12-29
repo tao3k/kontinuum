@@ -29,6 +29,9 @@
   (struct-out mcone-neural-spine-handle)
   mcone-neural-spine-horizon-budget
   mcone-neural-spine-extract-forks
+  mcone-neural-spine-sync-action
+  mcone-neural-spine-sync-turn!
+  mcone-neural-spine-sync-fn
   mcone-reset-neural-spine-cache!
   mcone-neural-spine-wrap-dflash
   mcone-neural-spine-attach-dflash!
@@ -38,14 +41,53 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def %mcone-neural-spine-cache (make-hash-table))
+;; Shared GPU-resident `dflash-block-engine` cache keyed by `eq?` on mutable `gpu-program`
+;; -> inner path table -> 4-slot mutable vector `#(df active-owner active-pos synced-ctx-epoch)`.
+(def %mcone-neural-spine-cache (make-hash-table-eq))
+(def %mcone-dflash-engine-slots (make-hash-table-eq))
+
+(def (%spine-cache-get g (dflash-path : :string))
+  (let ((sub (hash-get %mcone-neural-spine-cache g)))
+    (and (hash-table? sub) (hash-get sub dflash-path))))
+
+(def (%spine-cache-put! g (dflash-path : :string) sl)
+  (let ((sub (or (hash-get %mcone-neural-spine-cache g)
+                 (let ((ht (make-hash-table)))
+                   (when (fx>= (hash-length %mcone-neural-spine-cache) 16)
+                     (hash-clear! %mcone-neural-spine-cache))
+                   (hash-put! %mcone-neural-spine-cache g ht)
+                   ht))))
+    (when (fx>= (hash-length sub) 8)
+      (hash-clear! sub))
+    (hash-put! sub dflash-path sl)))
 
 (def (mcone-reset-neural-spine-cache!)
   (hash-clear! %mcone-neural-spine-cache)
+  (hash-clear! %mcone-dflash-engine-slots)
   (void))
+
+(def (%dflash-abs-pos df) => :fixnum
+  (if (dflash-block-engine? df)
+    (fx+ (dflash-block-engine-base-pos df)
+         (fx+ (dflash-block-engine-ctx-len df)
+              (dflash-block-engine-pending-stash df)))
+    0))
+
+(def (%get-or-create-engine-slot! df (init-owner #f) (init-pos -1) (init-epoch 0))
+  (let ((hit (and (dflash-block-engine? df) (hash-get %mcone-dflash-engine-slots df))))
+    (if (vector? hit)
+      hit
+      (let ((sl (vector df init-owner init-pos init-epoch)))
+        (when (dflash-block-engine? df)
+          (when (fx>= (hash-length %mcone-dflash-engine-slots) 32)
+            (hash-clear! %mcone-dflash-engine-slots))
+          (hash-put! %mcone-dflash-engine-slots df sl))
+        sl))))
 
 (defstruct mcone-neural-spine-handle
   ((dflash             : :t)
+   (engine-slot        : :t)
+   (owner-id           : :t)
    (dflash-path        : :string)
    (is-recurrent?      : :boolean)
    (draft-toks         : :s32vector)
@@ -55,10 +97,67 @@
    (prefetch-hits      : :fixnum)
    (fallbacks          : :fixnum)
    (fork-proposals     : :fixnum)
+   (resyncs            : :fixnum)
    (max-depth-proposed : :fixnum)
    (draft-ms-total     : :flonum)
    (policy             : :t))
   final: #t)
+
+;; Exact five-branch session-coherent `DFlash` resync classifier
+;; (mirrors `classifyResyncAction` in `MconeSessionCoherentNeuralResyncSoundness.lean`):
+;;   - `'noop`: same owner, contiguous, exact pos, no external epoch drift (`0` GPU work)
+;;   - `'purge-reset`: unsynced cross-session switch OR `target-pos < df-base`
+;;   - `'sync-prefill`: same-owner or externally prefilled with trailing rows (`df-abs < target-pos`)
+;;   - `'rollback-prefix`: same-owner or externally synced rewind (`df-base <= target-pos <= df-abs`)
+(def (mcone-neural-spine-sync-action
+       (same-owner? : :boolean) (ext-synced? : :boolean) (contig? : :boolean)
+       (df-base : :fixnum) (df-abs : :fixnum) (target-pos : :fixnum)) => :symbol
+  (cond
+   ((and same-owner? contig? (fx= df-abs target-pos) (not ext-synced?)) 'noop)
+   ((and (not same-owner?) (not ext-synced?)) 'purge-reset)
+   ((fx< df-abs target-pos) 'sync-prefill)
+   ((and (fx<= df-base target-pos) (fx<= target-pos df-abs)) 'rollback-prefix)
+   (else 'purge-reset)))
+
+;; Synchronize shared `dflash-block-engine` context & prefetch epoch to `(h, target-pos, contig?)`
+;; immediately after slot restoration at turn entry (`0` work on contiguous aligned turns).
+(def (mcone-neural-spine-sync-turn!
+       (h : mcone-neural-spine-handle) (target-pos : :fixnum) (contig? : :boolean)) => :symbol
+  (let ((df (mcone-neural-spine-handle-dflash h))
+        (sl (mcone-neural-spine-handle-engine-slot h)))
+    (if (not (and (dflash-block-engine? df) (vector? sl)))
+      'noop
+      (let* ((my-owner    (mcone-neural-spine-handle-owner-id h))
+             (cur-owner   (vector-ref sl 1))
+             (slot-epoch  (:- (vector-ref sl 3) :fixnum))
+             (same-owner? (and cur-owner (equal? cur-owner my-owner) #t))
+             (df-base     (dflash-block-engine-base-pos df))
+             (df-abs      (%dflash-abs-pos df))
+             (df-epoch    (dflash-block-engine-ctx-epoch df))
+             (ext-synced? (or (and (fx>= slot-epoch 0) (not (fx= df-epoch slot-epoch)))
+                              (and (dflash-block-engine-prefill-chunk-grounded? df) #t)))
+             (tp          (fxmax 0 target-pos))
+             (act         (mcone-neural-spine-sync-action
+                            same-owner? ext-synced? contig? df-base df-abs tp)))
+        (unless (eq? act 'noop)
+          (cond
+           ((eq? act 'sync-prefill)
+            (dflash-engine-sync-turn-prefill! df (if same-owner? df-abs 0)))
+           ((eq? act 'rollback-prefix)
+            (dflash-engine-rollback-ctx! df tp))
+           (else
+            (dflash-engine-reset! df)))
+          (set! (dflash-block-engine-prefill-chunk-grounded? df) #f)
+          (set! (mcone-neural-spine-handle-resyncs h)
+                (fx+ (mcone-neural-spine-handle-resyncs h) 1))
+          (vector-set! sl 1 my-owner)
+          (vector-set! sl 2 (%dflash-abs-pos df))
+          (vector-set! sl 3 (dflash-block-engine-ctx-epoch df)))
+        act))))
+
+(def (mcone-neural-spine-sync-fn (h : mcone-neural-spine-handle))
+  (lambda (target-pos contig?)
+    (mcone-neural-spine-sync-turn! h target-pos contig?)))
 
 ;; Exact integer/bps confidence-adaptive neural-spine horizon depth allocator
 ;; (mirrors `neuralHorizonDepth` in `MconeNeuralSpineHorizonAndAsyncPrefetchSoundness.lean`):
@@ -99,8 +198,10 @@
                     (as-fixnum-or (.@ policy fork-min-p2-bps) 1200) 1200))
          (min-pp1 (if (.slot? policy 'fork-min-parent-p1-bps)
                     (as-fixnum-or (.@ policy fork-min-parent-p1-bps) 4000) 4000))
+         (min-k   (if (.slot? policy 'min-competing-roots)
+                    (fxmax 2 (as-fixnum-or (.@ policy min-competing-roots) 2)) 2))
          (p-depth (fx+ 1 (length chain)))
-         (spare   (fxmax 0 (fx- (fx- slot-cap p-depth) 1)))
+         (spare   (fxmax 0 (fx- (fx- slot-cap p-depth) (fx- min-k 1))))
          (budget  (fxmin max-f spare))
          (tlen    (u32vector-length host-toks))
          (mlen    (f32vector-length host-meta)))
@@ -128,31 +229,39 @@
                     (lp (fx+ d 1) acc cnt)))
                 (lp (fx+ d 1) acc cnt)))))))))
 
-;; Wrap an already-loaded `dflash-block-engine` in a zero-alloc neural-spine handle.
+;; Wrap an already-loaded `dflash-block-engine` in a lightweight per-session handle
+;; sharing the canonical engine ownership slot (`0` weight reload across sessions).
 (def (mcone-neural-spine-wrap-dflash
        df (is-recurrent? : :boolean)
        path: (path : :string := "")
-       policy: (policy :~ object? := MconeNeuralSpinePolicy.)) => mcone-neural-spine-handle
-  (make-mcone-neural-spine-handle
-    df path is-recurrent?
-    (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
-    0 0 0 0 0 0.0 policy))
+       policy: (policy :~ object? := MconeNeuralSpinePolicy.)
+       owner-id: (owner-id #f)) => mcone-neural-spine-handle
+  (let ((oid (if owner-id owner-id (gensym 'mcone-ns-)))
+        (sl  (%get-or-create-engine-slot! df)))
+    (make-mcone-neural-spine-handle
+      df sl oid path is-recurrent?
+      (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
+      0 0 0 0 0 0 0.0 policy)))
 
-;; Lazily load (or retrieve cached) `dflash-block-engine` for `(sess, dflash-path)`,
-;; install its target tap hook, and return a ready `mcone-neural-spine-handle` (or `#f`).
+;; Lazily load (or reuse cached GPU-resident) `dflash-block-engine` for `(sess, dflash-path)`,
+;; install its target tap hook, and return a lightweight per-session handle (or `#f`).
 (def (mcone-neural-spine-attach-dflash!
        sess (dflash-path : :string)
        policy: (policy :~ object? := MconeNeuralSpinePolicy.)
-       sync-prefill?: (sync-pf? : :boolean := #t))
+       sync-prefill?: (sync-pf? : :boolean := #t)
+       owner-id: (owner-id #f))
   (if (or (not (mtl-graph-session-vector? sess)) (fx= (string-length dflash-path) 0))
     #f
     (let* ((g      (vector-ref sess 2))
            (tenc   (vector-ref sess 14))
            (has-r? (and (gpu-prog-has-recurrent? g) #t))
-           (ckey   (cons g dflash-path))
-           (hit    (hash-get %mcone-neural-spine-cache ckey)))
-      (if (mcone-neural-spine-handle? hit)
-        hit
+           (oid    (if owner-id owner-id (gensym 'mcone-ns-)))
+           (hit    (%spine-cache-get g dflash-path)))
+      (if (and (vector? hit) (dflash-block-engine? (vector-ref hit 0)))
+        (make-mcone-neural-spine-handle
+          (vector-ref hit 0) hit oid dflash-path has-r?
+          (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
+          0 0 0 0 0 0 0.0 policy)
         (let* ((blk  (if (.slot? policy 'dflash-block-size)
                        (as-fixnum-or (.@ policy dflash-block-size) 8) 8))
                (kfr  (if (.slot? policy 'dflash-max-frspec-k)
@@ -163,13 +272,19 @@
             #f
             (begin
               (dflash-engine-install-tap-hook! df tenc)
-              (when (and sync-pf? (fx> (gpu-prog-pos g) 0))
-                (dflash-engine-sync-prefill-context! df))
-              (let ((h (mcone-neural-spine-wrap-dflash df has-r? path: dflash-path policy: policy)))
-                (when (fx>= (hash-length %mcone-neural-spine-cache) 16)
-                  (hash-clear! %mcone-neural-spine-cache))
-                (hash-put! %mcone-neural-spine-cache ckey h)
-                h))))))))
+              (let ((synced? (and sync-pf? (fx> (gpu-prog-pos g) 0))))
+                (when synced?
+                  (dflash-engine-sync-prefill-context! df))
+                (let ((sl (%get-or-create-engine-slot!
+                            df
+                            (if synced? oid #f)
+                            (if synced? (%dflash-abs-pos df) -1)
+                            (if synced? (dflash-block-engine-ctx-epoch df) 0))))
+                  (%spine-cache-put! g dflash-path sl)
+                  (make-mcone-neural-spine-handle
+                    df sl oid dflash-path has-r?
+                    (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
+                    0 0 0 0 0 0 0.0 policy))))))))))
 
 ;; Build zero-allocation `spine-draft-fn:` closure backed by `mcone-neural-spine-handle`.
 ;; Applies confidence-adaptive horizon allocation (`D <= 7` GDN / `12` Attn) and
@@ -232,9 +347,12 @@
                         (vector chain forks))
                       chain)))))))))))
 
-;; Build zero-allocation `on-commit-fn:` closure triggering 1-CB fused async ground + prefetch.
+;; Build zero-allocation `on-commit-fn:` closure triggering 1-CB fused async ground + prefetch
+;; and keeping the shared engine ownership slot aligned for contiguous Turn-2 `noop` entry.
 (def (mcone-neural-spine-commit-fn (h : mcone-neural-spine-handle))
   (let ((df   (mcone-neural-spine-handle-dflash h))
+        (sl   (mcone-neural-spine-handle-engine-slot h))
+        (oid  (mcone-neural-spine-handle-owner-id h))
         (abuf (mcone-neural-spine-handle-acc-buf h)))
     (lambda (n-acc acc-path next-tok)
       (when (and (dflash-block-engine? df) (fx> n-acc 0))
@@ -242,16 +360,22 @@
           (when (and (pair? xs) (fx< i 16))
             (s32vector-set! abuf i (car xs))
             (lp (cdr xs) (fx+ i 1))))
-        (dflash-engine-commit-wave! df n-acc abuf next-tok)))))
+        (dflash-engine-commit-wave! df n-acc abuf next-tok)
+        (when (vector? sl)
+          (vector-set! sl 1 oid)
+          (vector-set! sl 2 (%dflash-abs-pos df))
+          (vector-set! sl 3 (dflash-block-engine-ctx-epoch df)))))))
 
 (def (mcone-neural-spine-stats (h : mcone-neural-spine-handle))
   (let ((df (mcone-neural-spine-handle-dflash h)))
     (hash ("active"             (dflash-block-engine? df))
+          ("owner_id"           (mcone-neural-spine-handle-owner-id h))
           ("dflash_path"        (mcone-neural-spine-handle-dflash-path h))
           ("proposals"          (mcone-neural-spine-handle-proposals h))
           ("prefetch_hits"      (mcone-neural-spine-handle-prefetch-hits h))
           ("fallbacks"          (mcone-neural-spine-handle-fallbacks h))
           ("fork_proposals"     (mcone-neural-spine-handle-fork-proposals h))
+          ("resyncs"            (mcone-neural-spine-handle-resyncs h))
           ("max_depth_proposed" (mcone-neural-spine-handle-max-depth-proposed h))
           ("draft_ms_total"     (mcone-neural-spine-handle-draft-ms-total h))
           ("dflash_ctx_len"     (if (dflash-block-engine? df) (dflash-block-engine-ctx-len df) 0)))))

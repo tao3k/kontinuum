@@ -197,7 +197,7 @@
           (if lead?
             (mcone-build-leading-spine-adaptive-plan
               root-toks chain fan2 deep? ctx-p1 fb dcache pre-pos max-seq is-recurrent? cap dpol
-              neural-forks: ext-forks
+              neural-forks: ext-forks margin: margin policy: policy
               reuse-st: st rof-buf: opt-rof sm-buf: opt-sm)
             (let* ((chain-len (if deep? (fxmin (length chain) (fx- cap 2)) 0))
                    (k-use     (if deep?

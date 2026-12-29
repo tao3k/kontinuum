@@ -186,7 +186,7 @@
        initial-frontier: (init-front #f) draft-cache: (opt-cache #f)
        calibrator: (cal #f) frontier-out: (fout #f) skip-draft-seed?: (skip-seed? : :boolean := #f)
        child-draft-fn: (child-fn #f) spine-draft-fn: (spine-fn #f)
-       on-commit-fn: (commit-fn #f) basin-trigger-fn: (basin-fn #f))
+       on-commit-fn: (commit-fn #f) on-sync-fn: (sync-fn #f) basin-trigger-fn: (basin-fn #f))
   (unless (mtl-graph-session-vector? sess)
     (error "mcone-run-speculative-multi-root-search!: invalid session vector" sess))
   (let* ((g (vector-ref sess 2)) (tenc (vector-ref sess 14)) (pool (mtl-graph-session-gdn-pool sess))
@@ -218,7 +218,9 @@
           (if (not (fx= rc0 0))
             (make-mcone-spec-search-outcome
               rc0 0 0 #f lazy-cp? pw-cnt 0 0 0 0 0 sp sp 0 '() -1 0 0 #f '() '() 0.0)
-            (let-values (((warm? w-ft w-fv w-mg)
+            (begin
+              (when (procedure? sync-fn) (sync-fn sp (fx< init-slot-id 0)))
+              (let-values (((warm? w-ft w-fv w-mg)
                           (cond
                            ((and (list? init-front) (fx= (length init-front) 3)
                                  (list? (car init-front)) (fx>= (length (car init-front)) root-w)
@@ -355,7 +357,7 @@
                                                       (if hit? (fx+ spec-hits 1) spec-hits)
                                                       (if hit? spec-misses (fx+ spec-misses 1))
                                                       ntc nhist (mcone-depth2-eval-outcome-next-token ev)
-                                                      nrep rdig (cons rdig digs) (cons rec tel)))))))))))))))))))))))))))
+                                                      nrep rdig (cons rdig digs) (cons rec tel))))))))))))))))))))))))))))
 
 ;; ============================================================================
 ;; Yuanxu POO Feature Exports & Refinement

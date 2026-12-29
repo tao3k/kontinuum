@@ -86,6 +86,7 @@ import BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
 import BeyondTransformerEdvm.VocabCentroidEpilogueAndTriFabricSchedulerLaw
 import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 import BeyondTransformerEdvm.WavefrontLoweringAndFabricOrchestratorLaw
+import BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

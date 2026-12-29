@@ -591,6 +591,8 @@
           (check w => 2) (check r => 0)
           (check (hash-ref m "admitted") => #t)
           (check (hash-ref m "speculative_multi_root") => #t)
+          (check (hash-ref m "neural_spine_resyncs") => 0)
+          (check (hash-ref m "neural_spine_fork_proposals") => 0)
           (check (hash-ref m "lazy_checkpoint") => #t)
           (check (hash-ref m "prewarmed_pso_count") => 7)
           (check (hash-ref m "healthy_inter_blits") => 0)

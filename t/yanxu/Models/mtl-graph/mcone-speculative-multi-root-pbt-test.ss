@@ -454,4 +454,60 @@
             (check acc => '(0 1 7)) (check ctoks => '(10 11 92)) (check frow => 7) (check nt => 888)
             (let-values (((pok? na ncmp?)
                           (mcone-prepare-adaptive-promotion! (mcone-adaptive-tree-plan-st plan2) acc 24)))
-              (check pok? => #t) (check na => 3) (check ncmp? => #t))))))))
+              (check pok? => #t) (check na => 3) (check ncmp? => #t))))))
+
+    (test-case "session-coherent-resync-classifier-and-adaptive-root-compression"
+      ;; 1. All 5 regimes of `mcone-neural-spine-sync-action`
+      ;; Contiguous same-owner aligned non-external -> 'noop (0 GPU work, prefetch preserved)
+      (check (mcone-neural-spine-sync-action #t #f #t 0 123 123) => 'noop)
+      ;; External epoch shift on equal pos -> never 'noop
+      (check (mcone-neural-spine-sync-action #t #t #t 0 114 114) => 'rollback-prefix)
+      ;; Unsynced cross-session switch unconditionally purges regardless of pos ordering
+      (check (mcone-neural-spine-sync-action #f #f #f 0 152 114) => 'purge-reset)
+      (check (mcone-neural-spine-sync-action #f #f #f 0 114 114) => 'purge-reset)
+      (check (mcone-neural-spine-sync-action #f #f #f 0 109 114) => 'purge-reset)
+      ;; Fresh external prefill trailing-chunk grounding
+      (check (mcone-neural-spine-sync-action #f #t #f 0 64 114) => 'sync-prefill)
+      (check (mcone-neural-spine-sync-action #t #t #f 0 0 50) => 'sync-prefill)
+      ;; Same-owner lineage rollback within [df-base .. df-abs] preserves valid prefix
+      (check (mcone-neural-spine-sync-action #t #f #f 0 152 114) => 'rollback-prefix)
+      (check (mcone-neural-spine-sync-action #t #f #f 32 128 64) => 'rollback-prefix)
+      ;; Rollback below df-base must purge-reset
+      (check (mcone-neural-spine-sync-action #t #f #f 64 128 32) => 'purge-reset)
+      ;; 2. Parametric margin-adaptive competing-root compression
+      (check (mcone-adaptive-root-width 4 2 8 5 3200 2500 2 #t) => 2)
+      (check (mcone-adaptive-root-width 4 2 8 5 3200 2500 1 #t) => 3)
+      (check (mcone-adaptive-root-width 4 2 8 5 1800 2500 2 #t) => 4)
+      (check (mcone-adaptive-root-width 4 2 8 5 3200 2500 0 #t) => 4)
+      (check (mcone-adaptive-root-width 4 2 8 5 3200 2500 2 #f) => 4)
+      (check (mcone-adaptive-root-width 4 2 8 6 3200 2500 1 #t) => 2)
+      (check (mcone-adaptive-root-width 4 2 8 5 3200 2500 5 #t) => 2)
+      (check (mcone-adaptive-root-width 8 2 16 10 3200 2500 2 #t) => 5)
+      ;; 3. High-margin D=5, K=4 wave reclaims 2 tail roots for validated neural forks;
+      ;;    low-margin D=5, K=4 wave keeps all K=4 competing roots intact.
+      (let-values (((ok-hi? p-hi)
+                    (mcone-build-adaptive-tree-plan
+                      '(10 20 30 40) '(9.5 6.0 5.0 4.0) 3.5 1 2 (new-mcone-draft-state) 24 256 #t
+                      policy: MconeNeuralSpinePolicy.
+                      spine-draft-fn: (lambda (_r0 _m _p2 _p1 _mg)
+                                        (vector '(11 12 13 14) '((0 . 91) (1 . 92)))))))
+        (check ok-hi? => #t)
+        (check (mcone-adaptive-tree-plan-primary-depth p-hi) => 5)
+        (check (mcone-adaptive-tree-plan-root-count p-hi) => 2)
+        (check (mcone-adaptive-tree-plan-root-indices p-hi) => '(0 5))
+        (check (mcone-adaptive-tree-plan-total-nodes p-hi) => 8)
+        (check (mcone-adaptive-tree-plan-cross-bits p-hi) => 0)
+        (let ((toks (mcone-adaptive-tree-plan-node-tokens p-hi)))
+          (check (s32vector-ref toks 6) => 91)
+          (check (s32vector-ref toks 7) => 92)))
+      (let-values (((ok-lo? p-lo)
+                    (mcone-build-adaptive-tree-plan
+                      '(10 20 30 40) '(9.5 7.7 5.0 4.0) 1.8 1 2 (new-mcone-draft-state) 24 256 #t
+                      policy: MconeNeuralSpinePolicy.
+                      spine-draft-fn: (lambda (_r0 _m _p2 _p1 _mg)
+                                        (vector '(11 12 13 14) '((0 . 91) (1 . 92)))))))
+        (check ok-lo? => #t)
+        (check (mcone-adaptive-tree-plan-primary-depth p-lo) => 5)
+        (check (mcone-adaptive-tree-plan-root-count p-lo) => 4)
+        (check (mcone-adaptive-tree-plan-root-indices p-lo) => '(0 5 6 7))
+        (check (mcone-adaptive-tree-plan-cross-bits p-lo) => 0)))))

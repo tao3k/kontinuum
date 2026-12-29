@@ -19,7 +19,7 @@
 
 (import :std/list/list
         :std/iter
-        (only-in :clan/poo/object .@ object?)
+        (only-in :clan/poo/object .@ .slot? object?)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -32,6 +32,7 @@
 (export
   mcone-verify-cross-tree-bits
   mcone-score-best-root-at-indices
+  mcone-adaptive-root-width
   mcone-unpack-spine-proposal
   mcone-build-leading-spine-depth2-plan
   mcone-build-leading-spine-adaptive-plan
@@ -139,6 +140,25 @@
     (values (take-up-to raw max-ch) '()))
    (else (values '() '()))))
 
+;; Parametric margin-adaptive demand-driven competing-root width allocator
+;; (mirrors `adaptiveRootWidth` in `MconeSessionCoherentNeuralResyncSoundness.lean`):
+;; strictly preserves `2 <= min-roots <= eff-k <= desired-roots` and full competing-root
+;; diversity whenever `margin-bps < compress-margin-bps` or `n-forks == 0`.
+(def (mcone-adaptive-root-width
+       (desired-roots : :fixnum) (min-roots : :fixnum) (slot-cap : :fixnum)
+       (primary-depth : :fixnum) (margin-bps : :fixnum) (compress-margin-bps : :fixnum)
+       (n-forks : :fixnum) (enabled? : :boolean)) => :fixnum
+  (let ((min-k (fxmax 2 min-roots)))
+    (if (fx>= primary-depth slot-cap)
+      min-k
+      (let* ((avail-roots (fx+ (fx- slot-cap primary-depth) 1))
+             (max-fit     (fxmax min-k (fxmin desired-roots avail-roots)))
+             (free-dark   (fxmax 0 (fx- (fx- slot-cap primary-depth) (fx- max-fit 1)))))
+        (if (and enabled? (fx> n-forks 0) (fx>= margin-bps compress-margin-bps) (fx> n-forks free-dark))
+          (let ((needed (fx- n-forks free-dark)))
+            (fxmax min-k (fx- max-fit needed)))
+          max-fit)))))
+
 ;; Leading-Spine Entropy-Adaptive Tree Builder (`adaptive-deep-spine` / `adaptive-fanout`):
 ;; Primary root `r_0` + primary speculative chain ALWAYS occupy contiguous slots
 ;; `[0, 1, ..., primary-depth - 1]`; optional dark-slot neural forks & competing roots follow.
@@ -148,6 +168,8 @@
        dcache (pre-pos : :fixnum) (max-seq : :fixnum) (is-recurrent? : :boolean)
        (cap : :fixnum) (dpol :~ object?)
        neural-forks: (nforks : :list := '())
+       margin: (margin : :flonum := 0.0)
+       policy: (policy #f)
        reuse-st: (opt-st #f) rof-buf: (opt-rof #f) sm-buf: (opt-sm #f))
   (let* ((st     (if (emmu-kv-tree-state? opt-st) opt-st (make-emmu-kv-tree max-seq)))
          (toks-v (emmu-kv-tree-state-eff-tokens st))
@@ -192,9 +214,20 @@
           (when (fx< (fx+ idx 1) cap)
             (add-node! (cadr fan2) 0 0)))))
     ;; 2. Competing roots `r = 1 .. k-use - 1` placed FIRST after leading spine
-    ;;    (preserves identical `K` competing roots without multi-root starvation).
+    ;;    (optionally compressed down to `min-competing-roots >= 2` strictly on high-margin
+    ;;    deep waves when validated neural Top-2 forks require dark slots).
     (let* ((rem-slots (fx- cap idx))
-           (k-use     (fxmin nr (fx+ 1 (fxmax 1 rem-slots))))
+           (nf-cnt    (if (and deep? (pair? nforks)) (length nforks) 0))
+           (comp-en?  (and deep? (object? policy) (.slot? policy 'adaptive-root-compress?)
+                           (.@ policy adaptive-root-compress?) #t))
+           (comp-mg   (if (and (object? policy) (.slot? policy 'fork-compress-margin-bps))
+                        (as-fixnum-or (.@ policy fork-compress-margin-bps) 2500) 2500))
+           (min-k     (if (and (object? policy) (.slot? policy 'min-competing-roots))
+                        (fxmax 2 (as-fixnum-or (.@ policy min-competing-roots) 2)) 2))
+           (mg-bps    (clamp-fixnum (inexact->exact (round (fl* (flmax 0.0 margin) 1000.0))) 0 10000))
+           (k-use     (if comp-en?
+                        (fxmin nr (mcone-adaptive-root-width nr min-k cap idx mg-bps comp-mg nf-cnt #t))
+                        (fxmin nr (fx+ 1 (fxmax 1 rem-slots)))))
            (rts       (take-up-to root-toks k-use))
            (comp-ridxs
              (let lp ((rs (cdr rts)) (r 1) (acc '()))

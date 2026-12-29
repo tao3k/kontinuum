@@ -524,7 +524,7 @@
             ;; use `e.last-tap-rows` instead of an earlier chunk's compiled row count.
             (set! e.tap-rows-min 0)
             (set! e.tap-rows-max 0)
-            (if (and (not lm?) (fx> B 1))
+            (if (and (not lm?) (fx> B 0))
               (begin (set! e.pending-prefill-rows rows) (set! e.pending-prefill-end-pos (fx+ pos0 B)))
               (begin (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)))))))
     (if (and e.real-mtap? (fx>= e.p-tap-sc 0) (fx>= e.tap-mh-f16-bid 0))

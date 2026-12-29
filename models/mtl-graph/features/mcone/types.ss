@@ -131,12 +131,15 @@
   high-margin-bps:        3000
   mid-margin-bps:         1500
   min-ewma-expand-bps:    3500
-  enable-neural-forks?:   #t
-  fork-min-p2-bps:        1200
-  fork-min-parent-p1-bps: 4000
-  max-neural-forks:       2
-  dflash-block-size:      8
-  dflash-max-frspec-k:    8192)
+  enable-neural-forks?:     #t
+  fork-min-p2-bps:          1200
+  fork-min-parent-p1-bps:   4000
+  max-neural-forks:         2
+  adaptive-root-compress?:  #t
+  fork-compress-margin-bps: 2500
+  min-competing-roots:      2
+  dflash-block-size:        8
+  dflash-max-frspec-k:      8192)
 
 ;; ============================================================================
 ;; 2. Typed Result & Workspace Structures
