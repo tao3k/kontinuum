@@ -28,6 +28,8 @@
         "epistemic-collapse-gateway"
         "features/ontology-dred-cone/types"
         "features/ontology-dred-cone/objects"
+        "features/dusa-open-race/types"
+        "features/dusa-open-race/objects"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"
@@ -63,4 +65,5 @@
         "features/streaming-emit/interface"
         "features/tool-park/interface"
         "features/ontology-dred-cone/interface"
+        "features/dusa-open-race/interface"
         "interface")))

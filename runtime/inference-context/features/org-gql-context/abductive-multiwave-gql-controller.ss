@@ -60,6 +60,8 @@
             ((and (fx<= (fx+ i 6) n) (char=? (string-ref s i) #\\) (char-ci=? (string-ref s (fx+ i 1)) #\u)
                   (memv (char-downcase (string-ref s (fx+ i 2))) '(#\e #\f)))
              (lp (fx+ i 6)))
+            ((let ((cp (char->integer (string-ref s i)))) (and (fx>= cp #xe000) (fx<= cp #xf8ff)))
+             (lp (fx+ i 1)))
             (else (write-char (string-ref s i) os) (lp (fx+ i 1)))))))
 
 (def (%aria-state-tags (ln : :string)) => :string
@@ -81,8 +83,10 @@
          (string=? role-tok "alertdialog") (string=? role-tok "dialog"))   'status-banners)
     ((or (string=? role-tok "option") (string=? role-tok "menuitem")
          (string=? role-tok "menuitemcheckbox") (string=? role-tok "menuitemradio")
-         (string=? role-tok "combobox"))                                   'dropdown-options)
-    ((or (string=? role-tok "radio") (string=? role-tok "checkbox"))       'choices-and-checks)
+         (string=? role-tok "combobox") (string=? role-tok "listbox")
+         (string=? role-tok "menu") (string=? role-tok "menubar"))         'dropdown-options)
+    ((or (string=? role-tok "radio") (string=? role-tok "checkbox")
+         (string=? role-tok "radiogroup"))                                 'choices-and-checks)
     ((or (string=? role-tok "tab") (string=? role-tok "tablist"))          'tabs)
     ((string=? role-tok "columnheader")                                    'column-headers)
     ((or (string=? role-tok "textbox") (string=? role-tok "searchbox")
@@ -90,6 +94,9 @@
     ((string=? role-tok "button")                                          'buttons)
     ((string=? role-tok "link")                                            'links)
     (else #f)))
+
+(def (%aria-container-role? (rtok : :string)) => :boolean
+  (and (member rtok '("combobox" "listbox" "menu" "menubar" "radiogroup" "tablist" "dialog")) #t))
 
 (def (ics-extract-aria-ast-role-inventory (lines : :list) max-per-role: (cap : :fixnum := 256)) => :list
   (let* ((vec (list->vector lines)) (n (vector-length vec)) (bht (make-hash-table))
@@ -112,7 +119,13 @@
                            (if (and (fx> (string-length sl) 0) (fx<= (string-length sl) 36) (not (string-ci=? sl lbl1)))
                              (string-append " (" sl ")") ""))
                          ""))
-                 (entry (if (fx> (string-length lbl1) 0) (org-fold-clip-str (string-append lbl1 stgs adj) 72) ""))
+                 (entry (if (fx> (string-length lbl1) 0)
+                          (org-fold-clip-str
+                            (if (%aria-container-role? rtok)
+                              (string-append "[" rtok ":" lbl1 stgs "]")
+                              (string-append lbl1 stgs adj))
+                            72)
+                          ""))
                  (cur   (hash-ref bht bkt '())))
             (when (and (fx>= (string-length entry) 1) (fx< (length cur) cap)
                        (not (let lp ((xs cur)) (and (pair? xs) (or (string=? (car xs) entry) (lp (cdr xs)))))))
@@ -147,26 +160,19 @@
             (map cdr (c4-stable-sort
                        (map (lambda (pr)
                               (let* ((rk (car pr)) (its (cdr pr)) (joined (string-join its " | "))
-                                     (ph-hit (let lp ((ps phs) (h 0))
-                                               (if (null? ps) h (lp (cdr ps) (if (org-fold-ci-contains? joined (car ps)) (fx+ h 1200) h)))))
+                                     (ph-hit (let lp ((ps phs) (h 0)) (if (null? ps) h (lp (cdr ps) (if (org-fold-ci-contains? joined (car ps)) (fx+ h 1200) h)))))
                                      (idf-s  (if (not (hash-table? idf-opt)) 0
                                                (let ((sc 0) (seen (make-hash-table)))
                                                  (for-each (lambda (it)
-                                                             (for-each (lambda (w)
-                                                                         (when (and (hash-key? idf-opt w) (not (hash-key? seen w)))
-                                                                           (hash-put! seen w #t) (set! sc (fx+ sc (hash-ref idf-opt w 0)))))
+                                                             (for-each (lambda (w) (when (and (hash-key? idf-opt w) (not (hash-key? seen w))) (hash-put! seen w #t) (set! sc (fx+ sc (hash-ref idf-opt w 0)))))
                                                                        (epistemic-extract-multilingual-atoms it))) its)
                                                  (fxquotient sc (max 3 (length its))))))
                                      (role-b (if (memq rk '(dropdown-options choices-and-checks form-fields status-banners column-headers tabs)) 60 0)))
                                 (cons (fx+ ph-hit idf-s role-b) pr))) flt-inv)
                        (lambda (a b) (fx> (car a) (car b))))))
            (win-idf (let ((h (make-hash-table)))
-                      (when (hash-table? idf-opt)
-                        (hash-for-each (lambda (k v) (hash-put! h k v)) idf-opt))
-                      (for-each (lambda (p)
-                                  (for-each (lambda (a) (hash-put! h a (fx+ 500 (hash-ref h a 0))))
-                                            (epistemic-extract-multilingual-atoms p))) phs)
-                      h))
+                      (when (hash-table? idf-opt) (hash-for-each (lambda (k v) (hash-put! h k v)) idf-opt))
+                      (for-each (lambda (p) (for-each (lambda (a) (hash-put! h a (fx+ 500 (hash-ref h a 0)))) (epistemic-extract-multilingual-atoms p))) phs) h))
            (nr (max 1 (length ord-inv)))
            (top-cap (min (max 32 (fx- cap 6)) (max 74 (fxquotient (fx* cap 76) 100))))
            (oth-cap (min (max 24 (fx- cap 6)) (max 44 (fxquotient cap (max 2 (fx- nr 1))))))
@@ -382,14 +388,10 @@
                                 "\n[ORG_CONTRACT_FINALIZE: Unfold budget complete. Output your final grounded answer (or 1-sentence specific absent-premise explanation, NEVER bare unknown and NO GQL block) directly inside \\boxed{...}.]")
                               2)))))
                    (values ans-fin
-                           (make-ics-abductive-multiwave-receipt
-                             wave (fx+ wave 2) eff-max (fx> wave 0) pfx-ok-all?
-                             (fx<= tot-utoks swa-slack)
-                             (if (and (fx> wave 0) (pair? last-miss)) 'premise-refuted 'supported)
+                           (make-ics-abductive-multiwave-receipt wave (fx+ wave 2) eff-max (fx> wave 0) pfx-ok-all?
+                             (fx<= tot-utoks swa-slack) (if (and (fx> wave 0) (pair? last-miss)) 'premise-refuted 'supported)
                              last-miss tot-utoks all-ids tot-cut ans-fin)))
                  (values raw-reply
-                         (make-ics-abductive-multiwave-receipt
-                           wave (fx+ wave 1) eff-max (fx> wave 0) pfx-ok-all?
-                           (fx<= tot-utoks swa-slack)
-                           (if (and (fx> wave 0) (pair? last-miss)) 'premise-refuted 'supported)
+                         (make-ics-abductive-multiwave-receipt wave (fx+ wave 1) eff-max (fx> wave 0) pfx-ok-all?
+                           (fx<= tot-utoks swa-slack) (if (and (fx> wave 0) (pair? last-miss)) 'premise-refuted 'supported)
                            last-miss tot-utoks all-ids tot-cut raw-reply)))))))))))

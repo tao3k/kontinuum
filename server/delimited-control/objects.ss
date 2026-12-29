@@ -28,7 +28,8 @@
     streaming-token-emit
     openai-http-sse-gateway
     dynamic-config-catalog-sync
-    ontology-dred-cone-revocation))
+    ontology-dred-cone-revocation
+    dusa-open-continuation-voi-race))
 
 (def library-roots
   '("control-plane" "resilient-search" "checkpoint" "streaming"

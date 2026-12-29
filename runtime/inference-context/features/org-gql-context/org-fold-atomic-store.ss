@@ -55,13 +55,15 @@
 (defstruct ics-unified-org-fold-store
   ((documents : :list) (doc-by-id : :t) (section-by-key : :t) (sec-atoms-ht : :t)
    (inv-sec-by-atom : :t) (df-table : :t) (doc-df-table : :t)
-   (total-sections : :fixnum) (total-tokens : :integer) (l0-atlas-cache : :t))
+   (total-sections : :fixnum) (total-tokens : :integer) (l0-atlas-cache : :t)
+   (fail-inv-by-atom : :t))
   transparent: #t)
 
 (def (make-fresh-unified-org-fold-store) => ics-unified-org-fold-store
   (make-ics-unified-org-fold-store
     '() (make-hash-table) (make-hash-table) (make-hash-table)
-    (make-hash-table) (make-hash-table) (make-hash-table) 0 0 (make-hash-table)))
+    (make-hash-table) (make-hash-table) (make-hash-table) 0 0 (make-hash-table)
+    (make-hash-table)))
 
 (def (org-fold-sec-key (doc-id : :string) (idx : :fixnum)) => :string
   (string-append doc-id "#" (number->string idx)))
@@ -153,13 +155,20 @@
 (def (ics-unified-org-fold-ingest-document!
        (st : ics-unified-org-fold-store)
        (doc : ics-org-fold-document))
-  (let ((did  (ics-org-fold-document-doc-id doc))
+  (let* ((did  (ics-org-fold-document-doc-id doc))
         (dht  (ics-unified-org-fold-store-doc-by-id st))
         (sht  (ics-unified-org-fold-store-section-by-key st))
         (saht (ics-unified-org-fold-store-sec-atoms-ht st))
         (inv  (ics-unified-org-fold-store-inv-sec-by-atom st))
         (dfht (ics-unified-org-fold-store-df-table st))
         (ddht (ics-unified-org-fold-store-doc-df-table st))
+        (finv (ics-unified-org-fold-store-fail-inv-by-atom st))
+        (fail-doc? (let lp ((ts (ics-org-fold-document-tags doc)))
+                     (and (pair? ts)
+                          (or (string-ci=? (car ts) "outcome_failure")
+                              (string-ci=? (car ts) "environment_gotcha")
+                              (lp (cdr ts))))))
+        (title-atoms (if fail-doc? (%dedup-atoms (epistemic-extract-multilingual-atoms (ics-org-fold-document-title doc))) '()))
         (doc-seen-atoms (make-hash-table)))
     (hash-put! dht did doc)
     (ics-unified-org-fold-store-documents-set!
@@ -180,11 +189,19 @@
             (lambda (w)
               (hash-put! dfht w (fx+ 1 (hash-ref dfht w 0)))
               (hash-put! inv w (cons sk (hash-ref inv w '())))
+              (when fail-doc?
+                (hash-put! finv w (cons sk (hash-ref finv w '()))))
               (unless (hash-key? doc-seen-atoms w)
                 (hash-put! doc-seen-atoms w #t)
                 (hash-put! ddht w (fx+ 1 (hash-ref ddht w 0)))))
             atoms)))
       (ics-org-fold-document-sections doc))
+    (when (and fail-doc? (pair? title-atoms) (pair? (ics-org-fold-document-sections doc)))
+      (let ((sk0 (org-fold-sec-key did (ics-org-fold-section-sec-idx (car (ics-org-fold-document-sections doc))))))
+        (for-each (lambda (w)
+                    (let ((cur (hash-ref finv w '())))
+                      (unless (member sk0 cur) (hash-put! finv w (cons sk0 cur)))))
+                  title-atoms)))
     (ics-unified-org-fold-store-l0-atlas-cache-set! st (make-hash-table))
     (void)))
 

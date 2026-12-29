@@ -48,9 +48,14 @@
       ((null? ls) url)
       ((and (fx>= (string-length (car ls)) 11)
             (string-ci=? (substring (car ls) 0 11) "RootWebArea"))
-       (if (fx> (string-length url) 0)
-         (string-append (car ls) " | " url)
-         (car ls)))
+       (let* ((rest (string-trim (substring (car ls) 11 (string-length (car ls)))))
+              (clean (if (and (fx> (string-length rest) 0) (char=? (string-ref rest 0) #\'))
+                       (let ((q2 (let f ((j 1)) (cond ((fx>= j (string-length rest)) (string-length rest)) ((char=? (string-ref rest j) #\') j) (else (f (fx+ j 1)))))))
+                         (string-trim (substring rest 1 q2)))
+                       rest)))
+         (if (fx> (string-length url) 0)
+           (string-append clean " | " url)
+           clean)))
       (else (lp (cdr ls))))))
 
 (def (%session-est-tokens (s : ics-memory-bench-session)) => :integer
