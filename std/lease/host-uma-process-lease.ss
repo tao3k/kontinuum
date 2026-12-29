@@ -50,6 +50,7 @@
   host-uma-effective-cap-mib
   host-uma-classify-admission
   host-uma-classify-admission-with-profile
+  host-uma-classify-admission-with-elastic-profile
   host-uma-bg-reload-pressure-safe?
   host-uma-estimate-session-profile
   host-uma-estimate-session-mib
@@ -252,6 +253,88 @@
            (make-host-uma-admission-verdict
              (if (and can-wait? (not no-peer-headroom?)) 'queue-fifo-wait 'reject-timeout)
              rsn pool-proj cap-mib res-mib al-res al-prim 0)))))))
+
+;; `EA-1..EA-3`: Scale-invariant elastic admission for `PreWiredExpertSlabDriver` Sparse-MoE
+;; sessions (`pre-wired-elastic? = #t`): schedules `inram-full` / `elastic-warm` /
+;; `elastic-compact` / `elastic-min` strictly from machine capacity & live headroom,
+;; truthfully reserving `eff-ws-mib` in the UMA ledger while preserving every WindowServer
+;; anti-swap, single-primary, and zero-swap KV invariant!
+;; Returns `(values verdict regime eff-reserved-mib)`.
+(def (host-uma-classify-admission-with-elastic-profile
+       policy telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s
+       (pre-wired-elastic? : :boolean := #t))
+  (using ((t telemetry :- host-memory-telemetry)
+          (wp weight-profile :- host-uma-weight-profile))
+    (if (not (and pre-wired-elastic? wp.verified-sparse-moe?))
+      (let* ((v   (host-uma-classify-admission-with-profile
+                    policy telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s))
+             (cap (host-uma-effective-cap-mib policy telemetry))
+             (rm  (if (and wp.verified-sparse-moe? (fx> wp.committed-pool-mib cap))
+                    wp.active-working-set-mib
+                    wp.committed-pool-mib)))
+        (values v 'standard rm))
+      (let* ((res-mib (host-uma-windowserver-reserve-mib policy t.total-ram-mib t.unified-memory?))
+             (cap-mib (host-uma-effective-cap-mib policy telemetry))
+             (margin  (let ((pct (fxquotient (fx* (fxmax 0 t.total-ram-mib) 5) 100)))
+                        (if (fx>= t.total-ram-mib 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
+             (al-res  (let lp ((xs alive-leases) (acc 0))
+                        (if (null? xs) acc
+                          (lp (cdr xs) (fx+ acc (host-uma-process-reservation-total-mib
+                                                  (:- (car xs) host-uma-process-reservation)))))))
+             (al-prim (let lp ((xs alive-leases) (acc 0))
+                        (if (null? xs) acc
+                          (lp (cdr xs)
+                              (fx+ acc (if (eq? (host-uma-process-reservation-role
+                                                  (:- (car xs) host-uma-process-reservation))
+                                                'primary) 1 0)))))))
+        (let-values (((regime _burst eff-ws)
+                      (host-uma-select-elastic-residency
+                        wp cap-mib t.effective-avail-mib margin
+                        t.kernel-pressure-level t.swapout-pages-per-s)))
+          (let* ((pool-proj (fx+ al-res eff-ws))
+                 (live-need (fx+ eff-ws margin))
+                 (kv-need   (fx+ wp.kv-scratch-mib margin))
+                 (swap-bad? (and (.@ policy forbid-admit-on-swapout?)
+                                 (or (fx> t.swapout-pages-per-s 0)
+                                     (fx> t.pageout-pages-per-s 0))))
+                 (pres-bad? (fx>= t.kernel-pressure-level 2))
+                 (prim-blk? (and (eq? role 'primary) (fx>= al-prim (.@ policy max-active-primaries))))
+                 (pool-blk? (fx> pool-proj cap-mib))
+                 (live-blk? (or (eq? regime 'reject-insufficient)
+                                (fx> live-need t.effective-avail-mib)))
+                 (kv-blk?   (fx> kv-need t.zero-swap-avail-mib))
+                 (can-wait? (fl> (exact->inexact remaining-wait-s) 0.0)))
+            (cond
+              ((or (fx<= eff-ws 0) (fx<= t.total-ram-mib 0))
+               (values (make-host-uma-admission-verdict
+                         'reject-static 'reject-invalid-request-or-ram pool-proj cap-mib res-mib al-res al-prim 0)
+                       regime eff-ws))
+              ((fx> eff-ws cap-mib)
+               (values (make-host-uma-admission-verdict
+                         'reject-static 'reject-model-exceeds-host-uma-cap pool-proj cap-mib res-mib al-res al-prim 0)
+                       regime eff-ws))
+              ((and at-fifo-head? (not pres-bad?) (not swap-bad?) (not prim-blk?)
+                    (not pool-blk?) (not live-blk?) (not kv-blk?))
+               (values (make-host-uma-admission-verdict
+                         'admit-now 'admit-within-windowserver-floor pool-proj cap-mib res-mib al-res al-prim 0)
+                       regime eff-ws))
+              (else
+               (let* ((rsn (cond
+                             (pres-bad?           'kernel-pressure-critical)
+                             (swap-bad?           'active-host-swapout-detected)
+                             (prim-blk?           'cross-process-primary-slot-occupied)
+                             (pool-blk?           'windowserver-uma-budget-contended)
+                             (live-blk?           'live-host-avail-below-anti-swap-margin)
+                             (kv-blk?             'dirty-kv-exceeds-zero-swap-cushion)
+                             ((not at-fifo-head?) 'awaiting-fifo-queue-turn)
+                             (else                'transient-uma-contention)))
+                      (no-peer-headroom?
+                        (uma-zero-ghost-wait-should-reject-now?
+                          at-fifo-head? pres-bad? swap-bad? al-res al-prim live-blk? kv-blk?)))
+                 (values (make-host-uma-admission-verdict
+                           (if (and can-wait? (not no-peer-headroom?)) 'queue-fifo-wait 'reject-timeout)
+                           rsn pool-proj cap-mib res-mib al-res al-prim 0)
+                         regime eff-ws))))))))))
 
 ;; `UM-1c` + `[RED-NEG-UM-7]`: Live pressure gate for background Host-RAM cold reloads!
 (def (host-uma-bg-reload-pressure-safe?
@@ -523,6 +606,7 @@
        pid-alive-fn:    (alive-fn : :t := #f)
        peer-scan-fn:    (peer-fn : :t := #f)
        per-expert-sliced-gpu?: (sliced? : :boolean := #f)
+       pre-wired-elastic?:     (elastic? : :boolean := #f)
        policy:          (policy : :t := HostUmaCrossProcessGuard.))
   => host-uma-lease-handle
   (let-values (((est-role est-prof)
@@ -572,34 +656,30 @@
                                           (peer-fn pid (append (map host-uma-process-reservation-pid acts)
                                                                (map host-uma-fifo-waiter-pid waits1)))
                                           '()))
-                                (all-a  (if (null? extra) acts (append acts extra)))
-                                (verd   (host-uma-classify-admission-with-profile
-                                          policy tel all-a role wprof head? rem-s))
-                                (act    (host-uma-admission-verdict-action verd)))
-                           (cond
-                             ((eq? act 'admit-now)
-                              (let* ((waits2 (%remove-waiter-by-id waits1 lid))
-                                     (cap-m  (host-uma-effective-cap-mib policy tel))
-                                     (res-m  (if (and (host-uma-weight-profile-verified-sparse-moe? wprof)
-                                                      (fx> total-mib cap-m))
-                                               (host-uma-weight-profile-active-working-set-mib wprof)
-                                               total-mib))
-                                     (entry  (make-host-uma-process-reservation
-                                               lid pid role model-mib kv-mib res-m tag
-                                               (inexact->exact (floor now-s))))
-                                     (acts2  (append acts (list entry))))
-                                (%write-ledger-locked! lpath pid acts2 waits2)
-                                (cons 'admitted
-                                      (make-host-uma-lease-handle
-                                        lid dir pid role res-m
-                                        (fl* 1000.0 (flmax 0.0 (fl- (host-clock-now-s) t-start)))
-                                        (make-atomic-box 'held)))))
-                             ((eq? act 'queue-fifo-wait)
-                              (%write-ledger-locked! lpath pid acts waits1)
-                              (cons 'wait verd))
-                             (else
-                              (%write-ledger-locked! lpath pid acts (%remove-waiter-by-id waits1 lid))
-                              (cons 'reject verd))))))))))
+                                (all-a  (if (null? extra) acts (append acts extra))))
+                           (let-values (((verd _regime eff-res-m)
+                                         (host-uma-classify-admission-with-elastic-profile
+                                           policy tel all-a role wprof head? rem-s elastic?)))
+                             (let ((act (host-uma-admission-verdict-action verd)))
+                               (cond
+                                 ((eq? act 'admit-now)
+                                  (let* ((waits2 (%remove-waiter-by-id waits1 lid))
+                                         (entry  (make-host-uma-process-reservation
+                                                   lid pid role model-mib kv-mib eff-res-m tag
+                                                   (inexact->exact (floor now-s))))
+                                         (acts2  (append acts (list entry))))
+                                    (%write-ledger-locked! lpath pid acts2 waits2)
+                                    (cons 'admitted
+                                          (make-host-uma-lease-handle
+                                            lid dir pid role eff-res-m
+                                            (fl* 1000.0 (flmax 0.0 (fl- (host-clock-now-s) t-start)))
+                                            (make-atomic-box 'held)))))
+                                 ((eq? act 'queue-fifo-wait)
+                                  (%write-ledger-locked! lpath pid acts waits1)
+                                  (cons 'wait verd))
+                                 (else
+                                  (%write-ledger-locked! lpath pid acts (%remove-waiter-by-id waits1 lid))
+                                  (cons 'reject verd))))))))))))
           (cond
             ((eq? (car outcome) 'admitted)
              (:- (cdr outcome) host-uma-lease-handle))
@@ -654,8 +734,11 @@
        (gguf-path : :string)
        (max-seq-len : :fixnum)
        body-fn
-       per-expert-sliced-gpu?: (sliced? : :boolean := #f))
-  (let ((hdl (host-uma-acquire-model-lease! gguf-path max-seq-len per-expert-sliced-gpu?: sliced?)))
+       per-expert-sliced-gpu?: (sliced? : :boolean := #f)
+       pre-wired-elastic?:     (elastic? : :boolean := #f))
+  (let ((hdl (host-uma-acquire-model-lease! gguf-path max-seq-len
+               per-expert-sliced-gpu?: sliced?
+               pre-wired-elastic?: elastic?)))
     (with-catch
       (lambda (e) (host-uma-release-model-lease! hdl) (raise e))
       (lambda () (body-fn hdl)))))

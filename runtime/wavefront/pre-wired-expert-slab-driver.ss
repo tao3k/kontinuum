@@ -6,7 +6,12 @@
         (only-in :clan/poo/object .@ .+ .o)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law split-ind-prefill-harvest-admissible?)
-        (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile host-uma-probe-gguf-weight-profile host-uma-weight-profile-active-working-set-mib)
+        (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
+                 HostUmaCrossProcessGuard.
+                 host-uma-effective-cap-mib
+                 host-uma-probe-gguf-weight-profile
+                 host-uma-select-elastic-residency
+                 host-uma-weight-profile-active-working-set-mib)
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-mid-decode-evict-defer-to-quiescent?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/holographic-residency-corouting
         :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv :tao3k/kontinuum/std/lease/tight-causality-cold-convergence :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
@@ -466,7 +471,22 @@
                (dkvmib  (fx+ dmib 450))
                (gpath   (let ((gp (pre-wired-expert-slab-driver-gguf-path drv))) (if (fx> (string-length gp) 0) gp (pre-wired-slab-layer-gu-path lay0))))
                (wprof   (host-uma-probe-gguf-weight-profile gpath 640 read-only-mmap?: #t per-expert-sliced-gpu?: #t))
-               (um2a-fl (fxmax (fx+ dkvmib (fx+ 1 (:- (pre-wired-pool-ceil-mib (* nl K sbyte)) :fixnum))) (host-uma-weight-profile-active-working-set-mib wprof)))
+               (phys-fl (fx+ dkvmib (fx+ 1 (:- (pre-wired-pool-ceil-mib (* nl K sbyte)) :fixnum))))
+               (um2a-fl (let* ((tel0  (host-os-detailed-memory-telemetry))
+                               (tram0 (host-memory-telemetry-total-ram-mib tel0))
+                               (cap0  (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel0))
+                               (mgn0  (let ((pct (fxquotient (fx* (fxmax 0 tram0) 5) 100)))
+                                        (if (fx>= tram0 12288) (fxmin 2048 (fxmax 512 pct)) pct))))
+                          (let-values (((reg0 _b0 el-ws0)
+                                        (host-uma-select-elastic-residency
+                                          wprof cap0
+                                          (host-memory-telemetry-effective-avail-mib tel0)
+                                          mgn0
+                                          (host-memory-telemetry-kernel-pressure-level tel0)
+                                          (host-memory-telemetry-swapout-pages-per-s tel0))))
+                            (if (eq? reg0 'inram-full)
+                              (fxmax phys-fl (host-uma-weight-profile-active-working-set-mib wprof))
+                              (fxmax phys-fl (fxmin (host-uma-weight-profile-active-working-set-mib wprof) el-ws0))))))
                (sc-min  (pre-wired-ndb1-min-stage-cap stg-sb))
                (sm-min  (:- (pre-wired-pool-ceil-mib (* sc-min stg-sb)) :fixnum))
                (st-drv  (pre-wired-expert-slab-driver-store drv))

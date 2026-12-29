@@ -26,6 +26,13 @@
   +ect-think-action-continue+
   +ect-think-action-force-close+
   +ect-think-action-answer+
+  +ect-min-explicit-think-budget+
+  +ect-max-explicit-think-budget+
+  ect-encode-effort-wire
+  ect-decode-effort-wire
+  ect-answer-headroom-reserve
+  ect-clamp-think-budgets-for-max-tokens
+  ect-think-grammar-two-phase-admissible?
   ect-phase-effective-cert-rank
   ect-query-prefill-oopp-admissible?
   ect-oopp-gdn-moe-peak-tickets
@@ -42,6 +49,56 @@
 (def +ect-think-action-continue+    0)
 (def +ect-think-action-force-close+ 1)
 (def +ect-think-action-answer+      2)
+(def +ect-min-explicit-think-budget+ 16)
+(def +ect-max-explicit-think-budget+ 16384)
+
+;; Disjoint wire encoding (`DelimitedThinkToGrammarHandoffSafety.lean` TG-4):
+;; `0..3` encode symbolic reasoning effort; `16..16384` encode explicit `max_thinking_tokens`.
+(def (ect-encode-effort-wire (symbolic-effort : :fixnum) (explicit-budget : :fixnum)) => :fixnum
+  (if (fx>= explicit-budget +ect-min-explicit-think-budget+)
+    (fxmin explicit-budget +ect-max-explicit-think-budget+)
+    (fxmax 0 (fxmin 3 symbolic-effort))))
+
+(def (ect-decode-effort-wire (effort-wire : :fixnum))
+  (if (fx>= effort-wire +ect-min-explicit-think-budget+)
+    (values 0 (fxmin effort-wire +ect-max-explicit-think-budget+))
+    (values (fxmax 0 effort-wire) 0)))
+
+;; Reserved answer headroom (`DelimitedThinkToGrammarHandoffSafety.lean` TG-1):
+;; guarantees every bounded-thinking turn retains dedicated answer / Phase-2 grammar tokens.
+(def (ect-answer-headroom-reserve (max-tokens : :fixnum)) => :fixnum
+  (if (fx>= max-tokens 24)
+    (fxmin (fxmax 16 (fxquotient max-tokens 3)) 64)
+    (fxmax 1 (fxquotient max-tokens 2))))
+
+;; Clamp `(min-floor, soft-budget, hard-budget)` against `max-tokens - reserve - close-len`.
+(def (ect-clamp-think-budgets-for-max-tokens
+       (raw-floor : :fixnum)
+       (raw-soft : :fixnum)
+       (raw-hard : :fixnum)
+       (max-tokens : :fixnum)
+       (close-len : :fixnum))
+  (if (or (fx<= max-tokens 0) (fx<= close-len 0))
+    (values raw-floor raw-soft raw-hard)
+    (let* ((reserve (ect-answer-headroom-reserve max-tokens))
+           (need    (fx+ reserve close-len))
+           (avail   (fx- max-tokens need))
+           (eff-hard
+             (cond
+               ((fx<= max-tokens need) 1)
+               ((fx= raw-hard 0) (fxmax 1 avail))
+               (else (fxmax 1 (fxmin raw-hard avail)))))
+           (eff-soft (if (fx= raw-soft 0) eff-hard (fxmin raw-soft eff-hard)))
+           (eff-floor (fxmin raw-floor eff-soft)))
+      (values eff-floor eff-soft eff-hard))))
+
+;; Pure two-phase `Think -> </think> -> R1 Grammar` dispatch gate (`TG-2`).
+(def (ect-think-grammar-two-phase-admissible?
+       (think-val : :boolean)
+       (use-ecc? : :boolean)
+       (structured-grammar? : :boolean)
+       (has-close-toks? : :boolean)) => :boolean
+  (and think-val use-ecc? structured-grammar? has-close-toks?))
 
 ;; Pure parameterized phase-stratified certificate law (Lean `ectPhaseEffectiveCertRank`).
 (def (ect-phase-effective-cert-rank

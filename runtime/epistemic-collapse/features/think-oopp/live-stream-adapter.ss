@@ -42,6 +42,8 @@
   ect-stream-observe-token!
   ect-stream-classify-token!
   ect-stream-in-think-phase?
+  ect-stream-think-tokens
+  ect-stream-last-tok
   ect-stream-open-think-tok
   ect-stream-core-close-tok
   ect-stream-post-close-ban-toks
@@ -173,19 +175,31 @@
        (lp (cdr a) (cdr b)))
       (else #f))))
 
-;; Map OpenAI standard `reasoning_effort` (`0/2=medium, 1=low, 3=high`) to
-;; non-destructive safety ceilings `(values min-floor soft-budget hard-budget min-stable-k)`.
-;; Medium allows natural reasoning completion (~200..400 toks) without mid-outline chopping.
-(def (%resolve-effort-budgets (effort : :fixnum) max-budget-opt (spec-max : :fixnum))
-  (cond
-    ((and (fixnum? max-budget-opt) (fx= (:- max-budget-opt :fixnum) 0))
-     (values 32 0 0 4))
-    ((and (fixnum? max-budget-opt) (fx> (:- max-budget-opt :fixnum) 0))
-     (let ((b (:- max-budget-opt :fixnum)))
-       (values (fxmin 32 b) b b 3)))
-    ((fx= effort 1) (values 32 192  320  3))
-    ((fx= effort 3) (values 48 1024 1536 5))
-    (else           (values 32 (fxmax 512 spec-max) (fxmax 768 (fx* spec-max 8)) 4))))
+;; Map OpenAI `reasoning_effort` (`0/2=medium, 1=low, 3=high`) OR explicit wire budget
+;; (`>= 16` = `max_thinking_tokens`) to headroom-conserving ceilings
+;; `(values min-floor soft-budget hard-budget min-stable-k)` (`TG-1` + `TG-4`).
+(def (%resolve-effort-budgets (effort : :fixnum) max-budget-opt (spec-max : :fixnum)
+                              (max-tokens-opt #f) (close-len : :fixnum := 0))
+  (let-values (((sym-effort wire-budget) (ect-decode-effort-wire effort)))
+    (let* ((eff-max-opt (if (fixnum? max-budget-opt)
+                          max-budget-opt
+                          (and (fx> wire-budget 0) wire-budget))))
+      (let-values (((mflr0 sbud0 hbud0 mk)
+                    (cond
+                      ((and (fixnum? eff-max-opt) (fx= (:- eff-max-opt :fixnum) 0))
+                       (values 32 0 0 4))
+                      ((and (fixnum? eff-max-opt) (fx> (:- eff-max-opt :fixnum) 0))
+                       (let ((b (:- eff-max-opt :fixnum)))
+                         (values (fxmin 32 b) b b 3)))
+                      ((fx= sym-effort 1) (values 32 192  320  3))
+                      ((fx= sym-effort 3) (values 48 1024 1536 5))
+                      (else               (values 32 (fxmax 512 spec-max) (fxmax 768 (fx* spec-max 8)) 4)))))
+        (if (and (fixnum? max-tokens-opt) (fx> (:- max-tokens-opt :fixnum) 0) (fx> close-len 0))
+          (let-values (((mf sf hf)
+                        (ect-clamp-think-budgets-for-max-tokens
+                          mflr0 sbud0 hbud0 (:- max-tokens-opt :fixnum) close-len)))
+            (values mf sf hf mk))
+          (values mflr0 sbud0 hbud0 mk))))))
 
 (defstruct ect-live-stream-guard
   (prog
@@ -224,7 +238,8 @@
        probe-chat-ids-fn
        decode-fn
        max-think-budget-opt: (max-budget-opt #f)
-       reasoning-effort:     (effort : :fixnum := 0)) => ect-live-stream-guard
+       reasoning-effort:     (effort : :fixnum := 0)
+       max-tokens-opt:       (max-tokens-opt #f)) => ect-live-stream-guard
   (let* ((spec   (current-epistemic-collapse-think-oopp-spec))
          (abkl?  (and (.@ spec allow-think-bkl) #t))
          (delims (if think-enabled? (%resolve-think-delims prog probe-chat-ids-fn decode-fn) (vector -1 '() #t)))
@@ -233,9 +248,9 @@
          (p-open? (and (vector-ref delims 2) #t))
          (cndl   (if (pair? ctoks) (reverse (%core-needle ctoks decode-fn)) '()))
          (smax   (fxmax 0 (:- (.@ spec think-max-budget-tokens) :fixnum))))
-    (let-values (((mflr sbud hbud mk) (%resolve-effort-budgets effort max-budget-opt smax)))
+    (let-values (((mflr sbud hbud mk) (%resolve-effort-budgets effort max-budget-opt smax max-tokens-opt (length ctoks))))
       (let ((tsess (make-initial-think-trap-session
-                     (make-certified-shortcircuit-think-policy (fxmax 32 mflr) (fxmax 3 mk)))))
+                     (make-certified-shortcircuit-think-policy (fxmax 32 (fxmin 4096 mflr)) (fxmax 3 mk)))))
         (make-ect-live-stream-guard
           prog think-enabled? abkl? caller-rank caller-rank
           otok ctoks cndl mflr sbud hbud 0 p-open? (not think-enabled?) #f #f -1 '() tsess #f 0)))))
@@ -251,6 +266,12 @@
 (def (ect-stream-in-think-phase? (g : ect-live-stream-guard)) => :boolean
   (using (s g :- ect-live-stream-guard)
     (and s.think-enabled? (not s.closed?))))
+
+(def (ect-stream-think-tokens (g : ect-live-stream-guard)) => :fixnum
+  (ect-live-stream-guard-think-tokens g))
+
+(def (ect-stream-last-tok (g : ect-live-stream-guard)) => :fixnum
+  (ect-live-stream-guard-last-tok g))
 
 (def (ect-stream-open-think-tok (g : ect-live-stream-guard)) => :fixnum
   (ect-live-stream-guard-open-think-tok g))

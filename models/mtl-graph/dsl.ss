@@ -221,7 +221,8 @@
                                             (vector (make-u32vector 4 0) (make-s32vector 1 0) (make-s32vector 1 -1)
                                                     (make-u32vector 4 0) (make-u8vector 256 0)))))
                           (concurrent-table-set! +session-uma-leases+ sess uma-hdl) sess)))))))))))
-    per-expert-sliced-gpu?: req-sliced?))
+    per-expert-sliced-gpu?: req-sliced?
+    pre-wired-elastic?: (and req-sliced? (gguf-header-requests-pre-wired-pool? gguf-path))))
 
 (def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
   (%open-model-session-impl gguf-path max-seq-len tok-gguf-path resolve-builder

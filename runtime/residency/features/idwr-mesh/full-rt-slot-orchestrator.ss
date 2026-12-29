@@ -88,6 +88,8 @@
                  expert-model-identity-digest expert-sediment-file-admissible?)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
                  epistemic-session-premount-hydrated-topic-slots!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
+                 ecc-structural-decode-cert-rank)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  stream-cert-governance-config-caller-floor-rank
                  stream-cert-governance-config-span-guard-rank)
@@ -163,6 +165,7 @@
   full-rt-breaker-deny-detail
   full-rt-run-silence-warm-phases!
   full-rt-run-standard-decode-turn!
+  full-rt-run-think-then-grammar-turn!
   full-rt-post-turn-quiescent-maintenance!)
 
 (defrules %feat ()
@@ -844,7 +847,8 @@
              (tg       (%feat think-oopp create-stream-guard prog think-val ans-rk
                          (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
                          (lambda (toks) (model-session-decode-tokens->string rt toks))
-                         reasoning-effort: effort-w))
+                         reasoning-effort: effort-w
+                         max-tokens-opt: max-toks))
              (dec-rk   (fxmax rec-min (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0)))
              (dec-fl   (rk->c dec-rk))
              (_sync    (when (and pdrv-d (or (not think-val) (fx> rec-min 0) asym-wu?))
@@ -943,6 +947,125 @@
               ;; so `(cs32, holo, pdrv)` stay strictly in `tri-parity = #t`!
               (entropy-certificate-bridge-reset! cb (rk->c ans-rk))
               (%feat think-oopp finalize! tg))))))))
+
+;; Two-Phase Bounded Thinking -> `</think>` -> Deterministic `R1` Grammar FSM Handoff (`TG-1..TG-3`):
+;;   - Phase 1 (`REASONING`): Grammar FSM strictly disarmed; `think-oopp` bounds CoT with
+;;     answer-headroom clamping (`TG-1`) and exits atomically on natural OR forced `</think>`.
+;;   - Handoff: Synchronizes KV / `DFlash` to exact post-`</think>` frontier, fires `on-think-close!`,
+;;     and snaps decode certificate for Phase 2.
+;;   - Phase 2 (`CONTENT`): Runs `idwr-nodecode-collapse` (`slot-dfa-run-stream!` / `ecc-holedag`)
+;;     starting from `post-close-tok` with `tg` already closed (`0%` reasoning bleed).
+(def (full-rt-run-think-then-grammar-turn!
+       (st : full-rt-worker-ctx) rt prog bk strat strat-nm slot-pid
+       first-in-tok max-toks temp seed think-val effort-w
+       gov-cfg pos-before
+       emit-text-str! emit-token! flush-wave! broken?-fn
+       emitted-rev tg-box open-span-runner
+       (on-think-close!-opt #f))
+  (let* ((tenc     (make-metal-tape-encoder prog))
+         (c4       (full-rt-worker-ctx-c4-stack st))
+         (pdrv     (pre-wired-expert-slab-driver-for-prog prog))
+         (inram?   (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
+         (coal?    (and pdrv (pre-wired-expert-slab-driver-coal-ready? pdrv) #t))
+         (df-act?  (full-rt-wave-session-dflash-active? prog))
+         (caller-rk (stream-cert-governance-config-caller-floor-rank gov-cfg))
+         (gov-min-rk (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))
+         (rk->c    (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
+         (sync-ecc-cert!
+           (lambda ()
+             (when pdrv
+               (let ((rk (ecc-structural-decode-cert-rank
+                           #t inram? df-act? coal?
+                           (and (gpu-prog-has-recurrent? prog) #t)
+                           caller-rk gov-min-rk)))
+                 (pre-wired-expert-slab-driver-set-certificate! pdrv (rk->c rk))))))
+         (tg       (%feat think-oopp create-stream-guard prog think-val caller-rk
+                     (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
+                     (lambda (toks) (model-session-decode-tokens->string rt toks))
+                     reasoning-effort: effort-w
+                     max-tokens-opt: max-toks))
+         (ctoks    (%feat think-oopp close-toks tg))
+         (two-ph?  (%feat think-oopp think-grammar-two-phase-admissible?
+                     (and think-val #t) #t #t (pair? ctoks))))
+    (if (not two-ph?)
+      (begin
+        (sync-ecc-cert!)
+        (%feat idwr-nodecode-collapse run-stream!
+          rt prog bk strat-nm first-in-tok max-toks temp seed
+          emit-text-str! emit-token! flush-wave! open-span-runner))
+      (begin
+        (atomic-box-set! tg-box tg)
+        (%feat think-oopp prepare-phase-cert! tg)
+        (try
+          (let* ((greedy?  (fl<= temp 1e-4))
+                 (eng      (and (not greedy?) (make-decode-engine strat bk)))
+                 (tjb      (%feat idwr-span-stream ensure-trace-jit-locked! st))
+                 (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st)))
+                             (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt))))
+                 (eos-ids  (model-session-eos-ids rt))
+                 (stop-p1? (lambda ()
+                             (or (not (%feat think-oopp in-think-phase? tg))
+                                 (%feat think-oopp force-close-ready? tg))))
+                 (v1       (if greedy?
+                             (full-rt-wave-session-run-stream!
+                               prog tenc tjb eos-ids first-in-tok hist-ids max-toks
+                               emit-token! flush-wave! stop-p1? broken?-fn
+                               rt c4 tg (full-rt-worker-ctx-emmu-org-gql st)
+                               #f #f slot-pid #f on-think-close!-opt)
+                             (let ((t (decode-engine-run!
+                                        eng first-in-tok hist-ids max-toks temp seed
+                                        emit-token! flush-wave! #f stop-p1?)))
+                               (vector (decode-telemetry-tokens-emitted t)
+                                       (decode-telemetry-waves t)
+                                       (decode-telemetry-draft-proposed t)
+                                       (decode-telemetry-draft-accepted t)
+                                       (decode-telemetry-elapsed-ms t)))))
+                 (em1      (vector-ref v1 0))
+                 (w1       (vector-ref v1 1))
+                 (ms1      (vector-ref v1 4)))
+            (if (broken?-fn)
+              (vector em1 w1 0 0 0 (inexact->exact (round ms1)) #f #f)
+              (let-values (((post-tok cl-n)
+                            (if (%feat think-oopp in-think-phase? tg)
+                              (begin
+                                (when (not (gpu-prog-has-recurrent? prog))
+                                  (let ((exact-p1 (fx+ pos-before em1)))
+                                    (when (fx> (:- (gpu-prog-pos prog) :fixnum) exact-p1)
+                                      (gpu-prog-set-pos! prog exact-p1))))
+                                (full-rt-wave-session-rollback-dflash! prog (:- (gpu-prog-pos prog) :fixnum))
+                                (let-values (((ctok cn) (%feat think-oopp force-close! tg tenc emit-token!)))
+                                  (when (and (fx> cn 0) (procedure? on-think-close!-opt))
+                                    (on-think-close!-opt))
+                                  (when (fx> cn 0)
+                                    (full-rt-wave-session-sync-dflash-forced-span! prog))
+                                  (flush-wave!)
+                                  (values (if (fx>= ctok 0) ctok first-in-tok) cn)))
+                              (begin
+                                ;; Natural `</think>` closed Phase 1: align speculative KV overshoot if any.
+                                (when (not (gpu-prog-has-recurrent? prog))
+                                  (let ((exact-p1 (fx+ pos-before em1)))
+                                    (when (fx> (:- (gpu-prog-pos prog) :fixnum) exact-p1)
+                                      (gpu-prog-set-pos! prog exact-p1)
+                                      (full-rt-wave-session-rollback-dflash! prog exact-p1))))
+                                (let ((lt (%feat think-oopp last-tok tg)))
+                                  (values (if (fx>= lt 0) lt first-in-tok) 0))))))
+                (sync-ecc-cert!)
+                (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em1 cl-n))))
+                       (v2   (%feat idwr-nodecode-collapse run-stream!
+                               rt prog bk strat-nm post-tok rem2 temp (+ seed 1000)
+                               emit-text-str! emit-token! flush-wave! open-span-runner))
+                       (em2  (vector-ref v2 0))
+                       (w2   (vector-ref v2 1))
+                       (ms2  (vector-ref v2 5)))
+                  (vector (fx+ em1 (fx+ cl-n em2))
+                          (fx+ w1 (fx+ (if (fx> cl-n 0) 1 0) w2))
+                          (vector-ref v2 2)
+                          (vector-ref v2 3)
+                          (vector-ref v2 4)
+                          (fx+ (inexact->exact (round ms1)) ms2)
+                          #f #f)))))
+          (finally
+            (%feat think-oopp finalize! tg)))))))
 
 ;; Transport-agnostic post-turn quiescent maintenance (only runs when `active_turns == 0`).
 (def (full-rt-post-turn-quiescent-maintenance!

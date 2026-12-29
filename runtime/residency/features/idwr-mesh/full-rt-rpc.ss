@@ -50,6 +50,8 @@
                  stream-cert-governance-config-caller-floor-rank
                  stream-cert-governance-config-protect-thinking?
                  stream-cert-governance-config-protect-code-fence?)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/strategy-codec
+                 slot-dfa-strategy?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
                  ecc-structural-decode-cert-rank)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
@@ -667,29 +669,46 @@
                                              (tel-summary
                                               (cond
                                                 (use-ecc?
-                                                 ;; `SG-1`: Synchronize `pdrv` decode certificate (`BoundedKl` wave-union
-                                                 ;; on in-RAM coalesced DFlash non-recurrent turns) instead of staying
-                                                 ;; stuck at prefill `ZeroUlpExactCert.`.
-                                                 (let ((pdrv-e (pre-wired-expert-slab-driver-for-prog prog)))
-                                                   (when pdrv-e
-                                                     (let* ((rk (ecc-structural-decode-cert-rank
-                                                                  #t
-                                                                  (and (pre-wired-expert-slab-driver-inram-strided? pdrv-e) #t)
-                                                                  (and (full-rt-wave-session-dflash-active? prog) #t)
-                                                                  (and (pre-wired-expert-slab-driver-coal-ready? pdrv-e) #t)
-                                                                  (and (gpu-prog-has-recurrent? prog) #t)
-                                                                  (stream-cert-governance-config-caller-floor-rank gov-cfg)
-                                                                  (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
-                                                       (pre-wired-expert-slab-driver-set-certificate!
-                                                         pdrv-e
-                                                         (cond ((fx>= rk 2) ZeroUlpExactCert.)
-                                                               ((fx= rk 1)  ArgmaxInvariantCert.)
-                                                               (else        BoundedKlCert.))))))
-                                                 (%feat idwr-nodecode-collapse run-stream!
-                                                   rt prog bk strat-nm first-in-tok max-toks temp seed
-                                                   emit-text-str! emit-token! flush-wave!
-                                                   (full-rt-wave-session-make-open-span-runner
-                                                     rt prog temp (full-rt-worker-ctx-c4-stack st))))
+                                                 (let ((structured-think?
+                                                         (and think-val
+                                                              (or (slot-dfa-strategy? strat-nm)
+                                                                  (and (fx>= (string-length strat-nm) 12)
+                                                                       (string=? (substring strat-nm 0 12) "ecc-holedag:"))))))
+                                                   (if structured-think?
+                                                     (full-rt-run-think-then-grammar-turn!
+                                                       st rt prog bk strat strat-nm slot-pid
+                                                       first-in-tok max-toks temp seed think-val effort-w
+                                                       gov-cfg pos-before
+                                                       emit-text-str! emit-token! flush-wave!
+                                                       (lambda () (atomic-box-ref broken?))
+                                                       emitted-rev tg-box
+                                                       (full-rt-wave-session-make-open-span-runner
+                                                         rt prog temp (full-rt-worker-ctx-c4-stack st))
+                                                       (lambda () (turn-cert-observer-on-think-close! cert-obs)))
+                                                     (begin
+                                                       ;; `SG-1`: Synchronize `pdrv` decode certificate (`BoundedKl` wave-union
+                                                       ;; on in-RAM coalesced DFlash non-recurrent turns) instead of staying
+                                                       ;; stuck at prefill `ZeroUlpExactCert.`.
+                                                       (let ((pdrv-e (pre-wired-expert-slab-driver-for-prog prog)))
+                                                         (when pdrv-e
+                                                           (let* ((rk (ecc-structural-decode-cert-rank
+                                                                        #t
+                                                                        (and (pre-wired-expert-slab-driver-inram-strided? pdrv-e) #t)
+                                                                        (and (full-rt-wave-session-dflash-active? prog) #t)
+                                                                        (and (pre-wired-expert-slab-driver-coal-ready? pdrv-e) #t)
+                                                                        (and (gpu-prog-has-recurrent? prog) #t)
+                                                                        (stream-cert-governance-config-caller-floor-rank gov-cfg)
+                                                                        (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                                             (pre-wired-expert-slab-driver-set-certificate!
+                                                               pdrv-e
+                                                               (cond ((fx>= rk 2) ZeroUlpExactCert.)
+                                                                     ((fx= rk 1)  ArgmaxInvariantCert.)
+                                                                     (else        BoundedKlCert.))))))
+                                                       (%feat idwr-nodecode-collapse run-stream!
+                                                         rt prog bk strat-nm first-in-tok max-toks temp seed
+                                                         emit-text-str! emit-token! flush-wave!
+                                                         (full-rt-wave-session-make-open-span-runner
+                                                           rt prog temp (full-rt-worker-ctx-c4-stack st)))))))
                                                 (use-span?
                                                  (let-values (((tsum sp-brk?) (%feat idwr-span-stream run-span-first-stream! st bk conn seq +op-idwr-full-stream+ +stream-status-token+ %enc-frame %write-frame+payload! wave-buf-a out-u8 rss0 (.@ host step-cnt-box) max-toks temp seed)))
                                                    (when sp-brk? (atomic-box-set! broken? #t)) tsum))

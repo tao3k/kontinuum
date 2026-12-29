@@ -39,6 +39,10 @@
   HostUmaWeightResidencyEstimator.
   host-uma-verified-sparse-moe?
   host-uma-compute-weight-profile
+  host-uma-elastic-working-set-mib
+  host-uma-pressure-throttle-pct
+  host-uma-effective-elastic-budget-mib
+  host-uma-select-elastic-residency
   host-uma-probe-gguf-header-moe
   host-uma-probe-gguf-weight-profile
   host-uma-weight-profile-fault-count
@@ -136,6 +140,74 @@
          (act-ws  (fx+ act-w k-mib)))
     (make-host-uma-weight-profile
       f-mib k-mib comm act-w act-ws mmap? sliced? sparse? ec eu arch)))
+
+;; Scale-invariant elastic working set (MiB) at burst multiplier `b in {1, 2, 3}` (`EA-1`, `EA-2`):
+;; strictly derived from GGUF file size, dense spine floor, `min(E, b*K)/E`, and KV — ZERO hardcoded GiB!
+(def (host-uma-elastic-working-set-mib
+       (file-mib : :fixnum)
+       (kv-mib : :fixnum)
+       (dense-pct : :fixnum)
+       (expert-count : :fixnum)
+       (expert-used : :fixnum)
+       (burst : :fixnum)) => :fixnum
+  (let* ((f     (fxmax 0 file-mib))
+         (v     (fxmax 0 kv-mib))
+         (dp    (fxmin 100 (fxmax 0 dense-pct)))
+         (ec    (fxmax 1 expert-count))
+         (eu    (fxmax 0 expert-used))
+         (b     (fxmax 1 burst))
+         (d-flr (%ceil-div (* f dp) 100))
+         (r-sh  (fxmax 0 (fx- f d-flr)))
+         (hot-e (fxmin ec (fx* eu b)))
+         (hot-r (%ceil-div (* r-sh hot-e) ec))
+         (w     (fxmin f (fxmax d-flr (fx+ d-flr hot-r)))))
+    (fx+ w v)))
+
+(def (host-uma-pressure-throttle-pct (pressure-lvl : :fixnum) (swapout-pps : :fixnum)) => :fixnum
+  (cond
+    ((or (fx>= pressure-lvl 2) (fx> swapout-pps 0)) 0)
+    ((fx= pressure-lvl 1) 75)
+    (else 100)))
+
+(def (host-uma-effective-elastic-budget-mib
+       (cap-mib : :fixnum)
+       (eff-avail-mib : :fixnum)
+       (margin-mib : :fixnum)
+       (pressure-lvl : :fixnum)
+       (swapout-pps : :fixnum)) => :fixnum
+  (let* ((live-h (fxmax 0 (fx- eff-avail-mib margin-mib)))
+         (raw-b  (fxmin (fxmax 0 cap-mib) live-h))
+         (th     (host-uma-pressure-throttle-pct pressure-lvl swapout-pps)))
+    (:- (quotient (* raw-b th) 100) :fixnum)))
+
+;; Machine-proportional elastic residency regime selector (`EA-1..EA-3`, ZERO hardcoded GiB!).
+;; Returns `(values regime eff-burst eff-ws-mib)`.
+(def (host-uma-select-elastic-residency
+       (wp : host-uma-weight-profile)
+       (cap-mib : :fixnum)
+       (eff-avail-mib : :fixnum)
+       (margin-mib : :fixnum)
+       (pressure-lvl : :fixnum)
+       (swapout-pps : :fixnum)
+       estimator: (est : :t := HostUmaWeightResidencyEstimator.))
+  (using (p wp :- host-uma-weight-profile)
+    (if (not p.verified-sparse-moe?)
+      (values 'dense-full 0 p.committed-pool-mib)
+      (let* ((dp     (fxmin 100 (fxmax 0 (.@ est dense-floor-pct))))
+             (full-m p.committed-pool-mib)
+             (live-h (fxmax 0 (fx- eff-avail-mib margin-mib)))
+             (bud    (host-uma-effective-elastic-budget-mib cap-mib eff-avail-mib margin-mib pressure-lvl swapout-pps))
+             (ws3    (host-uma-elastic-working-set-mib p.file-mib p.kv-scratch-mib dp p.expert-count p.expert-used-count 3))
+             (ws2    (host-uma-elastic-working-set-mib p.file-mib p.kv-scratch-mib dp p.expert-count p.expert-used-count 2))
+             (ws1    (host-uma-elastic-working-set-mib p.file-mib p.kv-scratch-mib dp p.expert-count p.expert-used-count 1)))
+        (cond
+          ((and (fx= pressure-lvl 0) (fx= swapout-pps 0)
+                (fx<= full-m cap-mib) (fx<= full-m live-h))
+           (values 'inram-full 0 full-m))
+          ((fx<= ws3 bud) (values 'elastic-warm 3 ws3))
+          ((fx<= ws2 bud) (values 'elastic-compact 2 ws2))
+          ((fx<= ws1 bud) (values 'elastic-min 1 ws1))
+          (else           (values 'reject-insufficient 1 ws1)))))))
 
 (def (%str-suffix? (s : :string) (suf : :string)) => :boolean
   (let ((sn (string-length s))

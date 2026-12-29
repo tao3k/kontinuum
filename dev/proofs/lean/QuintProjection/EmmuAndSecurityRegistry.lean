@@ -49,6 +49,8 @@ import QuintProjection.BeyondTransformerDeferredKvAndFp16WeightSpec
 import QuintProjection.BeyondTransformerPrebakedTapeAndGpuArgmaxSpec
 import QuintProjection.BeyondTransformerWholeModelMoeAndTiledPrefillSpec
 import QuintProjection.DelimitedSingleDataplaneConvergenceSpec
+import QuintProjection.DelimitedThinkToGrammarHandoffSpec
+import QuintProjection.ElasticSparseMoeAdmissionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -268,6 +270,14 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/delimited_single_dataplane_convergence_spec.qnt"
       "delimited_single_dataplane_convergence_positive"
-      (fun _ => DelimitedSingleDataplaneConvergence.artifact) ]
+      (fun _ => DelimitedSingleDataplaneConvergence.artifact),
+    mkTarget
+      "dev/proofs/quint/delimited_think_to_grammar_handoff_spec.qnt"
+      "delimited_think_to_grammar_handoff_positive"
+      (fun _ => DelimitedThinkToGrammarHandoff.artifact),
+    mkTarget
+      "dev/proofs/quint/elastic_sparse_moe_admission_spec.qnt"
+      "elastic_sparse_moe_admission_positive"
+      (fun _ => ElasticSparseMoeAdmission.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

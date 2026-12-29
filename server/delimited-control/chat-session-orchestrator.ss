@@ -31,13 +31,16 @@
         :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-update/old! atomic-box-take!))
+                 atomic-box-update! atomic-box-update/old! atomic-box-take!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
+                 ect-encode-effort-wire))
 
 (export
   (struct-out chat-session-plan)
   chat-session-ensure-worker-alive!
   chat-session-valid-messages?
   chat-session-parse-reasoning-effort
+  chat-session-resolve-effort-wire
   chat-session-resolve-thinking-flag
   chat-session-prepare-chat-request!
   chat-session-waterfill-request?
@@ -113,6 +116,20 @@
       ((string=? s "medium") 2)
       ((string=? s "high")   3)
       (else                  0))))
+
+;; Encode OpenAI `reasoning_effort` + optional explicit `max_thinking_tokens` / `thinking_budget`
+;; into the disjoint RPC effort wire word (`0..3` symbolic, `16..16384` explicit token budget; TG-4).
+(def (chat-session-resolve-effort-wire req ctk (effort-r : :fixnum)) => :fixnum
+  (if (fx< effort-r 0)
+    0
+    (let* ((raw (or (and (hash-table? req) (hash-get req "max_thinking_tokens"))
+                    (and (hash-table? req) (hash-get req "thinking_budget"))
+                    (and (hash-table? ctk) (hash-get ctk "max_thinking_tokens"))
+                    (and (hash-table? ctk) (hash-get ctk "thinking_budget"))))
+           (eb  (if (and (fixnum? raw) (fx>= (:- raw :fixnum) 16))
+                  (:- raw :fixnum)
+                  0)))
+      (ect-encode-effort-wire effort-r eb))))
 
 (def (chat-session-resolve-thinking-flag gw req ctk (effort-r : :fixnum))
   (let ((def-th (delimited-gateway-enable-thinking-default gw)))

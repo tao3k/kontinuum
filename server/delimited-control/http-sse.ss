@@ -247,7 +247,7 @@
              (stream?  (rc-opt-bool req "stream" #t))
              (ctk      (and (hash-table? req) (hash-get req "chat_template_kwargs")))
              (effort-r (chat-session-parse-reasoning-effort req ctk))
-             (effort-w (fxmax 0 effort-r))
+             (effort-w (chat-session-resolve-effort-wire req ctk effort-r))
              (think?   (chat-session-resolve-thinking-flag gw req ctk effort-r))
              (prompt-v (rc-opt-string req "prompt" "")))
         (cond
