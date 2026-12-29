@@ -28,6 +28,7 @@
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/vocab-centroid-epilogue/centroid-epilogue vce.)
         :tao3k/kontinuum/router/epistemic-fabric-scheduler/types
         :tao3k/kontinuum/router/epistemic-fabric-scheduler/objects
+        :tao3k/kontinuum/server/http-plane/weave-mode-dispatch-registry
         :tao3k/kontinuum/server/http-plane/weave-wavefront-fabric-ingress)
 
 (export
@@ -268,3 +269,12 @@
 
         (else
          (execute-http-weave-wavefront-fabric-ingress! mode pl meta))))))
+
+(register-http-weave-ingress-mode!
+  "weave_vocab_centroid_epilogue" 'weave-vocab-centroid-epilogue
+  (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
+  execute-http-weave-epistemic-fabric-epilogue-ingress!)
+(register-http-weave-ingress-mode!
+  "weave_tri_fabric_scheduler" 'weave-tri-fabric-scheduler
+  (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
+  execute-http-weave-epistemic-fabric-epilogue-ingress!)

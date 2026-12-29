@@ -264,4 +264,6 @@
       (check (and (string-contains ablation-out "HTTP_CONFORMAL_RISK_SPEC_FOREST_GOVERNOR_OK") #t) => #t)
       (check (and (string-contains ablation-out "ZERO_BARRIER_1CB_SUPERBLOCK_TAPE_BRIDGE_OK") #t) => #t)
       (check (and (string-contains ablation-out "HTTP_COMPOUND_SHANNON_PARETO_AUTOTUNER_OK") #t) => #t)
+      (check (and (string-contains ablation-out "MULTILAYER_1CB_SUPERBLOCK_TAPE_STITCHER_OK") #t) => #t)
+      (check (and (string-contains ablation-out "HTTP_DECLARATIVE_RESIDUAL_POLICY_PIPELINE_OK") #t) => #t)
       (check (and (string-contains ablation-out "DEGENERATE_ROOFLINE_REFUTED") #t) => #t))))

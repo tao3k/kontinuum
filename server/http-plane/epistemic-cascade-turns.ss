@@ -17,6 +17,7 @@
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
         :tao3k/kontinuum/server/http-plane/weave-compound-autotuner-ingress
+        :tao3k/kontinuum/server/http-plane/weave-policy-pipeline-ingress
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec

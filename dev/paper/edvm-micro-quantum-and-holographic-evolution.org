@@ -66,4 +66,8 @@ Coupled with `edvm-spec-tree-wave-and-risk-governor.sysml` (`REQ-EDVM-53..54`), 
 
 Coupled with `edvm-superblock-tape-and-compound-autotuner.sysml` (`REQ-EDVM-55..56`), `Kernel.bitplane-dma` (`+superblock-tape-bridge`) compiles verified `256B` wavefront and speculative-tree frames into `768B` (`3 x 256B`) binary `GpuTapeOps.` `1-CB` zero-barrier superblock command tapes (`command_buffers == 1`, `host_sync_barriers == 0`, `G_Tape > 3.5x`), while canonical 4-file `Router.compound-shannon-autotuner` and `O(1)` `weave-mode-dispatch-registry` solve for the closed-loop 4D-Pareto compound operating point (`G_Compound > 35.0x`) with automatic high-entropy exact `32-bit` `0`-risk fallback and `1/5` `LeanPoo` `closePending` recertification.
 
+* Multi-Layer bh-Resident 1-CB Superblock Command-Tape Stitcher & Residual-Feedback Declarative Policy Pipeline (Section 31.10.54)
+
+Coupled with `edvm-multilayer-superblock-and-policy-pipeline.sysml` (`REQ-EDVM-57..58`), `Kernel.bitplane-dma` (`+multi-layer-superblock-stitcher`) stitches $L \ge 2$ verified layer plans into one `(2L + 1) x 256B` binary `GpuTapeOps.` `1-CB` zero-bounce resident command tape with a single terminal slice-exit `VocabQuotient` flush (`command_buffers == 1`, `interlayer_host_bounces == 0`, `G_MultiLayerTape > 5.0x`), while canonical 4-file `Router.declarative-policy-pipeline` and `1-Hop O(1)` root `weave-mode-dispatch-registry` (`13` registered modes) enforce rank-ordered stage execution and monotone post-wave residual bitplane tightening (`G_Pipeline > 55.0x`) with `1/5` `LeanPoo` `closePending` recertification.
+
 Run =just paper edvm-micro-quantum-and-holographic-evolution= to verify all formal proofs, C11 concurrency invariants, and live in-process `LeanPoo.FFI` quiescent evolution.

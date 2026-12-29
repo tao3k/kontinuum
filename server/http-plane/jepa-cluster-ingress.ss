@@ -27,11 +27,13 @@
         :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
         :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
         "./jepa-cluster-session-registry.ss"
+        "./weave-mode-dispatch-registry.ss"
         "./weave-progressive-failover-ingress.ss"
         "./weave-subturn-pareto-forest-ingress.ss")
 
 (export
   (import: "./jepa-cluster-session-registry.ss")
+  (import: "./weave-mode-dispatch-registry.ss")
   (import: "./weave-progressive-failover-ingress.ss")
   (import: "./weave-subturn-pareto-forest-ingress.ss")
   jepa-cluster-ingress-request-enabled?
@@ -116,8 +118,10 @@
     ((hash-table? (%hget req-obj "jepa_cluster_tree"))  (values 'jepa-cluster-tree (%hget req-obj "jepa_cluster_tree")))
     ((hash-table? (%hget req-obj "jepa_epoch_retract")) (values 'jepa-epoch-retract (%hget req-obj "jepa_epoch_retract")))
     ((hash-table? (%hget req-obj "jepa_weave_route"))   (values 'jepa-weave-route (%hget req-obj "jepa_weave_route")))
-    (else (let-values (((m p) (weave-subturn-forest-payload req-obj)))
-            (if m (values m p) (weave-progressive-failover-payload req-obj))))))
+    (else (let-values (((rm rpl) (lookup-http-weave-registered-payload req-obj)))
+            (if rm (values rm rpl)
+              (let-values (((m p) (weave-subturn-forest-payload req-obj)))
+                (if m (values m p) (weave-progressive-failover-payload req-obj))))))))
 
 (def (%extract-cluster-session-id req-obj pl) => :string
   (%str-or (or (%hget pl "session_id") (%hget req-obj "session_id")) "default-cluster"))
@@ -148,6 +152,8 @@
                                             (memory-order acquire))))))
         (if (cond
               ((memq mode '(jepa-weave-route jepa-epoch-retract)) #t)
+              ((http-weave-mode-registered? mode)
+               (probe-http-weave-registered-zero-gpu-ready? mode pl))
               ((weave-subturn-forest-zero-gpu-ready? mode pl) #t)
               ((weave-progressive-failover-zero-gpu-ready? mode pl) #t)
               (else
@@ -375,12 +381,14 @@
            (values txt fin wakes phys saved mOut)))
         (else
          (let-values (((txt fin wakes phys saved mOut)
-                       (execute-http-weave-progressive-or-failover-ingress!
-                         mode pl meta session-id: sid session-state: cst cluster-registry: reg
-                         model: model src-arena: src-arena base-seq: base-seq base-pos: base-pos
-                         peer-endpoints: peer-eps tx-federation-rt: tx-fed rx-federation-rt: rx-fed
-                         cut-ticket: cut-tkt fence: fnc cluster-workers: workers
-                         vq-index: vq-idx lmhead-weights: lmh-w
-                         oestm-runtime: oestm-opt cartridge-hub: hub-opt)))
+                       (if (http-weave-mode-registered? mode)
+                         (dispatch-http-weave-registered-ingress! mode pl meta)
+                         (execute-http-weave-progressive-or-failover-ingress!
+                           mode pl meta session-id: sid session-state: cst cluster-registry: reg
+                           model: model src-arena: src-arena base-seq: base-seq base-pos: base-pos
+                           peer-endpoints: peer-eps tx-federation-rt: tx-fed rx-federation-rt: rx-fed
+                           cut-ticket: cut-tkt fence: fnc cluster-workers: workers
+                           vq-index: vq-idx lmhead-weights: lmh-w
+                           oestm-runtime: oestm-opt cartridge-hub: hub-opt))))
            (when (fx= wakes 0) (http-jepa-cluster-record-telemetry! 4 1))
            (values txt fin wakes phys saved mOut)))))))

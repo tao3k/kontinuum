@@ -75,13 +75,19 @@
             "compiler/structural-context/edvm-superblock-tape-and-compound-autotuner"
             "requirement <'REQ-EDVM-55'> KernelSuperblockCommandTapeBridgeReq"
             "requirement <'REQ-EDVM-56'> RouterCompoundShannonAutotunerReq"
-            "calc def SuperblockTapeAndCompoundAutotunerAdmitted"))
+            "calc def SuperblockTapeAndCompoundAutotunerAdmitted")
+          (sysml-contract
+            "compiler/structural-context/edvm-multilayer-superblock-and-policy-pipeline"
+            "requirement <'REQ-EDVM-57'> KernelMultiLayerSuperblockStitcherReq"
+            "requirement <'REQ-EDVM-58'> RouterDeclarativePolicyPipelineReq"
+            "calc def MultiLayerSuperblockAndPolicyPipelineAdmitted"))
         (list "KontinuumBeyondTransformerEdvm"
               "KontinuumEdvmKernelBitplaneDmaAndFederatedCounterGossip"
               "KontinuumEdvmCxlUbChainedDmaAndBucket3Failover"
               "KontinuumEdvmWavefrontLoweringAndFabricOrchestrator"
               "KontinuumEdvmSpecTreeWaveAndRiskGovernor"
-              "KontinuumEdvmSuperblockTapeAndCompoundAutotuner")
+              "KontinuumEdvmSuperblockTapeAndCompoundAutotuner"
+              "KontinuumEdvmMultiLayerSuperblockAndPolicyPipeline")
         (list
           (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
             "srfi226_zero_copy_micro_quantum_hol_bound" "open_ended_strictly_better_pareto_extensibility"
@@ -234,7 +240,13 @@
             "stb_f1_naive_multi_cb_or_barrier_leaking_superblock_tape_refuted"
             "csa1_compound_multiplicative_shannon_dominance_and_conformal_risk_conservation"
             "csa_f1_naive_sub_shannon_or_risk_blind_autotuner_refuted"
-            "stb_csa4_selective_recertification_discharges_one_of_five"))
+            "stb_csa4_selective_recertification_discharges_one_of_five")
+          (lean-proof "BeyondTransformerEdvm/MultiLayerSuperblockAndPolicyPipelineLaw"
+            "mls1_multilayer_1cb_zero_bounce_slice_exit_tape_soundness_and_cost_dominance"
+            "mls_f1_naive_interlayer_bounce_or_missing_slice_exit_refuted"
+            "dpp1_monotone_stage_pipeline_residual_feedback_tightening_and_risk_conservation"
+            "dpp_f1_naive_unordered_or_residual_blind_pipeline_refuted"
+            "mls_dpp4_selective_recertification_discharges_one_of_five"))
         (list
           (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
           (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -263,7 +275,8 @@
           (quint-model "beyond_transformer_cxl_ub_chained_dma_failover_spec" "positiveBeyondTransformerCxlUbChainedDmaFailoverLifecycleTest")
           (quint-model "beyond_transformer_wavefront_fabric_orchestrator_spec" "positiveBeyondTransformerWavefrontFabricOrchestratorLifecycleTest")
           (quint-model "beyond_transformer_spec_tree_risk_governor_spec" "positiveBeyondTransformerSpecTreeRiskGovernorLifecycleTest")
-          (quint-model "beyond_transformer_superblock_compound_autotuner_spec" "positiveBeyondTransformerSuperblockCompoundAutotunerLifecycleTest"))
+          (quint-model "beyond_transformer_superblock_compound_autotuner_spec" "positiveBeyondTransformerSuperblockCompoundAutotunerLifecycleTest")
+          (quint-model "beyond_transformer_multilayer_policy_pipeline_spec" "positiveBeyondTransformerMultiLayerPolicyPipelineLifecycleTest"))
         (list
           (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
           (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
@@ -275,7 +288,8 @@
           (cbmc-harness "cxl-ub-chained-dma-bucket3-failover-c11" "int main")
           (cbmc-harness "wavefront-lowering-fabric-orchestrator-c11" "int main")
           (cbmc-harness "spec-tree-wave-risk-governor-c11" "int main")
-          (cbmc-harness "superblock-tape-compound-autotuner-c11" "int main"))
+          (cbmc-harness "superblock-tape-compound-autotuner-c11" "int main")
+          (cbmc-harness "multilayer-superblock-policy-pipeline-c11" "int main"))
         "65" #f
         ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
          "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
@@ -313,15 +327,18 @@
          "kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering.ss"
          "kernel/bitplane-dma/features/spec-tree-wave-lowering/objects.ss"
          "kernel/bitplane-dma/features/superblock-tape-bridge/objects.ss"
+         "kernel/bitplane-dma/features/multi-layer-superblock-stitcher/objects.ss"
          "router/wavefront-fabric-orchestrator/objects.ss"
          "router/spec-forest-risk-governor/objects.ss"
          "router/compound-shannon-autotuner/objects.ss"
+         "router/declarative-policy-pipeline/objects.ss"
          "server/http-plane/weave-mode-dispatch-registry.ss"
          "server/http-plane/weave-bitplane-dma-counter-gossip-ingress.ss"
          "server/http-plane/weave-cxl-ub-chained-failover-ingress.ss"
          "server/http-plane/weave-wavefront-fabric-ingress.ss"
          "server/http-plane/weave-spec-forest-risk-ingress.ss"
          "server/http-plane/weave-compound-autotuner-ingress.ss"
+         "server/http-plane/weave-policy-pipeline-ingress.ss"
          "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
         ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"]))
     federation-ideas))

@@ -28,6 +28,7 @@
         :tao3k/kontinuum/router/weave-handoff/types
         :tao3k/kontinuum/router/disaggregated-failover/types
         :tao3k/kontinuum/router/disaggregated-failover/objects
+        "./weave-mode-dispatch-registry.ss"
         "./weave-epistemic-fabric-epilogue-ingress.ss")
 
 (export
@@ -311,3 +312,8 @@
 
         (else
          (execute-http-weave-epistemic-fabric-epilogue-ingress! mode pl meta))))))
+
+(register-http-weave-ingress-mode!
+  "weave_cxl_ub_chained_dma_pack" 'weave-cxl-ub-chained-dma-pack
+  (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
+  execute-http-weave-cxl-ub-chained-or-failover-ingress!)

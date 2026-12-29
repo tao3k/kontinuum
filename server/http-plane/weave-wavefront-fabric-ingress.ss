@@ -248,3 +248,12 @@
 
         (else
          (execute-http-weave-spec-forest-risk-ingress! mode pl meta))))))
+
+(register-http-weave-ingress-mode!
+  "weave_wavefront_epilogue_lower" 'weave-wavefront-epilogue-lower
+  (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
+  execute-http-weave-wavefront-fabric-ingress!)
+(register-http-weave-ingress-mode!
+  "weave_wavefront_fabric_orchestrate" 'weave-wavefront-fabric-orchestrate
+  (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
+  execute-http-weave-wavefront-fabric-ingress!)

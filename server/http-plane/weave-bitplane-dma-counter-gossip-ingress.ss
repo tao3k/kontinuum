@@ -27,6 +27,7 @@
         :tao3k/kontinuum/router/quiescent-superwave/objects
         :tao3k/kontinuum/router/federated-counter-gossip/types
         :tao3k/kontinuum/router/federated-counter-gossip/objects
+        "./weave-mode-dispatch-registry.ss"
         "./weave-cxl-ub-chained-failover-ingress.ss")
 
 (export
@@ -322,3 +323,14 @@
            mode pl meta
            session-id: _sid session-state: _cst cluster-registry: _reg
            src-arena: _src-arena base-seq: _base-seq peer-endpoints: _peer-eps))))))
+
+(register-http-weave-ingress-mode!
+  "weave_kernel_bitplane_dma_pack" 'weave-kernel-bitplane-dma-pack
+  (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
+  execute-http-weave-bitplane-dma-or-counter-gossip-ingress!)
+(register-http-weave-ingress-mode!
+  "weave_federated_counter_pareto_gossip" 'weave-federated-counter-pareto-gossip
+  (lambda (_m pl)
+    (or (eq? (%hg pl "premise_refuted") #t)
+        (not (equal? (%hg pl "action") "begin_turn"))))
+  execute-http-weave-bitplane-dma-or-counter-gossip-ingress!)

@@ -93,6 +93,7 @@ import BeyondTransformerEdvm.WholeModelOneCbResidentAttentionLaw
 import BeyondTransformerEdvm.DeferredKvAndFp16WeightBandwidthLaw
 import BeyondTransformerEdvm.PrebakedTapeVectorFp16AndGpuArgmaxLaw
 import BeyondTransformerEdvm.WholeModelMoeMultiTgArgmaxAndTiledPrefillLaw
+import BeyondTransformerEdvm.MultiLayerSuperblockAndPolicyPipelineLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

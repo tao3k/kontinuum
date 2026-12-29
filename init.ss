@@ -378,7 +378,8 @@
       +vocab-centroid-epilogue
       +wavefront-epilogue-lowering
       +spec-tree-wave-lowering
-      +superblock-tape-bridge)
+      +superblock-tape-bridge
+      +multi-layer-superblock-stitcher)
 
   ;; ── Substrate-Native Epistemic & WEAVE Cluster Router Plane (Beyond vllm-router) ──
   :load-modules "./router"
@@ -402,6 +403,7 @@
     (wavefront-fabric-orchestrator)
     (spec-forest-risk-governor)
     (compound-shannon-autotuner)
+    (declarative-policy-pipeline)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

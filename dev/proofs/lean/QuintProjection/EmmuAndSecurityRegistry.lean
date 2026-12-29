@@ -52,6 +52,7 @@ import QuintProjection.DelimitedSingleDataplaneConvergenceSpec
 import QuintProjection.DelimitedThinkToGrammarHandoffSpec
 import QuintProjection.ElasticSparseMoeAdmissionSpec
 import QuintProjection.PhysicalRooflineAndInRamCleanMmapSpec
+import QuintProjection.BeyondTransformerMultiLayerPolicyPipelineSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -283,6 +284,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/physical_roofline_and_inram_clean_mmap_spec.qnt"
       "physical_roofline_and_inram_clean_mmap_positive"
-      (fun _ => PhysicalRooflineAndInRamCleanMmap.artifact) ]
+      (fun _ => PhysicalRooflineAndInRamCleanMmap.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_multilayer_policy_pipeline_spec.qnt"
+      "beyond_transformer_multilayer_policy_pipeline_positive"
+      (fun _ => BeyondTransformerMultiLayerPolicyPipeline.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
