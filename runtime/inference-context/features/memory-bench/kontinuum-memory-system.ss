@@ -113,6 +113,7 @@
   top-docs:           5
   top-secs:           8
   swa-ring-slack:     #f
+  swa-tail-cap-bpe:   #f
   branching-factor:   6
   fold-limit-bpe:     640
   max-witness-sessions: 8
@@ -131,7 +132,8 @@
        l0-cap-bpe:           (l0c : :fixnum := 900)
        top-docs:             (td : :fixnum := 5)
        top-secs:             (ts : :fixnum := 8)
-       swa-ring-slack:       (swa : :t := #f))
+       swa-ring-slack:       (swa : :t := #f)
+       swa-tail-cap-bpe:     (stail : :t := #f))
   (.mix (.o state: (%make-fresh-blind-state)
             reader-fn: rfn
             ingest-llm-fn: ilfn
@@ -142,7 +144,8 @@
             l0-cap-bpe: l0c
             top-docs: td
             top-secs: ts
-            swa-ring-slack: swa)
+            swa-ring-slack: swa
+            swa-tail-cap-bpe: stail)
         KontinuumOrgGqlMemorySystem.))
 
 (def (%ensure-state sys) => ics-blind-memory-state
@@ -199,6 +202,7 @@
                     top-docs: (.@ sys top-docs)
                     top-secs: (.@ sys top-secs)
                     l0-cap-bpe: (.@ sys l0-cap-bpe)
+                    swa-tail-cap-bpe: (.@ sys swa-tail-cap-bpe)
                     dred-ctx-opt: d-ctx
                     scrub-secrets: secs)))
       (let ((ft     (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))

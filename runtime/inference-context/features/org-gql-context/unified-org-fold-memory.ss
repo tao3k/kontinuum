@@ -581,6 +581,7 @@
        top-secs:         (top-s : :fixnum := 6)
        l0-cap-bpe:       (l0-cap : :fixnum := 620)
        stratum2-cap-bpe: (s2-cap : :fixnum := 1350)
+       swa-tail-cap-bpe: (swa-cap : :t := #f)
        dred-ctx-opt:     (dred-ctx : :t := #f)
        scrub-secrets:    (secrets : :list := '()))
   (let* ((eff-bud (max 1400 (min (:- budget :fixnum) 8000)))
@@ -622,12 +623,31 @@
                                                  (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", "))
                                   900 '()))
                           '()))
-               ;; Generous un-starved Stratum-2 allocation (`l1-bud <= 220`, `l2-bud >= 680`)
-               (var-bud (max 760 (fx- (min s2-cap (max 840 (fx- eff-bud (fx+ l0-used 120)))) 64)))
-               (l1-bud  (min 220 (fxquotient (fx* var-bud 20) 100)))
-               (l2-bud  (max 560 (fx- var-bud l1-bud)))
+               ;; SWA Dual-Turn Tail Envelope (`Theorem 163a-b`): when `swa-tail-cap-bpe` is set,
+               ;; calibrate real-token SWA cap via observed structural symbol density so both
+               ;; Turn-1 and post-unfold Turn-2 conserve cross-question `mode-0-prefix` KV reuse!
+               (swa-mode? (and (fixnum? swa-cap) (fx> swa-cap 0)))
+               (scored-ds
+                (filter (lambda (t) (and (car t) (cadr t)))
+                        (map (lambda (pr)
+                               (let* ((sec (hash-ref sht (car pr) #f))
+                                      (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
+                                 (list doc sec (max 1 (cdr pr)))))
+                             ranked-secs)))
+               (chron-secs (map (lambda (t) (cons (car t) (cadr t))) scored-ds))
+               (var-bud (if swa-mode?
+                          (let* ((samp (map (lambda (t) (string-join (ics-org-fold-section-lines (cadr t)) "\n"))
+                                            scored-ds))
+                                 (cal-s2 (rle.epistemic-swa-calibrate-bpe-budget swa-cap samp)))
+                            (let-values (((s2c _l1 _l2 _uc) (rle.epistemic-compute-swa-dual-turn-budgets cal-s2)))
+                              (min cal-s2 s2c)))
+                          (max 760 (fx- (min s2-cap (max 840 (fx- eff-bud (fx+ l0-used 120)))) 64))))
+               (l1-bud  (if swa-mode?
+                          (min 130 (fxquotient (fx* var-bud 18) 100))
+                          (min 220 (fxquotient (fx* var-bud 20) 100))))
+               (l2-bud  (max (if swa-mode? 420 560) (fx- var-bud l1-bud)))
                (n-docs  (max 1 (length chron-docs)))
-               (per-l1  (max 48 (fxquotient l1-bud n-docs)))
+               (per-l1  (max (if swa-mode? 32 48) (fxquotient l1-bud n-docs)))
                (l1-secs
                 (let ((blocks '()))
                   (for-each
@@ -643,17 +663,6 @@
                             (string-join (reverse blocks) "\n---\n")
                             50 '()))
                     '())))
-               ;; Theorem 154a: Squared-Relevance Water-Filling Min-Floor Allocation
-               ;; guarantees Slot #1 receives generous unclipped share while Set-T causal
-               ;; lineage updates never starve (`alloc_i >= floor`, `sum <= l2-bud`)!
-               (scored-ds
-                (filter (lambda (t) (and (car t) (cadr t)))
-                        (map (lambda (pr)
-                               (let* ((sec (hash-ref sht (car pr) #f))
-                                      (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
-                                 (list doc sec (max 1 (cdr pr)))))
-                             ranked-secs)))
-               (chron-secs (map (lambda (t) (cons (car t) (cadr t))) scored-ds))
                (rendered-sk-ht
                 (let ((h (make-hash-table)))
                   (for-each (lambda (t)
@@ -667,14 +676,14 @@
                (lin-bpe (if (fx> (string-length lin-hdr) 0)
                           (min 64 (epistemic-estimate-calibrated-bpe-tokens lin-hdr))
                           0))
-               (l2-eff  (max 460 (fx- l2-bud lin-bpe)))
+               (l2-eff  (max (if swa-mode? 380 460) (fx- l2-bud lin-bpe)))
                (l2-secs
                 (let* ((sq-wts (map (lambda (t)
                                       (let ((s (min 1000 (max 1 (caddr t)))))
                                         (max 1 (fxquotient (fx* s s) 100))))
                                     scored-ds)))
                   (let-values (((allocs _wf-fl _wf-tot)
-                                (math.waterfill-allocate-budget l2-eff sq-wts floor-target: 110)))
+                                (math.waterfill-allocate-budget l2-eff sq-wts floor-target: (if swa-mode? 90 110))))
                     (let ((rendered
                            (map (lambda (t share)
                                   (let* ((doc (car t)) (sec (cadr t))

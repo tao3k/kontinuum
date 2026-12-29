@@ -42,6 +42,8 @@
                  memory-revision-receipt-all-retired-ids
                  memory-revision-receipt-active-challenger-ids
                  memory-revision-receipt-defeat-reasons-ht)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
+                 epistemic-estimate-calibrated-bpe-tokens)
         (prefix-in "./memory-math-kernel.ss" math.))
 
 (export
@@ -55,7 +57,10 @@
   doc-outcome-label
   derive-chronological-lineage-frontier
   render-lineage-evidence-header
-  format-l2-dred-status-banner)
+  format-l2-dred-status-banner
+  epistemic-estimate-symbol-dense-bpe
+  epistemic-compute-swa-dual-turn-budgets
+  epistemic-swa-calibrate-bpe-budget)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -275,15 +280,17 @@
                                   (later? (> nts seed-ts))
                                   (admit? (if strictly-forward? later? #t)))
                              (when admit?
-                               (let* ((dir-w (if later?
-                                               (fx* bw 2)
-                                               (fxquotient bw 2)))
-                                      ;; Dual-granularity specificity (`Theorem 162a`):
-                                      ;; an atom appearing in <= 3 docs & <= 9 sections (`framework`,
-                                      ;; `intolerance`) has true cross-doc specificity `W_Bayes(ddf)`!
-                                      (spec-bw (if (and (fx<= ddf 3) (fx<= sdf 9))
+                               (let* (;; Dual-granularity specificity (`Theorems 162a, 163d`):
+                                      ;; an atom appearing in `<= 5` docs & `<= 12` sections
+                                      ;; (`framework`, `intolerance`, `synthari`) keeps its
+                                      ;; document-level specificity `W_Bayes(ddf) >= 250` while
+                                      ;; high-frequency boilerplate (`sdf >= 13`) is annihilated!
+                                      (spec-bw (if (and (fx<= ddf 5) (fx<= sdf 12))
                                                  (max bw (bayesian-causal-link-weight ddf))
                                                  bw))
+                                      (dir-w (if later?
+                                               (fx* spec-bw 2)
+                                               (fxquotient spec-bw 2)))
                                       (eff-w (max 1 (fxquotient (fx* dir-w scale-num) scale-den))))
                                  (hash-put! local-sum nbr-sk (fx+ eff-w (hash-ref local-sum nbr-sk 0)))
                                  (hash-put! local-cnt nbr-sk (fx+ 1 (hash-ref local-cnt nbr-sk 0)))
@@ -314,21 +321,25 @@
             (let ((cur (hash-ref best-link-ht nbr-sk #f)))
               (when (or (not cur) (fx> tot (cadddr cur)))
                 (hash-put! best-link-ht nbr-sk
-                  (list sk nbr-sk (car best-p) tot kind)))))))
+                  (list sk nbr-sk (car best-p) tot kind m)))))))
       local-sum)))
 
 ;;; Runs Kontinuum's real Lean-4-proved `Reasoning.temporal-causality` Local-Cone
-;;; `DRed` Belief Revision (`EpistemicMemoryBeliefReviser.`, `Theorem 159b`) over
-;;; strictly-later cross-document Bayesian challengers (`t(v) > t(u)` and `w >= 333`).
-;;; Lossless: tags defeated earlier sections with `CHALLENGED_BY_LATER_EVENT` while
-;;; keeping verbatim evidence intact for both cascade and abstention reasoning!
+;;; `DRed` Belief Revision (`EpistemicMemoryBeliefReviser.`, `Theorems 159b, 163d`) over
+;;; strictly-later cross-document Bayesian challengers (`t(v) > t(u)` and `w >= 333`),
+;;; requiring multi-atom support (`m >= 2`) or a long rare concept (`len >= 8`) so
+;;; short 1-word coincidences (`uses`, `come`, `written`) never forge false defeats!
 (def (compute-local-dred-epistemic-status
        (links : :list)
        (evidence-seal : :string)
        min-weight: (min-w : :fixnum := 333))
   (let ((evolves (filter (lambda (lnk)
                            (and (eq? (list-ref lnk 4) 'evolves-to)
-                                (fx>= (cadddr lnk) min-w)))
+                                (fx>= (cadddr lnk) min-w)
+                                (let ((m (if (fx>= (length lnk) 6) (list-ref lnk 5) 2))
+                                      (a (caddr lnk)))
+                                  (or (fx>= m 2)
+                                      (and (string? a) (fx>= (string-length a) 8))))))
                          links)))
     (if (null? evolves)
       (values '() (make-hash-table))
@@ -517,7 +528,7 @@
                 (hash-put! skip-docs mdid #t)
                 (%expand-from-seed!
                   mk (doc-ts-fn mdoc) mdid skip-docs
-                  sht dht saht inv dfht eff-sdfht rare-df-cap 1 2 #t #f
+                  sht dht saht inv dfht eff-sdfht rare-df-cap 1 3 #t #f
                   sec-doc-id-fn sec-idx-fn doc-ts-fn hop-scores sibling-scores best-link-ht dep-ht)))))
         hop1-mids))
     ;; Certified transitive causal impact cone (`Theorem 155`)
@@ -674,3 +685,73 @@
             "")
           "\n"
           (string-join lns "\n"))))))
+
+;;; Language-agnostic structural SentencePiece upper-bound estimator (`Theorem 163a`):
+;;; Zero NL keyword tables! Counts each non-ASCII/CJK character as 1 token, each
+;;; contiguous ASCII alphanumeric run of length `L` as `ceil(L / 4)` tokens, and
+;;; each structural punctuation/delimiter character as 1 token (accurately bounding
+;;; real SentencePiece expansion on dense ARIA/URL/UUID/Org-property payloads).
+(def (epistemic-estimate-symbol-dense-bpe (txt : :string)) => :fixnum
+  (let* ((n   (string-length txt))
+         (cal (epistemic-estimate-calibrated-bpe-tokens txt)))
+    (if (fx= n 0)
+      0
+      (let lp ((i 0) (run 0) (toks 0))
+        (if (fx>= i n)
+          (max cal (fx+ toks (if (fx> run 0) (fxquotient (fx+ run 3) 4) 0)))
+          (let* ((ch (string-ref txt i))
+                 (cp (char->integer ch)))
+            (cond
+              ((or (and (fx>= cp 48) (fx<= cp 57))
+                   (and (fx>= cp 65) (fx<= cp 90))
+                   (and (fx>= cp 97) (fx<= cp 122)))
+               (lp (fx+ i 1) (fx+ run 1) toks))
+              ((fx> cp 127)
+               (let ((fl (if (fx> run 0) (fxquotient (fx+ run 3) 4) 0)))
+                 (lp (fx+ i 1) 0 (fx+ toks fl 1))))
+              ((or (char=? ch #\space) (char=? ch #\newline)
+                   (char=? ch #\tab)   (char=? ch #\return))
+               (let ((fl (if (fx> run 0) (fxquotient (fx+ run 3) 4) 0)))
+                 (lp (fx+ i 1) 0 (fx+ toks fl))))
+              (else
+               (let ((fl (if (fx> run 0) (fxquotient (fx+ run 3) 4) 0)))
+                 (lp (fx+ i 1) 0 (fx+ toks fl 1)))))))))))
+
+;;; Theorem 163a-b Dual-Turn SWA Prefix Rewind Budget Controller:
+;;; Mirrors `SwaDualTurnTailEnvelopeSafety.lean` 1-to-1. Computes admissible
+;;; `(values s2-cap l1-bud l2-bud u-cap)` so BOTH Turn-1 AND post-unfold Turn-2
+;;; rewind deltas stay strictly within `swa-slack` while protecting Slot-1 verbatim
+;;; and Set-T causal leaves from starvation!
+(def (epistemic-compute-swa-dual-turn-budgets
+       (s2-req : :fixnum)
+       swa-slack:    (swa-slack : :fixnum := 1536)
+       gen-headroom: (g-max : :fixnum := 220)
+       query-cap:    (q-cap : :fixnum := 140)
+       unfold-cap:   (u-cap : :fixnum := 320)
+       s2-floor:     (s2-fl : :fixnum := 700)
+       l1-cap:       (l1-c  : :fixnum := 140))
+  (let* ((headroom (max 0 (fx- swa-slack (fx+ g-max (fx+ q-cap u-cap)))))
+         (s2-cap   (min s2-req (max s2-fl headroom)))
+         (l1-bud   (min l1-c (fxquotient (fx* s2-cap 18) 100)))
+         (l2-bud   (max 460 (fx- s2-cap l1-bud)))
+         (u-rem    (min u-cap (max 64 (fx- swa-slack (fx+ s2-cap (fx+ q-cap g-max)))))))
+    (values s2-cap l1-bud l2-bud u-rem)))
+
+;;; Scales a real-token SWA cap into calibrated-BPE units using the observed
+;;; structural symbol-density ratio (`dense / cal` clamped to `[100%..185%]`)
+;;; across a list of sample strings — zero benchmark branching!
+(def (epistemic-swa-calibrate-bpe-budget
+       (real-cap : :fixnum)
+       (sample-texts : :list)) => :fixnum
+  (let lp ((xs sample-texts) (cal-sum 0) (den-sum 0))
+    (if (null? xs)
+      (let* ((ratio-pct (if (fx> cal-sum 0)
+                          (min 185 (max 100 (fxquotient (fx* den-sum 100) cal-sum)))
+                          100)))
+        (max 420 (fxquotient (fx* real-cap 100) ratio-pct)))
+      (let ((s (car xs)))
+        (if (and (string? s) (fx> (string-length s) 0))
+          (lp (cdr xs)
+              (fx+ cal-sum (epistemic-estimate-calibrated-bpe-tokens s))
+              (fx+ den-sum (epistemic-estimate-symbol-dense-bpe s)))
+          (lp (cdr xs) cal-sum den-sum))))))

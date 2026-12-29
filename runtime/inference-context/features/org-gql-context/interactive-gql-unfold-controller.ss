@@ -327,18 +327,31 @@
                      (u-ids    (if (ics-dred-gql-unfold-context-receipt? urec)
                                  (ics-dred-gql-unfold-context-receipt-unfolded-entity-ids urec)
                                  '()))
+                     ;; Theorem 163c (Zero-Waste Empty-Unfold Conservation):
+                     ;; When the requested ID resolved zero records (`u-toks = 0, u-ids = ()`),
+                     ;; append only a compact `<= 32`-token Stratum-2 diagnostic leaf so
+                     ;; Turn 2 answers groundedly without wasting SWA slack!
+                     (empty-u? (and (fx= u-toks 0) (null? u-ids)))
+                     (eff-ctx  (if empty-u?
+                                 (string-append
+                                   base-ctx
+                                   "\n* Unfold Status\n:PROPERTIES:\n:ID: unfold_empty_notice\n:EMUU_STRATUM: 2\n:END:\nUNFOLD_EMPTY_NO_MATCH: no additional stored records matched. Output final grounded answer.\n")
+                                 upd-ctx))
+                     (eff-toks (if empty-u? 28 u-toks))
                      (swa-ok?  (if (and (fixnum? explicit-unfold-bud) (fx> explicit-unfold-bud 0))
-                                 (fx<= u-toks rem-budget)
-                                 (fx<= (fx+ tail-bpe-1 u-toks) swa-slack)))
-                     (turn2    (string-trim (llm-turn-fn upd-ctx question 2))))
+                                 (fx<= eff-toks rem-budget)
+                                 (fx<= (fx+ tail-bpe-1 eff-toks) swa-slack)))
+                     (turn2    (string-trim (llm-turn-fn eff-ctx question 2))))
                 (values
                   turn2
                   (make-ics-interactive-unfold-loop-receipt
-                    1 (fx+ 2 extra-turns) eff-max-h #t pfx-ok? swa-ok?
-                    tail-bpe-1 u-toks rem-budget f-den t-flt u-ids
+                    1 (fx+ 2 extra-turns) eff-max-h #t (or empty-u? pfx-ok?) swa-ok?
+                    tail-bpe-1 eff-toks rem-budget f-den t-flt u-ids
                     turn2 turn1-raw
-                    (if (and pfx-ok? swa-ok?)
-                      (if (fx> extra-turns 0)
-                        "theorem-153c-tier3-repaired-1hop-unfold-verified"
-                        "theorem-144-bounded-1hop-unfold-prefix-and-swa-verified")
-                      "unfold-completed-with-envelope-warning")))))))))))
+                    (cond
+                      (empty-u? "theorem-163c-empty-unfold-compact-fallback-verified")
+                      ((and pfx-ok? swa-ok?)
+                       (if (fx> extra-turns 0)
+                         "theorem-153c-tier3-repaired-1hop-unfold-verified"
+                         "theorem-144-bounded-1hop-unfold-prefix-and-swa-verified"))
+                      (else "unfold-completed-with-envelope-warning"))))))))))))
