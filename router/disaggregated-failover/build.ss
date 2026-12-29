@@ -7,4 +7,4 @@
 
 (.def Build
   defbuild-script:
-  (.o spec: '("types" "failover-ops" "objects" "interface")))
+  (.o spec: '("types" "objects" "interface")))

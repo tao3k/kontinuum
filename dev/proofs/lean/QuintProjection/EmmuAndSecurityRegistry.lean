@@ -41,6 +41,7 @@ import QuintProjection.BeyondTransformerCxlUbChainedDmaFailoverSpec
 import QuintProjection.BeyondTransformerResidentMetalUmaDataplaneSpec
 import QuintProjection.BeyondTransformerSuperblockCommandCoalescingSpec
 import QuintProjection.BeyondTransformerVocabCentroidTriFabricSpec
+import QuintProjection.BeyondTransformerWavefrontFabricOrchestratorSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -228,6 +229,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_vocab_centroid_tri_fabric_spec.qnt"
       "beyond_transformer_vocab_centroid_tri_fabric_positive"
-      (fun _ => BeyondTransformerVocabCentroidTriFabric.artifact) ]
+      (fun _ => BeyondTransformerVocabCentroidTriFabric.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_wavefront_fabric_orchestrator_spec.qnt"
+      "beyond_transformer_wavefront_fabric_orchestrator_positive"
+      (fun _ => BeyondTransformerWavefrontFabricOrchestrator.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

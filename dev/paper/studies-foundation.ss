@@ -22,26 +22,41 @@
       "How can a hybrid Gated-DeltaNet + Short-Conv1D + GQA + Sparse-MoE runtime excise contradicted premises in O(w_conv - 1) and isolate speculative TTT fast weights with zero second-order Hessian rollback taint?"
       "See dev/paper/edvm-causal-manifold-and-cone-plasticity.org. Right-affine Gated-DeltaNet operator composition and cached boundary seam taps achieve 0-ULP Diamond-DAG excision and machine-precision sequential seam surgery without token-zero re-prefill, while SRFI-226 continuation-cone LoRA-WY epilogues keep base weights immutable (hessian_retraction_taint_ulp == 0) under LeanPoo.FFI quiescent SkillCartridge consolidation."
       "Extend hardware persistent megakernel WY seam fusion across multi-socket unified-memory topologies under open Pareto governance."
-      (sysml-contract
-        "compiler/structural-context/beyond-transformer-edvm-constitution"
-        "requirement <'REQ-EDVM-1'> QuaternarySemigroupAndSiPlasticityReq"
-        "requirement <'REQ-EDVM-2'> AcidConformalConsolidationAndRankREpilogueReq"
-        "requirement <'REQ-EDVM-22'> SiPlasticityHessianIsolationAndCertifiedDflashReq"
-        "calc def EdvmConstitutionAdmitted")
-      "KontinuumBeyondTransformerEdvm"
+      (list
+        (sysml-contract
+          "compiler/structural-context/beyond-transformer-edvm-constitution"
+          "requirement <'REQ-EDVM-1'> QuaternarySemigroupAndSiPlasticityReq"
+          "requirement <'REQ-EDVM-2'> AcidConformalConsolidationAndRankREpilogueReq"
+          "requirement <'REQ-EDVM-22'> SiPlasticityHessianIsolationAndCertifiedDflashReq"
+          "calc def EdvmConstitutionAdmitted")
+        (sysml-contract
+          "compiler/structural-context/edvm-wavefront-lowering-and-fabric-orchestrator"
+          "requirement <'REQ-EDVM-51'> KernelUnifiedPersistentWavefrontEpilogueLoweringReq"
+          "calc def WavefrontLoweringAndFabricOrchestratorAdmitted"))
+      (list "KontinuumBeyondTransformerEdvm"
+            "KontinuumEdvmWavefrontLoweringAndFabricOrchestrator")
       (list
         (lean-proof "BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity"
           "quaternary_semigroup_action_homomorphism" "si_plasticity_orthogonal_excision_zero_taint"
           "acid_ttt_consolidation_firewall_sound" "rank_r_epilogue_strictly_beats_per_branch_dense")
         (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
           "srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint"
-          "inplace_uttt_hessian_coupled_update_leaves_retraction_taint_refuted"))
-      (quint-model "beyond_transformer_edvm_spec" "positiveEdvmFiveDimLifecycleTest")
-      (cbmc-harness "quaternary-state-surgery-c11" "int main")
+          "inplace_uttt_hessian_coupled_update_leaves_retraction_taint_refuted")
+        (lean-proof "BeyondTransformerEdvm/WavefrontLoweringAndFabricOrchestratorLaw"
+          "wfl1_unified_wavefront_zero_spill_sram_and_byte_dominance"
+          "wfl_f1_refute_sram_overflow_or_unfused_spill"))
+      (list
+        (quint-model "beyond_transformer_edvm_spec" "positiveEdvmFiveDimLifecycleTest")
+        (quint-model "beyond_transformer_wavefront_fabric_orchestrator_spec"
+                     "positiveBeyondTransformerWavefrontFabricOrchestratorLifecycleTest"))
+      (list
+        (cbmc-harness "quaternary-state-surgery-c11" "int main")
+        (cbmc-harness "wavefront-lowering-fabric-orchestrator-c11" "int main"))
       "8" #t
       ["runtime/edvm/ssm-algebra.ss" "runtime/edvm/ssm-manifold.ss"
        "runtime/edvm/manifold-block-envelope.ss" "runtime/edvm/manifold-state.ss"
-       "std/algorithms/si-plasticity-morphism.ss"]
+       "std/algorithms/si-plasticity-morphism.ss"
+       "kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering.ss"]
       ["HYBRID_DAG_0ULP" "SEAM_SURGERY_OK" "CONE_PLASTICITY_0TAINT"])
 
     (edvm-study

@@ -54,4 +54,8 @@ Multi-agent reasoning workloads expose severe scheduling and architectural lock-
 
 =Router.disaggregated-failover= and =Server.HttpPlane= (=weave-cxl-ub-chained-failover-ingress.ss=) compose =Kernel.bitplane-dma=, =Runtime.emmu-kv (+dual-view-isolation)=, and =Runtime.oopp (+block-isolated-attention)= strictly downward via =prefix-in= to stage quaternary cuts into the inactive =Bucket-3= Ping-Pong slot (=0= torn active reads) and execute =SIGKILL= zero-re-prefill takeover (=re_prefill_tokens == 0=, =tail_replay_tokens < 16=) with monotonic write-ahead causal tombstone join (=0= resurrection leaks).
 
+* Multi-Host Quiescent Champion Swap & Thermal/Pressure Zone-0 Tri-Fabric Orchestrator (Section 31.10.47)
+
+Coupled with `edvm-wavefront-lowering-and-fabric-orchestrator.sysml` (`REQ-EDVM-51..52`), `Router.wavefront-fabric-orchestrator` and pure-Scheme `Server.HttpPlane` (`weave-wavefront-fabric-ingress.ss`) enforce atomic quiescent wavefront champion promotion strictly at `inflight_waves == 0` (`midwave_torn_reads == 0`), graceful `S2 -> S1 -> S0` thermal/memory-pressure downgrade with unconditional `Zone-0` local pin immunity, `TB5 <= 10-QP` conservation, and `1/5` `LeanPoo` `closePending` recertification.
+
 Run =just paper edvm-micro-quantum-and-holographic-evolution= to verify all formal proofs, C11 concurrency invariants, and live in-process `LeanPoo.FFI` quiescent evolution.

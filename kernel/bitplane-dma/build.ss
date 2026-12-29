@@ -22,4 +22,8 @@
         "features/vocab-centroid-epilogue/types"
         "features/vocab-centroid-epilogue/centroid-epilogue"
         "features/vocab-centroid-epilogue/objects"
-        "features/vocab-centroid-epilogue/interface")))
+        "features/vocab-centroid-epilogue/interface"
+        "features/wavefront-epilogue-lowering/types"
+        "features/wavefront-epilogue-lowering/wavefront-lowering"
+        "features/wavefront-epilogue-lowering/objects"
+        "features/wavefront-epilogue-lowering/interface")))

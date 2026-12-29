@@ -7,4 +7,4 @@
 
 (.def Build
   defbuild-script:
-  (.o spec: '("types" "fabric-scheduler-ops" "objects" "interface")))
+  (.o spec: '("types" "objects" "interface")))

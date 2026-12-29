@@ -59,10 +59,16 @@
             "compiler/structural-context/edvm-cxl-ub-chained-dma-and-bucket3-failover"
             "requirement <'REQ-EDVM-47'> KernelOpticalCxlUbChained256bSuper32DmaReq"
             "requirement <'REQ-EDVM-48'> RouterBucket3PingPongDisaggregatedSigkillFailoverReq"
-            "calc def CxlUbChainedDmaAndBucket3FailoverAdmitted"))
+            "calc def CxlUbChainedDmaAndBucket3FailoverAdmitted")
+          (sysml-contract
+            "compiler/structural-context/edvm-wavefront-lowering-and-fabric-orchestrator"
+            "requirement <'REQ-EDVM-51'> KernelUnifiedPersistentWavefrontEpilogueLoweringReq"
+            "requirement <'REQ-EDVM-52'> RouterQuiescentWavefrontThermalZone0OrchestratorReq"
+            "calc def WavefrontLoweringAndFabricOrchestratorAdmitted"))
         (list "KontinuumBeyondTransformerEdvm"
               "KontinuumEdvmKernelBitplaneDmaAndFederatedCounterGossip"
-              "KontinuumEdvmCxlUbChainedDmaAndBucket3Failover")
+              "KontinuumEdvmCxlUbChainedDmaAndBucket3Failover"
+              "KontinuumEdvmWavefrontLoweringAndFabricOrchestrator")
         (list
           (lean-proof "BeyondTransformerEdvm/PreemptiveMicroQuantumAndOpenEvolution"
             "srfi226_zero_copy_micro_quantum_hol_bound" "open_ended_strictly_better_pareto_extensibility"
@@ -197,7 +203,13 @@
             "cxl_f1_unchained_or_zone0_remote_optical_dma_refuted"
             "b3f1_bucket3_pingpong_zero_tear_zero_reprefill_and_tombstone_monotonicity"
             "b3f_f1_non_monotonic_failover_resurrecting_evicted_tombstones_refuted"
-            "cxl_b3f4_selective_recertification_discharges_one_of_five"))
+            "cxl_b3f4_selective_recertification_discharges_one_of_five")
+          (lean-proof "BeyondTransformerEdvm/WavefrontLoweringAndFabricOrchestratorLaw"
+            "wfl1_unified_wavefront_zero_spill_sram_and_byte_dominance"
+            "wfl_f1_refute_sram_overflow_or_unfused_spill"
+            "wfo1_quiescent_swap_zero_tear_and_thermal_zone0_immunity"
+            "wfo_f1_refute_midwave_tear_or_zone0_eviction"
+            "wfl_wfo4_selective_1of5_close_pending_recertification"))
         (list
           (quint-model "beyond_transformer_quantum_evolution_spec" "positiveBeyondTransformerQuantumEvolutionLifecycleTest")
           (quint-model "beyond_transformer_holographic_admission_spec" "positiveBeyondTransformerHolographicAdmissionLifecycleTest")
@@ -223,7 +235,8 @@
           (quint-model "beyond_transformer_causal_bitplane_counter_pareto_spec" "positiveBeyondTransformerCausalBitplaneCounterParetoLifecycleTest")
           (quint-model "beyond_transformer_kernel_bitplane_federated_counter_spec" "positiveBeyondTransformerKernelBitplaneFederatedCounterLifecycleTest")
           (quint-model "beyond_transformer_tiled_attention_and_smp_decode_spec" "runTiledAttentionAndSmpM1Lifecycle")
-          (quint-model "beyond_transformer_cxl_ub_chained_dma_failover_spec" "positiveBeyondTransformerCxlUbChainedDmaFailoverLifecycleTest"))
+          (quint-model "beyond_transformer_cxl_ub_chained_dma_failover_spec" "positiveBeyondTransformerCxlUbChainedDmaFailoverLifecycleTest")
+          (quint-model "beyond_transformer_wavefront_fabric_orchestrator_spec" "positiveBeyondTransformerWavefrontFabricOrchestratorLifecycleTest"))
         (list
           (cbmc-harness "silicon-concurrency-and-cascade-c11" "int main") (cbmc-harness "physical-elastic-moe-slab-c11" "int main")
           (cbmc-harness "elastic-slab-vector-kernel-c11" "int main") (cbmc-harness "duplex-epistemic-director-and-jepa-c11" "int main")
@@ -232,7 +245,8 @@
           (cbmc-harness "quiescent-superwave-http-weave-forest-c11" "int main") (cbmc-harness "progressive-cegar-cut-pingpong-failover-c11" "int main")
           (cbmc-harness "spacetime-thinking-cartridge-governor-c11" "int main") (cbmc-harness "causal-clause-bitplane-counter-pareto-c11" "int main")
           (cbmc-harness "kernel-bitplane-dma-federated-counter-c11" "int main")
-          (cbmc-harness "cxl-ub-chained-dma-bucket3-failover-c11" "int main"))
+          (cbmc-harness "cxl-ub-chained-dma-bucket3-failover-c11" "int main")
+          (cbmc-harness "wavefront-lowering-fabric-orchestrator-c11" "int main"))
         "65" #f
         ["runtime/edvm/micro-quantum-pareto-governor.ss" "runtime/edvm/oestm-single-flight.ss" "runtime/edvm/holographic-evolution.ss"
          "runtime/edvm/actor-epistemic-mesh.ss" "runtime/edvm/duplex-epistemic-director.ss" "runtime/edvm/self-accelerating-session.ss"
@@ -266,9 +280,12 @@
          "kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma.ss"
          "kernel/bitplane-dma/features/cxl-ub-chained-dma/chained-dma.ss"
          "router/federated-counter-gossip/counter-gossip-ops.ss" "router/federated-counter-gossip/objects.ss"
-         "router/disaggregated-failover/failover-ops.ss" "router/disaggregated-failover/objects.ss"
+         "router/disaggregated-failover/objects.ss"
+         "kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering.ss"
+         "router/wavefront-fabric-orchestrator/objects.ss"
          "server/http-plane/weave-bitplane-dma-counter-gossip-ingress.ss"
          "server/http-plane/weave-cxl-ub-chained-failover-ingress.ss"
+         "server/http-plane/weave-wavefront-fabric-ingress.ss"
          "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
         ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"])
 
@@ -327,6 +344,6 @@
         ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
          "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"
          "runtime/edvm/federation.ss" "runtime/edvm/cartridge-graduation.ss"
-         "router/epistemic-fabric-scheduler/fabric-scheduler-ops.ss"
+         "router/epistemic-fabric-scheduler/objects.ss"
          "server/http-plane/weave-epistemic-fabric-epilogue-ingress.ss"]
         ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"]))))

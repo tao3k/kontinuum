@@ -27,7 +27,8 @@
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/vocab-centroid-epilogue/types vce-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/vocab-centroid-epilogue/centroid-epilogue vce.)
         :tao3k/kontinuum/router/epistemic-fabric-scheduler/types
-        :tao3k/kontinuum/router/epistemic-fabric-scheduler/objects)
+        :tao3k/kontinuum/router/epistemic-fabric-scheduler/objects
+        :tao3k/kontinuum/server/http-plane/weave-wavefront-fabric-ingress)
 
 (export
   http-weave-epistemic-fabric-epilogue-metrics
@@ -149,11 +150,12 @@
      (values 'weave-vocab-centroid-epilogue req-obj))
     ((equal? (%hg req-obj "mode") "weave_tri_fabric_scheduler")
      (values 'weave-tri-fabric-scheduler req-obj))
-    (else (values #f #f))))
+    (else (weave-wavefront-fabric-payload req-obj))))
 
 (def (weave-epistemic-fabric-epilogue-zero-gpu-ready? (mode : :t) pl) => :boolean
-  (if (and (memq mode '(weave-vocab-centroid-epilogue weave-tri-fabric-scheduler))
-           (eq? (%hg pl "premise_refuted") #t))
+  (if (or (and (memq mode '(weave-vocab-centroid-epilogue weave-tri-fabric-scheduler))
+               (eq? (%hg pl "premise_refuted") #t))
+          (weave-wavefront-fabric-zero-gpu-ready? mode pl))
     #t #f))
 
 (def (execute-http-weave-epistemic-fabric-epilogue-ingress!
@@ -265,5 +267,4 @@
                          (fxmax 256 wb) (if adm? (fxmax 0 (fx- db wb)) 0) meta))))))
 
         (else
-         (hash-put! meta "ingress_mode" "unsupported")
-         (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))
+         (execute-http-weave-wavefront-fabric-ingress! mode pl meta))))))

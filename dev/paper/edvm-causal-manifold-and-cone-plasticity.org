@@ -29,4 +29,8 @@ $$\Sigma_c^{(4)} = \bigl(S_c^{\text{fast}},\; R_c^{\text{conv}},\; \mathcal{T}_c
 | IEEE-754 CBMC | [[file:../proofs/cbmc/quaternary-state-surgery-c11/harness.c][quaternary-state-surgery-c11/harness.c]] | Bit-precise `--floatbv` seam-restitch equivalence and `closePending` mask isolation |
 | Live Runtime | [[file:../../runtime/edvm/ssm-algebra.ss][ssm-algebra.ss]], [[file:../../runtime/edvm/ssm-manifold.ss][ssm-manifold.ss]], [[file:../../runtime/edvm/manifold-state.ss][manifold-state.ss]] | Real multi-layer `HybridSsm` (`SSSG`) `0-ULP` DAG `DRed` excision, seam surgery, and multi-cone `LoRA-WY` forward epilogue |
 
+* Unified Persistent Tri-Silicon Wavefront Epilogue Lowering (Section 31.10.47)
+
+Coupled with the modular SysML v2 contract `edvm-wavefront-lowering-and-fabric-orchestrator.sysml` (`REQ-EDVM-51`), `Kernel.bitplane-dma` (`+wavefront-epilogue-lowering`, `KERNEL_IMPORTS_HIGHER == 0`) lowers verified `Super32`, optional optical `CXL/UB`, and outward Cauchy-Schwarz `LM-Head` epilogue descriptors into one GF(2) `rotl60`-sealed `256B` persistent wavefront frame across `Metal 3 / CUDA / Ascend` with `0B` inter-stage HBM spill, SRAM headroom certification, and `0-ULP` parity.
+
 Run =just paper edvm-causal-manifold-and-cone-plasticity= to verify every formal anchor, CBMC `--floatbv` proof, and the live multi-layer `HybridSsm` forward crucible.
