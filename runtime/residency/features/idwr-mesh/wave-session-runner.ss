@@ -460,6 +460,9 @@
                               (begin
                                 (set! in-think? #f)
                                 (set! forced-closed? #t)
+                                (beyond-transformer-session-exit-think! bt-sess)
+                                (when (procedure? on-think-close!-opt)
+                                  (on-think-close!-opt))
                                 (pb-set-eos-redir! ws -1)
                                 (when cobs (cjk-reset! cobs))
                                 (when cgov (cac-on-exit! cgov))
@@ -481,9 +484,11 @@
                             (lp (s32vector-ref acc (fx- eff-n 1))
                                 em (fx+ waves 1) next-dp next-da)))
                         (let ((tk (s32vector-ref acc i)))
-                          (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
+                          (when (and in-think? (fx>= close-think-tok 0) (fx= tk close-think-tok))
                             (set! in-think? #f)
                             (beyond-transformer-session-exit-think! bt-sess)
+                            (when (procedure? on-think-close!-opt)
+                              (on-think-close!-opt))
                             (pb-set-eos-redir! ws -1)
                             ;; Surgically rehabilitate all stale think-phase bans across phase boundary.
                             (when cobs (cjk-reset! cobs))
@@ -503,6 +508,9 @@
                               (begin
                                 (set! in-think? #f)
                                 (set! forced-closed? #t)
+                                (beyond-transformer-session-exit-think! bt-sess)
+                                (when (procedure? on-think-close!-opt)
+                                  (on-think-close!-opt))
                                 (pb-set-eos-redir! ws -1)
                                 (when cobs (cjk-reset! cobs))
                                 (when cgov (cac-on-exit! cgov))

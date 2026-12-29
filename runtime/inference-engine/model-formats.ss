@@ -20,12 +20,22 @@
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
-(export model-load
+(export +gguf-reference-max-bytes+
+        model-formats-gguf-reference-admissible?
+        model-load
         model-save-gguf
         model-save-safetensors-dir
         model-save-hybrid-ssm-safetensors-dir
         model-formats-fault-count
         reset-model-formats-fault-count!)
+
+;; Hard fail-closed ceiling (`64 MiB`) for the `f32vector` reference loader:
+;; real multi-GB quantized GGUF checkpoints MUST use `kontinuum gateway` /
+;; `models/mtl-graph::open-model-session` zero-copy `mmap` instead of silently
+;; serving unhydrated synthetic weights.
+(def +gguf-reference-max-bytes+ 67108864)
+(def (model-formats-gguf-reference-admissible? (file-bytes : :integer)) => :boolean
+  (and (> file-bytes 0) (<= file-bytes +gguf-reference-max-bytes+)))
 
 (def *model-formats-fault-count* (make-atomic-fxbox 0))
 (def (model-formats-fault-count) => :fixnum (atomic-fxbox-ref *model-formats-fault-count* (memory-order acquire)))
@@ -297,7 +307,20 @@
       (finally (host-port-close-input! p)))))
 
 (def (%load-gguf-model path tpb)
-  (let-values (((buf flen) (%read-file-u8-prefix path 67108864)))
+  ;; Fail-closed BEFORE reading 64 MiB or allocating any `f32vector` model weights:
+  ;; real multi-GB quantized GGUFs MUST use `kontinuum gateway` / `open-model-session`.
+  (let ((fsz (host-file-info-size (host-storage-file-info path))))
+    (if (not (model-formats-gguf-reference-admissible? fsz))
+      (begin
+        (display
+          (string-append
+            "[model-load] Fail-closed: GGUF size (" (number->string fsz)
+            " bytes) exceeds f32vector reference-oracle ceiling ("
+            (number->string +gguf-reference-max-bytes+)
+            " bytes); use `kontinuum gateway` / `open-model-session` zero-copy mmap engine.\n")
+          (host-console-error-port))
+        #f)
+      (let-values (((buf flen) (%read-file-u8-prefix path +gguf-reference-max-bytes+)))
     (let ((buflen (u8vector-length buf)))
       (if (not (gguf-header-valid? buf))
         #f
@@ -406,61 +429,69 @@
                             (and (if (fx= lk +layer-linear-ssm+) (wbt-find-gguf 27 l) (wbt-find-gguf 10 l))
                                  (or (> nexp 0) (wbt-find-gguf 38 l))
                                  (lp (fx+ l 1))))))))
-                (if (not wbt-ok?)
-                  #f
-                  (begin
-                    (when (<= flen 67108864)
-                      (let ((load-t
-                             (lambda (name)
-                               (let ((ti (and name (hash-ref tinfo name #f))))
-                                 (and ti
-                                      (let* ((rows (if (fx= (list-ref ti 4) 1) (list-ref ti 1) (list-ref ti 0)))
-                                             (cols (if (fx= (list-ref ti 4) 1) 1 (list-ref ti 1)))
-                                             (dt   (list-ref ti 2))
-                                             (off  (+ data-off (list-ref ti 3))))
-                                        (and (< off flen)
-                                             (decode-u8-matrix-f32 buf off dt rows cols))))))))
-                        (let ((te (load-t "token_embd.weight"))
-                              (rn (load-t "output_norm.weight"))
-                              (lm (load-t "output.weight")))
-                          (when te (model-set-prop! m 'tok-embed te))
-                          (when rn (model-set-prop! m 'rms-final rn))
-                          (when (or lm te) (model-set-prop! m 'lm-head (or lm te))))
-                        (let ((lvec (model-prop m 'layers)))
-                          (let lp ((l 0))
-                            (when (fx< l nl)
-                              (let* ((lw (vector-ref lvec l))
-                                     (p  (string-append "blk." (number->string l) "."))
-                                     (set-t! (lambda (setter suffix)
-                                               (let ((v (load-t (string-append p suffix)))) (when v (setter lw v))))))
-                                (for-each
-                                  (lambda (pr) (set-t! (car pr) (cdr pr)))
-                                  (list (cons layer-weights-rms-att-set! "attn_norm.weight") (cons layer-weights-rms-ffn-set! "ffn_norm.weight")
-                                        (cons layer-weights-wq-set! "attn_q.weight") (cons layer-weights-wk-set! "attn_k.weight")
-                                        (cons layer-weights-wv-set! "attn_v.weight") (cons layer-weights-wo-set! "attn_output.weight")
-                                        (cons layer-weights-q-norm-set! "attn_q_norm.weight") (cons layer-weights-k-norm-set! "attn_k_norm.weight")
-                                        (cons layer-weights-v-norm-set! "attn_v_norm.weight") (cons layer-weights-mla-wq-set! "attn_q.weight")
-                                        (cons layer-weights-mla-wdkv-set! "attn_kv_a_mqa.weight") (cons layer-weights-mla-kv-norm-set! "attn_kv_a_norm.weight")
-                                        (cons layer-weights-mla-wkr-set! "attn_k_rope.weight") (cons layer-weights-mla-wuk-set! "attn_k_b.weight")
-                                        (cons layer-weights-mla-wuv-set! "attn_v_b.weight") (cons layer-weights-ssm-wqkv-set! "ssm_qkv.weight")
-                                        (cons layer-weights-ssm-wqkv-set! "ssm_in.weight")
-                                        (cons layer-weights-ssm-wz-set! "ssm_z.weight") (cons layer-weights-ssm-wa-set! "ssm_alpha.weight")
-                                        (cons layer-weights-ssm-wb-set! "ssm_beta.weight") (cons layer-weights-ssm-conv-w-set! "ssm_conv1d.weight")
-                                        (cons layer-weights-ssm-a-bias-set! "ssm_dt.bias") (cons layer-weights-ssm-a-scale-set! "ssm_a")
-                                        (cons layer-weights-ssm-norm-w-set! "ssm_norm.weight") (cons layer-weights-wo-set! "ssm_out.weight")
-                                        (cons layer-weights-w-gate-set! "ffn_gate.weight") (cons layer-weights-w-up-set! "ffn_up.weight")
-                                        (cons layer-weights-w-down-set! "ffn_down.weight") (cons layer-weights-moe-router-set! "ffn_gate_inp.weight")
-                                        (cons layer-weights-moe-router-bias-set! "ffn_gate_inp_b.weight") (cons layer-weights-moe-w-gate-set! "ffn_gate_exps.weight")
-                                        (cons layer-weights-moe-w-up-set! "ffn_up_exps.weight") (cons layer-weights-moe-w-down-set! "ffn_down_exps.weight")
-                                        (cons layer-weights-moe-sh-gate-set! "ffn_gate_shexp.weight") (cons layer-weights-moe-sh-up-set! "ffn_up_shexp.weight")
-                                        (cons layer-weights-moe-sh-down-set! "ffn_down_shexp.weight")))
-                                (let ((qnm (wbt-find-gguf 10 l)) (gnm (wbt-find-gguf 38 l)) (snm (wbt-find-gguf 27 l)))
-                                  (when qnm (let ((v (load-t qnm))) (when v (set! (layer-weights-wq lw) v))))
-                                  (when gnm (let ((v (load-t gnm))) (when v (set! (layer-weights-w-gate lw) v))))
-                                  (when snm (let ((v (load-t snm))) (when v (set! (layer-weights-ssm-wqkv lw) v)))))
-                                (lp (fx+ l 1))))))))
+                (cond
+                  ((not wbt-ok?) #f)
+                  ((not (model-formats-gguf-reference-admissible? flen))
+                   (display
+                     (string-append
+                       "[model-load] Fail-closed: GGUF size (" (number->string flen)
+                       " bytes) exceeds f32vector reference-oracle ceiling ("
+                       (number->string +gguf-reference-max-bytes+)
+                       " bytes); use `kontinuum gateway` / `open-model-session` zero-copy mmap engine.\n")
+                     (host-console-error-port))
+                   #f)
+                  (else
+                    (let ((load-t
+                           (lambda (name)
+                             (let ((ti (and name (hash-ref tinfo name #f))))
+                               (and ti
+                                    (let* ((rows (if (fx= (list-ref ti 4) 1) (list-ref ti 1) (list-ref ti 0)))
+                                           (cols (if (fx= (list-ref ti 4) 1) 1 (list-ref ti 1)))
+                                           (dt   (list-ref ti 2))
+                                           (off  (+ data-off (list-ref ti 3))))
+                                      (and (< off flen)
+                                           (decode-u8-matrix-f32 buf off dt rows cols))))))))
+                      (let ((te (load-t "token_embd.weight"))
+                            (rn (load-t "output_norm.weight"))
+                            (lm (load-t "output.weight")))
+                        (when te (model-set-prop! m 'tok-embed te))
+                        (when rn (model-set-prop! m 'rms-final rn))
+                        (when (or lm te) (model-set-prop! m 'lm-head (or lm te))))
+                      (let ((lvec (model-prop m 'layers)))
+                        (let lp ((l 0))
+                          (when (fx< l nl)
+                            (let* ((lw (vector-ref lvec l))
+                                   (p  (string-append "blk." (number->string l) "."))
+                                   (set-t! (lambda (setter suffix)
+                                             (let ((v (load-t (string-append p suffix)))) (when v (setter lw v))))))
+                              (for-each
+                                (lambda (pr) (set-t! (car pr) (cdr pr)))
+                                (list (cons layer-weights-rms-att-set! "attn_norm.weight") (cons layer-weights-rms-ffn-set! "ffn_norm.weight")
+                                      (cons layer-weights-wq-set! "attn_q.weight") (cons layer-weights-wk-set! "attn_k.weight")
+                                      (cons layer-weights-wv-set! "attn_v.weight") (cons layer-weights-wo-set! "attn_output.weight")
+                                      (cons layer-weights-q-norm-set! "attn_q_norm.weight") (cons layer-weights-k-norm-set! "attn_k_norm.weight")
+                                      (cons layer-weights-v-norm-set! "attn_v_norm.weight") (cons layer-weights-mla-wq-set! "attn_q.weight")
+                                      (cons layer-weights-mla-wdkv-set! "attn_kv_a_mqa.weight") (cons layer-weights-mla-kv-norm-set! "attn_kv_a_norm.weight")
+                                      (cons layer-weights-mla-wkr-set! "attn_k_rope.weight") (cons layer-weights-mla-wuk-set! "attn_k_b.weight")
+                                      (cons layer-weights-mla-wuv-set! "attn_v_b.weight") (cons layer-weights-ssm-wqkv-set! "ssm_qkv.weight")
+                                      (cons layer-weights-ssm-wqkv-set! "ssm_in.weight")
+                                      (cons layer-weights-ssm-wz-set! "ssm_z.weight") (cons layer-weights-ssm-wa-set! "ssm_alpha.weight")
+                                      (cons layer-weights-ssm-wb-set! "ssm_beta.weight") (cons layer-weights-ssm-conv-w-set! "ssm_conv1d.weight")
+                                      (cons layer-weights-ssm-a-bias-set! "ssm_dt.bias") (cons layer-weights-ssm-a-scale-set! "ssm_a")
+                                      (cons layer-weights-ssm-norm-w-set! "ssm_norm.weight") (cons layer-weights-wo-set! "ssm_out.weight")
+                                      (cons layer-weights-w-gate-set! "ffn_gate.weight") (cons layer-weights-w-up-set! "ffn_up.weight")
+                                      (cons layer-weights-w-down-set! "ffn_down.weight") (cons layer-weights-moe-router-set! "ffn_gate_inp.weight")
+                                      (cons layer-weights-moe-router-bias-set! "ffn_gate_inp_b.weight") (cons layer-weights-moe-w-gate-set! "ffn_gate_exps.weight")
+                                      (cons layer-weights-moe-w-up-set! "ffn_up_exps.weight") (cons layer-weights-moe-w-down-set! "ffn_down_exps.weight")
+                                      (cons layer-weights-moe-sh-gate-set! "ffn_gate_shexp.weight") (cons layer-weights-moe-sh-up-set! "ffn_up_shexp.weight")
+                                      (cons layer-weights-moe-sh-down-set! "ffn_down_shexp.weight")))
+                              (let ((qnm (wbt-find-gguf 10 l)) (gnm (wbt-find-gguf 38 l)) (snm (wbt-find-gguf 27 l)))
+                                (when qnm (let ((v (load-t qnm))) (when v (set! (layer-weights-wq lw) v))))
+                                (when gnm (let ((v (load-t gnm))) (when v (set! (layer-weights-w-gate lw) v))))
+                                (when snm (let ((v (load-t snm))) (when v (set! (layer-weights-ssm-wqkv lw) v)))))
+                              (lp (fx+ l 1)))))))
                     (model-recompute-slab-layout! m)
-                    m)))))))))))))
+                    m)))))))))))))))
 
 ;; ── Safetensors v1 + HF Config Writer & Reader ───────────────────────────────
 

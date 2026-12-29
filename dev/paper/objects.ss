@@ -4,7 +4,9 @@
 
 ;;; Four-Plane Verifier and Reproducible Paper Report Synthesizer (`dev/paper/objects.ss`).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic
+        :std/sync/concurrent
+        (only-in :clan/poo/object .@)
         (only-in :std/misc/process run-process)
         (only-in :std/string/misc string-trim)
         (only-in :std/list/list find)
@@ -53,15 +55,24 @@
     (for-each (lambda (r) (verify-reference id r)) ref)
     (verify-reference id ref)))
 
+(def +paper-crucible-memo+ (make-concurrent-table 16 eq? eq?-hash))
+(def *paper-ablation-memo* (make-atomic-box #f))
+
 (def (run-crucible (id : :symbol))
   (lookup-idea id)
-  (invoke-paper-crucible-runner id default-crucible-config))
+  (or (concurrent-table-ref +paper-crucible-memo+ id #f)
+      (let ((rcpt (invoke-paper-crucible-runner id default-crucible-config)))
+        (concurrent-table-set! +paper-crucible-memo+ id rcpt)
+        rcpt)))
 
 (def (run-all-crucibles)
   (map (lambda (item) (run-crucible (.@ item id))) ideas))
 
 (def (run-shannon-ablation)
-  (invoke-paper-ablation-runner default-crucible-config))
+  (or (atomic-box-ref *paper-ablation-memo* (memory-order acquire))
+      (let ((ab (invoke-paper-ablation-runner default-crucible-config)))
+        (atomic-box-set! *paper-ablation-memo* ab (memory-order release))
+        ab)))
 
 (def (verify-empirical-receipt! id rcpt markers)
   (unless (.@ rcpt zero-ulp-parity?)

@@ -8,8 +8,9 @@
 ;;; zero separate `kontinuum-serve` binary).
 ;;;
 ;;; Subcommands:
-;;;   kontinuum serve [flags]         Actor-Fanout OpenAI HTTP/1.1 + SSE inference server
-;;;   kontinuum gateway [http-port]   0-MB-GPU Delimited-Continuation SSE gateway
+;;;   kontinuum gateway [http-port]   Canonical 0-MB-GPU Delimited-Continuation SSE gateway (zero-copy mmap real GGUFs)
+;;;   kontinuum worker [port]         Isolated Metal 3 / wavefront GPU worker process for `kontinuum gateway`
+;;;   kontinuum serve [flags]         Reference 0-ULP Actor-Fanout server (`<= 64 MiB` synthetic/oracle models)
 ;;;   kontinuum mesh [flags]          Co-resident IDWR Mesh EMMU serving daemon
 ;;;   kontinuum router [flags]        Multi-node EMMU cluster router / K8s GIE EPP coordinator
 ;;;   kontinuum repl [worker-port]    Interactive Cognitive DAG control-plane CLI

@@ -48,6 +48,7 @@ import QuintProjection.BeyondTransformerWholeModelOneCbAttentionSpec
 import QuintProjection.BeyondTransformerDeferredKvAndFp16WeightSpec
 import QuintProjection.BeyondTransformerPrebakedTapeAndGpuArgmaxSpec
 import QuintProjection.BeyondTransformerWholeModelMoeAndTiledPrefillSpec
+import QuintProjection.DelimitedSingleDataplaneConvergenceSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -263,6 +264,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_whole_model_moe_and_tiled_prefill_spec.qnt"
       "beyond_transformer_whole_model_moe_and_tiled_prefill_positive"
-      (fun _ => BeyondTransformerWholeModelMoeAndTiledPrefill.artifact) ]
+      (fun _ => BeyondTransformerWholeModelMoeAndTiledPrefill.artifact),
+    mkTarget
+      "dev/proofs/quint/delimited_single_dataplane_convergence_spec.qnt"
+      "delimited_single_dataplane_convergence_positive"
+      (fun _ => DelimitedSingleDataplaneConvergence.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

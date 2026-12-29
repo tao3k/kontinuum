@@ -79,9 +79,10 @@
     emit-cb-box:  (make-atomic-box #f)
     typed-cb-box: (make-atomic-box #f)))
 
-;; actor-local SRFI-226 dynamic stream sink (strictly per-actor / per-tenant isolated;
-;; ZERO shared mutable callback slot across concurrent multi-tenant actors!).
+;; Actor-local SRFI-226 dynamic stream sinks (strictly per-actor / per-tenant isolated;
+;; ZERO shared mutable callback slots across concurrent multi-tenant Actors!).
 (def current-delimited-typed-sink (make-parameter #f))
+(def current-delimited-piece-sink (make-parameter #f))
 
 ;; Unified SRFI-226 typed piece emitter (`kind`: `'reasoning | 'content`):
 ;; dispatches strictly to the calling actor's isolated SRFI-226 delimited prompt!
@@ -91,12 +92,14 @@
       (tcb kind step-idx tok-id piece-str)
       (idwr-eff-emit-piece! streamer step-idx tok-id piece-str))))
 
-;; Tail-resumptive + abort-only delimited-continuation effect (`idwr-eff-emit-piece!`):
-;;   - Normal token resume executes inline in O(1) (~100 ns, ZERO stack capture!).
+;; Tail-resumptive + abort-only actor-local delimited-continuation effect (`idwr-eff-emit-piece!`):
+;;   - Dispatches strictly to the calling actor's SRFI-226 dynamic sink (`current-delimited-piece-sink`),
+;;     avoiding any shared mutable `emit-cb-box` race under concurrent multi-Actor streaming.
 ;;   - Early stop (`stop-pred == #t`) immediately triggers genuine `:std/control`
-;;     `abort-current-continuation` to unwind the producer with zero wasted GPU steps.
+;;     `abort-current-continuation` on this actor's isolated prompt tag (zero collateral unwind!).
 (def (idwr-eff-emit-piece! streamer step-idx tok-id piece-str)
-  (let ((cb (atomic-box-ref (.@ streamer emit-cb-box))))
+  (let ((cb (or (current-delimited-piece-sink)
+                (atomic-box-ref (.@ streamer emit-cb-box)))))
     (if cb
       (cb step-idx tok-id piece-str)
       (call-with-one-shot-composable-continuation
@@ -105,15 +108,14 @@
             (list raw-k step-idx tok-id piece-str)))
         (.@ streamer stream-tag)))))
 
-(def (with-token-stream-handler streamer on-piece-fn stop-pred thunk)
-  ;; Intercepts every `idwr-eff-emit-piece!` effect:
+(def (with-token-stream-handler _streamer on-piece-fn stop-pred thunk)
+  ;; Intercepts every `idwr-eff-emit-piece!` effect strictly actor-locally:
+  ;;   - allocates a fresh per-stream SRFI-226 continuation prompt tag (`stag`) and binds
+  ;;     `current-delimited-piece-sink` via `parameterize` (0 shared mutable boxes, 0 races!)
   ;;   - calls `(on-piece-fn step-idx tok-id piece-str)` inline (tail-resumptive O(1))
-  ;;   - tracks counters/pieces in handler-local state (zero per-token CAS/closure churn!)
-  ;;   - if `(stop-pred step-idx tok-id piece-str)` is true, ABORTS the rest of the
-  ;;     stream cleanly via `abort-current-continuation` (zero wasted Metal AMX steps!).
-  (let ((stag (.@ streamer stream-tag))
-        (cb-box (.@ streamer emit-cb-box))
-        (prev-cb (atomic-box-ref (.@ streamer emit-cb-box)))
+  ;;   - if `(stop-pred step-idx tok-id piece-str)` is true, ABORTS ONLY this stream via
+  ;;     `abort-current-continuation` (zero wasted GPU steps, zero sibling impact!).
+  (let ((stag (make-continuation-prompt-tag 'idwr-actor-token-stream))
         (emitted 0)
         (nonempty 0)
         (stopped? #f)
@@ -133,8 +135,7 @@
                     (pieces-emitted  . ,emitted)
                     (nonempty-pieces . ,nonempty)
                     (pieces          . ,(reverse pieces-rev))))))))
-      (try
-        (atomic-box-set! cb-box emit-cb)
+      (parameterize ((current-delimited-piece-sink emit-cb))
         (let ((res (call-with-continuation-prompt
                      thunk
                      stag
@@ -145,9 +146,7 @@
               (pieces-emitted  . ,emitted)
               (nonempty-pieces . ,nonempty)
               (pieces          . ,(reverse pieces-rev))
-              (value           . ,res))))
-        (finally
-          (atomic-box-set! cb-box prev-cb))))))
+              (value           . ,res))))))))
 
 ;; Multi-Tenant Per-actor SRFI-226 Delimited-Control + Single-Word 60-Bit SRFI-230
 ;; Wait-Free Atomic Reasoning Stream Handler:
