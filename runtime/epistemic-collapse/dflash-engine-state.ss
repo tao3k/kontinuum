@@ -134,7 +134,8 @@
    (oov-pending-rev : :list)
    (oov-waves-since-repack : :fixnum)
    (ground-tape-cache : :t)
-   (K-fr-draft : :fixnum))
+   (K-fr-draft : :fixnum)
+   (tau16-obs-mask : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -277,7 +278,7 @@
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
-                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft))))))))
+                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

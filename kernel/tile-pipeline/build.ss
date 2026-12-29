@@ -130,6 +130,7 @@
         "features/graph-ast/kmajor-prefetch-q4k-tiles"
         "features/graph-ast/kmajor-prefetch-q6k-linear-tiles"
         "features/graph-ast/kmajor-prefetch-moe-tiles"
+        "features/graph-ast/kmajor-prefetch-moe-v16-tiles"
         "features/graph-ast/ordered-spine-fused-quant-tiles"
         "features/msl-staging/persistent-megakernel-q4gpu-ast"
         "features/msl-staging/persistent-megakernel-dual-occupancy-ast"

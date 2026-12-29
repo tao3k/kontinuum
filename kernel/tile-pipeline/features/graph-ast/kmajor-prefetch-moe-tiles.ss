@@ -28,6 +28,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q4k-tiles)
 
 (export
+  emit-q4-0-magic-kmajor-half
+  emit-q5-magic-kmajor-half
   emit-kmajor-prefetch-moe-tiles-ast)
 
 (def (%emit-moe-gu-ind-hot-kmajor-pf-w8-q4k L)
@@ -200,7 +202,7 @@
          (set! (ref ym_part (+ (* (call ulong pw) (call ulong H)) (call ulong (+ n0 c))))
                (ref sC i)))))))
 
-(def (%emit-q5-magic-kmajor-half L s0-sym s1-sym d-sym qh-sym q4-sym)
+(def (emit-q5-magic-kmajor-half L s0-sym s1-sym d-sym qh-sym q4-sym)
   (let ((pair (lambda (a b hd)
                 `(* (- ,(.call L .u32-as-f16x2
                           `(bit-or (bit-or ,a (shl ,b (u 16))) (u 1677747200)))
@@ -275,8 +277,8 @@
         ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c))
            (f32x4->f16x4 (ld-ro float4 (+ (+ moe_act (* (call ulong p_ar) (call ulong ff_e))) (+ k0 a_c))))))
         ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))
-      (splice (%emit-q5-magic-kmajor-half L 'sb0 'sb1 'd0 'qh0 'q40))
-      (splice (%emit-q5-magic-kmajor-half L 'sb2 'sb3 'd1 'qh1 'q41))
+      (splice (emit-q5-magic-kmajor-half L 'sb0 'sb1 'd0 'qh0 'q40))
+      (splice (emit-q5-magic-kmajor-half L 'sb2 'sb3 'd1 'qh1 'q41))
       (barrier)
       (decl uint kp1 (+ kp (u 1)))
       (if (< kp1 nk64)
@@ -409,7 +411,7 @@
            (if (< (+ r0 (u 1)) ff_e)
              ((set! (ref moe_act (+ ob (ul 1))) (* (call mg_act gv1 act_kind) uv1))))))))))
 
-(def (%emit-q4-0-magic-kmajor-half L s0-sym s1-sym d-sym q4-sym)
+(def (emit-q4-0-magic-kmajor-half L s0-sym s1-sym d-sym q4-sym)
   (let ((pair (lambda (a b hd)
                 `(* (- ,(.call L .u32-as-f16x2
                           `(bit-or (bit-or ,a (shl ,b (u 16))) (u 1677747200)))
@@ -489,8 +491,8 @@
            ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c))
               (f32x4->f16x4 (ld-ro float4 (+ (+ x (* (call ulong tok_ar) (call ulong H))) (+ k0 a_c))))))
            ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))))
-      (splice (%emit-q4-0-magic-kmajor-half L 'sb0 'sb1 'd0 'q40))
-      (splice (%emit-q4-0-magic-kmajor-half L 'sb2 'sb3 'd1 'q41))
+      (splice (emit-q4-0-magic-kmajor-half L 'sb0 'sb1 'd0 'q40))
+      (splice (emit-q4-0-magic-kmajor-half L 'sb2 'sb3 'd1 'q41))
       (barrier)
       (decl uint kp1 (+ kp (u 1)))
       (if (< kp1 nk64)
@@ -561,8 +563,8 @@
         ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c))
            (f32x4->f16x4 (ld-ro float4 (+ (+ moe_act (* (call ulong p_ar) (call ulong ff_e))) (+ k0 a_c))))))
         ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))
-      (splice (%emit-q4-0-magic-kmajor-half L 'sb0 'sb1 'd0 'q40))
-      (splice (%emit-q4-0-magic-kmajor-half L 'sb2 'sb3 'd1 'q41))
+      (splice (emit-q4-0-magic-kmajor-half L 'sb0 'sb1 'd0 'q40))
+      (splice (emit-q4-0-magic-kmajor-half L 'sb2 'sb3 'd1 'q41))
       (barrier)
       (decl uint kp1 (+ kp (u 1)))
       (if (< kp1 nk64)

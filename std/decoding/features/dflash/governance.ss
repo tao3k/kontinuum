@@ -472,7 +472,9 @@
       (else 16))))
 
 ;; Exact Bellman Geometric Renewal-Reward horizon transition with Jensen convexity
-;; bonus (`E[N(16)] / E[N(8)] = 1 + p^8` vs `(tau16 + c_d) / (tau8 + c_d)`):
+;; bonus (`E[N(16)] / E[N(8)] = 1 + p^8` vs `(tau16 + c_d) / (tau8 + c_d)`) and
+;; zero-prior-starvation single-wave cold-arm calibration when `tau16` has not yet
+;; been silicon-measured (`tau16-calibrated? = #f` and `emp-p >= 0.86`, `max-need-k >= 6`):
 ;; promotes `8 -> 16` once empirical acceptance `emp-p >= 0.85` makes `B=16`
 ;; renewal-reward profitable (or on sustained saturation `sat-streak >= 3`),
 ;; stays strictly at `B=8` on moderate/low acceptance (e.g. `p ~ 0.65`), and
@@ -487,7 +489,8 @@
        (tau8 : :flonum)
        (tau16 : :flonum)
        (c-draft : :flonum)
-       (max-verify-cap : :fixnum := 0)) => :fixnum
+       (max-verify-cap : :fixnum := 0)
+       (tau16-calibrated? : :boolean := #t)) => :fixnum
   (let* ((top (dec.dead-token-horizon-cap cfg-blk max-verify-cap))
          (cur (fxmin top (cond ((fx>= cur-blk 16) 16) ((fx>= cur-blk 8) 8) (else 4)))))
     (cond
@@ -507,7 +510,11 @@
            (if (or (fx>= sat-streak 3)
                    (and (fx>= obs-waves 3)
                         (fl>= p 0.85)
-                        (fl> gain (fl* 0.94 cost))))
+                        (fl> gain (fl* 0.94 cost)))
+                   (and (not tau16-calibrated?)
+                        (fx>= obs-waves 3)
+                        (fl>= p 0.86)
+                        (fx>= max-need-k 6)))
              16
              8)
            (if (and (fx<= max-need-k 8)

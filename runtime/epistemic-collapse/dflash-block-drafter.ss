@@ -307,6 +307,7 @@
   (when (and ir? cr? (not e.tau-coal-regime?))
     (set! e.tau-inram-regime? #t)
     (set! e.tau-coal-regime? #t)
+    (set! e.tau16-obs-mask 0)
     (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
       (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 #f))
       (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 #f))
@@ -354,7 +355,9 @@
       (let ((rk (resolve-tau-observation-cert-rank
                   exec-cert-rank-opt
                   (%dflash-active-cert-rank e.prog))))
-        (when (fx>= rk 0)
+        (if (fx< rk 0)
+          (when (fx>= B 9)
+            (set! e.tau16-obs-mask (fxior e.tau16-obs-mask 8)))
           (let* ((ir? (%dflash-inram-strided? e.prog))
                  (cr? (%dflash-coal-ready? e.prog))
                  (_   (%dflash-sync-tau-regime! e ir? cr?))
@@ -367,8 +370,16 @@
                         ((4)  e.tau-b4-by-cert)
                         ((8)  e.tau-b8-by-cert)
                         (else e.tau-b16-by-cert)))
-                 (r   (dflash-robust-tau-obs-ratio (f64vector-ref tv idx) r0)))
-            (dflash-cert-stratified-tau-update! tv eff r)
+                 (b16-bit (fxarithmetic-shift-left 1 idx))
+                 (first16? (and (fx= bk 16) (fx= (fxand e.tau16-obs-mask b16-bit) 0)))
+                 (r   (if first16?
+                        (flmax 1.0 (flmin 6.0 r0))
+                        (dflash-robust-tau-obs-ratio (f64vector-ref tv idx) r0))))
+            (if first16?
+              (begin
+                (f64vector-set! e.tau-b16-by-cert idx r)
+                (set! e.tau16-obs-mask (fxior e.tau16-obs-mask b16-bit)))
+              (dflash-cert-stratified-tau-update! tv eff r))
             (when (fx>= eff 2)
               (set! e.lane2-obs (fx+ e.lane2-obs 1)))
             (let-values (((m2 m4 m8 m16)
@@ -581,10 +592,19 @@
                (next-p   (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
                (t1-ms    (flmax 1.0 (entropy-tree-governor-t1-ms-ewma e.governor)))
                (c-d      (fl/ (fl+ (flmax 0.0 e.clean-diff-ms-ewma) (flmax 0.0 e.clean-ground-ms-ewma)) t1-ms))
+               (t16-bit  (let ((rk (%dflash-active-cert-rank e.prog)))
+                           (if (fx< rk 0)
+                             8
+                             (let* ((ir? (%dflash-inram-strided? e.prog))
+                                    (cr? (%dflash-coal-ready? e.prog))
+                                    (eff (dflash-unified-asymmetric-tau-lane ir? cr? rk))
+                                    (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2))))
+                               (fxarithmetic-shift-left 1 idx)))))
+               (t16-cal? (not (fx= (fxand e.tau16-obs-mask t16-bit) 0)))
                (nblk     (dflash-bellman-horizon-block-size
                            e.max-block-size e.block-size need-k nobs nsat
                            next-p (%dflash-tau-for-width e 8) (%dflash-tau-for-width e 16)
-                           c-d max-verify-cap)))
+                           c-d max-verify-cap t16-cal?)))
           (set! e.emp-p-ewma next-p)
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))
           (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 core-acc core-el core-sw))
@@ -664,6 +684,7 @@
     (let ((ir? (%dflash-inram-strided? e.prog)))
       (unless (eq? ir? e.tau-inram-regime?)
         (set! e.tau-inram-regime? ir?)
+        (set! e.tau16-obs-mask 0)
         (set! e.lane2-obs 0)
         (do ((k 0 (fx+ k 1))) ((fx>= k 3))
           (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))

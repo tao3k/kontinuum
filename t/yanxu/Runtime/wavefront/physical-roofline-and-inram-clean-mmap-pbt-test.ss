@@ -13,6 +13,8 @@
         :tao3k/kontinuum/std/decoding/features/dflash/tree-builder
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-v16-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-vm-ast)
 
@@ -142,4 +144,33 @@
       ;; Hard verify cap <= 8 is never exceeded even at p=0.99
       (check (dflash-bellman-horizon-block-size 16 8 8 6 5 0.99 1.86 2.85 0.44 8) => 8)
       ;; Sustained saturation streak >= 3 still promotes cleanly
-      (check (dflash-bellman-horizon-block-size 16 8 8 3 3 0.80 1.86 2.85 0.44 16) => 16))))
+      (check (dflash-bellman-horizon-block-size 16 8 8 3 3 0.80 1.86 2.85 0.44 16) => 16)
+      ;; Zero-prior-starvation single-wave UCB calibration probe when tau16 is uncalibrated
+      (check (dflash-bellman-horizon-block-size 16 8 6 3 0 0.88 2.01 4.45 0.35 16 #f) => 16)
+      ;; Once calibrated with a genuinely high tau16=4.45, Bellman stays/demotes strictly at B=8
+      (check (dflash-bellman-horizon-block-size 16 8 6 3 0 0.88 2.01 4.45 0.35 16 #t) => 8)
+      (check (dflash-bellman-horizon-block-size 16 16 6 4 0 0.88 2.01 4.45 0.35 16 #t) => 8)
+      ;; Uncalibrated low-acceptance prose (p=0.68) never probes B=16
+      (check (dflash-bellman-horizon-block-size 16 8 6 4 0 0.68 2.01 4.45 0.35 16 #f) => 8))
+
+    (test-case "Wide-verify v16 K-major MoE tiles and linear read-only GDN narrow kernel AST"
+      ;; Strictly disjoint [9..16] admissibility for K-major BN=32 v16 Hot-MoE
+      (check (wavefront-coal-hot-km-w8-v16-admissible? 8  2816 704) => #f)
+      (check (wavefront-coal-hot-km-w8-v16-admissible? 9  2816 704) => #t)
+      (check (wavefront-coal-hot-km-w8-v16-admissible? 16 2816 704) => #t)
+      (check (wavefront-coal-hot-km-w8-v16-admissible? 17 2816 704) => #f)
+      (check (wavefront-coal-hot-km-w8-v16-admissible? 16 2816 700) => #f)
+      ;; All 5 dual-tier K-major v16 MoE kernels emitted cleanly
+      (let* ((ast (emit-kmajor-prefetch-moe-v16-tiles-ast))
+             (txt (object->string ast)))
+        (check (length ast) => 5)
+        (check (not (not (string-contains txt "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_k"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_0"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q8_0"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_0"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q5_0"))) => #t))
+      ;; Fused read-only narrow GDN kernel supports linear-RO (is_tree_m == 0) without 2-pass fallback
+      (let* ((gast (emit-moe-gdn-decode-tiles-ast))
+             (gtxt (object->string gast)))
+        (check (not (not (string-contains gtxt "mg_gdn_recurrence_tree_narrow_b"))) => #t)
+        (check (not (not (string-contains gtxt "is_tree_m"))) => #t)))))

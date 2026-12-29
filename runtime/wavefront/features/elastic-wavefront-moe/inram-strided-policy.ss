@@ -47,6 +47,7 @@
   wavefront-coal-hot-pk-w8-bk128-bn32-admissible?
   wavefront-coal-hot-pk-w4-v16-admissible?
   wavefront-coal-hot-pk-w4-bk128-v16-admissible?
+  wavefront-coal-hot-km-w8-v16-admissible?
   wavefront-coal-hot-reg-gu-q4k-admissible?
   wavefront-coal-hot-reg-dn-q8-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
@@ -483,6 +484,15 @@
        (fx> H 0) (fx> ff-e 0)
        (fx= (fxand H 255) 0)
        (fx= (fxand ff-e 63) 0)))
+
+(def (wavefront-coal-hot-km-w8-v16-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 9) (fx<= B 16)
+       (fx> H 0) (fx> ff-e 0)
+       (fx= (fxand H 63) 0)
+       (fx= (fxand ff-e 31) 0)))
 
 ;; Pure Lean-bound Zero-SRAM, Zero-Barrier 32-Lane Register-Hoisted `B = 2..8`
 ;; Hot-MoE Admissibility Predicates (`HotMoeZeroSramRegisterHoistLaw.lean` Section 4):

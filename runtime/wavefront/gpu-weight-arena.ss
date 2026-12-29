@@ -221,7 +221,7 @@
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
    (p-glu-m8          : :fixnum) (p-glu-m16         : :fixnum)
    (p-rms-glu-m1      : :fixnum) (p-rms-glu-m8      : :fixnum) (p-rms-glu-m16     : :fixnum)
-   (p-rlm-m1          : :fixnum) (p-rlm-dk-m1       : :fixnum) (p-lm-m8           : :fixnum) (p-lm-m16          : :fixnum)
+   (p-rlm-m1          : :fixnum) (p-rlm-m4          : :fixnum) (p-lm-m8           : :fixnum) (p-lm-m16          : :fixnum)
    (p-argmax-red      : :fixnum) (p-f32-dual        : :fixnum)
    (fusion-plan       : :vector)
    (fused-rms-glu-n   : :fixnum)
@@ -468,7 +468,7 @@
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
             (%pso1 prog "mg_glu_q4gpu_m8")    (%pso1 prog "mg_glu_q4gpu_m16")
             (%pso1 prog "mg_rmsnorm_glu_q4reg_ds_m1") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m8") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m16")
-            (%pso1 prog "mg_lmhead_q4reg_m1") (%pso1 prog "mg_lmhead_q4reg_dk_m1") (%pso1 prog "mg_lmhead_q4gpu_m8") (%pso1 prog "mg_lmhead_q4gpu_m16")
+            (%pso1 prog "mg_lmhead_q4reg_m1") (%pso1 prog "mg_lmhead_q4reg_m4") (%pso1 prog "mg_lmhead_q4gpu_m8") (%pso1 prog "mg_lmhead_q4gpu_m16")
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
             fplan n-rglu n-add n-q4c n-f32c n-q4m3 n-prmsn 1)))))))
 
@@ -745,22 +745,23 @@
                                     (tape-patch-record-batch-ceil-div! col (fx+ bg0 12) 1 16)
                                     (tape-patch-record-batch-mul! col (fx+ bg0 184) 1))
                                   1))))))
-                       ;; `B=1`: `Q4GpuReg m1` (`128t` sequential beats `256t` `dk_m1` on both `avg` & `min`!);
-                       ;; `B=2..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16`!
+                       ;; `B=1`: `Q4GpuReg m1` (`128t`); `B=2..4`: `Q4GpuReg m4` (`128t`, `-31%..-38%` vs `m8`);
+                       ;; `B=5..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16` (100% dyadic-class uniform!).
                        ((fx= k +mg-op-lm-head-argmax+)
                         (let* ((bid (hash-get wmap (u32vector-ref op 9)))
-                               (use-dk1? #f)
-                               (pso (cond (use-dk1?             a.p-rlm-dk-m1)
-                                          ((and reg? (fx= B 1)) a.p-rlm-m1)
+                               (use-r4? (and reg? (fx>= B 2) (fx<= B 4) (fx>= a.p-rlm-m4 0)))
+                               (use-reg? (or (and reg? (fx= B 1)) use-r4?))
+                               (pso (cond ((and reg? (fx= B 1)) a.p-rlm-m1)
+                                          (use-r4?              a.p-rlm-m4)
                                           ((fx<= B 8)           a.p-lm-m8)
                                           ((fx<= B 64)          a.p-lm-m16)
                                           (else -1)))
                                (gy  (if (fx<= B 16) 1 (%cdiv B 16)))
-                               (bx  (if (and reg? (not use-dk1?) (fx= B 1)) 128 256)))
+                               (bx  (if use-reg? 128 256)))
                           (if (not (and bid (fx>= pso 0) (fx>= a.p-argmax-red 0)))
                             (chain i op B emit-tg! rem)
                             (let* ((V (u32vector-ref op 25)) (K (u32vector-ref op 26)) (f0 (u32vector-ref op 33))
-                                   (nb (if (and reg? (fx= B 1)) (%cdiv V 32) (%cdiv V 64)))
+                                   (nb (if use-reg? (%cdiv V 32) (%cdiv V 64)))
                                    (b0 (u32vector-ref op 1)) (b2 (u32vector-ref op 3))
                                    (b3 (u32vector-ref op 4)) (b4 (u32vector-ref op 5)) (b5 (u32vector-ref op 6))
                                    (bl1 (emit-tg! pso nb gy 1 bx 1 1
