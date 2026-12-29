@@ -247,8 +247,4 @@
                          1 (fxmax 256 wb) (if adm? (fxmax 0 (fx- db wb)) 0) meta))))))
 
         (else
-         (if (memq mode '(weave-spec-tree-wave-lower weave-spec-forest-risk-govern))
-           (execute-http-weave-spec-forest-risk-ingress! mode pl meta)
-           (begin
-             (hash-put! meta "ingress_mode" "unsupported")
-             (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))))
+         (execute-http-weave-spec-forest-risk-ingress! mode pl meta))))))

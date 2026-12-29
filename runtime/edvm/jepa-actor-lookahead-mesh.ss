@@ -5,23 +5,16 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/edvm/jepa-actor-lookahead-mesh
 ;;; Module:    Runtime.Edvm (Direct Unidirectional Consumer of `Runtime.Jepa`)
 ;;;
-;;; Multi-Core `N:M` Actor JEPA-Quotient Epistemic Wave Mesh & Proactive `H-JEPA`
-;;; `Plane-0` Sparse-MoE Lookahead Residency (< 400 LOC, zero `bridge`, zero C/FFI).
-
-(import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .get .mix .call force-object)
-        (only-in :clan/poo/object/slot-observation without-observation)
-        (only-in :clan/poo/mop .defmethod prototype)
+;;; Multi-Core `N:M` Actor JEPA-Quotient Epistemic Wave Mesh & Proactive `H-JEPA` `Plane-0` Residency (< 400 LOC).
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@ .get .mix .call force-object)
+        (only-in :clan/poo/object/slot-observation without-observation) (only-in :clan/poo/mop .defmethod prototype)
         :tao3k/kontinuum/std/contracts/protocols
-        (only-in :tao3k/kontinuum/std/contracts/shannon-channel
-                 ShannonSourceChannelContractMixin. shannon-source-channel-contract-valid?)
+        (only-in :tao3k/kontinuum/std/contracts/shannon-channel ShannonSourceChannelContractMixin. shannon-source-channel-contract-valid?)
         (only-in :tao3k/kontinuum/std/contracts/thermodynamic-hierarchy ThermodynamicContinuumMixin.)
         (only-in :tao3k/kontinuum/std/contracts/epistemic-federation-envelope EpistemicEnvelopeContractMixin.)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
-                 host-thread-spawn/name host-thread-join! host-thread-yield!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-spawn/name host-thread-join! host-thread-yield!)
         :tao3k/kontinuum/std/ops/control-ops :tao3k/kontinuum/std/lease/emmu-slab-arena
-        (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
-                 si-plasticity-bank-epoch l0-morphism-tlb-lookup-and-run)
+        (only-in :tao3k/kontinuum/std/algorithms/si-plasticity-morphism si-plasticity-bank-epoch l0-morphism-tlb-lookup-and-run)
         (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table sgpt-page-table-rectification-epoch)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/jepa/types :tao3k/kontinuum/runtime/jepa/quotient-manifold
@@ -63,20 +56,15 @@
         causal-dred-zero-zombie-moe-unload))))
 
 (force-object EdvmJepaActorLookaheadMeshProto.)
-
 (def default-jepa-actor-mesh-telemetry-sink
-  (make-still-telemetry-sink
-    8 '(jmesh-tasks-completed jmesh-quotient-leaders jmesh-quotient-followers
-        jmesh-l0-short-circuits jmesh-dred-revoked-fallbacks jmesh-hjepa-moe-reloads
-        jmesh-stale-l0-faults jmesh-dma-double-frees)))
-
+  (make-still-telemetry-sink 8 '(jmesh-tasks-completed jmesh-quotient-leaders jmesh-quotient-followers
+                                 jmesh-l0-short-circuits jmesh-dred-revoked-fallbacks jmesh-hjepa-moe-reloads
+                                 jmesh-stale-l0-faults jmesh-dma-double-frees)))
 (def (%jmesh-tel! (slot : :fixnum) (delta : :fixnum := 1)) => :void
   (when (and (fx>= slot 0) (fx< slot 8) (fx> delta 0))
     (telemetry-sink-record-slot! default-jepa-actor-mesh-telemetry-sink slot delta)) (void))
-
 (def (%jmesh-tel-ref (slot : :fixnum)) => :fixnum
   (let-values (((_c s _mx _lv) (telemetry-sink-read-slot default-jepa-actor-mesh-telemetry-sink slot))) s))
-
 (def (reset-jepa-actor-mesh-metrics!) => :void
   (telemetry-sink-reset! default-jepa-actor-mesh-telemetry-sink) (void))
 
@@ -157,6 +145,14 @@
          (mq-cfg (make-micro-quantum-config
                    (:- (.@ proto quantum-cap-us) :fixnum) (:- (.@ proto srfi226-switch-us) :fixnum)
                    (:- (.@ proto heavy-copy-switch-us) :fixnum) (:- (.@ proto interactive-slo-cap-us) :fixnum)))
+         (base-sbox (.get m state-box))
+         (lane-views (let ((v (make-vector (fx* n-lanes 2) #f)))
+                       (let lv ((k 0))
+                         (when (fx< k (fx* n-lanes 2))
+                           (let ((mv (.mix (.o state-box: (hash-copy base-sbox)) m)))
+                             (.get mv state-box) (vector-set! v k mv))
+                           (lv (fx+ k 1))))
+                       v))
          (arenas-v (make-vector m-cnt #f)) (seqs-v (make-vector m-cnt #f)) (pos-v (make-vector m-cnt 0))
          (hbufs-v (make-vector m-cnt #f)) (zlat-v (make-vector m-cnt #f)) (tx-slots (make-vector m-cnt #f))
          (oestm-ok-v (make-vector m-cnt #f)) (pwait-v (make-vector m-cnt 0)) (pcopy-v (make-vector m-cnt 0))
@@ -184,7 +180,7 @@
                 (host-thread-spawn/name
                   (string->symbol (string-append "edvm-jepa-probe-lane-" (number->string lid)))
                   (lambda ()
-                    (let ((m-view (.mix (.o state-box: (hash-copy (.get m state-box))) m)))
+                    (let ((m-view (vector-ref lane-views lid)))
                       (let lp1 ()
                         (let ((idx (atomic-fxbox-fetch-add! cur-w1 1 (memory-order acquire-release))))
                           (when (fx< idx m-cnt)
@@ -266,7 +262,7 @@
                     (host-thread-spawn/name
                       (string->symbol (string-append "edvm-jepa-trunk-lane-" (number->string lid)))
                       (lambda ()
-                        (let ((m-view (.mix (.o state-box: (hash-copy (.get m state-box))) m)))
+                        (let ((m-view (vector-ref lane-views (fx+ n-lanes lid))))
                           (let lp2 ()
                             (let ((idx (atomic-fxbox-fetch-add! cur-w2 1 (memory-order acquire-release))))
                               (when (fx< idx m-cnt)
@@ -284,7 +280,11 @@
                                             (let ((qid (:- (vector-ref qclass-v idx) :fixnum))
                                                   (dslot (%acquire-dma-slot! dma-pool)))
                                               (with-cleanup
-                                                (lambda () (unless (linear-dma-release-slot! dma-pool dslot) (%jmesh-tel! 7 1)))
+                                                (lambda ()
+                                                  (let ((dbox (%jmesh-sf-cell-done-box (:- cell %jmesh-sf-cell))))
+                                                    (unless (atomic-box-ref dbox (memory-order acquire))
+                                                      (atomic-box-set! dbox (vector 0 (make-f32vector vsz 0.0) 0) (memory-order release))))
+                                                  (unless (linear-dma-release-slot! dma-pool dslot) (%jmesh-tel! 7 1)))
                                                 (lambda ()
                                                   (let* ((sq (:- (vector-ref seqs-v idx) emmu-seq))
                                                          (p (:- (vector-ref pos-v idx) :fixnum))

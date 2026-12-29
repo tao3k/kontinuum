@@ -38,7 +38,8 @@
         "./cxl-ub-chained-dma-failover-crucible.ss"
         "./vocab-centroid-tri-fabric-crucible.ss"
         "./wavefront-fabric-orchestrator-crucible.ss"
-        "./spec-tree-risk-governor-crucible.ss")
+        "./spec-tree-risk-governor-crucible.ss"
+        "./superblock-compound-autotuner-crucible.ss")
 
 (export run-all-live-neural-crucibles)
 
@@ -90,7 +91,8 @@
                  ((cx-r-ok? cx-r-g bf-r-ok? bf-r-g) (run-live-cxl-ub-chained-dma-and-bucket3-failover-crucible))
                  ((vc-r-ok? vc-r-g tf-r-ok? tf-r-g) (run-live-vocab-centroid-epilogue-and-tri-fabric-crucible))
                  ((wl-r-ok? wl-r-g wo-r-ok? wo-r-g) (run-live-wavefront-lowering-and-fabric-orchestrator-crucible))
-                 ((sw-r-ok? sw-r-g sf-r-ok? sf-r-g) (run-live-spec-tree-wave-and-risk-governor-crucible)))
+                 ((sw-r-ok? sw-r-g sf-r-ok? sf-r-g) (run-live-spec-tree-wave-and-risk-governor-crucible))
+                 ((sb-r-ok? sb-r-g ca-r-ok? ca-r-g) (run-live-superblock-tape-and-compound-autotuner-crucible)))
       (%put-pairs! res
         `((ntsp-ok? . ,n-ok?) (hbcg-ok? . ,h-ok?) (csg-ok? . ,c-sp-ok?) (csg-gain . ,c-sp-g)
           (mesh-ok? . ,a-m-ok?) (mesh-gain . ,a-m-g) (jepa-ok? . ,j-ok?) (jepa-gain . ,j-g)
@@ -118,7 +120,8 @@
           (cxl-ok? . ,cx-r-ok?) (cxl-gain . ,cx-r-g) (b3f-ok? . ,bf-r-ok?) (b3f-gain . ,bf-r-g)
           (vce-ok? . ,vc-r-ok?) (vce-gain . ,vc-r-g) (tfs-ok? . ,tf-r-ok?) (tfs-gain . ,tf-r-g)
           (wfl-ok? . ,wl-r-ok?) (wfl-gain . ,wl-r-g) (wfo-ok? . ,wo-r-ok?) (wfo-gain . ,wo-r-g)
-          (stw-ok? . ,sw-r-ok?) (stw-gain . ,sw-r-g) (sfr-ok? . ,sf-r-ok?) (sfr-gain . ,sf-r-g)))
+          (stw-ok? . ,sw-r-ok?) (stw-gain . ,sw-r-g) (sfr-ok? . ,sf-r-ok?) (sfr-gain . ,sf-r-g)
+          (stb-ok? . ,sb-r-ok?) (stb-gain . ,sb-r-g) (csa-ok? . ,ca-r-ok?) (csa-gain . ,ca-r-g)))
       (hash-put! res 'all-ok?
         (and (hash-ref res 'cfms-ok? #f) (hash-ref res 'sm-ok? #f)
              n-ok? h-ok? c-sp-ok? a-m-ok? j-ok? j-mh? j-cf? d-ok? sa-ok? fr-ok?
@@ -127,5 +130,5 @@
              pa-r-ok? mft-r-ok? qs-ok? hf-ok? tcc-r-ok? cpr-r-ok? vpa-r-ok? ssm-c-ok?
              ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
              cb-r-ok? cp-r-ok? kb-r-ok? fc-r-ok? cx-r-ok? bf-r-ok? vc-r-ok? tf-r-ok?
-             wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok?))
+             wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok?))
       res)))

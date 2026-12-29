@@ -1,0 +1,71 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Byzantine Federation and Cross-Silicon Shannon Source-Channel Study Registry
+;;; (`dev/paper/studies-federation.ss`, decoupled from `studies.ss`, `< 150 LOC`).
+
+(import "./study-dsl.ss")
+
+(export federation-ideas)
+
+(def federation-ideas
+  (list
+    (edvm-study
+      'edvm-byzantine-federation-and-shannon-channel
+      "Open-Extensible Two-Sort Byzantine Federation and Cross-Silicon Shannon Source-Channel Law"
+      "https://arxiv.org/abs/2611.12062"
+      "dev/paper/edvm-byzantine-federation-and-shannon-channel.org"
+      "How can heterogeneous SSM, GQA, and MLA-MoE models across Apple TB5, Linux RoCEv2, and Ascend HIXL collaborate in linear 2M codecs and break below degenerate G_Shannon=1 Roofline energy/cost without O(M^2) KV translation drift, risk laundering, or honest cross-silicon slashing?"
+      "See dev/paper/edvm-byzantine-federation-and-shannon-channel.org. Shannon source-channel coding (G_Shannon > 1) strictly breaks below 100%-utilized degenerate Roofline channel cost across Apple UMA/TB5, NVIDIA SM/RoCEv2, and Ascend UB/HIXL while the 64-byte MAC-authenticated Two-Sort wire protocol over the 32 MiB 4-bucket staging ring scales linearly (2M < M(M-1) for M >= 4), mounts Tier-0 ASCENT + LeanPoo-attested E_univ Lemma Cartridges at 0 GPU waves, quarantines honest [-2*eps_hw, 2*eps_hw] cross-silicon ties at 0 false slashes, and couples Router.epistemic-fabric-scheduler TB5 <= 10-QP idempotent overflow deflection with Kernel.bitplane-dma +vocab-centroid-epilogue."
+      "Bind Router.epistemic-fabric-scheduler directly onto multi-host Apple TB5 librdma, Linux RoCEv2 libibverbs, and Ascend HIXL NIC queues."
+      (list
+        (sysml-contract
+          "compiler/structural-context/heterogeneous-epistemic-federation-and-cartridge-protocol"
+          "requirement <'REQ-RFC-0019-1'> TwoSortEpistemicWireEnvelopeAlgebraReq"
+          "requirement <'REQ-RFC-0019-2'> ZeroTrustTwoTierByzantineAdmissionAndTakeoverReq"
+          "calc def FederationEnvelopeAdmitted")
+        (sysml-contract
+          "compiler/structural-context/edvm-vocab-centroid-epilogue-and-tri-fabric-scheduler"
+          "requirement <'REQ-EDVM-50'> RouterTriFabricTb5OverflowAndHonestTieQuarantineReq"
+          "calc def VocabCentroidEpilogueAndTriFabricAdmitted"))
+      (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
+            "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler")
+      (list
+        (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
+          "shannon_source_channel_subsumes_degenerate_roofline"
+          "roofline_optimal_dense_engine_energy_per_info_bit_refuted"
+          "asymmetric_vector_vs_matrix_phase_transition_optimal"
+          "interval_colored_pingpong_superwave_zero_interstage_hbm")
+        (lean-proof "BeyondTransformerEdvm/CrossArchFederationAndSelfEvolution"
+          "cross_arch_two_tier_router_hidden_dim_invariant_and_vocab_safe"
+          "multihop_tropical_risk_monotone_and_non_laundering")
+        (lean-proof "BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign"
+          "honest_cross_silicon_peer_never_falsely_slashed"
+          "staked_epistemic_mechanism_strictly_incentive_compatible")
+        (lean-proof "BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption"
+          "two_sort_epistemic_hub_strictly_dominates_pairwise_kv_translation_adapters"
+          "pairwise_hybrid_kv_translation_linear_scaling_refuted")
+        (lean-proof "BeyondTransformerEdvm/TwoSidedNeuralSpacetimeAndHeterogeneousCartridgeLaw"
+          "e_univ_cartridge_cross_arch_admissible_where_e_iso_fails_closed"
+          "oestm_dred_premise_retraction_immediately_revokes_graduated_l0_cartridge"
+          "spacetime_cartridge_selective_recertification")
+        (lean-proof "BeyondTransformerEdvm/VocabCentroidEpilogueAndTriFabricSchedulerLaw"
+          "tfs1_tb5_overflow_conservation_2m_scaling_and_honest_tie_zero_false_slashes"
+          "tfs_f1_naive_tie_slashing_of_honest_cross_silicon_peer_refuted"
+          "vce_tfs4_selective_recertification_discharges_one_of_five"))
+      (list
+        (quint-model "beyond_transformer_frontier_falsification_spec"
+          "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
+        (quint-model "beyond_transformer_vocab_centroid_tri_fabric_spec"
+          "positiveBeyondTransformerVocabCentroidTriFabricLifecycleTest"))
+      (list
+        (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
+        (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main"))
+      "8" #t
+      ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
+       "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"
+       "runtime/edvm/federation.ss" "runtime/edvm/cartridge-graduation.ss"
+       "router/epistemic-fabric-scheduler/objects.ss"
+       "server/http-plane/weave-epistemic-fabric-epilogue-ingress.ss"]
+      ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

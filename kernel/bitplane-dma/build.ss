@@ -29,4 +29,7 @@
         "features/wavefront-epilogue-lowering/interface"
         "features/spec-tree-wave-lowering/types"
         "features/spec-tree-wave-lowering/objects"
-        "features/spec-tree-wave-lowering/interface")))
+        "features/spec-tree-wave-lowering/interface"
+        "features/superblock-tape-bridge/types"
+        "features/superblock-tape-bridge/objects"
+        "features/superblock-tape-bridge/interface")))

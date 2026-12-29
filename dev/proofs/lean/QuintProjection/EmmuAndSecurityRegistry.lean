@@ -43,6 +43,7 @@ import QuintProjection.BeyondTransformerSuperblockCommandCoalescingSpec
 import QuintProjection.BeyondTransformerVocabCentroidTriFabricSpec
 import QuintProjection.BeyondTransformerWavefrontFabricOrchestratorSpec
 import QuintProjection.BeyondTransformerSpecTreeRiskGovernorSpec
+import QuintProjection.BeyondTransformerSuperblockCompoundAutotunerSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -238,6 +239,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_spec_tree_risk_governor_spec.qnt"
       "beyond_transformer_spec_tree_risk_governor_positive"
-      (fun _ => BeyondTransformerSpecTreeRiskGovernor.artifact) ]
+      (fun _ => BeyondTransformerSpecTreeRiskGovernor.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_superblock_compound_autotuner_spec.qnt"
+      "beyond_transformer_superblock_compound_autotuner_positive"
+      (fun _ => BeyondTransformerSuperblockCompoundAutotuner.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

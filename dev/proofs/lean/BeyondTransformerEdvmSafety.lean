@@ -88,6 +88,7 @@ import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 import BeyondTransformerEdvm.WavefrontLoweringAndFabricOrchestratorLaw
 import BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
 import BeyondTransformerEdvm.SpecTreeWaveAndRiskGovernorLaw
+import BeyondTransformerEdvm.SuperblockTapeAndCompoundAutotunerLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
