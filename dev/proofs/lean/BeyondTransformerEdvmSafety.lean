@@ -102,6 +102,7 @@ import BeyondTransformerEdvm.YuanxuFourModuleServerAndFeatureLatticeSoundness
 import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 import BeyondTransformerEdvm.CudaWholeModelCeilingAndSpecPrefillLaw
+import BeyondTransformerEdvm.CudaAutonomousSpecVceAndPrefixReuseLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

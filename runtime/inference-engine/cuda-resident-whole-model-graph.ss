@@ -26,7 +26,7 @@
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-fused-ops-ast
                  render-cuda-whole-model-fused-ops-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce-exact-lmhead-ast
-                 render-cuda-vce-exact-lmhead-source)
+                 render-cuda-vce-exact-lmhead-source vce-conformal-z-from-tau)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-alloc-buf! blind-gpu-dev-write-buf! blind-gpu-dev-read-buf!
                  blind-gpu-dev-copy-buf! blind-gpu-dev-bind-file-range!
@@ -83,7 +83,9 @@
                                       max-seq: (max-seq : :fixnum := 256)
                                       load-vocab?: (load-vocab? : :boolean := #t)
                                       graph-slot: (gslot : :fixnum := 0)
-                                      use-vce?: (use-vce? : :boolean := #f))
+                                      use-vce?: (use-vce? : :boolean := #f)
+                                      vce-tau-mnats: (vce-tau : :fixnum := 0)
+                                      vce-max-surv: (vce-cap : :fixnum := 16384))
   => cuda-whole-model-engine
   (let* ((idx   (cuda-gguf-open-index path load-vocab?))
          (meta  (cuda-gguf-index-meta idx))
@@ -278,46 +280,51 @@
                    (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 b-q8) (list 2 b-shg) (list 3 b-x))
                    (list (list 4 (u32s->u8v-le (list H sffn 1 0))))))
           (lp (fx+ l 1))))
-      ;; Final Fused Output RMSNorm -> F32 H (for VCE-1) + Q8_1 (for Q6_K)
+      ;; Final Fused Output RMSNorm -> Q8_1 (for Q6_K and VCE-2 dp4a!)
       (emit! p-rmsq8 1 1 256 1 (list (list 0 b-x) (list 1 b-onorm) (list 2 b-h) (list 3 b-q8))
-             (list (list 4 (u32s->u8v-le (list H (if use-vce? 1 0) 1 eps-u)))))
+             (list (list 4 (u32s->u8v-le (list H 0 1 eps-u)))))
       (if use-vce?
         (let* ((p-vbld (blind-gpu-dev-resolve-pso! dev 4 "kont_cuda_vce_build_q2msb_f32" 0 0 0 0))
                (p-vscr (blind-gpu-dev-resolve-pso! dev 4 "kont_cuda_vce_screen_q2msb_f32" 0 0 0 0))
                (p-vsed (blind-gpu-dev-resolve-pso! dev 4 "kont_cuda_vce_seed_exact_q6k_f32" 0 0 0 0))
                (p-vcmp (blind-gpu-dev-resolve-pso! dev 4 "kont_cuda_vce_compact_survivors_f32" 0 0 0 0))
                (p-vver (blind-gpu-dev-resolve-pso! dev 4 "kont_cuda_vce_verify_survivors_q6k_f32" 0 0 0 0))
-               (b-wmsb (alloc (* V (fxquotient H 64) 20)))
+               (nb64   (fxquotient H 64))
+               (b-wcod (alloc (* V nb64 16)))
+               (b-wsc  (alloc (* V nb64 4)))
                (b-rmsb (alloc (* V 4)))
                (b-sdv  (alloc (* (fxquotient (+ V 3) 4) 4)))
                (b-sdi  (alloc (* (fxquotient (+ V 3) 4) 4)))
                (b-glb  (alloc 16))
-               (b-sid  (alloc (* V 4)))
+               (b-sid  (alloc (* (if (fx> vce-cap 0) (min V vce-cap) V) 4)))
                (b-sn   (alloc 16))
                (bt     (make-u8vector 256 0))
-               (gd-u   (%f32->u32 1.0005)))
-          (set! vce-bufs (list b-wmsb b-rmsb b-sdv b-sdi b-glb b-sid b-sn))
+               (gd-u   (%f32->u32 1.0005))
+               (cz-u   (%f32->u32 (vce-conformal-z-from-tau V vce-tau)))
+               (vp-imm (u32s->u8v-le (list V H 256 vce-cap gd-u cz-u))))
+          (set! vce-bufs (list b-wcod b-wsc b-rmsb b-sdv b-sdi b-glb b-sid b-sn))
           (set! b-vsurv b-sn)
-          ;; One-time GPU build of exact 2-Bit MSB bitplane & residual L2 norms (`< 35 ms`)
+          ;; One-time GPU build of `128-bit uint4` `dp4a`-ready `Wcode`, `Wsc` & exact `Rmsb`
           (pack-gpu-dispatch-256b! bt 0 0 p-vbld (fxquotient (+ V 3) 4) 1 1 32 4 1
-            (list (list 0 b-outw) (list 1 b-wmsb) (list 2 b-rmsb))
-            (list (list 3 (u32s->u8v-le (list V H 256 gd-u)))))
+            (list (list 0 b-outw) (list 1 b-wcod) (list 2 b-wsc) (list 3 b-rmsb))
+            (list (list 4 vp-imm)))
           (let ((tk (blind-gpu-dev-submit-tape! dev bt 1)))
             (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0))
-              (error "cuda-whole-model: VCE-1 Q2MSB GPU build failed" tk))
+              (error "cuda-whole-model: VCE-2 Q2U4 GPU build failed" tk))
             (blind-gpu-dev-release-tickets! dev))
           (emit! p-vscr (fxquotient (+ V 3) 4) 1 32 4
-                 (list (list 0 b-wmsb) (list 1 b-rmsb) (list 2 b-h) (list 3 b-logits) (list 4 b-sdv) (list 5 b-sdi))
-                 (list (list 6 (u32s->u8v-le (list V H 256 gd-u)))))
+                 (list (list 0 b-wcod) (list 1 b-wsc) (list 2 b-rmsb) (list 3 b-q8)
+                       (list 4 b-logits) (list 5 b-sdv) (list 6 b-sdi))
+                 (list (list 7 vp-imm)))
           (emit! p-vsed 1 1 32 1
                  (list (list 0 b-outw) (list 1 b-q8) (list 2 b-sdv) (list 3 b-sdi) (list 4 b-glb) (list 5 b-sn) (list 6 b-otok))
-                 (list (list 7 (u32s->u8v-le (list V H 256 gd-u)))))
+                 (list (list 7 vp-imm)))
           (emit! p-vcmp 256 1 256 1
-                 (list (list 0 b-logits) (list 1 b-glb) (list 2 b-sid) (list 3 b-sn))
-                 (list (list 4 (u32s->u8v-le (list V H 256 gd-u)))))
+                 (list (list 0 b-logits) (list 1 b-glb) (list 2 b-otok) (list 3 b-sid) (list 4 b-sn))
+                 (list (list 5 vp-imm)))
           (emit! p-vver 256 1 32 4
                  (list (list 0 b-outw) (list 1 b-q8) (list 2 b-sid) (list 3 b-sn) (list 4 b-bval) (list 5 b-bidx))
-                 (list (list 6 (u32s->u8v-le (list V H 256 gd-u)))))
+                 (list (list 6 vp-imm)))
           (emit! p-am2 1 1 256 1 (list (list 0 b-bval) (list 1 b-bidx) (list 2 b-otok) (list 3 b-oval))
                  (list (list 4 (u32s->u8v-le (list V 256))))))
         (begin

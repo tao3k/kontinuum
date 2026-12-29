@@ -45,13 +45,18 @@
         (sysml-contract
           "compiler/structural-context/edvm-cuda-35b-ceiling-and-spec-prefill"
           "requirement <'REQ-EDVM-65'> CudaWholeModelCeilingSaturationReq"
-          "requirement <'REQ-EDVM-66'> CudaWholeModelSpecBreakthroughAndTcPrefillReq"))
+          "requirement <'REQ-EDVM-66'> CudaWholeModelSpecBreakthroughAndTcPrefillReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-autonomous-spec-vce-and-prefix-reuse"
+          "requirement <'REQ-EDVM-67'> CudaConformalVce2AndAutonomousSpecReq"
+          "requirement <'REQ-EDVM-68'> CudaMultiturnPrefixReuseAndAdaptivePrefillReq"))
       (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
             "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler"
             "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe"
             "KontinuumEdvmCudaHardwareCeilingAndShannonBreakthrough"
             "KontinuumEdvmCudaTensorCoreOoppAndWholeModelGraph"
-            "KontinuumEdvmCudaWholeModelCeilingAndSpecPrefill")
+            "KontinuumEdvmCudaWholeModelCeilingAndSpecPrefill"
+            "KontinuumEdvmCudaAutonomousSpecVceAndPrefixReuse")
       (list
         (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
           "shannon_source_channel_subsumes_degenerate_roofline"
@@ -98,7 +103,13 @@
           "wcs2_and_wcs3_spec_wave_shatters_dram_wall_and_tc_oopp_prefill_dominates"
           "wcs_f1a_single_token_decode_trapped_at_dram_wall"
           "wcs_f1b_naive_single_token_and_corrupt_rollback_refuted"
-          "wcs4_selective_recertification_discharges_one_of_five"))
+          "wcs4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaAutonomousSpecVceAndPrefixReuseLaw"
+          "asv_f1a_isotropic_high_dim_cauchy_schwarz_barrier"
+          "asv1_conformal_vce2_prunes_and_exact_fails_closed"
+          "asv2_and_asv3_autonomous_spec_and_prefix_reuse_shatter_walls"
+          "asv_f1b_stale_prefix_and_oracle_peeking_refuted"
+          "asv4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_frontier_falsification_spec"
           "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
@@ -111,14 +122,17 @@
         (quint-model "beyond_transformer_cuda_tensorcore_oopp_spec"
           "positiveBeyondTransformerCudaTensorCoreOoppLifecycleTest")
         (quint-model "beyond_transformer_cuda_whole_model_spec_spec"
-          "positiveBeyondTransformerCudaWholeModelSpecLifecycleTest"))
+          "positiveBeyondTransformerCudaWholeModelSpecLifecycleTest")
+        (quint-model "beyond_transformer_cuda_autonomous_spec_prefix_spec"
+          "positiveBeyondTransformerCudaAutonomousSpecPrefixLifecycleTest"))
       (list
         (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
         (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main")
         (cbmc-harness "cuda-blind-tape-shannon-probe-c11" "int main")
         (cbmc-harness "cuda-ceiling-shannon-breakthrough-c11" "int main")
         (cbmc-harness "cuda-tensorcore-oopp-whole-model-graph-c11" "int main")
-        (cbmc-harness "cuda-whole-model-ceiling-spec-prefill-c11" "int main"))
+        (cbmc-harness "cuda-whole-model-ceiling-spec-prefill-c11" "int main")
+        (cbmc-harness "cuda-autonomous-spec-vce-prefix-c11" "int main"))
       "8" #t
       ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"

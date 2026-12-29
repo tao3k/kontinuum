@@ -36,6 +36,8 @@
         "cuda-gguf-reader"
         "cuda-resident-whole-model-graph"
         "cuda-whole-model-spec-prefill-engine"
+        "cuda-autonomous-spec-drafter"
+        "cuda-multiturn-prefix-and-adaptive-prefill"
         "execution-engine-protos"
         "block-isolated-kv-attention"
         "virtual-prefix-cot-align"

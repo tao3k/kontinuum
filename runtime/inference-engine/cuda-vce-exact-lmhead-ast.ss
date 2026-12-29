@@ -2,14 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Hygienic Pure-Scheme GPU-DSL AST Synthesizer for Live `VCE-1` Exact `0-ULP`
-;;; Seeded Progressive Bitplane LM-Head (`Q6_K` `output.weight` -> 2-Bit MSB
-;;; Bitplane Envelope + Exact Outward Residual Norm + Top-1 Exact `Q6_K` Seed
-;;; + Dynamic Compaction + `CUgraph`-Compatible Persistent Exact `Q6_K` Verify)
+;;; Hygienic Pure-Scheme GPU-DSL AST Synthesizer for Live `VCE-2` Progressive
+;;; Bitplane LM-Head (`128-bit uint4` Coalesced `2-Bit` `Q2_U4` + Hardware
+;;; `__dp4a` Screening Against `Q8_1` Activations + Exact Outward Residual Norm
+;;; + Conformal Gaussian Risk Bound vs Exact Unconditional Cauchy-Schwarz Bound
+;;; + In-Kernel High-Dimensional Concentration Barrier Fail-Closed Guard)
 ;;; (`runtime/inference-engine/cuda-vce-exact-lmhead-ast.ss`).
-;;;
-;;; Guarantees mathematical `0-ULP` bit-for-bit identical argmax to scanning
-;;; 100% of `V` `Q6_K` rows (`UB_v = dot_msb(v) + R_msb[v] * ||x||_2 < L* => pruned`).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
@@ -17,21 +15,55 @@
         :tao3k/kontinuum/compiler/abi/c-ast)
 
 (export build-cuda-vce-exact-lmhead-cst
-        render-cuda-vce-exact-lmhead-source)
+        render-cuda-vce-exact-lmhead-source
+        vce-conformal-z-from-tau
+        vce-concentration-barrier-exceeded?)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+;; Dynamically derive conformal Gaussian tail multiplier `z` from `(V, tau-mnats)`.
+;; `tau-mnats <= 0` (`exact-lossless?`): returns `0.0` -> unconditional Cauchy-Schwarz `0-ULP`.
+(def (vce-conformal-z-from-tau (V : :fixnum) (tau-mnats : :fixnum)) => :flonum
+  (if (or (fx<= tau-mnats 0) (fx<= V 1))
+    0.0
+    (let* ((tau-nats (/ (exact->inexact tau-mnats) 1000.0))
+           ;; Tail risk budget `delta = min(1e-3, 1e-4 / (1 + tau_nats))` -> `z = sqrt(2 ln(V / delta))`
+           (delta    (min 1.0e-3 (/ 1.0e-4 (+ 1.0 (* 4.0 tau-nats)))))
+           (ratio    (/ (exact->inexact V) delta)))
+      (* 1.5 (sqrt (* 2.0 (log ratio)))))))
+
+;; High-Dimensional Concentration Barrier test (empirical + formal law):
+;; In `exact` mode (`conf-z == 0`), if `R_med * ||x||_2 >= margin`, worst-case Cauchy-Schwarz
+;; cannot prune isotropic rows (`sqrt(H)` barrier) -> fail closed cleanly without double scan.
+(def (vce-concentration-barrier-exceeded? (r-med : :flonum) (x-norm : :flonum)
+                                          (H : :fixnum) (logit-margin : :flonum)
+                                          (conf-z : :flonum)) => :boolean
+  (let* ((eff-rad (if (> conf-z 0.0)
+                    (/ (* r-med x-norm conf-z) (sqrt (exact->inexact (max 1 H))))
+                    (* r-med x-norm))))
+    (>= eff-rad logit-margin)))
 
 (def (%wsum sym) => :list
   (let ((v (c-ident sym)))
     (map (lambda (d) (gpu-dsl-stmt #t (set! ,v (fadd-rn ,v (warp-shfl-down ,v (u ,d))))))
          '(16 8 4 2 1))))
 
+(def (%emit-q2-dp4a-4 acc-sym w-sym qbase-sym off0) => :list
+  (let ((acc (c-ident acc-sym)) (w (c-ident w-sym)) (qb (c-ident qbase-sym)))
+    (map (lambda (k)
+           (let ((sh (fx* k 2)) (idx (fx+ off0 k)))
+             (gpu-dsl-stmt #t
+               (set! ,acc (call __dp4a (cast int (bit-and (shr ,w (u ,sh)) (u 50529027)))
+                                (ref qsh (+ ,qb (u ,idx))) ,acc)))))
+         '(0 1 2 3))))
+
 (def (build-cuda-vce-exact-lmhead-cst)
   (let ((cst
           (gpu-dsl-unit portable #t
-            ;; Each 64-elem block of `W_msb` = 20 bytes (`5 uint32s`: 4 u32 packed 2-bit codes + 1 f32 scale)
-            ;; `H = 2048` -> `32` blocks/row = `160 uint32s = 640 B/row` (`V=248320 -> 151.6 MiB`).
-            (struct VceLmP (uint V) (uint H) (uint n_blks) (float guard))
+            ;; `Wcode`: `V * (H/64)` `uint4`s (`16 B / 64 elems`, `128-bit` coalesced warp loads!)
+            ;; `Wsc`:   `V * (H/64)` `float`s (`4 B / 64 elems`, exact F32 Lloyd-Max scale)
+            ;; `Rmsb`:  `V` `float`s (exact unscaled residual L2 norm `||w_v - w_hat_v||_2`)
+            (struct VceLmP (uint V) (uint H) (uint n_blks) (uint max_surv_cap) (float guard) (float conf_z))
 
             (inline-fn uint kont_v_u8 (((const uint*) w) (uint bo))
               (return (bit-and (shr (ref w (shr bo (u 2))) (shl (bit-and bo (u 3)) (u 3))) (u 255))))
@@ -97,23 +129,22 @@
               ,@(%wsum 'a0)
               (return (warp-bcast a0 (u 0))))
 
-            ;; 1. One-Time GPU Builder: Packs 2-Bit MSB Bitplane `W_msb` + Exact Residual Norm `R_msb[V]`
-            ;;    `grid = (ceil(V/4), 1)`, `block = (32, 4)` (1 warp per vocab row)
+            ;; 1. One-Time GPU Builder: Packs `dp4a`-interleaved `128-bit uint4` `Wcode` + `Wsc` + exact `Rmsb[V]`
+            ;;    `grid = (ceil(V/4), 1)`, `block = (32, 4)`
             (kernel kont_cuda_vce_build_q2msb_f32
-              (((device const uchar*) Wq    (buffer 0))
-               ((device uint*)        Wmsb  (buffer 1))
-               ((device float*)       Rmsb  (buffer 2))
-               ((constant VceLmP&)    p     (buffer 3))
+              (((device const uchar*) Wq    (buffer 0)) ((device uint*)  Wcode (buffer 1))
+               ((device float*)       Wsc   (buffer 2)) ((device float*) Rmsb  (buffer 3))
+               ((constant VceLmP&)    p     (buffer 4))
                (uint2 tid thread_position_in_threadgroup) (uint2 gid threadgroup_position_in_grid))
               (tg-array uint wsh 220)
               (decl uint r (+ (* (field gid x) (u 4)) (field tid y)))
               (when (>= r (field p V)) (return))
               (decl uint lane (field tid x)) (decl uint nblk (shr (field p H) (u 8)))
-              (decl uint wbase (* (field tid y) (u 55)))
+              (decl uint nb64 (shr (field p H) (u 6))) (decl uint wbase (* (field tid y) (u 55)))
               (decl ulong rbo (* (* (call ulong r) (call ulong nblk)) (call ulong (u 210))))
-              (decl ulong mrow (* (* (call ulong r) (call ulong (shr (field p H) (u 6)))) (call ulong (u 5))))
+              (decl ulong mrow (* (call ulong r) (call ulong nb64)))
+              (decl uint bitpos (bit-or (shl (bit-and lane (u 3)) (u 3)) (shl (bit-and (shr lane (u 2)) (u 3)) (u 1))))
               (decl float res_ss (f 0.0))
-              ;; Process 1 Q6_K superblock (256 elems = 4 x 64-elem 2-bit blocks) per iter
               (for (decl uint b0 (u 0)) (< b0 nblk) (+= b0 (u 1))
                 (decl (device const ushort*) w16 (cast (device const ushort*) (+ Wq (+ rbo (* (call ulong b0) (call ulong (u 210)))))))
                 (for (decl uint wi lane) (< wi (u 53)) (+= wi (u 32))
@@ -123,11 +154,9 @@
                 (sg-barrier)
                 (decl float d (f16-bits-to-f32 (cast ushort (bit-or (call kont_v_u8 (+ wsh wbase) (u 208))
                                                                     (shl (call kont_v_u8 (+ wsh wbase) (u 209)) (u 8))))))
-                ;; 4 x 64-elem sub-chunks (each lane holds 2 elements: `j = lane` and `j = lane + 32`)
                 (for (decl uint c64 (u 0)) (< c64 (u 4)) (+= c64 (u 1))
                   (decl uint h (shr c64 (u 1))) (decl uint q2 (bit-and c64 (u 1)))
                   (decl float w0 (f 0.0)) (decl float w1 (f 0.0))
-                  ;; Dequantize 2 elements for this lane (`idx0 = c64*64 + lane`, `idx1 = idx0 + 32`)
                   (for (decl uint half (u 0)) (< half (u 2)) (+= half (u 1))
                     (decl uint l (+ (* q2 (u 64)) (+ (* half (u 32)) lane)))
                     (decl uint ql_idx (+ (* h (u 64)) (?: (< l (u 64)) (bit-and l (u 31)) (+ (u 32) (bit-and l (u 31))))))
@@ -139,7 +168,6 @@
                     (decl uint hi2 (bit-and (shr qh_b (* (shr l (u 5)) (u 2))) (u 3)))
                     (decl float val (* (* d (call kont_v_s8 (+ wsh wbase) sc_idx)) (cast float (- (cast int (bit-or lo4 (shl hi2 (u 4)))) (int 32)))))
                     (if (== half (u 0)) ((set! w0 val)) ((set! w1 val))))
-                  ;; Optimal 4-level Lloyd-Max symmetric quantization `{-3, -1, +1, +3}`
                   (decl float ss (fma w0 w0 (* w1 w1)))
                   ,@(%wsum 'ss)
                   (decl float thr (* (f 0.9816) (sqrtf (/ (warp-bcast ss (u 0)) (f 64.0)))))
@@ -154,67 +182,86 @@
                   (decl float alpha (?: (> gd (f 0.0)) (/ (warp-bcast num (u 0)) gd) (f 0.0)))
                   (decl float e0 (- w0 (* alpha qf0))) (decl float e1 (- w1 (* alpha qf1)))
                   (set! res_ss (fma e0 e0 (fma e1 e1 res_ss)))
-                  ;; Pack 32 x 2-bit codes for half 0 into 2 u32s and half 1 into 2 u32s via warp ballot-free shfl
-                  (decl uint p0 (shl c0 (shl (bit-and lane (u 15)) (u 1))))
-                  (decl uint p1 (shl c1 (shl (bit-and lane (u 15)) (u 1))))
+                  ;; Pack `dp4a`-ready interleaved 2-bit codes into 4 uint32s (`16 B = 1 uint4`)
+                  (decl uint p0 (shl c0 bitpos)) (decl uint p1 (shl c1 bitpos))
                   ,@(map (lambda (d) (gpu-dsl-stmt #t (scope (set! p0 (bit-or p0 (warp-shfl-xor p0 (u ,d)))) (set! p1 (bit-or p1 (warp-shfl-xor p1 (u ,d))))))) '(8 4 2 1))
-                  (decl ulong mb (+ mrow (* (call ulong (+ (* b0 (u 4)) c64)) (call ulong (u 5)))))
-                  (when (== lane (u 0))  (set! (ref Wmsb mb) p0) (set! (ref Wmsb (+ mb (u 2))) p1) (set! (ref Wmsb (+ mb (u 4))) (cast uint (call __float_as_int alpha))))
-                  (when (== lane (u 16)) (set! (ref Wmsb (+ mb (u 1))) p0) (set! (ref Wmsb (+ mb (u 3))) p1)))
+                  (decl uint p0_hi (warp-shfl-xor p0 (u 16)))
+                  (decl uint p1_hi (warp-shfl-xor p1 (u 16)))
+                  (decl ulong mb (+ mrow (call ulong (+ (* b0 (u 4)) c64))))
+                  (when (== lane (u 0))
+                    (decl ulong wb (shl mb (u 2)))
+                    (set! (ref Wcode wb) p0) (set! (ref Wcode (+ wb (u 1))) p0_hi)
+                    (set! (ref Wcode (+ wb (u 2))) p1) (set! (ref Wcode (+ wb (u 3))) p1_hi)
+                    (set! (ref Wsc mb) alpha)))
                 (sg-barrier))
               ,@(%wsum 'res_ss)
               (when (== lane (u 0))
-                (set! (ref Rmsb r) (* (sqrtf res_ss) (field p guard)))))
+                (set! (ref Rmsb r) (sqrtf res_ss))))
 
-            ;; 2. `VCE-1` 2-Bit MSB Screener: computes `UB[v] = dot_msb(v) + R_msb[v] * ||x||_2` + block seed
-            ;;    `grid = (ceil(V/4), 1)`, `block = (32, 4)`
+            ;; 2. `VCE-2` Coalesced `128-bit uint4` + `__dp4a` Screener against SMEM `Q8_1`
+            ;;    Supports BOTH exact `0-ULP` Cauchy-Schwarz (`conf_z == 0`) AND conformal Gaussian bound (`conf_z > 0`)!
             (kernel kont_cuda_vce_screen_q2msb_f32
-              (((device const uint*)  Wmsb   (buffer 0)) ((device const float*) Rmsb (buffer 1))
-               ((device const float*) X      (buffer 2)) ((device float*)       UB   (buffer 3))
-               ((device float*)       SeedV  (buffer 4)) ((device uint*)        SeedI (buffer 5))
-               ((constant VceLmP&)    p      (buffer 6))
+              (((device const uint*)  Wcode  (buffer 0)) ((device const float*) Wsc   (buffer 1))
+               ((device const float*) Rmsb   (buffer 2)) ((device const int*)   Q8    (buffer 3))
+               ((device float*)       UB     (buffer 4)) ((device float*)       SeedV (buffer 5))
+               ((device uint*)        SeedI  (buffer 6)) ((constant VceLmP&)    p     (buffer 7))
                (uint2 tid thread_position_in_threadgroup) (uint2 gid threadgroup_position_in_grid))
-              (tg-array float xsh 2048) (tg-array float sv 4) (tg-array uint si 4)
+              (tg-array int qsh 1280) (tg-array float sv 4) (tg-array uint si 4)
               (decl uint lane (field tid x)) (decl uint wy (field tid y))
               (decl uint tid1 (+ (shl wy (u 5)) lane))
-              (decl uint H (field p H))
+              (decl uint H (field p H)) (decl uint nb32 (shr H (u 5))) (decl uint nq (* nb32 (u 10)))
+              ;; Cooperative load `Q8_1` into SMEM (`H=2048 -> 640 ints = 2.5 KiB`)
+              (for (decl uint i tid1) (< i nq) (+= i (u 128))
+                (set! (ref qsh i) (ref Q8 i)))
+              (tg-barrier)
+              ;; Compute exact `||x_q8||_2` from SMEM `Q8_1` via `__dp4a` (`0` extra F32 X read!)
               (decl float xss_loc (f 0.0))
-              (for (decl uint i tid1) (< i H) (+= i (u 128))
-                (decl float xv (ref X i))
-                (set! (ref xsh i) xv)
-                (set! xss_loc (fma xv xv xss_loc)))
+              (for (decl uint b tid1) (< b nb32) (+= b (u 128))
+                (decl uint qb (* b (u 10)))
+                (decl int sq (int 0))
+                (for (decl uint k (u 0)) (< k (u 8)) (+= k (u 1))
+                  (decl int xv (ref qsh (+ qb k)))
+                  (set! sq (call __dp4a xv xv sq)))
+                (decl float dx (call __int_as_float (ref qsh (+ qb (u 8)))))
+                (set! xss_loc (fma (* (* dx dx) (cast float sq)) (f 1.0) xss_loc)))
               ,@(%wsum 'xss_loc)
               (when (== lane (u 0)) (set! (ref sv wy) xss_loc))
               (tg-barrier)
               (decl float xnorm (sqrtf (fadd-rn (fadd-rn (ref sv (u 0)) (ref sv (u 1))) (fadd-rn (ref sv (u 2)) (ref sv (u 3))))))
+              (decl float eff_r (?: (> (field p conf_z) (f 0.0))
+                                    (* (* xnorm (field p conf_z)) (rsqrt (cast float H)))
+                                    (* xnorm (field p guard))))
               (decl uint r (+ (* (field gid x) (u 4)) wy))
               (decl float dot (f -1.0e30))
               (when (< r (field p V))
                 (set! dot (f 0.0))
                 (decl uint nb64 (shr H (u 6)))
-                (decl ulong mrow (* (* (call ulong r) (call ulong nb64)) (call ulong (u 5))))
-                ;; Each lane processes 1 of the 32 64-elem blocks (`H=2048 -> nb64=32`, 1 iter!)
+                (decl ulong mrow (* (call ulong r) (call ulong nb64)))
+                (decl (device const uint4*) w4p (cast (device const uint4*) Wcode))
+                ;; 100% coalesced `512 B` warp `uint4` load + `16 x __dp4a` per 64-elem block!
                 (for (decl uint b lane) (< b nb64) (+= b (u 32))
-                  (decl ulong mb (+ mrow (* (call ulong b) (call ulong (u 5)))))
-                  (decl uint w0 (call __ldg (+ Wmsb mb))) (decl uint w1 (call __ldg (+ Wmsb (+ mb (u 1)))))
-                  (decl uint w2 (call __ldg (+ Wmsb (+ mb (u 2))))) (decl uint w3 (call __ldg (+ Wmsb (+ mb (u 3)))))
-                  (decl float alpha (call __int_as_float (cast int (call __ldg (+ Wmsb (+ mb (u 4)))))))
-                  (decl uint xb (shl b (u 6)))
-                  (decl float bs (f 0.0))
-                  (for (decl uint k (u 0)) (< k (u 16)) (+= k (u 1))
-                    (decl uint sh (shl k (u 1)))
-                    (decl float q0 (- (* (cast float (bit-and (shr w0 sh) (u 3))) (f 2.0)) (f 3.0)))
-                    (decl float q1 (- (* (cast float (bit-and (shr w1 sh) (u 3))) (f 2.0)) (f 3.0)))
-                    (decl float q2 (- (* (cast float (bit-and (shr w2 sh) (u 3))) (f 2.0)) (f 3.0)))
-                    (decl float q3 (- (* (cast float (bit-and (shr w3 sh) (u 3))) (f 2.0)) (f 3.0)))
-                    (set! bs (fma q3 (ref xsh (+ (+ xb (u 48)) k))
-                               (fma q2 (ref xsh (+ (+ xb (u 32)) k))
-                                 (fma q1 (ref xsh (+ (+ xb (u 16)) k))
-                                   (fma q0 (ref xsh (+ xb k)) bs))))))
-                  (set! dot (fma alpha bs dot)))
+                  (decl ulong mb (+ mrow (call ulong b)))
+                  (decl uint4 wc (call __ldg (+ w4p mb)))
+                  (decl float alpha (call __ldg (+ Wsc mb)))
+                  (decl uint q0 (* (shl b (u 1)) (u 10)))
+                  (decl uint q1 (+ q0 (u 10)))
+                  (decl int a0 (int 0)) (decl int a1 (int 0))
+                  (decl uint w0 (field wc x)) (decl uint w1 (field wc y))
+                  (decl uint w2 (field wc z)) (decl uint w3 (field wc w))
+                  ,@(%emit-q2-dp4a-4 'a0 'w0 'q0 0)
+                  ,@(%emit-q2-dp4a-4 'a0 'w1 'q0 4)
+                  ,@(%emit-q2-dp4a-4 'a1 'w2 'q1 0)
+                  ,@(%emit-q2-dp4a-4 'a1 'w3 'q1 4)
+                  (decl float dx0 (call __int_as_float (ref qsh (+ q0 (u 8)))))
+                  (decl float sx0 (call __int_as_float (ref qsh (+ q0 (u 9)))))
+                  (decl float dx1 (call __int_as_float (ref qsh (+ q1 (u 8)))))
+                  (decl float sx1 (call __int_as_float (ref qsh (+ q1 (u 9)))))
+                  (decl float bdot (fma (f 2.0) (fadd-rn (* (cast float a0) dx0) (* (cast float a1) dx1))
+                                        (* (f -3.0) (fadd-rn sx0 sx1))))
+                  (set! dot (fma alpha bdot dot)))
                 ,@(%wsum 'dot)
                 (when (== lane (u 0))
-                  (set! (ref UB r) (fma (ref Rmsb r) xnorm dot))))
+                  (set! (ref UB r) (fma (ref Rmsb r) eff_r dot))))
               (tg-barrier)
               (when (== lane (u 0)) (set! (ref sv wy) dot) (set! (ref si wy) r))
               (tg-barrier)
@@ -248,20 +295,22 @@
                 (set! (ref SurvN (u 0)) (u 0))
                 (set! (ref BestTok (u 0)) seed)))
 
-            ;; 3b. Compact Survivors `{v : UB[v] >= GlobLB[0]}` (`grid=(256)`, `block=(256)`)
+            ;; 3b. Compact Survivors `{v : v == BestTok[0] || UB[v] >= GlobLB[0]}` (`SurvN >= 1` ALWAYS!)
             (kernel kont_cuda_vce_compact_survivors_f32
-              (((device const float*) UB     (buffer 0)) ((device const float*) GlobLB (buffer 1))
-               ((device uint*)        SurvId (buffer 2)) ((device uint*)        SurvN  (buffer 3))
-               ((constant VceLmP&)    p      (buffer 4))
+              (((device const float*) UB      (buffer 0)) ((device const float*) GlobLB (buffer 1))
+               ((device const uint*)  BestTok (buffer 2)) ((device uint*)        SurvId (buffer 3))
+               ((device uint*)        SurvN   (buffer 4)) ((constant VceLmP&)    p      (buffer 5))
                (uint tid thread_index_in_threadgroup) (uint bid threadgroup_position_in_grid))
-              (decl float lb (ref GlobLB (u 0)))
+              (decl float lb (ref GlobLB (u 0))) (decl uint seed (ref BestTok (u 0)))
+              (decl uint cap (field p max_surv_cap))
               (decl uint stride (* (field p n_blks) (u 256)))
               (for (decl uint v (+ (* bid (u 256)) tid)) (< v (field p V)) (+= v stride)
-                (when (>= (ref UB v) lb)
+                (when (or (== v seed) (>= (ref UB v) lb))
                   (decl uint pos (call atomicAdd SurvN (u 1)))
-                  (set! (ref SurvId pos) v))))
+                  (when (or (== cap (u 0)) (< pos cap))
+                    (set! (ref SurvId pos) v)))))
 
-            ;; 4. Persistent `CUgraph`-Safe Exact `Q6_K` Survivor Verify + Argmax (`grid=(256)`, `block=(32, 4)`)
+            ;; 4. Persistent `CUgraph`-Safe Exact `Q6_K` Survivor Verify + In-Kernel Concentration Barrier Fail-Closed
             (kernel kont_cuda_vce_verify_survivors_q6k_f32
               (((device const uchar*) Wq     (buffer 0)) ((device const int*)  Q8    (buffer 1))
                ((device const uint*)  SurvId (buffer 2)) ((device const uint*) SurvN (buffer 3))
@@ -271,13 +320,18 @@
               (tg-array uint wsh 424) (tg-array float sv 4) (tg-array uint si 4)
               (decl uint lane (field tid x)) (decl uint wy (field tid y))
               (decl uint wbase (* wy (u 106)))
-              (decl uint n_surv (ref SurvN (u 0)))
+              (decl uint n_surv (ref SurvN (u 0))) (decl uint cap (field p max_surv_cap))
               (decl uint stride (* (field p n_blks) (u 4)))
               (decl float bv (f -1.0e30)) (decl uint bi (u 0))
-              (for (decl uint idx (+ (* (field gid x) (u 4)) wy)) (< idx n_surv) (+= idx stride)
-                (decl uint r (ref SurvId idx))
-                (decl float val (call kont_v_exact_q6k_row Wq Q8 wsh wbase r (field p H) lane))
-                (when (or (> val bv) (and (== val bv) (< r bi))) (set! bv val) (set! bi r)))
+              (if (and (> cap (u 0)) (> n_surv cap))
+                ;; Concentration barrier tripped -> fail-closed exact full-vocab `Q6_K` scan (`0` silent truncation!)
+                ((for (decl uint r (+ (* (field gid x) (u 4)) wy)) (< r (field p V)) (+= r stride)
+                   (decl float val (call kont_v_exact_q6k_row Wq Q8 wsh wbase r (field p H) lane))
+                   (when (or (> val bv) (and (== val bv) (< r bi))) (set! bv val) (set! bi r))))
+                ((for (decl uint idx (+ (* (field gid x) (u 4)) wy)) (< idx n_surv) (+= idx stride)
+                   (decl uint r (ref SurvId idx))
+                   (decl float val (call kont_v_exact_q6k_row Wq Q8 wsh wbase r (field p H) lane))
+                   (when (or (> val bv) (and (== val bv) (< r bi))) (set! bv val) (set! bi r)))))
               (when (== lane (u 0)) (set! (ref sv wy) bv) (set! (ref si wy) bi))
               (tg-barrier)
               (when (and (== wy (u 0)) (== lane (u 0)))
@@ -289,7 +343,7 @@
     (c-tree-validate! cst)
     (let ((viols (c-tree-audit-0ulp-report cst)))
       (unless (null? viols)
-        (error "CUDA VCE-1 Exact LM-Head GPU-DSL CST failed Audit0ULP check" viols)))
+        (error "CUDA VCE-2 Progressive LM-Head GPU-DSL CST failed Audit0ULP check" viols)))
     cst))
 
 (def (render-cuda-vce-exact-lmhead-source) => :string

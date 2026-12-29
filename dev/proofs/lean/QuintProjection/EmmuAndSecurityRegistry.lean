@@ -57,6 +57,7 @@ import QuintProjection.BeyondTransformerCudaBlindTapeSpec
 import QuintProjection.BeyondTransformerCudaCeilingBreakthroughSpec
 import QuintProjection.BeyondTransformerCudaTensorCoreOoppSpec
 import QuintProjection.BeyondTransformerCudaWholeModelSpecSpec
+import QuintProjection.BeyondTransformerCudaAutonomousSpecPrefixSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -308,6 +309,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_whole_model_spec_spec.qnt"
       "beyond_transformer_cuda_whole_model_spec_positive"
-      (fun _ => BeyondTransformerCudaWholeModelSpec.artifact) ]
+      (fun _ => BeyondTransformerCudaWholeModelSpec.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_autonomous_spec_prefix_spec.qnt"
+      "beyond_transformer_cuda_autonomous_spec_prefix_positive"
+      (fun _ => BeyondTransformerCudaAutonomousSpecPrefix.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
