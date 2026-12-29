@@ -84,10 +84,15 @@
         (sysml-contract
           "compiler/structural-context/edvm-cxl-ub-chained-dma-and-bucket3-failover"
           "requirement <'REQ-EDVM-47'> KernelOpticalCxlUbChained256bSuper32DmaReq"
-          "calc def CxlUbChainedDmaAndBucket3FailoverAdmitted"))
+          "calc def CxlUbChainedDmaAndBucket3FailoverAdmitted")
+        (sysml-contract
+          "compiler/structural-context/edvm-spec-tree-wave-and-risk-governor"
+          "requirement <'REQ-EDVM-53'> KernelSpecTreeWaveLoweringReq"
+          "calc def SpecTreeWaveAndRiskGovernorAdmitted"))
       (list "KontinuumBeyondTransformerEdvm"
             "KontinuumEdvmKernelBitplaneDmaAndFederatedCounterGossip"
-            "KontinuumEdvmCxlUbChainedDmaAndBucket3Failover")
+            "KontinuumEdvmCxlUbChainedDmaAndBucket3Failover"
+            "KontinuumEdvmSpecTreeWaveAndRiskGovernor")
       (list
         (lean-proof "BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging"
           "sgpt_ball_pruning_zero_false_negatives"
@@ -108,7 +113,10 @@
           "kbd_f1_unsealed_or_dred_blind_scatter_gather_admits_zombie_refuted")
         (lean-proof "BeyondTransformerEdvm/CxlUbChainedDmaAndBucket3FailoverLaw"
           "cxl1_optical_chain_integrity_and_byte_energy_dominance"
-          "cxl_f1_unchained_or_zone0_remote_optical_dma_refuted"))
+          "cxl_f1_unchained_or_zone0_remote_optical_dma_refuted")
+        (lean-proof "BeyondTransformerEdvm/SpecTreeWaveAndRiskGovernorLaw"
+          "stw1_spec_tree_topo_order_pre_emit_prune_and_shared_weight_dominance"
+          "stw_f1_naive_unpruned_or_out_of_order_spec_tree_wave_refuted"))
       (list
         (quint-model "beyond_transformer_emuu_subsumption_spec"
           "positiveBeyondTransformerEmuuSubsumptionLifecycleTest")
@@ -117,13 +125,16 @@
         (quint-model "beyond_transformer_kernel_bitplane_federated_counter_spec"
           "positiveBeyondTransformerKernelBitplaneFederatedCounterLifecycleTest")
         (quint-model "beyond_transformer_cxl_ub_chained_dma_failover_spec"
-          "positiveBeyondTransformerCxlUbChainedDmaFailoverLifecycleTest"))
+          "positiveBeyondTransformerCxlUbChainedDmaFailoverLifecycleTest")
+        (quint-model "beyond_transformer_spec_tree_risk_governor_spec"
+          "positiveBeyondTransformerSpecTreeRiskGovernorLifecycleTest"))
       (cbmc-harness "sgpt-si-plasticity-morphism-c11" "int main")
       "8" #t
       ["kernel/bitplane-dma/objects.ss"
        "kernel/bitplane-dma/interface.ss"
        "kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma.ss"
        "kernel/bitplane-dma/features/cxl-ub-chained-dma/chained-dma.ss"
+       "kernel/bitplane-dma/features/spec-tree-wave-lowering/objects.ss"
        "runtime/edvm/forward-manifold.ss"
        "runtime/edvm/canonical-cut-migration.ss"
        "runtime/emmu-kv/features/dual-view-isolation/dual-view-mask.ss"

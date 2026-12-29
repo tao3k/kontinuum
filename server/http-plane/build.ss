@@ -33,6 +33,7 @@
         "jepa-duplex-serving"
         "jepa-cluster-session-eviction"
         "jepa-cluster-session-registry"
+        "weave-spec-forest-risk-ingress"
         "weave-wavefront-fabric-ingress"
         "weave-epistemic-fabric-epilogue-ingress"
         "weave-cxl-ub-chained-failover-ingress"

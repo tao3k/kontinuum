@@ -58,4 +58,8 @@ Multi-agent reasoning workloads expose severe scheduling and architectural lock-
 
 Coupled with `edvm-wavefront-lowering-and-fabric-orchestrator.sysml` (`REQ-EDVM-51..52`), `Router.wavefront-fabric-orchestrator` and pure-Scheme `Server.HttpPlane` (`weave-wavefront-fabric-ingress.ss`) enforce atomic quiescent wavefront champion promotion strictly at `inflight_waves == 0` (`midwave_torn_reads == 0`), graceful `S2 -> S1 -> S0` thermal/memory-pressure downgrade with unconditional `Zone-0` local pin immunity, `TB5 <= 10-QP` conservation, and `1/5` `LeanPoo` `closePending` recertification.
 
+* Multi-Tenant Conformal Risk-Ledger Speculative Forest Governor & Persistent Spec-Tree Wave Lowering (Section 31.10.48)
+
+Coupled with `edvm-spec-tree-wave-and-risk-governor.sysml` (`REQ-EDVM-53..54`), `Kernel.bitplane-dma` (`+spec-tree-wave-lowering`) and canonical 4-file `Router.spec-forest-risk-governor` × `Server.HttpPlane` (`weave-spec-forest-risk-ingress.ss`) enforce parent-before-child topological ordering (`topo_order_violations == 0`), transitive pre-emission `DRed` pruning (`refuted_branch_waves_emitted == 0`), exact conformal risk-ledger conservation ($\sum \Delta r_i^{\text{admitted}} + r_{\text{rem}} = \tau_{\text{cert}}$ with exact `0`-risk fallback), zero cross-tenant branch leakage, and `1/5` `LeanPoo` `closePending` recertification.
+
 Run =just paper edvm-micro-quantum-and-holographic-evolution= to verify all formal proofs, C11 concurrency invariants, and live in-process `LeanPoo.FFI` quiescent evolution.

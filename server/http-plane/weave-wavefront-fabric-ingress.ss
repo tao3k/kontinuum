@@ -28,7 +28,8 @@
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering wfl.)
         (prefix-in :tao3k/kontinuum/router/epistemic-fabric-scheduler/objects efs.)
         :tao3k/kontinuum/router/wavefront-fabric-orchestrator/types
-        :tao3k/kontinuum/router/wavefront-fabric-orchestrator/objects)
+        :tao3k/kontinuum/router/wavefront-fabric-orchestrator/objects
+        "./weave-spec-forest-risk-ingress.ss")
 
 (export
   http-weave-wavefront-fabric-metrics
@@ -119,11 +120,12 @@
      (values 'weave-wavefront-epilogue-lower req-obj))
     ((equal? (%hg req-obj "mode") "weave_wavefront_fabric_orchestrate")
      (values 'weave-wavefront-fabric-orchestrate req-obj))
-    (else (values #f #f))))
+    (else (weave-spec-forest-risk-payload req-obj))))
 
 (def (weave-wavefront-fabric-zero-gpu-ready? (mode : :t) pl) => :boolean
-  (if (and (memq mode '(weave-wavefront-epilogue-lower weave-wavefront-fabric-orchestrate))
-           (eq? (%hg pl "premise_refuted") #t))
+  (if (or (and (memq mode '(weave-wavefront-epilogue-lower weave-wavefront-fabric-orchestrate))
+               (eq? (%hg pl "premise_refuted") #t))
+          (weave-spec-forest-risk-zero-gpu-ready? mode pl))
     #t #f))
 
 (def (execute-http-weave-wavefront-fabric-ingress!
@@ -245,5 +247,8 @@
                          1 (fxmax 256 wb) (if adm? (fxmax 0 (fx- db wb)) 0) meta))))))
 
         (else
-         (hash-put! meta "ingress_mode" "unsupported")
-         (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))
+         (if (memq mode '(weave-spec-tree-wave-lower weave-spec-forest-risk-govern))
+           (execute-http-weave-spec-forest-risk-ingress! mode pl meta)
+           (begin
+             (hash-put! meta "ingress_mode" "unsupported")
+             (values "" "unsupported_jepa_cluster_mode" 0 0 0 meta))))))))

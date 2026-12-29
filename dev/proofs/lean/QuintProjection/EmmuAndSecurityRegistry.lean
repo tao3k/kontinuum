@@ -42,6 +42,7 @@ import QuintProjection.BeyondTransformerResidentMetalUmaDataplaneSpec
 import QuintProjection.BeyondTransformerSuperblockCommandCoalescingSpec
 import QuintProjection.BeyondTransformerVocabCentroidTriFabricSpec
 import QuintProjection.BeyondTransformerWavefrontFabricOrchestratorSpec
+import QuintProjection.BeyondTransformerSpecTreeRiskGovernorSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -233,6 +234,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_wavefront_fabric_orchestrator_spec.qnt"
       "beyond_transformer_wavefront_fabric_orchestrator_positive"
-      (fun _ => BeyondTransformerWavefrontFabricOrchestrator.artifact) ]
+      (fun _ => BeyondTransformerWavefrontFabricOrchestrator.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_spec_tree_risk_governor_spec.qnt"
+      "beyond_transformer_spec_tree_risk_governor_positive"
+      (fun _ => BeyondTransformerSpecTreeRiskGovernor.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

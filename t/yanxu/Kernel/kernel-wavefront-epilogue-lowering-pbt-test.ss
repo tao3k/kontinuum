@@ -135,7 +135,7 @@
       (check (element? bdma-t.BitplaneDmaScopeType (.@ bdma-i.BitplaneDma core exports)) => #t)
       (check (element? (.@ wfl-i.Feature contract)
                        (wfl-o.EnableWavefrontEpilogueLoweringFeature (.@ bdma-i.BitplaneDma core exports))) => #t)
-      (check (memq 'wavefront-epilogue-lowering (bdma.bitplane-dma-supported-features)) => '(wavefront-epilogue-lowering))
+      (check (and (memq 'wavefront-epilogue-lowering (bdma.bitplane-dma-supported-features)) #t) => #t)
       (check (engine-contract-admissible? wfl.WavefrontEpilogueLoweringProto. 'test) => #t)
       (with-formal-proof-kernel-capability (make-native-leanpoo-proof-kernel-capability)
         (lambda ()

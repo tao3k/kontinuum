@@ -33,4 +33,8 @@ Dense and sparse-heuristic attention engines conflate episodic random-access mem
 
 Extending =Kernel.bitplane-dma= with =+cxl-ub-chained-dma= chains multi-switch optical CXL/UnifiedBus =256B= (=32 x u64=) descriptors via GF(2) =rotl60= linkage (=prev_seal_u60 -> next_seal_u60=), preserving =Zone-0= local pin immunity, excluding =DRed= zombies across all disaggregated pools, dominating dense remote fetching in bytes and optical picojoules, and falling back to local =S0/S1= on degraded optical =BER=.
 
+* Persistent 256B Multi-Branch Speculative Tree Wavefront Lowering (=REQ-EDVM-53=)
+
+Extending =Kernel.bitplane-dma= with =+spec-tree-wave-lowering= packs parent-before-child COW KV speculative trees (=topo_order_violations == 0=) into a single GF(2) =rotl60=-sealed =256B= persistent frame across =Metal 3 / CUDA / Ascend=, transitively prunes directly and ancestrally =DRed=-refuted or stale-epoch branches before hardware emission (=refuted_branch_waves_emitted == 0=), shares weights across all active branches (=G_Tree > 3.0x=, =0B= inter-stage HBM spill, =0-ULP= LSE), and discharges policy updates via =1/5= =LeanPoo= =closePending=.
+
 Run =just paper edvm-virtual-memory-and-progressive-bitplanes= to verify all formal proofs, CBMC `--floatbv` invariants, and live multi-layer `GqaMoe` virtual-memory forward execution.

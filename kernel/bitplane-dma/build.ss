@@ -26,4 +26,7 @@
         "features/wavefront-epilogue-lowering/types"
         "features/wavefront-epilogue-lowering/wavefront-lowering"
         "features/wavefront-epilogue-lowering/objects"
-        "features/wavefront-epilogue-lowering/interface")))
+        "features/wavefront-epilogue-lowering/interface"
+        "features/spec-tree-wave-lowering/types"
+        "features/spec-tree-wave-lowering/objects"
+        "features/spec-tree-wave-lowering/interface")))
